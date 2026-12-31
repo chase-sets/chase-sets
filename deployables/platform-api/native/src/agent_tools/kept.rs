@@ -19,7 +19,8 @@ const UNUSABLE: &str = "The idempotency key contains characters that cannot be u
 const LONGEST: usize = 200;
 
 pub const IN_PROGRESS: &str = "A matching MCP tool call is already in progress. Retry later.";
-pub const OTHER_ARGUMENTS: &str = "Idempotency key was already used with different MCP tool arguments.";
+pub const OTHER_ARGUMENTS: &str =
+    "Idempotency key was already used with different MCP tool arguments.";
 /// `IDEMPOTENCY_OUTCOME_UNKNOWN`
 pub const UNKNOWN: &str = "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.";
 /// `IDEMPOTENCY_KEY_TOO_OLD`
@@ -64,7 +65,7 @@ pub fn refused(key: Option<&str>) -> Option<&'static str> {
 }
 
 /// `stableJson`: the members of an object in the order of `localeCompare`.
-fn stable(value: &Value) -> String {
+pub fn stable(value: &Value) -> String {
     let joined = |parts: Vec<String>| parts.join(",");
     match value {
         Value::Array(members) => format!("[{}]", joined(members.iter().map(stable).collect())),

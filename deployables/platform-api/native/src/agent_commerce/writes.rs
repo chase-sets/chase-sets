@@ -1,8 +1,9 @@
-//! How an agent begins, changes, completes and cancels a checkout: `invokeRestWrite`. Whether its platform
-//! signed the request is settled before anything is stored, and a request is carried out once under its key.
+//! How what an agent asks for is carried out, whichever way it asks: `invokeRestWrite`, `invokeMcpTool` and
+//! `invokeNonIdempotentMcpTool`. Whether its platform signed a change is settled before anything is stored,
+//! and a request with a key is carried out once.
 
 use super::{
-    AgentCommerce, Operation,
+    AgentCommerce, GET_CHECKOUT, GET_ORDER, GET_PRODUCT, LOOK_UP, Operation, SEARCH_CATALOG,
     signed::{self, Sent, Verdict},
 };
 use crate::agent_tools::{
@@ -10,6 +11,7 @@ use crate::agent_tools::{
     admission::Asker,
     grants::TOO_OFTEN,
     kept::{self, Found, Key},
+    places::{Kind, Principal, Taken},
 };
 use chase_sets_agent_documents_api::envelope::{Message, error};
 use chase_sets_api_mounts::{Acting, Answer, Call, Caller, Failed, Setting, coerce, text_of};
@@ -30,9 +32,12 @@ pub const CANCEL: &str = "cancel_checkout";
 const MANAGE: &str = "dev.ucp.shopping.checkout:manage";
 
 const NOT_SIGNED: &str = "signed_request_required";
+const SIGNED_OUT: &str = "authentication_required";
 const UNKNOWN: &str = "idempotency_outcome_unknown";
 const OTHER_REQUEST: &str = "Idempotency-Key was already used with different request parameters.";
+pub const TOO_MANY_WRITES: &str = "agent_grant_rate_limited";
 const UNDER_WAY: &str = "A matching request is already in progress. Retry later.";
+const INVALID: &str = "The UCP request is invalid.";
 
 /// How far the time of a signature may be from now, in milliseconds.
 const WINDOW: &str = "UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS";
@@ -92,9 +97,28 @@ fn labels<const N: usize>(labels: [(&'static str, String); N]) -> [KeyValue; N] 
     labels.map(|(name, value)| KeyValue::new(name, value))
 }
 
+/// The two ways an agent asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Via {
+    Rest,
+    Mcp,
+}
+
+impl Via {
+    /// As it is counted and logged.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rest => "rest",
+            Self::Mcp => "mcp",
+        }
+    }
+}
+
 /// An agent's platform, as the request names it, and what it tells of itself.
 pub struct Platform<'a> {
-    pub address: &'a str,
+    pub via: Via,
+    /// None for a tool of an agent that names none.
+    pub address: Option<&'a str>,
     pub profile: &'a Value,
 }
 
@@ -102,27 +126,78 @@ fn told(status: StatusCode, code: &'static str, words: impl Into<String>) -> Ans
     Answer::new(status, error(Message::error(code, words.into())))
 }
 
+/// What is said of a request without a key.
+pub fn unkeyed(operation: &str) -> String {
+    format!("Idempotency-Key is required for {operation}.")
+}
+
 fn is_success(told: &Value) -> bool {
     told["ucp"]["status"] == "success"
 }
 
 /// What an operation is asked with.
-struct Asked<'a> {
-    operation: &'a Operation,
-    id: &'a str,
-    /// The body, for those that read it.
-    body: Value,
-    key: &'a str,
+pub struct Asked<'a> {
+    pub operation: &'static Operation,
+    /// Empty where there is none.
+    pub id: &'a str,
+    /// What is searched for, or what a checkout is to be of. None for arguments that say something else.
+    pub body: Option<Value>,
+    pub key: &'a str,
+    pub is_signed: bool,
+    pub caller: Option<&'a Caller>,
+    pub trace: Option<Trace>,
+    pub own: &'a str,
+    /// For whom it takes one of the places calls have. None for a request that needs none.
+    pub place: Option<Principal<'a>>,
+}
+
+/// Why a request does not count as signed.
+pub enum Unsigned {
+    /// And what is said of it.
+    For(String),
+    /// Only the TypeScript API can say.
+    Elsewhere,
+}
+
+/// How a request that has a key ends.
+pub enum Came {
+    Told(Value),
+    /// It is not carried out, or nobody knows whether it was: the status of a route, the code and the words.
+    Not(StatusCode, &'static str, &'static str),
+}
+
+/// Whether it brings a checkout to its end. As a tool only that has to be signed and has a key of its own.
+pub fn is_an_end(operation: &str) -> bool {
+    [COMPLETE, CANCEL].contains(&operation)
+}
+
+/// Whether an agent is let in whose platform signed nothing, or the code of why it is not. None where that is
+/// not asked.
+pub fn lets_in(
+    operation: &str,
     is_signed: bool,
-    caller: Option<&'a Caller>,
-    trace: Option<Trace>,
-    own: &'a str,
+    caller: Option<&Caller>,
+    acting: Option<&Acting>,
+) -> Option<Result<(), &'static str>> {
+    if is_signed || !is_an_end(operation) {
+        return None;
+    }
+    let scopes = acting.and_then(|acting| acting.scopes.as_ref());
+    Some(
+        if scopes.is_some_and(|scopes| scopes.granted.contains(&MANAGE)) {
+            Ok(())
+        } else if caller.is_some() {
+            Err("authorization_forbidden")
+        } else {
+            Err(SIGNED_OUT)
+        },
+    )
 }
 
 impl AgentCommerce {
     pub(super) async fn change(
         &self,
-        operation: &Operation,
+        operation: &'static Operation,
         call: Call,
         acting: Option<&Acting>,
         platform: Platform<'_>,
@@ -148,97 +223,125 @@ impl AgentCommerce {
         let mut asked = Asked {
             operation,
             id: params.get("id"),
-            body: Value::Null,
+            body: Some(Value::Null),
             key: "",
             is_signed: signed::is_tried(&sent),
             caller,
             trace,
             own,
+            place: None,
         };
         let name = operation.name;
-        let lacking = signed::lacks(&sent);
-        if let Some(words) = lacking {
-            if !asked.is_signed && [COMPLETE, CANCEL].contains(&name) {
-                let scopes = acting.and_then(|acting| acting.scopes.as_ref());
-                if scopes.is_some_and(|scopes| scopes.granted.contains(&MANAGE)) {
-                    return self.unsigned(asked).await;
+        let unsigned = |words| told(StatusCode::BAD_REQUEST, NOT_SIGNED, words);
+        if let Some(words) = signed::lacks(&sent) {
+            return match lets_in(name, asked.is_signed, caller, acting) {
+                Some(Ok(())) => self.at_once(asked, &platform).await.map(Answer::ok),
+                Some(Err(code)) if code == SIGNED_OUT => {
+                    Ok(told(StatusCode::UNAUTHORIZED, code, code))
                 }
-                let (status, code) = match caller {
-                    Some(_) => (StatusCode::FORBIDDEN, "authorization_forbidden"),
-                    None => (StatusCode::UNAUTHORIZED, "authentication_required"),
-                };
-                return Ok(told(status, code, code));
-            }
-            return Ok(self.rejected(name, words, &platform));
+                Some(Err(code)) => Ok(told(StatusCode::FORBIDDEN, code, code)),
+                None => Ok(unsigned(self.rejected(name, words, &platform))),
+            };
         }
         let body = match body.read().await {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
-        let hash = signed::hash(&body);
-        if let Err(words) = signed::is_of(&sent, &hash) {
-            return Ok(self.rejected(name, words.to_owned(), &platform));
-        }
-        match signed::verify(&sent, platform.profile, now_ms(), self.window) {
-            Verdict::Right => {}
-            Verdict::Wrong(words) => return Ok(self.unverified(name, words, &platform)),
-            Verdict::Elsewhere => return Ok(Answer::relayed()),
-        }
+        let hash = match self.signed(name, &sent, &body, &platform) {
+            Ok(hash) => hash,
+            Err(Unsigned::For(words)) => return Ok(unsigned(words)),
+            Err(Unsigned::Elsewhere) => return Ok(Answer::relayed()),
+        };
         let key = header("idempotency-key").unwrap_or_default();
         asked.key = js::trim(&key);
         if asked.key.is_empty() {
-            let words = format!("Idempotency-Key is required for {name}.");
-            return Ok(told(
-                StatusCode::BAD_REQUEST,
-                "idempotency_key_required",
-                words,
-            ));
+            let code = "idempotency_key_required";
+            return Ok(told(StatusCode::BAD_REQUEST, code, unkeyed(name)));
         }
         if [CREATE, UPDATE].contains(&name) {
             // What does not read as JSON here may in JavaScript.
             match coerce::parse(&body) {
-                Some(read) => asked.body = read,
+                Some(read) => asked.body = Some(read),
                 None => return Ok(Answer::relayed()),
             }
         }
         drop(body);
-        let asker = caller.zip(acting);
-        let asker = asker.map(|(caller, acting)| Asker { caller, acting });
-        if self.grants.refuse(asker, name) {
-            tracing::warn!(
-                r#type = "ucp.agent_guardrail.triggered",
-                kind = "rate-limit",
-                grantId = acting.and_then(|acting| acting.grant_id.as_deref()),
-                accountId = caller.map(|caller| caller.account_id.as_str()),
-                operation = name,
-                reason = TOO_OFTEN,
-                "Agent grant guardrail triggered."
-            );
+        if self.is_too_often(name, caller, acting) {
             let status = StatusCode::TOO_MANY_REQUESTS;
-            return Ok(told(status, "agent_grant_rate_limited", TOO_OFTEN));
+            return Ok(told(status, TOO_MANY_WRITES, TOO_OFTEN));
         }
         if [UPDATE, COMPLETE].contains(&name)
             && let Some(over) = self.checkouts.is_over(asked.id, caller).await
         {
             return Ok(Answer::new(StatusCode::BAD_REQUEST, over));
         }
-        self.once(asked, hash, &platform).await
+        Ok(match self.once(asked, hash, &platform).await? {
+            Came::Told(answer) => Answer::ok(answer),
+            Came::Not(status, code, words) => told(status, code, words),
+        })
+    }
+
+    /// `signedWriteFailure` for a request that has the headers, and `verifyHttpMessageSignature`. The hash is
+    /// the body's.
+    pub fn signed(
+        &self,
+        operation: &'static str,
+        sent: &Sent<'_>,
+        body: &[u8],
+        platform: &Platform<'_>,
+    ) -> Result<String, Unsigned> {
+        let hash = signed::hash(body);
+        if let Err(words) = signed::is_of(sent, &hash) {
+            let words = self.rejected(operation, words.to_owned(), platform);
+            return Err(Unsigned::For(words));
+        }
+        match signed::verify(sent, platform.profile, now_ms(), self.window) {
+            Verdict::Right => Ok(hash),
+            Verdict::Wrong(words) => {
+                Err(Unsigned::For(self.unverified(operation, words, platform)))
+            }
+            Verdict::Elsewhere => Err(Unsigned::Elsewhere),
+        }
+    }
+
+    /// `enforceAgentGrantRateLimit`
+    pub fn is_too_often(
+        &self,
+        operation: &'static str,
+        caller: Option<&Caller>,
+        acting: Option<&Acting>,
+    ) -> bool {
+        let asker = caller.zip(acting);
+        let asker = asker.map(|(caller, acting)| Asker { caller, acting });
+        let is_too_often = self.grants.refuse(asker, operation);
+        if is_too_often {
+            tracing::warn!(
+                r#type = "ucp.agent_guardrail.triggered",
+                kind = "rate-limit",
+                grantId = acting.and_then(|acting| acting.grant_id.as_deref()),
+                accountId = caller.map(|caller| caller.account_id.as_str()),
+                operation,
+                reason = TOO_OFTEN,
+                "Agent grant guardrail triggered."
+            );
+        }
+        is_too_often
     }
 
     /// Carries out what is asked, unless its key has been used.
-    async fn once(
+    pub async fn once(
         &self,
         asked: Asked<'_>,
         hash: String,
         platform: &Platform<'_>,
-    ) -> Result<Answer, Failed> {
+    ) -> Result<Came, Failed> {
         let name = asked.operation.name;
         let whose = |id: fn(&Caller) -> &str| asked.caller.map_or("anonymous", id);
         let scope = json!([
             name,
             whose(|caller| &caller.tenant_id),
             whose(|caller| &caller.account_id),
-            platform.address,
+            platform.address.unwrap_or("unknown-agent"),
             asked.key,
         ]);
         let key = Key::as_named(js::stringify(&scope), hash);
@@ -247,7 +350,7 @@ impl AgentCommerce {
             Found::Answered(answer) => match serde_json::from_str(&answer) {
                 Ok(answer) => {
                     self.repeated(name, "replayed", platform);
-                    return Ok(Answer::ok(answer));
+                    return Ok(Came::Told(answer));
                 }
                 Err(_) => (UNKNOWN, kept::UNKNOWN),
             },
@@ -259,7 +362,7 @@ impl AgentCommerce {
             Found::Unknown => (UNKNOWN, kept::UNKNOWN),
             Found::TooOld => ("idempotency_key_too_old", kept::TOO_OLD),
         };
-        Ok(told(StatusCode::CONFLICT, code, words))
+        Ok(Came::Not(StatusCode::CONFLICT, code, words))
     }
 
     async fn first(
@@ -267,9 +370,31 @@ impl AgentCommerce {
         asked: Asked<'_>,
         key: &Key,
         platform: &Platform<'_>,
-    ) -> Result<Answer, Failed> {
+    ) -> Result<Came, Failed> {
         let name = asked.operation.name;
-        let told = match self.run(asked).await {
+        let taken = match self.place(name, Kind::Write, asked.place, platform).await {
+            Ok(taken) => taken,
+            Err(told) => {
+                self.kept.free(key).await.map_err(Failed::from)?;
+                return Ok(Came::Told(told));
+            }
+        };
+        let came = self.run(asked).await;
+        let came = self.ended(name, came, key, platform).await;
+        if let Some(taken) = taken {
+            taken.give_back().await;
+        }
+        came
+    }
+
+    async fn ended(
+        &self,
+        name: &'static str,
+        came: Result<Value, Untold>,
+        key: &Key,
+        platform: &Platform<'_>,
+    ) -> Result<Came, Failed> {
+        let told = match came {
             Ok(told) | Err(Untold::Refused(told)) => told,
             // It may have been carried out all the same, so its key stays taken.
             Err(Untold::Failed(why)) => {
@@ -281,42 +406,89 @@ impl AgentCommerce {
                     "Nobody knows what became of an agent's request."
                 );
                 let status = StatusCode::INTERNAL_SERVER_ERROR;
-                return Ok(self::told(status, UNKNOWN, kept::UNKNOWN));
+                return Ok(Came::Not(status, UNKNOWN, kept::UNKNOWN));
             }
         };
         let status = if is_success(&told) {
+            self.kept.complete(name, key, &told.to_string()).await;
             "success"
         } else {
+            self.kept.free(key).await.map_err(Failed::from)?;
             "error"
         };
-        if is_success(&told) {
-            self.kept.complete(name, key, &told.to_string()).await;
-        } else {
-            self.kept.free(key).await.map_err(Failed::from)?;
-        }
-        self.completed(name, status);
+        self.completed(platform.via, name, status);
         tracing::info!(
             r#type = "ucp.operation.completed",
-            transport = "rest",
+            transport = platform.via.name(),
             operation = name,
             status,
             agentProfileUrl = platform.address,
             "UCP operation completed."
         );
-        Ok(Answer::ok(told))
+        Ok(Came::Told(told))
     }
 
-    /// An agent whose platform signs nothing may still complete and cancel. It is told how the checkout
-    /// stands, and nothing changes.
-    async fn unsigned(&self, asked: Asked<'_>) -> Result<Answer, Failed> {
-        let told = match self.run(asked).await {
-            Ok(told) | Err(Untold::Refused(told)) => told,
+    /// Carries out what is not kept under a key. That is whatever is only read, what else a tool does but bring
+    /// a checkout to its end, and what an agent asks whose platform signs nothing: it may still complete and
+    /// cancel, but is only told how the checkout stands.
+    pub async fn at_once(
+        &self,
+        asked: Asked<'_>,
+        platform: &Platform<'_>,
+    ) -> Result<Value, Failed> {
+        let name = asked.operation.name;
+        let kind = if is_an_end(name) {
+            Kind::Write
+        } else {
+            Kind::Read
+        };
+        let taken = match self.place(name, kind, asked.place, platform).await {
+            Ok(taken) => taken,
+            Err(told) => return Ok(told),
+        };
+        let came = self.run(asked).await;
+        if let Some(taken) = taken {
+            taken.give_back().await;
+        }
+        let told = match came {
+            Ok(told) => return Ok(told),
+            Err(Untold::Refused(told)) => told,
             Err(Untold::Failed(why)) => return Err(why),
         };
+        // That it is busy the host tells of itself, so that its caller asks again.
         if room::ran_short() {
-            return Err(Failed("a checkout found no connection or no room".into()));
+            return Err(Failed(
+                "an agent's request found no connection or no room".into(),
+            ));
         }
-        Ok(Answer::ok(told))
+        Ok(told)
+    }
+
+    /// `acquireUcpMcpToolCallLease`: the place of a call that needs one, or what is said where there is none.
+    pub async fn place(
+        &self,
+        operation: &'static str,
+        kind: Kind,
+        whose: Option<Principal<'_>>,
+        platform: &Platform<'_>,
+    ) -> Result<Option<Taken>, Value> {
+        let Some((places, whose)) = self.places.as_ref().zip(whose) else {
+            return Ok(None);
+        };
+        places.take(kind, whose).await.map(Some).map_err(|reason| {
+            tracing::warn!(
+                r#type = "ucp.mcp.tool_call.limited",
+                transport = platform.via.name(),
+                operation,
+                reason,
+                limitKind = kind.name(),
+                actorId = whose.actor,
+                accountId = whose.account,
+                agentProfileUrl = whose.platform,
+                "UCP MCP tool call limited."
+            );
+            error(Message::error("tool_call_limited", reason))
+        })
     }
 
     async fn run(&self, asked: Asked<'_>) -> Result<Value, Untold> {
@@ -325,10 +497,31 @@ impl AgentCommerce {
             caller,
             trace,
             own,
-            ref body,
+            body,
             ..
         } = asked;
+        let Some(body) = &body else {
+            let wrong = error(Message::error("invalid_request", INVALID));
+            return Err(Untold::Refused(wrong));
+        };
         let found = match asked.operation.name {
+            SEARCH_CATALOG => {
+                return Ok(self.catalog.search(body, own, trace.as_ref()).await?);
+            }
+            LOOK_UP => return Ok(self.catalog.look_up(body, own).await?),
+            GET_PRODUCT => return Ok(self.catalog.product(body, own).await?),
+            GET_ORDER => {
+                let id = Some(id).filter(|id| !id.is_empty());
+                return Ok(self.orders.order(id, caller, own).await?);
+            }
+            GET_CHECKOUT => {
+                let told = async {
+                    let found = self.checkouts.find(id, caller).await?;
+                    self.tell(&found, None, own).await
+                };
+                // Whatever goes wrong, its agent is told so in the form of the protocol.
+                return told.await.map_err(|why| Untold::Refused(why.told()));
+            }
             CREATE => {
                 let begin = self.checkouts.wants(body, asked.key, caller)?;
                 let caller = caller.ok_or_else(|| Failed("nobody begins a checkout".into()))?;
@@ -376,22 +569,28 @@ impl AgentCommerce {
         told.await
     }
 
-    fn rejected(&self, operation: &'static str, reason: String, platform: &Platform<'_>) -> Answer {
+    /// Tells of a request that is not signed, and gives back why.
+    pub fn rejected(
+        &self,
+        operation: &'static str,
+        reason: String,
+        platform: &Platform<'_>,
+    ) -> String {
         let of = [
-            ("transport", "rest".into()),
+            ("transport", platform.via.name().into()),
             ("operation", operation.into()),
             ("reason", label(&reason)),
         ];
         self.changes.rejected.add(1, &labels(of));
         tracing::warn!(
             r#type = "ucp.signed_write.rejected",
-            transport = "rest",
+            transport = platform.via.name(),
             operation,
-            reason,
+            reason = &*reason,
             agentProfileUrl = platform.address,
             "UCP signed write rejected."
         );
-        told(StatusCode::BAD_REQUEST, NOT_SIGNED, reason)
+        reason
     }
 
     fn unverified(
@@ -399,27 +598,27 @@ impl AgentCommerce {
         operation: &'static str,
         reason: String,
         platform: &Platform<'_>,
-    ) -> Answer {
+    ) -> String {
         let of = [
-            ("transport", "rest".into()),
+            ("transport", platform.via.name().into()),
             ("operation", operation.into()),
             ("reason", label(&reason)),
         ];
         self.changes.unverified.add(1, &labels(of));
         tracing::warn!(
             r#type = "ucp.signature_verification.failed",
-            transport = "rest",
+            transport = platform.via.name(),
             operation,
-            reason,
+            reason = &*reason,
             agentProfileUrl = platform.address,
             "UCP signature verification failed."
         );
-        told(StatusCode::BAD_REQUEST, NOT_SIGNED, reason)
+        reason
     }
 
     fn repeated(&self, operation: &'static str, result: &'static str, platform: &Platform<'_>) {
         let of = [
-            ("transport", "rest".into()),
+            ("transport", platform.via.name().into()),
             ("operation", operation.into()),
             ("result", result.into()),
         ];
@@ -427,7 +626,7 @@ impl AgentCommerce {
         if result == "conflict" {
             tracing::warn!(
                 r#type = "ucp.idempotency.conflict",
-                transport = "rest",
+                transport = platform.via.name(),
                 operation,
                 agentProfileUrl = platform.address,
                 "UCP idempotency conflict."
@@ -435,7 +634,7 @@ impl AgentCommerce {
         } else {
             tracing::info!(
                 r#type = "ucp.idempotency.replayed",
-                transport = "rest",
+                transport = platform.via.name(),
                 operation,
                 agentProfileUrl = platform.address,
                 "UCP idempotent response replayed."

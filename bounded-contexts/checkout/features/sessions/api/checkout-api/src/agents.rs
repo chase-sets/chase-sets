@@ -6,7 +6,7 @@
 mod changes;
 pub(crate) mod tools;
 
-pub use changes::Begin;
+pub use changes::{Begin, said_of};
 pub use tools::TOOLS;
 
 use crate::{

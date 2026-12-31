@@ -15,7 +15,7 @@ use chase_sets_agent_documents_api::envelope::{Message, error};
 use chase_sets_api_mounts::{Caller, Commits, Failed, launch::Checkout};
 use chase_sets_event_store::{Context, Trace};
 use chase_sets_projection_runner::js;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 const MANAGE: &str = "orders.manage";
@@ -26,6 +26,7 @@ const INVALID: &str = "invalid_request";
 const TOO_MANY: &str = "multiple_line_items_unsupported";
 const UNCOUNTED: &str = "invalid_quantity";
 const OTHER_UNIT: &str = "quantity_unit_mismatch";
+const UNKEYED: &str = "checkout_attempt_required";
 const GONE: &str = "item_unavailable";
 const OVER: &str = "checkout_expired";
 const NOT_CHANGED: &str = "line_items_update_unsupported";
@@ -99,6 +100,9 @@ impl AgentCheckouts {
         let [(listing, quantity)] = &lines[..] else {
             return Err(refused(TOO_MANY));
         };
+        if key.is_empty() {
+            return Err(refused(UNKEYED));
+        }
         let begin = Begin::new(listing.clone(), *quantity, &caller.account_id, key);
         begin.map_err(Untold::Failed)
     }
@@ -239,6 +243,14 @@ fn goes_on(found: &Found) -> Result<(), Untold> {
     Ok(())
 }
 
+/// What a tool's arguments say a checkout is of, as the body of a route would: `normalizeLineItems`. Null
+/// where they say something else.
+pub fn said_of(arguments: &Map<String, Value>) -> Value {
+    let is_only = arguments.keys().all(|name| name == "id" || name == "checkout");
+    let checkout = arguments.get("checkout").filter(|_| is_only);
+    checkout.cloned().unwrap_or_default()
+}
+
 /// `normalizeLineItems`: the Listing of each line and how many of it, or the code of what is wrong.
 fn lines(asked: &Value) -> Result<Vec<(String, f64)>, &'static str> {
     let asked = asked.as_object().ok_or(INVALID)?;
@@ -291,6 +303,24 @@ fn options(value: Option<&Value>) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_is_told_of_a_checkout_as_a_route_is() {
+        let line = json!({ "line_items": [{ "item": { "id": "lst_1" }, "quantity": 1 }] });
+        let of = |arguments: Value| lines(&said_of(arguments.as_object().unwrap()));
+        let one = Ok(vec![("lst_1".to_owned(), 1.0)]);
+        assert_eq!(of(json!({ "checkout": line })), one);
+        assert_eq!(of(json!({ "id": 1, "checkout": line })), one);
+        for wrong in [
+            json!({}),
+            json!({ "id": "chk_1" }),
+            json!({ "checkout": line, "more": 1 }),
+            json!({ "checkout": [] }),
+            line,
+        ] {
+            assert_eq!(of(wrong.clone()), Err(INVALID), "{wrong}");
+        }
+    }
 
     #[test]
     fn a_line_is_a_listing_and_how_many_of_it() {

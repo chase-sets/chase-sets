@@ -1,16 +1,21 @@
-//! What an agent that shops asks at `/ucp/v1`. Its platform has to be one this business can talk to, which is
+//! What an agent that shops asks at `/ucp/v1`, and at `/ucp/mcp` as tools. Its platform has to be one this business can talk to, which is
 //! settled before the context that knows the answer is asked.
 //! README.md says what stays with the TypeScript API.
 
 #[cfg(test)]
 mod incumbent_tests;
 mod profiles;
+mod protocol;
 mod signed;
+mod talk;
 mod validity;
 mod writes;
 
 use crate::{
-    agent_tools::{LONGEST, from_a_page, grants::Grants, grants_rule, kept::Kept, optional},
+    agent_tools::{
+        self, Here, LONGEST, Most, WIDGETS, from_a_page, grants::Grants, grants_rule, kept::Kept,
+        may, optional, places::Places,
+    },
     config::{IDENTITY, PLATFORM_CONTROL},
 };
 use chase_sets_agent_documents_api::{
@@ -24,7 +29,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_auth_webhook_dispatch_runner::send::Sender;
-use chase_sets_checkout_api::agents::{self as checkouts, AgentCheckouts, Untold};
+use chase_sets_checkout_api::agents::{self as checkouts, AgentCheckouts};
 use chase_sets_discovery_api::agents::{self as catalog, AgentCatalog};
 use chase_sets_event_store::{Pool, room};
 use chase_sets_ordering_api::agents::{self as orders, AgentOrders};
@@ -33,9 +38,10 @@ use corten::http::{Method, StatusCode};
 use opentelemetry::{KeyValue, global, metrics::Counter};
 use profiles::{Profiles, Unresolved};
 use serde_json::Value;
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
+use talk::Talk;
 use url::Url;
-use writes::{CANCEL, COMPLETE, CREATE, Counters, Platform, UPDATE};
+use writes::{Asked as Wanted, CANCEL, COMPLETE, CREATE, Counters, Platform, UPDATE, Via};
 pub use writes::{SETTINGS as CHANGES, window};
 
 /// The mount. It is no bounded context and has no database of its own.
@@ -51,6 +57,14 @@ const CHECKOUT: &str = "/ucp/v1/checkout-sessions/{id}";
 const COMPLETED: &str = "/ucp/v1/checkout-sessions/{id}/complete";
 const CANCELLED: &str = "/ucp/v1/checkout-sessions/{id}/cancel";
 const ORDER: &str = "/ucp/v1/orders/{id}";
+/// Every operation as a tool.
+const TALK: &str = "/ucp/mcp";
+
+const SEARCH_CATALOG: &str = "search_catalog";
+const LOOK_UP: &str = "lookup_catalog";
+const GET_PRODUCT: &str = "get_product";
+const GET_CHECKOUT: &str = "get_checkout";
+const GET_ORDER: &str = "get_order";
 
 /// What it takes to ask for something: `UCP_MCP_TOOLS`.
 struct Operation {
@@ -59,9 +73,9 @@ struct Operation {
     name: &'static str,
     /// What the agent's platform and this business both have to have.
     capability: &'static str,
-    /// Whether an agent may ask that names no platform.
+    /// Whether an agent may ask that names no platform. As a tool it may ask for each of them.
     is_open: bool,
-    /// Whether its platform has to sign it.
+    /// Whether its platform has to sign it. As a tool only the end of a checkout has to be.
     is_change: bool,
 }
 
@@ -99,35 +113,29 @@ static OPERATIONS: [Operation; 9] = [
     reads(
         Method::POST,
         SEARCH,
-        "search_catalog",
+        SEARCH_CATALOG,
         "dev.ucp.shopping.catalog.search",
         true,
     ),
     reads(
         Method::POST,
         LOOKUP,
-        "lookup_catalog",
+        LOOK_UP,
         "dev.ucp.shopping.catalog.lookup",
         true,
     ),
     reads(
         Method::POST,
         PRODUCT,
-        "get_product",
+        GET_PRODUCT,
         "dev.ucp.shopping.catalog.lookup",
         true,
     ),
-    reads(
-        Method::GET,
-        CHECKOUT,
-        "get_checkout",
-        ABOUT_CHECKOUTS,
-        false,
-    ),
+    reads(Method::GET, CHECKOUT, GET_CHECKOUT, ABOUT_CHECKOUTS, false),
     reads(
         Method::GET,
         ORDER,
-        "get_order",
+        GET_ORDER,
         "dev.ucp.shopping.order",
         false,
     ),
@@ -151,13 +159,22 @@ const fn larger(method: Method, path: &'static str) -> Relayed {
 }
 
 /// What each part of the answers has to be told.
-const PARTS: [&[Setting]; 6] = [
+const PARTS: [&[Setting]; 7] = [
     documents::SETTINGS,
     catalog::SETTINGS,
     checkouts::SETTINGS,
     orders::SETTINGS,
     profiles::SETTINGS,
     CHANGES,
+    PLACES,
+];
+
+/// How many calls of tools may run at once.
+const PLACES: &[Setting] = &[
+    may(agent_tools::SETTINGS[0]),
+    may(agent_tools::SETTINGS[1]),
+    may(agent_tools::SETTINGS[2]),
+    may(agent_tools::SETTINGS[3]),
 ];
 
 const COUNT: usize = {
@@ -204,6 +221,7 @@ pub static CONTEXT: Context = Context {
             optional(Method::PUT, CHECKOUT),
             optional(Method::POST, COMPLETED),
             optional(Method::POST, CANCELLED),
+            optional(Method::POST, TALK),
         ],
         relayed: &[
             from_a_page(Method::GET, PROFILE, "origin"),
@@ -230,6 +248,9 @@ pub static CONTEXT: Context = Context {
             from_a_page(Method::POST, CANCELLED, "origin"),
             from_a_page(Method::POST, CANCELLED, "sec-fetch-site"),
             larger(Method::POST, CANCELLED),
+            from_a_page(Method::POST, TALK, "origin"),
+            from_a_page(Method::POST, TALK, "sec-fetch-site"),
+            larger(Method::POST, TALK),
         ],
         projections: &[],
     },
@@ -246,7 +267,7 @@ pub static CONTEXT: Context = Context {
         PLATFORM_CONTROL,
     ],
     settings: &SETTINGS,
-    answers: |hosted| Arc::new(AgentCommerce::new(hosted)),
+    answers: |hosted| Arc::new(AgentCommerce::new(hosted, Path::new(WIDGETS))),
 };
 
 struct AgentCommerce {
@@ -263,10 +284,13 @@ struct AgentCommerce {
     kept: Kept,
     /// How far the time of a signature may be from now, in milliseconds.
     window: f64,
+    /// None where the places calls of tools have cannot be counted.
+    places: Option<Places>,
+    talk: Talk,
 }
 
 /// Why an agent's platform and this business do not come together.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Refused {
     status: StatusCode,
     code: &'static str,
@@ -303,22 +327,35 @@ impl From<Unresolved> for Refused {
 
 /// Which profile a request names in `UCP-Agent`: `readUcpRequestMeta`. None for a request without that
 /// header, and an error for one that does not name exactly one address.
-fn named(header: Option<&str>) -> Result<Option<(&str, Url)>, Refused> {
+fn named(header: Option<&str>) -> Result<Option<&str>, Refused> {
     let Some(header) = header else {
         return Ok(None);
     };
-    let one = match addresses(header)[..] {
-        [address] => Url::parse(address).ok().map(|url| (address, url)),
-        _ => None,
-    };
-    let one = one.filter(|(address, url)| {
-        js::trim(address) == *address
-            && url.scheme() == "https"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.fragment().is_none_or(str::is_empty)
-    });
-    one.map(Some).ok_or(Unresolved::Address.into())
+    match addresses(header)[..] {
+        [address] if is_profile(address) => Ok(Some(address)),
+        _ => Err(Unresolved::Address.into()),
+    }
+}
+
+/// `validProfileUrl`
+fn is_profile(address: &str) -> bool {
+    js::trim(address) == address
+        && Url::parse(address).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none_or(str::is_empty)
+        })
+}
+
+/// How an agent says for whom it asks.
+struct Introduction<'a> {
+    via: Via,
+    operation: &'a Operation,
+    /// The profile of its platform.
+    named: Result<Option<&'a str>, Refused>,
+    /// Whether it has two keys that are not the same.
+    has_two_keys: bool,
 }
 
 /// `/(?:^|[,;\s])profile="([^"]*)"/g`
@@ -356,7 +393,10 @@ fn speaks(profile: &Value, capability: &str) -> Result<(), Refused> {
 }
 
 impl AgentCommerce {
-    fn new(hosted: &Hosted) -> Self {
+    fn new(hosted: &Hosted, widgets: &Path) -> Self {
+        let most = Most::read(|name| hosted.setting(name));
+        let most = most.expect("the host does not start with another");
+        let streams = hosted.shared(Here::default).streams();
         let control = hosted.database(PLATFORM_CONTROL);
         Self {
             documents: Documents::new(hosted),
@@ -381,25 +421,27 @@ impl AgentCommerce {
             kept: Kept(control),
             window: window(|name| hosted.setting(name))
                 .expect("the host does not start with another"),
+            places: streams.map(|streams| Places { streams, most }),
+            talk: Talk::new(widgets, |name| hosted.setting(name).map(str::to_owned)),
         }
     }
 
     /// `negotiateUcpRequest`: what the named platform tells of itself, if they come together.
     async fn negotiate(
         &self,
-        named: Result<Option<(&str, Url)>, Refused>,
-        operation: &Operation,
+        by: &Introduction<'_>,
         caller: &str,
         grant: Option<&str>,
     ) -> Result<Result<Option<Arc<Value>>, Refused>, Failed> {
-        let address = match named {
-            Ok(Some((address, _))) => address,
-            Ok(None) if operation.is_open => return Ok(Ok(None)),
+        let may_be_unnamed = by.via == Via::Mcp || by.operation.is_open;
+        let address = match by.named {
+            Ok(Some(address)) => address,
+            Ok(None) if may_be_unnamed => return Ok(by.with_one_key().map(|()| None)),
             Ok(None) => return Ok(Err(Unresolved::Address.into())),
             Err(refused) => return Ok(Err(refused)),
         };
         let spoken = match self.profiles.resolve(address, caller).await {
-            Ok(profile) => speaks(&profile, operation.capability).map(|()| profile),
+            Ok(profile) => speaks(&profile, by.operation.capability).map(|()| profile),
             Err(why) => Err(why.into()),
         };
         if let (Ok(_), Some(grant)) = (&spoken, grant) {
@@ -409,30 +451,48 @@ impl AgentCommerce {
                 return Ok(Err(refused(StatusCode::FORBIDDEN, "profile_mismatch")));
             }
         }
-        Ok(spoken.map(Some))
+        Ok(spoken.and_then(|profile| by.with_one_key().map(|()| Some(profile))))
     }
 
-    /// `get_checkout`. Whatever goes wrong, its agent is told so in the form of the protocol.
-    async fn checkout(&self, id: &str, caller: Option<&Caller>, own: &str) -> Value {
-        let told = async {
-            let found = self.checkouts.find(id, caller).await?;
-            self.tell(&found, None, own).await
-        };
-        told.await.unwrap_or_else(Untold::told)
+    /// The same, where a refusal is counted and logged.
+    async fn introduced(
+        &self,
+        by: &Introduction<'_>,
+        caller: &str,
+        acting: Option<&Acting>,
+    ) -> Result<Result<Option<Arc<Value>>, Refused>, Failed> {
+        let grant = acting.and_then(|acting| acting.grant_id.as_deref());
+        let settled = self.negotiate(by, caller, grant).await?;
+        if let Err(Refused { code, .. }) = settled {
+            let operation = by.operation.name;
+            self.completed(by.via, operation, "error");
+            let named = by.named.ok().flatten();
+            let host = named.and_then(|address| Url::parse(address).ok());
+            tracing::warn!(
+                r#type = "ucp.negotiation.rejected",
+                transport = by.via.name(),
+                operation,
+                code,
+                profileHost = host.as_ref().and_then(Url::host_str),
+                "UCP profile negotiation rejected."
+            );
+        }
+        Ok(settled)
     }
 
-    fn completed(&self, operation: &'static str, status: &'static str) {
+    fn completed(&self, via: Via, operation: &'static str, status: &'static str) {
         let labels = [
-            ("transport", "rest"),
+            ("transport", via.name()),
             ("operation", operation),
             ("status", status),
         ];
         let labels = labels.map(|(name, value)| KeyValue::new(name, value));
         self.operations.add(1, &labels);
     }
+
     async fn shop(
         &self,
-        operation: &Operation,
+        operation: &'static Operation,
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
@@ -443,73 +503,87 @@ impl AgentCommerce {
             return Ok(read.map_or_else(|refused| refused, |_| Answer::relayed()));
         };
         let header = call.header("ucp-agent");
-        let named = named(header.as_deref());
-        let named_as = named.as_ref().ok().and_then(Option::as_ref);
-        let named_as = named_as.map(|(address, _)| *address);
-        let host = named.as_ref().ok().and_then(Option::as_ref);
-        let host = host.and_then(|(_, url)| url.host_str()).map(str::to_owned);
-        let grant = acting
-            .as_ref()
-            .and_then(|acting| acting.grant_id.as_deref());
-        let caller = call.address();
-        let settled = self.negotiate(named, operation, &caller, grant).await?;
-        let refused = match settled {
-            Ok(profile) if operation.is_change => {
-                let platform = Platform {
-                    address: named_as.unwrap_or_default(),
-                    profile: profile.as_deref().unwrap_or(&Value::Null),
-                };
-                return (self.change(operation, call, acting.as_ref(), platform, &own)).await;
-            }
-            settled => settled.err(),
+        let by = Introduction {
+            via: Via::Rest,
+            operation,
+            named: named(header.as_deref()),
+            has_two_keys: false,
         };
-        if let Some(Refused { status, code, wait }) = refused {
-            self.completed(operation.name, "error");
-            tracing::warn!(
-                r#type = "ucp.negotiation.rejected",
-                transport = "rest",
-                operation = operation.name,
-                code,
-                profileHost = host,
-                "UCP profile negotiation rejected."
-            );
-            let content = if wait.is_some() { TOO_MANY } else { code };
-            let answer = Answer::new(status, error(Message::error(code, content)));
-            return Ok(match wait {
-                Some(seconds) => answer.retry_after(seconds),
-                None => answer,
-            });
+        let acting = acting.as_ref();
+        let profile = match self.introduced(&by, &call.address(), acting).await? {
+            Ok(profile) => profile,
+            Err(refused) => {
+                let answer = Answer::new(refused.status, refused.told());
+                return Ok(refused.waits(answer));
+            }
+        };
+        let platform = by.platform(profile.as_deref());
+        if operation.is_change {
+            return self.change(operation, call, acting, platform, &own).await;
         }
-        let (id, caller) = (call.params.get("id"), call.caller.as_ref());
-        match operation.path {
-            CHECKOUT => {
-                let told = self.checkout(id, caller, &own).await;
-                // That it is busy the host tells of itself, so that its caller asks again.
-                if room::ran_short() {
-                    return Err(Failed("a checkout found no connection or no room".into()));
-                }
-                return Ok(Answer::ok(told));
+        let body = if operation.method == Method::GET {
+            Value::Null
+        } else {
+            match call.body.read().await.map(|sent| coerce::parse(&sent)) {
+                Ok(Some(asked)) => asked,
+                // What does not read as JSON here may in JavaScript.
+                Ok(None) => return Ok(Answer::relayed()),
+                Err(refused) => return Ok(refused),
             }
-            ORDER => return self.orders.order(id, caller, &own).await.map(Answer::ok),
-            _ => {}
+        };
+        let asked = Wanted {
+            operation,
+            id: call.params.get("id"),
+            body: Some(body),
+            key: "",
+            is_signed: false,
+            caller: call.caller.as_ref(),
+            trace: call.trace,
+            own: &own,
+            place: None,
+        };
+        self.at_once(asked, &platform).await.map(Answer::ok)
+    }
+}
+
+impl<'a> Introduction<'a> {
+    fn with_one_key(&self) -> Result<(), Refused> {
+        if self.has_two_keys {
+            let status = StatusCode::BAD_REQUEST;
+            return Err(refused(status, "idempotency_key_mismatch"));
         }
-        let asked = match call.body.read().await {
-            Ok(sent) => coerce::parse(&sent),
-            Err(refused) => return Ok(refused),
+        Ok(())
+    }
+
+    fn platform<'b>(&self, profile: Option<&'b Value>) -> Platform<'b>
+    where
+        'a: 'b,
+    {
+        Platform {
+            via: self.via,
+            address: self.named.ok().flatten(),
+            profile: profile.unwrap_or(&Value::Null),
+        }
+    }
+}
+
+impl Refused {
+    /// In the form of the protocol.
+    fn told(self) -> Value {
+        let content = if self.wait.is_some() {
+            TOO_MANY
+        } else {
+            self.code
         };
-        // What does not read as JSON here may in JavaScript.
-        let Some(asked) = asked else {
-            return Ok(Answer::relayed());
-        };
-        let found = match operation.path {
-            SEARCH => {
-                let trace = call.trace.as_ref();
-                self.catalog.search(&asked, &own, trace).await
-            }
-            LOOKUP => self.catalog.look_up(&asked, &own).await,
-            _ => self.catalog.product(&asked, &own).await,
-        };
-        found.map(Answer::ok)
+        error(Message::error(self.code, content))
+    }
+
+    /// The answer that says after how long to ask again.
+    fn waits(self, answer: Answer) -> Answer {
+        match self.wait {
+            Some(seconds) => answer.retry_after(seconds),
+            None => answer,
+        }
     }
 }
 
@@ -528,6 +602,7 @@ impl Answers for AgentCommerce {
             let mut known = OPERATIONS.iter();
             match known.find(|one| one.path == rule.path && one.method == rule.method) {
                 Some(operation) => self.shop(operation, call, acting).await,
+                None if rule.path == TALK => self.talk(call, acting).await,
                 None => {
                     let profile = self.documents.profile(|name| call.header(name));
                     Ok(profile.unwrap_or_else(Answer::relayed))
@@ -546,7 +621,7 @@ mod tests {
     fn a_request_names_one_address_or_none() {
         let told = |header| {
             let told = named(header);
-            told.map(|named| named.map(|(address, url)| (address.len(), url.to_string())))
+            told.map(|named| named.map(str::to_owned))
         };
         assert_eq!(told(None), Ok(None));
         for header in [
@@ -557,7 +632,7 @@ mod tests {
             r#"xprofile="https://other.example", profile="https://agent.example""#,
             r#"profile="https://agent.example" profile="unclosed"#,
         ] {
-            let expected = Ok(Some((21, "https://agent.example/".to_owned())));
+            let expected = Ok(Some("https://agent.example".to_owned()));
             assert_eq!(told(Some(header)), expected, "{header}");
         }
         for header in [

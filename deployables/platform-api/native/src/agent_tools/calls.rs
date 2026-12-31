@@ -76,6 +76,10 @@ impl Here {
         }
     }
 
+    pub fn streams(&self) -> Option<Streams> {
+        self.streams.clone()
+    }
+
     fn answers(&self, tool: &Tool) -> bool {
         self.routes.contains(&tool.same_as)
     }
@@ -307,6 +311,7 @@ impl Calls {
             actor: calling.asker.map(|asker| asker.caller.user_id.as_str()),
             grant: (calling.asker).and_then(|asker| asker.acting.grant_id.as_deref()),
             address: calling.address,
+            ..Principal::default()
         };
         let taken = match self.places.take(offer.kind, principal).await {
             Ok(taken) => taken,
@@ -393,25 +398,9 @@ impl Calls {
                 ..
             }) => {
                 let html = html.as_deref().unwrap_or_default();
-                let addresses = Addresses::new(calling.origin, &self.pictures);
-                let origins = if *is_cards {
-                    addresses.origins()
-                } else {
-                    vec![]
-                };
-                let text = if *is_cards {
-                    with_origins(html, &origins)
-                } else {
-                    html.to_owned()
-                };
-                let mut content = content(WIDGET, text);
-                let csp = json!({ "connectDomains": [], "resourceDomains": origins });
-                let meta = json!({
-                    "ui": { "csp": csp, "prefersBorder": true },
-                    "openai/widgetDescription": description,
-                });
-                content.insert("_meta".into(), meta);
-                ended(Ok(content.into()), contents, failure, None).await
+                let addresses = is_cards.then(|| Addresses::new(calling.origin, &self.pictures));
+                let page = page(uri, html, description, addresses);
+                ended(Ok(page), contents, failure, None).await
             }
             None => {
                 let call = self.for_context(offer, named, caller, calling);
@@ -594,7 +583,26 @@ async fn ended(
     })
 }
 
-/// `mcpWidgetResourceContent`: the widget with the origins its links and pictures may have.
+/// `mcpWidgetResourceContent`. `addresses` are those of the shop, for a widget that links to items.
+pub fn page(uri: &str, html: &str, description: &str, addresses: Option<Addresses>) -> Value {
+    let origins = addresses.map(Addresses::origins);
+    let text = match &origins {
+        Some(origins) => with_origins(html, origins),
+        None => html.to_owned(),
+    };
+    let csp = json!({ "connectDomains": [], "resourceDomains": origins.unwrap_or_default() });
+    json!({
+        "uri": uri,
+        "mimeType": WIDGET,
+        "text": text,
+        "_meta": {
+            "ui": { "csp": csp, "prefersBorder": true },
+            "openai/widgetDescription": description,
+        },
+    })
+}
+
+/// The widget with the origins its links and pictures may have.
 fn with_origins(html: &str, origins: &[String]) -> String {
     let origins = coerce::encode_uri_component(&stringify(&json!(origins)));
     let named = ORIGINS
