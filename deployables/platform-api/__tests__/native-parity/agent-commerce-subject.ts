@@ -61,7 +61,7 @@ const kept: readonly (readonly [address: string, profile: unknown, expires: stri
 export const profileGrants = ["SELECT, INSERT, UPDATE, DELETE ON platform_ucp_agent_profiles"];
 
 /** `keys` is what those say they sign with that agents and people come from. */
-export async function seedProfiles(control: PgQueryable, keys?: Readonly<Record<string, readonly object[]>>) {
+export async function seedProfiles(control: PgQueryable, keys?: Readonly<Record<string, readonly unknown[]>>) {
   for (const [profile_url, profile, expires_at] of kept)
     await insert(control, "platform_ucp_agent_profiles", {
       profile_url,
