@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -195,6 +196,7 @@ async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
   );
 
   const app = new Hono<CheckoutApiEnv>();
+  app.onError(errorHandler);
   app.use("*", async (c, next) => {
     c.set("actor", {
       sessionId: "ses_1",

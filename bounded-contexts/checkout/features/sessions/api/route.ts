@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { t } from "@chase-sets/localization";
+import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
 import { Hono } from "hono";
 import {
   DEFAULT_FRESH_WRITE_MAX_AGE_MS,
@@ -154,6 +155,39 @@ function errorCode(error: unknown) {
     return code;
   }
   return "validation_failed";
+}
+
+/**
+ * What a buyer is told when Checkout, or a context it asked, refused on purpose. Any other error is
+ * thrown on: the API's error handler logs it and answers 500, which tells the caller neither our own
+ * text nor that nothing happened.
+ */
+function refusalOf(error: unknown): Readonly<{ code: string; message: string }> {
+  if (error instanceof Error && error.name.endsWith("DomainError") && !isUnhandledVariant(error)) {
+    return { code: errorCode(error), message: error.message };
+  }
+
+  const answer = errorBody(error);
+  const status = errorStatus(error);
+  const code = errorCode(error);
+  const refused = status !== null && status >= 400 && status < 500 && status !== 408;
+  if (answer && (refused || code !== "validation_failed")) {
+    const message = answer.error?.message;
+    return {
+      code,
+      message:
+        typeof message === "string" && message.trim()
+          ? message
+          : t("checkout.features.sessions.api.route.request.failed"),
+    };
+  }
+
+  // Another change of the same checkout was saved first, so this one was not.
+  if (error instanceof Error && code === "concurrency_conflict") {
+    return { code, message: t("checkout.features.sessions.api.route.changed.meanwhile") };
+  }
+
+  throw error;
 }
 
 const savedCheckoutInstrumentUnavailableCode = "saved_checkout_instrument_unavailable" as const;
@@ -815,12 +849,12 @@ export function createAccountCheckoutSessionRoutes(
         201,
       );
     } catch (error) {
-      const code = errorCode(error);
-      if (code === "checkout_attempt_conflict") {
+      const refusal = refusalOf(error);
+      if (refusal.code === "checkout_attempt_conflict") {
         return c.json(checkoutAttemptConflictResponse(), 409);
       }
-      recordUnassignedFulfillmentFailure(checkoutObservabilityTelemetry, access.actor, code);
-      return c.json({ error: { code, message: errorMessage(error) } }, 400);
+      recordUnassignedFulfillmentFailure(checkoutObservabilityTelemetry, access.actor, refusal.code);
+      return c.json({ error: refusal }, 400);
     }
   });
 
@@ -934,7 +968,7 @@ export function createAccountCheckoutSessionRoutes(
         status: "shipping-option-selected",
       });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return c.json({ error: refusalOf(error) }, 400);
     }
   });
 
@@ -975,7 +1009,7 @@ export function createAccountCheckoutSessionRoutes(
         status: "authenticity-check-opt-in-selected",
       });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return c.json({ error: refusalOf(error) }, 400);
     }
   });
 
@@ -1022,7 +1056,7 @@ export function createAccountCheckoutSessionRoutes(
         status: "shipping-address-selected",
       });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return c.json({ error: refusalOf(error) }, 400);
     }
   });
 
@@ -1100,7 +1134,7 @@ export function createAccountCheckoutSessionRoutes(
         ...checkoutCommitMetadataFromSources([result]),
       });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return c.json({ error: refusalOf(error) }, 400);
     }
   });
 
@@ -1139,7 +1173,7 @@ export function createAccountCheckoutSessionRoutes(
         status: "optimization-goal-selected",
       });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return c.json({ error: refusalOf(error) }, 400);
     }
   });
 
@@ -1177,11 +1211,11 @@ export function createAccountCheckoutSessionRoutes(
         ...checkoutCommitMetadataFromSources([result]),
       });
     } catch (error) {
-      const code = errorCode(error);
-      if (code === "checkout_session_not_cancellable") {
-        return c.json({ error: { code, message: errorMessage(error) } }, 409);
+      const refusal = refusalOf(error);
+      if (refusal.code === "checkout_session_not_cancellable") {
+        return c.json({ error: refusal }, 409);
       }
-      if (errorMessage(error) === "Checkout session not found.") {
+      if (refusal.message === "Checkout session not found.") {
         return c.json(
           {
             error: {
@@ -1192,7 +1226,7 @@ export function createAccountCheckoutSessionRoutes(
           404,
         );
       }
-      return c.json({ error: { code, message: errorMessage(error) } }, 400);
+      return c.json({ error: refusal }, 400);
     }
   });
 
@@ -1682,14 +1716,15 @@ export function createAccountCheckoutSessionRoutes(
         return c.json(paymentStartPending, 409);
       }
 
-      const code = errorCode(error);
+      const refusal = refusalOf(error);
+      const { code } = refusal;
       recordActiveSessionStaleRecovery(checkoutObservabilityTelemetry, access.actor, code);
       recordAddressServiceabilityFailure(checkoutObservabilityTelemetry, access.actor, code);
       recordUnassignedFulfillmentFailure(checkoutObservabilityTelemetry, access.actor, code);
       recordUnsupportedCustomerEconomicsInput(checkoutObservabilityTelemetry, access.actor, code);
       recordDisabledSavedInstrumentFailure(checkoutObservabilityTelemetry, access.actor, code);
       return c.json(
-        { error: { code, message: errorMessage(error) } },
+        { error: refusal },
         code === unsupportedCustomerEconomicsInputCode ||
           code === savedCheckoutInstrumentUnavailableCode ||
           code === "payment_start_ambiguous" ||

@@ -74,6 +74,7 @@ beforeEach(async () => {
 });
 import { createAccountCartRoutes } from "../../cart/api/route";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { CheckoutSessionRow } from "../read-model/queries";
 import type { CheckoutObservabilityTelemetry } from "./checkout-observability-telemetry";
 
@@ -559,6 +560,97 @@ describe("checkout session routes", () => {
 
     expect(response.status).toBe(500);
     await expect(response.text()).resolves.not.toContain("validation_failed");
+  });
+
+  const sessionWrites = [
+    ["start", "/checkout-sessions", "createOfferIntent"],
+    ["shipping option", "/checkout-sessions/chk_1/shipping-option", "selectShippingOption"],
+    ["authenticity check", "/checkout-sessions/chk_1/authenticity-check-opt-in", "selectAuthenticityCheckOptIn"],
+    ["shipping address", "/checkout-sessions/chk_1/shipping-address", "setShippingAddress"],
+    ["preview", "/checkout-sessions/chk_1/fulfillment-preview", "recordFulfillmentPreview"],
+    ["optimization goal", "/checkout-sessions/chk_1/optimization-goal", "selectOptimizationGoal"],
+    ["cancel", "/checkout-sessions/chk_1/cancel", "readSessionForCancellation"],
+    ["confirm", "/checkout-sessions/chk_1/confirm", "setShippingAddress"],
+  ] as const;
+
+  async function failSessionWrite(path: string, service: keyof CheckoutSessionServices, error: unknown) {
+    const services = createServices({
+      [service]: vi.fn(async () => {
+        throw error;
+      }),
+    });
+    const app = buildApp(services);
+    app.onError(errorHandler);
+    return app.request(`/account${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entryAttemptKey: ENTRY_ATTEMPT_KEY,
+        source: {
+          type: "offer-intent",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          selectedOptions: [],
+          offerPriceAmount: "10.00",
+          offerPriceCurrencyCode: "USD",
+          quantity: 1,
+        },
+        shippingAddress,
+        fulfillmentPreviewRevision: "rev_1",
+        optimizationGoal: "lowest-total",
+        marketplaceCheckoutFeeQuoteFingerprint: "quote_1",
+      }),
+    });
+  }
+
+  describe.each(sessionWrites)("%s that does not go through", (_label, path, service) => {
+    it("answers a failure of ours with a logged 500 without its text", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        for (const error of [
+          new Error("connection to 10.0.0.7 refused"),
+          Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" }),
+          Object.assign(new Error("API error 503"), { status: 503, body: { error: { message: "upstream detail" } } }),
+        ]) {
+          log.mockClear();
+          const response = await failSessionWrite(path, service, error);
+          expect(response.status).toBe(500);
+          await expect(response.json()).resolves.toEqual({
+            error: { code: "internal_error", message: "Internal server error." },
+          });
+          expect(log.mock.calls.flat()).toContain(error);
+        }
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it("keeps the code and words of a refusal", async () => {
+      const refused = await failSessionWrite(path, service, new CheckoutDomainError("Choose another one.", "a_code"));
+      expect(refused.status).toBe(400);
+      await expect(refused.json()).resolves.toEqual({ error: { code: "a_code", message: "Choose another one." } });
+    });
+
+    it("says in our words that another change was saved first", async () => {
+      const error = Object.assign(new Error("Expected stream version 3, current 4."), { code: "concurrency_conflict" });
+      const response = await failSessionWrite(path, service, error);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "concurrency_conflict",
+          message: "Your checkout changed at the same time. Check it, then try again.",
+        },
+      });
+    });
+
+    it("never repeats a refusal that came without words", async () => {
+      const error = Object.assign(new Error("API error 404"), { status: 404, body: { error: { code: "not_found" } } });
+      const response = await failSessionWrite(path, service, error);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: { code: "validation_failed", message: "That didn't work. Check your checkout, then try again." },
+      });
+    });
   });
 
   it("emits signed-in buy checkout review telemetry without raw identifiers", async () => {
@@ -2259,7 +2351,8 @@ describe("checkout session routes", () => {
       }),
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(500);
+    await expect(response.text()).resolves.not.toContain("Inventory did not answer.");
     expect(services.recordCheckoutReservations).toHaveBeenCalledWith(
       { sessionId: "chk_1", accountId: "acc_buyer", reservations: [reservation] },
       expect.any(Object),
