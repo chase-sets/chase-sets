@@ -2770,7 +2770,12 @@ function createOAuthOptions(overrides: Partial<Parameters<typeof createUcpOAuthR
   } as unknown as Parameters<typeof createUcpOAuthRoutes>[0];
 }
 
-function createAuthorizationCodeDb(options: Readonly<{ rateLimitAttempts?: number }> = {}) {
+function createAuthorizationCodeDb(
+  options: Readonly<{
+    rateLimitAttempts?: number;
+    rateLimitAttemptsByKey?: Readonly<Record<string, number>>;
+  }> = {},
+) {
   const codes = new Map<string, Record<string, unknown>>();
   const clients = new Map<string, Record<string, unknown>>();
   const consents = new Map<string, Record<string, unknown>>();
@@ -2793,7 +2798,7 @@ function createAuthorizationCodeDb(options: Readonly<{ rateLimitAttempts?: numbe
         return {
           rows: keys.map((limit_key) => ({
             limit_key,
-            attempts: options.rateLimitAttempts ?? 1,
+            attempts: options.rateLimitAttemptsByKey?.[limit_key] ?? options.rateLimitAttempts ?? 1,
             retry_after_seconds: 60,
           })) as Row[],
           rowCount: keys.length,
@@ -3072,8 +3077,11 @@ function largestValidClientIdMetadata() {
   return { clientId, redirectUris, body };
 }
 
-async function consentFixture(redirectUri = "https://agent.example/callback") {
-  const db = createAuthorizationCodeDb();
+async function consentFixture(
+  redirectUri = "https://agent.example/callback",
+  db = createAuthorizationCodeDb(),
+  overrides: Partial<Parameters<typeof createUcpOAuthRoutes>[0]> = {},
+) {
   const base = createOAuthOptions();
   let currentActor: Awaited<ReturnType<typeof base.resolveActor>> = actor;
   const options = createOAuthOptions({
@@ -3083,6 +3091,7 @@ async function consentFixture(redirectUri = "https://agent.example/callback") {
       auth: { ...base.auth.auth, hashSecret: (value) => createHash("sha256").update(value).digest("hex") },
     },
     resolveActor: async () => currentActor,
+    ...overrides,
   });
   const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
   const registration = await registerClient(app, {
@@ -3182,6 +3191,59 @@ it("limits OAuth authorization address resolution by client address", async () =
   expect(response.headers.get("Retry-After")).toBeTruthy();
   expect(fetchClientIdMetadata).not.toHaveBeenCalled();
 });
+
+it("limits consent reads by signed-in user and refuses before client metadata resolution", async () => {
+  const fetchClientIdMetadata = vi.fn(async () => ({}));
+  const db = createAuthorizationCodeDb({
+    rateLimitAttemptsByKey: {
+      [attemptCountKey("auth.ucp-oauth.consent.user", "user:user_1")]: 31,
+      [attemptCountKey("auth.ucp-oauth.consent.user", "user:user_2")]: 1,
+    },
+  });
+  const fixture = await consentFixture("https://agent.example/callback", db, { fetchClientIdMetadata });
+  const firstToken = await fixture.start();
+  const refused = await fixture.app.request(`/ucp/oauth/consent?consent_token=${firstToken}`);
+  expect(refused.status).toBe(429);
+  await expect(refused.json()).resolves.toMatchObject({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(refused.headers.get("Retry-After")).toBeTruthy();
+  expect(fetchClientIdMetadata).not.toHaveBeenCalled();
+
+  fixture.setActor({ ...actor, sessionId: "sess_2", userId: "user_2" });
+  const secondToken = await fixture.start();
+  const allowed = await fixture.app.request(`/ucp/oauth/consent?consent_token=${secondToken}`);
+  expect(allowed.status).toBe(200);
+});
+
+it("limits consent POST by client address before resolving the client", async () => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 61 });
+  const fetchClientIdMetadata = vi.fn(async () => ({}));
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({ auth: { ...base.auth, db }, fetchClientIdMetadata });
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+  const response = await app.request("/ucp/oauth/authorize", {
+    method: "POST",
+    body: new URLSearchParams({ consent_token: "unused", decision: "approve" }),
+    headers: {
+      Origin: "http://localhost",
+      "Sec-Fetch-Site": "same-origin",
+      "X-Forwarded-For": "198.51.100.22",
+    },
+  });
+  expect(response.status).toBe(429);
+  await expect(response.json()).resolves.toMatchObject({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(response.headers.get("Retry-After")).toBeTruthy();
+  expect(fetchClientIdMetadata).not.toHaveBeenCalled();
+});
+
+function attemptCountKey(surface: string, key: string) {
+  return `${surface}:${createHash("sha256").update(key.trim()).digest("hex")}`;
+}
 
 function registerClient(
   app: Hono,
