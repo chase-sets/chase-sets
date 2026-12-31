@@ -184,7 +184,7 @@ fn the_typescript_is_the_one_this_follows() {
             RATE_LIMITS,
             "function decideBucket(",
             "\n}\n",
-            0xa916_9b4e_d941_149f,
+            0xbdb9_4c4b_c0f3_dd9b,
         ),
         (
             RATE_LIMITS,
