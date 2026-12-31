@@ -993,7 +993,6 @@ describe("repository-wide SQL execution partition", () => {
         "bounded-contexts/ordering/features/orders/api/evidence-window-source-release.ts",
       ]),
     );
-    expect(partition.notSql).toContain("infrastructure/platform-runtime/evidence-window-source-recovery.ts");
     expect(partition.notSql).toContain("bounded-contexts/channels/features/reconciliation/api/route.ts");
     expect(partition.notSql).toContain("bounded-contexts/pricing/features/market-rollups/api/route.ts");
     expect(

@@ -158,6 +158,22 @@ fn members(members: &[MemberPass]) -> String {
 
 /// One leased call of the host's, by name.
 async fn step(name: &str, at: [Endpoint<'_>; 3]) -> Result<String, Error> {
+    if name == "rest" {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        return Ok(name.into());
+    }
+    let mut at = at;
+    let name = match name.strip_prefix("unverified ") {
+        // A pass one of whose three databases is not the one it should be.
+        Some(which) => {
+            let i = ["source", "target", "control"]
+                .iter()
+                .position(|n| *n == which);
+            at[i.ok_or(Error::State)?].database_comment = Some("another database");
+            "run"
+        }
+        None => name,
+    };
     let [source, target, control] = at;
     let endpoints = Endpoints {
         source,
