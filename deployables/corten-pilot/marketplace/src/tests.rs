@@ -4884,6 +4884,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             vec![
                 item("7003001", "Pikachu", "printing-not-in-catalog", json!({"kind": "ignore"})),
                 item("7003002", "Eevee", "ignored", json!({"kind": "include-again"})),
+                item("7003004", "Mew", "not-read", json!({"kind": "ignore"})),
                 item("7003003", "Snorlax", "a-reason-from-later", json!({"kind": "ignore"})),
             ]
         } else {
@@ -5374,6 +5375,7 @@ async fn tcgplayer_listing_review_asks_one_raw_cards_question_and_keeps_held_lis
     let (_, _, held) = pilot.send(get(&format!("{SKU_REVIEW}?show=held"), Some("seller"))).await;
     for text in [
         "This printing isn&#39;t in the Chase Sets catalog for this item yet.",
+        "We couldn&#39;t get this listing&#39;s details from TCGplayer yet. We keep trying while your paired browser is open.",
         "You chose not to link this listing.",
         "We can&#39;t link this listing yet.",
         "Link this again",

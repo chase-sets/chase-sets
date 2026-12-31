@@ -15,6 +15,7 @@ import {
   type ChannelSkuReviewLookScope,
   type ChannelSkuReviewPageShown,
 } from "../domain/review-look";
+import { channelSkuTriesBeforeHeld } from "../domain/seller-copy";
 import { cardKeySql, cardWordsSql, setWordsSql } from "./card-key";
 
 export type ChannelSkuLinkState = "matching" | "matched" | "needs-you" | "excluded";
@@ -1256,7 +1257,7 @@ export async function seesEveryHeldChannelSku(
 /**
  * `awaitingForm` SKUs wait on the one account-level form question and are not in `needsYou`. A
  * matching SKU with neither facts nor a product to read counts as `excluded`: nothing is being
- * worked out for it.
+ * worked out for it. So does one whose details could not be read in many tries (`isUnreadChannelSku`).
  */
 export type ChannelSkuLinkCounts = Readonly<{
   matched: number;
@@ -1265,6 +1266,9 @@ export type ChannelSkuLinkCounts = Readonly<{
   excluded: number;
   matching: number;
 }>;
+
+/** `isUnreadChannelSku` of a row. */
+const unreadSql = `(state = 'matching' AND facts IS NULL AND attempts >= ${channelSkuTriesBeforeHeld})`;
 
 export async function countChannelSkuLinks(db: PgQueryable, accountId: string): Promise<ChannelSkuLinkCounts> {
   const result = await db.query<{
@@ -1275,13 +1279,14 @@ export async function countChannelSkuLinks(db: PgQueryable, accountId: string): 
     matching: string;
   }>(
     // Materialized, so whether a SKU is readable is worked out once per link.
-    `WITH link AS MATERIALIZED (SELECT ${columns} FROM inventory_channel_sku_links WHERE account_id = $1)
+    `WITH link AS MATERIALIZED (SELECT ${columns}, ${unreadSql} AS unread
+       FROM inventory_channel_sku_links WHERE account_id = $1)
      SELECT
        count(*) FILTER (WHERE state = 'matched' AND NOT ignored) AS matched,
        count(*) FILTER (WHERE state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored) AS needs_you,
        count(*) FILTER (WHERE state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored) AS awaiting_form,
-       count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable) AS excluded,
-       count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable) AS matching
+       count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable OR unread) AS excluded,
+       count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable AND NOT unread) AS matching
      FROM link`,
     [accountId],
   );
@@ -1311,6 +1316,7 @@ export async function listChannelSkuLinks(
          WHEN 'needs-you' THEN state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored
          WHEN 'awaiting-form' THEN state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored
          ELSE state = 'excluded' OR ignored
+           OR ${unreadSql}
            OR (state = 'matching' AND facts IS NULL AND NOT ${readableSql("inventory_channel_sku_links")}) END)
        AND ($3::text IS NULL OR (length(sku_id), sku_id) > (length($3::text), $3::text))
      ORDER BY length(sku_id), sku_id
