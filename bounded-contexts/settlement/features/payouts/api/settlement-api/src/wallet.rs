@@ -138,12 +138,14 @@ pub async fn spendable(db: &mut Session, wallet: &Value) -> Result<String, Stop>
 /// one without events.
 pub async fn folded(db: &mut Session, account: &str) -> Result<(Wallet, i64), StoreError> {
     let mut wallet = Wallet::default();
-    let version = fold_stream(db, &stream(account), |kind, payload| {
+    let stream = stream(account);
+    let version = fold_stream(db, &stream, |kind, payload| {
         wallet.apply(kind, payload).map_err(|_| StoreError::History)
     });
     let version = version.await.map_err(StoreError::Db)??;
     Ok((wallet, version))
 }
+
 /// `listWalletEntries`: as operators read them.
 pub async fn entries(db: &mut Session, account: &str, page: Page) -> Result<Value, DbError> {
     let total = count(db, ENTRY_COUNT, &[(&account, Type::TEXT)]).await?;
