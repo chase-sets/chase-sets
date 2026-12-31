@@ -549,6 +549,13 @@ export const contextManifest = {
       requiredDuringBootstrap: false,
       resetStrategy: "replay-only",
     },
+    {
+      projectionName: "platform-policy-document-projection",
+      sourceContextNames: ["pricing"],
+      ownedTables: ["platform_policy_documents", "platform_policy_document_history"],
+      requiredDuringBootstrap: false,
+      resetStrategy: "replay-only",
+    },
   ],
   hostPorts: [
     {

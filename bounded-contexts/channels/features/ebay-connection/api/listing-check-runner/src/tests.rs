@@ -34,12 +34,12 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "c2713a9f5e1b64fcec6b25228a15a455efa01d7d834b1a34d0469479f037ac89",
+        "c395fdcc699c95cdb1e9930e2b31c5f95c9435f38253a829ce9bdd342a3e4cc8",
     ),
     (
         "offer-details.ts",
         include_str!("../../../domain/offer-details.ts"),
-        "80be56f7caa8fb4802002b977802cc180812f3af57ce85aa8d7362f74fd1fc85",
+        "8532855f96d2e9c99a0f45066bdeb35c5a720386cb5194902d077414b45de909",
     ),
     (
         "legacy-listings.ts",
@@ -54,7 +54,7 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "listing-discovery.ts",
         include_str!("../../listing-discovery.ts"),
-        "688a00f91fbf6d8423d5444cc2a0a40a4aa5eb5e93b6a0c5321bf4cd5b4bfd00",
+        "98c9af2aa1e0ed92252fd1ea57646ae895c00eab0fe0a39eb9d8d6cf9465a0b9",
     ),
     (
         "provider-answers.ts",

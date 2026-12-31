@@ -67,7 +67,7 @@ export async function composeMarketObservations(pool: PgTransactionalPool, initi
               roleKey: "platform-admin",
               rolePermissions: ["catalog.manage"],
             }
-          : { kind: "denied", reason: "authority-unavailable" },
+          : { kind: "denied", reason: "not-platform-admin" },
     },
     {},
     market,

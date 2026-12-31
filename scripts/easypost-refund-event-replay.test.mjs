@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import {
   EASYPOST_REFUND_EVENT_REPLAY_CONFIRM,
   createEasyPostReplayHeaders,
@@ -110,6 +112,37 @@ describe("easypost refund event replay", () => {
       eventId: "evt_refundStatus202606030001",
       targetShipmentId: "shp_controlledParcel202606030001",
     });
+  });
+
+  it("reads every workflow input, and treats an empty one as not given", () => {
+    const workflow = new URL("../.github/workflows/marketplace-easypost-refund-event-replay.yml", import.meta.url);
+    const { env, run } = parseYaml(readFileSync(workflow, "utf8")).jobs["easypost-refund-event-replay"].steps.find(
+      ({ name }) => name === "Run EasyPost refund event replay",
+    );
+    const flags = [...run.matchAll(/(--[a-z-]+) "\$([A-Z_]+)"/g)];
+    const values = { ...env, MAX_PAGES: "7" };
+    const given = parseEasyPostRefundEventReplayArgs(
+      flags.flatMap(([, flag, name]) => [flag, values[name]]),
+      {},
+    );
+    expect(given).toMatchObject({
+      mode: values.REPLAY_MODE,
+      webhookUrl: values.WEBHOOK_URL,
+      eventId: values.EVENT_ID,
+      targetShipmentId: values.TARGET_SHIPMENT_ID,
+      targetRefundId: values.TARGET_REFUND_ID,
+      targetTrackingCode: values.TARGET_TRACKING_CODE,
+      startDatetime: values.START_DATETIME,
+      endDatetime: values.END_DATETIME,
+      maxPages: 7,
+      confirm: values.CONFIRM,
+    });
+    expect(flags).toHaveLength(Object.keys(values).length);
+    const empty = parseEasyPostRefundEventReplayArgs(
+      flags.flatMap(([, flag]) => [flag, ""]),
+      {},
+    );
+    expect(empty).toMatchObject({ mode: "dry-run", confirm: null, eventId: null, endDatetime: null, maxPages: 5 });
   });
 
   it("validates replay mode guardrails", () => {

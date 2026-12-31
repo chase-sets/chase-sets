@@ -478,7 +478,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and nine more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and those only it names. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -497,6 +497,21 @@ export const doksStagingNativeProjectionGroups = [
   "order-webhook",
   "account-closure",
   "magic-link-email",
+  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
+  // The coverage groups decide on what `payment-source` keeps.
+  "refund-basis",
+  "cancel-refund",
+  "support-refund",
+  "hold-release",
+  "payment-source",
+  "funding-source",
+  "coverage-reserve",
+  "coverage-recover",
+  // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
+  "sold-quantity",
+  "quantity-claims",
+  // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
+  "desired-state",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -532,7 +547,8 @@ export const doksProductionNativeJobs = [
   "work-signals.cleanup",
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
-// email, the work that sellers and operators start, and the check of what sellers' channels show.
+// email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
+// their Live exports, and the hourly sweep of rows that no context keeps.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -553,6 +569,9 @@ export const doksStagingNativeJobs = [
   "job:catalog.authoring-bulk-jobs.lane-1",
   "marketplace.unlisted-stock-work",
   "channels-drift-reconciliation",
+  "job:inventory.import-batch-jobs.lane-1",
+  "channels-live-export-snapshots",
+  "retention-sweeps",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -630,7 +649,7 @@ export const nativeApiContexts = {
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement"],
-  settlement: [],
+  settlement: ["identity"],
 };
 
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
