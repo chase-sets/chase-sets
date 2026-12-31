@@ -269,29 +269,36 @@ mod shipment {
         assert_eq!(buys(&failed), Ok(()));
         let voided = json!({ "refundStatus": "submitted", "refundReference": null });
         assert_eq!(buys(&with(labelled("pl_1"), VOIDED, voided)), Ok(()));
-        for refused in [
-            vec![],
-            vec![created()],
-            with(
-                vec![created()],
-                "fulfillment.shipment.packing-started",
-                json!({}),
+        let last = |history, kind| with(history, kind, json!({}));
+        let cannot = "You can't buy a label for this shipment because";
+        for (refused, why) in [
+            (vec![], None),
+            (vec![created()], Some("it isn't packed yet")),
+            (
+                last(vec![created()], "fulfillment.shipment.packing-started"),
+                Some("it isn't packed yet"),
             ),
-            labelled("pl_1"),
-            with(packed(), "fulfillment.shipment.cancelled", json!({})),
-            with(
-                labelled("pl_1"),
-                "fulfillment.shipment.dispatched",
-                json!({}),
+            (labelled("pl_1"), Some("it already has one")),
+            (
+                last(packed(), "fulfillment.shipment.cancelled"),
+                Some("it's cancelled"),
             ),
-            with(packed(), "fulfillment.shipment.exception-raised", json!({})),
+            (
+                last(labelled("pl_1"), "fulfillment.shipment.dispatched"),
+                Some("it already shipped"),
+            ),
+            (
+                last(packed(), "fulfillment.shipment.exception-raised"),
+                Some("a problem with it was reported"),
+            ),
         ] {
-            assert_eq!(
-                buys(&refused),
-                Err(Halt::Refused),
-                "{:?}",
-                refused.last().map(|fact| &fact.kind)
-            );
+            let why = why.map_or("Shipment not found.".into(), |why| {
+                format!("{cannot} {why}.")
+            });
+            let Err(Halt::Refused(said)) = buys(&refused) else {
+                panic!("not refused: {why}");
+            };
+            assert_eq!(said, why);
         }
         assert!(Shipment::fold(&[fact("fulfillment.shipment.unknown", json!({}))]).is_err());
         assert!(fold(&packed()).sold_by("acc_1"));
@@ -332,17 +339,31 @@ mod shipment {
             assert_eq!(attach(&packed(), &lacks), Err(Halt::Poisoned), "{field}");
         }
         // What the shipment's own command refuses.
-        for (field, value) in [
-            ("postageAmountCents", Value::Null),
-            ("postageAmountCents", json!(-1)),
-            ("postageAmountCents", json!(4.5)),
-            ("carrierName", json!(" ")),
-            ("postageCurrency", Value::Null),
-            ("purchasedAt", json!("soon")),
+        let cents = "Postage amount must be a known non-negative whole number of cents.";
+        for (field, value, why) in [
+            (
+                "postageAmountCents",
+                Value::Null,
+                "Postage amount must be known before a label can be attached.",
+            ),
+            ("postageAmountCents", json!(-1), cents),
+            ("postageAmountCents", json!(4.5), cents),
+            ("carrierName", json!(" "), "Carrier name is required."),
+            (
+                "postageCurrency",
+                Value::Null,
+                "Postage currency is required.",
+            ),
+            (
+                "purchasedAt",
+                json!("soon"),
+                "Label attachment must record a timestamp.",
+            ),
         ] {
             let mut wrong = bought();
             wrong[field] = value;
-            assert_eq!(attach(&packed(), &wrong), Err(Halt::Refused), "{field}");
+            let refused = Err(Halt::Refused(why));
+            assert_eq!(attach(&packed(), &wrong), refused, "{field}");
         }
     }
 
@@ -419,9 +440,20 @@ mod shipment {
         assert_eq!(failed(&packed(), " No such address. "), said);
         let again = with(packed(), UNBOUGHT, json!({}));
         assert_eq!(failed(&again, "No such address."), said);
-        assert_eq!(failed(&packed(), " "), Err(Halt::Refused));
-        for refused in [vec![created()], labelled("pl_1")] {
-            assert_eq!(failed(&refused, "No."), Err(Halt::Refused));
+        for (history, message, why) in [
+            (packed(), " ", "Label error message is required."),
+            (
+                vec![created()],
+                "No.",
+                "Shipments must be packed before a label can be purchased.",
+            ),
+            (
+                labelled("pl_1"),
+                "No.",
+                "Only shipments awaiting a label can record label purchase errors.",
+            ),
+        ] {
+            assert_eq!(failed(&history, message), Err(Halt::Refused(why)));
         }
     }
 
@@ -454,8 +486,10 @@ mod shipment {
         }
         let mut lacks = given("both");
         lacks["recipient"] = Value::Null;
-        assert_eq!(shipment.attach(&lacks, &bought()), Err(Halt::Refused));
+        assert_eq!(shipment.attach(&lacks, &bought()), Err(Halt::Refused("")));
     }
+
+    const SENT: &str = "Only attached labels can be voided before dispatch.";
 
     fn voided(status: &str) -> Value {
         json!({ "refundStatus": status, "refundReference": "rf_1", "voidedAt": AT })
@@ -511,9 +545,13 @@ mod shipment {
         // An answer the incumbent does not know is no answer.
         assert_eq!(void(&label, "not_applicable"), Err(Halt::Poisoned));
         // One it knows by another word, its shipment's command does not take.
-        assert_eq!(void(&label, "refund_successful"), Err(Halt::Refused));
+        let unknown = "Label refund status must be submitted, refunded, or rejected.";
+        assert_eq!(
+            void(&label, "refund_successful"),
+            Err(Halt::Refused(unknown))
+        );
         let sent = with(label, "fulfillment.shipment.dispatched", json!({}));
-        assert_eq!(void(&sent, "submitted"), Err(Halt::Refused));
+        assert_eq!(void(&sent, "submitted"), Err(Halt::Refused(SENT)));
     }
 
     #[test]
@@ -532,7 +570,8 @@ mod shipment {
         let after = fold(&with(both, REFUND, resolved("pl_1", "refunded")));
         let void = |status: &str| after.void(&request, Some("pl_1"), &voided(status));
         assert_eq!(void("refunded"), Ok(vec![]));
-        assert_eq!(void("rejected"), Err(Halt::Refused));
+        let other = "Shipment label refund already has a different terminal status.";
+        assert_eq!(void("rejected"), Err(Halt::Refused(other)));
     }
 
     #[test]
@@ -544,18 +583,22 @@ mod shipment {
         let label = labelled("pl_1");
         assert_eq!(voids(&label, &request, None), Ok(()));
         assert_eq!(voids(&label, &json!({}), Some("pl_1")), Ok(()));
-        assert_eq!(voids(&label, &request, Some("pl_2")), Err(Halt::Refused));
-        assert_eq!(voids(&packed(), &request, None), Err(Halt::Refused));
+        let foreign = Err(Halt::Refused(
+            "Postage provider label identity was not attached to this shipment.",
+        ));
+        assert_eq!(voids(&label, &request, Some("pl_2")), foreign);
+        assert_eq!(voids(&packed(), &request, None), foreign);
         let sent = with(
             labelled("pl_1"),
             "fulfillment.shipment.dispatched",
             json!({}),
         );
-        assert_eq!(voids(&sent, &request, None), Err(Halt::Refused));
+        assert_eq!(voids(&sent, &request, None), Err(Halt::Refused(SENT)));
         // A request that names no label contradicts what the incumbent writes.
         assert_eq!(voids(&label, &json!({}), None), Err(Halt::Poisoned));
         assert_eq!(voids(&label, &json!({}), Some(" ")), Err(Halt::Poisoned));
-        assert_eq!(voids(&label, &Value::Null, None), Err(Halt::Refused));
+        let unread = Err(Halt::Refused("Postage operation request is invalid."));
+        assert_eq!(voids(&label, &Value::Null, None), unread);
         assert_eq!(Kind::named("purchase-usps-label"), Some(Kind::Purchase));
         assert_eq!(Kind::named("void-label"), Some(Kind::Void));
         assert_eq!(Kind::named("orphan-label-void"), Some(Kind::Unused));
@@ -810,6 +853,73 @@ mod purchases {
     }
 
     #[test]
+    fn the_whole_price_is_held_once_and_again_only_when_that_hold_ran_out() {
+        let package = own();
+        let funds = Funds {
+            seller: "acc_1",
+            operation: "pop_1",
+            package: &package,
+        };
+        let hold = "hold_channel_label_pop_1";
+        let day = |of: &str| format!("2026-12-{of}.000Z");
+        let holding = |id: &str, until: &str| {
+            let payload = json!({
+                "accountId": "acc_1", "holdId": id, "amount": "4.50", "currencyCode": "usd",
+                "placedAt": day("20T10:00:00"), "expiresAt": until,
+            });
+            fact(wallet::HOLD_PLACED, payload)
+        };
+        let ended = |id: &str, why: &str| {
+            let payload = json!({
+                "accountId": "acc_1", "holdId": id, "amount": "4.50", "reason": why,
+                "releasedAt": day("20T11:00:00"),
+            });
+            fact(wallet::HOLD_RELEASED, payload)
+        };
+        let fold = |more: Vec<Fact>| {
+            let mut history = vec![opened(), entry("led_other", true, "4.50")];
+            history.extend(more);
+            Wallet::fold(&history).unwrap()
+        };
+        let at = day("20T12:00:00");
+        let reserve = |wallet: &Wallet| {
+            let (events, reserved) = funds.reserve(wallet, &at).unwrap();
+            (told(events), reserved)
+        };
+        let placed = |id: &str| format!("spend-hold-placed {id} 4.50 -");
+        let expired = |id: &str| format!("spend-hold-released {id} 4.50 expired");
+        assert_eq!(reserve(&fold(vec![])), (vec![placed(hold)], Reserved::Held));
+        let events = funds.reserve(&fold(vec![]), &at).unwrap().0;
+        assert_eq!(events[0].1["expiresAt"], day("21T12:00:00"));
+        // What it has an hour more is still its own.
+        let last = day("20T13:00:00");
+        let own_hold = fold(vec![holding(hold, &last)]);
+        assert_eq!(reserve(&own_hold), (vec![], Reserved::Held));
+        let ending = fold(vec![holding(hold, &day("20T12:59:59"))]);
+        let again = format!("{hold}_1");
+        assert_eq!(
+            reserve(&ending),
+            (vec![expired(hold), placed(&again)], Reserved::Held)
+        );
+        let gone = fold(vec![holding(hold, &last), ended(hold, "expired")]);
+        assert_eq!(reserve(&gone), (vec![placed(&again)], Reserved::Held));
+        // Its money went back, or it was charged: it is never held again.
+        for why in ["label-purchase-failed", "channel-label-purchased"] {
+            let over = fold(vec![holding(hold, &last), ended(hold, why)]);
+            assert_eq!(reserve(&over), (vec![], Reserved::Unavailable), "{why}");
+        }
+        let charged = fold(vec![entry("led_channel_label_pop_1", false, "1.00")]);
+        assert_eq!(reserve(&charged), (vec![], Reserved::Unavailable));
+        // Another purchase holds the money.
+        let other = fold(vec![holding("hold_channel_label_pop_2", &last)]);
+        assert_eq!(reserve(&other), (vec![], Reserved::Insufficient));
+        // A seller without a wallet gets one, and nothing is held in it.
+        let (events, reserved) = funds.reserve(&Wallet::default(), &at).unwrap();
+        assert_eq!((events.len(), events[0].0), (1, wallet::OPENED));
+        assert_eq!(reserved, Reserved::Insufficient);
+    }
+
+    #[test]
     fn a_stored_label_is_read_whole_or_not_at_all() {
         assert!(label(json!({ "providerMode": "test" })).is_test);
         for (field, wrong) in [
@@ -866,6 +976,7 @@ mod purchases {
 mod sql {
     use crate::{
         PROVIDER,
+        operation::*,
         postgres::{shipments::*, *},
     };
     use std::time::Duration;
@@ -1066,17 +1177,20 @@ mod sql {
 
     #[test]
     fn the_purchase_statements_are_the_incumbent_s() {
-        use crate::postgres::purchases::*;
+        use crate::{operation::VOID_LABEL, postgres::purchases::*};
         let authority = authority();
         let returns = include_str!("../../../../channel-fulfillment/read-model/return-labels.ts")
             .replace("\r\n", "\n");
         for (sql, text) in [(OPEN, &authority), (OPEN_RETURNS, &returns)] {
             assert!(text.contains(from(sql, "WHERE")), "{sql}");
         }
-        let columns = from(VOID, "INSERT INTO").split("SELECT").next().unwrap();
+        let columns = from(VOID_LABEL, "INSERT INTO")
+            .split("SELECT")
+            .next()
+            .unwrap();
         assert!(authority.contains(columns), "{columns}");
         // The authority over the order that the incumbent asks for in the same statement.
-        let bound = from(VOID, "SELECT 1 FROM fulfillment_channel")
+        let bound = from(VOID_LABEL, "SELECT 1 FROM fulfillment_channel")
             .split(')')
             .next()
             .unwrap();

@@ -87,6 +87,8 @@ const reasons: readonly (readonly [outcome: string, reason: string | null])[] = 
     "Too many MCP tool calls are already running. Retry shortly.",
     "This agent grant is sending writes too quickly. Retry after the rate-limit window.",
     "MCP tool call limiter is unavailable.",
+    "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.",
+    "This idempotency key was used before and its answer is no longer kept. Look up what that call did. The key will not run it again.",
     "Missing required OAuth scope: listings:write",
     "Missing required permission: listings.manage",
     "Confirmation is required for this tool.",

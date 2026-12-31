@@ -512,6 +512,7 @@ describe("the listing census budget", () => {
     expect(
       censusDeferral({ ...usage, appCalls: censusLimits.appCallsPerDay - censusLimits.callsPerCheck + 1 }, "review"),
     ).toBe("app-daily");
+    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay - 1 }, "manage")).toBeNull();
     expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay - 1 }, "adopt")).toBeNull();
     expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay }, "adopt")).toBe("seller-daily");
     expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "scan")).toBe("seller-cooldown");

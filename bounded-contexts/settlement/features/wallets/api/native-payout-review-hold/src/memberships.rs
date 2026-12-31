@@ -1,9 +1,9 @@
 //! Which accounts an operator belongs to, whichever one they are signed in to: `operator-accounts.ts`, with
 //! `createIdentityUserAccountsReader` of Identity. Nobody decides about money of their own.
 
-use crate::{NAME, one};
+use crate::NAME;
 use chase_sets_api_mounts::Failed;
-use chase_sets_event_store::{Param, Pool, Type};
+use chase_sets_event_store::{Param, Pool, Type, column};
 use serde_json::Value;
 
 pub const PROJECTION: &str = "identity-membership-projection";
@@ -85,7 +85,8 @@ async fn read(identity: &Pool, user: &str) -> Result<Value, Failed> {
         (&PROJECTION, Type::TEXT),
         (&checkpoints, Type::TEXT_ARRAY),
     ];
-    let told = one(&mut session, ACCOUNTS, &of).await?;
+    let rows = session.query(ACCOUNTS, &of).await?;
+    let told = rows.first().map(|row| column(row, 0)).transpose()?;
     Ok(told.unwrap_or_default())
 }
 

@@ -127,7 +127,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "    sweepBreachedPaymentDeadlines: async (",
             "    listPurchases: (",
-            0xc249_01b2_eacb_c981,
+            0x4575_9a81_5eb6_0724,
         ),
     ];
     let limits: &[(&str, &str, u64)] = &[
@@ -152,7 +152,7 @@ fn what_this_was_written_from_has_not_changed() {
         "    case \"MarkReadyForFulfillment\":",
         0xea4f_348f_1cdd_95a3,
     );
-    let worker = (from_start, to_end, 0xda22_a142_4556_0262);
+    let worker = (from_start, to_end, 0xcaf6_15fa_47c2_f6a2);
     for (source, parts) in [
         (include_str!("../../runtime.ts"), runtime),
         (include_str!("../../purchase-limits.ts"), limits),

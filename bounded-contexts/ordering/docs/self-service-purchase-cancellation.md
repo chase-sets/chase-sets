@@ -25,6 +25,8 @@ Payments consumes the order cancellation only when a captured payment exists. It
 
 Support remains the fallback owner after the cancellation window closes. Support may resolve a `buyer-cancel-request` with cancellation, refund, no action, or support review, and handles a seller's `seller-cannot-fulfill` case according to its flow catalog.
 
+An order whose whole payment was refunded, for example by a support decision, is closed by Ordering itself while its shipment is still `awaiting-package`. The job `ordering.refunded-order-cancellation` looks every minute and asks Payments whether completed refunds cover the order's whole share of the payment. It cancels with `support-cancel-order`, at least a minute after the refund completed. Payments then has nothing left to refund. Once packing has started, or after a partial refund, the order stays as it is.
+
 ## Read Model And UI
 
 The shared purchase and sale read model exposes whether self-service cancellation is available and why it is not available. Purchase and sale detail show the direct cancel action only during the window and otherwise route the account to Support. Sale detail requires confirmation that the buyer receives a full refund and the cancellation is recorded in the seller cancellation rate.

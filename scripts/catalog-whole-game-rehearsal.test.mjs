@@ -501,7 +501,8 @@ describe("whole-game repair regressions", () => {
       const visit = (node) => {
         if (
           ts.isIfStatement(node) &&
-          node.expression.getText(journeySource) === "isWholeGameJourneyScope(providerUatJourneyScope)"
+          node.expression.getText(journeySource) === "isWholeGameJourneyScope(providerUatJourneyScope)" &&
+          node.getText(journeySource).includes("automatic-retry-refused")
         )
           branch = node.getText(journeySource);
         ts.forEachChild(node, visit);
