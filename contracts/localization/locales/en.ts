@@ -5317,6 +5317,7 @@ export const englishTranslations = {
   "checkout.routes.sellCheckoutSession.estimate.line.listing": "New listing: {quantity} at {price} each",
   "checkout.routes.sellCheckoutSession.estimate.line.pays.later": "Pays when it sells",
   "checkout.routes.sellCheckoutSession.estimate.not.quoted": "Not quoted yet",
+  "checkout.routes.sellCheckoutSession.handoff.interrupted": "We couldn't finish this item. Check what happened to it before you try again.",
   "checkout.routes.sellCheckoutSession.handoff.not.attempted": "Not attempted.",
   "checkout.routes.sellCheckoutSession.meta.description": "Review guest seller contact, ship-from, payout setup, label preference, and sale readiness.",
   "checkout.routes.sellCheckoutSession.meta.title": "Seller Checkout | Chase Sets",

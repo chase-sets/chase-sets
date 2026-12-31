@@ -10,6 +10,7 @@ import {
 import type { SellListConfirmationSummary } from "../domain/domain";
 import { reviewedListingId } from "./reviewed-lines";
 import {
+  SellListReviewPlanStaleError,
   staleManagedOfferReviewError,
   staleReviewPlanError,
   type MarketplaceRequestApiClient,
@@ -159,8 +160,17 @@ export class SellListHandoffInterruptedError extends Error {
     public readonly reason: unknown,
     public readonly lines: readonly SellListHandoffLineResult[],
   ) {
-    super(reason instanceof Error ? reason.message : "Sell List handoff interrupted.");
+    super(refusalWords(reason) ?? t("checkout.routes.sellCheckoutSession.handoff.interrupted"));
   }
+}
+
+/** What the seller may read of why a line stopped: words written for them, never the text of a failure. */
+function refusalWords(reason: unknown): string | null {
+  if (reason instanceof SellListReviewPlanStaleError) return reason.message;
+  const isRefusal =
+    reason instanceof MarketplaceApiError &&
+    (reason.status < 500 || marketplaceErrorCode(reason) === "offer_order_admission_unavailable");
+  return (isRefusal && errorBodyMessage(reason.body)) || null;
 }
 
 function interruptedLineStatus(code: string, acceptedOfferCount: number): SellListHandoffLineResult["status"] {
@@ -279,12 +289,19 @@ export async function performMarketplaceHandoff(
         publishedListingCount += 1;
       }
     } catch (error) {
+      const words = refusalWords(error);
+      if (!words)
+        console.warn("[checkout] a Sell List confirm stopped part way", {
+          confirmationId,
+          lineId: line.line_id,
+          error: error instanceof Error ? error.message : String(error),
+        });
       throw new SellListHandoffInterruptedError(error, [
         ...lineOutcomes.map((outcome) => ({ lineId: outcome.lineId, status: outcome.status, detail: outcome.detail })),
         {
           lineId: line.line_id,
           status: interruptedLineStatus(marketplaceErrorCode(error), acceptedOfferIds.length),
-          detail: error instanceof Error ? error.message : "Handoff interrupted.",
+          detail: words ?? t("checkout.routes.sellCheckoutSession.handoff.interrupted"),
         },
         ...reviewedLines.slice(lineOutcomes.length + 1).map(({ line: pending }) => ({
           lineId: pending.line_id,
