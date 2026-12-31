@@ -97,6 +97,10 @@ export async function strike(
     await caught();
     await bench.native().stop("SIGKILL");
     bench.compare.note(`the caller of the host that died, ${name}`, await answer);
+  }).catch(async (error: unknown) => {
+    // Whoever asks next is not to be caught in it.
+    await undo();
+    throw error;
   });
   await until("the end of the write", async () => {
     const busy = await native.query<{ busy: boolean }>(
