@@ -20,6 +20,7 @@ export type CategoryListRow = Readonly<{
   parent_category_id: string | null;
   parent_category: unknown;
   display_order: number;
+  marketplace_facts?: unknown;
   updated_at: string;
 }>;
 

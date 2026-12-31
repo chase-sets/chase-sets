@@ -7,6 +7,7 @@ import type { InventoryChannelStockAllocationSetPayload } from "@chase-sets/even
 type Transport = Parameters<ProjectorHandlerMap[string]>[0];
 
 export const CATALOG_ITEM_STREAM_PREFIX = "catalog.item-";
+const CATALOG_CATEGORY_STREAM_PREFIX = "catalog.category-";
 
 export function buildChannelMarketplaceFactsProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   return {
@@ -28,6 +29,8 @@ export function buildChannelMarketplaceFactsProjectionHandlers(db: PgQueryable):
 
 export function buildChannelCatalogFactsProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   return {
+    "catalog.category.created": async (event) => projectCategoryFact(db, event, true),
+    "catalog.category.revised": async (event) => projectCategoryFact(db, event, false),
     "catalog.catalog-item.category-assigned": async (event) => projectCategory(db, event, true),
     "catalog.catalog-item.category-removed": async (event) => projectCategory(db, event, false),
     "catalog.catalog-item.external-product-reference-linked": async (event) =>
@@ -39,6 +42,33 @@ export function buildChannelCatalogFactsProjectionHandlers(db: PgQueryable): Pro
     "catalog.catalog-item.external-catalog-item-reference-unlinked": async (event) =>
       projectCatalogReference(db, event, "unlinked"),
   };
+}
+
+async function projectCategoryFact(db: PgQueryable, event: Transport, created: boolean): Promise<void> {
+  const categoryId = created
+    ? String(record(event.data).categoryId)
+    : extractIdFromStreamId(event.streamId, CATALOG_CATEGORY_STREAM_PREFIX);
+  const data = record(event.data);
+  const hasMarketplaceFacts = Object.prototype.hasOwnProperty.call(data, "marketplaceFacts");
+  const facts = data.marketplaceFacts;
+  const ebay =
+    facts && typeof facts === "object" && !Array.isArray(facts) ? (facts as Record<string, unknown>).ebay : null;
+  const gameName =
+    ebay && typeof ebay === "object" && !Array.isArray(ebay) ? (ebay as Record<string, unknown>).gameName : null;
+  await db.query(
+    `INSERT INTO channels_catalog_category_facts (category_id, ebay_game_name, updated_at, category_stream_version)
+     VALUES ($1,$2,$3,$4)
+     ON CONFLICT (category_id) DO UPDATE SET ebay_game_name=CASE WHEN $5 THEN EXCLUDED.ebay_game_name ELSE channels_catalog_category_facts.ebay_game_name END,
+       updated_at=EXCLUDED.updated_at, category_stream_version=EXCLUDED.category_stream_version
+     WHERE channels_catalog_category_facts.category_stream_version < EXCLUDED.category_stream_version`,
+    [
+      categoryId,
+      typeof gameName === "string" ? gameName : null,
+      event.timing.recordedAt,
+      event.streamVersion,
+      hasMarketplaceFacts,
+    ],
+  );
 }
 
 export function buildChannelInventoryFactsProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {

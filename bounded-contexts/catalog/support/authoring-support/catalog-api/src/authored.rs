@@ -66,6 +66,10 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     /// Whether one that was never published can be archived.
     const DRAFTS_END: bool = false;
 
+    /// Puts in what the event that made or revised a record left unsaid. `before` is what the
+    /// record said until then.
+    fn unsaid(_said: &mut Map<String, Value>, _before: Option<&Map<String, Value>>) {}
+
     /// Reads a body, before anyone looks at the record.
     fn sent(body: &Value) -> Result<Self, Refused>;
 
@@ -140,20 +144,24 @@ impl<K: Kind> Serialize for Written<K> {
 impl<K: Kind> Record for Written<K> {
     fn after(now: Option<Self>, kind: &str, payload: &Value) -> Option<Self> {
         let events = K::EVENTS;
-        let written = |id, status| {
+        let written = |id, status, before: Option<&Map<String, Value>>| {
+            let mut said = payload.as_object()?.clone();
+            K::unsaid(&mut said, before);
             Some(Self {
                 id,
                 status,
-                said: payload.as_object()?.clone(),
+                said,
                 kind: PhantomData,
             })
         };
         let Some(now) = now else {
             let id = payload.get(K::ID.1)?.as_str()?.to_owned();
-            return written(id, Status::Draft).filter(|_| kind == events.created);
+            return written(id, Status::Draft, None).filter(|_| kind == events.created);
         };
         let status = match kind {
-            kind if kind == events.revised => return written(now.id, now.status),
+            kind if kind == events.revised => {
+                return written(now.id, now.status, Some(&now.said));
+            }
             kind if kind == events.published => Status::Active,
             kind if kind == events.deprecated => Status::Deprecated,
             kind if kind == events.archived => Status::Archived,

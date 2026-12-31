@@ -184,6 +184,7 @@ fn the_statements_are_the_incumbent_text() {
         "category.parent_category_id && parentCategoryName",
         "? JSON.stringify({ categoryId: category.parent_category_id, name: parentCategoryName })",
         "category.display_order,",
+        "JSON.stringify(category.marketplace_facts ?? {}),",
         "category.updated_at,",
         r#"(await loadNameMap(db, "catalog_categories", "category_id", "name", [category.parent_category_id])).get("#,
         r#"await refreshCategoryPageRow(db, "catalog_admin_category_list_pages", category, parentCategoryName);"#,

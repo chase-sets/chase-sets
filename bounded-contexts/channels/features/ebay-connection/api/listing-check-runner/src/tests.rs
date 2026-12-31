@@ -64,7 +64,7 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "new-listing.ts",
         include_str!("../../../../ebay-publication/domain/new-listing.ts"),
-        "ad7cffcc9cfde232d4590b5cae93d38f637676d5fb1562c4498ad28de163a5f6",
+        "b979ff3b63447f5d6e9a26b331f8089836c2b666b27b66cd3b02ad4406d9977d",
     ),
     (
         "new-listings.ts",
