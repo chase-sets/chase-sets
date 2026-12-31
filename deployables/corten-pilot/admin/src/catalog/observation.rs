@@ -141,6 +141,8 @@ pub struct PromotionResult {
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct PromotionOutcome {
+    /// Missing in a merge candidate's job, which an address can name too.
+    #[serde(default)]
     pub observation_id: String,
     pub status: String,
     #[serde(default)]

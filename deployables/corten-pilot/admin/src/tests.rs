@@ -3413,7 +3413,8 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
 /// a changed provider product; `obs_set`, an observed YGOJSON set reference, stored without image
 /// URLs; `obs_done`, a promoted one. Promoting `obs_held` is refused by a rollout control (403), as
 /// the API answers it, and the preview of `obs_blocked` says what stands in the way. Its jobs are
-/// `job_queued`, `job_failed` and `job_promoted`, each for `obs_product`.
+/// `job_queued`, `job_failed` and `job_promoted`, each for `obs_product`, `job_late`, which failed for
+/// `obs_done`, and `job_merge`, a merge candidate's.
 fn observation(id: &str, status: &str) -> Value {
     let normalized = match id {
         "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "providerProductId": "pp_9",
@@ -3464,16 +3465,24 @@ fn observation_api(method: &Method, rest: &str, body: &str) -> Option<Response> 
             _ => return None,
         });
     }
-    if let Some(job @ ("job_queued" | "job_failed" | "job_promoted")) = rest.strip_prefix("bulk-jobs/") {
+    if let Some(job @ ("job_queued" | "job_failed" | "job_promoted" | "job_late" | "job_merge")) = rest.strip_prefix("bulk-jobs/")
+    {
         let (status, came_to, reason) = match job {
             "job_queued" => ("queued", None, Value::Null),
-            "job_failed" => ("completed", Some("failed"), json!("The card has no category.")),
+            "job_failed" | "job_late" => ("completed", Some("failed"), json!("The card has no category.")),
+            // A merge candidate's job names candidates.
+            "job_merge" => {
+                let outcomes = json!([{ "candidateId": "cand_1", "status": "promoted", "reason": null }]);
+                let job = json!({ "jobId": job, "status": "completed", "candidateIds": ["cand_1"],
+                    "result": { "requested": 1, "outcomes": outcomes }, "errorMessage": null });
+                return Some(Json(job).into_response());
+            }
             _ => ("completed", Some("promoted"), Value::Null),
         };
-        let outcome = came_to.map(|came_to| json!({ "observationId": "obs_product", "status": came_to, "reason": reason }));
+        let id = if job == "job_late" { "obs_done" } else { "obs_product" };
+        let outcome = came_to.map(|came_to| json!({ "observationId": id, "status": came_to, "reason": reason }));
         let result = outcome.map(|outcome| json!({ "requested": 1, "outcomes": [outcome] }));
-        let job =
-            json!({ "jobId": job, "status": status, "observationIds": ["obs_product"], "result": result, "errorMessage": null });
+        let job = json!({ "jobId": job, "status": status, "observationIds": [id], "result": result, "errorMessage": null });
         return Some(Json(job).into_response());
     }
     let (id, action) = rest.split_once('/').map_or((rest, None), |(id, action)| (id, Some(action)));
@@ -7662,8 +7671,13 @@ async fn an_observation_says_how_the_job_that_promotes_it_stands() {
     let (_, _, html) = pilot.send(get(&at("obs_product", "job_promoted"), Some("staff"))).await;
     assert!(html.contains("Source observation promoted") && !html.contains(promote), "{html}");
 
-    // A job of another observation, and one the API does not tell this viewer.
-    for (id, job) in [("obs_card", "job_failed"), ("obs_card", "job_unknown")] {
+    // It failed, and another job has promoted the observation since.
+    let (_, _, html) = pilot.send(get(&at("obs_done", "job_late"), Some("staff"))).await;
+    assert!(!html.contains("This observation was not promoted") && !html.contains(promote), "{html}");
+
+    // A job of another observation, one the API does not tell this viewer, and a merge candidate's.
+    for job in ["job_failed", "job_unknown", "job_merge"] {
+        let id = "obs_card";
         let (status, _, html) = pilot.send(get(&at(id, job), Some("staff"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         assert!(!html.contains("This observation") && html.contains(promote), "{html}");

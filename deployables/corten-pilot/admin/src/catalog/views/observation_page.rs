@@ -107,6 +107,8 @@ pub fn observation_page<'a>(
                     Some(Standing::Promoted) => {
                         <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><p>{t.obs_promoted()}</p></Alert>
                     }
+                    // Another job has promoted it since.
+                    Some(Standing::Stopped(_)) if o.status == "promoted" => {}
                     Some(Standing::Stopped(reason)) => {
                         <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                             <p>{p.integrations_promote_one_stopped()}</p>
