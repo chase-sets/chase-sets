@@ -39,7 +39,7 @@ const RERUN_HORIZON_MS = 30 * DAY_MS + DAY_MS;
 const SPLIT_TOPOLOGY = "api-other/v1";
 const TWO_SHARD_TOPOLOGY = "api-other-sharded/v1";
 const SHARDED_TOPOLOGY = "api-other-three-shards/v1";
-const PARTITIONED_TOPOLOGY = "two-api-three-other/v1";
+const PARTITIONED_TOPOLOGY = "two-api-four-other/v1";
 const LEGACY_TOPOLOGY = "monolithic/v1";
 // Runs created before the workflow had a topology's jobs cannot be observations of it.
 // Reading them would exhaust the scan cap before the first such cohort exists.
@@ -66,6 +66,7 @@ const jobNames = new Map([
       "DB Profile Tests (other-1)",
       "DB Profile Tests (other-2)",
       "DB Profile Tests (other-3)",
+      "DB Profile Tests (other-4)",
     ],
   ],
 ]);

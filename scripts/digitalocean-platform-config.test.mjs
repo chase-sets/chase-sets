@@ -5494,7 +5494,7 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("runs both API partitions and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+  it("runs both API partitions and all four shards of the other DB workspaces, and refuses an unknown matrix group", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
     expect(step.env).toEqual({
@@ -5516,9 +5516,10 @@ cat "$GITHUB_OUTPUT"`,
     for (const [family, shard, count, timeout] of [
       ["api", 1, 2, 600000],
       ["api", 2, 2, 600000],
-      ["other", 1, 3, 900000],
-      ["other", 2, 3, 900000],
-      ["other", 3, 3, 900000],
+      ["other", 1, 4, 900000],
+      ["other", 2, 4, 900000],
+      ["other", 3, 4, 900000],
+      ["other", 4, 4, 900000],
     ]) {
       const result = run(`${family}-${shard}`);
       expect(result.status, result.stderr).toBe(0);
@@ -5532,7 +5533,7 @@ cat "$GITHUB_OUTPUT"`,
         `--command-timeout-ms=${timeout}`,
       ]);
     }
-    for (const group of ["", "api", "api-3", "other", "other-4", "discovery-parity"]) {
+    for (const group of ["", "api", "api-3", "other", "other-5", "discovery-parity"]) {
       const result = run(group);
       expect(result.status, group).toBe(1);
       expect(result.stdout, group).toBe("");
