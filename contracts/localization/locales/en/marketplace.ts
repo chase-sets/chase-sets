@@ -158,6 +158,12 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
     "Bulk price updates are not available with the current settings.",
   "marketplace.features.listings.api.route.error.evidenceInvalid": "Check the listing photos and try again.",
+  "marketplace.features.listings.api.route.error.photoViewGone":
+    "One of these photos isn't on the listing any more, so nothing was saved. Look at the photos again.",
+  "marketplace.features.listings.api.route.error.photoViewTaken":
+    "Another photo is chosen for the same view, so nothing was saved. Choose one photo for each view.",
+  "marketplace.features.listings.api.route.error.photoViewSamePicture":
+    "This is the same picture as another photo, and one picture can't show two views. Nothing was saved. Add another photo.",
   "marketplace.features.listings.api.route.error.photosBusy":
     "Too many photos are being processed right now. Try again in a minute.",
   "marketplace.features.listings.api.route.error.photosTooSlow":

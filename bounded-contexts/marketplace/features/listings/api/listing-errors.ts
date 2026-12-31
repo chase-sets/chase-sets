@@ -8,6 +8,7 @@ import {
 } from "../domain/listing-error";
 import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-price-update-policy";
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
+import { ListingPhotoViewError } from "../domain/photo-views";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
 import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error-contract";
 import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
@@ -102,6 +103,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
         return null;
     }
   }
+  if (error instanceof ListingPhotoViewError) return error.code;
   if (error instanceof ListingPhotosBusyError) return "photos-busy";
   if (error instanceof ListingPhotosTooSlowError) return "photos-too-slow";
   if (error instanceof MarketplaceAttemptError)
@@ -131,7 +133,9 @@ export function listingErrorResponse(error: unknown, allowed: readonly ListingEr
       ? { currentEvidenceReadiness: error.currentReadiness }
       : error instanceof MarketplaceSalesFeeQuoteStaleError
         ? { currentQuote: error.currentQuote }
-        : {};
+        : error instanceof ListingPhotoViewError
+          ? { photoId: error.photoId }
+          : {};
   return new Response(JSON.stringify({ error: { code: entry.code, message: t(entry.copy), ...details } }), {
     status: entry.status,
     headers: { "Content-Type": "application/json", ...(code === "photos-busy" ? { "Retry-After": "60" } : {}) },
