@@ -528,6 +528,26 @@ describe("postgres event store", () => {
       "catalog.category-",
       25,
     ]);
+    expect(queries[1].sql).toContain("event_type, payload, metadata");
+  });
+
+  it("does not select the payloads for a readAll that asks for none", async () => {
+    const queries: { sql: string; params: readonly unknown[] }[] = [];
+    const store = createPostgresEventStore({
+      pool: {
+        query: async (sql: string, params: readonly unknown[] = []) => {
+          queries.push({ sql, params });
+          return { rows: sql.includes("append_fence") ? [{ head: "100" }] : [] };
+        },
+      } as never,
+    });
+
+    await store.readAll({ afterGlobalPosition: "42" as never, limit: 25, omitPayloads: true });
+
+    expect(queries).toHaveLength(2);
+    expect(queries[1].sql).toContain("event_type, '{}'::jsonb AS payload, metadata");
+    expect(queries[1].sql).not.toContain("event_type, payload");
+    expect(queries[1].params).toEqual(["42", "100", 25]);
   });
 
   it.each(["", "007", "-1", "1.0", "not-a-position"])(

@@ -1880,6 +1880,8 @@ jobs:
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
           # The preview's marketplace host routes only the API; there is no payout setup page.
           STRIPE_MONEY_SMOKE_MARKETPLACE_WEB: absent
+          # Pauses an Offer that does not exist: shows that the API reaches the control database, and stores nothing.
+          SMOKE_OFFER_PAUSE: "true"
           PLATFORM_API_BASE_URL: https://${{ steps.preview_domains.outputs.marketplace_domain }}
           PLATFORM_AUTH_BASE_URL: https://${{ steps.preview_domains.outputs.marketplace_domain }}
         run: pnpm run stripe:money-smoke -- --edge-check --seller-flow

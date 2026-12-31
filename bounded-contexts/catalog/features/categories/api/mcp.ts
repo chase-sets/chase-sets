@@ -8,12 +8,15 @@ import type { CategoryId } from "../../../ids";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
-import type { CategoryCommand } from "../domain/domain";
+import { normalizeCategoryMarketplaceFacts, type CategoryCommand } from "../domain/domain";
 import type { CategoryListRow } from "../read-model/queries";
 import type { CategoryServices } from "./runtime";
 
 const categoryId = z.string().transform((value) => parseTypedIdBoundary(value, "ctg", "categoryId"));
 const localizedText = z.strictObject({ defaultLocale: z.string(), values: z.record(z.string(), z.string()) });
+const marketplaceFacts = z.strictObject({
+  ebay: z.strictObject({ gameName: z.string() }).optional(),
+});
 const query = z.strictObject({
   search: z.string().optional(),
   status: z.string().optional(),
@@ -35,6 +38,7 @@ const metadataInput = lifecycleInput.extend({
   key: z.string(),
   name: localizedText,
   displayOrder: z.int32().optional(),
+  marketplaceFacts: marketplaceFacts.optional(),
 });
 const parentCategoryId = z.string().nullable();
 const createInput = metadataInput.extend({
@@ -63,6 +67,9 @@ function categoryMetadata(input: z.output<typeof createInput> | z.output<typeof 
     name: coerceLocalizedTextMap(input.name),
     parentCategoryId: input.parentCategoryId,
     displayOrder: input.displayOrder,
+    ...(input.marketplaceFacts === undefined
+      ? {}
+      : { marketplaceFacts: normalizeCategoryMarketplaceFacts(input.marketplaceFacts) }),
   };
 }
 
@@ -79,6 +86,7 @@ function categorySnapshot(row: CategoryListRow, counts: ReadonlyMap<string, numb
     parentCategoryId: row.parent_category_id,
     parentCategory: row.parent_category,
     displayOrder: row.display_order,
+    marketplaceFacts: row.marketplace_facts,
     updatedAt: row.updated_at,
   };
 }

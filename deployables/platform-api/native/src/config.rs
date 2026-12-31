@@ -13,6 +13,7 @@ use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNIN
 use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
+use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_stripe::{
@@ -410,6 +411,7 @@ impl Config {
                         AGENT_DOCUMENTS,
                         AGENT_TOOLS,
                         OPERATOR_SESSION,
+                        webhooks::NAME,
                     ];
                     !without.contains(name)
                 });
@@ -435,6 +437,8 @@ impl Config {
             PublicKeys::read(keys)
                 .map_err(|why| ConfigRefused::UnusableSetting(SIGNING_KEYS, why))?;
         }
+        webhooks::Settings::read(|name| settings.get(name).map(String::as_str))
+            .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
@@ -673,6 +677,44 @@ mod tests {
             );
             let said = format!("{refused} {refused:?}");
             assert!(!said.contains("sealed") && !said.contains("merchant-1"));
+        }
+    }
+
+    #[test]
+    fn a_provider_s_secret_is_needed_and_never_shown() {
+        let started = |more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, webhooks::NAME)], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let databases = started(&[]).unwrap().databases.urls;
+        let databases: Vec<_> = databases.into_keys().collect();
+        let needed = ["auth", "identity", "notifications", "platform-operations"];
+        assert_eq!(databases, needed);
+        let twilio = ("MOBILE_MESSAGING_PROVIDER", "twilio");
+        let token = ("TWILIO_AUTH_TOKEN", "sealed");
+        let told = started(&[twilio, token]).unwrap();
+        assert_eq!(told.settings[token.0], token.1);
+        let said = format!("{told:?}");
+        assert!(said.contains(token.0) && !said.contains(token.1), "{said}");
+        for (more, wrong) in [
+            (&[twilio][..], token.0),
+            (&[("MOBILE_MESSAGING_PROVIDER", "sealed")], twilio.0),
+            (
+                &[
+                    twilio,
+                    token,
+                    ("TWILIO_WEBHOOK_SIGNATURE_REQUIRED", "false"),
+                ],
+                "TWILIO_WEBHOOK_SIGNATURE_REQUIRED",
+            ),
+        ] {
+            let refused = started(more).unwrap_err();
+            assert!(matches!(refused, ConfigRefused::UnusableSetting(name, _) if name == wrong));
+            assert!(!format!("{refused} {refused:?}").contains(token.1));
         }
     }
 

@@ -11,6 +11,8 @@ components:
         memory: "1408Mi"
       limits:
         memory: "1408Mi"
+    envOverrides:
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
       enabled: true
@@ -49,6 +51,7 @@ components:
         - "DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS"
         - "DISCOVERY_SEARCH_EMBEDDINGS"
         - "DISCOVERY_SEARCH_RESCUE"
+        - "SES_EVENT_TOPIC_ARN"
         - "STRIPE_PUBLISHABLE_KEY"
         - "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"
         - "VOYAGE_API_KEY"
