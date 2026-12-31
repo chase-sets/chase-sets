@@ -35,8 +35,9 @@ The selected account strategy changes these operations:
 | --- | --- | --- |
 | Create account | `POST /v1/accounts` with controller properties for dashboard-none and application ownership | `POST /v2/core/accounts` with recipient transfer capability, application responsibilities, and `dashboard: "none"` |
 | Retrieve account | `GET /v1/accounts/:id` | `GET /v2/core/accounts/:id` with recipient configuration, requirements, and defaults included |
+| Payout destinations | In the account answer (`external_accounts`) | `GET /v1/accounts/:id/external_accounts`, which Stripe keeps for v2 accounts |
 | Update contact email | `POST /v1/accounts/:id` form body | `POST /v2/core/accounts/:id` JSON body |
-| Readiness event | `account.updated` | `v2.core.account[requirements].updated` or `v2.core.account.updated` |
+| Readiness event | `account.updated` | `v2.core.account[requirements].updated` or `v2.core.account.updated`, and `account.external_account.created`, `updated` or `deleted` for a changed payout destination |
 
 These differences are implemented in `infrastructure/stripe-connect/index.ts:627-766`; the v1 controller-property payload is at `:637-656`, the v2 recipient payload is at `:720-755`, and the strategy selection is at `:770`. The API’s required webhook report follows the same selector (`deployables/platform-api/src/config.ts:335-346`, `:682-768`).
 
@@ -80,7 +81,7 @@ Operations should close these items after the v2 rollout:
 - [ ] Record Stripe approval and the separately tracked v2 proof references; do not store raw provider payloads or sensitive account data in the repository or issue comments.
 - [ ] Inventory every non-null `settlement_payout_readiness_pages.provider_reference`; classify each account as v2-compatible, deliberately retired/replaced, or blocked for manual review. Include dashboard and responsibility posture in the redacted operations record.
 - [ ] Set the staging `STRIPE_CONNECT_ACCOUNTS_API` variable to `v2`, redeploy both API and worker, verify startup health, and verify that the configured Connect readiness events are the v2 events.
-- [ ] Before production, configure `v2.core.account[requirements].updated` and `v2.core.account.updated`; retain `payout.paid` and `payout.failed`. Remove the v1 `account.updated` destination only after no v1 runtime or intentionally retained v1 account depends on it. Because the current parser is selected rather than dual, use a controlled rollout and perform a readiness refresh after deployment.
+- [ ] Before production, configure `v2.core.account[requirements].updated` and `v2.core.account.updated`, and add the three `account.external_account.*` events to the Connect webhook endpoint; retain `payout.paid` and `payout.failed`. Remove the v1 `account.updated` destination only after no v1 runtime or intentionally retained v1 account depends on it. Because the current parser is selected rather than dual, use a controlled rollout and perform a readiness refresh after deployment.
 - [ ] Set the active production GitHub variable to `v2` and confirm the landing-only production path is not being used as evidence of the live posture. Redeploy API and worker and verify the actual runtime environment.
 - [ ] Run a post-flip readiness refresh for all retained provider references; investigate every v2 retrieval, setup-session, transfer, payout, and webhook failure before declaring migration complete.
 - [ ] Remove temporary staging v1 proof overrides and update the private launch/evidence record so it no longer describes v1 as the selected production posture.

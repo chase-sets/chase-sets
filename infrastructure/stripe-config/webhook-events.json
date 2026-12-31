@@ -26,7 +26,13 @@
   ],
   "connectAccounts": {
     "v1": ["account.updated"],
-    "v2": ["v2.core.account[requirements].updated", "v2.core.account.updated"]
+    "v2": [
+      "v2.core.account[requirements].updated",
+      "v2.core.account.updated",
+      "account.external_account.created",
+      "account.external_account.updated",
+      "account.external_account.deleted"
+    ]
   },
   "connectMoneyMovement": ["payout.paid", "payout.failed"]
 }

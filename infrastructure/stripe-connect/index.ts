@@ -53,6 +53,17 @@ type StripeConnectAccountApiStrategy = Readonly<{
   handlesReadinessWebhook: (eventType: string) => boolean;
 }>;
 
+type StripeExternalAccount = Readonly<{
+  id?: string | null;
+  object?: string | null;
+  bank_name?: string | null;
+  last4?: string | null;
+  currency?: string | null;
+  country?: string | null;
+  default_for_currency?: boolean | null;
+  status?: string | null;
+}>;
+
 type StripeAccountResponse = Readonly<{
   id?: string;
   metadata?: Readonly<Record<string, string>> | null;
@@ -60,18 +71,7 @@ type StripeAccountResponse = Readonly<{
   email?: string | null;
   payouts_enabled?: boolean | null;
   external_accounts?: Readonly<{
-    data?:
-      | readonly Readonly<{
-          id?: string | null;
-          object?: string | null;
-          bank_name?: string | null;
-          last4?: string | null;
-          currency?: string | null;
-          country?: string | null;
-          default_for_currency?: boolean | null;
-          status?: string | null;
-        }>[]
-      | null;
+    data?: readonly StripeExternalAccount[] | null;
   }> | null;
   capabilities?: Readonly<{
     payouts?: string | null;
@@ -495,13 +495,18 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
   };
 }
 
+/** Payouts are in US dollars, so they go to the default for that currency. */
+function isPayoutDefault(destination: StripeExternalAccount) {
+  return destination.default_for_currency === true && destination.currency?.toLowerCase() === "usd";
+}
+
 function payoutDestinationFingerprint(account: StripeAccountResponse) {
   const destinations = [...(account.external_accounts?.data ?? [])]
     .filter((destination) => destination.object === "bank_account" || destination.object === "card")
     .sort((left, right) => {
-      const leftDefault = left.default_for_currency === true ? 0 : 1;
-      const rightDefault = right.default_for_currency === true ? 0 : 1;
-      return leftDefault - rightDefault || String(left.id ?? "").localeCompare(String(right.id ?? ""));
+      const rank = (destination: StripeExternalAccount) =>
+        isPayoutDefault(destination) ? 0 : destination.default_for_currency === true ? 1 : 2;
+      return rank(left) - rank(right) || String(left.id ?? "").localeCompare(String(right.id ?? ""));
     });
   const destination = destinations[0];
   const id = destination?.id?.trim();
@@ -545,7 +550,9 @@ function accountReferenceFromReadinessWebhook(
   event: StripeEventEnvelope,
   object: Record<string, unknown> | null | undefined,
 ) {
-  const references = [object?.id, event.related_object?.id, event.account];
+  // An event about a bank account or card has that as its object, and names the account it belongs to beside it.
+  const isAboutDestination = event.type?.startsWith("account.external_account.") === true;
+  const references = isAboutDestination ? [event.account] : [object?.id, event.related_object?.id, event.account];
 
   for (const reference of references) {
     const normalized = typeof reference === "string" ? reference.trim() : "";
@@ -712,12 +719,36 @@ export function createStripeConnectMoneyMovementGateway(
       include.set("include[1]", "requirements");
       include.set("include[2]", "defaults");
 
-      return stripeRequest<StripeAccountResponse>(
-        `/v2/core/accounts/${encodeURIComponent(providerReference)}?${include.toString()}`,
-        {
-          method: "GET",
-        },
-      );
+      const [account, externalAccounts] = await Promise.all([
+        stripeRequest<StripeAccountResponse>(
+          `/v2/core/accounts/${encodeURIComponent(providerReference)}?${include.toString()}`,
+          {
+            method: "GET",
+          },
+        ),
+        listExternalAccounts(providerReference),
+      ]);
+      return { ...account, external_accounts: externalAccounts };
+    }
+
+    /**
+     * The bank accounts and cards an account can be paid out to. A v2 account doesn't carry them; Stripe's v1 list has
+     * them for accounts of both APIs. An answer that can't be read is an error, never an account without a
+     * destination, so the caller records nothing and asks again.
+     */
+    async function listExternalAccounts(providerReference: string) {
+      const listed: StripeListResponse<StripeExternalAccount> | null = await stripeRequest<
+        StripeListResponse<StripeExternalAccount>
+      >(`/v1/accounts/${encodeURIComponent(providerReference)}/external_accounts?limit=100`, { method: "GET" });
+      const data = Array.isArray(listed?.data) ? (listed.data as readonly StripeExternalAccount[]) : null;
+      const isWhole = listed?.has_more === false || (listed?.has_more === true && data?.some(isPayoutDefault) === true);
+      if (!data || !isWhole || data.some((destination) => !destination.id?.trim())) {
+        throw new ProviderAdapterError(
+          "provider_unavailable",
+          "Stripe did not say which payout destinations the account has.",
+        );
+      }
+      return { data };
     }
 
     async function updateAccountContactEmail(
@@ -788,7 +819,11 @@ export function createStripeConnectMoneyMovementGateway(
       },
       updateAccountContactEmail,
       handlesReadinessWebhook: (eventType) =>
-        eventType === "v2.core.account[requirements].updated" || eventType === "v2.core.account.updated",
+        eventType === "v2.core.account[requirements].updated" ||
+        eventType === "v2.core.account.updated" ||
+        eventType === "account.external_account.created" ||
+        eventType === "account.external_account.updated" ||
+        eventType === "account.external_account.deleted",
     };
   }
 

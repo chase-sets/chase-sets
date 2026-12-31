@@ -68,7 +68,12 @@ describe("Stripe webhook event registry", () => {
   });
 
   it("derives the v1 webhook-endpoint Connect list from the registry without v2 names", () => {
-    expect(stripeV1ConnectWebhookEvents("v2")).toEqual(webhookEventRegistry.connectMoneyMovement);
+    expect(stripeV1ConnectWebhookEvents("v2")).toEqual([
+      "account.external_account.created",
+      "account.external_account.updated",
+      "account.external_account.deleted",
+      ...webhookEventRegistry.connectMoneyMovement,
+    ]);
     expect(stripeV1ConnectWebhookEvents("v1")).toEqual([
       ...webhookEventRegistry.connectAccounts.v1,
       ...webhookEventRegistry.connectMoneyMovement,

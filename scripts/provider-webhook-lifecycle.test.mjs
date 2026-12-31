@@ -254,11 +254,17 @@ describe("provider webhook lifecycle", () => {
     expect(methods).toEqual(["POST", "POST", "DELETE"]);
   });
 
-  it("sends the v2-mode Connect endpoint only money-movement events", async () => {
+  it("sends the v2-mode Connect endpoint payout destination and money-movement events", async () => {
     const calls = await createWithRecordedCalls({ stripeConnectAccountsApi: "v2" });
 
     expect(new URLSearchParams(calls[1].init.body).get("connect")).toBe("true");
-    expect(enabledEvents(calls[1])).toEqual(["payout.paid", "payout.failed"]);
+    expect(enabledEvents(calls[1])).toEqual([
+      "account.external_account.created",
+      "account.external_account.updated",
+      "account.external_account.deleted",
+      "payout.paid",
+      "payout.failed",
+    ]);
     expect(enabledEvents(calls[0])).toEqual(STRIPE_DELIVERABLE_PAYMENT_WEBHOOK_EVENTS);
     expectNoV2EventsSentToV1Endpoints(calls);
   });
@@ -266,7 +272,13 @@ describe("provider webhook lifecycle", () => {
   it("defaults to the v2 posture when no Connect Accounts API is selected", async () => {
     const calls = await createWithRecordedCalls({});
 
-    expect(enabledEvents(calls[1])).toEqual(["payout.paid", "payout.failed"]);
+    expect(enabledEvents(calls[1])).toEqual([
+      "account.external_account.created",
+      "account.external_account.updated",
+      "account.external_account.deleted",
+      "payout.paid",
+      "payout.failed",
+    ]);
     expectNoV2EventsSentToV1Endpoints(calls);
   });
 
