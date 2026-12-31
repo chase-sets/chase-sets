@@ -48,6 +48,21 @@ const inIndex = (n: number, title: string, change: Row = {}): Row => ({
   updated_at: ago(n * hour),
   ...change,
 });
+/** What a search may name in words: a condition, a grading company and a grade. */
+const named = [
+  ["chc_seed_condition_mint", "dim_seed_condition", "Mint", { code: "mint" }],
+  ["chc_seed_grading_company_psa", "dim_seed_grading_company", "PSA", { code: "psa" }],
+  ["chc_seed_grade_gem_mint_10", "dim_seed_grade", "Gem Mint 10", { code: "gem-mint-10", numeric_value: "10" }],
+] as const;
+const terms = [
+  [searched.pikachu, "pikachu"],
+  [searched.reversed, "pikachu"],
+  [searched.charizard, "charizard"],
+  [searched.charizard, "vmax"],
+  [searched.odd, "wartortle"],
+  [searched.oddlyAsked, "blastoise"],
+  [searched.alone, "lonely"],
+] as const;
 const itemRows: readonly Row[] = [
   inIndex(searched.pikachu, "Pikachu", {
     subtitle: "Scarlet & Violet",
@@ -120,8 +135,8 @@ const itemRows: readonly Row[] = [
     category_slugs: ["pokemon"],
     tags: ["fire"],
     set_code: "cel",
-    card_number: "020/189",
-    field_values_text: "020/189 cel",
+    card_number: "20",
+    field_values_text: "020 189 cel",
     reference_filter_values: [ofSet("ref-sv1")],
     blueprint_id: card,
     field_filter_values: [printing(""), printing("Second")],
@@ -129,7 +144,7 @@ const itemRows: readonly Row[] = [
   inIndex(searched.odd, "Wartortle", {
     slug: "",
     category_names: ["Odd"],
-    category_slugs: '"odd"',
+    category_slugs: ["odd"],
     tags: {},
     image_urls: '"none"',
     product_asset_sets: {},
@@ -138,7 +153,10 @@ const itemRows: readonly Row[] = [
     blueprint_id: "bpr_seed_magic_card_print",
     title_i18n: "5",
   }),
-  inIndex(searched.alone, "Lonely", { image_fallback: '"text"' }),
+  inIndex(searched.alone, "Lonely", {
+    image_fallback: '"text"',
+    dimension_filter_values: named.map(([optionId, dimensionId]) => may(dimensionId, optionId)),
+  }),
   inIndex(searched.sold, "Pikachu of old", { status: "archived", category_slugs: ["pokemon"] }),
   // The same distance from the first one, so that their titles decide, and then their ids.
   inIndex(searched.tied, "\u00c9clair", { category_slugs: ["pokemon"] }),
@@ -166,6 +184,7 @@ const options = [
   ["opt_gold", "dim_label", "Gold", { applies_when: [asks("dim_grade", "opt_ten")] }],
   ["opt_blank", "dim_finish", ""],
   ["opt_odd", "dim_odd", "Odd", { applies_when: { odd: true } }],
+  ...named,
 ] as const;
 function asks(dimensionId: string, ...optionIds: readonly string[]) {
   return { dimensionId, optionIds };
@@ -290,6 +309,7 @@ export async function seedSearch(db: PgQueryable) {
       })),
     ],
     ["discovery_search_catalog_reference_records", references],
+    ["discovery_search_item_identity_terms", terms.map(([n, term]) => ({ catalog_item_id: item(n), term }))],
     ["discovery_market_listings", listings],
     [
       "discovery_slug_redirects",
@@ -308,7 +328,8 @@ export async function seedSearch(db: PgQueryable) {
     `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, reference_filter_values, tags, updated_at)
       SELECT 'many-' || lpad(n::text, 3, '0'), 'many-' || n, 'Many ' || n % 7, 'active', $2::jsonb, '["many"]', $3
       FROM generate_series(1, $1::integer) AS n`,
-    [many, JSON.stringify([ofSet("ref-many")]), ago(day)],
+    // To the millisecond, as events are recorded and as a page after another one asks for them.
+    [many, JSON.stringify([ofSet("ref-many")]), ago(day).replace("456Z", "Z")],
   );
   await db.query(
     `UPDATE discovery_search_items SET

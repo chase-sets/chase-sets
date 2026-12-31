@@ -23,13 +23,14 @@ const AMOUNTS: [&str; 5] = [
 ];
 const OUNCES: &str = "parcelIncludedOunces";
 
-/// The six rates as the order records them, and the four a standard shipment
-/// is priced by.
+/// The six rates as the order records them, and as a shipment is priced by them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rates {
     pub snapshot: Value,
     letter: Cents,
-    parcel: Cents,
+    standard: Cents,
+    expedited: Cents,
+    priority: Cents,
     ounce: Cents,
     included: f64,
 }
@@ -67,18 +68,25 @@ impl Rates {
             .and_then(Value::as_f64)
             .filter(|ounces| ounces.fract() == 0.0 && (0.0..=1000.0).contains(ounces))
             .ok_or(Stop::Poison)?;
-        let [letter, parcel, _, _, ounce] = amounts;
+        let [letter, standard, expedited, priority, ounce] = amounts;
         Ok(Self {
             letter,
-            parcel,
+            standard,
+            expedited,
+            priority,
             ounce,
             included,
             snapshot,
         })
     }
 
-    /// `defaultShippingQuotePolicy`'s base amount for a standard package plan.
-    pub fn quote(&self, plan: &Value) -> Result<Cents, Stop> {
+    /// `defaultShippingQuotePolicy`'s base amount for a package plan.
+    pub fn quote(&self, option: &str, plan: &Value) -> Result<Cents, Stop> {
+        let parcel = match option {
+            "priority" => self.priority,
+            "expedited" => self.expedited,
+            _ => self.standard,
+        };
         let packages = plan["packages"].as_array().ok_or(Stop::Shape)?;
         Cents::sum(
             packages
@@ -93,7 +101,7 @@ impl Rates {
                     // Whole and never negative. One too large to convert is over
                     // the limit on money too, unless an extra ounce is free.
                     let extra = (ounces - self.included).max(0.0);
-                    self.parcel.plus(self.ounce.times(extra as i64)?)
+                    parcel.plus(self.ounce.times(extra as i64)?)
                 })
                 .collect::<Result<Vec<_>, _>>()?,
         )
@@ -121,17 +129,21 @@ mod tests {
         let letter = json!({"packages": [{"mailpieceClass": "letter"}]});
         let launch = Rates::stored(None).unwrap();
         let stored = Rates::stored(Some(document())).unwrap();
-        for (rates, plan, amount) in [
-            (&launch, &letter, "1.49"),
-            (&launch, &parcel(4.0), "4.99"),
-            (&launch, &parcel(7.0), "5.95"),
-            (&stored, &letter, "2.00"),
-            (&stored, &parcel(1.0), "6.00"),
-            (&stored, &parcel(12.0), "7.00"),
+        for (rates, option, plan, amount) in [
+            (&launch, "standard", &letter, "1.49"),
+            (&launch, "standard", &parcel(4.0), "4.99"),
+            (&launch, "standard", &parcel(7.0), "5.95"),
+            (&launch, "expedited", &parcel(7.0), "8.45"),
+            (&launch, "priority", &parcel(4.0), "9.99"),
+            (&stored, "priority", &letter, "2.00"),
+            (&stored, "standard", &parcel(1.0), "6.00"),
+            (&stored, "standard", &parcel(12.0), "7.00"),
+            (&stored, "expedited", &parcel(12.0), "8.00"),
         ] {
-            assert_eq!(rates.quote(plan).unwrap().to_string(), amount);
+            let quoted = rates.quote(option, plan).unwrap();
+            assert_eq!(quoted.to_string(), amount, "{option}");
         }
-        assert_eq!(launch.quote(&parcel(1e30)), Err(Stop::Poison));
+        assert_eq!(launch.quote("standard", &parcel(1e30)), Err(Stop::Poison));
         assert_eq!(stored.snapshot, document());
     }
 

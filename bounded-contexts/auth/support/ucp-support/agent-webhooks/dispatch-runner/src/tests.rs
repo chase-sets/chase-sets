@@ -1,5 +1,6 @@
 use super::*;
-use crate::destination::{GLOBAL_V6, Reach, SPECIAL_V4, SPECIAL_V6, public};
+use crate::destination::Reach;
+use chase_sets_platform_runtime::outbound::{GLOBAL_V6, SPECIAL_V4, SPECIAL_V6, public};
 use std::net::IpAddr;
 use url::Url;
 

@@ -2,6 +2,7 @@ import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
+  ebayListingPhotosWaitingSql,
   ebayListingStockWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
@@ -629,6 +630,27 @@ export const NATIVE_JOBS = Object.freeze({
     usesEbay: true,
     ebayListingSetting: "stock",
   }),
+  // Channels: brings the photos of a seller's eBay listings into the draft listings of the same cards. It reads eBay and
+  // its picture servers, and stores what it makes of each photo with Marketplace's.
+  "job:channels.ebay-listing-photos.lane-1": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    // Its parameter is whether sellers may bring photos.
+    pendingSql: ebayListingPhotosWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    ebayListingSetting: "photos",
+  }),
+  // Channels: compares the eBay listings Chase Sets manages with what sellers have here, and keeps what someone changed
+  // on eBay for the seller to answer. It only reads eBay.
+  "channels.ebay-listing-comparison": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
     targetContextName: "inventory",
@@ -1070,7 +1092,7 @@ export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
   return "readsPrepaidSetting" in NATIVE_JOBS[name];
 }
 
-/** Which setting for sellers' eBay listings this job works by: whether they may ask for labels, or for a stock list. */
+/** Which setting for sellers' eBay listings this job works by: whether they may ask for labels, for a stock list, or for photos. */
 export function nativeJobEbayListingSetting(name: NativeJobName) {
   const job = NATIVE_JOBS[name];
   return "ebayListingSetting" in job ? job.ebayListingSetting : undefined;
@@ -1081,6 +1103,7 @@ export type NativeEbayListings = Readonly<Record<NonNullable<ReturnType<typeof n
 export const nativeEbayListingVariables = {
   labels: "NATIVE_EBAY_LISTING_LABELS",
   stock: "NATIVE_EBAY_LISTING_STOCK",
+  photos: "NATIVE_EBAY_LISTING_PHOTOS",
 } as const satisfies Readonly<Record<keyof NativeEbayListings, string>>;
 
 /** What this job warns of when a pass counts anything that waits for a person. */

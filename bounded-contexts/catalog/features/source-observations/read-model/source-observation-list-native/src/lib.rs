@@ -94,7 +94,11 @@ fn pagination(value: Option<f64>, default: i64, min: i64, max: i64) -> i64 {
     }
 }
 
-pub fn plan(input: ListInput<'_>) -> ListPlan<'_> {
+/// The conditions of a list, and what they are bound to. `statuses` stand for the one asked for.
+fn filter<'a>(
+    input: &ListInput<'a>,
+    statuses: Option<&'static [&'static str]>,
+) -> (String, Vec<Parameter<'a>>) {
     let provider = query_text(input.provider).or_else(|| query_text(input.source));
     let expansion = query_text(input.expansion_id).or_else(|| query_text(input.set_id));
     let mut terms = Vec::new();
@@ -124,16 +128,18 @@ pub fn plan(input: ListInput<'_>) -> ListPlan<'_> {
         };
         terms.push(format!("({term})"));
     }
-    match query_text(input.status) {
-        Some("eligible") => {
-            bindings.push(Parameter::TextArray(ELIGIBLE));
+    let status = query_text(input.status);
+    let eligible = (status == Some("eligible")).then_some(ELIGIBLE);
+    match (statuses.or(eligible), status) {
+        (Some(statuses), _) => {
+            bindings.push(Parameter::TextArray(statuses));
             terms.push(format!("status = ANY(${}::text[])", bindings.len()));
         }
-        Some(status) => {
+        (None, Some(status)) => {
             bindings.push(Parameter::Text(status));
             terms.push(format!("status = ${}", bindings.len()));
         }
-        None => {}
+        (None, None) => {}
     }
     if let Some(search) = query_text(input.search) {
         bindings.push(Parameter::Text(search));
@@ -147,6 +153,28 @@ pub fn plan(input: ListInput<'_>) -> ListPlan<'_> {
     } else {
         format!("WHERE {}", terms.join(" AND "))
     };
+    (filter, bindings)
+}
+
+/// `listSourceObservationIdsForPromotion`: what is left to review of those a filter finds, the last
+/// observed first. None for a status that nothing to review has.
+pub fn reviewable(input: ListInput<'_>) -> Option<Select<'_>> {
+    let statuses: &'static [&'static str] = match query_text(input.status) {
+        None | Some("eligible") => ELIGIBLE,
+        Some("observed") => &["observed"],
+        Some("changed") => &["changed"],
+        Some("promoted") => &["promoted"],
+        Some(_) => return None,
+    };
+    let (filter, parameters) = filter(&input, Some(statuses));
+    let sql = format!(
+        "SELECT observation_id FROM catalog_source_observations {filter} ORDER BY observed_at DESC"
+    );
+    Some(Select { sql, parameters })
+}
+
+pub fn plan(input: ListInput<'_>) -> ListPlan<'_> {
+    let (filter, mut bindings) = filter(&input, None);
     let count = Select {
         sql: format!("SELECT COUNT(*) as count FROM catalog_source_observations {filter}"),
         parameters: bindings.clone(),

@@ -538,33 +538,19 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["the dimensions that are to change", 400, at("/dimensions/bulk-lifecycle/confirm", admin, post)],
-    ["the fields that are to change", 400, at("/fields/bulk-lifecycle/confirm", admin, post)],
-    ["the components that are to change", 400, at("/components/bulk-lifecycle/confirm", admin, post)],
-    ["the blueprints that are to change", 400, at("/blueprints/bulk-lifecycle/confirm", admin, post)],
-    ["the categories that are to change", 400, at("/categories/bulk-lifecycle/confirm", admin, post)],
-    ["the types that are to change", 400, at("/reference-types/bulk-lifecycle/confirm", admin, post)],
-    ["the records that are to change", 400, at("/reference-records/bulk-lifecycle/confirm", admin, post)],
     [
       "the templates that are to change, which nobody offers",
       404,
       at("/display-templates/bulk-lifecycle/preview", admin, post),
     ],
     ["a template that is activated", 404, at(`/display-templates/${template.draft}/activate`, admin, post)],
-    ["the items that are to change", 400, at("/items/bulk-lifecycle/confirm", admin, post)],
-    ["the items that are to be edited", 400, at("/items/bulk-edit/confirm", admin, post)],
-    ["the items that are to be removed", 400, at("/items/bulk-remove-drafts/confirm", admin, post)],
-    ["the items without a session", 401, at("/items/bulk-publish/confirm", "nobody", post)],
-    ["an item that gets a Category", 400, at(`/items/${item.missing}/categories/${category.active}`, admin, post)],
     [
-      "an item that loses a Category",
+      "an item that loses what it was promoted by",
       400,
-      at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
+      at(`/items/${item.missing}/detach-promotion-target-references`, admin, post),
     ],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
     ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
-    ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
-    ["a provider that is left alone", 404, at("/provider-scope-discovery/refresh-schedule/nothing/pause", admin, post)],
     ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],
     ["the queue of what waits, without a session", 401, at("/attention-queue", "nobody")],
     ["a set that is changed", 404, at(`/scope-records/${scope.set}`, admin, { method: "PUT", body: {} })],
@@ -632,6 +618,10 @@ const tables = {
     "SELECT to_jsonb(row)::text AS row FROM catalog_provider_scope_mappings row ORDER BY mapping_id",
   "proposed sets": "SELECT to_jsonb(row)::text AS row FROM catalog_scope_record_proposals row ORDER BY proposal_id",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
+  "what was closed to requests":
+    "SELECT to_jsonb(row)::text AS row FROM event_owner_stream_invalidations row ORDER BY owner_stream_id",
+  "what requests rested on":
+    "SELECT to_jsonb(row)::text AS row FROM event_owner_stream_reservations row ORDER BY reservation_id",
 } as const;
 
 /** A page by the ids on it: the API orders these by title or name alone, and some have the same one by now. */

@@ -15,7 +15,9 @@ use chase_sets_channels_drift_runner::postgres as channel_drift;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
 use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
 use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+use chase_sets_channels_ebay_listing_comparison_runner::postgres as ebay_comparison;
 use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
+use chase_sets_channels_ebay_listing_photos_runner::postgres as ebay_photos;
 use chase_sets_channels_ebay_listing_stock_runner::postgres as ebay_stock;
 use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
@@ -178,6 +180,8 @@ jobs! {
     "job:channels.ebay-listing-checks.lane-1" => ebay_listings::run_listing_checks, ListingChecks, FURTHER;
     "job:channels.ebay-listing-labels.lane-1" => ebay_labels::run_listing_labels, ListingLabels, FURTHER;
     "job:channels.ebay-listing-stock.lane-1" => ebay_stock::run_listing_stock, ListingStock;
+    "job:channels.ebay-listing-photos.lane-1" => ebay_photos::run_listing_photos, ListingPhotos, FURTHER;
+    "channels.ebay-listing-comparison" => ebay_comparison::run_listing_comparison, ListingComparison;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
@@ -323,6 +327,8 @@ pub const SELLING: &[&str] = &[
     "job:channels.ebay-listing-checks.lane-1",
     "job:channels.ebay-listing-labels.lane-1",
     "job:channels.ebay-listing-stock.lane-1",
+    "job:channels.ebay-listing-photos.lane-1",
+    "channels.ebay-listing-comparison",
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
 pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";
@@ -354,6 +360,30 @@ pub const ON_REQUEST: [OnRequest; 2] = [
         enable: ebay_stock::enable,
     },
 ];
+
+/// The one that brings the photos of sellers' eBay listings. The worker says with it whether
+/// sellers may ask for that (`BRINGS_PHOTOS`: `on` or `off`) and, only while they may, where
+/// the photos of listings are made and kept (`PHOTOS` and, for another address than the
+/// region's own at AWS, `PHOTOS_ENDPOINT`), before its first pass.
+pub const PHOTOGRAPHING: &str = "job:channels.ebay-listing-photos.lane-1";
+pub const BRINGS_PHOTOS: &str = "NATIVE_EBAY_LISTING_PHOTOS";
+/// As `PICTURES`.
+pub const PHOTOS: [&str; 8] = [
+    "NATIVE_LISTING_PICTURE_MAKER",
+    "NATIVE_LISTING_PICTURE_LIBRARY",
+    "NATIVE_LISTING_PICTURE_PUBLIC_URL",
+    "NATIVE_LISTING_PICTURE_BUCKET",
+    "NATIVE_LISTING_PICTURE_REGION",
+    "NATIVE_LISTING_PICTURE_ACCESS_KEY_ID",
+    "NATIVE_LISTING_PICTURE_SECRET_ACCESS_KEY",
+    "NATIVE_LISTING_PICTURE_PATH_STYLE",
+];
+pub const PHOTOS_ENDPOINT: &str = "NATIVE_LISTING_PICTURE_ENDPOINT";
+pub use ebay_photos::{
+    BucketSettings as PhotoBucket, Studio as PhotoStudio, StudioSettings as PhotoSettings,
+    enable as bring_photos,
+};
+
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.
 pub const LISTING: &str = "catalog.provider-scope-refresh";

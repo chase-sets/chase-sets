@@ -7,7 +7,7 @@ use chase_sets_event_store::{Pool, Stored, read_stream};
 use chase_sets_identity_account_state::{Status, fold};
 use serde_json::Value;
 
-async fn events(db: &Pool, stream: &str) -> Result<Vec<Stored>, Failed> {
+pub async fn events(db: &Pool, stream: &str) -> Result<Vec<Stored>, Failed> {
     Ok(read_stream(&mut db.session().await?, stream, usize::MAX).await?)
 }
 

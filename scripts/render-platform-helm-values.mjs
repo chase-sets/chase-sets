@@ -497,6 +497,19 @@ export const doksStagingNativeProjectionGroups = [
   "order-webhook",
   "account-closure",
   "magic-link-email",
+  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
+  // The coverage groups decide on what `payment-source` keeps.
+  "refund-basis",
+  "cancel-refund",
+  "support-refund",
+  "hold-release",
+  "payment-source",
+  "funding-source",
+  "coverage-reserve",
+  "coverage-recover",
+  // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
+  "sold-quantity",
+  "quantity-claims",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -623,6 +636,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
+  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
@@ -635,19 +649,18 @@ export const nativeApiContexts = {
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  channels: ["fulfillment", "inventory", "ordering", "settlement"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
-  "public-presence": [],
+  "public-presence": ["commercial-terms", "settlement", "platform-operations"],
 };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
-// there before its entry here goes.
+// there before its entry here goes. So is the item search, which asks Voyage.
 export const nativeApiStagingExcept = [
-  "channels:writes",
+  "GET /api/marketplace/items",
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
@@ -681,7 +694,7 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
-  ordering: listingPhotoSettings,
+  ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 

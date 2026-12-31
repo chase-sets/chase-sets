@@ -60,6 +60,10 @@ pub const PICTURES: &str = "image/jpeg,image/png,image/webp";
 pub const LIMITS: Limits = Limits { file: 10 * 1024 * 1024, files: 24, whole: 60 * 1024 * 1024 + 64 * 1024 };
 /// How long a create with photos may take, here and at the API.
 pub const DEADLINE: Duration = Duration::from_secs(150);
+/// How often `save_draft` asks for a new item's supply, and the pause between. The API waits 2.5 s for
+/// Marketplace to catch up before it refuses, so this is about 11 s of the page's 30.
+const SUPPLY_READS: u32 = 4;
+const SUPPLY_PAUSE: Duration = Duration::from_millis(500);
 
 /// The form's fields, for their names: marketplace's, so its links and the form agree.
 #[derive(Fields)]
@@ -516,7 +520,8 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
 
 /// A draft listing of all of a new inventory item, by the attempt that made the item, so the same
 /// form sent again is the same listing. `caller` reads after the item's receipt: Marketplace lists
-/// only what its own read of the inventory has reached.
+/// only what its own read of the inventory has reached, so while that is behind it is asked again. The
+/// create is sent once, after it.
 pub(crate) async fn save_draft(
     caller: &crate::api::Caller<'_>,
     item: &str,
@@ -531,7 +536,14 @@ pub(crate) async fn save_draft(
         quantity_cap: quantity.to_string(),
         ..Draft::default()
     };
-    caller.supply_items(Some(item)).await?;
+    let mut asked = 1;
+    while let Err(error) = caller.supply_items(Some(item)).await {
+        if error.code() != Some("projection_freshness_timeout") || asked == SUPPLY_READS {
+            return Err(error);
+        }
+        asked += 1;
+        tokio::time::sleep(SUPPLY_PAUSE).await;
+    }
     caller.create_listing_with(&create_fields(&draft, None, &id), &[]).await.map(|_| ())
 }
 

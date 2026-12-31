@@ -5,7 +5,8 @@ what goes to Google Shopping, and nine changes, of Product Alerts and of Google 
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `discovery`. Both use the same
-tables, so requests may be split between them. Nothing here asks another service.
+tables, so requests may be split between them. Only a search asks another service: Voyage, for what its
+words mean.
 
 | Route                                       | Handler         |
 | ------------------------------------------- | --------------- |
@@ -16,6 +17,7 @@ tables, so requests may be split between them. Nothing here asks another service
 | `GET /categories`                           | `categories.rs` |
 | `GET /categories/{slug}`                    | `categories.rs` |
 | `GET /sets/{slug}`                          | `search.rs`     |
+| `GET /items`                                | `searching.rs`  |
 | `GET /items/suggest`                        | `search.rs`     |
 | `GET /items/bulk-cart-preview`              | `search.rs`     |
 | `GET /items/card-variants`                  | `printings.rs`  |
@@ -46,19 +48,44 @@ The read models are crates of their own, beside the TypeScript they follow. This
 statements and gives them their rows. The host relays every other request under `/api/marketplace`:
 the seven other contexts that share the prefix, and these of Discovery.
 
-1. `/items` records each search, and may ask the retrieval provider what its words mean. Before
-   this host serves it, it has to share the filter counts between requests as the TypeScript API does: one
-   count at a time for the same filters, fresh for a minute and answered for up to ten while the next one
-   is counted. The items of a page are always read anew.
-2. `/google-shopping/sync-jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
+1. `/google-shopping/sync-jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
+2. `/items` while this process has no `VOYAGE_API_KEY` and searches by meaning are on. The TypeScript API
+   may have the key, and would find more.
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
+
+## How a search is answered
+
+1. By a set's code and a card's number, by its words, by the words that are left once those that name a
+   condition, a grade or a language are filters, by words spelled a little differently, and last by its
+   meaning. `search-paging` holds that order and the statements, and `search-request` the request and the
+   answer.
+2. Voyage is asked only for a search by relevance whose words found fewer than three items, and not for
+   one that goes on from a cursor. Nor is it asked where the search names something exact, such as a
+   card's number, where it is marked `interpreted`, or where other words or another spelling have already
+   found more. It is asked once, without another try. An answer that takes longer than
+   `DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS` (800 ms), a refusal, or a vector that is none leaves what the
+   words found, with 200. The same words are asked for once at a time, and what they mean is kept for 15
+   minutes, for the 1,000 searches made last. A process asks for at most 60 a minute and 8 at once, for all callers
+   together. A search past that does not wait and tells what the words found. The settings of that limit,
+   `CHASE_SETS_RATE_LIMIT_DISCOVERY_SEARCH_QUERY_EMBEDDING_*`, have to be given to this host as to the
+   TypeScript API, and each host counts for itself. The key and the words go to Voyage and to no log.
+3. The filter counts are shared between requests: one count at a time for the same filters, fresh for a
+   minute and answered for up to ten while the next one is counted. Four are counted at once, and one that
+   finds no place, or no connection, within ten seconds is 500, because it runs beside the requests that wait
+   for it. So is one that takes more than 25 seconds. The items are always read anew. Each
+   process keeps its own counts and vectors, so two may tell counts that are ten minutes apart.
+4. That somebody with a session searches is one event in a stream of its own for each session. An agent's
+   search and a visitor's are not kept, and no search fails because its event could not be.
+5. A search is counted and timed under the names the TypeScript API uses, without its words. One whose
+   caller leaves is not counted here.
 
 ## Who may do what
 
 1. The reads of items, sets, listings, sellers and categories are open, but for seller details. For an
-   open one no credential is looked at.
+   open one no credential is looked at, except for `/items`: whose session it is decides whether the
+   search is kept, and a credential that cannot be looked up is 500.
 2. Seller details are about the signed-in caller's own account. They need `listings.view`, with
    `offers.view` for the offers and `listings.manage` for the stock, and are 403 without either.
    Anyone signed in is told 404 of a missing item before that.
@@ -101,19 +128,23 @@ The host reads `DATABASE_URL_DISCOVERY`, besides what every context needs. In it
    `discovery_buyer_offer_standing`.
 3. `discovery_google_shopping_feed_rows`, `discovery_google_shopping_sync_jobs`, `discovery_google_shopping_sync_job_events`,
    `discovery_search_catalog_reference_records`, `discovery_search_items`,
-   `discovery_saved_list_picker` and `discovery_product_alert_pages`.
+   `discovery_saved_list_picker`, `discovery_product_alert_pages` and
+   `discovery_search_item_identity_terms`.
 4. `discovery_search_catalog_blueprint_dimensions`, `discovery_search_catalog_dimensions`,
    `discovery_search_catalog_dimension_options` and `platform_policy_documents`.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
-To make changes it needs besides:
+To make changes, and to keep that somebody searched, it needs besides:
 
 1. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams` and
    `discovery_anonymous_product_alert_intents`.
 2. `SELECT` and `INSERT` on `event_store_events` and `discovery_google_shopping_sync_job_events`.
 3. `INSERT` on `discovery_google_shopping_sync_jobs`.
 4. `USAGE` on the sequence `event_store_events_global_position_seq`.
+
+A search needs the event store's tables and the sequence. Without them it is still answered, and that it
+was made is lost without a word in the log.
 
 The item page's statements name five reader views that no environment has. `item_page_relations.sql`
 gives each statement what those views stand for, and a test holds it to the views' own text.
@@ -135,10 +166,10 @@ gives each statement what those views stand for, and a test holds it to the view
    for a second, and keeps its last one while the database cannot be asked.
 7. Items like another are compared by the meaning stored of them where `DISCOVERY_SEARCH_EMBEDDINGS`
    is `enabled`, which the chart passes on, and by their category where that finds none or the setting
-   is anything else or unset. No provider is asked. The TypeScript API takes any value as `enabled`
+   is anything else or unset. No provider is asked for them. The TypeScript API takes any value as `enabled`
    but `disabled`, `off`, `false`, `0` and `kill`, and an unset one too. It needs a provider's key
-   besides, which this host does not have: with the key taken away and the setting still `enabled`, it
-   compares by category and this by the meaning that is still stored. A failure to read the item or its
+   besides: with the key taken away and the setting still `enabled`, it compares by category and this by the
+   meaning that is still stored. A failure to read the item or its
    category is 500, and only a found answer may be kept.
 8. What a search would put in a cart is told without reading prices, so a price nobody can read does
    not fail it. A condition nobody can read is 500.
@@ -156,6 +187,7 @@ gives each statement what those views stand for, and a test holds it to the view
 `deployables/platform-api/__tests__/native-discovery-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer, and then everything stored. It also makes changes at
-once at both hosts, and kills this one before a change is stored and as it is. It is run like the one for
+once at both hosts, and kills this one before a change is stored and as it is. A server on the same machine
+stands in for Voyage, and answers late, wrongly or not at all. It is run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
