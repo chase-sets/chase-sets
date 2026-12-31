@@ -35,7 +35,6 @@ import {
   seen as openOffer,
   submitted,
   submittedOne,
-  terms,
   unspoken as unspokenOffers,
 } from "./marketplace-offer-reads";
 import { offers, policies } from "./marketplace-offers";
@@ -404,16 +403,10 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["a listing that is added", 401, at(all, "nobody", post)],
-    ["listings that are changed at once", 401, at(`${all}/batch`, "nobody", post)],
-    ["a listing that is taken off sale", 401, at(`${single(listings.full)}/withdraw`, "nobody", post)],
+    ["photos that are added", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
+    ["more photos", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
-    ["an offer that is made", 401, at(submitted, "nobody", post)],
-    ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
-    ["a policy that is changed", 401, at(`${buyerPolicy(policies.active)}/commands`, "nobody", post)],
-    ["what is paid with, changed", 401, at(`${payment}/commands`, "nobody", post)],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
-    ["a listing that is reported", 400, at(`/listings/${listing(listings.full)}/report`, "nobody", post)],
     [
       "a policy of evidence that is checked",
       401,
@@ -429,16 +422,11 @@ export async function relayed(bench: Bench) {
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
-  // A batch the TypeScript API carries out is told by either.
+  // A batch is told by either host.
   const live: Batch = { id: "parity-key-000000000099_bulk-pause-listings", family: "listing.pause", isBulk: true };
   await compare.same("listings nobody has paused", 200, at(batch(live), "owner"));
   const body = { batchId: live.id, family: live.family, listingIds: pausable.map(listing) };
-  await compare.same(
-    "listings that are paused at once",
-    200,
-    at(`${all}/batch`, "owner", { method: "POST", body }),
-    relay,
-  );
+  await compare.same("listings that are paused at once", 200, at(`${all}/batch`, "owner", { method: "POST", body }));
   const told = ({ text }: Answer) => text;
   const { native } = await compare.same("what became of them", 200, at(batch(live), "owner"), { told });
   type Recovery = Readonly<{ phase: string; items: readonly Readonly<{ outcome: string }>[] }>;

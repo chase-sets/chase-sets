@@ -29,7 +29,8 @@ pub use commits::Commits;
 pub use feed::{Feed, Next, Readers, Steps};
 pub use file::{File, Rest};
 pub use freshness::{
-    Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, wait,
+    Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, has_caught_up,
+    have_reached, wait,
 };
 pub use handled::{HandledEventWaits, lists_handled_events};
 pub use limits::{Limit, Limiter, Limits};
@@ -117,6 +118,8 @@ pub enum Asked {
     Header(&'static str),
     /// This header is not there.
     NoHeader(&'static str),
+    /// The body is a form with files, as its content type says.
+    Multipart,
     /// The body is larger than so many bytes, or does not say how large it is.
     Larger(usize),
 }
@@ -127,6 +130,10 @@ impl Asked {
             Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
             Self::Header(name) => headers.contains_key(name),
             Self::NoHeader(name) => !headers.contains_key(name),
+            Self::Multipart => {
+                let kind = text_of(headers, "content-type");
+                kind.is_some_and(|kind| kind.contains("multipart/form-data"))
+            }
             Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
         }
     }
@@ -284,6 +291,8 @@ pub struct Acting {
     pub role_key: String,
     /// The caller's session, where they have one.
     pub session_id: Option<String>,
+    /// What the role grants once the caller's primary email is verified.
+    pub withheld: Vec<&'static str>,
     /// The grant an agent acts under: `agentGrant.grantId`.
     pub grant_id: Option<String>,
     /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
@@ -615,6 +624,11 @@ pub trait Answers: Send + Sync {
     /// caller has gone.
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
 
+    /// Whether a `GET` stores something. The host runs such a one once and to its end, as it runs a write.
+    fn stores(&self, _rule: &Rule) -> bool {
+        false
+    }
+
     /// What the host calls. `acting` is there exactly when the call has a caller. A context whose
     /// routes tell callers apart by their role takes this one instead.
     fn answer_acting(
@@ -727,6 +741,7 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: role.into(),
             session_id: session.map(str::to_owned),
+            withheld: Vec::new(),
             grant_id: None,
             signed_in_at: None,
             scopes: None,
@@ -746,6 +761,7 @@ mod tests {
                 membership_id: "mbr_1".into(),
                 role_key: "owner".into(),
                 session_id: Some("ses_1".into()),
+                withheld: Vec::new(),
                 grant_id: None,
                 signed_in_at: at.map(str::to_owned),
                 scopes: None,
@@ -808,6 +824,17 @@ mod tests {
             assert_eq!(is(Asked::Header(name), None), is_there, "{name}");
             assert_eq!(is(Asked::NoHeader(name), None), !is_there, "{name}");
         }
+        for (kind, is_form) in [
+            ("multipart/form-data; boundary=a", true),
+            ("application/json, multipart/form-data", true),
+            ("Multipart/Form-Data", false),
+            ("application/json", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", HeaderValue::from_static(kind));
+            assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
+        }
+        assert!(!is(Asked::Multipart, None));
     }
 
     #[test]

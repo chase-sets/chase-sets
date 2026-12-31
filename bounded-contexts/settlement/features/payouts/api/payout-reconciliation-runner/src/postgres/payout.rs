@@ -1,10 +1,10 @@
 //! What is done for one payout: ask Stripe how it stands, send what was never sent, or
 //! give a failed one's money back. No transaction is open while Stripe answers.
-use super::{ASKING, Claimed, Fault, Reason, SENDING, SETTLEMENT, Settled, sql};
+use super::{ASKING, Claimed, Fault, Reason, SENDING, SETTLEMENT, Settled};
 use crate::{
     ANOTHER_COMPLETION, CONTRADICTED, Cause, Event, Failure, Ledger, MISSING, Month, NO_ACCOUNT,
     Owed, Payout, Refund, Refused, Status, Trail, UNSENT, USD, month_stream, month_window,
-    payout_stream, refusal,
+    payout_stream, records::*, refusal, sql,
 };
 use chase_sets_projection_runner::{
     js,
@@ -20,141 +20,14 @@ use chase_sets_settlement_payout_runner::display_reference;
 use chase_sets_stripe::{
     Error::Refused as Refusal,
     Stripe,
-    payouts::{Earlier, Made, Payout as Found, Sending, Unmade},
+    payouts::{Earlier, Made, Payout as Found, Sending, Stuck, Unmade},
 };
-use serde_json::{Value, json};
 
-/// The incumbent's name for Stripe on its records.
-pub(crate) const PROVIDER: &str = "stripe";
 /// How often a change is tried while others write the same streams.
 const TRIES: usize = 3;
 
-// What a person is asked to look at, once for each reason (`recordOperation`).
-pub(crate) const PAID_AFTER_FAILURE: Refused = Refused {
-    code: "paid-after-failure",
-    why: "Provider reports paid for a locally failed payout; operator review is required.",
-};
-pub(crate) const ANOTHER_PAID: Refused = Refused {
-    code: "another-payout",
-    why: "Provider reports another payout paid for this payout; operator review is required.",
-};
-pub(crate) const REFUSED_AFTER_SENDING: Refused = Refused {
-    code: "refusal-contradicted",
-    why: "The provider refused a payout that was already sent or has a provider payout on record.",
-};
-pub(crate) const ON_RECORD: Refused = Refused {
-    code: "transfer-on-record",
-    why: "A payout that must not be sent has a transfer on record.",
-};
-pub(crate) const STILL_OUT: Refused = Refused {
-    code: "transfer-still-out",
-    why: "A closed payout still has a transfer that was not returned.",
-};
-pub(crate) const NOT_RETURNED: Refused = Refused {
-    code: "transfer-not-returned",
-    why: "The provider did not return a failed payout's transfer.",
-};
-pub(crate) const UNMATCHED: Refused = Refused {
-    code: "debit-unmatched",
-    why: "A failed payout still holds wallet money that could not be matched to its debit.",
-};
-pub(crate) const NOT_SENT: Refused = Refused {
-    code: "not-sent",
-    why: "A payout has not been sent after repeated attempts.",
-};
-/// This and the next are followed by what Stripe's records leave open.
-pub(crate) const TRANSFER_UNCLEAR: Refused = Refused {
-    code: "transfer-unclear",
-    why: "An earlier transfer attempt could not be confirmed.",
-};
-pub(crate) const PAYOUT_UNCLEAR: Refused = Refused {
-    code: "payout-unclear",
-    why: "An earlier payout attempt could not be confirmed.",
-};
-// What does not fit what is on record here.
-pub(crate) const MISMATCH: Refused = Refused {
-    code: "payout-mismatch",
-    why: "Stripe's payout does not match this one.",
-};
-pub(crate) const OTHER_REQUEST: Refused = Refused {
-    code: "request-differs",
-    why: "This payout is not what was asked of Stripe before.",
-};
-pub(crate) const UNCREDITED: Refused = Refused {
-    code: "credit-refused",
-    why: "A failed payout's money could not be credited to the seller's wallet.",
-};
-
-pub(crate) const TWO_ACCOUNTS: Refused = Refused {
-    code: "accounts-differ",
-    why: "A payout's transfer and provider payout name different provider accounts.",
-};
-pub(crate) const NOWHERE_TO_SEND: Refused = Refused {
-    code: "account-missing",
-    why: "A payout has no provider account to be sent to.",
-};
-pub(crate) const NOWHERE_TO_CHECK: Refused = Refused {
-    code: "account-missing",
-    why: "A payout has no provider account to be checked on.",
-};
-pub(crate) const NOWHERE_TO_LOOK: Refused = Refused {
-    code: "account-missing",
-    why: "A failed payout has a transfer attempt on record and no provider account to check it against. Look for a transfer in the payout's transfer group at the provider.",
-};
-pub(crate) const TRANSFER_UNKNOWN: Refused = Refused {
-    code: "transfer-unknown",
-    why: "The provider could not be asked whether a failed payout's transfer was made. Look for a transfer in the payout's transfer group at the provider.",
-};
-/// What Stripe answers instead of telling how a payout stands (`providerSilentAboutPayout`):
-/// that it has none, or nothing. Each on the account the payout was sent from, and where
-/// that is not on record.
-pub(crate) const SILENT: [[Refused; 2]; 2] = [
-    [
-        Refused {
-            code: "payout-not-found",
-            why: "The provider has no payout by this reference on the account it was sent from.",
-        },
-        Refused {
-            code: "payout-not-found",
-            why: "The provider has no payout by this reference on the seller's provider account, and the account it was sent from is not on record.",
-        },
-    ],
-    [
-        Refused {
-            code: "payout-not-told",
-            why: "The provider refused to report on this payout on the account it was sent from.",
-        },
-        Refused {
-            code: "payout-not-told",
-            why: "The provider refused to report on this payout on the seller's provider account, and the account it was sent from is not on record.",
-        },
-    ],
-];
-
-/// What a payout's completion answers (`REVIEWS_ANSWERED_BY_COMPLETION`).
-pub(crate) const BY_COMPLETION: [Refused; 8] = [
-    NOT_SENT,
-    REFUSED_AFTER_SENDING,
-    SILENT[0][0],
-    SILENT[0][1],
-    SILENT[1][0],
-    SILENT[1][1],
-    NOWHERE_TO_SEND,
-    NOWHERE_TO_CHECK,
-];
-/// What a failure answers as well, once the platform has the money
-/// (`REVIEWS_ANSWERED_BY_FAILURE`). It answers every `TRANSFER_UNCLEAR` too.
-pub(crate) const BY_FAILURE: [Refused; 4] =
-    [ON_RECORD, NOT_RETURNED, NOWHERE_TO_LOOK, TRANSFER_UNKNOWN];
-
 /// What is on record of a transfer once Stripe says that it has none.
 const NOT_MADE: &str = "The provider has no transfer for this payout.";
-
-/// Why a transfer is not brought back, in the incumbent's words.
-pub(crate) const OTHER_TRANSFER: Refused = Refused {
-    code: "transfer-mismatch",
-    why: "Stripe's transfer is for a different amount than the payout.",
-};
 
 impl Settled {
     const NOTHING: Self = Self {
@@ -171,81 +44,6 @@ impl From<bool> for Settled {
             ..Self::NOTHING
         }
     }
-}
-
-/// The seller's accounts at Stripe that what was asked for a payout named
-/// (`recordedProviderAccount`). A payout stays with them, whatever the seller sets up later.
-pub(crate) struct Named {
-    transfer: Option<String>,
-    payout: Option<String>,
-}
-
-impl Named {
-    pub(crate) fn by(made: &[Operation]) -> Self {
-        let named = |kind: &str| {
-            let operation = made.iter().find(|operation| operation.kind == kind)?;
-            let account = operation.request["providerReference"].as_str()?;
-            (!account.trim().is_empty()).then(|| account.to_owned())
-        };
-        Self {
-            transfer: named(TRANSFER),
-            payout: named(PAYOUT),
-        }
-    }
-
-    pub(crate) fn differ(&self) -> bool {
-        self.transfer.is_some() && self.payout.is_some() && self.transfer != self.payout
-    }
-
-    /// Where a payout that has one at Stripe was sent from.
-    pub(crate) fn sent_from(&self) -> Option<&str> {
-        self.payout.as_deref().or(self.transfer.as_deref())
-    }
-
-    /// Whether it was sent from another account than `connected`.
-    fn elsewhere(&self, connected: &str) -> bool {
-        self.payout.as_deref().is_some_and(|sent| sent != connected)
-    }
-
-    /// Where the next of these for it is made.
-    fn next(&self, transfer: bool) -> Option<&str> {
-        let own = self.transfer.as_deref();
-        if transfer {
-            return own;
-        }
-        own.or(self.payout.as_deref())
-    }
-}
-
-/// What a payout's own records contradict each other in, if they do.
-pub(crate) fn contradiction(payout: &Payout, made: &[Operation]) -> Option<Refused> {
-    if Named::by(made).differ() {
-        return Some(TWO_ACCOUNTS);
-    }
-    other_request(payout, made, false).then_some(OTHER_REQUEST)
-}
-
-/// Whether Stripe was asked for something else before than for this payout
-/// (`recordedRequestDiffers`): in its transfer or payout, or in what `returns` the transfer.
-fn other_request(payout: &Payout, made: &[Operation], returns: bool) -> bool {
-    let own = [
-        ("payoutId", &*payout.id),
-        ("accountId", &*payout.account),
-        ("amount", &*payout.net),
-        ("currencyCode", USD),
-    ];
-    let mut kin = made.iter().filter(|before| match &*before.kind {
-        TRANSFER | PAYOUT => !returns,
-        RETURN => returns,
-        _ => false,
-    });
-    kin.any(|before| {
-        own.iter().any(|(field, own)| {
-            before.request[*field]
-                .as_str()
-                .is_some_and(|was| was != *own)
-        })
-    })
 }
 
 /// Settles one payout as far as Stripe lets it, on behalf of `owner`.
@@ -535,8 +333,8 @@ async fn decide(
                 let sent = trail.payout.as_deref();
                 let new = sent.filter(|_| payout.payout.is_none());
                 let told = [
-                    payout.referenced(&transfer, None, None, &at),
-                    new.and_then(|sent| payout.referenced(&transfer, Some(sent), None, &at)),
+                    payout.referenced(Some(&transfer), None, None, &at),
+                    new.and_then(|sent| payout.referenced(Some(&transfer), Some(sent), None, &at)),
                 ];
                 let told = own.write(told.into_iter().flatten());
                 append(handler, claimed.asker.as_ref(), vec![told]).await?;
@@ -581,93 +379,20 @@ async fn decide(
     Ok(next)
 }
 
-pub(crate) const TRANSFER: &str = "platform-transfer-create";
-pub(crate) const PAYOUT: &str = "connected-account-payout-create";
-const RETURN: &str = "platform-transfer-reversal";
-
-/// What Stripe is asked to do. A payout and a return name the transfer they follow.
-pub(crate) enum Kind {
-    Transfer,
-    Payout(String),
-    Return(String),
-}
-
-impl Kind {
-    /// The `operation_kind` it is recorded under, and how its keys end.
-    pub(crate) fn names(&self) -> (&'static str, &'static str) {
-        match self {
-            Self::Transfer => (TRANSFER, "transfer"),
-            Self::Payout(_) => (PAYOUT, "payout"),
-            Self::Return(_) => (RETURN, "transfer-reversal"),
-        }
-    }
-}
-
-/// One thing asked of Stripe for a payout, under the names it is recorded by.
-pub(crate) struct Order {
-    pub(crate) kind: Kind,
-    pub(crate) operation: String,
-    pub(crate) key: String,
-    payout: Payout,
-    /// The seller's connected account it is made on. A return needs none.
-    connected: String,
-}
-
-impl Order {
-    /// Under the names used before, if it was asked before. It has to be the same as then.
-    pub(crate) fn new(
-        kind: Kind,
-        payout: &Payout,
-        connected: &str,
-        made: &[Operation],
-    ) -> Result<Self, Refused> {
-        let (name, part) = kind.names();
-        if other_request(payout, made, name == RETURN) {
-            return Err(OTHER_REQUEST);
-        }
-        let before = made.iter().find(|operation| operation.kind == name);
-        let own = format!("payout:{}:{part}", payout.id);
-        Ok(Self {
-            key: before.map_or_else(|| format!("settlement:{own}"), |before| before.key.clone()),
-            operation: before.map_or(own, |before| before.name.clone()),
-            kind,
-            payout: payout.clone(),
-            connected: connected.to_owned(),
-        })
-    }
-
-    fn sending(&self) -> Sending<'_> {
-        Sending {
-            payout_id: &self.payout.id,
-            account_id: &self.payout.account,
-            connected: &self.connected,
-            amount: self.payout.cents,
-            currency: USD,
-        }
-    }
-
-    /// The request as the incumbent records it.
-    fn request(&self) -> Value {
-        let mut request = json!({
-            "payoutId": self.payout.id,
-            "accountId": self.payout.account,
-            "amount": self.payout.net,
-        });
-        if let Kind::Return(transfer) = &self.kind {
-            request["providerTransferReference"] = transfer.clone().into();
-            request["idempotencyKey"] = self.key.clone().into();
-        } else {
-            request["providerReference"] = self.connected.clone().into();
-            request["currencyCode"] = USD.into();
-        }
-        request
+fn sending(order: &Order) -> Sending<'_> {
+    Sending {
+        payout_id: &order.payout.id,
+        account_id: &order.payout.account,
+        connected: &order.connected,
+        amount: order.payout.cents,
+        currency: USD,
     }
 }
 
 /// What an earlier try made for an order. Its answer may never have come, and Stripe only
 /// keeps a key for a day.
 async fn look(stripe: &Stripe, order: &Order) -> Result<Earlier, Fault> {
-    let sending = order.sending();
+    let sending = sending(order);
     Ok(match order.kind {
         Kind::Transfer => stripe.earlier_transfer(&sending).await?,
         _ => {
@@ -679,7 +404,7 @@ async fn look(stripe: &Stripe, order: &Order) -> Result<Earlier, Fault> {
 
 /// Has Stripe make a transfer or a payout.
 async fn send(stripe: &Stripe, order: &Order) -> Result<Made, Unmade> {
-    let sending = order.sending();
+    let sending = sending(order);
     match order.kind {
         Kind::Transfer => stripe.transfer_out(&sending, &order.key).await,
         _ => stripe.pay_out(&sending, &order.key).await,
@@ -734,7 +459,7 @@ async fn record(
             _ => (&made.reference, None),
         };
         let status = sent.map(|_| &*made.status);
-        let mut events = Vec::from_iter(payout.referenced(transfer, sent, status, &at));
+        let mut events = Vec::from_iter(payout.referenced(Some(transfer), sent, status, &at));
         let mut recorded = Recorded::Moved;
         if let Some(sent) = sent {
             let payout = payout.clone().after(&events)?;
@@ -1099,17 +824,12 @@ async fn bring_back(stripe: &Stripe, order: &Order) -> Result<String, Reason> {
     let Kind::Return(transfer) = &order.kind else {
         return Err(OTHER_TRANSFER.into());
     };
-    let sending = order.sending();
-    let found = stripe.transfer(transfer).await?;
-    if found.amount != Some(sending.amount) {
-        return Err(OTHER_TRANSFER.into());
-    }
-    if found.returned >= sending.amount {
-        return Ok(found.return_reference);
-    }
-    Ok(stripe
-        .return_transfer(transfer, &sending, &order.key)
-        .await?)
+    let sending = sending(order);
+    let returned = stripe.bring_back(transfer, &sending, &order.key);
+    returned.await.map_err(|stuck| match stuck {
+        Stuck::OtherAmount => OTHER_TRANSFER.into(),
+        Stuck::Fault(fault) => fault.into(),
+    })
 }
 
 /// Why a transaction writes nothing.
@@ -1298,18 +1018,6 @@ async fn released(handler: &Handler<'_>, payout: &Payout, at: &str) -> Result<Wr
     })
 }
 
-/// Something asked of Stripe for a payout, as it is on record.
-pub(crate) struct Operation {
-    pub(crate) name: String,
-    pub(crate) kind: String,
-    pub(crate) key: String,
-    pub(crate) request: Value,
-    pub(crate) status: String,
-    pub(crate) object: Option<String>,
-    /// Whether Stripe may still get it.
-    pub(crate) recent: bool,
-}
-
 async fn operations(handler: &Handler<'_>, payout: &str) -> Result<Vec<Operation>, Error> {
     let operations = handler.prepare(sql::OPERATIONS).await?;
     let rows = handler.query(&operations, &[&payout]).await?;
@@ -1325,20 +1033,6 @@ async fn operations(handler: &Handler<'_>, payout: &str) -> Result<Vec<Operation
         })
     });
     made.collect::<Option<_>>().ok_or(Error::State)
-}
-
-/// `loadPayoutTransfer`: what the payout, or the first operation of each kind, says.
-pub(crate) fn trail(payout: &Payout, made: &[Operation]) -> Trail {
-    let of = |kind: &str| made.iter().find(|operation| operation.kind == kind);
-    let known = |own: &Option<String>, kind| own.clone().or_else(|| of(kind)?.object.clone());
-    let sent = known(&payout.payout, PAYOUT);
-    Trail {
-        transfer: known(&payout.transfer, TRANSFER),
-        transfer_tried: of(TRANSFER).is_some(),
-        transfer_returned: of(RETURN).is_some_and(|operation| operation.status == "succeeded"),
-        payout_tried: sent.is_some() || of(PAYOUT).is_some(),
-        payout: sent,
-    }
 }
 
 /// `recordSettlementProviderOperationPending`: what is about to be asked of Stripe.

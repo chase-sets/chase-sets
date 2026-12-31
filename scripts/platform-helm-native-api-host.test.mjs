@@ -94,7 +94,12 @@ const crates = {
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 /** The account that labels are bought with. Without its key the host leaves labels to the TypeScript API. */
 const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE"];
-const kept = [...streams, ...carrier];
+/**
+ * What the host asks Stripe with. It asks nothing without a secret key of its own, which no environment gives it, and
+ * then reads none of these for that, so giving it the key is what turns those requests on.
+ */
+const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
+const stripe = ["STRIPE_PUBLISHABLE_KEY", "STRIPE_CONNECT_ACCOUNTS_API", "STRIPE_CONNECT_WEBHOOK_SECRET"];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -193,6 +198,8 @@ describe("the platform API's native host in its pod", () => {
     expect(native.DATABASE_URL_NOTIFICATIONS.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_NOTIFICATIONS");
     // Discovery's search asks Voyage with the key the TypeScript API has, from the same Secret.
     expect(native.VOYAGE_API_KEY.valueFrom.secretKeyRef.key).toBe("VOYAGE_API_KEY");
+    // Both say the same of Prepaid Balance, and only staging says that it is on.
+    expect(native.SETTLEMENT_PREPAID_BALANCE_ENABLED?.value).toBe(environment === "staging" ? "true" : undefined);
 
     // It connects verified only, so it needs the authority of the server it reaches.
     const mount = { name: `${authority}-ca`, mountPath: `/var/run/secrets/chase-sets/${authority}`, readOnly: true };
@@ -255,6 +262,17 @@ describe("the platform API's native host in its pod", () => {
     ["staging", nativeApiStagingContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],
+  ])("has the memory that what it answers takes in %s", (_environment, answered, { nativeHost }) => {
+    // Auth compares one password at a time, which takes 32 MiB beside everything else the host has room for.
+    const least = "auth" in answered ? 160 : 128;
+    const [, limit] = /^(\d+)Mi$/u.exec(nativeHost.resources.limits.memory);
+    expect(Number(limit)).toBeGreaterThanOrEqual(least);
+  });
+
+  it.each([
+    ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["production", nativeApiProductionContexts, nativeApiProductionHost],
+    ["preview", nativeApiContexts, nativeApiPreviewHost],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
     for (const [context, reads] of Object.entries(answered)) {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
@@ -308,8 +326,10 @@ describe("the platform API's native host in its pod", () => {
       ]),
     );
     expect(shared).toEqual(expect.arrayContaining(streams));
-    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !kept.includes(name))));
-    expect(native.filter((name) => kept.includes(name))).toEqual([]);
+    // Some contexts tell a browser the publishable key whether or not Stripe is asked.
+    const withheld = [...streams, ...carrier, ...stripe.filter((name) => !some.includes(name))];
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !withheld.includes(name))));
+    expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
   });
 
   // The host hands Catalog's reviews of many back while its workers need a send window. The test above

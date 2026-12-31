@@ -138,6 +138,11 @@ impl Ownership {
         route.map(|route| route.handed_back = true).is_some()
     }
 
+    /// Answers here what a context relays only for want of a setting.
+    pub fn take_over(&mut self, taken: &Relayed) {
+        self.relayed.retain(|one| *one != taken);
+    }
+
     pub fn contexts(&self) -> &[&'static Context] {
         &self.contexts
     }

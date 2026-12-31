@@ -116,6 +116,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalog-source-observation-run-status"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cc"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -282,6 +290,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-session-closure-recovery-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-projection-runner",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-auth-session-runner"
 version = "0.1.0"
 dependencies = [
@@ -405,9 +422,11 @@ version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
  "catalog-source-observation-list",
+ "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
+ "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
  "chase-sets-catalog-provider-scope-refresh-runner",
@@ -3085,6 +3104,7 @@ dependencies = [
  "chase-sets-auth-identity-user-runner",
  "chase-sets-auth-magic-link-email-runner",
  "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-auth-session-closure-recovery-runner",
  "chase-sets-auth-session-runner",
  "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-authenticity-case-runner",
@@ -4018,6 +4038,8 @@ name = "chase-sets-stripe"
 version = "0.1.0"
 dependencies = [
  "reqwest",
+ "ring",
+ "serde",
  "serde_json",
 ]
 
