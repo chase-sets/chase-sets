@@ -1687,6 +1687,8 @@ it.skipIf(!config)(
         );
         await posted("zj", "earned", { amount: "50.00" });
         await posted("zj", "payout", { kind: "payout", direction: "debit", amount: "50.00", payoutId: "pyt_z10" });
+        await reserved("z11", "5.00");
+        await reserved("z12", "6.00");
         const freeing = await size();
         await givesBack("z1", 1200, 1200, 1200);
         await givesBack("z2", 400);
@@ -1695,8 +1697,6 @@ it.skipIf(!config)(
         for (const id of ["z4", "z4", "z5", "z6", "z7", "z8", "z9", "z10"]) await givesBack(id, 1000);
         // Support's refunds: the seller gives back all of one sale and a part of another, and
         // the platform pays the rest.
-        await reserved("z11", "5.00");
-        await reserved("z12", "6.00");
         await authorized("z11", "z11", 1000, 500);
         await completed("z11", "z11", 1500, attributed("z11", 1500, 1500, 1500));
         await authorized("z12", "z12", 400, 600);
