@@ -570,6 +570,7 @@ export async function runGuestBuyNowFreshnessProbe(options) {
       promotionDecision: evidence.promotionDecision,
       failureReason: evidence.failureReason,
       readyLatencyMs: evidence.readyLatencyMs,
+      ...(evidence.runtimeFailure?.message ? { failureMessage: evidence.runtimeFailure.message } : {}),
     });
 
     if (evidence.promotionDecision === "promote" || !retryableProbeFailure(evidence.failureReason)) {
@@ -1921,7 +1922,7 @@ function normalizeRuntimeError(error, fallbackStage = "observe-buy-now-checkout"
     reason: /timeout/i.test(rawMessage)
       ? "browser-navigation-timeout"
       : (normalizeString(error?.reason) ??
-        (DROPPED_CONNECTION_PATTERN.test(rawMessage) ? "platform-temporary-unavailable" : "browser-runtime-error")),
+        (DROPPED_CONNECTION_PATTERN.test(message) ? "platform-temporary-unavailable" : "browser-runtime-error")),
     message,
   };
 }

@@ -1958,6 +1958,7 @@ describe("guest Buy Now freshness probe", () => {
         promotionDecision: "abort",
         failureReason: "browser-navigation-timeout",
         readyLatencyMs: null,
+        failureMessage: expect.stringContaining("Timeout 45000ms exceeded"),
       },
       {
         attempt: 2,
@@ -2141,6 +2142,7 @@ describe("guest Buy Now freshness probe", () => {
         promotionDecision: "abort",
         failureReason: "platform-temporary-unavailable",
         readyLatencyMs: null,
+        failureMessage: "Buy Now probe synthetic account registration failed with HTTP 504.",
       },
       {
         attempt: 2,
@@ -2175,7 +2177,7 @@ describe("guest Buy Now freshness probe", () => {
       diagnosticCorrelationId: "diag_123",
       maxAttempts: 3,
       observe: async () => {
-        throw new Error(`post: ${cause} ${cookies.repeat(5)}\nCall log:\n  - authorization: Bearer raw-bearer`);
+        throw new Error(`post: ${cause} ${cookies.repeat(5)}\nCall log:\n  - authorization: Bearer raw-bearer, EPIPE`);
       },
     });
 
