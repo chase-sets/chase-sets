@@ -8,7 +8,9 @@
 //!
 //! The worker's jobs wait here all at once, so many can be ahead of a group. After a job's
 //! turn a group that waits or falls due goes first, whatever its place: between two turns of
-//! groups comes one job at most.
+//! groups comes one job at most. A job never runs beside another, so while a turn that began
+//! alone goes on, a group may come in beside it ahead of the jobs that wait. Once that turn
+//! has ended they are in line again: a job waits for one such group at most.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -70,6 +72,8 @@ struct State {
     running: BTreeMap<u64, Option<Share>>,
     /// Those that run let another in beside them.
     open: bool,
+    /// The last turn that began while nobody ran, by arrival.
+    alone: Option<u64>,
     /// The last turn was a job's.
     after_job: bool,
 }
@@ -99,10 +103,12 @@ impl State {
         place
     }
 
-    /// Whether a job stays behind the groups that wait.
+    /// Whether a job stays behind the groups that wait: after another job's turn, and while
+    /// only a group could begin.
     fn passes_over(&self, asked: Asked) -> bool {
-        self.after_job
-            && asked == Asked::Job
+        let beside = self.open && self.alone.is_some_and(|at| self.running.contains_key(&at));
+        asked == Asked::Job
+            && (self.after_job || beside)
             && self.waiting.values().any(|other| *other != Asked::Job)
     }
 
@@ -204,6 +210,7 @@ impl Places {
         let beside = !state.running.is_empty();
         if !beside {
             state.open = false;
+            state.alone = Some(waiter.at.1);
         }
         state.after_job = waiter.asked == Asked::Job;
         state.running.insert(waiter.at.1, waiter.share.clone());

@@ -155,7 +155,6 @@ async fn whoever_may_not_run_beside_another_waits_and_nobody_passes_it() {
     for (name, share) in [
         ("the same database", Some(("x", 3))),
         ("too many sessions", Some(("y", 6))),
-        ("a job", None),
     ] {
         let (plane, stop) = (Plane::new(), watch::Sender::new(false));
         let host = Host::new(&plane, &stop);
@@ -166,15 +165,12 @@ async fn whoever_may_not_run_beside_another_waits_and_nobody_passes_it() {
         );
         assert_eq!(host.began("b"), 20, "{name}");
         assert!(host.began("c") >= 20, "{name}");
-        if share.is_none() {
-            assert_eq!(host.most.get(), 1);
-        }
         assert!(!plane.held.get());
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn jobs_that_wait_take_turns_with_the_groups_and_then_two_pass_together_again() {
+async fn jobs_that_wait_take_turns_with_the_groups_while_two_groups_pass_together() {
     let (plane, stop) = (Plane::new(), watch::Sender::new(false));
     let host = Host::new(&plane, &stop);
     tokio::join!(
@@ -182,12 +178,29 @@ async fn jobs_that_wait_take_turns_with_the_groups_and_then_two_pass_together_ag
         host.pass("job:0", None, 1, 4),
         host.pass("job:1", None, 1, 4),
         host.pass("b", Some(("x", 3)), 2, 4),
-        host.pass("c", Some(("y", 3)), 2, 4),
+        host.pass("c", Some(("y", 3)), 2, 5),
         host.pass("d", Some(("z", 3)), 2, 4),
     );
     let order = ["job:0", "b", "job:1", "c", "d"].map(|name| host.began(name));
-    // While the second job waits, nobody comes in beside b.
-    assert_eq!(order, [10, 14, 18, 22, 22]);
+    // The second job could not run beside b, so c does.
+    assert_eq!(order, [10, 14, 19, 14, 23]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_waits_for_one_that_came_in_beside_the_first_and_for_no_more() {
+    let (plane, stop) = (Plane::new(), watch::Sender::new(false));
+    let host = Host::new(&plane, &stop);
+    tokio::join!(
+        host.pass("a", Some(("w", 3)), 0, 10),
+        host.pass("job:0", None, 1, 4),
+        host.pass("b", Some(("x", 3)), 2, 4),
+        host.pass("c", Some(("y", 3)), 3, 6),
+        host.pass("d", Some(("z", 3)), 4, 4),
+    );
+    // The first has ended at 10, so d stays behind the job though it would fit beside c.
+    let order = ["b", "c", "job:0", "d"].map(|name| host.began(name));
+    assert_eq!(order, [2, 6, 12, 16]);
+    assert_eq!(host.most.get(), 2);
 }
 
 #[tokio::test(start_paused = true)]
