@@ -625,8 +625,9 @@ export async function unnoted(bench: Bench) {
       CREATE FUNCTION parity_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'parity'; END $$;
       CREATE TRIGGER parity_fails BEFORE INSERT ON event_store_events FOR EACH ROW
         WHEN (NEW.event_type = 'checkout.session.payment-started') EXECUTE FUNCTION parity_fails()`);
-    // The words for a failure of the host's own differ, as the README has it.
     await working(bench, async () => {
+      if (status === 400) return void (await compare.same(name, 409, ask));
+      // The words for a failure of the host's own differ, as the README has it.
       await compare.alone(name, "typescript", ask, "front", 400);
       await compare.alone(name, "native", ask, "front", 500);
     });
@@ -639,42 +640,61 @@ export async function unnoted(bench: Bench) {
   }
 }
 
-/** Stripe has made a payment, and what is recorded of it turns out to be more than the host has room for. */
+/** What is recorded of a payment turns out to be more than the host has room for, before Stripe is asked to make it and
+ * after. Something was stored by then, so nobody else is given the request. */
 export async function roomless(bench: Bench) {
   const { compare, databases } = bench;
   await ready(bench);
-  says(bench);
-  stripeOf(bench).answers([], makes());
-  const early = await working(bench, async () =>
-    compare.same("before there is no room", 409, confirm(bench, await open(bench))),
-  );
-  const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early) };
   const native = databases.on("native", "payments");
-  await native.query(`
-    CREATE FUNCTION parity_bulk() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
-    BEGIN
-      NEW.payload := NEW.payload || jsonb_build_object('${column}', repeat('x', ${bulk}));
-      RETURN NEW;
-    END $$;
-    CREATE TRIGGER parity_bulk BEFORE INSERT ON event_store_events FOR EACH ROW
-      WHEN (NEW.event_type = 'payments.payment.creation-recorded.v1') EXECUTE FUNCTION parity_bulk()`);
-  const [before, later] = [rooms(bench), await open(bench)];
-  stripeOf(bench).answers([], makes());
-  const paying = confirm(bench, later, body);
-  const told = await working(bench, async () => {
-    const told = await compare.alone("a payment there is no room for", "native", paying);
-    await native.query("DROP TRIGGER parity_bulk ON event_store_events; DROP FUNCTION parity_bulk()");
-    await native.query(`UPDATE event_store_events SET payload = payload - '${column}' WHERE payload ? '${column}'`);
-    return told;
-  });
-  compare.note("a payment there is no room for", rooms(bench) > before ? null : "found room");
-  compare.note("a payment there is no room for", told.status >= 400 ? null : `answered ${told.status}`);
-  const policy = "content-security-policy";
-  compare.note("a payment there is no room for", told.headers[policy] === nativeHeaders[policy] ? null : "was relayed");
-  expected(bench, "a payment there is no room for, at Stripe", payments(bench).length, 1);
-  for (const door of ["front", "back"] as const)
-    await working(bench, () => compare.alone(`a payment there was no room for, ${door}`, "native", paying, door, 409));
-  expected(bench, "a payment there was no room for, at Stripe", payments(bench).length, 1);
+  const recorded = "event_type = 'payments.payment.creation-recorded.v1'";
+  const events = "event_store_events";
+  const grown = `payload || jsonb_build_object('${column}', repeat('x', ${bulk}))`;
+  const inFull = `BEFORE INSERT ON ${events} FOR EACH ROW WHEN (NEW.${recorded})`;
+  const asSent = `BEFORE UPDATE ON payments_provider_operations FOR EACH ROW
+    WHEN (NEW.inline_dispatched_at IS DISTINCT FROM OLD.inline_dispatched_at)`;
+  const last = `global_position = (SELECT max(global_position) FROM ${events} WHERE ${recorded})`;
+  const { confirmationTokenId } = newCard();
+  for (const [name, card, when, grows, asked, code] of [
+    ["a page there is no room for", {}, inFull, `NEW.payload := NEW.${grown}`, 0, inProgress],
+    [
+      "a card there is no room for",
+      { confirmationTokenId },
+      asSent,
+      `UPDATE ${events} SET payload = ${grown} WHERE ${last}`,
+      1,
+      ambiguous,
+    ],
+  ] as const) {
+    says(bench);
+    stripeOf(bench).answers([], makes());
+    const early = await working(bench, async () =>
+      compare.same(`${name}, early`, 409, confirm(bench, await open(bench))),
+    );
+    const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early), ...card };
+    await native.query(`
+      CREATE FUNCTION parity_bulk() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN ${grows}; RETURN NEW; END $$;
+      CREATE TRIGGER parity_bulk ${when} EXECUTE FUNCTION parity_bulk()`);
+    const [before, later] = [rooms(bench), await open(bench)];
+    stripeOf(bench).answers([], "confirmationTokenId" in card ? withCard() : makes());
+    const paying = confirm(bench, later, body);
+    const told = await working(bench, async () => {
+      const told = await compare.alone(name, "native", paying);
+      await native.query("DROP FUNCTION parity_bulk() CASCADE");
+      await native.query(`UPDATE ${events} SET payload = payload - '${column}' WHERE payload ? '${column}'`);
+      return told;
+    });
+    compare.note(name, rooms(bench) > before ? null : "found room");
+    compare.note(name, told.status >= 400 ? null : `answered ${told.status}`);
+    const policy = "content-security-policy";
+    compare.note(name, told.headers[policy] === nativeHeaders[policy] ? null : "was relayed");
+    expected(bench, `${name}, at Stripe`, payments(bench).length, asked);
+    for (const door of ["front", "back"] as const) {
+      const again = await working(bench, () => compare.alone(`${name}, again, ${door}`, "native", paying, door, 409));
+      compare.note(`${name}, again, ${door}`, again.text.includes(code) ? null : again.text.slice(0, 300));
+    }
+    expected(bench, `${name}, again, at Stripe`, payments(bench).length, asked);
+  }
 }
 
 /** Payments refuses whoever starts too many, and Checkout tells them so in words of its own. */
