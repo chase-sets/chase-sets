@@ -228,7 +228,9 @@ What the extension relies on, and so what a change here must keep:
    lets nobody in. A database that does not answer, a lock that is not given up and a row that cannot be read are 503
    `{"error":"unavailable"}`, and it asks again.
 2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
-   So an exchange is never handed on, and a lock or a statement is waited for up to 20 seconds.
+   So an exchange is never handed on. One lock or statement is waited for up to 20 seconds, which does not bound the
+   request: several waits can add up to more, and a shortage of connections or memory after Auth has committed costs
+   the seller the pairing.
 3. New tokens are exactly `access_token`, `refresh_token`, `token_type`, `expires_in`, `scope` and
    `connection_id`, with the three scopes in their order.
 4. The browser is sent back to the extension's own address with `code` and `state`, or with
@@ -265,9 +267,13 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
 
 1. In Channels, `SELECT`, `INSERT` and `UPDATE` on `channel_connector_pairings` and
    `channel_connector_liveness_authority`, `INSERT` on `channel_connector_audit`, `SELECT` and `UPDATE` on
-   `channel_connections` and `channel_outbound_operations`, and what an event needs, above.
+   `channel_connections` and `channel_outbound_operations`, `SELECT` on
+   `channel_tcgplayer_seller_binding_accounts`, which tells whether the account closes, and what an event needs, above.
+   For a read after a write it needs what the reads of Channels need for one.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
-   `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`.
+   `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these statements have no limit
+   of their own. The transaction in Channels is ended when it has been idle for
+   `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`.
 
 Unlike the reads above, this mount does need the hashes in `channel_connector_pairings` and
 `auth_connector_grants`. No answer tells one.
