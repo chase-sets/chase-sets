@@ -217,13 +217,17 @@ export type ProjectionHandlerSetConfig = Omit<ProjectionHandlerSet, "projectionN
   }>;
 
 export function createProjectionHandlerSet(config: ProjectionHandlerSetConfig): ProjectionHandlerSet {
-  const batchSize = assertPositiveInteger(config.batchSize ?? 100, "batchSize");
-  const checkpointBatchSize = assertPositiveInteger(config.checkpointBatchSize ?? batchSize, "checkpointBatchSize");
+  // Without a `batchSize` the runner takes the page that fits the event types it reads.
+  const batchSize = config.batchSize === undefined ? undefined : assertPositiveInteger(config.batchSize, "batchSize");
+  const checkpointBatchSize = assertPositiveInteger(
+    config.checkpointBatchSize ?? batchSize ?? 100,
+    "checkpointBatchSize",
+  );
   return {
     projectionName: config.projectionName,
     handlers: config.handlers,
     inlineApply: config.inlineApply ?? false,
-    batchSize,
+    ...(batchSize === undefined ? {} : { batchSize }),
     checkpointBatchSize,
     eventTypes: config.eventTypes ?? Object.keys(config.handlers).sort(),
     streamPrefixes: config.streamPrefixes,
