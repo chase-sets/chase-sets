@@ -4,7 +4,7 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { createIdentityOwnerEpochs } from "@chase-sets/identity/server";
 import type { PlatformApiContextName } from "../../src/config";
 import { store } from "./auth-fixtures";
-import { somebody, type How, type Somebody } from "./auth-password-change";
+import { begun, somebody, type How, type Somebody } from "./auth-password-change";
 import { current, password as passwordOf } from "./auth-reads";
 import { committing, elsewhere, given, inserted, keeping, post, refused, session } from "./auth-signing-in";
 import { atOnce, type Bench } from "./bench";
@@ -49,8 +49,6 @@ export type Person = Somebody &
 /** Who records what Auth tells Identity. */
 const system = "usr_identity_system";
 const operator = id("usr", 1);
-/** How many events somebody began with. */
-const begun = new Map<string, number>();
 
 let agents = 1_000;
 /** Somebody with a number, whom both contexts know. */
