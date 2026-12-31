@@ -193,6 +193,14 @@ to the active items (`measure_impact.rs`): which Products a Blueprint allows is 
 What a request says is read in the words of the TypeScript schema (`measure_sent.rs`). The workers'
 `catalog.product-measure-sweep` job publishes a new size.
 
+Agents of who operates the platform read some of it at `/mcp` too. `agents.rs` offers 24 tools, after the `mcp.ts`
+of each feature. Each asks what its route asks and reads the same. A few tell it in another way: a Category
+with how many items are in it, a set without the languages there are to choose from, an observation with `syncRunId`
+besides, and the jobs about a set in one list, those under way before those that failed. What is not there is refused
+in the words of the tool. Whether somebody operates the platform the host asks of Identity before each call
+([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find)). The tools that change
+something, or say what a change would do, stay with the TypeScript API.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG` and `DATABASE_URL_MARKETPLACE`, besides what every context needs.

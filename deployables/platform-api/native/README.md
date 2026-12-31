@@ -296,6 +296,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `checkout.get-cart`, `checkout.add-cart-line`, `checkout.update-cart-line` and `checkout.remove-cart-line` | The account's cart, or the line that was changed |
 | `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
 | `POST /mcp`: `tools/call` of 21 tools of Identity that change something, for operators | What came of the change |
+| `POST /mcp`: `tools/call` of the 24 tools of the Catalog that need `catalog.view`, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
 1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
@@ -352,8 +353,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
-`native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts` and
-`native-agent-kept-keys-parity.test.ts` compare both hosts.
+`native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
+`native-agent-kept-keys-parity.test.ts` and `native-agent-catalog-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 

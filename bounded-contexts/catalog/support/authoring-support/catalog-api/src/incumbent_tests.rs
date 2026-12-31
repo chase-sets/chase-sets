@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, attention, attention_queue, batches, blueprints, categories,
-    components, coverage, dimensions, fields, impact, import_changes, imports, items, jobs,
-    mappings, observations, profiles, publishing, references, scopes, table::iso_utc, templates,
-    uses,
+    CONTEXT, acceptance, agents, aliases, attention, attention_queue, batches, blueprints,
+    categories, components, coverage, dimensions, fields, impact, import_changes, imports, items,
+    jobs, mappings, observations, profiles, publishing, references, scopes, table::iso_utc,
+    templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -56,6 +56,20 @@ const ITEM_RUNTIME: &str = include_str!("../../../../features/catalog-items/api/
 const ITEM_QUERIES: &str = include_str!("../../../../features/catalog-items/read-model/queries.ts");
 const ITEM_WORDS: &str =
     include_str!("../../../../features/catalog-items/ui/localization/locales/en/messages.ts");
+const ITEM_AGENTS: &str = include_str!("../../../../features/catalog-items/api/mcp.ts");
+const BLUEPRINT_AGENTS: &str = include_str!("../../../../features/blueprints/api/mcp.ts");
+const CATEGORY_AGENTS: &str = include_str!("../../../../features/categories/api/mcp.ts");
+const CONTENT_AGENTS: &str = include_str!("../../../../features/product-contents/api/mcp.ts");
+const FIELD_AGENTS: &str = include_str!("../../../../features/fields/api/mcp.ts");
+const RECORD_AGENTS: &str = include_str!("../../../../features/reference-data/api/mcp.ts");
+const DISCOVERY_AGENTS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/mcp.ts");
+const MAPPING_AGENTS: &str = include_str!("../../../../features/provider-scope-mapping/api/mcp.ts");
+const SCOPE_AGENTS: &str = include_str!("../../../../features/scope-registry/api/mcp.ts");
+const OBSERVATION_AGENTS: &str =
+    include_str!("../../../../features/source-observations/api/mcp.ts");
+const MEASURE_AGENTS: &str = include_str!("../../../../features/product-measures/api/mcp.ts");
+const BATCH_AGENTS: &str = include_str!("../../../../features/scope-sync-batches/api/mcp.ts");
 const GTINS: &str = include_str!("../../../../../../contracts/primitives/gtin.ts");
 const CONTENT_ROUTES: &str = include_str!("../../../../features/product-contents/api/route.ts");
 const CONTENT_RUNTIME: &str = include_str!("../../../../features/product-contents/api/runtime.ts");
@@ -371,6 +385,126 @@ fn the_typescript_is_the_one_this_follows() {
     let bulk = "const bulkLifecycle = createBulkLifecycleOperations<";
     let pins = [
         (
+            ITEM_AGENTS,
+            "const itemId = z.string()",
+            "\nconst selection = ",
+            0x84a8_7bba_03eb_8803,
+        ),
+        (
+            ITEM_AGENTS,
+            "      \"catalog.search-items\": async (",
+            "\n      \"catalog.create-item\": ",
+            0xf202_b754_1849_47ff,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "const query = z.strictObject(",
+            "\nconst selection = ",
+            0x1c96_1b5f_bb25_f62e,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  handlers[\"catalog.list-blueprints\"] = ",
+            "\n  handlers[\"catalog.preview-bulk-blueprint-lifecycle\"]",
+            0x55fc_5829_0abf_5005,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  handlers[\"catalog.get-authoring-job\"] = ",
+            "\n  return { toolHandlers",
+            0xeebe_4d3d_f89d_5f1a,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "const query = z.strictObject(",
+            "\nconst selection = ",
+            0x354c_2d7e_db6a_ba6d,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "function categorySnapshot(",
+            "\n}\n",
+            0xa34b_9c17_71a2_2a9a,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "      \"catalog.list-categories\": async (",
+            "\n      \"catalog.preview-bulk-category-lifecycle\": ",
+            0xc826_982d_1ca2_9d51,
+        ),
+        (
+            CONTENT_AGENTS,
+            "const container = z.strictObject(",
+            "\nconst replace = ",
+            0xf04e_e102_a2e7_a693,
+        ),
+        (
+            CONTENT_AGENTS,
+            "function listResponse<T>(",
+            "\n      \"catalog.replace-product-contents\": ",
+            0x8837_a68a_e1f7_60fd,
+        ),
+        (
+            FIELD_AGENTS,
+            "const query = z.strictObject(",
+            "",
+            0x9cf2_c8d9_feb7_637f,
+        ),
+        (
+            RECORD_AGENTS,
+            "const listQuery = z.strictObject(",
+            "\nfunction operator(",
+            0x8ad2_c061_dd03_9980,
+        ),
+        (
+            RECORD_AGENTS,
+            "  const list: McpToolHandler = ",
+            "",
+            0xf9c5_2d97_dae8_a288,
+        ),
+        (
+            DISCOVERY_AGENTS,
+            "  const listRefreshSchedules: McpToolHandler = ",
+            "\n  const runProviderRefresh: ",
+            0x0a2e_5e03_e39a_1b4a,
+        ),
+        (
+            DISCOVERY_AGENTS,
+            "  const listScopeObservations: McpToolHandler = ",
+            "\n  const createScopes: ",
+            0x3132_b716_9d58_dc20,
+        ),
+        (
+            MAPPING_AGENTS,
+            "function stringArg(",
+            "\n  const propose: McpToolHandler",
+            0x50e4_e519_a5ee_4928,
+        ),
+        (
+            SCOPE_AGENTS,
+            "function operator(",
+            "",
+            0x57b4_1d29_a639_dee9,
+        ),
+        (
+            OBSERVATION_AGENTS,
+            "function operator(",
+            "\n  const cancelJob: McpToolHandler",
+            0x464b_0ea3_09fe_fb1f,
+        ),
+        (
+            MEASURE_AGENTS,
+            "      \"catalog.list-product-measure-profiles\": async (",
+            "\n      \"catalog.preview-product-measure-profile\": ",
+            0x38b4_d552_dd2b_b194,
+        ),
+        (
+            BATCH_AGENTS,
+            "  const get: McpToolHandler = ",
+            "\n  const action =",
+            0xfe95_23a0_7c45_e45b,
+        ),
+        (
             DIMENSIONS,
             "export const decideDimension:",
             "",
@@ -501,8 +635,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             CATEGORY_QUERIES,
             "function categoryListQuery(",
-            "\nexport async function getCategoryItemCounts(",
-            0x1497_f456_aa82_0bbf,
+            "\n/** How far up a category's parents are read",
+            0xc2ac_0256_409f_8ae5,
         ),
         (
             ITEMS,
@@ -2498,6 +2632,22 @@ fn the_typescript_is_the_one_this_follows() {
 }
 
 /// What an operator writes of a record goes through the check of a set's key, which `keys.rs` is.
+/// What an agent is told, in the words it is told now.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for (source, words) in [
+        (ITEM_AGENTS, agents::NO_ITEM),
+        (BLUEPRINT_AGENTS, blueprints::NOT_FOUND),
+        (BLUEPRINT_AGENTS, agents::NO_JOB),
+        (CATEGORY_AGENTS, categories::NOT_FOUND),
+        (MAPPING_AGENTS, agents::NO_SCOPE),
+        (SCOPE_AGENTS, agents::NO_SCOPE),
+        (BATCH_AGENTS, agents::NO_BATCH),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
 #[test]
 fn an_operator_gives_a_set_a_key_that_is_free() {
     let mounted = "referenceDataRoutes(withOperatorReferenceRecords(services.referenceData), ";
