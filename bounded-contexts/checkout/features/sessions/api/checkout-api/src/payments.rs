@@ -9,7 +9,7 @@ use chase_sets_event_store::Pool;
 use serde_json::{Value, json};
 
 pub(crate) const SUMMARY: &str = "\
-SELECT payment_id, amount, currency_code, status
+SELECT payment_id, amount, currency_code, marketplace_checkout_fee_amount, status
 FROM checkout_payment_summary_pages
 WHERE payment_id = $1 AND buyer_account_id = $2";
 
