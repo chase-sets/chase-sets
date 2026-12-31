@@ -263,6 +263,19 @@ ALTER TABLE payments_account_risk_sources
   ADD COLUMN IF NOT EXISTS payout_review_hold boolean NOT NULL DEFAULT false;
 `;
 
+/**
+ * One transaction, so the rule never lapses and a failure leaves the old index. It locks the table for the build, which
+ * is short: only checkouts add rows. The name stays, so the release before this one, which looks for the index by name,
+ * does not build its own again.
+ */
+async function indexOrderSetsByDigest(db: PgQueryable): Promise<void> {
+  await db.query("SET LOCAL lock_timeout = '5s'");
+  await db.query("DROP INDEX IF EXISTS payments_payment_creation_reservations_order_set_active_idx");
+  await db.query(`CREATE UNIQUE INDEX payments_payment_creation_reservations_order_set_active_idx
+  ON payments_payment_creation_reservations (buyer_account_id, md5(order_set_key))
+  WHERE status = 'active'`);
+}
+
 export const paymentsPaymentSchemaMigrations = [
   {
     migrationId: "20261120_payments_payout_review_hold_risk_source",
@@ -454,15 +467,6 @@ ON CONFLICT (payment_id, order_id) DO NOTHING`,
     migrationId: "20261231_payments_creation_reservations_order_set_digest",
     description: "Keep one active payment per set of orders by its digest, which fits an index row at any size.",
     statements: [],
-    // One transaction, so the rule never lapses and a failure leaves the old index. It locks the table for the
-    // build, which is short: only checkouts add rows. The name stays, so the release before this one, which looks for
-    // the index by name, does not build its own again.
-    dataStep: async (db: PgQueryable) => {
-      await db.query("SET LOCAL lock_timeout = '5s'");
-      await db.query("DROP INDEX IF EXISTS payments_payment_creation_reservations_order_set_active_idx");
-      await db.query(`CREATE UNIQUE INDEX payments_payment_creation_reservations_order_set_active_idx
-  ON payments_payment_creation_reservations (buyer_account_id, md5(order_set_key))
-  WHERE status = 'active'`);
-    },
+    dataStep: indexOrderSetsByDigest,
   },
 ] as const;
