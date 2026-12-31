@@ -143,14 +143,21 @@ fn the_worker_names_groups_and_then_starts() {
     other.revision = 5;
     assert!(scheduled(other, reset, &[50], status).is_none());
 
-    let start = asked(r#"{"start":{"pollMs":1000}}"#);
-    assert!(matches!(start, Some(Asked::Start { poll }) if poll == Duration::from_secs(1)));
+    for (turns, expected) in [("one", false), ("small", true)] {
+        let line = format!(r#"{{"start":{{"pollMs":1000,"turns":"{turns}"}}}}"#);
+        let Some(Asked::Start { poll, beside }) = asked(&line) else {
+            panic!("{line}");
+        };
+        assert_eq!((poll, beside), (Duration::from_secs(1), expected));
+    }
     for line in [
         "",
         "stop",
         "{}",
         r#"{"start":{}}"#,
-        r#"{"start":{"pollMs":0}}"#,
+        r#"{"start":{"pollMs":0,"turns":"one"}}"#,
+        r#"{"start":{"pollMs":1000}}"#,
+        r#"{"start":{"pollMs":1000,"turns":"all"}}"#,
         r#"{"group":"x","resetStrategy":"drop","cascadeBudgets":[],"status":{}}"#,
         r#"{"group":"x","resetStrategy":"none","cascadeBudgets":[-1],"status":{}}"#,
     ] {
@@ -195,11 +202,12 @@ fn each_event_is_one_line_that_names_its_group() {
         &ran("checkout-cart", "applied", 7, 2),
         &json!({"event": "ran", "group": "checkout-cart", "outcome": "applied", "runMs": 7, "processed": 2}),
     );
-    one_line(
-        &turn(Some("checkout-cart")),
-        &json!({"event": "turn", "group": "checkout-cart"}),
-    );
-    one_line(&turn(None), &json!({"event": "turn"}));
+    for over in [false, true] {
+        one_line(
+            &turn("checkout-cart", over),
+            &json!({"event": "turn", "group": "checkout-cart", "over": over}),
+        );
+    }
     one_line(
         &refused(&[("ordering", Cause::Connect), ("catalog", Cause::Refused)]),
         &json!({"event": "refused", "contexts": ["ordering", "catalog"], "misconfigured": ["catalog"]}),
