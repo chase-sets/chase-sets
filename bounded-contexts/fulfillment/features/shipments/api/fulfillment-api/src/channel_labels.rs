@@ -11,7 +11,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{Commits, Failed, rows::unread};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Param, Pool, StoreError, Type, append_all, now,
+    Append, Context, Expected, NewEvent, Param, Pool, StoreError, Type, append, now,
 };
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
@@ -606,14 +606,14 @@ impl Labels<'_> {
                     metadata: Value::Null,
                 })
                 .collect();
-            let append = Append {
+            let paid = Append {
                 stream: &stream,
                 expected: Expected::Version(version as i64),
                 context: self.context,
                 events: &events,
             };
             let mut session = self.settlement.session().await?;
-            match append_all(&mut session, &[append]).await {
+            match append(&mut session, paid).await {
                 Err(StoreError::Conflict) if tried < WALLET_TRIES => {}
                 Err(why) => return Err(why.into()),
                 Ok(stored) => {
