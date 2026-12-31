@@ -135,19 +135,22 @@ it("leaves the grant active when Identity reports an unavailable authority", asy
   expect(fake.state.renewals).toBe(0);
 });
 
-it.each([undefined, { kind: "unexpected" }])("leaves the grant active for an unavailable decision: %j", async (decision) => {
-  const fake = pool(true);
-  const services = createOperatorSessionGrants(fake.value, {
-    forActor: vi.fn(),
-    forGrantCreator: vi.fn(async () => decision as OperatorAuthorityDecision),
-  });
+it.each([undefined, { kind: "unexpected" }])(
+  "leaves the grant active for an unavailable decision: %j",
+  async (decision) => {
+    const fake = pool(true);
+    const services = createOperatorSessionGrants(fake.value, {
+      forActor: vi.fn(),
+      forGrantCreator: vi.fn(async () => decision as OperatorAuthorityDecision),
+    });
 
-  await expect(services.authorizeObservationGrant(request())).rejects.toMatchObject({
-    code: "authority-unavailable",
-    status: 503,
-  });
-  expect(fake.state.authorityRevocations).toBe(0);
-});
+    await expect(services.authorizeObservationGrant(request())).rejects.toMatchObject({
+      code: "authority-unavailable",
+      status: 503,
+    });
+    expect(fake.state.authorityRevocations).toBe(0);
+  },
+);
 
 it.each([
   ["unknown", "grant-invalid"],
