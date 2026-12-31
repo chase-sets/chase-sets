@@ -13232,12 +13232,12 @@ async fn cancelling_redirects_to_the_order_read_after_it_and_a_late_read_reads_a
 async fn a_cancelled_order_says_what_became_of_the_money() {
     let pilot = Pilot::new().await;
     for (path, says) in [
-        ("/account/purchases/ord_refunding", "We\u{2019}re refunding $57.32. This can take a few minutes."),
-        ("/account/purchases/ord_refunded", "You were refunded $57.32."),
+        ("/account/purchases/ord_refunding", "We\u{2019}re refunding $57.32. This page will show when it\u{2019}s sent."),
+        ("/account/purchases/ord_refunded", "We sent your refund of $57.32."),
         ("/account/sales/ord_refunding", "Don\u{2019}t send anything for it."),
         // An earlier partial refund is not the cancelled order's own, which is still on its way.
         ("/account/sales/ord_refunded_part", "Don\u{2019}t send anything for it."),
-        ("/account/sales/ord_refunded", "We cancelled it and the buyer was refunded. Don\u{2019}t send anything for it."),
+        ("/account/sales/ord_refunded", "We refunded the buyer in full. Don\u{2019}t send anything for it."),
     ] {
         let user = if path.contains("sales") { "merchant" } else { "shopper" };
         let (status, _, html) = pilot.send(get(path, Some(user))).await;
@@ -13245,7 +13245,7 @@ async fn a_cancelled_order_says_what_became_of_the_money() {
         let shown = text(&html);
         assert!(shown.contains(&format!("Order cancelled Cancelled Oct 26, 2026. {says}")), "{path}: {shown}");
         assert!(!shown.contains("If you had already paid"), "{path}: {shown}");
-        assert_eq!(shown.contains("the buyer was refunded"), path == "/account/sales/ord_refunded", "{path}: {shown}");
+        assert_eq!(shown.contains("refunded the buyer in full"), path == "/account/sales/ord_refunded", "{path}: {shown}");
     }
 }
 
