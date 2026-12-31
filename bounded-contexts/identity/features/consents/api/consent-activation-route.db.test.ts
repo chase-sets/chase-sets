@@ -375,6 +375,45 @@ describeDb("consent-activation-route: actual Identity mount and PostgreSQL", () 
     expect((await post()).status).toBe(200);
     expect((await state()).authorityVersion).toBe(2);
   });
+  it.each([
+    ["another key", { policyKey: identityPrivacyPolicyActiveVersionPolicy.policyKey }, {}],
+    ["a field too many", { extra: 1 }, {}],
+    ["no document", {}, { documentId: null }],
+    ["a time that is none", {}, { activatedAt: "soon" }],
+  ])("answers 503 and stores nothing when a stored activation has %s", async (_name, event, activation) => {
+    expect((await post()).status).toBe(200);
+    const { streamId } = await state();
+    const { policyKey } = identityTermsOfServicePolicy;
+    await eventStore.appendToStream({
+      streamId,
+      expectedVersion: 2,
+      context,
+      events: [
+        {
+          eventType: "platform-policy.consent-activation-authority.replaced",
+          payload: {
+            policyKey,
+            previousVersion: publication.version,
+            activation: {
+              version: "v1000",
+              documentId,
+              activatedAt: now.toISOString(),
+              actorUserId: operator.userId,
+              ...activation,
+            },
+            ...event,
+          },
+        },
+      ],
+    });
+    const stored = await eventStore.readStream({ streamId });
+
+    for (const response of [await post(app(), {}, `${basePath}/deactivate`), await post()]) {
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: { code: "activation_unavailable" } });
+    }
+    expect(await eventStore.readStream({ streamId })).toEqual(stored);
+  });
   it("replaces the active document at the same version instead of treating it as an exact repeat", async () => {
     expect((await post()).status).toBe(200);
     const replacement = await policies.createPolicyDocument(

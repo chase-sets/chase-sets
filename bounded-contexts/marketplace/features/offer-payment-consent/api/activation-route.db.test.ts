@@ -254,6 +254,30 @@ describeDb("Offer payment consent activation through Marketplace HTTP and Postgr
     expect(await authorityEvents()).toEqual(events);
   });
 
+  it("answers 503 and stores nothing when the stored history belongs to another key", async () => {
+    const documentId = await createDocument(v1.version);
+    await store.appendToStream({
+      streamId: authorityStream(),
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "platform-policy.consent-activation-authority.registered",
+          payload: {
+            policyKey: "identity.terms-of-service-active-version",
+            registration: {
+              contextName: "identity",
+              schemaSummary: "{ version: string }",
+              registeredAt: now.toISOString(),
+            },
+          },
+        },
+      ],
+    });
+    await expectRefusal(await post(app(), input(documentId)), 503, "activation_unavailable");
+    expect(await authorityEvents()).toHaveLength(1);
+  });
+
   it("fails closed on pending copy outside test and staging, in publication refusal order", async () => {
     const documentId = await createDocument(v1.version);
     const request = input(documentId);
