@@ -1289,7 +1289,7 @@ describe("projection-group lease renewal", () => {
       const finish = holderTestGate();
       const renewLease = vi
         .fn<PlatformControlPlane["renewLease"]>()
-        .mockResolvedValueOnce(true)
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(true), 100)))
         .mockImplementation(() => lateReply.promise.then(() => true));
       let context: ProjectionRunContext | undefined;
       const run = tryRunWithRenewedLease(
@@ -1303,7 +1303,8 @@ describe("projection-group lease renewal", () => {
       );
       const lost = expect(run).rejects.toThrow("Lost lease 'synthetic'.");
 
-      // The renewal sent at t=50 confirmed the lease until t=250. The one sent at t=100 hangs.
+      // The renewal sent at t=50 confirmed the lease until t=250, although its answer came at t=150.
+      // The next one, sent at t=150, hangs.
       await vi.advanceTimersByTimeAsync(248);
       expect(context?.signal?.aborted).toBe(false);
       expect(() => context?.throwIfLeaseLost?.()).not.toThrow();
