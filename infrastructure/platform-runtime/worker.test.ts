@@ -1259,11 +1259,12 @@ describe("projection-group lease renewal", () => {
           return context.fencingToken;
         },
       );
-      // Postgres renewed at t=50, but the caller sees that result just before t=250.
-      await vi.advanceTimersByTimeAsync(247);
+      // Postgres renewed at t=50, but the caller sees that result just before t=200,
+      // when the time confirmed by the acquisition runs out.
+      await vi.advanceTimersByTimeAsync(197);
       expect(renewLease).toHaveBeenCalledTimes(1);
       firstRenewalReply.resolve();
-      await vi.advanceTimersByTimeAsync(3);
+      await vi.advanceTimersByTimeAsync(53);
       const scheduledInput = { leaseName, ownerId: "synthetic", ttlMs };
       const contended = await scheduled.acquireLease(scheduledInput);
 
@@ -1271,13 +1272,68 @@ describe("projection-group lease renewal", () => {
       await expect(run).resolves.toEqual({ acquired: true, result: "1" });
       expect(contended).toBeNull();
       expect(acquireLease).toHaveBeenCalledTimes(1);
-      expect(renewLease.mock.calls.map(([lease]) => lease.fencingToken)).toEqual(["1", "1"]);
+      expect(renewLease.mock.calls.map(([lease]) => lease.fencingToken)).toEqual(["1", "1", "1"]);
       expect(releaseLease).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fencingToken: "1" }));
       await expect(scheduled.acquireLease(scheduledInput)).resolves.toMatchObject({ fencingToken: "2" });
       await vi.advanceTimersByTimeAsync(ttlMs);
-      expect(renewLease).toHaveBeenCalledTimes(2);
+      expect(renewLease).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("stops a leased run when a renewal gives no answer before the lease ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const lateReply = holderTestGate();
+      const finish = holderTestGate();
+      const renewLease = vi
+        .fn<PlatformControlPlane["renewLease"]>()
+        .mockResolvedValueOnce(true)
+        .mockImplementation(() => lateReply.promise.then(() => true));
+      let context: ProjectionRunContext | undefined;
+      const run = tryRunWithRenewedLease(
+        createAlwaysLeasedControlPlane({ renewLease }),
+        { leaseName: "synthetic", ownerId: "worker-a", ttlMs: 200, renewIntervalMs: 50 },
+        async (runContext) => {
+          context = runContext;
+          await finish.promise;
+          runContext.throwIfLeaseLost?.();
+        },
+      );
+      const lost = expect(run).rejects.toThrow("Lost lease 'synthetic'.");
+
+      // The renewal sent at t=50 confirmed the lease until t=250. The one sent at t=100 hangs.
+      await vi.advanceTimersByTimeAsync(248);
+      expect(context?.signal?.aborted).toBe(false);
+      expect(() => context?.throwIfLeaseLost?.()).not.toThrow();
+      await vi.advanceTimersByTimeAsync(2);
+      expect(context?.signal?.aborted).toBe(true);
+      // Its answer comes too late to give the lease back.
+      lateReply.resolve();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(() => context?.throwIfLeaseLost?.()).toThrow("Lost lease");
+      expect(renewLease).toHaveBeenCalledTimes(2);
+      finish.resolve();
+      await lost;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses further work once the lease ended while the process could run no timer", async () => {
+    const lease = { leaseName: "synthetic", ownerId: "worker-a", ttlMs: 60_000, renewIntervalMs: 20_000 };
+    const now = vi.spyOn(performance, "now");
+    try {
+      const run = tryRunWithRenewedLease(createAlwaysLeasedControlPlane(), lease, async (context) => {
+        context.throwIfLeaseLost?.();
+        const resumedAt = performance.now() + lease.ttlMs;
+        now.mockReturnValue(resumedAt);
+        context.throwIfLeaseLost?.();
+      });
+      await expect(run).rejects.toThrow("Lost lease 'synthetic'.");
+    } finally {
+      now.mockRestore();
     }
   });
 });
@@ -3157,6 +3213,55 @@ describe("worker runner loop", () => {
     }
 
     expect(releaseCalls).toBe(1);
+  });
+
+  it("drops a held runner lease when a renewal gives no answer before the lease ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const contexts: ProjectionRunContext[] = [];
+      const leaseRenewFailed = vi.fn();
+      const loop = createWorkerRunnerLoop({
+        workerId: "worker-a",
+        controlPlane: createAlwaysLeasedControlPlane({
+          renewLease: vi
+            .fn<PlatformControlPlane["renewLease"]>()
+            .mockResolvedValueOnce(true)
+            .mockReturnValue(new Promise<never>(() => {})),
+        }),
+        runners: [
+          {
+            name: "hung-renewal-job",
+            kind: "job",
+            runOnce: async (context) => {
+              contexts.push(context ?? {});
+              await new Promise<void>((resolve) => {
+                context?.signal?.addEventListener("abort", () => resolve(), { once: true });
+              });
+              return { processed: 0, lastGlobalPosition: "0" as never };
+            },
+          },
+        ],
+        maxConcurrentRunners: 1,
+        leaseTtlMs: 1_000,
+        leaseRenewIntervalMs: 300,
+        pollIntervalMs: 50,
+        observer: { leaseRenewFailed },
+      });
+
+      loop.start();
+      // The renewal sent at t=300 confirmed the lease until t=1300. The next one hangs.
+      await vi.advanceTimersByTimeAsync(1_298);
+      expect(contexts).toHaveLength(1);
+      expect(contexts[0]?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(contexts[0]?.signal?.aborted).toBe(true);
+      expect(leaseRenewFailed).toHaveBeenCalledTimes(1);
+      // The worker takes the lease again, as after a refused renewal.
+      expect(contexts).toHaveLength(2);
+      await loop.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("drops a held runner lease after renewal failure and reacquires on the next eligible pass", async () => {
@@ -5412,6 +5517,68 @@ describe("worker runner loop", () => {
     // so the lease now lapses by TTL and the scheduled group runner reacquires.
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(renewCount).toBe(renewsAtAbort);
+  });
+
+  it("interrupts an operation when a claim renewal gives no answer before the claim ends", async () => {
+    vi.useFakeTimers();
+    try {
+      let runContext: ProjectionRunContext | undefined;
+      const subscriptionRunner = {
+        targetContextName: "inventory",
+        checkpointKey: "inventory-catalog-item-projection:catalog:v1",
+        reset: async () => undefined,
+        runOnce: (context?: ProjectionRunContext) => {
+          runContext = context;
+          return new Promise<never>((_resolve, reject) => {
+            context?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+        },
+      };
+      const group = createProjectionGroup({
+        subscriptionRunners: [subscriptionRunner],
+        refreshStatus: async () => ({ revisionStale: false }),
+      });
+      const failProjectionOperation = vi.fn(async () => true);
+      const [operationRunner] = collectProjectionOperationRunners(
+        {
+          mountedContexts: [],
+          services: {},
+          projectors: [],
+          projectionGroups: [group],
+          subscriptionRunners: [subscriptionRunner],
+        } as never,
+        {
+          controlPlane: createAlwaysLeasedControlPlane({
+            claimProjectionOperation: async () => createClaimedOperationRecord(),
+            recordProjectionOperationProgress: vi
+              .fn<PlatformControlPlane["recordProjectionOperationProgress"]>()
+              .mockResolvedValueOnce(true)
+              .mockResolvedValueOnce(true)
+              .mockReturnValue(new Promise<never>(() => {})),
+            getProjectionOperation: async () => createClaimedOperationRecord(),
+            failProjectionOperation,
+          }),
+          claimTtlMs: 9_000,
+          leaseTtlMs: 60_000,
+          leaseRenewIntervalMs: 3_000,
+          rebuildOperationTimeoutMs: 600_000,
+        },
+      );
+
+      const outcome = operationRunner.runOnce({ ownerId: "worker-a" }).then(
+        () => "completed",
+        () => "failed",
+      );
+      // The renewal sent at t=3000 confirmed the claim until t=12000. The next one hangs.
+      await vi.advanceTimersByTimeAsync(11_998);
+      expect(runContext?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(runContext?.signal?.aborted).toBe(true);
+      await expect(outcome).resolves.toBe("failed");
+      expect(failProjectionOperation).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("isolates operations-loop slots from the projections loop so a stuck operation cannot starve catch-up", async () => {
