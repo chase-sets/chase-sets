@@ -67,8 +67,8 @@ export function keeping(
       : { body: pageOf(name, amount, { ...own, client_reference_id: own.metadata.payment_id, ...stands.page }) };
   };
 }
-const waits = { intent: { status: "requires_payment_method" } };
-const canceled = { intent: { status: "canceled" } };
+export const waits = { intent: { status: "requires_payment_method" } };
+export const canceled = { intent: { status: "canceled" } };
 /** One that can be ended, and is. */
 const ends = () => keeping(waits, { after: canceled });
 
