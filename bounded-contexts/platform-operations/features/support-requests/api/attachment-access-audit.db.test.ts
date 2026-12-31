@@ -133,15 +133,49 @@ describeDb("durable evidence access authorization, not delivery", () => {
     expect(await attempts()).toHaveLength(2);
   });
 
-  it.each(["anonymous", "base-permission", "unrelated", "revoked"])(
+  it("stores nothing without a session, for an unknown case, or when the case can't be read", async () => {
+    const stored = async () =>
+      (await pool.query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0].count;
+    const before = await stored();
+    const unreadable = {
+      ...eventStore,
+      readStream: vi.fn(async () => {
+        throw new Error(marker);
+      }),
+    };
+    const unprivileged = evidenceActor("owner", ["support.view", "support.manage"], false, "acc_buyer");
+    const paths = (id: string) =>
+      [
+        ["GET", `/support-requests/${id}/attachments/sea_photo`],
+        ["POST", `/support-requests/${id}/attachments`],
+        ["GET", `/support-requests/ops/${id}/attachments/access-audit`],
+        ["POST", `/support-requests/ops/${id}/attachment-operations/sao_01ARZ3NDEKTSV4RRFFQ69G5FAV/cleanup`],
+      ] as const;
+    for (const [resolved, store, id, statuses] of [
+      [null, eventStore, caseId, [401, 401, 401, 401]],
+      [null, eventStore, "sup_unknown", [401, 401, 401, 401]],
+      [actor, eventStore, "sup_unknown", [404, 404, 404, 404]],
+      [actor, unreadable, caseId, [503, 503, 503, 503]],
+      [unprivileged, eventStore, "sup_unknown", [404, 404, 403, 403]],
+      [unprivileged, unreadable, caseId, [503, 503, 403, 403]],
+    ] as const) {
+      const { app, storage } = fixture(resolved, store);
+      const answers = [];
+      for (const [method, path] of paths(id)) answers.push((await app.request(path, { method })).status);
+      expect(answers).toEqual(statuses);
+      expect(storage.readPrivate).not.toHaveBeenCalled();
+      expect(storage.putPrivate).not.toHaveBeenCalled();
+    }
+    expect(await stored()).toBe(before);
+  });
+
+  it.each(["base-permission", "unrelated", "revoked"])(
     "%s denial is committed before response with zero provider calls and unparsed upload",
     async (principal) => {
       const resolved =
-        principal === "anonymous"
-          ? null
-          : principal === "base-permission"
-            ? evidenceActor("platform-admin", [], true)
-            : staffEvidenceActor(false, "acc_unrelated");
+        principal === "base-permission"
+          ? evidenceActor("platform-admin", [], true)
+          : staffEvidenceActor(false, "acc_unrelated");
       const { app, storage } = fixture(resolved);
       const request = new Request(`http://localhost/support-requests/${caseId}/attachments`, {
         method: "POST",
@@ -149,7 +183,7 @@ describeDb("durable evidence access authorization, not delivery", () => {
       });
       const parse = vi.spyOn(request, "formData");
       const response = await app.request(request);
-      expect(response.status).toBe(principal === "anonymous" ? 401 : principal === "base-permission" ? 403 : 404);
+      expect(response.status).toBe(principal === "base-permission" ? 403 : 404);
       expect(await attempts()).toHaveLength(1);
       expect((await attempts())[0].payload).toMatchObject({ decision: "denied" });
       expect(parse).not.toHaveBeenCalled();
@@ -170,7 +204,10 @@ describeDb("durable evidence access authorization, not delivery", () => {
             throw new Error(marker);
           }),
         };
-        const { app, storage } = fixture(decision === "allowed" ? actor : null, brokenStore);
+        const { app, storage } = fixture(
+          decision === "allowed" ? actor : staffEvidenceActor(false, "acc_unrelated"),
+          brokenStore,
+        );
         const request = new Request(`http://localhost/support-requests/${caseId}/attachments`, {
           method: "POST",
           body: marker,
