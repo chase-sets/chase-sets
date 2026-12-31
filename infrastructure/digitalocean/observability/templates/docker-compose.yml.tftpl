@@ -1,4 +1,4 @@
-# The host has 8 GB and no swap. The limits add up to 6 GiB, so a container that runs out of memory is
+# The host has 8 GB and no swap. The limits add up to 6720 MiB, so a container that runs out of memory is
 # restarted alone and the host keeps the rest. GOMEMLIMIT makes a Go service collect garbage before it
 # reaches its limit.
 services:
@@ -25,7 +25,7 @@ services:
   grafana:
     image: $${GRAFANA_IMAGE}
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 384m
     depends_on:
       ses-alert-relay:
         condition: service_started
@@ -55,7 +55,7 @@ services:
   ses-alert-relay:
     image: node:24.12.0-alpine
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: 192m
     command: ["node", "/app/ses-smtp-relay.mjs"]
     environment:
       SES_AWS_ACCESS_KEY_ID: "$${SES_AWS_ACCESS_KEY_ID}"
@@ -71,9 +71,9 @@ services:
   prometheus:
     image: $${PROMETHEUS_IMAGE}
     restart: unless-stopped
-    mem_limit: 2048m
+    mem_limit: 3072m
     environment:
-      GOMEMLIMIT: 1800MiB
+      GOMEMLIMIT: 2700MiB
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -86,9 +86,9 @@ services:
   loki:
     image: $${LOKI_IMAGE}
     restart: unless-stopped
-    mem_limit: 1280m
+    mem_limit: 896m
     environment:
-      GOMEMLIMIT: 1120MiB
+      GOMEMLIMIT: 780MiB
     command: ["-config.file=/etc/loki/loki-config.yml"]
     volumes:
       - ./loki-config.yml:/etc/loki/loki-config.yml:ro

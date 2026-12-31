@@ -8,7 +8,7 @@ It owns:
 - One attached DigitalOcean Block Storage volume for Prometheus, Loki, Tempo, Grafana, and Caddy state.
 - DNS records for `grafana`, `otel`, and `prometheus` in both the staging and production zones, all pointing at the shared Droplet.
 - A firewall that exposes only HTTP/HTTPS by default and SSH only when `ssh_source_addresses` is set.
-- A DigitalOcean memory alert for the Droplet, emailed by the provider to `alert_emails`, so it does not depend on the Grafana it watches over.
+- A DigitalOcean memory alert for the Droplet, emailed by the provider to `alert_emails`, and an uptime check on Grafana's health address with its own email alert. Neither depends on the host it watches.
 - A cloud-init bootstrap that installs Docker, writes the checked-in stack config from `infrastructure/observability/stack` as compressed `write_files`, and runs it behind Caddy.
 - A public, non-secret first-boot diagnostic at `/__chase-sets/observability/boot-status` on each observability hostname. It reports Docker Compose service state, Grafana health, and a redacted Grafana log tail so a Caddy 502 can be investigated without SSH or console credentials.
 

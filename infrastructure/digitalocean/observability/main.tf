@@ -125,6 +125,30 @@ resource "digitalocean_monitor_alert" "host_memory" {
   }
 }
 
+# Asked from outside, so it also notices a host that is switched off, or a proxy or certificate that no longer works.
+resource "digitalocean_uptime_check" "grafana" {
+  name    = "${local.name_prefix}-grafana"
+  target  = "https://${local.primary_grafana_domain}/api/health"
+  type    = "https"
+  regions = ["us_east", "us_west", "eu_west"]
+  enabled = true
+}
+
+resource "digitalocean_uptime_alert" "grafana_down" {
+  count = length(var.alert_emails) > 0 ? 1 : 0
+
+  name       = "${local.name_prefix}-grafana-down"
+  check_id   = digitalocean_uptime_check.grafana.id
+  type       = "down_global"
+  period     = "2m"
+  comparison = "less_than"
+  threshold  = 1
+
+  notifications {
+    email = var.alert_emails
+  }
+}
+
 check "observability_storage_posture" {
   assert {
     condition = (
