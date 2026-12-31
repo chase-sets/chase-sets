@@ -2,6 +2,8 @@ import { createInternalId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
+  DEFAULT_DURABLE_JOB_MAX_ATTEMPTS,
+  DURABLE_JOB_CLAIM_EXHAUSTION_REASON,
   emitDurableJobWorkSignal,
   toDurableJobPublicSnapshot,
   type DurableJobPublicSnapshot,
@@ -301,6 +303,78 @@ export function createPostgresDurableJobWorkUnitStore<
     await emitDurableJobWorkSignal(queryable, notifyChannel, "durable-job-work-units", job.jobId, sequence);
   }
 
+  /**
+   * Fails every unit, of the jobs a claim may take, whose claim ran out as often in a row as a whole job may be
+   * tried, and fails its job with it, as a whole job is failed. Work that ends its worker each time would otherwise
+   * be claimed again for ever, ahead of every later job. For the other units whose claim ran out, it returns how
+   * many of their claims have now run out in a row.
+   *
+   * A claim's token ends with that number after a `~`, which is where the native lanes keep it too. A unit that
+   * was given back has no token, so its count starts over: a worker that stops for a deploy uses up nothing.
+   */
+  async function failUnitsWhoseClaimsRanOut(
+    queryable: PgQueryable,
+    filter: Readonly<{ jobKinds: readonly string[] | null; jobId: string | null; unitId: string | null }>,
+  ): Promise<ReadonlyMap<string, number>> {
+    const expired = await queryable.query<Readonly<{ job_id: string; unit_id: string; claim_token: string | null }>>(
+      `SELECT unit.job_id, unit.unit_id, unit.claim_token
+       FROM ${workUnitsTable} AS unit
+       JOIN ${jobsTable} AS job
+         ON job.job_id = unit.job_id
+       WHERE unit.state = 'running'
+         AND unit.claimed_until <= now()
+         AND unit.claim_token IS NOT NULL
+         AND job.status IN ('queued', 'running')
+         AND ($1::text[] IS NULL OR job.job_kind = ANY($1::text[]))
+         AND ($2::text IS NULL OR job.job_id = $2)
+         AND ($3::text IS NULL OR unit.unit_id = $3)`,
+      [filter.jobKinds, filter.jobId, filter.unitId],
+    );
+    const lostClaims = new Map<string, number>();
+    for (const unit of expired.rows) {
+      if (typeof unit.claim_token !== "string") continue;
+      const lost = lostClaimsBefore(unit.claim_token) + 1;
+      if (lost < DEFAULT_DURABLE_JOB_MAX_ATTEMPTS) {
+        lostClaims.set(workUnitKey(unit.job_id, unit.unit_id), lost);
+        continue;
+      }
+      // Only while the claim is still the one that ran out: another worker may have taken the unit since.
+      const failed = await queryable.query(
+        `UPDATE ${workUnitsTable}
+         SET state = 'failed',
+             error_message = $4,
+             claim_owner_id = NULL,
+             claim_token = NULL,
+             claimed_until = NULL,
+             completed_at = now(),
+             updated_at = now()
+         WHERE job_id = $1
+           AND unit_id = $2
+           AND claim_token = $3
+           AND state = 'running'
+           AND claimed_until <= now()`,
+        [unit.job_id, unit.unit_id, unit.claim_token, DURABLE_JOB_CLAIM_EXHAUSTION_REASON],
+      );
+      if (Number(failed.rowCount ?? 0) === 0) continue;
+      const parent = await queryable.query<PrefixedJobRow>(
+        `UPDATE ${jobsTable} AS job
+         SET status = 'failed',
+             error_message = $2,
+             claim_owner_id = NULL,
+             claimed_until = NULL,
+             completed_at = now(),
+             updated_at = now()
+         WHERE job.job_id = $1
+           AND job.status IN ('queued', 'running')
+         RETURNING ${prefixedJobColumns("job")}`,
+        [unit.job_id, DURABLE_JOB_CLAIM_EXHAUSTION_REASON],
+      );
+      if (parent.rows[0])
+        await appendEvent(queryable, mapPrefixedJobRow<TJobPayload, TJobProgress, TJobResult>(parent.rows[0]));
+    }
+    return lostClaims;
+  }
+
   return {
     enqueue: async (input) => {
       if (input.units.length === 0) {
@@ -350,6 +424,7 @@ export function createPostgresDurableJobWorkUnitStore<
       const unitId = input.unitId ?? null;
 
       const claim = await runDurableWorkUnitWrite(db, async (queryable) => {
+        const lostClaims = await failUnitsWhoseClaimsRanOut(queryable, { jobKinds, jobId, unitId });
         const result = await queryable.query<ClaimedRow>(
           `WITH workflow_budget AS (
              SELECT count(*)::integer AS active_claims
@@ -452,12 +527,25 @@ export function createPostgresDurableJobWorkUnitStore<
           return null;
         }
 
+        // A claim that follows ones that ran out says how many did.
+        const lost = lostClaims.get(workUnitKey(String(row.unit_job_id), String(row.unit_unit_id)));
+        const countedToken = lost === undefined ? claimToken : `${claimToken}~${lost}`;
+        if (lost !== undefined) {
+          await queryable.query(
+            `UPDATE ${workUnitsTable}
+             SET claim_token = $4
+             WHERE job_id = $1
+               AND unit_id = $2
+               AND claim_token = $3`,
+            [row.unit_job_id, row.unit_unit_id, claimToken, countedToken],
+          );
+        }
         const mapped = mapClaimRow<TJobPayload, TJobProgress, TJobResult, TUnitPayload, TUnitResult>(
           options.workflowName,
           laneName,
           input.claimOwnerId,
-          claimToken,
-          row,
+          countedToken,
+          lost === undefined ? row : { ...row, unit_claim_token: countedToken },
         );
         await appendEvent(queryable, mapped.job);
         return mapped;
@@ -905,6 +993,16 @@ async function runDurableWorkUnitWrite<T>(db: PgQueryable, work: (queryable: PgQ
 
 function positiveInt(value: number): number {
   return Math.max(1, Math.floor(value));
+}
+
+function workUnitKey(jobId: string, unitId: string): string {
+  return JSON.stringify([jobId, unitId]);
+}
+
+/** How many claims of a unit ran out in a row before the claim that has this token. */
+function lostClaimsBefore(claimToken: string): number {
+  const count = /~(\d+)$/u.exec(claimToken)?.[1];
+  return count === undefined ? 0 : Number(count);
 }
 
 function readJson<T>(value: unknown): T {

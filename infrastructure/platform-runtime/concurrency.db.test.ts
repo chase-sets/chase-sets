@@ -554,6 +554,136 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(await next()).toBe("none_available");
   });
 
+  describe("a work unit whose claims keep running out", () => {
+    const spent = "Durable job retry attempts exhausted.";
+    const oneAtATime = {
+      claimOwnerId: "worker_a",
+      claimTtlMs: 30_000,
+      workflowMaxActiveClaims: 1,
+      jobMaxActiveClaims: 1,
+    };
+    const ask = async (jobId: string, unitIds: readonly string[]) => {
+      const { jobStore, unitStore } = importStores(pools.platform);
+      await jobStore.enqueue({ jobId, jobKind: "import", payload: { task: "sync" }, progress: { completed: 0 } });
+      await unitStore.enqueue({ jobId, units: unitIds.map((unitId) => ({ unitId, payload: { item: unitId } })) });
+    };
+    /** Claims the next unit `times` over, as workers that each die with it, and returns what each token counted. */
+    const loseClaims = async (times: number) => {
+      const { unitStore } = importStores(pools.platform);
+      const counted: string[] = [];
+      for (let lost = 0; lost < times; lost += 1) {
+        const claim = (await unitStore.claimNext(oneAtATime)).claim!;
+        expect(claim.unit).toMatchObject({ unitId: "unit_1_deadly", claimToken: claim.claimToken });
+        counted.push(claim.claimToken.replace(/^[^~]*/u, ""));
+        // As when the time of the claim has passed.
+        await pools.platform.query(
+          "UPDATE test_durable_job_work_units SET claimed_until = now() - interval '1 second' WHERE state = 'running'",
+        );
+      }
+      return counted;
+    };
+
+    it("fails the unit, and its job with it, once ten claims in a row have run out", async () => {
+      const { jobStore, unitStore } = importStores(pools.platform);
+      await ask("job_deadly", ["unit_1_deadly", "unit_2_after"]);
+      await ask("job_next", ["unit_next"]);
+
+      expect(await loseClaims(10)).toEqual(["", "~1", "~2", "~3", "~4", "~5", "~6", "~7", "~8", "~9"]);
+      const [lastClaim] = await unitStore.listForJob("job_deadly");
+      expect(await jobStore.get("job_deadly")).toMatchObject({ status: "running", errorMessage: null });
+
+      // The claim that would have been its eleventh goes to the job behind it.
+      expect((await unitStore.claimNext(oneAtATime)).claim?.unit.unitId).toBe("unit_next");
+      expect(await unitStore.listForJob("job_deadly")).toMatchObject([
+        { unitId: "unit_1_deadly", state: "failed", errorMessage: spent, claimToken: null, attemptCount: 10 },
+        { unitId: "unit_2_after", state: "queued", errorMessage: null, attemptCount: 0 },
+      ]);
+      expect(await jobStore.get("job_deadly")).toMatchObject({ status: "failed", errorMessage: spent });
+      expect((await jobStore.listEvents("job_deadly")).at(-1)?.snapshot).toMatchObject({
+        status: "failed",
+        errorMessage: spent,
+      });
+      // A worker that lives after all ends nothing with the claim it lost.
+      expect(
+        await unitStore.recordTerminal({
+          jobId: "job_deadly",
+          unitId: "unit_1_deadly",
+          claimOwnerId: "worker_a",
+          claimToken: lastClaim!.claimToken!,
+          state: "completed",
+          parentProgress: { completed: 1 },
+          completeJob: true,
+        }),
+      ).toBe("unit-claim-missing");
+    });
+
+    it("lets the job behind it run to its end, and claims no more of the failed job", async () => {
+      const { jobStore, unitStore } = importStores(pools.platform);
+      await ask("job_deadly", ["unit_1_deadly", "unit_2_after"]);
+      await ask("job_next", ["unit_next"]);
+      await loseClaims(10);
+
+      const next = (await unitStore.claimNext(oneAtATime)).claim!;
+      expect(next).toMatchObject({ job: { jobId: "job_next", status: "running" }, unit: { unitId: "unit_next" } });
+      expect(
+        await unitStore.recordTerminal({
+          jobId: "job_next",
+          unitId: "unit_next",
+          claimOwnerId: next.claimOwnerId,
+          claimToken: next.claimToken,
+          state: "completed",
+          unitResult: { ok: true },
+          parentProgress: { completed: 1 },
+          parentResult: { ok: true },
+          completeJob: true,
+        }),
+      ).toBe("recorded");
+      expect(await jobStore.get("job_next")).toMatchObject({ status: "completed", errorMessage: null });
+      expect((await unitStore.claimNext(oneAtATime)).outcome.reason).toBe("none_available");
+      expect(await jobStore.get("job_deadly")).toMatchObject({ status: "failed", errorMessage: spent });
+    });
+
+    it("starts the count over for a unit that a stopping worker gave back", async () => {
+      const { jobStore, unitStore } = importStores(pools.platform);
+      await ask("job_long", ["unit_1_deadly"]);
+
+      // Nine workers died with it, and the tenth was stopped for a deploy.
+      expect((await loseClaims(9)).at(-1)).toBe("~8");
+      const stopped = (await unitStore.claimNext(oneAtATime)).claim!;
+      expect(stopped.claimToken.endsWith("~9")).toBe(true);
+      expect(
+        await unitStore.releaseClaim({
+          jobId: "job_long",
+          unitId: "unit_1_deadly",
+          claimOwnerId: stopped.claimOwnerId,
+          claimToken: stopped.claimToken,
+        }),
+      ).toBe(true);
+
+      // So nine more may die with it before the next one is its last.
+      expect(await loseClaims(10)).toEqual(["", "~1", "~2", "~3", "~4", "~5", "~6", "~7", "~8", "~9"]);
+      expect(await jobStore.get("job_long")).toMatchObject({ status: "running", errorMessage: null });
+      expect((await unitStore.claimNext(oneAtATime)).outcome.reason).toBe("none_available");
+      expect(await unitStore.listForJob("job_long")).toMatchObject([{ state: "failed", attemptCount: 20 }]);
+
+      // One that is given back every time is never failed for it.
+      await ask("job_deploys", ["unit_1_deadly"]);
+      for (let deploy = 0; deploy < 12; deploy += 1) {
+        const claim = (await unitStore.claimNext(oneAtATime)).claim!;
+        expect(claim.claimToken).not.toContain("~");
+        expect(
+          await unitStore.releaseClaim({
+            jobId: "job_deploys",
+            unitId: "unit_1_deadly",
+            claimOwnerId: claim.claimOwnerId,
+            claimToken: claim.claimToken,
+          }),
+        ).toBe(true);
+      }
+      expect(await unitStore.listForJob("job_deploys")).toMatchObject([{ state: "queued", attemptCount: 12 }]);
+    });
+  });
+
   it("claims past the units that other transactions hold", async () => {
     const jobStore = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(
       pools.platform,

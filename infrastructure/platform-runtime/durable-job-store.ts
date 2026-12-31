@@ -10,8 +10,8 @@ import { getRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./ru
 
 export type DurableJobStatus = "queued" | "running" | "completed" | "failed";
 
-const DEFAULT_DURABLE_JOB_MAX_ATTEMPTS = 10;
-const DURABLE_JOB_CLAIM_EXHAUSTION_REASON = "Durable job retry attempts exhausted.";
+export const DEFAULT_DURABLE_JOB_MAX_ATTEMPTS = 10;
+export const DURABLE_JOB_CLAIM_EXHAUSTION_REASON = "Durable job retry attempts exhausted.";
 const DEFAULT_DURABLE_JOB_RETRY_BACKOFF_BASE_MS = 1_000;
 const DEFAULT_DURABLE_JOB_RETRY_BACKOFF_MAX_MS = 60_000;
 /** How long a handed-off job waits, so that a write its last worker already sent settles before the next claim. */
