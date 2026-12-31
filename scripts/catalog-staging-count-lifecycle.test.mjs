@@ -83,11 +83,29 @@ describe("isolates capture", () => {
     expect(job).toBeDefined();
     job.steps = job.steps.filter((step) => step.id !== "capture-receipt");
     expect(() => assertIsolated(validationDeleted)).toThrow();
-    for (const scope of ["scope-sync-batch-preview-probe", "full-game-start"]) {
+    for (const scope of ["admin-origin-generate-probe", "full-game-start"]) {
       const mutant = parse(source);
       mutant.jobs["scope-sync-count-lifecycle"].if = `inputs.journey_scope == '${scope}'`;
       expect(() => assertIsolated(mutant)).toThrow();
     }
+  });
+  it("gives every journey an arm of the matrix, but for those with a job of their own", () => {
+    const document = parse(source);
+    const arms = [
+      ...document.jobs["resolve-provider-uat-plan"].steps[0].run.matchAll(
+        /^\s*([a-z0-9|*-]+)\)\s*\n\s*journey_matrix=/gm,
+      ),
+    ];
+    const named = arms.flatMap(([, patterns]) => patterns.split("|"));
+    const unnamed = document.on.workflow_dispatch.inputs.journey_scope.options.filter(
+      (scope) => !named.includes(scope),
+    );
+    expect(unnamed.sort()).toEqual([
+      "scope-sync-count-lifecycle",
+      "scrydex-cache-capture",
+      "scrydex-coordinate-preview",
+      "scrydex-force-refresh-bounded",
+    ]);
   });
   it("rejects withheld-credential mutants on both steps", () => {
     for (const id of ["capture", "capture-receipt"]) {

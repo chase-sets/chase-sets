@@ -60,33 +60,6 @@ export type { CatalogItemPublicationReasonCode } from "./features/catalog-items/
 export { createCatalogProviderConnectionsReadSource } from "./features/source-observations/api/admin/provider-connections-read-source";
 export { readCatalogProviderReadiness } from "./support/authoring-support/services";
 export type { CatalogServices } from "./support/authoring-support/services";
-export {
-  buildScopeSyncBatchPreviewProbeReceipt,
-  classifyScopeSyncBatchPreviewProbeRefresh,
-  classifyScopeSyncBatchPreviewProbeRequest,
-  deriveScopeSyncBatchPreviewProbeRoster,
-  readScopeSyncBatchPreviewProbeDeployedRoster,
-  scopeSyncBatchPreviewProbeArtifactPath,
-  scopeSyncBatchPreviewProbeCredentialGate,
-  scopeSyncBatchPreviewProbeFormIntent,
-  scopeSyncBatchPreviewProbeJourneyScope,
-  scopeSyncBatchPreviewProbeOriginGate,
-  scopeSyncBatchPreviewProbeRows,
-  summarizeScopeSyncBatchPreviewProbeInbox,
-  summarizeScopeSyncBatchPreviewProbePreview,
-  supportSafeText as scopeSyncBatchPreviewProbeSupportSafeText,
-  validateScopeSyncBatchPreviewProbeReceipt,
-} from "./features/scope-sync-batches/domain/preview-probe-receipt";
-export type {
-  ScopeSyncBatchPreviewProbeIdentity,
-  ScopeSyncBatchPreviewProbeInboxObservation,
-  ScopeSyncBatchPreviewProbeReceipt,
-  ScopeSyncBatchPreviewProbeRefreshResult,
-  ScopeSyncBatchPreviewProbeRoster,
-  ScopeSyncBatchPreviewProbeRowCapture,
-  ScopeSyncBatchPreviewProbeRowDefinition,
-  ScopeSyncBatchPreviewProbeScheduleState,
-} from "./features/scope-sync-batches/domain/preview-probe-receipt";
 export type { ScopeSyncBatchPreview } from "./features/scope-sync-batches/domain/batch";
 export { buildCatalogPrimaryWorkbenchReadModelForSurface } from "./features/source-observations/ui/primary-workbench-read-model";
 
