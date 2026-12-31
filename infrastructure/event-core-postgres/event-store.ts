@@ -339,26 +339,6 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
     "CASE WHEN event_type = ANY($4::text[]) THEN '{}'::jsonb ELSE payload END AS payload,",
   );
 
-  const readStream = async (client: PgQueryable, input: ReadStreamInput) => {
-    const fromVersion = assertPositiveInteger(input.fromVersion ?? 1, "fromVersion");
-    const limit = assertEventStoreReadPageSize(input.limit ?? EVENT_STORE_READ_PAGE_SIZE_DEFAULT);
-    return observeEventStoreOperation("read_stream", { limit }, async () => {
-      try {
-        const result = input.omitPayloadOf?.length
-          ? await client.query<DbEventRow>(readStreamOmittingPayloadsSql, [
-              input.streamId,
-              fromVersion,
-              limit,
-              input.omitPayloadOf,
-            ])
-          : await client.query<DbEventRow>(readStreamSql, [input.streamId, fromVersion, limit]);
-        return result.rows.map(mapDbEventRow);
-      } catch (error) {
-        throw normalizeEventStoreError(error, "Failed to read stream events from Postgres event store.");
-      }
-    });
-  };
-
   async function readGlobalPage(
     input: ReadAllInput | undefined,
     sql: string,
@@ -420,6 +400,26 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
       },
     );
   }
+
+  const readStream = async (client: PgQueryable, input: ReadStreamInput) => {
+    const fromVersion = assertPositiveInteger(input.fromVersion ?? 1, "fromVersion");
+    const limit = assertEventStoreReadPageSize(input.limit ?? EVENT_STORE_READ_PAGE_SIZE_DEFAULT);
+    return observeEventStoreOperation("read_stream", { limit }, async () => {
+      try {
+        const result = input.omitPayloadOf?.length
+          ? await client.query<DbEventRow>(readStreamOmittingPayloadsSql, [
+              input.streamId,
+              fromVersion,
+              limit,
+              input.omitPayloadOf,
+            ])
+          : await client.query<DbEventRow>(readStreamSql, [input.streamId, fromVersion, limit]);
+        return result.rows.map(mapDbEventRow);
+      } catch (error) {
+        throw normalizeEventStoreError(error, "Failed to read stream events from Postgres event store.");
+      }
+    });
+  };
 
   return {
     ...(config.ownerPredicates
