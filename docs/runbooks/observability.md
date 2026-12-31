@@ -45,7 +45,7 @@ The application must continue serving traffic if telemetry export is unavailable
 
 When the Collector refuses requests or does not answer:
 
-- Log lines wait at most one second and go out together in one request. At most `LOG_EXPORT_QUEUE_SIZE` lines wait (default 100) and at most `LOG_EXPORT_MAX_IN_FLIGHT` requests are under way (default 4), each given one second. Lines beyond that are dropped, never retried, so memory stays bounded. Standard output still has every line.
+- Log lines wait at most one second and go out together in one request. At most `LOG_EXPORT_QUEUE_SIZE` lines wait (default 100) and at most `LOG_EXPORT_MAX_IN_FLIGHT` requests are under way (default 4), each given one second. Lines beyond that are dropped, never retried, so memory stays bounded. An error is sent at once, with the lines before it. A process that exits without shutting down, as after a crash, can still lose its last second of lines here. Standard output still has every line.
 - `chase_sets_observability_log_export_dropped_total` counts the dropped lines by `reason`: `queue_full`, `rejected` (the Collector answered with an error) or `failed` (no answer in time). It counts from process start, so the loss shows once metrics reach the Collector again, unless the pod restarted in between.
 - Spans wait in the OpenTelemetry SDK's span queue, which has a fixed size and drops what does not fit. Metrics are totals for each series, so they do not grow while the Collector is away.
 - At shutdown the process gives telemetry five seconds to deliver what it still holds, then stops and logs `observability.shutdown_timed_out`.

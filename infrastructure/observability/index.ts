@@ -2165,7 +2165,12 @@ function createStructuredLogExporter(config: ObservabilityConfig): StructuredLog
         timestamp: typeof entry.timestamp === "string" ? entry.timestamp : new Date().toISOString(),
       });
       logExportersHoldingLines.add(exporter);
-      sendOrWait();
+      // An error can be the last line of a process that is about to exit.
+      if (entry.level === "error") {
+        send();
+      } else {
+        sendOrWait();
+      }
     },
     flush: async () => {
       while (waiting.length > 0 || underWay.size > 0) {
@@ -2314,7 +2319,7 @@ function unknownToOtlpValue(value: unknown) {
   }
 
   if (typeof value === "number" && Number.isFinite(value)) {
-    return Number.isInteger(value) ? { intValue: `${value}` } : { doubleValue: value };
+    return Number.isSafeInteger(value) ? { intValue: `${value}` } : { doubleValue: value };
   }
 
   return { stringValue: JSON.stringify(value) };

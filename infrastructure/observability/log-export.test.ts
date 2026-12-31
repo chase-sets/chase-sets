@@ -90,6 +90,36 @@ describe("the export of log lines", () => {
     expect(requests).toEqual([{ messages: ["one", "two"] }]);
   });
 
+  it("sends an error at once, with the lines that wait before it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const requests = collector(accepts);
+    const log = logger();
+
+    log.info("before");
+    log.error("about to exit");
+    expect(requests).toEqual([{ messages: ["before", "about to exit"] }]);
+
+    log.info("after");
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requests[1]).toEqual({ messages: ["after"] });
+  });
+
+  it("writes a whole number too large for the log format's integers as a decimal", async () => {
+    collector(accepts);
+
+    logger().info("large", { small: 7, large: 1e21 });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const body = JSON.parse(vi.mocked(fetch).mock.calls[0]?.[1]?.body as string);
+    expect(body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes).toEqual(
+      expect.arrayContaining([
+        { key: "small", value: { intValue: "7" } },
+        { key: "large", value: { doubleValue: 1e21 } },
+      ]),
+    );
+  });
+
   it("keeps a bounded number of lines while the collector hangs, and counts the rest", async () => {
     const requests = collector(hangs);
     const log = logger({ LOG_EXPORT_MAX_IN_FLIGHT: "2", LOG_EXPORT_QUEUE_SIZE: "10" });

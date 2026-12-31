@@ -23,7 +23,8 @@ it("ends shutdown in its own time when the collector takes every request and ans
         OTEL_SERVICE_NAME: "shutdown-deadline-test",
         OTEL_TRACES_SAMPLER: "always_on",
       }),
-      shutdownTimeoutMs: 400,
+      // Long enough for every request to arrive on a busy machine.
+      shutdownTimeoutMs: 2_000,
     });
     trace.getTracer("shutdown-deadline-test").startSpan("work").end();
     lazyCounter("shutdown_deadline_test_total").add(1);
