@@ -637,7 +637,8 @@ function isLocalOrNonProductionHost(hostname: string) {
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
     hostname.endsWith(".local") ||
-    hostname.includes("staging.chasesets.com")
+    hostname === "staging.chasesets.com" ||
+    hostname.endsWith(".staging.chasesets.com")
   );
 }
 

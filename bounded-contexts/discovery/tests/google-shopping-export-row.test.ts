@@ -372,6 +372,22 @@ describe("google shopping export rows", () => {
     expect(policy.exclusionReasons).toEqual(["missing-shipping-policy", "missing-returns-policy"]);
   });
 
+  it("does not reject a public host merely because its name contains the staging host", () => {
+    const policy = mapGoogleShoppingPolicyAttributes(
+      {
+        ready: true,
+        country: "US",
+        service: "Standard",
+        priceAmount: "4.99",
+        currencyCode: "USD",
+        productMeasureReady: true,
+      },
+      { ready: true, policyUrl: "https://not-staging.chasesets.com/refunds-and-returns" },
+    );
+
+    expect(policy.exclusionReasons).not.toContain("missing-returns-policy");
+  });
+
   it("records image exclusion reasons for missing, invalid, fallback, and too-small candidates", () => {
     expect(selectGoogleShoppingImage({ productAssetSets: [] })).toMatchObject({
       status: "excluded",
