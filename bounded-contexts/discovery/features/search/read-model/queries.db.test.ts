@@ -2323,13 +2323,14 @@ describe("similar items of a large catalog", () => {
   });
 
   it("come from the vector index, as many as the page shows", async () => {
+    const planner = await largePool.connect();
     const asked: { sql: string; values: readonly unknown[] }[] = [];
-    const db: PgQueryable = {
+    const db = {
       query: (sql: string, values: readonly unknown[] = []) => {
         asked.push({ sql, values });
-        return largePool.query(sql, [...values]);
+        return planner.query(sql, [...values]);
       },
-    };
+    } as PgQueryable;
     const full = async () => {
       for (const reference of ["item_1", "item_2", "item_3998"]) {
         const similar = await findSimilarDiscoveryItems(db, reference);
@@ -2337,19 +2338,28 @@ describe("similar items of a large catalog", () => {
         expect(similar?.items.map((item) => item.catalog_item_id)).not.toContain(reference);
       }
     };
-    await full();
-    const semantic = asked.find(({ sql }) => sql.includes("semantic_similarity"));
-    const { rows } = await largePool.query<{ "QUERY PLAN": string }>(`EXPLAIN ${semantic?.sql}`, [
-      ...(semantic?.values ?? []),
-    ]);
-    const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
-    expect(plan).toMatch(/Index Scan using \S*embedding\S* on discovery_search_items/);
-    expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
+    try {
+      await planner.query("BEGIN");
+      // Sorting so few items costs PostgreSQL as little as the index does. Without a sort it takes the index, if the
+      // statement lets it; an order that the index cannot give is sorted all the same.
+      await planner.query("SET LOCAL enable_sort = off");
+      await full();
+      const semantic = asked.find(({ sql }) => sql.includes("semantic_similarity"));
+      const { rows } = await planner.query<{ "QUERY PLAN": string }>(`EXPLAIN ${semantic?.sql}`, [
+        ...(semantic?.values ?? []),
+      ]);
+      const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
+      expect(plan).toMatch(/Index Scan using \S*embedding\S* on discovery_search_items/);
+      expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
 
-    // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
-    for (let rewrite = 0; rewrite < 3; rewrite += 1) {
-      await largePool.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
+      // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
+      for (let rewrite = 0; rewrite < 3; rewrite += 1) {
+        await planner.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
+      }
+      await full();
+    } finally {
+      await planner.query("ROLLBACK");
+      planner.release();
     }
-    await full();
   }, 120_000);
 });
