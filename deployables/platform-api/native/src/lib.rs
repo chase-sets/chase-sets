@@ -103,8 +103,7 @@ fn built(config: config::Config) -> (App, Option<Streams>) {
         .api(|api| native::routes::api(api).errors(errors::shape))
         .api(|api| native::well_known::api(api).errors(errors::shape))
         .api(|api| native::agents::api(api).errors(errors::shape))
-        .api(|api| native::agent_access::api(api).errors(errors::shape))
-        .api(|api| native::agent_shop::api(api).errors(errors::shape))
+        .api(|api| native::shopping::api(api).errors(errors::shape))
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native));

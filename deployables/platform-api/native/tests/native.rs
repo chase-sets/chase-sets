@@ -255,7 +255,7 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
 }
 
 /// Every context this build knows, enabled together: each finds the databases its handlers ask for,
-/// and no route is answered by another's rule.
+/// no route is answered by another's rule, and those outside `/api` have an address here.
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
@@ -294,6 +294,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         ]
     );
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
+    let mut elsewhere = Vec::new();
     for context in CONTEXTS {
         // Those without which a route of this context is relayed.
         let needed = context.mount.relayed.iter().filter_map(|one| {
@@ -312,9 +313,24 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
                 .route(&rule.method, &path, None, &headers)
                 .unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
+            if !path.starts_with("/api/") {
+                elsewhere.push(format!("{} {path}", rule.method));
+            }
         }
     }
-    app(config);
+    assert!(elsewhere.len() > 20, "{elsewhere:?}");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let mut asked = tokio::task::JoinSet::new();
+    for line in elsewhere {
+        let ask = async move { (exchange(host, &request(&line, &[], "")).await, line) };
+        asked.spawn(ask);
+    }
+    // Corten has a page for an address nobody has.
+    for (answer, line) in asked.join_all().await {
+        assert!(!answer.contains("<html"), "{line}");
+    }
 }
 
 /// The TypeScript API refuses these routes for all contexts at once while nobody may check out. A context that

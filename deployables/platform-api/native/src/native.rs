@@ -487,16 +487,8 @@ async fn answer_agent_lists(
     matched(signal, request).await
 }
 
-async fn answer_agent_access(
-    _: Params<agent_access::Rest<'_>>,
-    signal: Signal,
-    request: Request,
-) -> Answered {
-    matched(signal, request).await
-}
-
-async fn answer_agent_shopping(
-    _: Params<agent_shop::Rest<'_>>,
+async fn answer_shopping(
+    _: Params<shopping::Rest<'_>>,
     signal: Signal,
     request: Request,
 ) -> Answered {
@@ -550,23 +542,12 @@ pub mod agents {
     }
 }
 
-#[corten::routes(api = AccessRoot)]
-pub mod agent_access {
-    #[route("/ucp/oauth")]
-    pub struct AccessRoot;
+#[corten::routes(api = ShoppingRoot)]
+pub mod shopping {
+    #[route("/ucp")]
+    pub struct ShoppingRoot;
 
-    #[route("/ucp/oauth/{*rest}", any = answer_agent_access)]
-    pub struct Rest<'a> {
-        pub rest: &'a str,
-    }
-}
-
-#[corten::routes(api = Shop)]
-pub mod agent_shop {
-    #[route("/ucp/v1", any = answer_agents)]
-    pub struct Shop;
-
-    #[route("/ucp/v1/{*rest}", any = answer_agent_shopping)]
+    #[route("/ucp/{*rest}", any = answer_shopping)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }
