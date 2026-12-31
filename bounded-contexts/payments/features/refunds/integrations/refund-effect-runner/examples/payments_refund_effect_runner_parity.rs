@@ -162,10 +162,7 @@ async fn probe(data: Value) -> Option<String> {
     Some(
         match run_group_fenced(group, sources, target, control, owner).await {
             Ok(None) => "contended".into(),
-            Ok(Some(GroupApplied { members, waits, .. })) => {
-                let ended = if waits { "waiting" } else { "applied" };
-                format!("{ended}{}", counts(&members))
-            }
+            Ok(Some(GroupApplied { members, .. })) => format!("applied{}", counts(&members)),
             Err(Error::Generation) => "generation refused".into(),
             Err(Error::Lease) => "lease lost".into(),
             Err(Error::Identity) => "identity refused".into(),

@@ -831,8 +831,8 @@ const IDLE_HEAD_READ_LIMIT_MS = 5_000;
 // repeated meanwhile, though not by a pump that has read none for this long.
 const STATUS_REPEAT_INTERVAL_MS = 30_000;
 const STATUS_REPEAT_LIMIT_MS = 300_000;
-// The longest between two passes of a group with an event that waits, in polls. Its other
-// sources go on only with its passes, and what it waits for may be done at any moment.
+// The longest between two passes of a group of independent sources with an event that waits, in
+// polls. The others go on only with its passes, and what it waits for may be done at any moment.
 const LONGEST_WAIT_POLLS = 5;
 
 // This pump owns no lease: the socket host acquires and releases the group. A
@@ -874,7 +874,7 @@ export function startProjectionDispatchPump(
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
-  // Passes in a row that left an event waiting for another projection.
+  // Passes in a row that applied nothing while an event waits for another projection.
   let waits = 0;
   // Where the last pass confirmed every subscription caught up, and until when a poll may rely on it.
   let caughtUp:
@@ -978,7 +978,7 @@ export function startProjectionDispatchPump(
       if (controller.signal.aborted) return;
       // Even a satisfied or contended pass read the group's status.
       observe(result.after.snapshot);
-      const waiting = "waits" in result && result.waits;
+      const waiting = result.kind === "applied" && "waits" in result && result.waits && result.processed === 0;
       if (result.kind !== "contended") report(waiting ? "failed" : "completed");
       if (blocked && result.kind !== "contended") {
         // The rebuild completed on another worker, so no recovery here reported it.
@@ -1457,11 +1457,9 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       .catch((error) => {
         requestedLeaseYields.delete(runner.name);
         const waits = projectionDependencyWaitEventId(error) !== null;
-        // The other sources of a group go on only with its passes, so an event of one of them
-        // that waits keeps the group away no longer each time.
-        const heldOpen = waits && (runner.projectionStatusSnapshot?.().subscriptions.length ?? 0) > 1;
         const previous = failedRunnerBackoffs.get(runner.name);
-        const attempt = heldOpen ? 1 : (previous?.attempt ?? 0) + 1;
+        // Independent sources go on only with the group's passes.
+        const attempt = waits && runner.independentSources ? 1 : (previous?.attempt ?? 0) + 1;
         const backoffMs =
           failureBackoffBaseMs <= 0
             ? 0
@@ -2208,6 +2206,7 @@ export function createProjectionGroupWorkerRunner(
       }
     },
     projectionStatusSnapshot: () => group.getStatus(),
+    independentSources: group.independentSources,
     runOnce: async (context) => {
       const runContext: ProjectionRunContext = {
         ...context,
@@ -2261,7 +2260,9 @@ export function createProjectionGroupWorkerRunner(
         let blockedStreams = 0;
         let poisonEvents = 0;
 
-        const { results, wait } = await runSubscriptionRunnersByOrder(group.subscriptionRunners, runContext);
+        const { results, wait } = group.independentSources
+          ? await runIndependentSubscriptionRunners(group.subscriptionRunners, runContext)
+          : { results: await runSubscriptionRunnersByOrder(group.subscriptionRunners, runContext), wait: undefined };
         for (const result of results) {
           processed += result.processed;
           lastGlobalPosition = maxGlobalPosition(lastGlobalPosition, result.lastGlobalPosition);
@@ -2283,8 +2284,9 @@ export function createProjectionGroupWorkerRunner(
             // Readiness recording is best-effort and must never fail the run.
           }
         }
-        // Kept until here: the group is not caught up, whatever its other sources applied.
-        if (wait !== undefined) throw wait;
+        // While its other sources have something to apply, the group goes on like any that is
+        // behind. A pass that found nothing else ends as what it is.
+        if (wait !== undefined && processed === 0) throw wait;
 
         return {
           processed,
@@ -3085,18 +3087,11 @@ function projectionOperationEvent(
   };
 }
 
-/**
- * Runs the subscriptions of each order after those of the one before it. One that only waits
- * for another projection does not hold back the later orders, whose sources would stand still
- * for as long as it waits: `wait` is the first of those errors, for the caller to throw once
- * it has recorded what the others did. Any other failure ends the run, as does a blocked stream.
- */
 async function runSubscriptionRunnersByOrder(
   runners: readonly ContextSubscriptionRunner[],
   context?: ProjectionRunContext,
-): Promise<Readonly<{ results: readonly ProjectorRunResult[]; wait?: unknown }>> {
+): Promise<readonly ProjectorRunResult[]> {
   const results: ProjectorRunResult[] = [];
-  let wait: unknown;
   const sortedRunners = sortSubscriptionRunners(runners);
   const runContext = {
     ...context,
@@ -3113,27 +3108,47 @@ async function runSubscriptionRunnersByOrder(
     }
 
     context?.throwIfLeaseLost?.();
-    const waiting: ContextSubscriptionRunner[] = [];
-    const orderResults = await Promise.all(
-      sameOrderRunners.map(async (runner) => {
-        try {
-          return await runner.runOnce(runContext);
-        } catch (error) {
-          if (projectionDependencyWaitEventId(error) === null) throw error;
-          wait ??= error;
-          waiting.push(runner);
-          return undefined;
-        }
-      }),
-    );
-    results.push(...orderResults.filter((result) => result !== undefined));
-    // A pass that ends in an error does not say how far it came or what it found blocked.
-    const statuses = await Promise.all(waiting.map((runner) => runner.refreshStatus()));
-    if (
-      orderResults.some((result) => (result?.blockedStreams ?? 0) > 0) ||
-      statuses.some((status) => status.blockedStreamCount > 0)
-    )
-      break;
+    const orderResults = await Promise.all(sameOrderRunners.map((runner) => runner.runOnce(runContext)));
+    results.push(...orderResults);
+    if (orderResults.some((result) => (result.blockedStreams ?? 0) > 0)) break;
+  }
+
+  return results;
+}
+
+/**
+ * Runs every subscription of a group with independent sources, one after the other in their
+ * order. Neither a blocked stream nor an event that waits for another projection holds back
+ * those after it; `wait` is the first such wait. Any other failure ends the run.
+ */
+async function runIndependentSubscriptionRunners(
+  runners: readonly ContextSubscriptionRunner[],
+  context?: ProjectionRunContext,
+): Promise<Readonly<{ results: readonly ProjectorRunResult[]; wait: unknown }>> {
+  const results: ProjectorRunResult[] = [];
+  let wait: unknown;
+  const runContext = {
+    ...context,
+    sourceHeadGlobalPositionCache: new Map<string, Promise<ProjectorRunResult["lastGlobalPosition"]>>(),
+  } as ProjectionRunContext;
+
+  for (const runner of sortSubscriptionRunners(runners)) {
+    context?.throwIfLeaseLost?.();
+    try {
+      results.push(await runner.runOnce(runContext));
+    } catch (error) {
+      if (projectionDependencyWaitEventId(error) === null) throw error;
+      wait ??= error;
+      // The error does not say how far the pass came or what it found blocked.
+      const status = await runner.refreshStatus();
+      results.push({
+        processed: 0,
+        lastGlobalPosition: status.lastGlobalPosition,
+        state: "running",
+        blockedStreams: status.blockedStreamCount,
+        poisonEvents: status.poisonEventCount,
+      });
+    }
   }
 
   return { results, wait };

@@ -41,20 +41,22 @@ minute, not after the job's interval. Use it for a list that one pass may not fi
 ## When an event waits for another projection
 
 A handler that finds that another projection has not applied its event yet returns
-`Error::Waiting`. The event rolls back and is recorded for another try, what came before it
-in the pass is saved, and it never counts towards quarantine.
+`Error::Waiting`, or `Error::Source` as most runners do. The event rolls back and is recorded
+for another try, what came before it in the pass is saved, and it never counts towards
+quarantine. The pass fails, and a group of several runs none of the sources after it.
 
-- **A group of one source** ends its pass with that error. Its recovery reports the steps
-  that stand, or the error if there are none.
-- **A group of several** runs the sources after it, one after the other as always, and says
-  so in `GroupApplied::waits`. Otherwise those would stand still for as long as it waits.
-  Such a group is not caught up, and its rebuild does not complete.
+A group whose sources do not build on each other can say so: `Projection::INDEPENDENT` on
+every member, and `independentSources` in its context's manifest for the TypeScript runner.
+Then the sources after one that cannot go on have their pass all the same, one after the
+other in manifest order:
 
-Every other failure ends the group's pass, and so does a blocked stream in an earlier source.
-So a handler must not rely on an earlier source of its group being caught up: it waits for
-what it reads itself. Return the error only for such a wait, not for a read that failed.
-Several runners of one source still return `Error::Source` for a wait. The schedule cannot
-tell that from a failure and asks such a group less often each time.
+- **An event waits** (`Error::Waiting` only). `GroupApplied::waits` says so. The group is not
+  caught up, and its rebuild does not complete.
+- **A stream is blocked.** It is counted, its later events wait and the group stays degraded,
+  as in every group. A rebuild does not complete before the stream is resolved.
+
+Every other failure ends the pass. Declare it only when each handler waits for what it reads
+itself and none relies on an earlier source of the group having been applied first.
 
 ## When a group's pass runs out of time
 

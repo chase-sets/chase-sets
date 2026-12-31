@@ -2648,22 +2648,29 @@ describe("projection wake scheduler", () => {
   });
 
   it.each([
-    ["completes the intent when only another source of the group waits", 120n, true],
-    ["fails the intent when its own source is the one that waits", 90n, false],
-  ])("%s", async (_, reaches, completes) => {
+    ["completes the intent when only another independent source of the group waits", true, true, 120n],
+    ["fails the intent when its own source is the one that waits", true, false, 90n],
+    ["fails the intent when a source before it waits in any other group", undefined, true, 90n],
+  ])("%s", async (_, independentSources, applies, reaches) => {
     const projection = checkoutProjection({ position: 90n, headPosition: 120n });
     const claimed = projection.group.subscriptionRunners[0]!;
     const wait = createProjectionDependencyWaitError("other-projection has not applied evt_1 yet.", "evt_1");
     const refuse = { ...claimed, runOnce: async () => Promise.reject(wait) };
     const waiting = { ...refuse, checkpointKey: "checkout-session-pages:catalog:v1", sourceContextName: "catalog" };
-    const own = completes ? { ...claimed, order: 1 } : { ...refuse, order: 1 };
+    const own = applies ? { ...claimed, order: 1 } : { ...refuse, order: 1 };
+    const completes = reaches === 120n;
     const store = recordingSchedulerStore([claimedIntent({ requiredPosition: 102n })]);
     const [runner] = createProjectionWakeSchedulerRunners({
       workerId: "worker-a",
       controlPlane: recordingControlPlane().controlPlane,
       workSignalStore: store.store,
       projectionGroups: [
-        { ...projection.group, sourceContextNames: ["catalog", "checkout"], subscriptionRunners: [waiting, own] },
+        {
+          ...projection.group,
+          independentSources,
+          sourceContextNames: ["catalog", "checkout"],
+          subscriptionRunners: [waiting, own],
+        },
       ],
       lanes: [{ lane: "hot", runnerCount: 1 }],
     });

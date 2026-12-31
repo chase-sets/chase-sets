@@ -33,10 +33,10 @@ pub struct MemberPass {
     pub blocked: i64,
 }
 
-/// The members that ran, in order. A member after a blocked order is absent,
-/// and so is one the pass budget deferred to the next pass. When an event of one of
-/// them waits for another projection (`waits`), the group is not caught up, whatever
-/// the members after it applied.
+/// The members that ran, in order. A member after a blocked order is absent, unless
+/// the group's sources are independent, and so is one the pass budget deferred to the
+/// next pass. When an event of one of them waits for another projection (`waits`), the
+/// group is not caught up, whatever the members after it applied.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GroupApplied {
     pub owner_id: String,
@@ -98,6 +98,8 @@ pub trait Members: sealed::Sealed {
     const ORDERS: &'static [u32];
     /// Each member's `Projection::RESET`; a group recovers only when all agree.
     const RESETS: &'static [Option<Reset>];
+    /// Each member's `Projection::INDEPENDENT`; a group runs only when all agree.
+    const INDEPENDENT: &'static [bool];
     /// The members in manifest order, without their types.
     #[doc(hidden)]
     fn members(&self) -> Vec<Member<'_>>;
@@ -128,6 +130,11 @@ pub(crate) fn valid(replays: &[Replay], orders: &[u32]) -> bool {
         && orders.windows(2).all(|w| w[0] <= w[1])
 }
 
+/// Whether the group is `valid` and its members agree on whether they are independent.
+pub(super) fn declared<M: Members>() -> bool {
+    valid(M::REPLAYS, M::ORDERS) && M::INDEPENDENT.windows(2).all(|w| w[0] == w[1])
+}
+
 /// One fenced pass of every member under the group lease, each reading its
 /// own source (`sources` in member order) and writing through one target
 /// session. None means contention. As with `run_fenced`, the result is
@@ -139,7 +146,7 @@ pub async fn run_group_fenced<M: Members>(
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Option<GroupApplied>, Error> {
-    if !valid(M::REPLAYS, M::ORDERS) || sources.len() != M::REPLAYS.len() {
+    if !declared::<M>() || sources.len() != M::REPLAYS.len() {
         return Err(Error::Identity);
     }
     let members = members.members();
@@ -195,11 +202,11 @@ fn run<'a>(
 }
 
 /// Each member's pass in manifest order, one after the other: a blocked order stops
-/// every later one, and the pass budget defers the rest. A member that only waits for
-/// another projection does not hold back the ones after it: their sources would stand
-/// still for as long as it waits. Any other failure ends the pass, as does a member
-/// whose time runs out; what the members before it did stands. The first `bool` is
-/// whether a member waits; a `false` at the end means the drain is unconfirmed.
+/// every later one, and the pass budget defers the rest. In a group whose sources are
+/// independent neither a blocked stream nor an event that waits holds back the members
+/// after it. Any other failure ends the pass, as does a member whose time runs out; what
+/// the members before it did stands. The first `bool` is whether a member waits; a
+/// `false` at the end means the drain is unconfirmed.
 async fn run_members(
     members: &[Member<'_>],
     orders: &[u32],
@@ -221,7 +228,7 @@ async fn run_members(
         if index > 0 && deferred(clock.elapsed(), longest, timeout) {
             break;
         }
-        if halted(orders, &passes, index) {
+        if !member.independent && halted(orders, &passes, index) {
             continue;
         }
         let began = Instant::now();
@@ -238,8 +245,7 @@ async fn run_members(
     (Ok((passes, waits)), true)
 }
 
-/// Each member's replay pass into the rebuilding generation, in manifest order. One
-/// that waits does not hold back the others, as in a pass.
+/// Each member's replay pass into the rebuilding generation, in manifest order.
 pub(super) async fn replay_round(
     members: &[Member<'_>],
     rebuild: GroupRebuild<'_>,
@@ -453,8 +459,9 @@ macro_rules! members {
             const REPLAYS: &'static [Replay] = &[$($member::REPLAY),+];
             const ORDERS: &'static [u32] = &[$($member::ORDER),+];
             const RESETS: &'static [Option<Reset>] = &[$($member::RESET),+];
+            const INDEPENDENT: &'static [bool] = &[$($member::INDEPENDENT),+];
             fn members(&self) -> Vec<Member<'_>> {
-                vec![$(Member::of(&self.$index)),+]
+                vec![$(Member::of_group(&self.$index)),+]
             }
         }
     };

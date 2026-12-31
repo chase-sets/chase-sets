@@ -11,7 +11,7 @@ use super::{
     Endpoint, Error, Handler, Retried,
     clock::Clock,
     group::{
-        GroupRebuild, GroupRetry, MemberPass, Members, replay_round, retry_member, settle, valid,
+        GroupRebuild, GroupRetry, MemberPass, Members, declared, replay_round, retry_member, settle,
     },
     lease::fenced_sources,
     member::{Boxed, Member},
@@ -96,10 +96,7 @@ pub async fn recover_group_fenced<M: Members>(
     owner: &str,
     request: Request,
 ) -> Result<Option<GroupRecovered>, Error> {
-    if !valid(M::REPLAYS, M::ORDERS)
-        || sources.len() != M::REPLAYS.len()
-        || common_reset::<M>().is_none()
-    {
+    if !declared::<M>() || sources.len() != M::REPLAYS.len() || common_reset::<M>().is_none() {
         return Err(Error::Identity);
     }
     let members = members.members();
@@ -246,7 +243,7 @@ pub async fn retry_group_fenced<M: Members>(
     let Some(index) = index else {
         return Err(Error::Identity);
     };
-    if !valid(M::REPLAYS, M::ORDERS)
+    if !declared::<M>()
         || sources.len() != M::REPLAYS.len()
         || stream.is_empty()
         || stream.len() > STREAM_ID_LIMIT

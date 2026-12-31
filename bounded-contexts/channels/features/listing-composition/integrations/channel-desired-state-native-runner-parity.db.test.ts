@@ -1272,7 +1272,10 @@ it.skipIf(!config)(
             const members = tally(await probe(), "waiting");
             expect(members).toHaveLength(4);
             members!.forEach(([processed], n) => (applied[n]! += processed));
-            await expect(ts()).rejects.toThrow("has not applied ");
+            // The incumbent reports the wait once nothing else is left.
+            const incumbentPass = ts();
+            if (i < 5) await incumbentPass.catch((error) => expect(String(error)).toContain("has not applied "));
+            else await expect(incumbentPass).rejects.toThrow("has not applied ");
           }
           note("m-goes-on-" + left, applied.join(",") + " | " + (await news()));
           await parity();
@@ -1309,6 +1312,14 @@ it.skipIf(!config)(
         await listed("l-lane", { price_amount: "5" });
         await marketplace("l-lane", "price-updated");
         await both("m-stopped");
+        // The sources after the stopped one go on, by either runtime over the same rows.
+        await stocked("item-l-a", 2);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await both("m-stopped-goes-on");
+        await incumbentDrained(native, control);
+        await stocked("item-l-a", 1);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await both("m-stopped-goes-on-again");
         const ofListing = { retry: "marketplace.listing-l-a", checkpoint: keys[0] };
         note("m-retry", await probe(ofListing));
         note("m-retry-incumbent", await retryIncumbent(keys[0], ofListing.retry));
@@ -1318,7 +1329,6 @@ it.skipIf(!config)(
         note("m-resolved-incumbent", await retryIncumbent(keys[0], ofListing.retry));
         note("m-composed", await news());
         await parity();
-        // The stopped stream held back what the later subscriptions had to do.
         await both("m-caught-up");
         console.info("m: a stream its facts have stopped on stops here too, and the others go on");
 
@@ -1426,7 +1436,6 @@ it.skipIf(!config)(
         note("l-foreign", await probe({ retry: stream, checkpoint: "other:marketplace:v1" }));
         console.info("l: what the incumbent refuses quarantines the stream until it is corrected");
 
-        // A blocked member holds the later ones back, so each of the others is met alone.
         const corrected = async (
           tag: string,
           key: (typeof keys)[number],
@@ -1574,18 +1583,20 @@ const RECEIPTS = [
   "m-went-on=0,1,0,0 | ",
   "m-own=1,0,1,8 | update l-a 3300x1; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run gone/connection:gone; complete 1; complete 1; complete 0",
   "m-later=1,0,0,1 | update l-a 3400x1",
-  "m-stopped=2 blocked 1 | publish l-lane 500x2; publish l-lane 500x2",
+  "m-stopped=2,0,0,2 blocked 1,0,0,0 | publish l-lane 500x2; publish l-lane 500x2",
+  "m-stopped-goes-on=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x2; complete 1; complete 1",
+  "m-stopped-goes-on-again=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x1; complete 1; complete 1",
   "m-retry=still blocked",
   "m-retry-incumbent=still-blocked",
   "m-resolved=resolved",
   "m-resolved-incumbent=resolved",
-  "m-composed=update l-a 3500x1",
-  "m-caught-up=0,0,0,3 | ",
+  "m-composed=",
+  "m-caught-up=0,0,0,0 | ",
   "o-listing=1,0 0,0 0,0 1,0",
   "o-listing-again=0,0,0,0 | update l-a 3600x1",
   "o-run=0,0 0,0 0,0 1,0",
   "o-run-again=0,0,0,3 | run a2/connection:a2; run a2/connection:a2; restart; complete 2",
-  "l=2 blocked 1 | ",
+  "l=2,0,0,0 blocked 1,0,0,0 | ",
   "l-blocked=marketplace.listing-l-bad:blocked:1",
   "l-retry=still blocked",
   "l-retry-incumbent=still-blocked",
@@ -1594,16 +1605,16 @@ const RECEIPTS = [
   "l-composed=publish l-bad 2000x1; publish l-bad 2000x1",
   "l-none=already resolved",
   "l-foreign=retry refused",
-  "l-mode=0,0,1 blocked 0,0,1 | ",
+  "l-mode=0,0,1,2 blocked 0,0,1,0 | ",
   "l-mode-blocked=inventory.channel-stock-allocation-item-odd:blocked:0",
   "l-mode-corrected=resolved",
   "l-mode-incumbent=resolved",
-  "l-run=0,0,0,3 blocked 0,0,0,1 | run undefined/undefined:undefined",
+  "l-run=0,0,0,1 blocked 0,0,0,1 | run undefined/undefined:undefined",
   "l-run-blocked=channels.channel-listing-reconciliation-scope-odd:blocked:0",
   "l-run-corrected=resolved",
   "l-run-incumbent=resolved",
   "l-desired=0,0,0,1 blocked 0,0,0,1 | ",
-  "l-stream=0,1 blocked 0,1 | ",
+  "l-stream=0,1,0,0 blocked 0,1,0,1 | ",
   "l-left=catalog.other-x:blocked:0 channels.channel-listing-odd:blocked:0",
   "n-steps=reset,recovery stalled",
   "n-incumbent=Projection group 'channels.channel-listing-desired-state-reaction' cannot complete rebuild with blocked streams.",

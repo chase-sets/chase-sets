@@ -4,11 +4,7 @@ import { createHash } from "node:crypto";
 import { Duplex } from "node:stream";
 import { listConsumedEventTypes } from "./worker-event-capability";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
-import {
-  createProjectionDependencyWaitError,
-  type ContextProjectionGroup,
-  type ContextProjectionGroupStatus,
-} from "@chase-sets/bounded-context-runtime";
+import { createProjectionDependencyWaitError, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PlatformControlPlane, PlatformLease, ProjectionOperationRecord } from "./control-plane";
 import { stoppedByWorker } from "./worker-stop";
 import {
@@ -3072,9 +3068,9 @@ describe("worker runner loop", () => {
   });
 
   it.each([
-    [2, [0, 5, 10, 15, 20]],
-    [1, [0, 5, 15]],
-  ])("backs off a pass that waits, no longer each time for a group of %i subscriptions", async (count, expected) => {
+    [true, [0, 5, 10, 15, 20]],
+    [undefined, [0, 5, 15]],
+  ])("backs off a pass that waits, no longer each time if its sources are independent (%s)", async (says, expected) => {
     vi.useFakeTimers({ now: 0 });
     const passes: number[] = [];
     const loop = createWorkerRunnerLoop({
@@ -3084,8 +3080,7 @@ describe("worker runner loop", () => {
         {
           name: "channels.channel-listing-desired-state-reaction",
           kind: "projection-group",
-          projectionStatusSnapshot: () =>
-            ({ subscriptions: Array.from({ length: count }, () => ({})) }) as unknown as ContextProjectionGroupStatus,
+          independentSources: says,
           runOnce: async () => {
             passes.push(Math.floor(Date.now() / 1_000));
             throw createProjectionDependencyWaitError("facts have not applied evt_1 yet.", "evt_1");
@@ -4867,7 +4862,7 @@ describe("worker runner loop", () => {
 
   describe("while one source's event waits for another projection", () => {
     // Four sources in the order of a reaction that decides from facts others write.
-    function fourSources() {
+    function fourSources(independentSources?: boolean) {
       const calls: string[] = [];
       const subscriptions = ["marketplace", "catalog", "inventory", "channels"].map((sourceContextName, i) => {
         const state = { left: 1, blocked: 0, error: undefined as Error | undefined, running: false };
@@ -4902,6 +4897,7 @@ describe("worker runner loop", () => {
       });
       const markRevisionSynced = vi.fn(async () => undefined);
       const group = createProjectionGroup({
+        independentSources,
         subscriptionRunners: subscriptions.map(({ runner }) => runner),
         markRevisionSynced,
         refreshStatus: async () => ({
@@ -4931,19 +4927,19 @@ describe("worker runner loop", () => {
     }
     const wait = () => createProjectionDependencyWaitError("facts have not applied evt_1 yet.", "evt_1");
 
-    it("applies the later sources one after the other, and does not call the group caught up", async () => {
-      const f = fourSources();
+    it("applies independent sources one after the other, and does not call the group caught up", async () => {
+      const f = fourSources(true);
       f.states.catalog.error = wait();
-      await expect(f.worker.runOnce()).rejects.toBe(f.states.catalog.error);
+      await expect(f.worker.runOnce()).resolves.toMatchObject({ processed: 3, state: "running" });
       expect(f.calls).toEqual(["marketplace", "catalog", "inventory", "channels"]);
       expect(f.ready).toEqual([["1", "0", "1", "1"]]);
       // New events of a later source are applied by each pass that waits.
       for (const position of ["2", "3", "4"]) {
         f.states.inventory.left = 1;
-        await expect(f.worker.runOnce()).rejects.toBe(f.states.catalog.error);
+        await expect(f.worker.runOnce()).resolves.toMatchObject({ processed: 1, state: "running" });
         expect(f.ready.at(-1)).toEqual(["1", "0", position, "1"]);
       }
-      // Nor does it end a rebuild when nothing else is left.
+      // With nothing else left the pass ends as the wait, which does not end a rebuild.
       await expect(f.worker.runOnce()).rejects.toBe(f.states.catalog.error);
       expect(f.markRevisionSynced).not.toHaveBeenCalled();
 
@@ -4953,8 +4949,8 @@ describe("worker runner loop", () => {
       expect(f.markRevisionSynced).toHaveBeenCalledTimes(1);
     });
 
-    it("ends the pass at any other failure, before or after the one that waits", async () => {
-      const f = fourSources();
+    it("ends the pass of independent sources at any other failure, before or after the one that waits", async () => {
+      const f = fourSources(true);
       f.states.catalog.error = new Error("handler failed");
       await expect(f.worker.runOnce()).rejects.toThrow("handler failed");
       expect(f.calls).toEqual(["marketplace", "catalog"]);
@@ -4965,12 +4961,30 @@ describe("worker runner loop", () => {
       expect(f.calls).toEqual(["marketplace", "catalog", "inventory"]);
     });
 
-    it("stops at a source with a blocked stream, also when that one waits", async () => {
+    it("goes on past a blocked stream only with independent sources, and does not end a rebuild", async () => {
+      for (const waits of [false, true]) {
+        const f = fourSources(true);
+        f.states.catalog.blocked = 1;
+        if (waits) f.states.catalog.error = wait();
+        await expect(f.worker.runOnce()).resolves.toMatchObject({ state: "degraded", blockedStreams: 1 });
+        expect(f.calls).toEqual(["marketplace", "catalog", "inventory", "channels"]);
+        const idle = f.worker.runOnce();
+        if (waits) await expect(idle).rejects.toBe(f.states.catalog.error);
+        else await expect(idle).resolves.toMatchObject({ processed: 0, state: "degraded", blockedStreams: 1 });
+        expect(f.markRevisionSynced).not.toHaveBeenCalled();
+      }
+      const ordered = fourSources();
+      ordered.states.catalog.blocked = 1;
+      await expect(ordered.worker.runOnce()).resolves.toMatchObject({ state: "degraded", blockedStreams: 1 });
+      expect(ordered.calls).toEqual(["marketplace", "catalog"]);
+    });
+
+    it("ends the pass of every other group at the wait", async () => {
       const f = fourSources();
       f.states.catalog.error = wait();
-      f.states.catalog.blocked = 1;
       await expect(f.worker.runOnce()).rejects.toBe(f.states.catalog.error);
       expect(f.calls).toEqual(["marketplace", "catalog"]);
+      expect(f.ready).toEqual([]);
     });
   });
 
@@ -5878,6 +5892,7 @@ function createClaimedOperationRecord(overrides: Partial<ProjectionOperationReco
 function createProjectionGroup(
   overrides: Readonly<{
     subscriptionRunners?: readonly unknown[];
+    independentSources?: boolean;
     refreshStatus?: (
       ...args: Parameters<ContextProjectionGroup["refreshStatus"]>
     ) => Promise<
@@ -5901,6 +5916,7 @@ function createProjectionGroup(
     requiredDuringBootstrap: true,
     projectors: [],
     subscriptionRunners: overrides.subscriptionRunners ?? [],
+    independentSources: overrides.independentSources,
     reset: overrides.reset ?? (async () => undefined),
     getStatus: () => ({
       projectionName: "inventory-catalog-item-projection",

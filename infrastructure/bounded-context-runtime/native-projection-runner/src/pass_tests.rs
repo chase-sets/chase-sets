@@ -13,6 +13,7 @@ struct Memory {
     lose_checkpoint: bool,
     asks: bool,
     interrupted: bool,
+    independent: bool,
     /// The position of an event that waits for another projection.
     waits_at: Option<i64>,
     asked: usize,
@@ -35,7 +36,7 @@ impl Memory {
             fencing_token: 7,
         };
         replay(
-            (config, &[], &[], self.asks),
+            (config, &[], &[], self.asks, self.independent),
             self,
             lease,
             &|| true,
@@ -270,6 +271,7 @@ async fn an_event_that_waits_ends_the_pass_and_what_came_before_it_stands() {
         let mut db = Memory {
             checkpoint,
             asks,
+            independent: true,
             // No event is the first, whose cascade would take a pass of its own.
             committed: vec![0],
             waits_at: Some(3),
@@ -286,6 +288,10 @@ async fn an_event_that_waits_ends_the_pass_and_what_came_before_it_stands() {
             (db.checkpoint, &db.committed[..]),
             (Some(2), &[0, 1, 2][..])
         );
+        // Of a source that is not independent it fails the pass, as before.
+        db.independent = false;
+        assert_eq!(db.pass(5).await, Err(Error::Database));
+        assert_eq!(db.checkpoint, Some(2));
         db.waits_at = None;
         assert_eq!(db.pass(5).await, Ok((applied(5, 3), Left::Moved)));
         assert_eq!(db.pass(5).await, Ok((applied(5, 0), Left::Idle)));
@@ -296,6 +302,7 @@ async fn an_event_that_waits_ends_the_pass_and_what_came_before_it_stands() {
 async fn a_first_event_that_waits_leaves_no_checkpoint() {
     let mut db = Memory {
         committed: vec![0],
+        independent: true,
         waits_at: Some(1),
         ..Memory::default()
     };

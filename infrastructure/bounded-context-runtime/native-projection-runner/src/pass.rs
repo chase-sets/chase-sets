@@ -17,8 +17,8 @@ pub(crate) enum Left {
     Moved,
     /// It found the subscription caught up: an empty page up to the source head.
     Idle,
-    /// An event waits for another projection. It is recorded for another try and what
-    /// came before it is saved, as after any passing failure.
+    /// An event of an independent source waits for another projection. It is recorded for
+    /// another try and what came before it is saved, as after any passing failure.
     Waits,
 }
 
@@ -47,6 +47,7 @@ pub(crate) async fn pass(
             member.stream_prefixes,
             member.unhandled,
             member.asks,
+            member.independent,
         ),
         t,
         lease,
@@ -108,11 +109,13 @@ fn waits(ended: &ApplySubscriptionPageError<Error>) -> bool {
 /// unhandled types are read past without a claim, as the incumbent does. A
 /// page that fails for a passing reason is applied again in the same pass, one
 /// event at a time. A projection that `asks` starts with that, so it asks once.
+/// An event that waits ends the pass of an `independent` source without an error.
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
-    (config, stream_prefixes, unhandled, asks): (
+    (config, stream_prefixes, unhandled, asks, independent): (
         Replay,
         &'static [&'static str],
         &'static [&'static str],
+        bool,
         bool,
     ),
     t: &mut T,
@@ -205,7 +208,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                     let checkpoint = r.last_checkpointed_global_position;
                     Some((checkpoint, r.processed, first_chunk, Left::Moved))
                 }
-                Err(ended) if waits(&ended) => None,
+                Err(ended) if independent && waits(&ended) => None,
                 Err(_) => return Err(Error::Database),
             }
         }

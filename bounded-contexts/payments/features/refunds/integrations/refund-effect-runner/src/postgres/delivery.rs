@@ -318,7 +318,7 @@ pub async fn deliver(
     };
     // An effect with no row keeps an event only when the event says what the row would hold.
     if !exists && group == Group::Support && target.placeholder.is_none() {
-        return Err(Error::Waiting);
+        return Err(Error::Source);
     }
     if !wait.disputed && !resting() {
         // Each try reads what has been committed since the one before it.

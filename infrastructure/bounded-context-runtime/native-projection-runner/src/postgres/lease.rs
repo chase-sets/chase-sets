@@ -5,10 +5,7 @@ use super::{
     source::Source,
     target::Target,
 };
-use crate::{
-    Replay,
-    pass::{Left, pass},
-};
+use crate::{Replay, pass::pass};
 use chase_sets_platform_runtime::{
     WorkerLeaseRelease, WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseStop,
     WorkerLeaseStore, WorkerLeaseWork, run_worker_lease_session,
@@ -126,10 +123,7 @@ fn run<'a>(
             .await;
             match r {
                 Ok(out) if target.drained() => {
-                    WorkerLeaseWork::Drained(out.and_then(|(receipt, left)| {
-                        if left == Left::Waits {
-                            return Err(Error::Waiting);
-                        }
+                    WorkerLeaseWork::Drained(out.and_then(|(receipt, _)| {
                         let Receipt::Applied {
                             checkpoint,
                             processed,

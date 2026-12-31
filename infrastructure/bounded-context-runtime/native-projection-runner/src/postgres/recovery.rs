@@ -138,12 +138,6 @@ fn recover<'a>(
                     };
                     total = total.saturating_add(processed);
                     last = checkpoint;
-                    if left == Left::Waits {
-                        return match total {
-                            0 => Err(Error::Waiting),
-                            _ => Ok(replayed(last, total)),
-                        };
-                    }
                     if left == Left::Idle {
                         let settled = target.settle_rebuild(&[config.checkpoint]).await;
                         return match settled.map_err(|error| target.ended(error)) {
