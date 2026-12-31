@@ -3,10 +3,10 @@
 
 use crate::{
     changes::{Fields, Maker, NO_TEXT, Stop, history, unknown},
-    postage::{NOT_FOUND, POLICY, active, usual},
+    postage::{NOT_FOUND, POLICY, usual},
 };
 use chase_sets_api_mounts::{Answer, Failed, coerce, rows::unread};
-use chase_sets_event_store::{NewEvent, Pool, Stored, Type, create_id, now};
+use chase_sets_event_store::{NewEvent, Pool, Stored, Type, column, create_id, now};
 use chase_sets_policy_documents::instant::instant;
 use chase_sets_projection_runner::{
     js,
@@ -20,6 +20,11 @@ const CREATED: &str = "ordering.postage-policy.created";
 const REVISED: &str = "ordering.postage-policy.revised";
 const ACTIVATED: &str = "ordering.postage-policy.activated";
 const RETIRED: &str = "ordering.postage-policy.retired";
+
+/// `listUnretiredPostagePolicyIds`
+const UNRETIRED: &str = "SELECT policy_id FROM ordering_postage_policy_pages WHERE status <> 'retired' ORDER BY policy_id";
+/// How often an activation is tried when others are first.
+const ATTEMPTS: usize = 5;
 
 const OPTIONS: &[&str] = &["standard", "expedited", "priority"];
 const FLAGS: &[&str] = &["rigid", "bendable", "metal", "jumbo", "irregular"];
@@ -331,26 +336,49 @@ impl Terms {
 #[derive(Debug, PartialEq)]
 struct Held {
     id: String,
-    is_retired: bool,
+    status: String,
+    from: Value,
+    until: Value,
+}
+
+impl Held {
+    fn is_retired(&self) -> bool {
+        self.status == "retired"
+    }
+
+    /// `inForce`
+    fn is_in_force(&self, now: i64) -> bool {
+        let at = |time: &Value| time.as_str().and_then(instant);
+        self.status == "active"
+            && at(&self.from).is_some_and(|from| from <= now)
+            && (self.until.is_null() || at(&self.until).is_some_and(|until| until > now))
+    }
 }
 
 fn held(history: &[Stored]) -> Result<Option<Held>, Failed> {
     let mut held = None;
     for event in history {
+        let said = |field: &str| event.payload[field].clone();
         match event.kind.as_str() {
             CREATED => {
                 let id = event.payload["policyId"].as_str().ok_or_else(unknown)?;
+                let status = event.payload["status"].as_str().unwrap_or_default();
                 held = Some(Held {
                     id: id.to_owned(),
-                    is_retired: event.payload["status"] == "retired",
+                    status: status.to_owned(),
+                    from: said("effectiveFrom"),
+                    until: said("effectiveUntil"),
                 });
             }
             REVISED | ACTIVATED | RETIRED => {
                 let held = held.as_mut().ok_or_else(unknown)?;
                 match event.kind.as_str() {
-                    ACTIVATED => held.is_retired = false,
-                    RETIRED => held.is_retired = true,
-                    _ => {}
+                    ACTIVATED => held.status = "active".into(),
+                    RETIRED => held.status = "retired".into(),
+                    _ => {
+                        held.from = said("effectiveFrom");
+                        held.until = said("effectiveUntil");
+                    }
                 }
             }
             _ => return Err(unknown()),
@@ -379,7 +407,7 @@ impl Change<'_> {
                 "Postage policy must be created before it can be {done}."
             ))
         })?;
-        if held.is_retired {
+        if held.is_retired() {
             return Err(Stop::refused(retired));
         }
         let (id, user) = (held.id, js::trim(user));
@@ -470,20 +498,52 @@ pub async fn copy(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<An
     make(db, &terms, maker).await
 }
 
-/// The policy that was in force is retired by an append of its own, after this one.
+/// Activates a policy and retires those in force, all or nothing. Of two activations at once the later
+/// one is overtaken, tries again, and retires the policy of the earlier.
 pub async fn activate(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<Answer, Stop> {
     let body = Fields::of(body, "activationReason")?;
     let reason = body.text("activationReason", "Admin activated postage policy.")?;
-    let active = active(db, None).await?;
-    let version = Change::Activate(&reason).make(db, id, maker).await?;
-    let active = active
-        .as_ref()
-        .and_then(|row| row.get("policy_id")?.as_str());
-    if let Some(active) = active.filter(|active| *active != id) {
-        let reason = format!("Replaced by postage policy {id}.");
-        Change::Retire(&reason).make(db, active, maker).await?;
+    let mut attempt = 1;
+    loop {
+        match activate_once(db, id, &reason, maker).await {
+            Err(Stop::Overtaken) if attempt < ATTEMPTS => attempt += 1,
+            made => return Ok(told(StatusCode::OK, id, made?)),
+        }
     }
-    Ok(told(StatusCode::OK, id, version))
+}
+
+/// `activateOnce`. What is in force is read from the policies' own events, because their table may not
+/// show the last activation yet. Every other policy that is not retired has to be as it was read here.
+async fn activate_once(db: &Pool, id: &str, reason: &str, maker: &Maker) -> Result<i64, Stop> {
+    let now = instant(&now()).ok_or_else(unread)?;
+    let mut session = db.session().await?;
+    let rows = session.query(UNRETIRED, &[]).await?;
+    let others = rows.iter().map(|row| column::<&str>(row, 0));
+    let others = others.filter(|other| *other != Ok(id));
+    let mut policies = Vec::new();
+    for policy in std::iter::once(Ok(id)).chain(others) {
+        let stream = stream(policy?);
+        let history = history(&mut session, &stream).await?;
+        policies.push((stream, history.len() as i64, held(&history)?));
+    }
+    let mut policies = policies.into_iter();
+    let (stream, version, held) = policies.next().ok_or_else(unread)?;
+    let activated = Change::Activate(reason).decide(held, maker.user())?;
+    let mut next = vec![(stream, version, vec![activated])];
+    let reason = format!("Replaced by postage policy {id}.");
+    for (stream, version, held) in policies {
+        let replaced = held.filter(|held| held.is_in_force(now));
+        let retired = replaced.map(|held| Change::Retire(&reason).decide(Some(held), maker.user()));
+        next.push((stream, version, retired.transpose()?.into_iter().collect()));
+    }
+    next.sort_by(|(one, ..), (other, ..)| one.cmp(other));
+    let next: Vec<_> = next
+        .iter()
+        .map(|(stream, version, events)| (&stream[..], *version, &events[..]))
+        .collect();
+    let stored = maker.append_all(&mut session, &next).await?;
+    maker.tell(&stored);
+    Ok(version + 1)
 }
 
 pub async fn retire(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<Answer, Stop> {
@@ -694,6 +754,27 @@ mod tests {
         );
         let blank = refused(Change::Activate(" ").decide(open(), "usr_1"));
         assert_eq!(blank, "Activation reason is required.");
+    }
+
+    #[test]
+    fn a_policy_is_in_force_while_it_is_active_and_its_time_is_now() {
+        let time = |text: &str| instant(text).unwrap();
+        let held = |status: &str, from: &str, until: Value| Held {
+            id: "opp_1".into(),
+            status: status.into(),
+            from: from.into(),
+            until,
+        };
+        let (from, until) = ("2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z");
+        let open = held("active", from, Value::Null);
+        assert!(open.is_in_force(time(from)) && !open.is_in_force(time(from) - 1));
+        let ends = held("active", from, until.into());
+        assert!(ends.is_in_force(time(until) - 1) && !ends.is_in_force(time(until)));
+        for status in ["draft", "retired"] {
+            assert!(!held(status, from, Value::Null).is_in_force(time(until)));
+        }
+        assert!(!held("active", "soon", Value::Null).is_in_force(time(until)));
+        assert!(!held("active", from, "later".into()).is_in_force(time(from)));
     }
 
     #[test]

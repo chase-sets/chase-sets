@@ -83,7 +83,10 @@ jobs:
       - name: Run EasyPost refund event replay
         env:
           REPLAY_MODE: ${{ inputs.mode }}
-          WEBHOOK_URL: ${{ inputs.webhook_url }}
+          WEBHOOK_URL: >-
+            ${{ inputs.webhook_url || (inputs.environment_name == 'staging'
+            && 'https://marketplace.staging.chasesets.com/api/fulfillment/provider/postage/webhooks'
+            || 'https://chasesets.com/api/fulfillment/provider/postage/webhooks') }}
           EVENT_ID: ${{ inputs.event_id }}
           TARGET_SHIPMENT_ID: ${{ inputs.target_shipment_id }}
           TARGET_REFUND_ID: ${{ inputs.target_refund_id }}
@@ -95,46 +98,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/easypost-refund-event-replay
-          webhook_url="$WEBHOOK_URL"
-          if [ -z "$webhook_url" ]; then
-            case "${{ inputs.environment_name }}" in
-              production) webhook_url="https://chasesets.com/api/fulfillment/provider/postage/webhooks" ;;
-              staging) webhook_url="https://marketplace.staging.chasesets.com/api/fulfillment/provider/postage/webhooks" ;;
-              *)
-                echo "Unsupported environment '${{ inputs.environment_name }}'." >&2
-                exit 1
-                ;;
-            esac
-          fi
-
-          args=(
-            "--mode" "$REPLAY_MODE"
-            "--webhook-url" "$webhook_url"
-            "--max-pages" "$MAX_PAGES"
-          )
-          if [ -n "$EVENT_ID" ]; then
-            args+=("--event-id" "$EVENT_ID")
-          fi
-          if [ -n "$TARGET_SHIPMENT_ID" ]; then
-            args+=("--target-shipment-id" "$TARGET_SHIPMENT_ID")
-          fi
-          if [ -n "$TARGET_REFUND_ID" ]; then
-            args+=("--target-refund-id" "$TARGET_REFUND_ID")
-          fi
-          if [ -n "$TARGET_TRACKING_CODE" ]; then
-            args+=("--target-tracking-code" "$TARGET_TRACKING_CODE")
-          fi
-          if [ -n "$START_DATETIME" ]; then
-            args+=("--start-datetime" "$START_DATETIME")
-          fi
-          if [ -n "$END_DATETIME" ]; then
-            args+=("--end-datetime" "$END_DATETIME")
-          fi
-          if [ -n "$CONFIRM" ]; then
-            args+=("--confirm" "$CONFIRM")
-          fi
-
-          pnpm run marketplace:easypost-refund-event-replay -- "${args[@]}" \
+          # The script treats an empty value as not given.
+          node ./scripts/easypost-refund-event-replay.mjs \
+            --mode "$REPLAY_MODE" \
+            --webhook-url "$WEBHOOK_URL" \
+            --event-id "$EVENT_ID" \
+            --target-shipment-id "$TARGET_SHIPMENT_ID" \
+            --target-refund-id "$TARGET_REFUND_ID" \
+            --target-tracking-code "$TARGET_TRACKING_CODE" \
+            --start-datetime "$START_DATETIME" \
+            --end-datetime "$END_DATETIME" \
+            --max-pages "$MAX_PAGES" \
+            --confirm "$CONFIRM" \
             > artifacts/easypost-refund-event-replay/easypost-refund-event-replay.json
 
       - name: Summarize EasyPost refund event replay

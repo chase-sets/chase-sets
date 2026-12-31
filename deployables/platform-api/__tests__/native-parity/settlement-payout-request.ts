@@ -157,13 +157,12 @@ export async function does(
   ask: Ask,
   replies: readonly Reply[],
   expected?: string,
-  relayed = false,
 ) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
   await align(bench);
   stripe.answers(replies);
-  const answers = await compare.same(name, status, ask, { relayed });
+  const answers = await compare.same(name, status, ask);
   compare.note(name, stripe.difference(replies.length, { twins: compare.twins }));
   compare.note(name, answers.native.text.includes(words) ? "tells what Stripe said" : null);
   await same(bench, name);
@@ -231,16 +230,7 @@ export async function refused(bench: Bench) {
   ] as const satisfies readonly (readonly [string, Row])[])
     await no(name, { readiness });
   const another = { readiness: { payout_destination_changed_at: ago(hour) } };
-  await no("another bank account, and no word for it", another, [], { ...ten, sensitiveActionToken: " " });
-  // Whether a token is good is for the TypeScript API to say, which then does all of it.
-  const confirmed = { ...ten, sensitiveActionToken: "yes" };
-  for (const [name, known, status, replies] of [
-    ["another bank account, and a token", another, 400, []],
-    ["a token nobody asked for", {}, 201, allWell],
-  ] as const) {
-    await has(bench, known);
-    await does(bench, name, status, pays(bench, confirmed, "a key"), replies, "in-transit", true);
-  }
+  await no("another bank account, whatever else is said", another, [], { ...ten, sensitiveActionToken: "yes" });
 
   await no("less than is asked for", { wallet: { available_balance_amount: "9.99" } });
   await no("a balance below zero", {

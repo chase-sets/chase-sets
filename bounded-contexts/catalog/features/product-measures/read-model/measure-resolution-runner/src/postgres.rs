@@ -39,7 +39,7 @@ pub(crate) const ITEM: &str = "SELECT item.status,
        ON blueprint.blueprint_id = item.blueprint_id
      WHERE item.catalog_item_id = $1";
 /// What `listProductMeasureProfiles` returns that a match reads.
-pub(crate) const PROFILES: &str = "SELECT status,
+pub const PROFILES: &str = "SELECT status,
        match_blueprint_id,
        match_category_ids,
        match_selected_options,
@@ -82,7 +82,7 @@ fn stopped(stop: Stop) -> Error {
         // The incumbent stalls on the first itself, and this port does not
         // decide the other.
         Stop::Data | Stop::Shape => Error::State,
-        Stop::Poison => Error::Handler,
+        Stop::Poison | Stop::TooLarge(_) => Error::Handler,
     }
 }
 
@@ -194,7 +194,9 @@ mod tests {
 
     #[test]
     fn only_a_handler_throw_quarantines() {
-        assert!(matches!(stopped(Stop::Poison), Error::Handler));
+        for refused in [Stop::Poison, Stop::TooLarge(None)] {
+            assert!(matches!(stopped(refused), Error::Handler));
+        }
         for stall in [Stop::Data, Stop::Shape] {
             assert!(matches!(stopped(stall), Error::State));
         }
