@@ -881,6 +881,7 @@ export async function paidOnce(bench: Bench) {
     await goesOn(bench, name, ask("native"), bought, after);
     await other(name, ask);
   }
+  await pays(bench, [posted("led_returns_crowds", "credit", "1.00")]);
   for (const round of [1, 2, 3]) {
     const name = `money of a return at once, ${round}`;
     const ask = await reviews(bench, name, name, await sends(bench, name));
