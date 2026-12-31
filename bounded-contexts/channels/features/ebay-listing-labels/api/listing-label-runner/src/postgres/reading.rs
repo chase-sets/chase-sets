@@ -119,8 +119,13 @@ pub async fn standing(
 /// Reserves the calls of one read of a seller's listings. Each use has its own small number of
 /// reads a day under its own name, so it never uses up the checks a seller asks for. The calls
 /// still count toward what all sellers together may ask of eBay.
-pub async fn reserve(handler: &Handler<'_>, name: &str, per_day: i32) -> Result<String, Halt> {
-    let reserved = budget::reserve(handler, name, per_day).await?;
+pub async fn reserve(
+    handler: &Handler<'_>,
+    name: &str,
+    per_day: i32,
+    calls: i32,
+) -> Result<String, Halt> {
+    let reserved = budget::reserve(handler, name, per_day, calls).await?;
     reserved.map_err(|spent| match spent {
         budget::Spent::App => Reason::AppDaily.into(),
         budget::Spent::Seller => Reason::SellerDaily.into(),

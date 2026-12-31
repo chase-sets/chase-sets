@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeMap,
-    future::Future,
+    future::{Future, ready},
     io::{self, BufReader, BufWriter},
     pin::pin,
     task::{Context, Poll, Waker},
@@ -52,9 +52,10 @@ fn run(input: Input) -> Result<Output, Box<dyn std::error::Error>> {
                 &tokens,
                 &expansions,
                 &mut budget,
-                async |token: String| {
+                |token: String| {
                     lookups.push(lookup_statement(&token));
-                    Ok::<_, std::convert::Infallible>(terms.remove(&token).unwrap_or_default())
+                    let found = terms.remove(&token).unwrap_or_default();
+                    ready(Ok::<_, std::convert::Infallible>(found))
                 },
                 |value, simple| rendered[value][usize::from(simple)].clone(),
             ));
