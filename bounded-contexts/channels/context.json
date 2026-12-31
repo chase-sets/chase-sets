@@ -410,9 +410,11 @@
     {
       "sourceContextName": "catalog",
       "projectionName": "channel-catalog-publication-facts",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "filterToEventTypes": true,
       "eventTypes": [
+        "catalog.category.created",
+        "catalog.category.revised",
         "catalog.catalog-item.category-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.external-product-reference-linked",
@@ -535,9 +537,11 @@
     {
       "sourceContextName": "catalog",
       "reactionName": "channel-listing-desired-state-reaction",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "filterToEventTypes": true,
       "eventTypes": [
+        "catalog.category.created",
+        "catalog.category.revised",
         "catalog.catalog-item.category-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.external-product-reference-linked",
@@ -671,6 +675,7 @@
       "sourceContextNames": ["catalog"],
       "ownedTables": [
         "channels_catalog_item_category_facts",
+        "channels_catalog_category_facts",
         "channels_external_product_reference_facts",
         "channels_external_catalog_item_reference_facts"
       ],

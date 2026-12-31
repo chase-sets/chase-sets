@@ -19,6 +19,11 @@ export type CategoryState = Readonly<{
   status: CatalogLifecycleStatus;
   parentCategoryId: CategoryId | null;
   displayOrder: number;
+  marketplaceFacts: CategoryMarketplaceFacts;
+}>;
+
+export type CategoryMarketplaceFacts = Readonly<{
+  ebay?: Readonly<{ gameName: string }>;
 }>;
 
 export const initialCategoryState: CategoryState = {
@@ -29,6 +34,7 @@ export const initialCategoryState: CategoryState = {
   status: "draft",
   parentCategoryId: null,
   displayOrder: 0,
+  marketplaceFacts: {},
 };
 
 export type CreateCategoryCommand = Readonly<{
@@ -39,6 +45,7 @@ export type CreateCategoryCommand = Readonly<{
   description?: LocalizedTextMap;
   parentCategoryId?: CategoryId | null;
   displayOrder?: number;
+  marketplaceFacts?: unknown;
 }>;
 
 export type ReviseCategoryCommand = Readonly<{
@@ -48,6 +55,7 @@ export type ReviseCategoryCommand = Readonly<{
   description?: LocalizedTextMap;
   parentCategoryId?: CategoryId | null;
   displayOrder?: number;
+  marketplaceFacts?: unknown;
 }>;
 
 export type PublishCategoryCommand = Readonly<{
@@ -75,6 +83,7 @@ type CategorySnapshot = Readonly<{
   description: LocalizedTextMap;
   parentCategoryId: CategoryId | null;
   displayOrder: number;
+  marketplaceFacts?: CategoryMarketplaceFacts;
 }>;
 
 export type CategoryCreatedEvent = DomainEvent<
@@ -118,12 +127,33 @@ function categoryDisplayOrder(value: unknown): number | undefined {
   return value;
 }
 
+const MAX_EBAY_GAME_NAME_LENGTH = 80;
+
+export function normalizeCategoryMarketplaceFacts(value: unknown): CategoryMarketplaceFacts {
+  if (value === undefined) return {};
+  assert(value !== null && typeof value === "object" && !Array.isArray(value), "marketplaceFacts must be an object.");
+  assert(Object.keys(value).every((key) => key === "ebay"), "marketplaceFacts has an unknown field.");
+  const ebay = (value as Record<string, unknown>).ebay;
+  if (ebay === undefined) return {};
+  assert(ebay !== null && typeof ebay === "object" && !Array.isArray(ebay), "marketplaceFacts.ebay must be an object.");
+  assert(Object.keys(ebay).every((key) => key === "gameName"), "marketplaceFacts.ebay has an unknown field.");
+  const gameName = (ebay as Record<string, unknown>).gameName;
+  assert(typeof gameName === "string", "marketplaceFacts.ebay.gameName must be text.");
+  const trimmed = gameName.trim();
+  assert(
+    trimmed.length > 0 && trimmed.length <= MAX_EBAY_GAME_NAME_LENGTH,
+    `eBay game name must be 1-${MAX_EBAY_GAME_NAME_LENGTH} characters.`,
+  );
+  return { ebay: { gameName: trimmed } };
+}
+
 export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, CategoryEvent> = (state, command) => {
   switch (command.type) {
     case "CreateCategory":
       assert(state.id === null, "Category has already been created.");
       assertParentIsAnother(command.categoryId, command.parentCategoryId);
       const createdOrder = categoryDisplayOrder(command.displayOrder);
+      const createdMarketplaceFacts = normalizeCategoryMarketplaceFacts(command.marketplaceFacts);
 
       return [
         {
@@ -137,6 +167,7 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
               : localizedTextMapFromEnglish(""),
             parentCategoryId: command.parentCategoryId ?? null,
             displayOrder: createdOrder ?? 0,
+            ...(Object.keys(createdMarketplaceFacts).length ? { marketplaceFacts: createdMarketplaceFacts } : {}),
           },
         },
       ];
@@ -145,6 +176,10 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
       assert(state.status !== "archived", "Archived categories cannot be revised.");
       assertParentIsAnother(state.id, command.parentCategoryId);
       const revisedOrder = categoryDisplayOrder(command.displayOrder);
+      const revisedMarketplaceFacts =
+        command.marketplaceFacts === undefined
+          ? undefined
+          : normalizeCategoryMarketplaceFacts(command.marketplaceFacts);
 
       return [
         {
@@ -155,6 +190,7 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
             description: command.description ? normalizeLocalizedTextMap(command.description) : state.description,
             parentCategoryId: command.parentCategoryId ?? null,
             displayOrder: revisedOrder ?? state.displayOrder,
+            ...(revisedMarketplaceFacts ? { marketplaceFacts: revisedMarketplaceFacts } : {}),
           },
         },
       ];
@@ -208,6 +244,7 @@ export const evolveCategory: AggregateEvolver<CategoryState, CategoryEvent> = (s
         status: "draft",
         parentCategoryId: event.data.parentCategoryId,
         displayOrder: event.data.displayOrder,
+        marketplaceFacts: event.data.marketplaceFacts ?? {},
       };
     case "catalog.category.revised":
       return {
@@ -217,6 +254,7 @@ export const evolveCategory: AggregateEvolver<CategoryState, CategoryEvent> = (s
         description: event.data.description,
         parentCategoryId: event.data.parentCategoryId,
         displayOrder: event.data.displayOrder,
+        marketplaceFacts: event.data.marketplaceFacts ?? state.marketplaceFacts,
       };
     case "catalog.category.published":
       return {
