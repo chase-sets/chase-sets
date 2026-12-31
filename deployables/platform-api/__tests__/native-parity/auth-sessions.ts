@@ -1,4 +1,5 @@
 import { module as authModule } from "@chase-sets/auth";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { administers, manages, mover, session, spare, store, type Spare } from "./auth-fixtures";
 import { all, of } from "./auth-reads";
 import { atOnce, everyCaller, type Bench } from "./bench";
@@ -318,6 +319,15 @@ export async function relying(bench: Bench) {
   await recovered(bench, "the grants the host left", last.sessionId);
 }
 
+/** Until each side waits for what its client holds. */
+export const bothWait = (clients: readonly PgQueryable[]) =>
+  until("the wait of both sides", async () => {
+    const waits =
+      "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock') AS waits";
+    const found = await Promise.all(clients.map((client) => client.query<{ waits: boolean }>(waits)));
+    return found.every(({ rows }) => rows[0]?.waits === true);
+  });
+
 export async function stalled(bench: Bench) {
   const { sessionId } = spare.held;
   const clients = await Promise.all(sides.map((side) => bench.databases.on(side, "auth").connect()));
@@ -329,12 +339,7 @@ export async function stalled(bench: Bench) {
     }
     await refused(bench, "ending one that is held for long", 409, "conflict", revoke(bench, sessionId));
     const asked = told(bench, "ending one that is held for a moment", revoke(bench, sessionId), 2, "revoked");
-    await until("the wait of both sides", async () => {
-      const waits =
-        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock') AS waits";
-      const found = await Promise.all(clients.map((client) => client.query<{ waits: boolean }>(waits)));
-      return found.every(({ rows }) => rows[0]?.waits === true);
-    });
+    await bothWait(clients);
     for (const client of clients) await client.query("COMMIT");
     await asked;
 

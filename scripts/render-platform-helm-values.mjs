@@ -645,12 +645,15 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 }
 
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
-// databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
+// databases it reads (`reads` in the context's crate), `control` being the platform's own. Taking one out hands
+// it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
+// host does not start.
 export const nativeApiContexts = {
   channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
+  marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement", "identity"],
@@ -675,6 +678,7 @@ export const nativeApiStagingExcept = [
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
+  "marketplace:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
@@ -705,9 +709,16 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
+
+/** The setting that says where a context's database is, or the platform's own. */
+const nativeApiDatabase = (context) =>
+  context === "control"
+    ? "PLATFORM_CONTROL_DATABASE_URL"
+    : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
 // Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
 // (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
@@ -735,7 +746,7 @@ function nativeApiSettings(contexts, more) {
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
     "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     ...[...own].sort(),
-    ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
+    ...[...databases].sort().map(nativeApiDatabase),
   ];
 }
 
@@ -769,6 +780,8 @@ function nativeApiHostOf(contexts, except = [], more = []) {
       env: {
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
+        // Streams stay with the TypeScript API until they are turned on by themselves.
+        ...(Object.values(contexts).flat().includes("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
       componentEnv: nativeApiSettings(contexts, more),
     },

@@ -1,0 +1,101 @@
+//! Signing in or registering with a link that was sent to an address: `POST /magic-link/consume` of
+//! `support/api-support/magic-link-routes.ts`.
+//!
+//! A link that holds the details of a registration is not used up here, and whoever has it is told to come back.
+//! Nothing makes such a link, which `incumbent_tests.rs` looks at.
+
+use crate::{
+    attempts::{Attempts, Surface, Try},
+    changes::{Changes, Ended},
+    member,
+    reached::{self, Shown, With},
+    secrets,
+    starting::Lifetimes,
+};
+use chase_sets_api_mounts::{
+    Answer, Hosted, Limit,
+    rows::{self, Bind},
+};
+use chase_sets_identity_api::for_auth::Sort;
+use http::StatusCode;
+use serde_json::{Value, json};
+
+pub const REFUSED: &str = "Magic link is invalid or has expired.";
+pub const LATER: &str = "Sign-in is temporarily unavailable. Try again in a few seconds.";
+const METHOD: &str = "magic-link";
+
+const fn ten_minutes(max: u32) -> Limit {
+    Limit {
+        max,
+        window_ms: 10 * 60 * 1000,
+        disabled: false,
+    }
+}
+/// How often one link is tried, whoever has it, and how often a place tries any.
+pub const BY_LINK: Limit = ten_minutes(5);
+pub const BY_PLACE: Limit = ten_minutes(10);
+pub const TRIES: [Surface; 2] = [
+    Surface {
+        name: "auth.magic-link.consume.token",
+        key: "AUTH_MAGIC_LINK_CONSUME_TOKEN",
+    },
+    Surface {
+        name: "auth.magic-link.consume.ip",
+        key: "AUTH_MAGIC_LINK_CONSUME_IP",
+    },
+];
+
+/// `consumeMagicLinkToken`
+const USE: &str = "UPDATE identity_magic_link_tokens SET consumed_at = now() \
+    WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now() \
+        AND pending_registration IS NULL \
+    RETURNING user_id, email";
+/// `hasPendingMagicLinkRegistration`
+const PENDING: &str = "SELECT token_id FROM identity_magic_link_tokens \
+    WHERE token_hash = $1 AND pending_registration IS NOT NULL AND consumed_at IS NULL \
+        AND expires_at > now()";
+
+pub struct Links {
+    tries: Attempts,
+}
+
+impl Links {
+    pub fn new(hosted: &Hosted) -> Self {
+        Self {
+            tries: Attempts::new(hosted, [BY_LINK, BY_PLACE], TRIES),
+        }
+    }
+
+    pub async fn sign_in(
+        &self,
+        changes: &Changes<'_>,
+        lifetimes: Lifetimes,
+        with: With<'_>,
+        body: &Value,
+        from: &str,
+    ) -> Result<Answer, Ended> {
+        let db = changes.db;
+        let hash = secrets::hashed(&member(body, "token")?);
+        if let Some(refused) = self.tries.one_more(db, Try { who: &hash, from }).await? {
+            return Ok(refused);
+        }
+        let of = [Bind::Text(&hash)];
+        let Some(used) = rows::all(db, USE, &of).await?.pop() else {
+            let is_pending = !rows::all(db, PENDING, &of).await?.is_empty();
+            let (status, why) = match is_pending {
+                true => (StatusCode::SERVICE_UNAVAILABLE, LATER),
+                false => (StatusCode::UNAUTHORIZED, REFUSED),
+            };
+            return Ok(Answer::new(status, json!({ "error": why })));
+        };
+        let email = used["email"].as_str().ok_or_else(rows::unread)?;
+        let shown = Shown {
+            contact: (Sort::Email, email),
+            method: METHOD,
+            account: body["accountId"].as_str(),
+            name: None,
+        };
+        let user = used["user_id"].as_str();
+        reached::sign_in(changes, lifetimes, with, user, shown).await
+    }
+}
