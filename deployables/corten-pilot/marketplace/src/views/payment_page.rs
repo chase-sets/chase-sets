@@ -362,7 +362,7 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
 fn Deposits<'a>(p: Pilot, clock: Clock, deposits: &'a BuyerAction) -> impl Render {
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Elevated })}
+            class={(Section, Entry, Surface { elevation: Elevation::Elevated })}
             aria-labelledby="bank-deposits-title"
             data-surface-role="bank-deposits"
         >
