@@ -15,13 +15,14 @@ pub enum Ended {
         recovering: bool,
     },
     Failed,
-    /// An event waits for another projection, and nothing else was left to apply.
+    /// An event waits for another projection. In a group of independent sources nothing else
+    /// was left to apply.
     Waits,
 }
 
 const LONGEST_MS: u64 = 60_000;
-/// The longest between two turns of a group with an event that waits, in polls. Its other
-/// sources go on only with its turns, and what it waits for may be done at any moment.
+/// The longest between two turns of a group with an event that waits, in polls. What it waits
+/// for may be done at any moment, and other independent sources go on only with its turns.
 const LONGEST_WAIT_POLLS: u64 = 5;
 
 /// How long until the group's next turn. A failing group waits twice as long each time.
