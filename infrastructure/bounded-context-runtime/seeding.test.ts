@@ -15,7 +15,6 @@ describe("seedApiModuleIfEmpty", () => {
     await seedApiModuleIfEmpty(
       {
         contextName: "catalog",
-        streamPrefix: "catalog.",
         seedProfiles: ["representative-catalog"],
         seed,
       },
@@ -37,7 +36,6 @@ describe("seedApiModuleIfEmpty", () => {
     await seedApiModuleIfEmpty(
       {
         contextName: "catalog",
-        streamPrefix: "catalog.",
         seedProfiles: ["representative-catalog"],
         seed,
       },
@@ -48,5 +46,6 @@ describe("seedApiModuleIfEmpty", () => {
 
     expect(seed).toHaveBeenCalledOnce();
     expect(seed).toHaveBeenCalledWith(pool, undefined, options);
+    expect(pool.query).not.toHaveBeenCalled();
   });
 });
