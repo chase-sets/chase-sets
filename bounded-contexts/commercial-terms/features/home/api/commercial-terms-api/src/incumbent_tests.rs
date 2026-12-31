@@ -305,13 +305,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async function assertNoActiveOverlap(",
             FUNCTION,
-            0xf909_a85f_e158_f1e1,
+            0x0602_a6e7_93f4_9672,
         ),
         (
             RUNTIME,
             "  function isConcurrencyConflict(",
             "    resolvePolicy: resolver",
-            0x0b9f_4ab9_ba8c_7602,
+            0xc514_439b_e0a1_9bf9,
         ),
         (
             WINDOWS,

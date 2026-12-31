@@ -1365,7 +1365,7 @@ describe("checkout cart routes", () => {
     expect(JSON.stringify(events)).not.toContain("anon_raw_marker");
   });
 
-  it.each(["   ", "cart_not_anonymous"])(
+  it.each(["   ", "cart_not_anonymous", "anon_"])(
     "keeps Account readiness account-only for malformed anonymous header %j",
     async (headerValue) => {
       const services = createServices();
