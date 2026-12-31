@@ -112,7 +112,8 @@ async function ready({ databases }: Bench, kept: Kept = {}) {
           seller_account_id: accounts.owner,
           shipping_origin_snapshot: JSON.stringify(origin),
           shipping_destination_snapshot: JSON.stringify(destination),
-          shipping_plan_snapshot: own.shippingPlanSnapshot === null ? null : JSON.stringify(own.shippingPlanSnapshot),
+          // A page always has a plan, if only an empty one.
+          shipping_plan_snapshot: JSON.stringify(own.shippingPlanSnapshot ?? {}),
           ...page,
         }),
       );
@@ -318,7 +319,6 @@ export async function unsold(bench: Bench) {
     ["rates that never come", { rate: { hangsUp: true } }, ["rate"]],
     ["rates nobody can read", { rate: { body: "[" } }, ["rate"]],
     ["no rates", { rate: { more: { rates: [] } } }, ["rate"]],
-    ["rates without a shipment", { rate: { more: { id: null } } }, ["rate"]],
     ["a purchase that is refused", { buy: refused(402) }, all],
     ["a purchase that fails", { buy: { status: 500, body: "" } }, all],
     ["a purchase whose answer is lost", { buy: { hangsUp: true } }, all],
@@ -333,7 +333,7 @@ export async function unsold(bench: Bench) {
     says(bench, script);
     await compare.same(name, 400, request);
     // The TypeScript API asks for the money back at once, and the native host leaves that to the job that would.
-    askedFor(bench, name, asks, kept ? ["refund"] : []);
+    askedFor(bench, name, asks, kept ? ["look", "refund"] : []);
     says(bench);
     await again(bench, name, 400, request);
     // A new key buys a label unless the first may have.
@@ -494,7 +494,8 @@ export async function keys(bench: Bench) {
   askedFor(bench, "keys that were used", []);
 
   // The step that lets a shipment take a label was made with the same key.
-  const stepped = await ready(bench, { events: [started] });
+  const confirmed = did("packing-line-confirmed", { lineId: id("spl", 1), confirmedAt: ago(7 * day) });
+  const stepped = await ready(bench, { events: [started, confirmed] });
   const step = nextKey();
   const headers = { "idempotency-key": key(step) };
   await compare.same(

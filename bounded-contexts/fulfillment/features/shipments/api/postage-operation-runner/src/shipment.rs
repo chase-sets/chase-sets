@@ -413,8 +413,20 @@ impl Shipment {
         answer: &Value,
     ) -> Result<Vec<Event>, Halt> {
         let status = answer.get("refundStatus").and_then(Value::as_str);
-        let status = status.filter(|status| *status == "submitted" || decided(status));
-        let status = status.ok_or(Halt::Poisoned)?;
+        let is_known = status.is_some_and(|status| status == "submitted" || decided(status));
+        is_known.then_some(()).ok_or(Halt::Poisoned)?;
+        self.void_as_told(request, label, answer)
+    }
+
+    /// The same for the seller who asked, with the words for an answer that says no such thing.
+    pub fn void_as_told(
+        &self,
+        request: &Value,
+        label: Option<&str>,
+        answer: &Value,
+    ) -> Result<Vec<Event>, Halt> {
+        let status = answer.get("refundStatus").and_then(Value::as_str);
+        let status = status.unwrap_or_default();
         if self.refund_decided() {
             return Ok(Vec::new());
         }

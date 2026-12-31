@@ -315,7 +315,9 @@ Of a label:
    seconds. The TypeScript tries once and leaves the rest to the reconciliation.
 4. The refund of a label without its insurance is asked for by the reconciliation. The TypeScript asks at
    once too.
-5. The end of an operation and what the shipment records of it are stored together. The TypeScript stores
+5. Rates that name no shipment of the carrier's end the purchase before anything is bought. The TypeScript asks
+   for the label of a shipment called `null`.
+6. The end of an operation and what the shipment records of it are stored together. The TypeScript stores
    one after the other.
 
 Of the others:

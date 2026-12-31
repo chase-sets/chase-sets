@@ -5,8 +5,8 @@ import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage
 /** What the hosts sign in to the stand-in with. No log holds it. */
 export const carrierKey = "parity-carrier-account";
 
-/** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, or take one back. */
-type Act = "rate" | "buy" | "refund";
+/** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, or take it back. */
+type Act = "rate" | "buy" | "look" | "refund";
 type Reply = Readonly<{
   status?: number;
   body?: unknown;
@@ -47,6 +47,7 @@ export async function startCarrier() {
   let script: Script = {};
   const usual = (act: Act, about: string, sent: Parcel | null) => {
     if (act === "rate") return { id: about, mode: "test", rates: services };
+    if (act === "look") return { id: about, mode: "test", refund_status: null };
     if (act === "refund") return { id: about, mode: "test", refund_status: "submitted" };
     return {
       id: about,
@@ -63,11 +64,12 @@ export async function startCarrier() {
       let text = "";
       for await (const chunk of request.setEncoding("utf8")) text += String(chunk);
       const body = text ? (JSON.parse(text) as Parcel) : null;
-      const [, id, last] = /^\/v2\/shipments(?:\/([^/]+)\/(buy|refund))?$/u.exec(request.url ?? "") ?? [];
+      const [, id, last] = /^\/v2\/shipments(?:\/([^/]+)(?:\/(buy|refund))?)?$/u.exec(request.url ?? "") ?? [];
       const isKnown = request.method === "POST" && request.url?.startsWith("/v2/shipments") === true;
       const authorization = `Basic ${Buffer.from(`${carrierKey}:`).toString("base64")}`;
       if (request.headers.authorization !== authorization) strangers.push(`${request.url}`);
-      const act = isKnown ? ((last as Act | undefined) ?? "rate") : null;
+      const looks = request.method === "GET" && id !== undefined && last === undefined;
+      const act = looks ? "look" : isKnown ? ((last as Act | undefined) ?? "rate") : null;
       let about = id ?? "";
       if (act === "rate") {
         const parcel = /\d+$/u.exec(body?.shipment?.to_address?.name ?? "")?.[0] ?? "nobody";

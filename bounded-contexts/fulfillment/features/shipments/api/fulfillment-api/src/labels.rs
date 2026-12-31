@@ -377,7 +377,7 @@ impl Maker<'_> {
         };
         let or = "Postage label void result requires reconciliation.";
         self.keep(&claim, &answer, or).await?;
-        let decide = |shipment: &Shipment| shipment.void(&request, None, &answer.result);
+        let decide = |shipment: &Shipment| shipment.void_as_told(&request, None, &answer.result);
         let completed = answer.result["voidedAt"].as_str().unwrap_or_default();
         let or = "Postage label void finalization requires reconciliation.";
         self.apply(&claim, completed, decide, or).await
@@ -849,7 +849,9 @@ impl Maker<'_> {
         session.begin().await?;
         let loaded = self.load(&mut session).await?;
         let label = earlier.label.as_deref();
-        let events = loaded.shipment.void(&earlier.request, label, answer)?;
+        let events = loaded
+            .shipment
+            .void_as_told(&earlier.request, label, answer)?;
         self.append(session, loaded.version, events).await
     }
 }
