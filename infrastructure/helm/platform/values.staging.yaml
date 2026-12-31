@@ -1053,6 +1053,8 @@ components:
         value: "native"
       - name: "WORKER_NATIVE_SCHEDULER"
         value: "native"
+      - name: "WORKER_NATIVE_TURNS"
+        value: "small"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"

@@ -1164,6 +1164,8 @@ async function catchUpRelaySource(
       afterGlobalPosition: parseGlobalPosition(afterGlobalPosition),
       streamPrefixes: sourceStreamPrefixes(state.source),
       limit: batchSize,
+      // A wake names positions, streams and types only, and this page can hold events of any size.
+      omitPayloads: true,
     });
 
     if (events.length === 0) {
