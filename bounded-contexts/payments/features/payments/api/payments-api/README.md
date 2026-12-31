@@ -1,6 +1,6 @@
 # Payments API
 
-Twelve reads of what an account pays and five changes of its saved methods, under `/api/marketplace/account`,
+Thirteen reads of what an account pays and five changes of its saved methods, under `/api/marketplace/account`,
 [a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
 payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
@@ -21,6 +21,7 @@ that has a key for it.
 | `GET /account/payments/{id}` | `payments.rs` |
 | `GET /account/payments/{id}/timeline` | `payments.rs` |
 | `GET /account/wallet-fundings` | `funding.rs` |
+| `GET /account/wallet-fundings/availability` | `availability.rs` |
 | `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
 | `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
 | `POST /account/payment-methods/{instrumentId}/remove` | `removed.rs` |
@@ -30,9 +31,8 @@ that has a key for it.
 | `POST /admin/refunds/{refundId}/resume` | `resumed.rs` |
 | `POST /api/payments/provider/webhooks` | `webhook.rs` |
 
-The host relays the rest: every other write, `wallet-fundings/availability`, which needs settings this host is not
-given, [some of what Stripe reports](#what-stripe-reports) and, unless the host has a key for it,
-[what asks Stripe](#what-asks-stripe).
+The host relays the rest: every other write, [some of what Stripe reports](#what-stripe-reports) and, unless the host
+has a key for it, [what asks Stripe](#what-asks-stripe).
 
 ## Who may read what
 
@@ -194,6 +194,7 @@ runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
 6. What came of it is a row of `payments_reconciliation_runs`, of the kind `processor-dispute-reports`.
 
 ## Settings
+
 1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public.
    [What asks Stripe](#what-asks-stripe) and [What Stripe reports](#what-stripe-reports) name the secrets.
 2. `CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_MAX` and `_WINDOW_MS`: how often a card may be declined,
@@ -203,15 +204,21 @@ runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
 4. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: `true` where the proxy in front says which site a browser asked for.
+5. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
+   `PRODUCTION_WALLET_FUNDING_REFERENCE` and `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST`: whether money can
+   be added by card at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
+   host, the TypeScript API takes no spaces around it. No host in production is given the last three yet, and
+   without them it refuses everybody there, whatever was approved. The render script has to name them first.
 
 ## Database access
 
-The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS` and
-`DATABASE_URL_SETTLEMENT`, besides what every context needs. In Payments its login needs `SELECT` on:
+The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS`, `DATABASE_URL_SETTLEMENT` and
+`DATABASE_URL_IDENTITY`, besides what every context needs. In Payments its login needs `SELECT` on:
 
 1. `payments_payment_pages`, `payments_payment_creation_reservations`, `payments_provider_operations`,
    `payments_provider_idempotency_keys` and `payments_provider_webhook_events`.
-2. `payments_order_inputs`, `payments_saved_checkout_instruments` and `payments_wallet_funding_pages`.
+2. `payments_order_inputs`, `payments_saved_checkout_instruments`, `payments_wallet_funding_pages`,
+   `payments_wallet_funding_creation_reservations` and `platform_policy_documents`.
 3. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
@@ -242,8 +249,9 @@ For the other changes of saved methods it needs, besides what the choice needs:
    `payments_provider_operations` and `payments_work_claims`.
 3. `SELECT` on `payments_revoked_agent_grants`, and on `evidence_window` in the platform's own database.
 
-In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Settlement on
-`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`.
+In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
+`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, and in Identity on
+`identity_accounts` and `event_store_events`.
 
 ## What it refuses and what it keeps
 
@@ -271,6 +279,18 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
    `orders.manage` and refuse an agent.
 9. One wallet funding is read from its own events, not from the page behind the list. Events that make no
    funding are 500, as in the TypeScript.
+
+Whether money can be added is told with the first reason why it cannot:
+
+1. The settings, in the order above, and in production the approval and the accounts it is for.
+2. The account is not in good standing in Identity.
+3. The Payments Terms, by the events of their activation. While they are in force nobody can add money, because
+   nobody can agree to the ones that are published; `incumbent_tests.rs` fails once they can be agreed to. In
+   production nobody can while they are not in force either.
+4. The limits in force, or those of the launch, and what the account asked to add in the last 30 days. Limits
+   that cannot be read are `funding_limits_invalid`. The TypeScript API keeps them for up to a second.
+
+A database that fails and terms with a history that no command writes are 500.
 
 ## Proof
 

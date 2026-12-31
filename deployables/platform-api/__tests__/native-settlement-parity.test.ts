@@ -4,6 +4,7 @@ const reads = () => import("./native-parity/settlement-reads");
 const changes = () => import("./native-parity/settlement-changes");
 const policies = () => import("./native-parity/settlement-policies");
 const prepaid = () => import("./native-parity/settlement-prepaid");
+const attention = () => import("./native-parity/settlement-attention");
 const collections = () => import("./native-parity/settlement-collections");
 const operators = () => import("./native-parity/settlement-operators");
 const adjusting = () => import("./native-parity/settlement-adjusting");
@@ -35,6 +36,8 @@ describeParity(
     "policies of hosts that die and callers who leave": async () => (await policies()).failures,
     "every caller who reads or settles added funds": async () => (await prepaid()).callers,
     "added funds lot by lot": async () => (await prepaid()).told,
+    "every caller who reads what waits for a person": async () => (await attention()).callers,
+    "what waits for a person": async () => (await attention()).told,
     "facts that wait for a wallet": async () => (await prepaid()).keptFacts,
     "facts that a pass has": async () => (await prepaid()).heldUp,
     "facts of hosts that die": async () => (await prepaid()).failures,

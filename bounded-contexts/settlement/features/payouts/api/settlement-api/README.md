@@ -1,6 +1,6 @@
 # Settlement API
 
-Twenty-eight reads of wallets, payouts and payout setup under `/api/settlement`, what a payout would
+Twenty-nine reads of wallets, payouts and payout setup under `/api/settlement`, what a payout would
 cost, how a seller's payout account is set up, the two policies behind them with four changes, the five requests that adjust a wallet, six more
 things operators do about wallets and payouts, and what Stripe reports by itself, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
@@ -18,6 +18,7 @@ Stripe](#what-asks-stripe) stay with TypeScript until the host has a key for it.
 | `GET /wallet/prepaid-funding-candidates`                   | `prepaid.rs`        |
 | `GET /wallet/prepaid-funding-candidates/{fundingId}`       | `prepaid.rs`        |
 | `GET /wallet/prepaid/accounts/{accountId}`                 | `prepaid.rs`        |
+| `GET /wallet/prepaid/attention`                            | `attention.rs`      |
 | `POST /wallet/prepaid/kept-facts/{eventId}/set-aside`      | `kept.rs`           |
 | `POST /wallet/prepaid/kept-facts/{eventId}/return`         | `kept.rs`           |
 | `POST /wallet/negative-balances/evaluate-collections`      | `collections.rs`    |
@@ -87,7 +88,6 @@ The host relays every other request under `/api/settlement`: the other changes, 
 2. `/payouts/reconciliation/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 3. `/wallet/staging-proof-credits/{accountId}` is for staging only.
-4. `/wallet/prepaid/attention` also reads what waits for a person in Payments.
 5. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
    workbench and nothing else.
 
@@ -99,9 +99,9 @@ The host relays every other request under `/api/settlement`: the other changes, 
 2. Unfinished payouts, runs, jobs, the platform's balance, the health of money and that of the provider
    need `payouts.reconcile` or `payouts.platform.view`, and idempotency keys need
    `payouts.reconcile`. Without `payouts.platform.view` a caller sees the payouts, jobs and keys of
-   their own account, and is told nothing of closed accounts. One account's added funds, kept facts and collections
-   need `payouts.reconcile`, whichever account they are of. So does a run, which looks at the payouts of
-   the account its operator is signed in to.
+   their own account, and is told nothing of closed accounts. One account's added funds, what waits for a person
+   in them, kept facts and collections need `payouts.reconcile`, whichever account they are of. So does a run, which
+   looks at the payouts of the account its operator is signed in to.
 3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
    the first. Payout setup is begun, managed and refreshed with `payouts.setup`, and what Stripe still wants to
    know is shown with `payouts.view`, always for the session's account.
@@ -115,10 +115,17 @@ The host relays every other request under `/api/settlement`: the other changes, 
    Settlement's own words (`seller.rs`), and no description of an adjustment or of a payout that
    came back.
 
+## Settings
+
+`SETTLEMENT_PREPAID_BALANCE_ENABLED`: whether Settlement holds added funds, which `attention.rs` tells. It is
+on when it is `true` and must be what the TypeScript API is told, which, unlike this host, takes no spaces
+around it.
+
 ## Database access
 
-The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In it its login needs
-`SELECT` on:
+The host reads `DATABASE_URL_SETTLEMENT` and `DATABASE_URL_PAYMENTS`, besides what every context needs. In
+Payments its login needs `SELECT` on `payments_wallet_funding_pages` and
+`payments_wallet_funding_creation_reservations`. In Settlement it needs `SELECT` on:
 
 1. `settlement_wallet_pages`, `settlement_ledger_entry_pages`, `settlement_wallet_adjustment_pages`,
    `settlement_wallet_spend_holds`, `settlement_support_holds`, `settlement_support_hold_releases` and
@@ -129,7 +136,9 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
    `settlement_payout_reconciliation_job_events`.
 3. `platform_policy_documents` and `platform_policy_document_history`, and `event_store_events`, for
    review holds and for money added by card.
-4. `event_projection_blocked_streams`, `event_projection_poison_events`,
+4. `settlement_wallet_prepaid_items`, `settlement_wallet_funding_kept_facts` and
+   `settlement_wallet_funding_kept_fact_actions`.
+5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
 With a key for Stripe it also needs `SELECT` on `identity_accounts` in `DATABASE_URL_IDENTITY`, for the
@@ -141,7 +150,7 @@ For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on tha
 `event_store_events_global_position_seq`. A run needs `INSERT` on
 `settlement_payout_reconciliation_jobs`, and `SELECT` and `INSERT` on
 `settlement_payout_reconciliation_job_events` and `settlement_payout_reconciliation_work_units`. Kept
-facts need `SELECT` and `UPDATE` on
+facts need `UPDATE` on
 `settlement_wallet_funding_kept_facts`, `INSERT` on `settlement_wallet_funding_kept_fact_actions` and
 `USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`. What Stripe reports
 needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations`,
@@ -183,6 +192,11 @@ needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations`,
     page told: 409 `prepaid_funding_candidates_changed` when the wallet has moved on since, and 400
     `prepaid_funding_candidates_invalid` for a page nobody can turn to. One lot by its id is 404 until the
     wallet's page has its entry too.
+
+13. What waits for a person in added funds is told in lists of 1 to 200, 50 unless asked, each with an offset
+    of its own. One that is no number counts as not given, and an offset of 2^63 or more is 500, as in the
+    TypeScript. When Payments cannot be read, its part is `null` with the status `unavailable`, Settlement's
+    own is told all the same, and the reason is logged.
 
 ### What asks Stripe
 

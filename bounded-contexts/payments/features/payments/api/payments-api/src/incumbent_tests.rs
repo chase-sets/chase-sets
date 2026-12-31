@@ -3,10 +3,11 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, affordances, changes, checkout, fees, fold, keeping, orders, payments, resumed,
-    routes, setups,
+    CONTEXT, affordances, availability, changes, checkout, fees, fold, keeping, orders, payments,
+    resumed, routes, setups,
 };
 use chase_sets_api_mounts::{Asked, Waits};
+use chase_sets_policy_documents::reads::Policy;
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -43,6 +44,18 @@ const FUNDING_RUNTIME: &str = include_str!("../../../../wallet-funding/api/runti
 const FUNDING_REFUNDS: &str = include_str!("../../../../wallet-funding/domain/refund-operation.ts");
 const FUNDING: &str = include_str!("../../../../wallet-funding/domain/domain.ts");
 const FUNDING_QUERIES: &str = include_str!("../../../../wallet-funding/read-model/queries.ts");
+const FUNDING_LIMITS: &str = include_str!("../../../../wallet-funding/api/limits-policy.ts");
+const FUNDING_ACCOUNTS: &str =
+    include_str!("../../../../../../identity/features/accounts/api/wallet-funding-eligibility.ts");
+const PREPAID_SETTING: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/prepaid-balance-setting.ts");
+const TERMS_ACCEPTANCE: &str =
+    include_str!("../../../../../../identity/features/consents/read-model/terms-acceptance.ts");
+const CONSENT_POLICIES: &str =
+    include_str!("../../../../../../identity/features/consents/domain/terms-of-service-policy.ts");
+const PAYMENTS_TERMS: &str = include_str!(
+    "../../../../../../../contracts/public-docs/generated/payments-terms-publication.ts"
+);
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../../commercial-terms/server.ts");
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
@@ -1231,6 +1244,54 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0xc103_d4ed_29ae_ca83,
         ),
+        (
+            FUNDING_ROUTES,
+            "app.get(\"/wallet-fundings/availability\"",
+            "\n  );\n",
+            0x4d36_709d_a510_5dbe,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  const currentLimits = async () =>",
+            "\n  async function eligible(",
+            0x4cba_76a7_7a53_992a,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async availability(accountId: AccountId)",
+            "\n    },\n",
+            0x0326_051e_d7dc_93b0,
+        ),
+        (
+            FUNDING_QUERIES,
+            "export async function walletFundingRemainingAmount(",
+            "\n}\n",
+            0xa7b1_e1dc_e0b2_905d,
+        ),
+        (
+            FUNDING_LIMITS,
+            "export const defaultWalletFundingLimits:",
+            "",
+            0x4dc7_a661_67d0_d480,
+        ),
+        (
+            FUNDING_ACCOUNTS,
+            "export function createIdentityWalletFundingEligibilityResolver(",
+            "\n}\n",
+            0x928c_4514_4590_d970,
+        ),
+        (
+            PREPAID_SETTING,
+            "export function isPrepaidBalanceEnabled(",
+            "\n}\n",
+            0xfbce_6b5d_51e6_3602,
+        ),
+        (
+            TERMS_ACCEPTANCE,
+            "export async function resolvePaymentsTermsAcceptanceStatus(",
+            "\n}\n",
+            0xbb5e_f4bf_112e_7639,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -1335,6 +1396,50 @@ fn nobody_can_have_agreed_to_the_terms_of_service() {
     assert!(before.contains(
         "if (!isConsentActivatablePublication(publication)) {\n    return issueResolvedMember({ kind: \"publication-ineligible\""
     ));
+}
+
+/// `availability.rs` refuses every account while the Payments Terms are in force, because nobody can have agreed to
+/// those that are published. Once they can be agreed to, read whether the account did, as
+/// `resolvePaymentsTermsAcceptanceStatus` does.
+#[test]
+fn nobody_can_have_agreed_to_the_payments_terms() {
+    let unpublished = "consentActivatable: false";
+    assert_eq!(PAYMENTS_TERMS.matches(unpublished).count(), 1);
+    let corpus = "\"payments-terms\": publicPolicyPublicationRecords[\"payments-terms\"]";
+    assert_eq!(CONSENTS.matches(corpus).count(), 1);
+    let policy = part(
+        CONSENT_POLICIES,
+        "export const identityPaymentsTermsActiveVersionPolicy",
+        ";\n",
+    );
+    assert!(policy.contains(&format!("policyKey: \"{}\"", availability::TERMS)));
+    let known = "\"payments-terms\": identityPaymentsTermsActiveVersionPolicy";
+    assert_eq!(CONSENT_POLICIES.matches(known).count(), 1);
+}
+
+#[test]
+fn what_opens_a_funding_has_the_same_names() {
+    let policy = availability::Limits.definition();
+    for line in [
+        format!("  policyKey: \"{}\",\n", policy.key),
+        format!("  contextName: \"{}\",\n", policy.context),
+        format!("    \"{}\",\n", policy.schema),
+    ] {
+        assert_eq!(FUNDING_LIMITS.replace('\r', "").matches(&line).count(), 1);
+    }
+    let named = format!(
+        "export const PREPAID_BALANCE_SETTING = \"{}\";",
+        availability::PREPAID
+    );
+    assert!(PREPAID_SETTING.contains(&named));
+    for name in [
+        availability::APPROVED,
+        availability::REFERENCE,
+        availability::ACCOUNTS,
+        availability::RUNTIME,
+    ] {
+        assert!(FUNDING_RUNTIME.contains(&format!("env.{name}")), "{name}");
+    }
 }
 
 #[test]
@@ -1452,7 +1557,7 @@ fn every_read_of_an_account_is_here_or_left_on_purpose() {
     let rules = CONTEXT.mount.rules.iter();
     let here = rules.filter(|rule| rule.method == Method::GET);
     let here = here.map(|rule| rule.path);
-    let mut here: Vec<&str> = here.chain([routes::AVAILABILITY]).collect();
+    let mut here: Vec<&str> = here.collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
@@ -1468,11 +1573,7 @@ fn a_read_that_asks_the_provider_is_set_apart() {
     let relayed = CONTEXT.mount.relayed.iter();
     let relayed: Vec<_> = relayed.map(|one| (one.path, one.asked)).collect();
     let payment = "/api/marketplace/account/payments/{id}";
-    let right = [
-        (payment, routes::ASKED_OF_STRIPE.asked),
-        (routes::AVAILABILITY, None),
-    ];
-    assert_eq!(relayed, right);
+    assert_eq!(relayed, [(payment, routes::ASKED_OF_STRIPE.asked)]);
 }
 
 fn json(text: &str) -> Value {

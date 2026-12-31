@@ -1220,6 +1220,7 @@ dependencies = [
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-stripe",
