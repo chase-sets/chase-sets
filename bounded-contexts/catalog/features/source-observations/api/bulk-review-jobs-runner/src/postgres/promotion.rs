@@ -22,28 +22,27 @@ use crate::{
 };
 use chase_sets_catalog_admin_item_runner::{history::Item, identity::Identity, postgres::resolve};
 use chase_sets_catalog_set_keys as set_keys;
-use chase_sets_projection_runner::{
-    event_store::{ENSURE_HEAD, LOCK_HEAD},
-    postgres::{
-        Error, Handler,
-        append::{Append, Context, Decided, now},
-        lane::{Claim, Ended, Halt, Held, Lane, Record, Unit, UnitEnd, UnitState},
-        predicate::named,
-    },
+use chase_sets_projection_runner::postgres::{
+    Error, Handler,
+    append::{Append, Context, Decided, now},
+    lane::{Claim, Ended, Halt, Held, Lane, Record, Unit, UnitEnd, UnitState},
+    predicate::named,
 };
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
     collections::BTreeSet,
     pin::pin,
-    sync::LazyLock,
+    sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::time::{sleep, timeout};
 use tokio_postgres::types::ToSql;
 
 mod alone;
+mod statements;
 pub use alone::keep_aliases;
+use statements::Statements;
 #[cfg(test)]
 mod tests;
 
@@ -259,19 +258,35 @@ const PRINTS: &str = "SELECT print.catalog_item_id,
      WHERE print.catalog_item_id = ANY($1::text[])
      ORDER BY print.catalog_item_id ASC";
 
-/// `resolveActiveCatalogId`
-const BLUEPRINT: &str = "SELECT blueprint_id FROM catalog_blueprints
-     WHERE key = $1 AND status = 'active' LIMIT 1";
-const CATEGORY: &str = "SELECT category_id FROM catalog_categories
-     WHERE key = $1 AND status = 'active' LIMIT 1";
-const FIELD: &str = "SELECT field_id FROM catalog_fields
-     WHERE key = $1 AND status = 'active' LIMIT 1";
+/// `resolveActiveCatalogId` of each table and key, in the order given.
+const ACTIVE: &str = "SELECT coalesce(
+         (SELECT blueprint_id FROM catalog_blueprints
+          WHERE asked.of = 'catalog_blueprints' AND key = asked.key AND status = 'active' LIMIT 1),
+         (SELECT category_id FROM catalog_categories
+          WHERE asked.of = 'catalog_categories' AND key = asked.key AND status = 'active' LIMIT 1),
+         (SELECT field_id FROM catalog_fields
+          WHERE asked.of = 'catalog_fields' AND key = asked.key AND status = 'active' LIMIT 1))
+     FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS asked (of, key, place)
+     ORDER BY asked.place";
 
 const OPERATION: &str = "SELECT gen_random_uuid()::text";
 /// The lock an append takes on what a repricing request may have reserved. A step takes it before
 /// it locks a stream, as the event store does.
 const OWNER_LOCK: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('owner_stream:' || $1::text, 0))";
+/// Locks the heads of these streams in the order given, and begins the streams that are new. A head
+/// that is there is locked and left as it is. The waits for all of them share one time limit.
+const HOLD_HEADS: &str =
+    "INSERT INTO event_store_streams AS head (stream_id, current_version, updated_at)
+     SELECT given.stream, 0, $2::text::timestamptz
+     FROM unnest($1::text[]) WITH ORDINALITY AS given (stream, place) ORDER BY given.place
+     ON CONFLICT (stream_id) DO UPDATE SET current_version = head.current_version WHERE false";
+/// The versions of the heads held. A statement of its own, so that it sees what was committed while
+/// the locks were waited for.
+const READ_HEADS: &str = "SELECT head.current_version
+     FROM unnest($1::text[]) WITH ORDINALITY AS given (stream, place)
+     JOIN event_store_streams AS head ON head.stream_id = given.stream
+     ORDER BY given.place";
 const LOCKING: &str = "SAVEPOINT promotion_streams";
 const UNLOCKED: &str = "ROLLBACK TO SAVEPOINT promotion_streams";
 const LOCKED: &str = "RELEASE SAVEPOINT promotion_streams";
@@ -279,6 +294,16 @@ const CATEGORY_EVENTS: [&str; 2] = [
     "catalog.catalog-item.category-assigned",
     "catalog.catalog-item.category-removed",
 ];
+
+/// How long a check of the functions and indexes stands that passed.
+const READY: Duration = Duration::from_secs(60);
+/// When this process last passed it. A check that failed is not kept.
+static PASSED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn is_ready() -> bool {
+    let passed = PASSED.lock().unwrap_or_else(PoisonError::into_inner);
+    passed.is_some_and(|passed| passed.elapsed() < READY)
+}
 
 /// What the event store says of a category that a repricing request still has reserved.
 const RESERVED: &str = "Owner predicate write pending original terminal settlement.";
@@ -318,8 +343,9 @@ impl apply::Fault for Fault {
 
 /// Catalog's database in the transaction of one step.
 pub struct Catalog<'a, 'h> {
-    pub handler: &'a mut Handler<'h>,
-    pub context: &'a Context,
+    handler: &'a mut Handler<'h>,
+    context: &'a Context,
+    statements: Statements,
 }
 
 /// What became of the reference data of an observation.
@@ -342,7 +368,7 @@ pub async fn provide(
     profile: &Value,
     normalized: &Value,
 ) -> Result<Provided, Error> {
-    let mut catalog = Catalog { handler, context };
+    let mut catalog = Catalog::new(handler, context);
     let mut hierarchy = Hierarchy::new(&mut catalog, true);
     let found = hierarchy.resolve(profile, normalized, "").await;
     match (hierarchy.pause, found) {
@@ -381,7 +407,7 @@ impl Catalog<'_, '_> {
         sql: &'static str,
         binds: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<String>, Fault> {
-        let rows = self.handler.rows(sql, binds).await?;
+        let rows = self.read(sql, binds).await?;
         let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
         Ok(ids?)
     }
@@ -418,7 +444,7 @@ impl Catalog<'_, '_> {
 
     async fn own(&self, keys: &BTreeSet<String>) -> Result<(), Fault> {
         for key in keys {
-            self.handler.rows(OWNER_LOCK, &[key]).await?;
+            self.read(OWNER_LOCK, &[key]).await?;
         }
         Ok(())
     }
@@ -440,13 +466,14 @@ impl Catalog<'_, '_> {
             }
         }
         self.own(&keys).await?;
-        let now = now()?;
-        for write in writes {
-            let stream = &write.stream;
-            self.handler.run(ENSURE_HEAD, &[stream, &now]).await?;
-            let heads = self.handler.rows(LOCK_HEAD, &[stream]).await?;
-            let head: i64 = get(heads.first().ok_or(Error::Database)?, 0)?;
-            if head != count(write.expected)? {
+        let streams: Vec<_> = writes.iter().map(|write| write.stream.as_str()).collect();
+        self.run(HOLD_HEADS, &[&streams, &now()?]).await?;
+        let heads = self.read(READ_HEADS, &[&streams]).await?;
+        if heads.len() != writes.len() {
+            return Err(Error::Database.into());
+        }
+        for (head, write) in heads.iter().zip(writes) {
+            if get::<i64>(head, 0)? != count(write.expected)? {
                 return Ok(false);
             }
         }
@@ -478,7 +505,7 @@ impl Reads for Catalog<'_, '_> {
         let mut history = Vec::new();
         loop {
             let from = count(history.len())? + 1;
-            let rows = self.handler.rows(STREAM, &[&stream, &from, &PAGE]).await?;
+            let rows = self.read(STREAM, &[&stream, &from, &PAGE]).await?;
             for (at, row) in (0..).zip(&rows) {
                 if let Some(refusal) = gap(stream, from, at, get(row, 0)?) {
                     return Err(refusal.into());
@@ -535,7 +562,7 @@ impl Records for Catalog<'_, '_> {
         open: bool,
     ) -> Result<Vec<(String, Value)>, Fault> {
         let binds: [&(dyn ToSql + Sync); 4] = [&of, &attribute, &value, &open];
-        let rows = self.handler.rows(ATTRIBUTED, &binds).await?;
+        let rows = self.read(ATTRIBUTED, &binds).await?;
         let read = |row| {
             let attributes: Option<Value> = get(row, 1)?;
             Ok((get(row, 0)?, attributes.unwrap_or_else(|| json!({}))))
@@ -575,7 +602,7 @@ impl set_keys::Reads for Catalog<'_, '_> {
             .iter()
             .map(|bind| bind as &(dyn ToSql + Sync))
             .collect();
-        let rows = self.handler.rows(sql, &binds).await?;
+        let rows = self.read(sql, &binds).await?;
         let rows: Result<_, Error> = rows
             .iter()
             .map(|row| Ok(get::<Option<Value>>(row, 0)?.unwrap_or_default()))
@@ -586,7 +613,7 @@ impl set_keys::Reads for Catalog<'_, '_> {
     /// One after another, as a handler sends no message of several.
     async fn batch(&mut self, sql: &'static str) -> Result<(), Fault> {
         for statement in sql.split(';') {
-            self.handler.run(statement, &[]).await?;
+            self.run(statement, &[]).await?;
         }
         Ok(())
     }
@@ -636,7 +663,7 @@ impl Items for Catalog<'_, '_> {
             art,
         } = asked;
         let binds: [&(dyn ToSql + Sync); 5] = [&items, &provider, &item, &link, &art];
-        let rows = self.handler.rows(PRINTS, &binds).await?;
+        let rows = self.read(PRINTS, &binds).await?;
         let read = |row| {
             let art: Option<Value> = get(row, 3)?;
             Ok(Print {
@@ -654,14 +681,12 @@ impl Items for Catalog<'_, '_> {
 impl Ids for Catalog<'_, '_> {
     type Error = Fault;
 
-    async fn id(&mut self, table: Table, key: &str) -> Result<Option<String>, Fault> {
-        let sql = match table {
-            Table::Blueprints => BLUEPRINT,
-            Table::Categories => CATEGORY,
-            Table::Fields => FIELD,
-        };
-        let found = self.ids(sql, &[&key]).await?;
-        Ok(found.into_iter().next())
+    async fn active(&mut self, keys: &[(Table, &str)]) -> Result<Vec<Option<String>>, Fault> {
+        let (tables, keys): (Vec<_>, Vec<_>) =
+            keys.iter().map(|(table, key)| (table.name(), *key)).unzip();
+        let rows = self.read(ACTIVE, &[&tables, &keys]).await?;
+        let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
+        Ok(ids?)
     }
 }
 
@@ -671,15 +696,19 @@ impl Store for Catalog<'_, '_> {
     /// `requirePromotionTargetIndexes`. What the installed functions and indexes say of themselves
     /// is compared by its hash.
     async fn ready(&mut self) -> Result<(), Fault> {
+        if is_ready() {
+            return Ok(());
+        }
+        let asked = Instant::now();
         let mut failures: Vec<String> = Vec::new();
-        let rows = self.handler.rows(ENVIRONMENT, &[]).await?;
+        let rows = self.read(ENVIRONMENT, &[]).await?;
         if !get::<bool>(rows.first().ok_or(Error::Database)?, 0)? {
             failures.push("environment-drift".into());
         }
         for (name, of, body) in FUNCTIONS {
             let signature = format!("{name}({of})");
             let binds: [&(dyn ToSql + Sync); 3] = [&signature, &of, &body];
-            let rows = self.handler.rows(FUNCTION, &binds).await?;
+            let rows = self.read(FUNCTION, &binds).await?;
             let failure = match rows.first() {
                 None => "function-missing",
                 Some(row) if get::<Option<bool>>(row, 0)? != Some(true) => "function-drift",
@@ -691,7 +720,7 @@ impl Store for Catalog<'_, '_> {
             failures.push(format!("{failure}:{name}"));
         }
         for (name, definition) in INDEXES {
-            let rows = self.handler.rows(INDEX, &[&name, &definition]).await?;
+            let rows = self.read(INDEX, &[&name, &definition]).await?;
             let [row] = rows.as_slice() else {
                 failures.push(format!("index-missing:{name}"));
                 continue;
@@ -704,6 +733,7 @@ impl Store for Catalog<'_, '_> {
             }
         }
         if failures.is_empty() {
+            *PASSED.lock().unwrap_or_else(PoisonError::into_inner) = Some(asked);
             return Ok(());
         }
         let failures = failures.join(",");
@@ -712,7 +742,7 @@ impl Store for Catalog<'_, '_> {
     }
 
     async fn versions(&mut self, provider: &str) -> Result<Vec<Version>, Fault> {
-        let rows = self.handler.rows(VERSIONS, &[&small(provider)]).await?;
+        let rows = self.read(VERSIONS, &[&small(provider)]).await?;
         let mut versions = Vec::new();
         for row in &rows {
             versions.push(Version::read(Row {
@@ -731,7 +761,7 @@ impl Store for Catalog<'_, '_> {
     }
 
     async fn hold(&mut self) -> Result<(), Fault> {
-        self.handler.run(HOLD, &[]).await?;
+        self.run(HOLD, &[]).await?;
         Ok(())
     }
 
@@ -742,7 +772,7 @@ impl Store for Catalog<'_, '_> {
         parts: usize,
     ) -> Result<Vec<Value>, Fault> {
         let (from, parts) = (count(from)?, count(parts)?);
-        let rows = self.handler.rows(PARTS, &[&stream, &from, &parts]).await?;
+        let rows = self.read(PARTS, &[&stream, &from, &parts]).await?;
         let read = |row| Ok(get::<Option<Value>>(row, 0)?.unwrap_or_default());
         let read: Result<_, Error> = rows.iter().map(read).collect();
         Ok(read?)
@@ -769,12 +799,12 @@ impl Store for Catalog<'_, '_> {
 
     /// Whoever looks again once a stream moved holds none of them. It may wait for other appends.
     async fn write(&mut self, writes: &[Write]) -> Result<bool, Fault> {
-        self.handler.run(LOCKING, &[]).await?;
+        self.run(LOCKING, &[]).await?;
         let is_as_decided = self.lock(writes).await?;
         if !is_as_decided {
-            self.handler.run(UNLOCKED, &[]).await?;
+            self.run(UNLOCKED, &[]).await?;
         }
-        self.handler.run(LOCKED, &[]).await?;
+        self.run(LOCKED, &[]).await?;
         if !is_as_decided {
             return Ok(false);
         }
@@ -1072,10 +1102,7 @@ impl Asked {
         let (true, Ok(context)) = (self.of.is_promotion(), &self.context) else {
             return Ok(None);
         };
-        let mut catalog = Catalog {
-            handler: &mut *held,
-            context,
-        };
+        let mut catalog = Catalog::new(&mut *held, context);
         let told = single::recovered(&mut catalog, &self.id);
         Ok(told.await.map_err(stored)?)
     }
@@ -1096,10 +1123,7 @@ impl Asked {
         if rest.is_none() && settings.windows && !bound(held, &self.job).await? {
             return self.end(lane, held, self.failed(UNBOUND)).await;
         }
-        let mut catalog = Catalog {
-            handler: &mut *held,
-            context,
-        };
+        let mut catalog = Catalog::new(&mut *held, context);
         let rest = rest.as_deref().cloned();
         let step = match &self.of {
             Of::Candidate { reason } => {
