@@ -104,7 +104,7 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 8] = [
+const NO_DATABASE: [&str; 9] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
