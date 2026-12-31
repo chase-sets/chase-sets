@@ -1871,7 +1871,6 @@ async function assertMigrationEvidenceForActivation(input: {
     .filter(isSourceObservationProfileVersion)
     .find(
       (version) =>
-        version.providerKey === input.providerKey &&
         version.active &&
         version.lifecycle === "active" &&
         catalogProviderProfileVersionsCompete(version, target),

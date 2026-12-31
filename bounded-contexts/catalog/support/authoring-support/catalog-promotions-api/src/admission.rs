@@ -16,9 +16,10 @@ use serde_json::Value;
 
 pub const STALE: &str = "Preview this promotion again: it is missing its preview, or the observations changed since that preview.";
 
-/// Every setting that may stop a promotion or bind its job to a send window. The host answers these
-/// routes only where none does, so it needs each as the TypeScript API has it.
-pub const SETTINGS: [&str; 13] = [
+/// Every setting that may stop a promotion, bind its job to a send window or stop a profile version
+/// from being put in force. The host answers these routes only where none does, so it needs each as the
+/// TypeScript API has it.
+pub const SETTINGS: [&str; 14] = [
     "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
     "CATALOG_INTEGRATION_PROMOTION_DISABLED",
     "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
@@ -32,12 +33,15 @@ pub const SETTINGS: [&str; 13] = [
     "DEPLOYMENT_ENVIRONMENT",
     "NODE_ENV",
     "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
+    "CATALOG_INTEGRATION_ACTIVATION_MODE",
 ];
 
 /// Whether nothing stops any work of this kind, or binds its job to a send window. Where something
 /// does, the TypeScript API tells what.
 pub fn is_open(work: Work, setting: impl Fn(&str) -> Option<String>) -> bool {
     let binds = setting(SETTINGS[12]).is_some_and(|value| !["", "false"].contains(&value.as_str()));
+    // An activation sends nothing and queues nothing.
+    let binds = binds && work != Work::Activation;
     !binds && Rollout::read(work, setting).is_ok_and(|rollout| rollout.is_open())
 }
 
@@ -123,7 +127,9 @@ mod tests {
     fn every_setting_that_may_stop_a_promotion_is_named() {
         let mut all = rollout::SETTINGS.to_vec();
         all.extend([rollout::ENVIRONMENT, "NODE_ENV", SEND_WINDOW]);
-        assert_eq!(SETTINGS[..], all);
+        assert_eq!(SETTINGS[..13], all);
+        let mut of_activation = rollout::ACTIVATION_SETTINGS.iter();
+        assert!(of_activation.all(|name| SETTINGS.contains(name)));
     }
 
     #[test]
@@ -141,6 +147,15 @@ mod tests {
             (SETTINGS[12], "true", false),
         ] {
             assert_eq!(work(Work::Reapply, name, value), open, "{name}={value}");
+        }
+        for (name, value, open) in [
+            (SETTINGS[1], "all", true),
+            (SETTINGS[12], "true", true),
+            (SETTINGS[13], "none", true),
+            (SETTINGS[13], "test-profiles-only", false),
+            (SETTINGS[10], "production", false),
+        ] {
+            assert_eq!(work(Work::Activation, name, value), open, "{name}={value}");
         }
         for (name, value, open) in [
             (SETTINGS[0], "open", true),

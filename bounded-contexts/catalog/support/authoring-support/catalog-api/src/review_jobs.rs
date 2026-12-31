@@ -514,7 +514,10 @@ mod tests {
         let Ok(work) = Review::rejection(Some(&sent)) else {
             panic!("a rejection is refused");
         };
-        assert_eq!((work.action, work.reason.as_deref()), ("reject", Some("why")));
+        assert_eq!(
+            (work.action, work.reason.as_deref()),
+            ("reject", Some("why"))
+        );
         assert_eq!(work.ids, ["a", "b"]);
         assert!(work.scope.is_empty());
         let sent = json!({

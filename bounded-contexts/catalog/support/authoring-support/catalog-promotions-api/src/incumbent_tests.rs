@@ -11,6 +11,7 @@ macro_rules! observations {
         include_str!(concat!("../../../../features/source-observations/", $path))
     };
 }
+const OBSERVED: &str = observations!("api/route.ts");
 const PREVIEWS: &str = observations!("api/route-modules/promotion-review-routes.ts");
 const JOBS: &str = observations!("api/route-modules/bulk-review-job-routes.ts");
 const SENT: &str = observations!("api/route-modules/route-helpers.ts");
@@ -22,6 +23,9 @@ const VERSIONS: &str =
     observations!("api/governance/catalog-integration-control-plane-readiness.ts");
 const QUERIES: &str = observations!("read-model/queries.ts");
 const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping.ts");
+const PROFILES: &str = observations!("api/route-modules/provider-profile-routes.ts");
+const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
+const HARNESS: &str = observations!("api/providers/provider-profile-contract-harness.ts");
 const CHANGE: &str = include_str!("../../../runtime-support/concurrent-change.ts");
 
 /// From the one place where a source says `from` to where it next says `to`.
@@ -228,6 +232,78 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function listSourceObservationIdsForReapply(",
             "\n}\n",
             0x53db_c305_ca2e_f98c,
+        ),
+        (
+            PROFILES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/activate\",",
+            "\n  });\n",
+            0x2303_fb18_0f77_5126,
+        ),
+        (
+            PROFILES,
+            "async function assertActivationRolloutAllowed(",
+            "\n}\n",
+            0x7db3_5a94_7c84_203b,
+        ),
+        (
+            REVIEWS,
+            "export async function activateCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0x1b9c_13b7_ba18_558c,
+        ),
+        (
+            REVIEWS,
+            "async function assertImportEligibilityForActivation(",
+            "\n}\n",
+            0x6cb0_93e3_7220_785b,
+        ),
+        (
+            REVIEWS,
+            "async function assertFixtureHarnessForActivation(",
+            "\n}\n",
+            0x13a3_c701_8368_73bc,
+        ),
+        (
+            REVIEWS,
+            "async function assertMigrationEvidenceForActivation(",
+            "\n}\n",
+            0x6c65_3ff9_e339_4e51,
+        ),
+        (
+            REVIEWS,
+            "function isSourceObservationProfileVersion(",
+            "\n}\n",
+            0x0e47_e738_a633_53c1,
+        ),
+        (
+            REVIEWS,
+            "function hasMigrationEvidence(",
+            "\n}\n",
+            0x292c_8554_eb6d_f548,
+        ),
+        (
+            HARNESS,
+            "export async function validateCatalogProviderProfileFixtures(",
+            "\nfunction profileStore(",
+            0xcbf7_3fcf_68c1_af6c,
+        ),
+        (
+            HARNESS,
+            "function fixtureCaseSetsForVersion(",
+            "\nfunction selectorMatchesVersion(",
+            0xeace_867d_56d7_552a,
+        ),
+        (
+            HARNESS,
+            "function readPath(",
+            "\n}\n",
+            0x4c65_2601_2638_61e3,
+        ),
+        (
+            OBSERVED,
+            "  app.get(\"/integration-control-plane/rollout-evidence\",",
+            "\n  });\n",
+            0x8814_4070_0c7d_f865,
         ),
         (
             CHANGE,

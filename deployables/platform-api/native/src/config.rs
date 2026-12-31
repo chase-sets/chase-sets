@@ -13,7 +13,7 @@ use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNIN
 use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
-    ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
+    ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
@@ -333,6 +333,9 @@ impl Config {
         }
         if !is_open(Work::Reapply, &set) {
             ownership.hand_back(&Method::POST, REAPPLY);
+        }
+        if !is_open(Work::Activation, &set) {
+            ownership.hand_back(&Method::POST, ACTIVATED);
         }
 
         if set(CURSOR_SECRET).is_some() {

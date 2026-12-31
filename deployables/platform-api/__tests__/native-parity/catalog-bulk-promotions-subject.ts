@@ -12,8 +12,11 @@ export const catalogBulkPromotions: Subject = {
       `SELECT ON catalog_blueprints, catalog_categories, catalog_fields, catalog_display_templates,
         catalog_reference_types, catalog_reference_records, catalog_items, catalog_item_aliases,
         catalog_reference_record_aliases, catalog_scope_records, catalog_external_catalog_item_references,
-        catalog_external_product_references, catalog_provider_integration_profile_versions, event_store_events,
+        catalog_external_product_references, event_store_events,
         event_store_streams`,
+      "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions",
+      `SELECT, INSERT, DELETE ON catalog_provider_profile_version_sections,
+        catalog_provider_profile_version_section_diagnostics`,
       // The lock on what is promoted asks for more than the right to read it.
       "SELECT, UPDATE ON catalog_source_observations",
       `SELECT, INSERT ON catalog_source_observation_bulk_review_jobs, catalog_source_observation_bulk_review_job_events,

@@ -1,10 +1,11 @@
 import { describeParity } from "./native-parity/spec";
 
 const promoting = () => import("./native-parity/catalog-promoting");
+const activating = () => import("./native-parity/catalog-activating");
 const reapplying = () => import("./native-parity/catalog-reapplying");
 
 describeParity(
-  "the native host leaves a promotion of many to the workers",
+  "the native host leaves a promotion of many to the workers, puts a profile in force, and tells what may run",
   async () => (await import("./native-parity/catalog-bulk-promotions-subject")).catalogBulkPromotions,
   {
     "what stands in the way of each card": async () => (await promoting()).shown,
@@ -13,5 +14,10 @@ describeParity(
     "a promotion that is no longer what was confirmed": async () => (await promoting()).moved,
     "what was promoted and is named": async () => (await reapplying()).renamed,
     "what was promoted and a scope finds": async () => (await reapplying()).rescoped,
+    "a way of reading that is put in force": async () => (await activating()).activated,
+    "what keeps a way of reading from being put in force": async () => (await activating()).held,
+    "a way of reading that breaks its cases": async () => (await activating()).broken,
+    "a setting that stops it": async () => (await activating()).closed,
+    "what the settings let run": async () => (await import("./native-parity/catalog-rollout")).shownToOperators,
   },
 );

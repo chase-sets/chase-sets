@@ -182,8 +182,11 @@ export function composeTypeScriptApi(
       ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
       registrationAdmission,
       pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
+<<<<<<< trial/reapply-on-rest
       emailWebhookGateway: emailWebhooks,
       mobileMessageWebhookGateway: createTwilioMessagingWebhookGateway({ authToken: twilioToken }),
+=======
+>>>>>>> codex/native-catalog-rollout-evidence
       offerLifecycleAdmission: createOfferLifecycleAdmission({
         open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
         ...(urls.control ? { db: pools.control } : {}),
@@ -356,7 +359,10 @@ export async function nativeHosts(
   const ca = join(dir, "digitalocean-managed-postgres-ca.pem");
   await copyFile(certificates.caA, ca);
   const collector = await startCollector();
+<<<<<<< trial/reapply-on-rest
   const sns = contexts === "notification-webhooks" ? await startSns() : undefined;
+=======
+>>>>>>> codex/native-catalog-rollout-evidence
   const standIn = await startCompanies();
   const addresses = databases.nativeUrls(proxy.port, ca);
   const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
@@ -396,9 +402,12 @@ export async function nativeHosts(
         ...(["auth", "realtime"].some((context) => contexts.split(",").includes(context))
           ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" }
           : {}),
+<<<<<<< trial/reapply-on-rest
         MOBILE_MESSAGING_PROVIDER: "twilio",
         TWILIO_AUTH_TOKEN: twilioToken,
         ...(sns ? { SNS_STAND_IN_ORIGIN: sns.url } : {}),
+=======
+>>>>>>> codex/native-catalog-rollout-evidence
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
         DISCOVERY_QUERY_EMBEDDING_STAND_IN: voyage.address,
         DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS: String(embeddingWaitMs),

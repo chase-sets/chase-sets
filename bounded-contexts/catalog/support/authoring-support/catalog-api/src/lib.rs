@@ -90,6 +90,9 @@ pub mod requests {
         impact::Scope,
         imports::reapplying,
         item::is_truthy,
+        profile::{IMPORT, Version, stored_mapping},
+        profile_rules::{FLOWS, Fault, contract_faults},
+        profiles::{Named, activate},
         review_jobs::{Asked, Reapplied, named, promote, scope},
         sent::{any, id},
     };

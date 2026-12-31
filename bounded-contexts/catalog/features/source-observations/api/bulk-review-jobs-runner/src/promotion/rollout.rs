@@ -8,6 +8,9 @@ use super::{
 use chase_sets_projection_runner::js;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod evidence;
+pub use evidence::{EVIDENCE_SETTINGS, evidence};
+
 /// The providers Catalog has profiles for. A stop that names another is a mistake, and ignoring it
 /// would leave the provider it meant running.
 fn is_provider(key: &str) -> bool {
@@ -49,10 +52,10 @@ const GAMES: [(&str, &str, &str); 3] = [
 /// production. One that is missing may have stopped something.
 pub const SETTINGS: [&str; 10] = [
     MODE,
-    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
-    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
-    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
-    "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
+    PROMOTIONS[0],
+    PROMOTIONS[1],
+    REAPPLIES[0],
+    REAPPLIES[1],
     MAGIC_SIGNOFF,
     ONE_PIECE_SIGNOFF,
     GAMES[0].1,
@@ -74,6 +77,17 @@ pub const IMPORT_SETTINGS: [&str; 12] = [
     GAMES[1].1,
     GAMES[2].1,
 ];
+/// Every setting that may stop a profile version from being put in force, in the same way.
+pub const ACTIVATION_SETTINGS: [&str; 7] = [
+    MODE,
+    ACTIVATION,
+    MAGIC_SIGNOFF,
+    ONE_PIECE_SIGNOFF,
+    GAMES[0].1,
+    GAMES[1].1,
+    GAMES[2].1,
+];
+const ACTIVATION: &str = "CATALOG_INTEGRATION_ACTIVATION_MODE";
 const ADAPTERS: [&str; 2] = [
     "CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS",
     "CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTER_UNITS",
@@ -86,10 +100,19 @@ const IMPORTS: [&str; 2] = [
     "CATALOG_INTEGRATION_IMPORTS_DISABLED",
     "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED",
 ];
+const PROMOTIONS: [&str; 2] = [
+    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
+];
+const REAPPLIES: [&str; 2] = [
+    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+    "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
+];
 /// Says whether the lane may claim an import at all.
 pub const WORKER_MODE: &str = "CATALOG_INTEGRATION_WORKER_MODE";
 /// Says that it is production. `NODE_ENV` says so where this is empty.
 pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+const NODE_ENVIRONMENT: &str = "NODE_ENV";
 const MODE: &str = "CATALOG_INTEGRATION_CONTROL_PLANE_MODE";
 
 /// A stop is on a unit that each of its lists has. An empty list has every one.
@@ -108,6 +131,8 @@ pub enum Work {
     Import,
     /// What is asked of a provider.
     Transport,
+    /// Putting a profile version in force. A stop of all but profiles for tests is read as one of all.
+    Activation,
 }
 
 /// A setting that lists providers and one that lists units, with what the stop of each says.
@@ -130,10 +155,7 @@ impl Rollout {
         setting: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, &'static str> {
         let small = |name: &str| profile::small(&setting(name).unwrap_or_default());
-        let is_production = match small(ENVIRONMENT).as_str() {
-            "" => small("NODE_ENV") == "production",
-            environment => environment == "production",
-        };
+        let is_production = is_production(&small);
         let mut stops = Vec::new();
 
         let mode = match work {
@@ -152,18 +174,22 @@ impl Rollout {
             ..Stop::default()
         }));
 
+        if work == Work::Activation {
+            let says = match small(ACTIVATION).as_str() {
+                "" if is_production => Some(FOR_TESTS),
+                "" | "open" | "false" | "none" => None,
+                "disabled" => Some("Catalog provider profile activation is disabled."),
+                "test-profiles-only" => Some(FOR_TESTS),
+                _ => return Err(ACTIVATION),
+            };
+            stops.extend(says.map(|says| Stop {
+                says,
+                ..Stop::default()
+            }));
+        }
         for pair in work.pairs() {
             let ([providers, units], [on_providers, on_units]) = (pair.settings, pair.says);
-            let listed = scope(&small(providers)).ok_or(providers)?;
-            let listed = match listed {
-                Scope::Unset if is_production && pair.guards_magic => {
-                    MAGIC.map(str::to_owned).to_vec()
-                }
-                Scope::Unset | Scope::Open => Vec::new(),
-                Scope::All => vec![EVERY.to_owned()],
-                Scope::Listed(keys) if keys.iter().all(|key| is_provider(key)) => keys,
-                Scope::Listed(_) => return Err(providers),
-            };
+            let listed = providers_of(&small, providers, is_production && pair.guards_magic)?;
             if !listed.is_empty() {
                 stops.push(Stop {
                     providers: listed,
@@ -171,11 +197,7 @@ impl Rollout {
                     says: on_providers,
                 });
             }
-            let listed = match scope(&small(units)).ok_or(units)? {
-                Scope::Unset | Scope::Open => Vec::new(),
-                Scope::All => vec![EVERY.to_owned()],
-                Scope::Listed(keys) => keys,
-            };
+            let listed = units_of(&small, units)?;
             if !listed.is_empty() {
                 stops.push(Stop {
                     providers: Vec::new(),
@@ -186,10 +208,7 @@ impl Rollout {
         }
 
         if is_production && work != Work::Transport {
-            let is_signed = |name| {
-                let reference = small(name);
-                !["", "false", "none", "open"].contains(&reference.as_str())
-            };
+            let is_signed = |name| is_signed(&small, name);
             let owned = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect();
             if !is_signed(MAGIC_SIGNOFF) {
                 stops.push(Stop {
@@ -257,6 +276,7 @@ impl Rollout {
 }
 
 const DRY_RUN: &str = "Catalog Integration Control Plane dry-run-only mode is active.";
+const FOR_TESTS: &str = "Catalog provider profile activation is restricted to test profiles.";
 
 impl Work {
     fn pairs(self) -> Vec<Pair> {
@@ -290,20 +310,14 @@ impl Work {
         };
         match self {
             Self::Promotion => vec![pair(
-                [
-                    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
-                    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
-                ],
+                PROMOTIONS,
                 [
                     "Catalog integration promotion is disabled for the configured provider scope.",
                     "Catalog integration promotion is disabled for the configured ingestion-unit scope.",
                 ],
             )],
             Self::Reapply => vec![pair(
-                [
-                    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
-                    "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
-                ],
+                REAPPLIES,
                 [
                     "Catalog integration reapply is disabled for the configured provider scope.",
                     "Catalog integration reapply is disabled for the configured ingestion-unit scope.",
@@ -321,8 +335,49 @@ impl Work {
                 pairs
             }
             Self::Transport => asked(),
+            Self::Activation => Vec::new(),
         }
     }
+}
+
+/// `isProductionLikeCatalogIntegrationEnvironment`
+fn is_production(small: &dyn Fn(&str) -> String) -> bool {
+    match small(ENVIRONMENT).as_str() {
+        "" => small(NODE_ENVIRONMENT) == "production",
+        environment => environment == "production",
+    }
+}
+
+/// `normalizeProductionSignoffReference`
+fn is_signed(small: &dyn Fn(&str) -> String, setting: &str) -> bool {
+    !["", "false", "none", "open"].contains(&small(setting).as_str())
+}
+
+/// The providers a setting stops, or those production stops where nothing is set.
+fn providers_of(
+    small: &dyn Fn(&str) -> String,
+    setting: &'static str,
+    guards_magic: bool,
+) -> Result<Vec<String>, &'static str> {
+    Ok(match scope(&small(setting)).ok_or(setting)? {
+        Scope::Unset if guards_magic => MAGIC.map(str::to_owned).to_vec(),
+        Scope::Unset | Scope::Open => Vec::new(),
+        Scope::All => vec![EVERY.to_owned()],
+        Scope::Listed(keys) if keys.iter().all(|key| is_provider(key)) => keys,
+        Scope::Listed(_) => return Err(setting),
+    })
+}
+
+/// The same of units, which nobody checks.
+fn units_of(
+    small: &dyn Fn(&str) -> String,
+    setting: &'static str,
+) -> Result<Vec<String>, &'static str> {
+    Ok(match scope(&small(setting)).ok_or(setting)? {
+        Scope::Unset | Scope::Open => Vec::new(),
+        Scope::All => vec![EVERY.to_owned()],
+        Scope::Listed(keys) => keys,
+    })
 }
 
 /// Whether the lane may claim a job. An error names the setting it cannot read.
@@ -445,6 +500,7 @@ mod tests {
         for (settings, works) in [
             (&SETTINGS[..], [Work::Promotion, Work::Reapply]),
             (&IMPORT_SETTINGS[..], [Work::Import, Work::Transport]),
+            (&ACTIVATION_SETTINGS[..], [Work::Activation; 2]),
         ] {
             let asked = std::cell::RefCell::new(BTreeSet::new());
             for environment in ["production", ""] {
@@ -515,6 +571,40 @@ mod tests {
             ask(&[production, (MODE, "read-only"), unit, (IMPORTS[0], "all")]),
             None
         );
+    }
+
+    #[test]
+    fn a_version_is_put_in_force_only_where_that_is_open() {
+        let is_open = |settings: &[(&str, &str)]| {
+            let setting = |name: &str| {
+                let found = settings.iter().find(|(known, _)| *known == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Rollout::read(Work::Activation, setting).map(|rollout| rollout.is_open())
+        };
+        assert_eq!(is_open(&[]), Ok(true));
+        for (value, expected) in [
+            (" Open ", Ok(true)),
+            ("none", Ok(true)),
+            ("disabled", Ok(false)),
+            ("test-profiles-only", Ok(false)),
+            ("closed", Err(ACTIVATION)),
+        ] {
+            assert_eq!(is_open(&[(ACTIVATION, value)]), expected, "{value}");
+        }
+        assert_eq!(is_open(&[(MODE, "read-only")]), Ok(false));
+        let signed = [
+            MAGIC_SIGNOFF,
+            ONE_PIECE_SIGNOFF,
+            GAMES[0].1,
+            GAMES[1].1,
+            GAMES[2].1,
+        ];
+        let mut production = vec![("DEPLOYMENT_ENVIRONMENT", "production"), (MODE, "open")];
+        production.extend(signed.map(|name| (name, "SIGNOFF-1")));
+        assert_eq!(is_open(&production), Ok(false));
+        production.push((ACTIVATION, "open"));
+        assert_eq!(is_open(&production), Ok(true));
     }
 
     #[test]

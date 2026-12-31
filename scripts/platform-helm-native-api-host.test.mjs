@@ -302,11 +302,18 @@ describe("the platform API's native host in its pod", () => {
     const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
     const usesGallery = (context) =>
       readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
+    // What stops an import or a promotion is read by the crate of the Catalog's review jobs.
+    const reviews = "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner";
+    const usesReviews = (context) =>
+      readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(reviews));
     const sources = [
       "deployables/platform-api/native/src/config.rs",
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
       ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
+      ...(Object.keys(answered).some(usesReviews)
+        ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
+        : []),
       // Wherever its crate names one.
       ...Object.keys(answered).flatMap((context) =>
         globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
