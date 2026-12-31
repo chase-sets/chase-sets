@@ -527,7 +527,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         // or steps before it is done would otherwise keep the others from having a turn.
         let may_go =
             |at: &(u64, usize)| *at == lowest || self.tracks[at.1].borrow().turned < oldest;
-        let mut firsts = queue.iter().filter(|at| self.goes_first(at.1) && may_go(at));
+        let mut firsts = queue
+            .iter()
+            .filter(|at| self.goes_first(at.1) && may_go(at));
         let mut next = firsts.next().copied().unwrap_or(lowest);
         for _ in 0..queue.len() {
             let mut earlier = queue.iter().filter(|at| self.awaits(next.1, at.1));

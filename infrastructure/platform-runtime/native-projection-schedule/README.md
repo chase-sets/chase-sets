@@ -55,3 +55,4 @@ The opt-in `deployables/platform-worker/__tests__/native-projection-schedule.db.
 2. `NATIVE_SCHEDULE_MARKER`: 64 hexadecimal digits, which the database's comment repeats as `native-schedule:<marker>`.
 3. `NATIVE_SCHEDULE_BINARY`: the absolute path of the host binary, `discovery-projections`.
 4. `NATIVE_SCHEDULE_PG_MAJOR`: `18` (default) or `16`.
+5. `NATIVE_SCHEDULE_TURNS`: the `WORKER_NATIVE_TURNS` of the first worker, `one` (default) or `small`. With `small` both groups must have been written at the same moment, and with `one` never.

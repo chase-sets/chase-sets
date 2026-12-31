@@ -410,7 +410,7 @@ impl<'a> Scheduler<'a> {
     /// The groups the worker names, each once and as this host runs it, and how often to
     /// look at them. Else the group that is not, when that is what is wrong.
     async fn named(&self, read: &mut (impl AsyncBufRead + Unpin)) -> Result<Named, Option<String>> {
-        let mut selected = Vec::new();
+        let mut selected: Vec<usize> = Vec::new();
         let mut scheduled: Vec<Scheduled> = Vec::new();
         loop {
             let line = line(read).await.ok_or(None)?;

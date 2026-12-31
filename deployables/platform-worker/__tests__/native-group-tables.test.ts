@@ -73,13 +73,21 @@ describe("the tables the native groups read and write", () => {
     const contexts = readdirSync(join(ROOT, "bounded-contexts"), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map(({ name }) => ({ name, tables: tablesBelow(join(ROOT, "bounded-contexts", name)) }));
+    const others = new Set(contexts.flatMap(({ tables }) => [...tables]).filter((table) => !shared.has(table)));
+    const named = new Map<string, readonly string[]>();
+    const namedIn = (file: string, source: string) => {
+      const known = named.get(file);
+      if (known) return known;
+      const tables = [...new Set(source.match(/[a-z][a-z0-9]*_[a-z0-9_]+/gu))].filter((word) => others.has(word));
+      named.set(file, tables);
+      return tables;
+    };
     const unbound: Record<string, readonly string[]> = {};
     for (const name of names) {
       const bound = new Set<string>([NATIVE_SHARED_GROUPS[name].targetContextName, ...sharedGroupFurtherContexts(name)]);
-      const words = new Set([...runners.get(name)!.files.values()].join("\n").match(/[a-z][a-z0-9_]+/gu));
+      const words = [...runners.get(name)!.files].flatMap(([file, source]) => namedIn(file, source));
       const known = new Set(contexts.filter((context) => bound.has(context.name)).flatMap(({ tables }) => [...tables]));
-      const others = contexts.flatMap(({ tables }) => [...tables]);
-      const found = others.filter((table) => words.has(table) && !known.has(table) && !shared.has(table));
+      const found = words.filter((table) => !known.has(table));
       if (found.length > 0) unbound[name] = [...new Set(found)].sort();
     }
     expect(unbound).toEqual(NAMED_ONLY);

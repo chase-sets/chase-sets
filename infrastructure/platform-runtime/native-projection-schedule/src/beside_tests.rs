@@ -237,7 +237,7 @@ async fn the_lease_is_given_back_though_there_is_always_one_more_to_run() {
     }
     let log = plane.log.borrow();
     assert!(log.len() > 20, "{log:?}");
-    for held in log.chunks_exact(2) {
+    for held in log.as_chunks::<2>().0 {
         let [("taken", from), ("back", to)] = held else {
             panic!("{log:?}");
         };

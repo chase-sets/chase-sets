@@ -66,6 +66,7 @@ function configuration() {
   const { NATIVE_SCHEDULE_URL: url, NATIVE_SCHEDULE_MARKER: marker, NATIVE_SCHEDULE_BINARY: binary } = process.env;
   // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
   const major = process.env.NATIVE_SCHEDULE_PG_MAJOR ?? "18";
+  const turns = process.env.NATIVE_SCHEDULE_TURNS ?? "one";
   if ([url, marker, binary].every((value) => value === undefined)) return undefined;
   if (
     !url ||
@@ -76,11 +77,12 @@ function configuration() {
     !binary ||
     !isAbsolute(binary) ||
     !["16", "18"].includes(major) ||
+    !["one", "small"].includes(turns) ||
     // The spec finds each worker's host, and what became of it, under /proc.
     process.platform !== "linux"
   )
     throw new Error("invalid native schedule fixture");
-  return { url, marker, binary, major: Number(major) };
+  return { url, marker, binary, major: Number(major), turns };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -119,7 +121,7 @@ const alive = (pid: number) =>
 
 const config = configuration();
 describe.skipIf(!config)("two workers, one of them with its native host's own schedule", () => {
-  const { url, marker, binary, major } = config ?? { url: "", marker: "", binary: "", major: 0 };
+  const { url, marker, binary, major, turns } = config ?? { url: "", marker: "", binary: "", major: 0, turns: "one" };
   const cleanups: (() => Promise<unknown>)[] = [];
   const pods: Pod[] = [];
   let directory: string;
@@ -215,7 +217,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   }
 
   const pod = async (id: string, scheduler: "native" | "off") => {
-    const started = new Pod(id, await freePort(), { WORKER_NATIVE_SCHEDULER: scheduler });
+    const settings = { WORKER_NATIVE_SCHEDULER: scheduler, WORKER_NATIVE_TURNS: turns };
+    const started = new Pod(id, await freePort(), settings);
     await started.ready();
     expect((await started.lines("native-schedule.started")).length).toBe(scheduler === "native" ? 1 : 0);
     expect(await started.lines("native-schedule.boot_refused")).toEqual([]);
@@ -722,6 +725,42 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     for (const group of groupNames) await proven(group);
   });
 
+  step("groups whose passes take uneven time share the hosts, and nothing is lost", async () => {
+    const seconds = { waitlist: [0, 0.02, 0.2], "user-preferences": [0.1, 0, 0.01] };
+    const databases = groupNames.map((group) => new URL(urls[groups[group].context]!).pathname.slice(1));
+    let [samples, both] = [0, 0];
+    let going = true;
+    const watching = (async () => {
+      for (; going; await sleep(20)) {
+        const [writing] = await rowsOf<{ groups: string }>(
+          pools.admin!,
+          "SELECT count(DISTINCT datname) AS groups FROM pg_stat_activity WHERE datname = ANY($1) AND wait_event = 'PgSleep'",
+          [databases],
+        );
+        samples += 1;
+        if (Number(writing!.groups) === groupNames.length) both += 1;
+      }
+    })();
+    try {
+      for (let i = 0; i < 60; i++) {
+        for (const group of groupNames) {
+          await pace(group, seconds[group][i % 3]!);
+          await append(group, 1 + ((i * 7) % 11));
+        }
+        await sleep(300);
+      }
+      for (const group of groupNames) await pace(group, 0);
+      for (const group of groupNames) await level(group, await append(group));
+    } finally {
+      going = false;
+      await watching;
+    }
+    note("both groups wrote at the same moment in " + both + " of " + samples + " samples");
+    if (turns === "small") expect(both).toBeGreaterThan(0);
+    else expect(both).toBe(0);
+    for (const group of groupNames) await proven(group);
+  });
+
   step("a wake that arrives during a scheduled pass waits for it and is done", async () => {
     expect(await polling.signal("SIGTERM")).toBe(0);
     const { held } = await midPass("waitlist");
@@ -745,6 +784,38 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     await level("waitlist", last, 1_000);
     await pace("waitlist", 0);
     await proven("waitlist");
+  });
+
+  step("a group with little to do waits for a long pass only where one at a time has its turn", async () => {
+    await level("user-preferences", await append("user-preferences"));
+    const { last } = await midPass("waitlist");
+    const began = performance.now();
+    await level("user-preferences", await append("user-preferences"));
+    note("applied beside a pass of 12 s after ms " + Math.round(performance.now() - began));
+    const { position } = await checkpoint("waitlist");
+    if (turns === "small") expect(position).toBeLessThan(last);
+    else expect(position).toBe(last);
+    await level("waitlist", last);
+    await pace("waitlist", 0);
+    for (const group of groupNames) await proven(group);
+  });
+
+  step("a host killed with a pass of each group under way applies nothing twice", async () => {
+    if (turns === "one") return;
+    const exits = await scheduled.exits();
+    const { last } = await midPass("waitlist");
+    await pace("user-preferences", 0.5);
+    const position = await append("user-preferences", 8);
+    await until("the second pass to be under way", 10_000, async () => {
+      return (await paced("user-preferences")) && (await paced("waitlist")) && lease("user-preferences");
+    });
+    process.kill(await scheduled.host(), "SIGKILL");
+    for (const group of groupNames) await pace(group, 0);
+    await level("waitlist", last, 180_000);
+    await level("user-preferences", position, 180_000);
+    await scheduled.started(exits + 2);
+    await scheduled.ready();
+    for (const group of groupNames) await proven(group);
   });
 
   step("a group has no pass for events it ignores, and its checkpoint is told all the same", async () => {

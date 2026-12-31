@@ -209,7 +209,10 @@ impl<'a, L: Leases> Admission<'a, L> {
             shared.passes += 1;
         }
         let names = [self.name.as_str(), self.waiting.as_str()];
-        let free = matches!(self.leases.held_by_other(names, &self.owner).await, Ok(None));
+        let free = matches!(
+            self.leases.held_by_other(names, &self.owner).await,
+            Ok(None)
+        );
         if free && (self.lasts() || self.renew().await && self.lasts()) {
             return true;
         }
@@ -343,8 +346,8 @@ impl<'a, L: Leases> Admission<'a, L> {
     }
 }
 #[cfg(test)]
-#[path = "admission_tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "beside_tests.rs"]
 mod beside_tests;
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod tests;

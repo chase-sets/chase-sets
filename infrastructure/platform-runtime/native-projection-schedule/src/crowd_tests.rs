@@ -18,6 +18,8 @@ struct Reader {
     /// How long a pass takes that applies something.
     takes: Duration,
     position: Cell<i64>,
+    /// The lease number under which it got there.
+    token: Cell<i64>,
     /// How long each of its events waited until its pass ended.
     waits: RefCell<Vec<Duration>>,
     ran: Cell<Instant>,
@@ -35,6 +37,7 @@ fn readers() -> Vec<Reader> {
                 source,
                 takes: Duration::from_millis(takes),
                 position: Cell::new(5),
+                token: Cell::new(1),
                 waits: RefCell::default(),
                 ran: Cell::new(Instant::now()),
                 gap: Cell::default(),
@@ -44,7 +47,12 @@ fn readers() -> Vec<Reader> {
     add(6, &["catalog", "discovery"], 0, 4_000);
     let many = ["pricing", "inventory", "checkout", "ordering", "channels"];
     add(20, &many, 0, 500);
-    add(14, &["payments", "settlement", "ordering", "identity"], 1, 200);
+    add(
+        14,
+        &["payments", "settlement", "ordering", "identity"],
+        1,
+        200,
+    );
     readers
 }
 
@@ -64,7 +72,41 @@ impl Crowd<'_> {
 
     fn row(&self, group: &Group) -> Stored {
         let of = |reader: &&Reader| reader.name == group.projection;
-        active(self.readers.iter().find(of).unwrap().position.get())
+        let reader = self.readers.iter().find(of).unwrap();
+        let mut stored = active(reader.position.get());
+        stored.members[0].token = Some(reader.token.get());
+        stored
+    }
+
+    /// Applies a page, and counts how long each of its events waited.
+    async fn pass(&self, reader: &Reader) -> Ran {
+        let from = reader.position.get();
+        let to = self.head(reader.source).min(from + PAGE);
+        let quick = Duration::from_millis(20);
+        sleep(if to > from { reader.takes } else { quick }).await;
+        let now = Instant::now();
+        let appended = &self.appended.borrow()[reader.source];
+        let applied = appended[(from - 5) as usize..(to - 5) as usize].iter();
+        reader
+            .waits
+            .borrow_mut()
+            .extend(applied.map(|at| now - *at));
+        let gap = now - reader.ran.replace(now);
+        reader.gap.set(gap.max(reader.gap.get()));
+        let token = self.token.get() + 1;
+        self.token.set(token);
+        if to > from {
+            reader.position.set(to);
+            reader.token.set(token);
+        }
+        Ran {
+            owner: "native-1".into(),
+            token,
+            members: vec![Some(RanMember {
+                checkpoint: to,
+                processed: (to - from).unsigned_abs(),
+            })],
+        }
     }
 }
 
@@ -119,36 +161,10 @@ impl Store for Crowd<'_> {
 
 impl Host for Crowd<'_> {
     async fn run(&self, i: usize) -> RunReply {
-        let reader = &self.readers[i];
-        self.admission
-            .places()
-            .share(reader.name, self.shares[i].as_ref());
-        let work = async {
-            let from = reader.position.get();
-            let to = self.head(reader.source).min(from + PAGE);
-            sleep(if to > from { reader.takes } else { Duration::from_millis(20) }).await;
-            let now = Instant::now();
-            let appended = self.appended.borrow();
-            let applied = &appended[reader.source][(from - 5) as usize..(to - 5) as usize];
-            let mut waits = reader.waits.borrow_mut();
-            waits.extend(applied.iter().map(|at| now - *at));
-            reader.position.set(to);
-            let gap = now - reader.ran.replace(now);
-            reader.gap.set(gap.max(reader.gap.get()));
-            RanMember {
-                checkpoint: to,
-                processed: (to - from).unsigned_abs(),
-            }
-        };
-        match self.admission.pass(reader.name, work).await {
-            Admitted::Ran(member) => {
-                self.token.set(self.token.get() + 1);
-                RunReply::Ran(Ran {
-                    owner: "native-1".into(),
-                    token: self.token.get(),
-                    members: vec![Some(member)],
-                })
-            }
+        let (reader, places) = (&self.readers[i], self.admission.places());
+        places.share(reader.name, self.shares[i].as_ref());
+        match self.admission.pass(reader.name, self.pass(reader)).await {
+            Admitted::Ran(ran) => RunReply::Ran(ran),
             _ => RunReply::Contended,
         }
     }
@@ -210,7 +226,9 @@ async fn crowd(small: bool) -> Vec<Reader> {
     };
     let shares: Vec<_> = readers.iter().map(share).collect();
     let pairs = readers.iter().zip(&shares);
-    let groups: Vec<_> = pairs.map(|(r, share)| scheduled(r, share.clone())).collect();
+    let groups: Vec<_> = pairs
+        .map(|(r, share)| scheduled(r, share.clone()))
+        .collect();
     let stop = watch::Sender::new(false);
     let crowd = Crowd {
         readers: &readers,
@@ -246,13 +264,16 @@ async fn the_second_turn_shortens_the_waits_of_small_groups_and_lengthens_nobody
     let [one, small] = [crowd(false).await, crowd(true).await];
     let p90 = |readers: &[Reader], source: usize| {
         let of = readers.iter().filter(|reader| reader.source == source);
-        let mut waits: Vec<_> = of.flat_map(|reader| reader.waits.borrow().clone()).collect();
+        let mut waits: Vec<_> = of
+            .flat_map(|reader| reader.waits.borrow().clone())
+            .collect();
         waits.sort_unstable();
         waits[waits.len() * 9 / 10].as_secs_f64()
     };
     let gap = |readers: &[Reader], slow: bool| {
         let of = readers.iter().filter(|r| (r.takes >= LONG_TURN) == slow);
-        of.map(|reader| reader.gap.get().as_secs_f64()).fold(0.0, f64::max)
+        of.map(|reader| reader.gap.get().as_secs_f64())
+            .fold(0.0, f64::max)
     };
     let applied = |readers: &[Reader], slow: bool| -> i64 {
         let of = readers.iter().filter(|r| (r.takes >= LONG_TURN) == slow);

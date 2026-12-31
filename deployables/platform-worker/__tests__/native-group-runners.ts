@@ -47,6 +47,17 @@ export function nativeRunners(): ReadonlyMap<string, Runner> {
   for (const [, name, crate] of registry.matchAll(/^ {4}"([a-z0-9-]+)" => (\w+),/gmu))
     crates.set(name!, crate!.replaceAll("_", "-"));
   const hosted = localCrates(join(HOST, "Cargo.toml"));
+  // Many groups share a crate.
+  const read = new Map<string, readonly (readonly [string, string])[]>();
+  const sourcesOf = (directory: string) => {
+    const known = read.get(directory);
+    if (known) return known;
+    const files = sourceFiles(join(directory, "src")).map(
+      (file) => [relative(ROOT, file).replaceAll("\\", "/"), withoutTests(readFileSync(file, "utf8"))] as const,
+    );
+    read.set(directory, files);
+    return files;
+  };
   const runners = new Map<string, Runner>();
   for (const [name, crate] of crates) {
     const directory = hosted.get(crate);
@@ -55,8 +66,7 @@ export function nativeRunners(): ReadonlyMap<string, Runner> {
     const left = [directory];
     const seen = new Set(left);
     for (let at = left.pop(); at !== undefined; at = left.pop()) {
-      for (const file of sourceFiles(join(at, "src")))
-        files.set(relative(ROOT, file).replaceAll("\\", "/"), withoutTests(readFileSync(file, "utf8")));
+      for (const [file, source] of sourcesOf(at)) files.set(file, source);
       for (const next of localCrates(join(at, "Cargo.toml")).values())
         // The shared runtime knows no table of a context.
         if (!seen.has(next) && !relative(ROOT, next).startsWith("infrastructure")) {
