@@ -10,6 +10,7 @@ import {
 import type { SellListConfirmationSummary } from "../domain/domain";
 import { reviewedListingId } from "./reviewed-lines";
 import {
+  SellListReviewPlanStaleError,
   staleManagedOfferReviewError,
   staleReviewPlanError,
   type MarketplaceRequestApiClient,
@@ -108,6 +109,37 @@ const OFFER_ACCEPTANCE_STALE_CODES = new Set([
   "managed_offer_conflict",
 ]);
 
+/**
+ * Marketplace gives these answers on purpose, before it writes anything. Any other answer proves nothing about
+ * what was sold: `validation_failed` also covers a failure around the commit, and `listing_quantity_sold` a
+ * Listing that was on sale.
+ */
+const REFUSED_BEFORE_WRITING = new Set([
+  ...OFFER_ACCEPTANCE_STALE_CODES,
+  "offer_already_accepted",
+  "seller_order_capacity_reached",
+  "listing_quantity_reached",
+  "offer_order_admission_unavailable",
+  "inventory_item_not_found",
+  "listing_certification_number_invalid",
+  "listing_certification_number_required",
+  "listing_evidence_invalid",
+  "listing_inventory_snapshot_invalid",
+  "listing_item_details_loading",
+  "listing_not_found",
+  "listing_price_below_fee",
+  "listing_price_currency_invalid",
+  "listing_quantity_exceeds_stock",
+  "listing_request_id_invalid",
+  "listing_request_unknown_field",
+  "listing_ship_from_address_missing",
+  "listing_shipping_measure_missing",
+]);
+
+function refusedBeforeWriting(error: unknown): boolean {
+  return error instanceof SellListReviewPlanStaleError || REFUSED_BEFORE_WRITING.has(marketplaceErrorCode(error));
+}
+
 /** Exact replay is answered by Marketplace's consumed key, never by Offer status. */
 async function acceptOfferMatchWithRecovery(
   marketplaceApi: MarketplaceRequestApiClient,
@@ -158,6 +190,8 @@ export class SellListHandoffInterruptedError extends Error {
   constructor(
     public readonly reason: unknown,
     public readonly lines: readonly SellListHandoffLineResult[],
+    /** Whether it is certain that this request sold and listed nothing. */
+    public readonly soldNothing: boolean = false,
   ) {
     super(reason instanceof Error ? reason.message : "Sell List handoff interrupted.");
   }
@@ -279,7 +313,8 @@ export async function performMarketplaceHandoff(
         publishedListingCount += 1;
       }
     } catch (error) {
-      throw new SellListHandoffInterruptedError(error, [
+      const soldNothing = acceptedOfferCount + publishedListingCount === 0 && refusedBeforeWriting(error);
+      const lines = [
         ...lineOutcomes.map((outcome) => ({ lineId: outcome.lineId, status: outcome.status, detail: outcome.detail })),
         {
           lineId: line.line_id,
@@ -291,7 +326,8 @@ export async function performMarketplaceHandoff(
           status: "not-attempted" as const,
           detail: t("checkout.routes.sellCheckoutSession.handoff.not.attempted"),
         })),
-      ]);
+      ];
+      throw new SellListHandoffInterruptedError(error, lines, soldNothing);
     }
     const remainingQuantity = Math.max(0, line.quantity - completedQuantity);
     if (remainingQuantity > 0) {

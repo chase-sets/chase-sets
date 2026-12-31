@@ -1995,7 +1995,11 @@ describe("API-owned Marketplace handoff", () => {
     });
     expect(marketplace.acceptOfferMatch).toHaveBeenCalledTimes(1);
     expect(marketplace.createListing).not.toHaveBeenCalled();
-    expect(f.memory.allEvents).toHaveLength(events);
+    // Nothing was sold, so the claim on the list was taken back and nothing else was stored.
+    expect(f.memory.allEvents.slice(events).map((event) => event.eventType)).toEqual([
+      "checkout.sell-list.sale-claimed",
+      "checkout.sell-list.sale-released",
+    ]);
   });
 });
 

@@ -848,7 +848,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIST_ROUTES,
             "function writeError(",
             "\n}\n",
-            0xd3db_275d_d375_1891,
+            0x171f_48df_d6dc_e034,
         ),
         (
             LIST_ROUTES,
