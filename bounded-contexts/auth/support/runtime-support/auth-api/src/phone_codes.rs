@@ -114,6 +114,7 @@ impl PhoneCodes {
             method: METHOD,
             account: body["accountId"].as_str(),
             name: body["displayName"].as_str(),
+            refused: REFUSED,
         };
         let user = used["user_id"].as_str();
         reached::sign_in(changes, lifetimes, with, user, shown).await

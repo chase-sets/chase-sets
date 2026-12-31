@@ -11,6 +11,7 @@ use crate::{
     secrets::{Compared, Passwords},
     starting::{Lifetimes, Proven},
     strength::weakness,
+    switched_off,
 };
 use chase_sets_api_mounts::{
     Answer, Commits, Failed, Hosted, Limit,
@@ -213,13 +214,15 @@ impl Registering {
             selection: None,
         };
         let password = if registered.was_there {
-            match theirs_already(db, with.passwords, &registered.user, &said).await? {
+            match theirs_already(db, with, &registered.user, &said).await? {
                 Ok(id) => Some(id),
                 Err(refused) => return Ok(refused),
             }
         } else if let Some(hash) = hash {
             let id = create_id("crd");
-            identity.attach_password(&registered.user, &id).await?;
+            identity
+                .attach_password(&registered.user, &id, false)
+                .await?;
             passwords::keep(changes, evidence, (&id, &hash)).await?;
             Some(id)
         } else {
@@ -246,22 +249,30 @@ impl Registering {
 }
 
 /// Somebody registered this address a moment ago. Only the password they chose shows that it is the same person.
-/// Without one that counts it takes as long.
+/// Without one that counts it takes as long. One that they may not sign in with shows nothing.
 async fn theirs_already(
     db: &Pool,
-    passwords: &Passwords,
+    with: With<'_>,
     user: &str,
     said: &Said,
 ) -> Result<Result<String, Answer>, Ended> {
     let stored = Stored::of(db, user).await?;
-    let Some(turn) = passwords.turn().await? else {
+    let Some(turn) = with.passwords.turn().await? else {
         return Ok(Err(Answer::busy()));
     };
     let password = said.password.clone().unwrap_or_default();
     let hash = stored.as_ref().map(|stored| stored.hash.clone());
     let (compared, _) = turn.compare(password, hash).await?;
     let stored = stored.filter(|stored| !stored.is_set_aside && compared != Compared::Wrong);
-    Ok(stored.map(|stored| stored.id).ok_or_else(taken))
+    let Some(stored) = stored else {
+        return Ok(Err(taken()));
+    };
+    Ok(
+        match switched_off::is_off(with.identity, user, "password").await? {
+            true => Err(taken()),
+            false => Ok(stored.id),
+        },
+    )
 }
 
 /// What Auth reads of them before its projections have.

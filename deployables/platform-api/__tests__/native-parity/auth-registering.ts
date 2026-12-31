@@ -11,6 +11,7 @@ import { readable, type Answer, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { consentKeys } from "./hosts";
 import { ago, day, minute } from "./times";
+import { happened, off, on } from "./user-history";
 
 const path = "/register";
 const consent = "/registration-consent";
@@ -96,6 +97,14 @@ const whole = "1 1 1 1";
 async function unread({ databases }: Bench, email: string) {
   for (const side of sides)
     await databases.on(side, "auth").query("DELETE FROM auth_identity_user_emails WHERE email = $1", [email]);
+}
+/** Whoever registered with an address, on each side. */
+async function registered({ databases }: Bench, email: string) {
+  const sql = "SELECT user_id FROM auth_identity_users WHERE primary_email = $1";
+  const found = await Promise.all(
+    sides.map((side) => databases.on(side, "auth").query<{ user_id: string }>(sql, [email])),
+  );
+  return (side: Side) => found[sides.indexOf(side)]?.rows[0]?.user_id ?? "";
 }
 /** What was recorded in Identity about whoever registered with an address. */
 async function told(bench: Bench, name: string, email: string, wanted: readonly string[]) {
@@ -385,6 +394,11 @@ export async function refusedRegistering(bench: Bench) {
     await mirrored(bench, `${name}, once more`, email, whole);
     await told(bench, `${name}, once more`, email, ["created", enabled, attached]);
     await unread(bench, email);
+    const users = await registered(bench, email);
+    await happened(bench, users, [off("password")]);
+    const withOneThatIsOff = await registers(bench, email, { body: { password: own } });
+    await refused(bench, `${name}, switched off since`, 409, taken, withOneThatIsOff, door);
+    await happened(bench, users, [on("password")]);
     const aside = `UPDATE identity_password_credentials SET set_aside_at = '2026-12-01'
       WHERE user_id = (SELECT user_id FROM auth_identity_users WHERE primary_email = $1)`;
     for (const side of sides) await bench.databases.on(side, "auth").query(aside, [email]);

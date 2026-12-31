@@ -50,7 +50,7 @@ const [enabled, attached] = ["auth-method-enabled", "passkey-registered"] as con
 
 /** None of it may be logged. */
 const secrets: string[] = [];
-const fresh = (isRsa = false) => {
+export const fresh = (isRsa = false) => {
   const passkey = newPasskey(isRsa);
   secrets.push(passkey.external, passkey.key);
   return passkey;
@@ -58,7 +58,7 @@ const fresh = (isRsa = false) => {
 
 /** Asks at either host in turn, so that each uses what the other one gave. */
 let turn = 0;
-async function asked(bench: Bench, name: string, email?: string, more: object = {}): Promise<AskedOf> {
+export async function asked(bench: Bench, name: string, email?: string, more: object = {}): Promise<AskedOf> {
   const door = doors[(turn += 1) % 2]!;
   const body = post(bench, "/passkeys/challenge", { purpose, email, ...more });
   return of(await bench.compare.same(`asking for ${name}`, 200, body, { door, told }));
@@ -68,7 +68,7 @@ type Sent = ReturnType<typeof born>;
 /** How a request differs from what the page sends. */
 type More = Readonly<{ by?: By; making?: Making; sent?: (sent: Sent) => unknown; body?: object }>;
 /** What the page sends once the browser has made the passkey. */
-const makes =
+export const makes =
   (bench: Bench, passkey: Passkey, asked: AskedOf, { by = "nobody", making, sent = (as) => as, body }: More = {}) =>
   (side: Side): Ask => {
     const { challengeId, challenge } = asked(side);
@@ -76,10 +76,10 @@ const makes =
     const { external: externalCredentialId } = passkey;
     return asks(bench, path, by, { challengeId, challenge, label, externalCredentialId, webauthnResponse, ...body });
   };
-const anew = async (bench: Bench, name: string, passkey: Passkey, more: More = {}) =>
+export const anew = async (bench: Bench, name: string, passkey: Passkey, more: More = {}) =>
   makes(bench, passkey, await asked(bench, name), { ...more, body: { ...adds, ...more.body } });
 
-async function added(bench: Bench, name: string, ask: (side: Side) => Ask, door: Door = "front") {
+export async function added(bench: Bench, name: string, ask: (side: Side) => Ask, door: Door = "front") {
   const { native } = await bench.compare.same(name, 201, ask, { door });
   bench.compare.note(name, native.text.includes(`"authResult":null`) ? null : `is ${native.text.slice(0, 200)}`);
 }

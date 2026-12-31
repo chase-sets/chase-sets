@@ -18,7 +18,12 @@ const { store, identity } = vi.hoisted(() => ({
     otherWaysToSignIn: vi.fn(),
     removePasskeyCredential: vi.fn(),
   },
-  identity: { disablePasskeySignIn: vi.fn(), registerPasskeyCredential: vi.fn(), resolveSocialLoginSubject: vi.fn() },
+  identity: {
+    disablePasskeySignIn: vi.fn(),
+    readContactProof: vi.fn(),
+    registerPasskeyCredential: vi.fn(),
+    resolveSocialLoginSubject: vi.fn(),
+  },
 }));
 
 vi.mock("../auth-support/store", async (importOriginal) => ({
@@ -79,6 +84,7 @@ beforeEach(() => {
   store.otherWaysToSignIn.mockResolvedValue(["password"]);
   store.removePasskeyCredential.mockResolvedValue("removed");
   identity.disablePasskeySignIn.mockResolvedValue({ ok: true });
+  identity.readContactProof.mockResolvedValue({ proven: true, contactMethods: [] });
 });
 
 const notThePerson = [
@@ -139,6 +145,7 @@ describe("POST /passkeys/:id/remove", () => {
       userId: "usr_owner",
       credentialId: "crd_phone",
       hasSocialLogin: false,
+      switchedOff: [],
     });
     expect(store.listOtherLiveSessionIds).toHaveBeenCalledWith(services.db, {
       userId: "usr_owner",
