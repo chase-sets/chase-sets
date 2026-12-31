@@ -449,6 +449,7 @@ export async function withoutAKey(bench: Bench) {
   const setting = "REGISTRATION_CONSENT_SIGNING_SECRET";
   process.env[setting] = unset[setting];
   try {
+    await bench.admit({ mode: "open" });
     await restart(unset);
     for (const [n, door] of doors.entries()) {
       const name = `to agree to with a key that is made, ${door}`;
@@ -485,7 +486,7 @@ export async function withoutAKey(bench: Bench) {
   await restart({ CHASE_SETS_RUNTIME_PROFILE: "landing", REGISTRATION_ADMISSION_MODE: "open" });
   const closed = await compare.alone("before the launch", "native", ask("native"), "front", 403);
   compare.note("before the launch", closed.text.includes(code("registration_disabled")) ? null : "says otherwise");
-  await restart();
+  await bench.admit();
 }
 
 /** What both know of whoever registered, and that none of it is in what the native host tells others. */
