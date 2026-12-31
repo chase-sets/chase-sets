@@ -1,5 +1,5 @@
 /** How many offers an account and an address may send here. The spec gives both hosts these before either is loaded. */
-export const most = { account: 300, address: 500 } as const;
+export const most = { account: 400, address: 600 } as const;
 
 /** How many of the acceptances. A seller accepts most of what is accepted here. */
 export const mostAccepted = { account: 2_500, address: 1_500 } as const;

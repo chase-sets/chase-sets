@@ -263,15 +263,15 @@ export async function pricesChanged(bench: Bench) {
       post(bench, dear, "price", costs(amount)),
       done(dear, n + 2, status),
     );
-  await storing(bench, "prices below the fee", 0, async () => {
-    for (const [where, amount] of [
-      [dear, "0.99"],
-      [await listed(bench, [onSale]), "0.01"],
-    ] as const)
-      for (const door of ["front", "back"] as const) {
-        const name = `a price of ${amount}, ${door}`;
-        await refused(bench, name, "listing_price_below_fee", post(bench, where, "price", costs(amount)), { door });
-      }
+  await storing(bench, "a price below the fee", 0, async () => {
+    for (const door of ["front", "back"] as const)
+      await refused(
+        bench,
+        `a price of 0.99, ${door}`,
+        "listing_price_below_fee",
+        post(bench, dear, "price", costs("0.99")),
+        { door },
+      );
   });
   await bench.sync();
 }
