@@ -165,12 +165,13 @@ fn state(order: &Order, holds: &[Hold]) -> Result<&'static str, Untold> {
 
 fn report(order: &Order, holds: &[Hold]) -> Result<Value, Untold> {
     let state = state(order, holds)?;
+    let may_change = matches!(state, "live-cancelable" | "cancelled-release-pending");
     let count =
         |is_one: fn(&Status) -> bool| holds.iter().filter(|hold| is_one(&hold.status)).count();
     Ok(json!({
         "schemaVersion": "ordering-cleanup-authority/v1",
         "state": state,
-        "retryable": ["live-cancelable", "cancelled-release-pending"].contains(&state),
+        "retryable": may_change,
         "orderStatus": order.status(),
         "cancellationStatusBefore": order.cancelled.as_ref().map(|cancelled| cancelled.status_before),
         "holdCounts": {
