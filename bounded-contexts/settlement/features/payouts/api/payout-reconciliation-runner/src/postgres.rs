@@ -1,5 +1,5 @@
 //! A pass: which payouts it settles, and what the run's record says came of them.
-use crate::Refused;
+use crate::{Refused, sql};
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{JobPass, Schedule},
@@ -19,7 +19,6 @@ use std::{num::NonZeroU32, time::Duration};
 
 pub(crate) mod payout;
 pub(crate) mod requested;
-pub(crate) mod sql;
 
 pub use requested::{RequestedPayouts, run_requested_payouts};
 
@@ -193,23 +192,14 @@ impl From<Refused> for Reason {
 impl From<chase_sets_stripe::Fault> for Reason {
     fn from(fault: chase_sets_stripe::Fault) -> Self {
         use chase_sets_stripe::Error;
-        let (code, why) = match fault.error {
-            Error::Refused(status) => (
-                format!("stripe-refused-{status}"),
-                format!("Stripe request failed with status {status}."),
-            ),
-            Error::Unreachable => (
-                "stripe-unreachable".into(),
-                "Stripe could not be reached.".into(),
-            ),
-            Error::Unreadable => (
-                "stripe-unreadable".into(),
-                "Stripe's answer could not be read.".into(),
-            ),
+        let code = match fault.error {
+            Error::Refused(status) => format!("stripe-refused-{status}"),
+            Error::Unreachable => "stripe-unreachable".into(),
+            Error::Unreadable => "stripe-unreadable".into(),
         };
         Self {
             code,
-            why,
+            why: fault.to_string(),
             class: fault.class,
         }
     }
