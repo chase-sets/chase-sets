@@ -386,9 +386,16 @@ pub async fn looks<F: Future>(work: F) -> (F::Output, bool) {
 }
 
 /// Says that the write being answered changes nothing but its own databases, and that no task of its
-/// own does that. As long as it has sent nothing there, another host may then answer it instead.
+/// own does that, unless it said [`changes_elsewhere`] before. As long as it has sent nothing there,
+/// another host may then answer it instead.
 pub fn changes_only_databases() {
     note(|course| &course.is_only_there);
+}
+
+/// Says that what comes next may change something that is not seen here: at a provider, or by a task
+/// that the write leaves to itself. From then on no other host answers it.
+pub fn changes_elsewhere() {
+    sends();
 }
 
 tokio::task_local! {
@@ -1128,18 +1135,18 @@ mod tests {
     #[tokio::test]
     async fn only_a_write_that_sent_nothing_and_says_so_may_be_asked_again() {
         let room = room();
-        for (says_so, sends_it, may) in [
-            (true, false, true),
-            (false, false, false),
-            (true, true, false),
+        let nothing: fn() = || ();
+        for (says_so, does, may) in [
+            (true, nothing, true),
+            (false, nothing, false),
+            (true, sends, false),
+            (true, changes_elsewhere, false),
         ] {
             let work = async {
                 if says_so {
                     changes_only_databases();
                 }
-                if sends_it {
-                    sends();
-                }
+                does();
                 rows(&[17]).await
             };
             let (stored, held) = room.write(work).await;

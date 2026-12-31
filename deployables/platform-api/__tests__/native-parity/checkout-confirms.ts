@@ -7,13 +7,24 @@ import { card, fill, seedCheckoutEntry, type Ware } from "./checkout-entry-fixtu
 import { attemptId, sessionId } from "./checkout-fixtures";
 import { checkout } from "./checkout-subject";
 import { strike, type Caught } from "./collections-failures";
-import type { Answers } from "./compare";
+import { nativeHeaders, type Answer, type Answers } from "./compare";
 import { sides, type DatabaseName } from "./databases";
 import { align, committing, inserted } from "./identity-attempts";
 import { inventory } from "./inventory-subject";
 import { marketplace } from "./marketplace-subject";
 import { ordering } from "./ordering-subject";
-import { makes, paymentsStarts, ready } from "./payments-start";
+import {
+  ambiguous,
+  declines,
+  inProgress,
+  makes,
+  paymentsStarts,
+  ready,
+  rejected,
+  unclear,
+  type Says,
+} from "./payments-start";
+import { newCard, withCard } from "./payments-start-cards";
 import { stripeOf } from "./settlement-stripe";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -301,6 +312,71 @@ export async function buys(bench: Bench) {
   await compare.same("the cart afterwards", 200, bench.at("/account/cart", "stranger"));
 }
 
+/** Buyers who type a new card. It is sent to Stripe once, whatever Stripe says and however often it is confirmed. */
+export async function cards(bench: Bench) {
+  const { compare } = bench;
+  await reach(bench, "Marlow");
+  await ready(bench);
+  says(bench);
+  const { confirmationTokenId } = newCard();
+  const code = (answer: Answer) => /"code":"([^"]+)"/u.exec(answer.text)?.[1];
+  /** Confirms with a new card at both sides and then again at either host, which sends no card. */
+  const tries = async (
+    name: string,
+    status: number,
+    right: string | null,
+    from: Says,
+    caller: CallerName = "owner",
+  ) => {
+    const opened = await open(bench, "plain", caller);
+    stripeOf(bench).answers([], makes());
+    const early = await refused(bench, `${name}, at another fee`, 409, required, confirm(bench, opened, usual, caller));
+    const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early), confirmationTokenId };
+    stripeOf(bench).answers([], from);
+    const ask = confirm(bench, opened, body, caller);
+    const { native } = await working(bench, () => compare.same(name, status, ask));
+    if (right !== null) expected(bench, name, code(native), right);
+    await same(bench, name);
+    const asked = payments(bench).length;
+    return { ask, asked, body, opened };
+  };
+  const again = async (
+    name: string,
+    status: number,
+    right: string | null,
+    { ask, asked }: Awaited<ReturnType<typeof tries>>,
+  ) => {
+    for (const door of ["front", "back"] as const) {
+      const { native } = await working(bench, () => compare.same(`${name}, again, ${door}`, status, ask, { door }));
+      if (right !== null) expected(bench, `${name}, again, ${door}`, code(native), right);
+    }
+    expected(bench, `${name}, the payments`, payments(bench).length, asked);
+    await same(bench, `${name}, again`);
+  };
+  for (const caller of ["owner", "checkout guest"] as const) {
+    const name = `a new card of ${caller}`;
+    const one = await tries(name, 200, null, withCard(), caller);
+    expected(bench, name, one.asked, 1);
+    await again(name, 200, null, one);
+  }
+  const declined = await tries("a new card that is declined", 200, null, withCard(declines()));
+  await again("a new card that is declined", 200, null, declined);
+  // Nobody knows whether these were paid, so no other payment is started.
+  for (const [name, answers] of unclear.filter(([name]) => ["no answer", "half an answer"].includes(name))) {
+    const one = await tries(`${name} to a new card`, 409, ambiguous, withCard(answers));
+    expected(bench, `${name} to a new card`, one.asked, 1);
+    await again(`${name} to a new card`, 409, ambiguous, one);
+  }
+  // Stripe took nothing of this one, so its buyer may type another.
+  const nobody = { status: 404, body: { error: { type: "invalid_request_error", code: "resource_missing" } } };
+  const { ask, asked } = await tries("a new card nobody knows", 409, rejected, withCard(makes(), nobody));
+  expected(bench, "a new card nobody knows", asked, 0);
+  stripeOf(bench).answers([], withCard());
+  await working(bench, () => compare.same("a new card nobody knows, then another", 200, ask));
+  expected(bench, "a new card nobody knows, then another", payments(bench).length, 1);
+  await same(bench, "a new card nobody knows, then another");
+}
+
 /** Buyers of the same stock: whoever comes too late is told so, and nothing of theirs is ordered. */
 export async function stock(bench: Bench) {
   await ready(bench);
@@ -440,6 +516,45 @@ export async function failures(bench: Bench) {
     expected(bench, `${name}, the orders`, (await kindsOf(bench, "ordering", known.order)) - orders, 1);
     expected(bench, `${name}, the payments`, payments(bench).length, 1);
   }
+  // The same for what Payments stores: before Stripe is asked the orders can be paid by a new request, and after
+  // that Stripe is never asked again.
+  const { confirmationTokenId } = newCard();
+  const recorded = "payments.payment.creation-recorded.v1";
+  const attached = "payments.payment.provider-session-attached.v1";
+  const [reservations, operations] = ["payments_payment_creation_reservations", "payments_provider_operations"];
+  const reserves: Caught = { table: reservations, on: `BEFORE INSERT ON ${reservations}`, when: "true" };
+  const sends: Caught = {
+    table: operations,
+    on: `BEFORE UPDATE ON ${operations}`,
+    when: "NEW.inline_dispatched_at IS DISTINCT FROM OLD.inline_dispatched_at",
+  };
+  for (const [name, isCard, write, isStored, status, asked] of [
+    ["before the payment has its orders", false, reserves, false, 200, 1],
+    ["before the payment is recorded", false, inserted(recorded), false, 409, 0],
+    ["before Stripe's page is recorded", false, inserted(attached), false, 409, 1],
+    ["as Stripe's page is recorded", false, committing(attached), true, 200, 1],
+    ["before the card is sent", true, sends, false, 409, 0],
+    ["before the card's payment is recorded", true, inserted(attached), false, 409, 1],
+    ["as the card's payment is recorded", true, committing(attached), true, 200, 1],
+  ] as const) {
+    const opened = await open(bench);
+    const orders = await kindsOf(bench, "ordering", "ordering.order.created");
+    stripeOf(bench).answers([], isCard ? withCard() : makes());
+    const ask = confirm(bench, opened, isCard ? { ...body, confirmationTokenId } : body);
+    await working(bench, () => strike(bench, "payments", name, ask, write, isStored));
+    for (const door of ["front", "back"] as const) {
+      const { text } = await working(bench, () =>
+        compare.alone(`${name}, again, ${door}`, "native", ask, door, status),
+      );
+      if (status === 409)
+        compare.note(
+          `${name}, again, ${door}`,
+          text.includes(isCard ? ambiguous : inProgress) ? null : text.slice(0, 300),
+        );
+    }
+    expected(bench, `${name}, the orders`, (await kindsOf(bench, "ordering", "ordering.order.created")) - orders, 1);
+    expected(bench, `${name}, the payments`, payments(bench).length, asked);
+  }
   // Stripe was asked, and nobody knows what it said.
   const opened = await open(bench);
   stripeOf(bench).answers([], () => ({ ends: "unsaid" }));
@@ -467,6 +582,60 @@ export async function relayed(bench: Bench) {
   }
 }
 
+/** More than the host has room for: a confirmation is left to the other host until something came of it, and not after. */
+export async function roomless(bench: Bench) {
+  const { compare, databases } = bench;
+  await ready(bench);
+  says(bench);
+  stripeOf(bench).answers([], makes());
+  const [bulk, column] = [40 << 20, "parity_bulk"];
+  const grow = async (context: DatabaseName, where: string) => {
+    const change = async (sql: string) => {
+      for (const side of sides)
+        await databases.on(side, context).query(`UPDATE event_store_events SET ${sql} WHERE ${where}`);
+    };
+    await change(`payload = payload || jsonb_build_object('${column}', repeat('x', ${bulk}))`);
+    return () => change(`payload = payload - '${column}'`);
+  };
+  const rooms = () => bench.native().log().split("event-store.no-room").length - 1;
+
+  const opened = await open(bench);
+  const shrink = await grow("checkout", ofSession(opened));
+  const ask = confirm(bench, opened);
+  const early = await working(bench, () =>
+    compare.same("a checkout there is no room for", 409, ask, { relayed: true }),
+  );
+  await shrink();
+  compare.note("a checkout there is no room for", rooms() > 0 ? null : "found room");
+  await same(bench, "a checkout there is no room for");
+
+  // The payment is on record and Stripe has made it, when what is recorded of it turns out to be too much.
+  const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early) };
+  const native = databases.on("native", "payments");
+  await native.query(`
+    CREATE FUNCTION parity_bulk() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+    BEGIN
+      NEW.payload := NEW.payload || jsonb_build_object('${column}', repeat('x', ${bulk}));
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER parity_bulk BEFORE INSERT ON event_store_events FOR EACH ROW
+      WHEN (NEW.event_type = 'payments.payment.creation-recorded.v1') EXECUTE FUNCTION parity_bulk()`);
+  const [before, later] = [rooms(), await open(bench)];
+  stripeOf(bench).answers([], makes());
+  const paying = confirm(bench, later, body);
+  const told = await compare.alone("a payment there is no room for", "native", paying);
+  await native.query("DROP TRIGGER parity_bulk ON event_store_events; DROP FUNCTION parity_bulk()");
+  await native.query(`UPDATE event_store_events SET payload = payload - '${column}' WHERE payload ? '${column}'`);
+  compare.note("a payment there is no room for", rooms() > before ? null : "found room");
+  compare.note("a payment there is no room for", told.status >= 400 ? null : `answered ${told.status}`);
+  const policy = "content-security-policy";
+  compare.note("a payment there is no room for", told.headers[policy] === nativeHeaders[policy] ? null : "was relayed");
+  expected(bench, "a payment there is no room for, at Stripe", payments(bench).length, 1);
+  for (const door of ["front", "back"] as const)
+    await working(bench, () => compare.alone(`a payment there was no room for, ${door}`, "native", paying, door, 409));
+  expected(bench, "a payment there was no room for, at Stripe", payments(bench).length, 1);
+}
+
 /** Payments refuses whoever starts too many, and Checkout tells them so in words of its own. */
 export async function starts(bench: Bench) {
   await ready(bench);
@@ -489,7 +658,7 @@ export async function kept(bench: Bench) {
     ["the logs", hosts.logs()],
     ["what was exported", hosts.exported()],
   ] as const)
-    for (const secret of [...fixture.secrets, "Marlow", "Lantern", "62701", "parity-secret"])
+    for (const secret of [...fixture.secrets, "Marlow", "Lantern", "62701", "parity-secret", "ctoken_"])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   for (const side of sides) {
     const { strangers } = bench.carriers![side];
