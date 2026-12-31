@@ -1,6 +1,7 @@
 import { describeParity } from "./native-parity/spec";
 
 const writes = () => import("./native-parity/marketplace-listing-changes");
+const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** What a seller changes of one listing, on databases of their own. */
 describeParity(
@@ -18,6 +19,14 @@ describeParity(
     "listings nobody can read": async () => (await writes()).listingsDamaged,
     "changes behind another": async () => (await writes()).listingsHeldUp,
     "changes that broke off": async () => (await writes()).listingsBroken,
+    "what became of them": async () =>
+      (await attempts()).became([
+        "listing.update-price",
+        "listing.update-purchase-limits",
+        "listing.set-certification-number",
+        "listing.pause",
+        "listing.withdraw",
+      ]),
     "everything stored": async () => (await writes()).listingsStored,
     "many at once": async () => (await writes()).listingRaces,
   },

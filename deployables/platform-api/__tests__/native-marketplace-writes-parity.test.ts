@@ -10,6 +10,7 @@ const stock = () => import("./native-parity/marketplace-unlisted-changes");
 const drafts = () => import("./native-parity/marketplace-drafts");
 const previews = () => import("./native-parity/marketplace-previews");
 const together = () => import("./native-parity/marketplace-review-races");
+const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** What Marketplace is told, on databases of their own. */
 describeParity(
@@ -46,6 +47,18 @@ describeParity(
     "reviews of stock that are refused": async () => (await stock()).reviewRefusals,
     "reviews of stock that change": async () => (await stock()).reviewsChanged,
     "reviews of stock that broke off": async () => (await stock()).reviewsBroken,
+    "everyone who would ask what became of a change": async () => (await attempts()).attemptCallers,
+    "questions that are refused": async () => (await attempts()).attemptRefusals,
+    "changes nobody can read": async () => (await attempts()).attemptsDamaged,
+    "what became of them": async () =>
+      (await attempts()).became([
+        "review.submit",
+        "review.reply",
+        "review.report",
+        "seller.away",
+        "seller.availability",
+        "seller.order-capacity",
+      ]),
     "everything stored": async () => (await states()).stored,
     "many at once": async () => (await together()).races,
     "many policies at once": async () => (await policies()).policyRaces,
