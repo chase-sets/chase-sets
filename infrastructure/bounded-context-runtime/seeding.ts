@@ -54,12 +54,7 @@ export async function countEventsWithPrefix(
 
 export async function seedApiModuleIfEmpty<TPool>(
   module: Pick<BcApiModule<unknown, TPool, unknown>, "contextName" | "streamPrefix" | "seed" | "seedProfiles">,
-  pool: TPool & {
-    query: (
-      sql: string,
-      params?: readonly unknown[],
-    ) => Promise<{ rows?: readonly Readonly<{ count?: string | number }>[] }>;
-  },
+  pool: TPool,
   services?: unknown,
   options: BcSeedOptions = defaultSeedOptions,
 ): Promise<void> {
@@ -71,14 +66,7 @@ export async function seedApiModuleIfEmpty<TPool>(
     return;
   }
 
-  const eventCount = await countEventsWithPrefix(pool, module.streamPrefix);
-
-  if (eventCount === 0) {
-    console.log(`Seeding ${module.contextName} data...`);
-  } else {
-    console.log(`${module.contextName} events already exist. Running seed reconciliation.`);
-  }
-
+  console.log(`Seeding or reconciling ${module.contextName} data...`);
   await module.seed(pool, services, options);
 }
 
@@ -87,12 +75,7 @@ export async function seedApiModulesIfEmpty<TPool>(
     BcApiModule<unknown, TPool, unknown>,
     "contextName" | "streamPrefix" | "seed" | "seedProfiles"
   >[],
-  pool: TPool & {
-    query: (
-      sql: string,
-      params?: readonly unknown[],
-    ) => Promise<{ rows?: readonly Readonly<{ count?: string | number }>[] }>;
-  },
+  pool: TPool,
   options: BcSeedOptions = defaultSeedOptions,
 ): Promise<void> {
   for (const module of modules) {
