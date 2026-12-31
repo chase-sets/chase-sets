@@ -155,7 +155,9 @@ describeDb("shipment cancellation conflict steady state", () => {
     ).toEqual(retained.rows);
   });
 
-  it("projects idempotently, admits flagged post-dispatch work, and excludes the cancelled steady state", async () => {
+  // Packing began before the cancellation arrived. Ordering gives `support-cancel-order` also when it closes an order
+  // that was refunded in full.
+  it.each(["buyer-cancelled", "support-cancel-order"])("flags a shipment being packed: %s", async (orderReason) => {
     await bootstrapContextDatabase(fulfillmentModule, pool);
     const eventStore = createPostgresEventStore({ pool });
     const services = createFulfillmentShipmentRuntime({ eventStore, checkpointStore: checkpointStore(), db: pool });
@@ -223,7 +225,7 @@ describeDb("shipment cancellation conflict steady state", () => {
       {
         orderId: "ord_race",
         cancelledAt: "2026-08-02T12:00:00.000Z",
-        reason: "buyer-cancelled",
+        reason: orderReason,
       },
       {
         id: "evt_cancel_race",
@@ -314,7 +316,7 @@ describeDb("shipment cancellation conflict steady state", () => {
        WHERE shipment_id = 'shp_race' ORDER BY conflict_kind, origin`,
     );
     expect(stored.rows).toEqual([
-      { conflict_kind: "cancellation", origin: "order-cancelled", reason: "buyer-cancelled" },
+      { conflict_kind: "cancellation", origin: "order-cancelled", reason: orderReason },
       { conflict_kind: "cancellation", origin: "payment-fraud-warning", reason: null },
       { conflict_kind: "destination-correction", origin: "seller-requested", reason: "wrong-address" },
     ]);

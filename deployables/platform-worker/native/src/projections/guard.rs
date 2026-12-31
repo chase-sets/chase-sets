@@ -5,13 +5,18 @@
 use crate::{
     Line, PASS_LIMIT,
     reach::{Database, Reach},
+    telemetry,
 };
 use chase_sets_projection_runner::postgres::Error;
 use chase_sets_projection_schedule::{
     admission::{Admission, Admitted, Leases},
     wire,
 };
-use std::{cell::RefCell, future::Future, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    future::Future,
+    time::Duration,
+};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{Instant, timeout},
@@ -114,13 +119,32 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
         self.run(admits, work, |_, _, _| {}).await
     }
 
-    /// Ok(None), as for work another worker has, when a database it uses refuses: that
-    /// is no failure of this group, and it runs once the database answers.
     async fn run<T>(
         &self,
         admits: Admits,
         work: impl Future<Output = Result<Option<T>, Error>>,
         ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),
+    ) -> Result<Option<T>, Error> {
+        let began = Instant::now();
+        let stopped = Cell::new(false);
+        let done = self.admitted(work, ended, &stopped).await;
+        match &done {
+            // The host stops before its turn came: nothing of it was cut off.
+            Err(_) if stopped.get() => {}
+            Err(error) => telemetry::unfinished(&self.asker, error, began.elapsed()),
+            Ok(_) => {}
+        }
+        done
+    }
+
+    /// Ok(None), as for work another worker has, when a database it uses refuses: that
+    /// is no failure of this group, and it runs once the database answers. `stopped` is set
+    /// when nothing ran because the host ends.
+    async fn admitted<T>(
+        &self,
+        work: impl Future<Output = Result<Option<T>, Error>>,
+        ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),
+        stopped: &Cell<bool>,
     ) -> Result<Option<T>, Error> {
         let work = async { timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain)) };
         let Some(guard) = self.guard else {
@@ -133,9 +157,10 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
             let began = Instant::now();
             let mut done = work.await;
             // What a session that does not open, or is not the one it should be, ends in.
-            if let Err(Error::Session | Error::Identity | Error::Source) = done {
+            if let Err(error @ (Error::Session | Error::Identity | Error::Source)) = &done {
                 let limit = (began + PASS_LIMIT).min(Instant::now() + CHECK_LIMIT);
                 if guard.reach.check(&self.uses, limit).await {
+                    telemetry::refused(&self.asker, error);
                     done = Ok(None);
                 }
             }
@@ -152,7 +177,11 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
             Admitted::Ran(done) => done,
             Admitted::Elsewhere => Ok(None),
             // Nothing ran: a failure like any other.
-            Admitted::Unread | Admitted::Stopped => Err(Error::Session),
+            Admitted::Unread => Err(Error::Session),
+            Admitted::Stopped => {
+                stopped.set(true);
+                Err(Error::Session)
+            }
         }
     }
 }

@@ -126,11 +126,13 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
+ "opentelemetry",
  "ryu-js",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -159,6 +161,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-identity-account-state"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-reported-content-facts",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-identity-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-api-mounts",
+ "chase-sets-event-core-postgres-read-model",
+ "chase-sets-event-store",
+ "chase-sets-identity-account-state",
+ "chase-sets-owner-writes",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "getrandom 0.4.4",
+ "hmac",
+ "http",
+ "icu_normalizer",
+ "icu_properties",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-managed-postgres"
 version = "0.1.0"
 dependencies = [
@@ -174,6 +209,18 @@ name = "chase-sets-native-fresh-policy-window"
 version = "0.1.0"
 dependencies = [
  "time",
+]
+
+[[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
@@ -221,11 +268,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-settlement-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
@@ -233,6 +288,7 @@ dependencies = [
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-payout-check-runner",
  "chase-sets-settlement-payout-policy-windows",
+ "chase-sets-settlement-payout-review-hold",
  "chase-sets-settlement-payout-runner",
  "chase-sets-stripe",
  "http",
@@ -279,6 +335,18 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-native-fresh-policy-window",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-review-hold"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

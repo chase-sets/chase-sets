@@ -109,7 +109,7 @@ it.skipIf(!config)(
         query(
           sourceAdmin,
           on
-            ? "ALTER TABLE event_store_events ENABLE ROW LEVEL SECURITY; ALTER TABLE event_store_events FORCE ROW LEVEL SECURITY; DROP POLICY IF EXISTS census_read_only ON event_store_events; CREATE POLICY census_read_only ON event_store_events FOR SELECT USING (current_setting('transaction_read_only') = 'on')"
+            ? "ALTER TABLE event_store_events ENABLE ROW LEVEL SECURITY; ALTER TABLE event_store_events FORCE ROW LEVEL SECURITY; DROP POLICY IF EXISTS census_read_only ON event_store_events; CREATE POLICY census_read_only ON event_store_events FOR SELECT USING (current_setting('transaction_read_only') = 'on' AND current_setting('statement_timeout') = '5s')"
             : "ALTER TABLE event_store_events NO FORCE ROW LEVEL SECURITY",
         );
       const stored = async () =>
@@ -321,7 +321,7 @@ it.skipIf(!config)(
       ])
         await query(
           sourceAdmin,
-          `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON ${table} FOR SELECT USING (current_setting('transaction_read_only') = 'on')`,
+          `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON ${table} FOR SELECT USING (current_setting('transaction_read_only') = 'on' AND current_setting('statement_timeout') = '5s')`,
         );
       const certificates = await createCertificates(dir);
       const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
@@ -517,7 +517,7 @@ it.skipIf(!config)(
         url.pathname = "/" + name;
         await query(
           url,
-          "ALTER TABLE event_store_events ENABLE ROW LEVEL SECURITY; ALTER TABLE event_store_events FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON event_store_events FOR SELECT USING (current_setting('transaction_read_only') = 'on')",
+          "ALTER TABLE event_store_events ENABLE ROW LEVEL SECURITY; ALTER TABLE event_store_events FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON event_store_events FOR SELECT USING (current_setting('transaction_read_only') = 'on' AND current_setting('statement_timeout') = '5s')",
         );
       }
       const certificates = await createCertificates(dir);
@@ -830,7 +830,7 @@ it.skipIf(!config)(
         for (const table of tables)
           await query(
             url,
-            `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON ${table} FOR SELECT USING (current_setting('transaction_read_only') = 'on')`,
+            `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON ${table} FOR SELECT USING (current_setting('transaction_read_only') = 'on' AND current_setting('statement_timeout') = '5s')`,
           );
       }
       const certificates = await createCertificates(dir);

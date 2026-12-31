@@ -1,5 +1,9 @@
 import type { PaymentsServices } from "./services";
-import type { ReadLostPaymentCoverage, ReconcileOrderPaymentBeforeDeadline } from "@chase-sets/ordering/server";
+import type {
+  ReadLostPaymentCoverage,
+  ReadOrderRefundedInFull,
+  ReconcileOrderPaymentBeforeDeadline,
+} from "@chase-sets/ordering/server";
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
@@ -16,6 +20,7 @@ export function createOrderPaymentDeadlineWorkerPorts(services: WorkerJobInput<u
       | ReconcileOrderPaymentBeforeDeadline
       | undefined,
     readLostPaymentCoverage: payments?.payments?.readLostPaymentCoverage satisfies ReadLostPaymentCoverage | undefined,
+    readOrderRefundedInFull: payments?.payments?.readOrderRefundedInFull satisfies ReadOrderRefundedInFull | undefined,
   };
 }
 

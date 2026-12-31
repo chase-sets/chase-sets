@@ -73,6 +73,8 @@ mod pipe;
 mod reach;
 #[path = "../projections/schedule.rs"]
 mod schedule;
+#[path = "../projections/telemetry.rs"]
+mod telemetry;
 use chase_sets_platform_worker::{jobs, shared};
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
@@ -1301,7 +1303,8 @@ impl Termination {
     }
 }
 
-async fn host() -> Result<(), ()> {
+/// `stage` says what it is at, for the line it ends with.
+async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     let mut term = Termination::new()?;
     let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let stripe = config.stripe.take();
@@ -1571,6 +1574,7 @@ async fn host() -> Result<(), ()> {
             uses: host.job.contexts().collect(),
         }))
         .collect();
+    stage.set("databases");
     let verified = async {
         let Some(guard) = &guard else {
             return config.verify().await;
@@ -1584,6 +1588,7 @@ async fn host() -> Result<(), ()> {
         _ = term.recv() => return Ok(()),
         result = verified => result?,
     }
+    stage.set("settings");
     let config = &config;
     if !chase_sets_projection_runner::postgres::append::commit_wakes(config.commit_wakes()) {
         return Err(());
@@ -1653,6 +1658,7 @@ async fn host() -> Result<(), ()> {
     paths.extend(job_hosts.iter().map(|host| host.path));
     paths.extend(idle_host.as_ref().map(|(path, ..)| *path));
     paths.extend(scheduling.as_ref().map(|(path, ..)| *path));
+    stage.set("sockets");
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
     let remove_all = || {
@@ -1929,6 +1935,8 @@ async fn host() -> Result<(), ()> {
         let _ = remove_all();
         return Err(());
     };
+    stage.set("serving");
+    telemetry::serving(guarded.len() - job_hosts.len(), job_hosts.len());
     let told = Cell::new(false);
     let served = serve_all(
         stop,
@@ -1956,10 +1964,19 @@ async fn host() -> Result<(), ()> {
     served.into_iter().fold(remove_all(), Result::and)
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    std::panic::set_hook(Box::new(|_| {}));
-    match host().await {
+fn main() -> ExitCode {
+    // Its exporters keep blocking clients, which start and end outside of the runtime.
+    let _exporting = telemetry::start(BUILD);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let stage = Cell::new("configuration");
+    let done = match runtime {
+        Ok(runtime) => runtime.block_on(host(&stage)),
+        Err(_) => Err(()),
+    };
+    telemetry::ended(done, stage.get());
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(()) => ExitCode::FAILURE,
     }

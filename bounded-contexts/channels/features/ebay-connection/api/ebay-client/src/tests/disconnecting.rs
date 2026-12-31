@@ -1,5 +1,5 @@
 use super::flat;
-use crate::disconnect::*;
+use crate::{disconnect::*, pairing::*};
 
 const CONNECTION_TS: &str = include_str!("../../../../../ebay-connection/api/runtime.ts");
 const REFRESH_TS: &str =

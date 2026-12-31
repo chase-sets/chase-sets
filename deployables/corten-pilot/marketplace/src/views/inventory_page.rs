@@ -465,7 +465,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                         <li class={Match}>
                             <div>
                                 <p class={Strong}>{&item.title}</p>
-                                if let Some(about) = item.subtitle.as_ref().filter(|s| !s.trim().is_empty()) {
+                                if let Some(about) = crate::listing_new::set_line(p, item) {
                                     <p class={Muted}>{about}</p>
                                 }
                                 <PrintingLine

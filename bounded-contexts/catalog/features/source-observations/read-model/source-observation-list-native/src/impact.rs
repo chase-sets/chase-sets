@@ -53,11 +53,29 @@ pub fn replay<'a>(input: &ListInput<'a>) -> Replay<'a> {
     }
 }
 
+/// `listSourceObservationIdsForReapply`: what was promoted of those a filter finds, the last observed
+/// first, and of those only the ones of `kind` where there is one. None where the filter asks for
+/// others.
+pub fn promoted<'a>(input: &ListInput<'a>, kind: Option<&'a str>) -> Option<Select<'a>> {
+    matches!(query_text(input.status), None | Some("promoted")).then(|| {
+        let (mut filter, mut parameters) = filter(input, Some(&["promoted"]));
+        if let Some(kind) = query_text(kind) {
+            parameters.push(Parameter::Text(kind));
+            filter.push_str(&format!(" AND normalized->>'kind' = ${}", parameters.len()));
+        }
+        Select {
+            sql: format!(
+                "SELECT observation_id FROM catalog_source_observations {filter} ORDER BY observed_at DESC"
+            ),
+            parameters,
+        }
+    })
+}
+
 /// How many observations were read or promoted with a version, and what of them. The names are
 /// compared as they are.
 pub fn of_version<'a>(provider: &'a str, version: &'a str) -> (Select<'a>, Samples<'a>) {
-    let filter =
-        "WHERE provider_key = $1 AND (source_profile_version = $2 OR promotion_profile_version = $2)";
+    let filter = "WHERE provider_key = $1 AND (source_profile_version = $2 OR promotion_profile_version = $2)";
     let parameters = [Parameter::Text(provider), Parameter::Text(version)];
     let counts = Select {
         sql: format!(
@@ -99,6 +117,17 @@ mod tests {
         assert!(replay(&of(Some("promoted"))).eligible.is_some());
         for status in ["observed", "eligible"] {
             assert_eq!(replay(&of(Some(status))).eligible, None);
+            assert_eq!(promoted(&of(Some(status)), None), None);
         }
+        let all = promoted(&of(None), Some(" ")).unwrap();
+        assert_eq!(all.parameters, bound);
+        assert!(
+            all.sql
+                .ends_with(&format!("{filter} ORDER BY observed_at DESC"))
+        );
+        let some = promoted(&of(None), Some("magic-card")).unwrap();
+        assert_eq!(some.parameters[2], Parameter::Text("magic-card"));
+        let filter = format!("{filter} AND normalized->>'kind' = $3 ORDER BY observed_at DESC");
+        assert!(some.sql.ends_with(&filter));
     }
 }

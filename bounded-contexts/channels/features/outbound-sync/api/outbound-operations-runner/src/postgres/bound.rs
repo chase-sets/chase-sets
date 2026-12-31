@@ -1,12 +1,16 @@
 //! Expired connector and manual claims (`recoverExpiredReservationsWithBoundRuns`
 //! and the settlement port of `tcgplayer-csv/integrations`). A reservation no sync
 //! run is bound to goes back to its lane. One with a bound run ends with it: the
-//! run's members, the run and the reservation's receipt, in one transaction.
+//! run's members, the run and the reservation's receipt, in one transaction. `end` does
+//! the same for a run whose seller says what became of its file.
 use super::settles::{Outcomes, terminalize};
 use super::writers::context_of;
 use super::{Bind, Operation, count, number, one, required, rows, text, time};
-use crate::bound::{Claimant, Expiry, Fence, Held, Member, Outcome, Run, expire, kept};
-use crate::settle::Terminal;
+use crate::bound::{
+    self, Claimant, Expiry, Fence, Held, Member, Outcome, RAISE_HELD, Run, expire, kept,
+    outcomes as told,
+};
+use crate::settle::{Link, Terminal};
 use crate::sql;
 use chase_sets_channels_sync_run_runner::{
     MemberDigest, READ_MEMBERS_SQL, TRANSITIONED, member_reads, postgres::apply,
@@ -42,7 +46,7 @@ pub async fn reservations(
         if held.is_empty() {
             continue;
         }
-        match bound_run(handler, reservation).await? {
+        match bound_run(handler, sql::BOUND_RUN, reservation).await? {
             None => {
                 for operation in &held {
                     unbound(handler, operation, at).await?;
@@ -59,9 +63,13 @@ pub async fn reservations(
     Ok(recovered)
 }
 
-/// `readChannelSyncRunByReservation`, which locks the run.
-async fn bound_run(handler: &Handler<'_>, reservation: &str) -> Result<Option<Run>, Error> {
-    let found = rows(handler, sql::BOUND_RUN, &[Bind::text(reservation)]).await?;
+/// `readChannelSyncRunByReservation`, which locks the run where `sql` does.
+async fn bound_run(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    reservation: &str,
+) -> Result<Option<Run>, Error> {
+    let found = rows(handler, sql, &[Bind::text(reservation)]).await?;
     let Some(row) = found.first() else {
         return Ok(None);
     };
@@ -200,13 +208,111 @@ async fn settle(
             outcomes,
             operation,
             outcome.ok_or(Error::State)?,
+            false,
             at,
         )
         .await?;
     }
-    end_run(handler, run, to).await?;
-    receipt(handler, run, to, &said, at).await?;
+    let stream = stream(&run.id);
+    let context = origin(handler, &stream).await?;
+    let ends = Ends::of(run, to);
+    end_run(handler, &ends, &context).await?;
+    receipt(handler, run, &ends, &said, at).await?;
     Ok(true)
+}
+
+/// What a seller says became of the file of a run they claimed.
+pub struct Ending<'a> {
+    pub run: &'a str,
+    pub reservation: &'a str,
+    /// The run as the seller saw it.
+    pub revision: i64,
+    pub state: &'a str,
+    pub to: &'a str,
+    /// The Staged inventory they checked it with, and its generation.
+    pub snapshot: Option<(&'a str, i64)>,
+    /// What TCGplayer said of the import, its numbers whole.
+    pub summary: Option<&'a Value>,
+}
+
+/// `reportClaimedOperationOutcomes` for the run of a file a seller handled: true when it
+/// ends so, or had ended just so before, and false when somebody ended it otherwise or
+/// changed it first. Its caller commits, and rolls back after false.
+pub async fn end(
+    handler: &mut Handler<'_>,
+    outcomes: &mut impl Outcomes,
+    ending: &Ending<'_>,
+    context: &Context,
+) -> Result<bool, Error> {
+    let run = bound_run(handler, sql::RUN_TO_END, ending.reservation).await?;
+    let Some(run) = run.filter(|run| run.id == ending.run) else {
+        return Ok(false);
+    };
+    let said = told(&run, ending.to).ok_or(Error::State)?;
+    let ends = Ends {
+        run: &run,
+        revision: ending.revision,
+        from: ending.state,
+        to: ending.to,
+        snapshot: ending.snapshot,
+        summary: ending.summary,
+    };
+    if let Some(same) = settled_so(handler, &ends, &said).await? {
+        return Ok(same);
+    }
+    let binds = [Bind::text(ending.reservation)];
+    let members = rows(handler, sql::REPORTED_MEMBERS, &binds).await?;
+    let others = rows(handler, sql::REPORTED_OTHERS, &binds).await?;
+    let has_others = others.first().ok_or(Error::State)?["held"] == true;
+    if members.is_empty() && !has_others {
+        // Whoever held the members has ended the reservation meanwhile.
+        return Ok(settled_so(handler, &ends, &said).await?.unwrap_or(false));
+    }
+    let mut held = Vec::with_capacity(members.len());
+    for member in &members {
+        held.push((Operation::read(member)?, member["raise_waits"] == true));
+    }
+    drop(members);
+    let at = time::now()?;
+    let now = bound_run(handler, sql::BOUND_RUN, ending.reservation).await?;
+    let is_as_seen =
+        |now: &Run| (now.revision, now.state.as_str()) == (ending.revision, ending.state);
+    let Some(now) = now.filter(is_as_seen) else {
+        return Ok(false);
+    };
+    let claims: Option<Vec<Held>> = held.iter().map(|(held, _)| claim(held)).collect();
+    let fits = claims.and_then(|claims| bound::end(&now, &claims, ending.to));
+    if fits.is_none() || has_others {
+        return Err(Error::State);
+    }
+    let by_operation: HashMap<&str, &Outcome> = said
+        .iter()
+        .map(|(fence, outcome)| (fence.operation.as_str(), outcome))
+        .collect();
+    for (operation, raise_waits) in &held {
+        let outcome = by_operation.get(operation.operation_id.as_str());
+        let outcome = outcome.ok_or(Error::State)?;
+        settle_member(handler, outcomes, operation, outcome, *raise_waits, &at).await?;
+    }
+    end_run(handler, &ends, context).await?;
+    receipt(handler, &run, &ends, &said, &at).await?;
+    Ok(true)
+}
+
+/// `assertSettlementReceiptMatches`: whether the reservation ended just so, or none when it
+/// has not ended.
+async fn settled_so(
+    handler: &Handler<'_>,
+    ends: &Ends<'_>,
+    said: &[(Fence, Outcome)],
+) -> Result<Option<bool>, Error> {
+    let of = [Bind::text(&ends.run.reservation)];
+    let found = rows(handler, sql::SETTLED, &of).await?;
+    Ok(found.first().map(|receipt| {
+        receipt["claimant"] == ends.run.claimant.json()
+            && receipt["outcomes"] == reported(said)
+            && receipt["run_settlement"] == ends.settlement()
+    }))
 }
 
 fn claim(operation: &Operation) -> Option<Held> {
@@ -233,6 +339,7 @@ async fn settle_member(
     outcomes: &mut impl Outcomes,
     operation: &Operation,
     outcome: &Outcome,
+    raise_waits: bool,
     at: &str,
 ) -> Result<(), Error> {
     let (reason, rejection) = match outcome {
@@ -249,7 +356,24 @@ async fn settle_member(
     let link = outcomes
         .record(handler, operation, &outcome.result())
         .await?;
+    let still_waits = raise_waits && terminal.succeeded && link == Link::Applied;
+    if still_waits && keep_raise(handler, operation, at).await? {
+        return Ok(());
+    }
     terminalize(handler, operation, &terminal, link, at).await
+}
+
+/// `keepWaitingRaise`: false where a newer change to the listing replaces it.
+async fn keep_raise(handler: &Handler<'_>, operation: &Operation, at: &str) -> Result<bool, Error> {
+    let binds = [
+        Bind::text(&operation.operation_id),
+        Bind::int(operation.revision),
+        Bind::of(operation.attempt_id.as_deref()),
+        Bind::int(operation.claim_generation),
+        Bind::text(at),
+        Bind::text(RAISE_HELD),
+    ];
+    Ok(count(handler, sql::RAISE_WAITS, &binds).await? == 1)
 }
 
 async fn abandon(handler: &Handler<'_>, operation: &Operation, at: &str) -> Result<(), Error> {
@@ -272,29 +396,79 @@ async fn abandon(handler: &Handler<'_>, operation: &Operation, at: &str) -> Resu
     one(handler, sql::ABANDONED_PENDING, &binds).await
 }
 
-/// `settleBoundRun`: the run's transition, stored and projected.
-async fn end_run(handler: &mut Handler<'_>, run: &Run, to: &str) -> Result<(), Error> {
-    let stream = format!("channels.tcgplayer-sync-run-{}", run.id);
-    let context = origin(handler, &stream).await?;
-    let event = Decided {
-        kind: TRANSITIONED,
-        payload: json!({
-            "runId": run.id,
-            "reservationId": run.reservation,
-            "expectedRevision": run.revision,
-            "fromState": run.state,
-            "toState": to,
-            "verificationSnapshotId": null,
-            "verificationSnapshotGeneration": null,
+fn stream(run: &str) -> String {
+    format!("channels.tcgplayer-sync-run-{run}")
+}
+
+/// How a run ends, and with what proof.
+struct Ends<'a> {
+    run: &'a Run,
+    revision: i64,
+    from: &'a str,
+    to: &'a str,
+    snapshot: Option<(&'a str, i64)>,
+    summary: Option<&'a Value>,
+}
+
+impl<'a> Ends<'a> {
+    /// Without any proof, from the state it is in.
+    fn of(run: &'a Run, to: &'a str) -> Self {
+        Self {
+            run,
+            revision: run.revision,
+            from: &run.state,
+            to,
+            snapshot: None,
+            summary: None,
+        }
+    }
+
+    fn event(&self) -> Decided {
+        Decided {
+            kind: TRANSITIONED,
+            payload: json!({
+                "runId": self.run.id,
+                "reservationId": self.run.reservation,
+                "expectedRevision": self.revision,
+                "fromState": self.from,
+                "toState": self.to,
+                "verificationSnapshotId": self.snapshot.map(|(id, _)| id),
+                "verificationSnapshotGeneration": self.snapshot.map(|(_, generation)| generation),
+                "uploadAttemptedAt": null,
+                "uploadFileName": null,
+                "importSummary": self.summary,
+                "stagedReadback": null,
+            }),
+        }
+    }
+
+    /// `settlementReceiptRunIdentity`
+    fn settlement(&self) -> Value {
+        json!({
+            "runId": self.run.id,
+            "expectedRunRevision": self.revision,
+            "fromState": self.from,
+            "toState": self.to,
+            "verificationSnapshotId": self.snapshot.map(|(id, _)| id),
+            "verificationSnapshotGeneration": self.snapshot.map(|(_, generation)| generation),
             "uploadAttemptedAt": null,
             "uploadFileName": null,
-            "importSummary": null,
-            "stagedReadback": null,
-        }),
-    };
+            "importSummary": self.summary,
+        })
+    }
+}
+
+/// `settleBoundRun`: the run's transition, stored and projected.
+async fn end_run(
+    handler: &mut Handler<'_>,
+    ends: &Ends<'_>,
+    context: &Context,
+) -> Result<(), Error> {
+    let stream = stream(&ends.run.id);
     // A run's first event is its revision 0.
-    let loaded = run.revision + 1;
-    handler.append(&context, &stream, loaded, &[event]).await?;
+    let loaded = ends.revision + 1;
+    let event = [ends.event()];
+    handler.append(context, &stream, loaded, &event).await?;
     let stored = handler.target_stream(&stream).await?;
     let fact = stored.last().filter(|fact| fact.version == loaded + 1);
     apply(handler, fact.ok_or(Error::State)?).await
@@ -306,14 +480,8 @@ async fn origin(handler: &Handler<'_>, stream: &str) -> Result<Context, Error> {
     context_of(found.first().ok_or(Error::State)?)
 }
 
-/// `writeSettlementReceipt`.
-async fn receipt(
-    handler: &Handler<'_>,
-    run: &Run,
-    to: &str,
-    said: &[(Fence, Outcome)],
-    at: &str,
-) -> Result<(), Error> {
+/// The run's members as a report tells them.
+fn reported(said: &[(Fence, Outcome)]) -> Value {
     let outcomes = said.iter().map(|(fence, outcome)| {
         json!({
             "operationId": fence.operation,
@@ -323,22 +491,22 @@ async fn receipt(
             "outcome": outcome.json(),
         })
     });
-    let settlement = json!({
-        "runId": run.id,
-        "expectedRunRevision": run.revision,
-        "fromState": run.state,
-        "toState": to,
-        "verificationSnapshotId": null,
-        "verificationSnapshotGeneration": null,
-        "uploadAttemptedAt": null,
-        "uploadFileName": null,
-        "importSummary": null,
-    });
+    outcomes.collect()
+}
+
+/// `writeSettlementReceipt`.
+async fn receipt(
+    handler: &Handler<'_>,
+    run: &Run,
+    ends: &Ends<'_>,
+    said: &[(Fence, Outcome)],
+    at: &str,
+) -> Result<(), Error> {
     let binds = [
         Bind::text(&run.reservation),
         Bind::text(run.claimant.json().to_string()),
-        Bind::text(outcomes.collect::<Value>().to_string()),
-        Bind::text(settlement.to_string()),
+        Bind::text(reported(said).to_string()),
+        Bind::text(ends.settlement().to_string()),
         Bind::text(at),
     ];
     count(handler, sql::SETTLEMENT_RECEIPT, &binds)

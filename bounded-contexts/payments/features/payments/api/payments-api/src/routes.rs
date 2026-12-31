@@ -7,13 +7,16 @@ use crate::{
     checkout::Checkout,
     chosen, fees, funding,
     methods::{self, View},
-    orders, payments,
+    orders, payments, refreshed, removed, resumed,
+    setups::Desk,
+    webhook::{self, Ear},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit, Mount,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, proofs,
+    sites::{Sites, TRUSTS_PROXY},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -34,6 +37,27 @@ const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
 const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/default";
+const REMOVE: &str = "/api/marketplace/account/payment-methods/{instrumentId}/remove";
+const REFRESH: &str = "/api/marketplace/account/payment-methods/reconcile";
+/// Where the setup of another method begins. What is made at Stripe while a proof of its test mode is under way is left
+/// to the TypeScript API, so where the account there is one for tests this needs [the database](proofs::CONTROL) that
+/// says so.
+pub const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
+const SETUP_OVER: &str =
+    "/api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile";
+
+/// Where an operator puts a refund that was set aside back in line.
+const RESUME: &str = "/api/marketplace/admin/refunds/{refundId}/resume";
+
+/// The changes that ask Stripe. The host answers them when it has an account there, and leaves them to the TypeScript
+/// API otherwise.
+pub const ASKING_STRIPE: &[(Method, &str)] = &[
+    (Method::POST, REMOVE),
+    (Method::POST, REFRESH),
+    (Method::POST, SETUPS),
+    (Method::POST, SETUP_OVER),
+    (Method::POST, RESUME),
+];
 
 /// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
 /// leaves it to the TypeScript API otherwise.
@@ -42,6 +66,10 @@ pub const ASKED_OF_STRIPE: Relayed = Relayed {
     path: PAYMENT,
     asked: Some(Asked::Query("readProcessorStatus", "1")),
 };
+
+/// Where Stripe reports payments and saved payment methods. The host leaves it to the TypeScript API unless it was
+/// also told how those reports are signed ([`Stripe::hearing_payments`]).
+pub const WEBHOOK: &str = "/api/payments/provider/webhooks";
 
 /// Whether an account can add to its balance now.
 const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
@@ -77,6 +105,17 @@ const fn of_fundings(path: &'static str) -> Rule {
             forbidden: None,
         },
         waits: Waits::All,
+    }
+}
+
+/// A change of saved methods. It looks at what is there, and waits for nothing.
+const fn change(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Permission("orders.manage"),
+        refusals: REFUSALS,
+        waits: Waits::None,
     }
 }
 
@@ -131,12 +170,26 @@ pub static CONTEXT: Context = Context {
             of_fundings(FUNDINGS),
             of_fundings(AVAILABILITY),
             of_fundings(FUNDING),
-            // It looks at what is there, and waits for nothing.
+            change(DEFAULT),
+            change(REMOVE),
+            change(REFRESH),
+            change(SETUPS),
+            change(SETUP_OVER),
             Rule {
                 method: Method::POST,
-                path: DEFAULT,
-                access: Access::Permission("orders.manage"),
+                path: RESUME,
+                access: Access::Permission("support.remedies.retry"),
                 refusals: REFUSALS,
+                waits: Waits::None,
+            },
+            Rule {
+                method: Method::POST,
+                path: WEBHOOK,
+                access: Access::Open,
+                refusals: Refusals {
+                    signed_out: None,
+                    forbidden: None,
+                },
                 waits: Waits::None,
             },
         ],
@@ -163,6 +216,11 @@ pub static CONTEXT: Context = Context {
             name: PUBLISHABLE_KEY,
             is_needed: true,
         },
+        optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_DISABLED"),
+        TRUSTS_PROXY,
         optional(PHOTO_BASE),
         optional(PHOTO_STORAGE),
         optional(ENVIRONMENT),
@@ -182,9 +240,12 @@ struct Routes {
     terms: Pool,
     settlement: Pool,
     identity: Pool,
+    control: Option<Pool>,
+    sites: Sites,
     funding: Rules,
     photos: Option<Base>,
     publishable_key: Option<String>,
+    declines: Limit,
 }
 
 impl Routes {
@@ -194,9 +255,13 @@ impl Routes {
             terms: hosted.database(TERMS),
             settlement: hosted.database(SETTLEMENT),
             identity: hosted.database(IDENTITY),
+            control: hosted.known_database(proofs::CONTROL),
+            sites: Sites::of(hosted),
             funding: Rules::of(|name| hosted.setting(name), ENVIRONMENT),
             photos: Base::configured(|name| hosted.setting(name)),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
+            declines: webhook::declines::USUAL
+                .configured(webhook::declines::KEY, |name| hosted.setting(name)),
         }
     }
 }
@@ -213,15 +278,53 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            if rule.path == DEFAULT {
-                return chosen::choose(&self.payments, call, acting.as_ref()).await;
+            let (db, acting) = (&self.payments, acting.as_ref());
+            match rule.path {
+                DEFAULT => chosen::choose(db, call, acting).await,
+                REMOVE => removed::remove(db, stripe()?, call, acting).await,
+                REFRESH => refreshed::refresh(db, stripe()?, call).await,
+                SETUPS => self.desk()?.begin(call, acting).await,
+                SETUP_OVER => self.desk()?.finish(call).await,
+                RESUME => resumed::resume(db, stripe()?, call).await,
+                WEBHOOK => self.hear(call).await,
+                _ => self.handle(rule, call).await,
             }
-            self.handle(rule, call).await
         })
     }
 }
 
 impl Routes {
+    fn desk(&self) -> Result<Desk<'_>, Failed> {
+        Ok(Desk {
+            db: &self.payments,
+            control: self.control.as_ref(),
+            stripe: stripe()?,
+            sites: self.sites,
+            publishable_key: self.publishable_key.as_deref(),
+        })
+    }
+
+    /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
+    async fn hear(&self, call: Call) -> Result<Answer, Failed> {
+        changes_only_databases();
+        let signature = call.header("stripe-signature");
+        let body = match call.body.read().await {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        let stripe = stripe()?;
+        let secrets = stripe
+            .payments()
+            .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
+        let ear = Ear {
+            db: &self.payments,
+            stripe,
+            declines: self.declines,
+            commits: &call.commits,
+        };
+        Ok(ear.hear(secrets, &body, signature.as_deref()).await)
+    }
+
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.payments;
         let account = &call.signed_in()?.account_id;
@@ -267,6 +370,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::changes;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
     use http::{HeaderMap, StatusCode};
     use std::{collections::HashMap, time::Duration};
@@ -390,7 +494,7 @@ mod tests {
             r#""acc_1""#,
             r#"{"accountId":"acc_2","attemptId":"0f4c1b1e-7f1a-4a5e-9b1c-0123456789ab"}"#,
         ] {
-            let right = (409, chosen::OTHER_ACCOUNT.to_owned());
+            let right = (409, changes::OTHER_ACCOUNT.to_owned());
             assert_eq!(choose("sci_1", body).await, right, "{body}");
         }
         for body in [
@@ -399,13 +503,13 @@ mod tests {
             r#"{"accountId":"acc_1","attemptId":"0F4C1B1E-7F1A-4A5E-9B1C-0123456789AB"}"#,
         ] {
             // It is looked at before the method is.
-            let right = (400, chosen::NO_ATTEMPT.to_owned());
+            let right = (400, changes::NO_ATTEMPT.to_owned());
             assert_eq!(choose("%20", body).await, right, "{body}");
         }
         let whole = r#"{"accountId":"acc_1","attemptId":"0f4c1b1e-7f1a-4a5e-9b1c-0123456789ab"}"#;
-        let right = (400, chosen::NO_METHOD.to_owned());
+        let right = (400, changes::NO_METHOD.to_owned());
         assert_eq!(choose("%20", whole).await, right);
-        let right = (503, chosen::UNCONFIRMED.to_owned());
+        let right = (503, changes::UNCONFIRMED.to_owned());
         assert_eq!(choose("sci_1", whole).await, right);
     }
 

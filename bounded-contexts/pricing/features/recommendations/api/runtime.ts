@@ -30,6 +30,7 @@ import {
 import {
   createPostgresDurableJobWorkUnitStore,
   isDurableJobWorkUnitTerminalAccepted,
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
   type DurableJobWorkUnitRecord,
   type DurableJobWorkUnitSummary,
   type DurableJobWorkUnitTerminalOutcome,
@@ -1541,6 +1542,7 @@ export function createPricingRecommendationRuntime(
       if (input.signal?.aborted) {
         throw new Error("Pricing recommendation job was cancelled.");
       }
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, DISMISS_FAILED);
       if (!claim.job.eventContext) {
         throw new Error("Pricing recommendation job is missing event context.");
       }

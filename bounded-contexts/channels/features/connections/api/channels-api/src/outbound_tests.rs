@@ -29,12 +29,21 @@ fn nothing_it_is_built_from_speaks_http() {
         own.map(|(name, _)| name).collect::<Vec<_>>(),
         [
             "base64",
+            "bytes",
             "chase-sets-api-mounts",
             "chase-sets-channels-connection-health-runner",
             "chase-sets-channels-connection-runner",
             "chase-sets-channels-desired-state-runner",
             "chase-sets-channels-drift-runner",
+            // How a connector's pairing ends, without its client, which its `provider` leaves out.
+            "chase-sets-channels-ebay",
+            // How a link to a TCGplayer listing is read.
+            "chase-sets-channels-live-export-snapshot-runner",
+            // Without what asks eBay, which its `runs` leaves out.
+            "chase-sets-channels-outbound-operations-runner",
+            "chase-sets-channels-sync-run-runner",
             "chase-sets-event-store",
+            "chase-sets-marketplace-inbound-clamp-releaser",
             // They write what is given them, by the connections the host opened.
             "chase-sets-owner-writes",
             "chase-sets-policy-documents",
@@ -43,6 +52,9 @@ fn nothing_it_is_built_from_speaks_http() {
             "http",
             "serde_json",
             "sha2",
+            // Threads to read a file on, and how a value is written into a statement.
+            "tokio",
+            "tokio-postgres",
         ]
     );
     let locked: Vec<_> = LOCK
@@ -85,6 +97,18 @@ fn no_route_opens_a_connection_or_starts_a_program() {
         // How a row is read, and the statements of a connection's health, which open nothing.
         let source = source.replace("postgres::row::node_row", "");
         let source = source.replace("connection_health_runner::postgres::{", "");
+        let source = source.replace("use tokio_postgres::types::{", "");
+        // What the worker's runners do in a transaction this API lends them.
+        let mut source = source;
+        for runner in [
+            "chase_sets_channels_outbound_operations_runner",
+            "chase_sets_marketplace_inbound_clamp_releaser",
+            "chase_sets_projection_runner",
+        ] {
+            for used in ["{", "reserve::{", "Handler;"] {
+                source = source.replace(&format!("use {runner}::postgres::{used}"), "");
+            }
+        }
         for word in [
             "::net",
             "net::",
@@ -106,6 +130,7 @@ fn no_route_opens_a_connection_or_starts_a_program() {
     // The link to the seller's own portal, which an answer tells.
     assert_eq!(addresses, ["sales.rs"]);
     let (_, sales) = found.iter().find(|(name, _)| name == "sales.rs").unwrap();
-    assert_eq!(sales.matches("PORTAL").count(), 2);
+    assert_eq!(sales.matches("PORTAL").count(), 3);
+    assert_eq!(sales.matches("const SITE: &str = PORTAL;").count(), 1);
     assert_eq!(sales.matches("then_some(PORTAL)").count(), 1);
 }

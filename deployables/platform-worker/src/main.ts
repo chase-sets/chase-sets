@@ -189,6 +189,7 @@ import { collectDurableWorkflowStatuses } from "./scheduled-runners";
 import { nativeCatalogPictures, nativePictures } from "./native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import { readsFirst } from "./native-group-order";
+import { nativeHostTelemetry } from "./native-host-telemetry";
 import {
   composedNativeJobs,
   nativeEmail,
@@ -661,6 +662,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
         },
       }
     : {}),
+  // Default off. When native, the host sends its own log lines to the collector this worker uses:
+  // why it ended, and what a pass that did not finish ran into.
+  ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
   // The marketplace indexing decision this worker's TypeScript market and feed
   // row projections would apply; the host of each group that reads it is given
   // it and attests it.
