@@ -84,7 +84,7 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::POST, QUOTE),
 ];
 
-/// The accounts that were closed are in its database.
+/// The accounts that were closed and those an operator belongs to are in its database.
 const IDENTITY: &str = "identity";
 
 /// Opens an operator's reads, and every account's payouts in them.
@@ -284,9 +284,6 @@ pub static CONTEXT: Context = Context {
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
-
-/// The accounts an operator belongs to are in its database.
-const IDENTITY: &str = "identity";
 
 struct Routes {
     settlement: Pool,

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 const COOLING: Reason = (
     "payout-destination-cooling-period",
-    "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
+    "Your payout destination changed recently. You can request a payout once the waiting period ends.",
 );
 const RELEASE: Reason = (
     "payout-release-hold-active",

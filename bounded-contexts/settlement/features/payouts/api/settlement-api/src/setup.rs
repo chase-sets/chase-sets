@@ -260,7 +260,7 @@ impl Books<'_> {
 
     /// `recordProviderAnswer`: stores what Stripe says of a seller's payout account, and tells them where payouts go
     /// somewhere else than before, both or neither.
-    pub async fn record(&self, question: Question<'_>) -> Result<Answered, Trouble> {
+    async fn record(&self, question: Question<'_>) -> Result<Answered, Trouble> {
         let account = question.account;
         let stream = readiness::stream(account);
         let mut tries = 0;
