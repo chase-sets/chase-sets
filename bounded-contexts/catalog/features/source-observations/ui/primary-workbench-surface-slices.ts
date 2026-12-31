@@ -29,7 +29,6 @@ export function providersSurfaceSlices(
     activeJobCount: derived.activeJobCount,
     activeProfile: derived.activeProfile,
     canManage: derived.canManage,
-    controlPlaneOverview: input.controlPlaneOverview,
     generatedAt: core.generatedAt,
     profiles: input.profileReviews.items,
     providerKey: derived.providerKey,

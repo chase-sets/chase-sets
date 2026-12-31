@@ -1,9 +1,11 @@
 use crate::policy::{self, Candidate, Outcome};
 use crate::{
-    Counts, Group, ORDER_COUNTS_SQL, ORDER_REPLAY, Refresh, SELLER_CANCELLED, SHIPMENT_COUNTS_SQL,
-    SHIPMENT_REPLAY, SUMMARY_SQL, SUPPORT_COUNTS_SQL, SUPPORT_REPLAY, Step, Stop, plan, summary,
+    Counts, DISPUTE_REPLAY, DISPUTED_SELLERS_SQL, Group, ORDER_COUNTS_SQL, ORDER_REPLAY, Refresh,
+    SELLER_CANCELLED, SHIPMENT_COUNTS_SQL, SHIPMENT_REPLAY, SUMMARY_SQL, SUPPORT_COUNTS_SQL,
+    SUPPORT_REPLAY, Step, Stop, plan, summary,
 };
 use bytes::BytesMut;
+use chase_sets_payment_dispute_report_runner::{self as disputes, Report, Statement};
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
@@ -53,7 +55,12 @@ macro_rules! entry_points {
         }
     };
 }
-entry_points!(Orders => OrderSources, Shipments => ShipmentSources, Support => SupportSources);
+entry_points!(
+    Orders => OrderSources,
+    Shipments => ShipmentSources,
+    Support => SupportSources,
+    Disputes => DisputeSources
+);
 
 macro_rules! projection {
     ($name:ident, $replay:ident) => {
@@ -79,6 +86,42 @@ macro_rules! projection {
 projection!(OrderSources, ORDER_REPLAY);
 projection!(ShipmentSources, SHIPMENT_REPLAY);
 projection!(SupportSources, SUPPORT_REPLAY);
+
+struct DisputeSources;
+impl Projection for DisputeSources {
+    const REPLAY: Replay = DISPUTE_REPLAY;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        if row.kind != disputes::DISPUTED {
+            return Ok(());
+        }
+        let report = Report::read(row).map_err(|_| Error::State)?;
+        let kept = Statement {
+            sql: disputes::SELLER_METRICS_SQL,
+            values: report.held(),
+        };
+        disputes::postgres::write(handler, &kept).await?;
+        for (seller, now) in disputed_sellers(handler, &report).await? {
+            refresh(handler, &seller, &now, policy::instant(&now)).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn disputed_sellers(
+    handler: &mut Handler<'_>,
+    report: &Report,
+) -> Result<Vec<(String, String)>, Error> {
+    let stmt = handler.prepare(DISPUTED_SELLERS_SQL).await?;
+    if stmt.params() != [Type::TEXT_ARRAY, Type::TIMESTAMPTZ] {
+        return Err(Error::State);
+    }
+    let at = TextBind(report.at.as_deref());
+    let rows = handler.query(&stmt, &[&report.orders, &at]).await?;
+    let read = |row: &Row| Ok((row.try_get(0)?, row.try_get(1)?));
+    let sellers: Result<_, tokio_postgres::Error> = rows.iter().map(read).collect();
+    sellers.map_err(|_| Error::State)
+}
 
 /// A throw in the incumbent quarantines the stream on both sides. A row the
 /// incumbent stalls on itself, or a bind this port does not render, stalls.
