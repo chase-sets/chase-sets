@@ -17,7 +17,8 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A pull request scan covers its diff in about 15 minutes; a full scan of main has taken up to 53.
+    timeout-minutes: 100
     permissions:
       contents: read
       security-events: write

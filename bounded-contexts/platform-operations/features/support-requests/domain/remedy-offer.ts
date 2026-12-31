@@ -7,7 +7,7 @@ import {
   type RemedyPolicyAuthority,
 } from "./platform-remedy-policy";
 import { caseRefundAlreadyMade } from "./domain";
-import type { RemedyApprovalWorkflow } from "./remedy-approval";
+import { remedyApproverConflict, type RemedyApprovalWorkflow, type RemedyOperator } from "./remedy-approval";
 import { remedyEffectWaivable, type RemedyEffectKind, type RemedyExecution } from "./remedy";
 
 /**
@@ -83,7 +83,7 @@ function approvalOffer(
   request: SupportRemedyOfferRequest,
   params: Readonly<{
     policy: PlatformRemedyPolicyValue;
-    accountId: string;
+    actor: RemedyOperator;
     permissions: readonly string[];
     now: string;
   }>,
@@ -96,16 +96,13 @@ function approvalOffer(
     workflow.reservationStatus !== "rejected" &&
     workflow.reservationStatus !== "expired" &&
     (!workflow.reservationExpiresAt || Date.parse(params.now) < Date.parse(workflow.reservationExpiresAt));
-  const distinct =
-    !workflow.approvals.some((approval) => approval.approvedByAccountId === params.accountId) &&
-    !(workflow.requiredApprovalCount > 1 && workflow.proposedByAccountId === params.accountId);
   const amount = workflow.terms.remedy.amount;
   return {
     idempotencyKey: `${workflow.terms.remedyId}:approval`,
     allowed:
       permitted &&
       reservationHolds &&
-      distinct &&
+      remedyApproverConflict(workflow, params.actor) === null &&
       withinLimit(
         elevated ? "approveElevated" : "approve",
         amount,
@@ -149,7 +146,7 @@ export function describeSupportRemedyOffer(
     request: SupportRemedyOfferRequest;
     policy: PlatformRemedyPolicyValue;
     policyVersion: string;
-    actor: Readonly<{ accountId: string; permissions: readonly string[] }>;
+    actor: RemedyOperator & Readonly<{ permissions: readonly string[] }>;
     now: string;
   }>,
 ): SupportRemedyOffer {
@@ -183,7 +180,7 @@ export function describeSupportRemedyOffer(
       workflow && !refundMade
         ? approvalOffer(workflow, request, {
             policy,
-            accountId: actor.accountId,
+            actor,
             permissions: actor.permissions,
             now: params.now,
           })

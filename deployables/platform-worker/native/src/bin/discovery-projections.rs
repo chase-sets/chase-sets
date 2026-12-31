@@ -669,7 +669,7 @@ fn retry_member(
 /// without NUL.
 fn stream_id(hex: &[u8]) -> Option<String> {
     if hex.is_empty()
-        || hex.len() % 2 != 0
+        || !hex.len().is_multiple_of(2)
         || hex.len() > 2 * STREAM_ID_LIMIT
         || !hex.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {

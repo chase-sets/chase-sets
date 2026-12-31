@@ -1458,7 +1458,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "reactions.ts",
             REACTIONS,
-            "047c3c7f6e97af7dc8b1bfcabcc470ec170143f6cff5c6174a9484ddd80c1660",
+            "6aa3621e0c2d617ad353dcf4e0374552685c2b06fa36476f5704812758321119",
         ),
         (
             "facts-gate.ts",
@@ -1491,7 +1491,16 @@ fn the_decisions_are_the_incumbents() {
                 "    drainChannelListingDesiredStateReconciliation: async (input, context) => {\n",
                 "    resolveChannelPublishableQuantity: async (input) =>\n",
             ),
-            "497c7ce25fa9bfc551d120ade4f045d7d6f54ec639e24e900b23e19f3d71a6ec",
+            "764b131be34dfdeea6c5780bb9cb36bf24ffe5bdd098819f8480755c40464f0b",
+        ),
+        (
+            "a write another change got ahead of",
+            between(
+                RUNTIME,
+                "export function requireChannelListingWrite(",
+                "function assertClosed(",
+            ),
+            "a2d87ec2b3f07643bc458567749b1d6decbaa8801c2311438374f2dc4e990366",
         ),
         (
             "an existing listing",
