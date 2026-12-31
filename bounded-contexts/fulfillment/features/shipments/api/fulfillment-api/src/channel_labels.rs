@@ -15,7 +15,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
-    operation::{APPLIED, FAILED, Move, RESERVED},
+    operation::{APPLIED, FAILED, Move, RESERVED, UNINSURED},
     purchase::{Wallet, release, wallet_stream},
 };
 use serde_json::{Value, json};
@@ -519,7 +519,8 @@ impl Labels<'_> {
         };
         let why = purchase.why.as_deref().unwrap_or(DROPPED);
         let closing = Move {
-            invoked: Some(false),
+            // A label the carrier sold was asked for, whatever becomes of it.
+            invoked: (why != UNINSURED).then_some(false),
             why: Some(why),
             ..Move::to(RESERVED)
         };
