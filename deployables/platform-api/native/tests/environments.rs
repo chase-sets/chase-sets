@@ -119,6 +119,7 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
         &[
             "/api/settlement/account-status",
             "/api/settlement/accounts/{accountId}/payout-review-hold",
+            "/api/settlement/accounts/{accountId}/support-holds",
             "/api/settlement/clearance-policy",
             "/api/settlement/clearance-policy/{id}",
             "/api/settlement/payout-bounds-policy",
