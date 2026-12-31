@@ -23,7 +23,7 @@ import {
   type ChannelSkuFormAssertion,
   type ChannelSkuResolution,
 } from "../domain/resolution";
-import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
+import { channelSkuHeldReason, isUnreadChannelSku, type ChannelSkuHeldReason } from "../domain/seller-copy";
 import {
   claimChannelSkuLinksWithFacts,
   claimDueChannelSkuLinks,
@@ -354,6 +354,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       }
       return { ...base, reason: "not-in-catalog", action: { kind: "ignore" } };
     }
+    if (row.readable && isUnreadChannelSku(row)) return { ...base, reason: "not-read", action: { kind: "ignore" } };
     return { ...base, reason: channelSkuHeldReason(row.reason, "not-in-catalog"), action: { kind: "ignore" } };
   }
 

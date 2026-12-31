@@ -2,7 +2,7 @@
 //! listing read after the write whose receipt its address carries, its fee lock history, and
 //! every write marketplace's action takes: the price (with Preview fees, a GET of the page), the
 //! quantity cap, the purchase limits, publish, pause and withdraw, and a draft's photos (add,
-//! classify, replace, remove and reorder). A write that applied goes back to the page with its
+//! classify one or several at once, replace, remove and reorder). A write that applied goes back to the page with its
 //! receipt (`afterWrite`) and what came of the evidence (`evidenceEvent`), as marketplace's
 //! does; one refused is the page again with the API's words. Each write but the photos' and a
 //! graded draft's certification number is a Listing change Marketplace prepares from its form's
@@ -28,7 +28,7 @@ use platform::{post_write::Surface, receipt::Receipt};
 use crate::{
     api::{
         ApiError, Caller as Api, CommandError, EvidenceReadiness, FeeHistoryEntry, ListingCommand, ListingCreate as _,
-        ListingRecovery, ListingReference, Photo, RecoveryPhase, SellerListing, SellerListings as _, TermsPreview,
+        ListingRecovery, ListingReference, Photo, PhotoView, RecoveryPhase, SellerListing, SellerListings as _, TermsPreview,
     },
     app::{LISTINGS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
@@ -77,6 +77,9 @@ pub struct ListingForm {
     pub photo_id: String,
     pub slot_id: String,
     pub alt_text: String,
+    /// What each photo shows, a value for each photo: its id, `=` and the needed view's slot, or no
+    /// slot for a photo of something else.
+    pub photo_views: Vec<String>,
     /// The photos in their new order, comma separated.
     pub ordered_photo_ids: String,
     /// Add photos' file input.
@@ -114,6 +117,10 @@ pub struct Edits {
     /// The form's message (the "Update Listing" banner) and the fields' own.
     pub errors: Errors,
     pub alt_text: Option<AltTextRefused>,
+    /// What each photo was said to show, as the form sent it.
+    pub photo_views: Option<Vec<String>>,
+    /// The photo that can't show what was chosen for it; the form's message says why.
+    pub photo_refused: Option<String>,
     /// A refused photo write drawn as a page: its files are not kept.
     pub photos_lost: bool,
     /// Marketplace refused the prepared change this page sent, with a definite answer: nothing was
@@ -492,6 +499,32 @@ fn command(
                 alt_text: some(&form.alt_text),
             }
         }
+        "name-photos" => {
+            let slots = listing.map_or(&[][..], |l| &l.evidence_readiness.requirements.required_slots);
+            let chosen = form.photo_views.iter().filter_map(|said| said.split_once('=')).filter(|(_, slot)| !slot.is_empty());
+            let views: Option<Vec<PhotoView>> = chosen
+                .map(|(photo, slot)| {
+                    let slot = slots.iter().find(|s| s.slot_id == slot)?;
+                    Some(PhotoView {
+                        photo_id: photo.to_owned(),
+                        slot_id: slot.slot_id.clone(),
+                        view_kind: some(&slot.view_kind),
+                    })
+                })
+                .collect();
+            match views {
+                Some(views) if !views.is_empty() => ListingCommand::PhotoViews { views },
+                // The listing stopped asking for one of the views since the page was drawn.
+                None => {
+                    errors.add_form(p.listing_page_name_photos_changed());
+                    return Err(errors);
+                }
+                Some(_) => {
+                    errors.add_form(p.listing_page_name_photos_none());
+                    return Err(errors);
+                }
+            }
+        }
         "remove-photo" => ListingCommand::RemovePhoto { photo: form.photo_id.clone() },
         "reorder-photos" => ListingCommand::Reorder {
             photos: form.ordered_photo_ids.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect(),
@@ -511,9 +544,7 @@ fn command(
         }
     };
     // Every command but the photo ones is an attempt, and a form drawn by the page has one.
-    let photos =
-        matches!(command, ListingCommand::Classify { .. } | ListingCommand::RemovePhoto { .. } | ListingCommand::Reorder { .. });
-    if !photos && form.attempt.is_none() {
+    if !command.of_photos() && form.attempt.is_none() {
         errors.add_form(p.check_attempt());
         return Err(errors);
     }
@@ -524,9 +555,7 @@ fn command(
 fn event(command: &ListingCommand) -> Option<&'static str> {
     match command {
         ListingCommand::Publish { .. } => Some("publication_succeeded"),
-        ListingCommand::Classify { .. } | ListingCommand::RemovePhoto { .. } | ListingCommand::Reorder { .. } => {
-            Some("remediation_completed")
-        }
+        photos if photos.of_photos() => Some("remediation_completed"),
         _ => None,
     }
 }
@@ -555,6 +584,7 @@ fn kept(form: &ListingForm, errors: Errors) -> Edits {
             edits.price_currency_code = typed(&form.price_currency_code);
         }
         "update-quantity-cap" => edits.quantity_cap = typed(&form.quantity_cap),
+        "name-photos" => edits.photo_views = Some(form.photo_views.clone()),
         "set-certification-number" => edits.certification_number = typed(&form.certification_number),
         "update-purchase-limits" => {
             edits.limits = Some([
@@ -589,6 +619,7 @@ async fn refused(
     edits.photos_lost = photos;
     let conflict = match &error {
         CommandError::StaleQuote(_) | CommandError::EvidenceIncomplete { .. } => true,
+        CommandError::PhotoView { conflict, .. } => *conflict,
         CommandError::Api(error) => error.status() == Some(StatusCode::CONFLICT),
     };
     edits.refused = reference.is_some();
@@ -604,6 +635,11 @@ async fn refused(
             edits.errors.add_form(message);
             readiness = Some(*now);
             StatusCode::CONFLICT
+        }
+        CommandError::PhotoView { photo, message, conflict } => {
+            edits.errors.add_form(message);
+            edits.photo_refused = Some(photo);
+            if conflict { StatusCode::CONFLICT } else { StatusCode::UNPROCESSABLE_ENTITY }
         }
         CommandError::Api(error) => match (error.status(), error.code(), error.refusal()) {
             (Some(StatusCode::UNAUTHORIZED), ..) => return sign_in(req),
@@ -660,9 +696,9 @@ pub(crate) async fn write(
 ) -> HtmlResult {
     let (id, place) = (route.id, route.place);
     let caller = config.platform.caller(&headers, config.proto, None);
-    // Classify names the slot; its view is read from the listing, as marketplace does.
+    // A form names the slot; its view is read from the listing, as marketplace does.
     let listing = match form.intent.as_str() {
-        "classify-photo" => match caller.seller_listing(&id).await {
+        "classify-photo" | "name-photos" => match caller.seller_listing(&id).await {
             Ok(listing) => Some(listing),
             Err(error) => return failed_read(&req, &viewer, error),
         },
@@ -686,8 +722,7 @@ pub(crate) async fn write(
             .await;
         }
     };
-    let photos =
-        matches!(command, ListingCommand::Classify { .. } | ListingCommand::RemovePhoto { .. } | ListingCommand::Reorder { .. });
+    let photos = command.of_photos();
     // Marketplace does not prepare a certification number: like a photo write, it is prepared only
     // from a page naming a change, and then sent under the form's own attempt.
     let certification = matches!(command, ListingCommand::CertificationNumber { .. });

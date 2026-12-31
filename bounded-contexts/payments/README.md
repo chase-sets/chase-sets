@@ -75,6 +75,20 @@ scheduled check rejects the payment as soon as the request's claim has run out, 
 that comes back later can no longer send. The buyer can press Pay again in the same checkout, and the next payment is
 named after the one that was not sent. A payment that was marked as sent stays uncertain, as described above.
 
+### A Request The Processor Refuses As Invalid
+
+A payment names the types its method can have: a saved bank account only `us_bank_account`, a saved card `card` and
+`link`. When the processor still refuses the request as invalid (a 400 `invalid_request_error` that names no payment),
+no payment was made. The answer ends the payment only while the request that recorded it still holds its claim, because
+nothing else can have sent it then. The payment is recorded as rejected, the wallet credit is released, the request
+answers `payment_creation_rejected` and the buyer can pay for the same orders another way.
+
+Once the scheduled check has taken over, an earlier send may have gone unanswered. For a saved method the check sends the
+same request again, and when that is refused it looks for a payment at the processor before it ends this one. It leaves
+the payment open while the first request can still be on its way or the processor does not answer. A payment whose
+refusal gave no usable reason ends two hours later, once the processor's search still finds nothing. Payment sessions
+stay open in that case.
+
 ### Card-Decline Admission
 
 `POST /api/marketplace/account/payments` and `POST /api/marketplace/account/checkout/recover`

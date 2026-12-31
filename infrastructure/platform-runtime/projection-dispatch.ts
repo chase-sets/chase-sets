@@ -100,7 +100,7 @@ export function refuseFailed(reply: Extract<HostRefusal, { kind: "failed" }>): n
   throw new Error(reply.overran ? OVERRAN : UNVERIFIED);
 }
 
-/** An event waits for another projection to apply it first, and nothing else was left to apply. */
+/** An event waits for another projection to apply it first. Independent sources had nothing else left to apply. */
 export class ProjectionHostWaitError extends Error {
   constructor(message = "Projection pass waits for another projection.") {
     super(message);

@@ -1,7 +1,5 @@
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import {
-  parseResolveEconomicsInput,
-  parseResolveEconomicsRequest,
   economicsScopeKey,
   economicsFactNames,
   parseEconomicsScope,
@@ -10,7 +8,6 @@ import {
   requireRfc3339Instant,
   type EconomicsFactName,
   EconomicsContractError,
-  type ResolveEconomicsRequest,
 } from "../domain/contracts";
 import type {
   ClearAllEconomicsFactOverrides,
@@ -24,14 +21,6 @@ import type {
  * environment, account, and nested Channel coordinates are therefore rejected
  * as unknown input instead of being ignored or trusted.
  */
-export function parseAuthenticatedResolveEconomicsRequest(
-  raw: unknown,
-  authenticatedAccountId: string,
-): ResolveEconomicsRequest {
-  const input = parseResolveEconomicsInput(raw);
-  return parseResolveEconomicsRequest({ accountId: authenticatedAccountId, ...input });
-}
-
 export function parseAuthenticatedSetEconomicsOverrideRequest(
   raw: unknown,
   authenticatedAccountId: string,

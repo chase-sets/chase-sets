@@ -1,7 +1,7 @@
 import { attemptTargetId, MarketplaceListingRequestError } from "./listing-request-error";
 import { createHash } from "node:crypto";
 import { getCookie } from "hono/cookie";
-import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf } from "@chase-sets/auth-context";
+import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf, isGuestOwnerId } from "@chase-sets/auth-context";
 import {
   acceptListingTargetPriceSchema,
   activateListingForChannelSchema,
@@ -13,6 +13,7 @@ import { z, ZodError } from "zod";
 import { listingRecoveryPreparationSchema, listingRecoveryReferenceSchema } from "../ui/contracts";
 import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
+import type { ListingPhotoView } from "../domain/photo-views";
 import { MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, toMarketplaceItemListingRow } from "../read-model/queries";
 import {
   authoredTextListingErrors,
@@ -106,7 +107,7 @@ function requireListingAccess(
 
 function requireAnonymousListingDraftOwnerId(c: { req: { header(name: string): string | undefined } }) {
   const ownerId = c.req.header("x-marketplace-anonymous-listing-draft-id")?.trim() ?? "";
-  return ownerId.startsWith("anon_") ? ownerId : null;
+  return isGuestOwnerId(ownerId) ? ownerId : null;
 }
 
 /**
@@ -629,6 +630,20 @@ function formValue(formData: FormData, key: string) {
 
 function orderedPhotoIds(value: unknown): string[] {
   return Array.isArray(value) ? value.map((entry) => String(entry).trim()).filter((entry) => entry.length > 0) : [];
+}
+
+/** Which view each photo shows, or a refusal when an entry doesn't say. */
+function photoViews(value: unknown): ListingPhotoView[] {
+  const entries: unknown[] = Array.isArray(value) && value.length <= 200 ? value : [];
+  const views = entries.flatMap((entry) => {
+    const fields = (entry ?? {}) as Readonly<Record<string, unknown>>;
+    const photoId = parseOptionalString(fields.photoId);
+    const slotId = parseOptionalString(fields.slotId);
+    return photoId && slotId ? [{ photoId, slotId, viewKind: parseOptionalString(fields.viewKind) }] : [];
+  });
+  if (views.length === 0 || views.length !== entries.length)
+    throw new MarketplaceListingDomainError("command-rejected", "Say for each photo what it shows.");
+  return views;
 }
 
 export function createAccountListingRoutes(
@@ -1506,6 +1521,42 @@ export function createAccountListingRoutes(
       return c.json({ id: result.listingId, version: result.version, status: "photos-reordered" });
     } catch (error) {
       return listingErrorResponse(error, ["id-invalid", "listing-not-found", "command-rejected", "changed-meanwhile"]);
+    }
+  });
+
+  app.post("/listings/:id/photos/views", async (c) => {
+    try {
+      const access = requireListingAccess(c, "listings.manage");
+      if (access.response) return access.response;
+      const context = c.get("context");
+      if (!context) {
+        return c.json(
+          {
+            error: {
+              code: "authentication_required",
+              message: t("marketplace.features.listings.api.route.authentication.context.missing"),
+            },
+          },
+          401,
+        );
+      }
+
+      const body = await readJsonFields(c);
+      const result = await services.classifyListingPhotos(
+        { accountId: access.actor.accountId, listingId: commandAddressId(c), views: photoViews(body.views) },
+        context,
+      );
+      return c.json({ id: result.listingId, version: result.version, status: "photos-classified" });
+    } catch (error) {
+      return listingErrorResponse(error, [
+        "id-invalid",
+        "listing-not-found",
+        "command-rejected",
+        "changed-meanwhile",
+        "photo-view-gone",
+        "photo-view-taken",
+        "photo-view-same-picture",
+      ]);
     }
   });
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::tests::{bind_test, connect, unbind};
 use chase_sets_projection_schedule::postgres::{Address, Context, Control};
+use std::collections::HashSet;
 use tokio::io::{AsyncRead, ReadHalf, WriteHalf};
 
 const ATTESTED: &str = "fingerprint fixture\n";
@@ -101,8 +102,37 @@ fn every_awaited_checkpoint_is_one_that_a_group_of_this_build_keeps() {
     }
 }
 
+/// What a turn beside another needs: the group's own tables, those it is given further, and
+/// those of the group it waits for. Its source is only a session.
+#[test]
+fn a_group_holds_its_tables_and_those_of_the_group_it_waits_for() {
+    use crate::shared::{GROUPS, MULTI_GROUPS, Member};
+    let hosted = |name, replays: &[&'static Replay], further: Option<&'static str>| {
+        let (path, verbs) = (Path::new("fixture"), ["fixture.run", "fixture.recover"]);
+        Hosted::new(name, path, verbs, Arc::from(ATTESTED), replays, further).unwrap()
+    };
+    let photo = GROUPS.iter().find(|group| group.name == "listing-photo");
+    let photo = hosted("listing-photo", &[photo.unwrap().replay], None);
+    let [awaited] = awaits("listing-photo") else {
+        panic!("one checkpoint")
+    };
+    let writes = |member: &Member| member.replay.checkpoint == *awaited;
+    let writer = MULTI_GROUPS.iter().find(|g| g.members.iter().any(writes));
+    let writer = writer.unwrap();
+    let replays: Vec<_> = writer.members.iter().map(|member| member.replay).collect();
+    let writer = hosted(writer.name, &replays, Some("pricing"));
+    assert_eq!(photo.share(&[]), None);
+    let hosted = [photo, writer];
+    let [photo, writer] = [0, 1].map(|i| hosted[i].share(&hosted).unwrap());
+    assert_eq!(photo.holds, ["discovery", "marketplace"]);
+    // Marketplace's events, Discovery and the lease.
+    assert_eq!(photo.sessions, 3);
+    assert_eq!(writer.holds, ["marketplace", "pricing"]);
+    let sources: HashSet<_> = replays.iter().map(|replay| replay.source).collect();
+    assert_eq!(writer.sessions, sources.len() + 3);
+}
 const RUN: &str = "schedule.run fingerprint fixture\n";
-const START: &str = "{\"start\":{\"pollMs\":1000}}\n";
+const START: &str = "{\"start\":{\"pollMs\":1000,\"turns\":\"one\"}}\n";
 
 /// The line that names the contexts that refuse, as the worker reads it.
 fn refusing(refused: &[(&'static str, Cause)]) -> String {

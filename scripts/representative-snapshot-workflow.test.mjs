@@ -35,7 +35,7 @@ describe("representative Catalog snapshot publish workflow", () => {
     );
     const platformPr = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
     expect(parse(platformPr).jobs["db-tests"]["timeout-minutes"]).toBe(
-      "${{ matrix.db-workspace-group == 'api' && 30 || 45 }}",
+      "${{ startsWith(matrix.db-workspace-group, 'api-') && 30 || 45 }}",
     );
   });
 

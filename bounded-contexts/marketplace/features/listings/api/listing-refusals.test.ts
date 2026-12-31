@@ -201,6 +201,7 @@ describe("a seller command that names nothing", () => {
     ["POST", "pause"],
     ["POST", "withdraw"],
     ["POST", "photos/reorder"],
+    ["POST", "photos/views"],
     ["POST", "photos/lpho_1/classify"],
     ["DELETE", "photos/lpho_1"],
   ] as const;
@@ -240,6 +241,7 @@ describe("a seller command that names nothing", () => {
     "/account/listings/lst_1/pause",
     "/account/listings/lst_1/withdraw",
     "/account/listings/lst_1/photos/reorder",
+    "/account/listings/lst_1/photos/views",
     "/account/listings/lst_1/photos/lpho_1/classify",
     "/account/listing-availability/disable",
     "/account/listing-availability/enable",
@@ -316,6 +318,123 @@ describe("two different changes at the same moment", () => {
       },
     });
     expect(await eventStore.readAll()).toHaveLength(before + 1);
+  });
+});
+
+describe("what each of several photos shows, in one request", () => {
+  const photo = (photoId: string, sortOrder: number, picture = photoId, view: string | null = null) => ({
+    photoId,
+    status: "active",
+    assetSet: { sourceHash: picture, source: { width: 900, height: 1200 }, variants: [] },
+    altText: null,
+    slotId: view,
+    viewKind: view,
+    capturedAt: null,
+    uploadedAt: "2026-01-01T00:00:00.000Z",
+    replacesPhotoId: null,
+    sortOrder,
+  });
+  const shows = (photoId: string, view: string) => ({ photoId, slotId: view, viewKind: view });
+  const both = [shows("lpho_2", "front"), shows("lpho_3", "back")];
+
+  async function listingWith(photos: readonly object[]) {
+    const { app, eventStore } = await listingApp();
+    await eventStore.appendToStream({
+      streamId: "marketplace.listing-lst_1",
+      expectedVersion: 1,
+      context,
+      events: [{ eventType: "marketplace.listing.photos-added", payload: { evidence: photos } as never }],
+    });
+    const say = async (views: unknown) => {
+      const response = await app.request("/account/listings/lst_1/photos/views", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ views }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const said = async () =>
+      (await eventStore.readAll()).slice(2).map(({ eventType, payload }) => {
+        const { photoId, slotId, viewKind } = payload as Record<string, unknown>;
+        return [eventType, photoId, slotId, viewKind];
+      });
+    return { say, said };
+  }
+  const three = [photo("lpho_1", 0), photo("lpho_2", 1), photo("lpho_3", 2)];
+
+  it("saves them all, and the same request again changes nothing", async () => {
+    const { say, said } = await listingWith(three);
+    const saved = { status: 200, body: { id: "lst_1", version: 4, status: "photos-classified" } };
+    expect(await say(both)).toEqual(saved);
+    const events = [
+      ["marketplace.listing.photo-classified", "lpho_2", "front", "front"],
+      ["marketplace.listing.photo-classified", "lpho_3", "back", "back"],
+    ];
+    expect(await said()).toEqual(events);
+    expect(await say(both)).toEqual(saved);
+    expect(await said()).toEqual(events);
+  });
+
+  it("stores two sends at the same moment once", async () => {
+    const { say, said } = await listingWith(three);
+    const answers = await Promise.all([say(both), say(both)]);
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+    expect(await said()).toHaveLength(2);
+  });
+
+  it("gives a view to another photo when the one that has it does not do", async () => {
+    const { say, said } = await listingWith([photo("lpho_1", 0, "small", "front"), photo("lpho_2", 1)]);
+    expect((await say([shows("lpho_2", "front")])).status).toBe(200);
+    expect(await said()).toEqual([["marketplace.listing.photo-classified", "lpho_2", "front", "front"]]);
+  });
+
+  it.each([
+    ["is not on the listing", three, [...both, shows("lpho_9", "slab")], "lpho_9", 409, "listing_photo_view_gone"],
+    [
+      "is the second for one view",
+      three,
+      [shows("lpho_1", "front"), shows("lpho_3", "front")],
+      "lpho_3",
+      400,
+      "listing_photo_view_taken",
+    ],
+    [
+      "is the same picture as another in the request",
+      [photo("lpho_1", 0, "one"), photo("lpho_2", 1, "one")],
+      [shows("lpho_1", "front"), shows("lpho_2", "back")],
+      "lpho_1",
+      400,
+      "listing_photo_view_same_picture",
+    ],
+    [
+      "is the picture another view has already",
+      [photo("lpho_1", 0, "one", "back"), photo("lpho_2", 1, "one")],
+      [shows("lpho_2", "front")],
+      "lpho_2",
+      400,
+      "listing_photo_view_same_picture",
+    ],
+  ] as const)("saves nothing and names the photo that %s", async (_why, photos, views, photoId, status, code) => {
+    const { say, said } = await listingWith(photos);
+    expect(await say(views)).toEqual({
+      status,
+      body: { error: { code, message: expect.stringMatching(/nothing was saved/i), photoId } },
+    });
+    expect(await said()).toEqual([]);
+  });
+
+  it.each([
+    [undefined],
+    [[]],
+    [[null]],
+    [[...both, { photoId: "lpho_1" }]],
+    [[shows("lpho_1", "front"), shows("lpho_1", "back")]],
+    [[shows("lpho_1", "Not a view!")]],
+    [Array.from({ length: 201 }, (_, index) => shows(`lpho_${index}`, `view-${index}`))],
+  ])("refuses a request that does not say it once for each photo: %#", async (views) => {
+    const { say, said } = await listingWith(three);
+    expect(await say(views)).toEqual({ status: 400, body: refused });
+    expect(await said()).toEqual([]);
   });
 });
 

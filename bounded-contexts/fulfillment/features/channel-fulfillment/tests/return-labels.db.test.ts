@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -127,6 +127,13 @@ function fakeCarrier(mode: PostageProviderMode) {
     setOutcome: (next: Outcome) => void (outcome = next),
     setRefund: (next: typeof refund) => void (refund = next),
   };
+}
+
+/** Lets a test hold a request at one place until it says so. */
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve: () => resolve() };
 }
 
 /** A wallet whose holds are keyed by purchase, so a repeated hold, charge or refund counts once. */
@@ -295,6 +302,122 @@ describe("return labels for sales-channel orders", () => {
         WHERE operation_kind = 'purchase-return-label' OR request_json->>'batch' LIKE 'return:%'`,
       [minutes],
     );
+
+  describe("the label the order goes out with, asked about by two requests at once", () => {
+    /** How many of this database's connections wait for a row another one holds. */
+    const waiting = (count: number) =>
+      vi.waitFor(
+        async () => {
+          const { rows } = await pool.query<{ waiting: number }>(
+            `SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          expect(rows[0]!.waiting).toBe(count);
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+
+    /** A bought label and one void of it that has asked the carrier, whose answer waits for `answer`. */
+    async function voiding() {
+      const { carrier, wallet, postage, attempt } = await setup({ ship: false });
+      const answer = signal();
+      const asked = signal();
+      const refund = carrier.provider.refundUspsShipment!;
+      let asks = 0;
+      carrier.provider.refundUspsShipment = async (input) => {
+        asks++;
+        asked.resolve();
+        await answer.promise;
+        return refund(input);
+      };
+      const ask = () => postage.void(actor, context, attempt, recordId);
+      const first = ask();
+      await asked.promise;
+      // Someone else holds the purchase, so the test decides who waits for it first.
+      const holder = await pool.connect();
+      await holder.query("BEGIN");
+      await holder.query(
+        "SELECT 1 FROM fulfillment_postage_label_operations WHERE operation_kind = 'purchase-usps-label' FOR UPDATE",
+      );
+      const letGo = async () => {
+        await holder.query("COMMIT");
+        holder.release();
+      };
+      return { wallet, ask, first, answer, letGo, asks: () => asks };
+    }
+    const refunded = { packages: [{ void: "refunded" }] };
+    const onItsWay = { packages: [{ void: expect.stringMatching(/^(asking|refunding|refunded)$/) }] };
+
+    it("lets a second void in while the carrier's answer is being recorded, and asks the carrier once", async () => {
+      const { wallet, ask, first, answer, letGo, asks } = await voiding();
+      const second = ask();
+      await waiting(1);
+      answer.resolve();
+      await waiting(2);
+      await letGo();
+      const results = await Promise.allSettled([first, second]);
+      expect(results.map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+      for (const result of results) expect(result).toMatchObject({ value: onItsWay });
+      expect(asks()).toBe(1);
+      expect(await ask()).toMatchObject(refunded);
+      expect(wallet.available()).toBe(5_000);
+    });
+
+    it("shows the void to a request that waited until the label was given up", async () => {
+      const { wallet, ask, first, answer, letGo, asks } = await voiding();
+      answer.resolve();
+      await waiting(1);
+      const second = ask();
+      await waiting(2);
+      await letGo();
+      await first;
+      expect(await second).toMatchObject(onItsWay);
+      expect(asks()).toBe(1);
+      expect(await ask()).toMatchObject(refunded);
+      expect(wallet.available()).toBe(5_000);
+    });
+
+    it("answers a confirmation sent twice with the same purchase, also while its label is being bought", async () => {
+      const { carrier, wallet, postage, resolvers } = await setup({ outbound: false, ship: false });
+      const preview = (await postage.preview(actor, context, [recordId])) as PostagePreview;
+      const buy = () =>
+        postage.buy(actor, context, { recordIds: [recordId], attempt: preview.attempt, digest: preview.digest });
+
+      // One request reads that nothing is confirmed yet and stops there.
+      const goOn = signal();
+      const reading = signal();
+      const shipFrom = resolvers.storageLocationShipFromResolver.getMockImplementation()!;
+      resolvers.storageLocationShipFromResolver.mockImplementationOnce(async (...input) => {
+        reading.resolve();
+        await goOn.promise;
+        return shipFrom(...input);
+      });
+      const slow = buy();
+      await reading.promise;
+
+      // The other confirms the batch and is asking the carrier for its label.
+      const sell = signal();
+      const selling = signal();
+      const buyShipment = carrier.provider.buyUspsShipment!;
+      carrier.provider.buyUspsShipment = async (input) => {
+        selling.resolve();
+        await sell.promise;
+        return buyShipment(input);
+      };
+      const quick = buy();
+      await selling.promise;
+
+      goOn.resolve();
+      const answered = (await slow) as PostageBatch;
+      expect(answered).not.toHaveProperty("error");
+      expect(answered).toMatchObject({ boughtCount: 0, done: false });
+      sell.resolve();
+      expect(await quick).toMatchObject({ batch: answered.batch, boughtCount: 1, done: true });
+      expect(await buy()).toMatchObject({ batch: answered.batch, boughtCount: 1, done: true });
+      expect(carrier.buys).toHaveLength(1);
+      expect(wallet.charged.size).toBe(1);
+    });
+  });
 
   it("buys one from the buyer to the seller, once however often it is confirmed, and tells no marketplace", async () => {
     const { carrier, wallet, store, confirmation, buy, read, review, cost, postage, attempt } = await setup();

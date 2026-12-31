@@ -831,8 +831,8 @@ const IDLE_HEAD_READ_LIMIT_MS = 5_000;
 // repeated meanwhile, though not by a pump that has read none for this long.
 const STATUS_REPEAT_INTERVAL_MS = 30_000;
 const STATUS_REPEAT_LIMIT_MS = 300_000;
-// The longest between two passes of a group of independent sources with an event that waits, in
-// polls. The others go on only with its passes, and what it waits for may be done at any moment.
+// The longest between two passes of a group with an event that waits, in polls. What it waits for
+// may be done at any moment, and other independent sources go on only with its passes.
 const LONGEST_WAIT_POLLS = 5;
 
 // This pump owns no lease: the socket host acquires and releases the group. A

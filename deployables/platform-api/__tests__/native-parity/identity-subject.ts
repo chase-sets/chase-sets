@@ -23,6 +23,7 @@ export const identity: Subject = {
         event_projection_recovery_markers, event_subscription_applications, event_subscription_checkpoints`,
       "SELECT, UPDATE ON event_projection_group_generations, event_projection_group_revisions",
       "SELECT, INSERT ON identity_account_profile_report_attempts",
+      "SELECT, INSERT, UPDATE, DELETE ON identity_api_key_secrets",
       ...closing,
     ],
     marketplace: closing,

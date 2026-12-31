@@ -4000,6 +4000,7 @@ describe("payment runtime", () => {
           providerCustomerReference: "cus_buyer",
           providerReference: "pm_card_1",
           confirmationExperience: "off-session-token",
+          paymentMethodCategory: "card",
         },
       }),
     );

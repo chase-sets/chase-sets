@@ -104,8 +104,10 @@ describeDb("Offer payment consent activation through Marketplace HTTP and Postgr
   }
 
   async function createDocument(approvedConsentVersion: string | null, day = 21) {
-    const { documentId } = await policies.createPolicyDocument(
+    // The id is chosen here because these documents are never projected, and a second active one is refused until then.
+    const { documentId } = await policies.createPolicyDocumentWithId(
       marketplaceOfferPaymentConsentPolicy,
+      createId("pol"),
       {
         value: { approvedConsentVersion },
         status: "active",

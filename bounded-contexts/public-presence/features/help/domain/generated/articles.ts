@@ -3146,8 +3146,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value:
-              "For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.",
+            value: "For 24 hours after you change your payout destination, you can't request a payout.",
           },
         ],
       },

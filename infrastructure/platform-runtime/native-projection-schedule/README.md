@@ -6,7 +6,7 @@ It takes two kinds of lease, both the TypeScript worker's own: the admission tha
 
 ## Who Has The Next Turn
 
-Everything a host runs takes one admission: the schedule's groups, each job, the passes a worker asks for its wakes and operators, and the checks of a database that refused. Whoever asked first goes first (`places.rs`), as in the TypeScript worker's `createHostAdmission`. After a start every group needs a full pass before it may rest, and they get those first turns in the order in which the worker names them: first the ones that reads wait for (`deployables/platform-worker/src/native-group-order.ts`). An asker that was admitted is the last to arrive when it asks again, and one whose wait ended without a turn keeps its place.
+Everything a host runs takes one admission, one after another unless a second group may pass beside the first (below): the schedule's groups, each job, the passes a worker asks for its wakes and operators, and the checks of a database that refused. Whoever asked first goes first (`places.rs`), as in the TypeScript worker's `createHostAdmission`. After a start every group needs a full pass before it may rest, and they get those first turns in the order in which the worker names them: first the ones that reads wait for (`deployables/platform-worker/src/native-group-order.ts`). An asker that was admitted is the last to arrive when it asks again, and one whose wait ended without a turn keeps its place.
 
 The schedule asks for one group at a time, yet each of its groups has a place of its own, which dates from when the group fell due. A job that comes later waits until that group has asked, for at most two seconds after the host is free, because the reads before a group's turn can take long or fail.
 
@@ -26,9 +26,22 @@ Among the groups that wait for a turn, those with an event they handle go first.
 
 After a start every group owes a pass, and those take a minute or more one after another. A group that has had its turn would find an event that comes meanwhile only at the end of that round. So when the next group by place only owes a pass, or is to be rebuilt, one with work goes instead: first one with an event it handles, then one that is more than 1,000 positions behind. A turn out of place is lent time: there is no other until the turns of the rest have taken as long. One that finds its group passed by another worker lends nothing. So turns out of place get half of the time at most, and a round lasts at most twice as long as it would, plus one turn. Groups that have work at the same moment share that half in the order of their places: every other turn is one of theirs while all turns are equally long, so the last of ten goes after about twenty. A group under recovery, or one that waits for the checkpoint of another in line, goes by its place alone.
 
+## A Second Group Beside The First
+
+One long pass would keep every small group waiting. When the worker starts the schedule with `"turns":"small"`, a second group of the schedule may pass beside the one that has the turn, under the same admission lease. There are never more than two, and `one` is the default. Which group may be the second:
+
+1. It uses none of the first one's databases. A group holds the context it writes, every further context its handlers read, and the context of each group it waits for (`Hosted::share`). A source of which it reads the events alone counts only as a session. So two groups of one context never pass at the same time, and whoever reads another context's tables passes before or after the groups that write them. A group whose databases are not all known passes alone.
+2. Both together open at most the eight sessions that the widest group opens by itself, so a worker needs no more connections than before.
+3. It needs a pass and is no more than a page behind, its last pass took less than three seconds, it is not failing and has no event that waits, and no database it uses refuses. A step of a recovery, a job, a pass that the worker asks for and the check of a refused database have the host to themselves.
+4. No other group that waits before it holds one of its databases, so it never goes ahead of a group whose order towards it matters.
+
+The first turn is chosen as without a second one. Both groups have leases of their own, and whichever pass ends last gives the admission back. A pass begins beside another only while the admission outlasts the longest a pass may take; else the lease is renewed first, and when that fails the pass waits. None begins either while another worker waits for the admission, or once ten seconds have gone by since the pass that took the lease ended: two that relieve each other could otherwise keep it for good.
+
+`beside_tests.rs` and `second_turn_tests.rs` check these rules one by one. `crowd_tests.rs` runs forty groups against a source that has more events than one turn after another can apply.
+
 ## Groups With An Event That Waits
 
-A group that declares its sources independent (`independentSources`) goes on with the others when an event of one waits until another group has applied it, and the host answers `waiting` with what each of them did. The schedule confirms and publishes that as after any pass. As long as a turn applied something, the next one follows as usual. One that applied nothing is reported as failed with the cause `waiting`, and the group is asked again after 1, 2, 4 and then every 5 polls instead of doubling up to a minute, because its other sources go on only with its turns. So one event that waits for an hour costs the host about twelve short turns a minute. In every other group a wait fails the pass and backs off like any failure. `Group::awaits` spares a turn when what the event waits for is another group in line.
+A group that declares its sources independent (`independentSources`) goes on with the others when an event of one waits until another group has applied it, and the host answers `waiting` with what each of them did. The schedule confirms and publishes that as after any pass. As long as a turn applied something, the next one follows as usual. One that applied nothing is reported as failed with the cause `waiting`, and the group is asked again after 1, 2, 4 and then every 5 polls instead of doubling up to a minute, because its other sources go on only with its turns. So one event that waits for an hour costs the host about twelve short turns a minute. In every other group a wait fails the pass. A handler that names it (`Error::Waiting`) is asked again at the same pace, whatever the pass applied before it; that is measure resolution. One that answers `Error::Source`, as most do, backs off like any failure. `Group::awaits` spares a turn when what the event waits for is another group in line.
 
 ## Quiet Groups
 
@@ -46,3 +59,4 @@ The opt-in `deployables/platform-worker/__tests__/native-projection-schedule.db.
 2. `NATIVE_SCHEDULE_MARKER`: 64 hexadecimal digits, which the database's comment repeats as `native-schedule:<marker>`.
 3. `NATIVE_SCHEDULE_BINARY`: the absolute path of the host binary, `discovery-projections`.
 4. `NATIVE_SCHEDULE_PG_MAJOR`: `18` (default) or `16`.
+5. `NATIVE_SCHEDULE_TURNS`: the `WORKER_NATIVE_TURNS` of the first worker, `one` (default) or `small`. With `small` both groups must have been written at the same moment, and with `one` never.

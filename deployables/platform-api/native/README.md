@@ -231,7 +231,10 @@ a context taken out takes its exceptions with it.
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
     turned off and there is no key, or a number that cannot be read. The TypeScript API without a key only
     compares words.
-14. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+14. The settings of the mount `notification-webhooks`, one of them a secret:
+   [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
+   It uses the database of `notifications`. Its log and error texts hold only the names of settings.
+15. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the

@@ -5,7 +5,7 @@
 //! ones, so every digest here is made of the same bytes.
 
 use crate::{
-    members,
+    api_key_changes as keys, members,
     owners::{self, Kind},
     shapes::instant_ms,
 };
@@ -40,10 +40,13 @@ pub enum Action {
     Revoke,
     /// Begins one again that was ended.
     Reinstate,
+    CreateApiKey,
+    RotateApiKey,
+    RevokeApiKey,
 }
 
 impl Action {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::UpdateUser,
         Self::CreateInvitation,
         Self::ResendInvitation,
@@ -55,6 +58,9 @@ impl Action {
         Self::ChangeRole,
         Self::Revoke,
         Self::Reinstate,
+        Self::CreateApiKey,
+        Self::RotateApiKey,
+        Self::RevokeApiKey,
     ];
 
     pub fn name(self) -> &'static str {
@@ -70,6 +76,9 @@ impl Action {
             Self::ChangeRole => "change-role",
             Self::Revoke => "revoke",
             Self::Reinstate => "reinstate",
+            Self::CreateApiKey => "create-api-key",
+            Self::RotateApiKey => "rotate-api-key",
+            Self::RevokeApiKey => "revoke-api-key",
         }
     }
 
@@ -90,7 +99,7 @@ impl Action {
     /// `assertMutationPermission`. None where it depends on whose it is.
     pub fn permission(self) -> Option<&'static str> {
         match self.kind() {
-            Kind::User => Some("security.manage"),
+            Kind::User | Kind::ApiKey => Some("security.manage"),
             Kind::Invitation | Kind::Membership => Some("memberships.manage"),
             Kind::Account | Kind::Book => Some("accounts.manage"),
             Kind::Consent => None,
@@ -101,23 +110,29 @@ impl Action {
     pub fn of(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::UpdateUser => Some(("usr", "userId")),
-            Self::CreateInvitation => None,
+            Self::CreateInvitation | Self::CreateApiKey => None,
             Self::ResendInvitation | Self::CancelInvitation => Some(("ivt", "invitationId")),
             Self::UpdateProfile => Some(("acc", "accountId")),
             Self::UseAddress | Self::ArchiveAddress => Some(("adr", "shippingAddressId")),
             Self::Withdraw => Some(("cns", "consentId")),
             Self::ChangeRole | Self::Revoke | Self::Reinstate => Some(("mbr", "membershipId")),
+            Self::RotateApiKey | Self::RevokeApiKey => Some(("key", "apiKeyId")),
         }
     }
 
     /// `generatedId`: of what an attempt makes, so that the same attempt makes the same.
-    pub fn made(stream: &str) -> String {
+    pub fn made(self, stream: &str) -> String {
         const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-        let digest = digest(&json!({ "selector": stream, "prefix": "ivt" }));
+        let prefix = if self == Self::CreateApiKey {
+            "key"
+        } else {
+            "ivt"
+        };
+        let digest = digest(&json!({ "selector": stream, "prefix": prefix }));
         let number = u128::from_str_radix(&digest[..32], 16).unwrap_or_default();
         let letters = (0..26).rev().map(|at| number >> (5 * at) & 31);
         let letters = letters.map(|letter| char::from(LETTERS[letter as usize]));
-        format!("ivt_{}", letters.collect::<String>())
+        format!("{prefix}_{}", letters.collect::<String>())
     }
 
     /// What kind of owner it changes: `ownerForRequest`.
@@ -131,6 +146,7 @@ impl Action {
             Self::UseAddress | Self::ArchiveAddress => Kind::Book,
             Self::Withdraw => Kind::Consent,
             Self::ChangeRole | Self::Revoke | Self::Reinstate => Kind::Membership,
+            Self::CreateApiKey | Self::RotateApiKey | Self::RevokeApiKey => Kind::ApiKey,
         }
     }
 
@@ -144,12 +160,15 @@ impl Action {
             Self::ResendInvitation => &["expiresAt"],
             Self::UpdateProfile => &["name", "displayName"],
             Self::ChangeRole => &["roleKey"],
+            Self::CreateApiKey => &["userId", "name"],
             Self::CancelInvitation
             | Self::UseAddress
             | Self::ArchiveAddress
             | Self::Withdraw
             | Self::Revoke
-            | Self::Reinstate => &[],
+            | Self::Reinstate
+            | Self::RotateApiKey
+            | Self::RevokeApiKey => &[],
         }
     }
 
@@ -167,6 +186,9 @@ impl Action {
             Self::ChangeRole => &[members::ROLE_CHANGED],
             Self::Revoke => &[members::REVOKED],
             Self::Reinstate => &[members::REINSTATED],
+            Self::CreateApiKey => &[keys::CREATED, keys::PROVED],
+            Self::RotateApiKey => &[keys::ROTATED, keys::PROVED],
+            Self::RevokeApiKey => &[keys::REVOKED],
         }
     }
 
@@ -175,9 +197,14 @@ impl Action {
         matches!(self, Self::CreateInvitation | Self::UpdateProfile)
     }
 
+    /// Whether it makes what a program signs in with, which is told once: to the request that made it.
+    pub fn makes_a_secret(self) -> bool {
+        matches!(self, Self::CreateApiKey | Self::RotateApiKey)
+    }
+
     /// Whether it never leaves things as they are.
     fn always_changes(self) -> bool {
-        matches!(self, Self::CreateInvitation | Self::ResendInvitation)
+        matches!(self, Self::CreateInvitation | Self::ResendInvitation) || self.makes_a_secret()
     }
 }
 
@@ -285,6 +312,7 @@ impl Request {
         let is_valid = is("invitationId", is_making, |id| is_bounded(id, "ivt"))
             && is("expiresAt", is_until, is_expiry)
             && is("accountId", false, |id| is_bounded(id, "acc"))
+            && is("userId", false, |id| is_bounded(id, "usr"))
             && is("roleKey", false, owners::is_grantable);
         // Asking again later is the same request: what is made has its id from the attempt.
         let mut told = fields.clone();
@@ -514,7 +542,11 @@ pub fn closed<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Map<String, Va
 /// `digest`: of JSON whose keys are in one order. None of the keys here is a number, which JavaScript
 /// would put first.
 pub fn digest(value: &Value) -> String {
-    let hash = Sha256::digest(js::identity(value).as_bytes());
+    digest_of(js::identity(value).as_bytes())
+}
+
+pub fn digest_of(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -532,7 +564,7 @@ fn is_hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }
 
-fn is_digest(text: &str) -> bool {
+pub fn is_digest(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(is_hex)
 }
 
@@ -651,6 +683,9 @@ mod tests {
             ("change-role", None),
             ("revoke", Some("ivt_1")),
             ("reinstate", Some("usr_1")),
+            ("create-api-key", Some("key_1")),
+            ("rotate-api-key", None),
+            ("revoke-api-key", Some("usr_1")),
         ] {
             assert_eq!(Action::asked(action, target), None);
         }
@@ -728,7 +763,12 @@ mod tests {
     #[test]
     fn what_an_attempt_makes_has_its_id_from_the_attempt() {
         let stream = WHOSE.stream(&Key::read(KEY).unwrap()).unwrap();
-        assert_eq!(Action::made(&stream), "ivt_1SHGRQBQMY395CTRJ8JS8E8YM1");
+        let made = |action: Action| action.made(&stream);
+        assert_eq!(
+            made(Action::CreateInvitation),
+            "ivt_1SHGRQBQMY395CTRJ8JS8E8YM1"
+        );
+        assert_eq!(made(Action::CreateApiKey), "key_0WX9E39ZQW3XK55WHM4EG6FNMT");
     }
 
     #[test]
@@ -746,6 +786,56 @@ mod tests {
         };
         assert!(read(vec![Proof::new(owners::INVITED, &json!({}))]).is_ok());
         assert_eq!(read(vec![]), Err(Unproved::Damaged));
+    }
+
+    #[test]
+    fn a_key_is_asked_for_by_whom_it_is_for_and_a_name() {
+        let read = |body: Value| Request::read(Action::CreateApiKey, None, &body);
+        let request = read(json!({ "userId": " usr_1 ", "name": " Mine " })).unwrap();
+        assert_eq!(
+            (request.text("userId"), request.text("name")),
+            ("usr_1", "Mine")
+        );
+        assert_eq!(
+            request.hash,
+            "8a4c0768a4dd4c45160ad329c145e0d23226628e82b43423d05c41b0877bf592"
+        );
+        assert!(read(json!({})).is_some());
+        for body in [
+            json!({ "userId": "acc_1" }),
+            json!({ "userId": null }),
+            json!({ "userId": format!("usr_{}", "1".repeat(97)) }),
+            json!({ "name": 7 }),
+            json!({ "name": "x", "secret": "x" }),
+        ] {
+            assert!(read(body.clone()).is_none(), "{body}");
+        }
+        for action in [Action::RotateApiKey, Action::RevokeApiKey] {
+            assert!(Request::read(action, Some("key_1"), &json!({})).is_some());
+            assert!(Request::read(action, Some("usr_1"), &json!({})).is_none());
+            assert!(Request::read(action, Some("key_1"), &json!({ "name": "x" })).is_none());
+        }
+    }
+
+    #[test]
+    fn a_receipt_of_a_secret_names_both_events_in_their_order() {
+        let action = Action::RotateApiKey;
+        let read = |kinds: &[&str]| {
+            let events = kinds.iter().map(|kind| Proof::new(kind, &json!({})));
+            let receipt = receipt(events.collect());
+            let told = receipt.json(action, Some("key_1"), WHOSE);
+            Receipt::read(&[stored(told)], action, Some("key_1"), WHOSE)
+        };
+        assert!(read(&[keys::ROTATED, keys::PROVED]).is_ok());
+        for kinds in [
+            &[][..],
+            &[keys::ROTATED],
+            &[keys::PROVED, keys::ROTATED],
+            &[keys::CREATED, keys::PROVED],
+            &[keys::ROTATED, keys::PROVED, keys::PROVED],
+        ] {
+            assert_eq!(read(kinds), Err(Unproved::Damaged));
+        }
     }
 
     fn receipt(events: Vec<Proof>) -> Receipt {

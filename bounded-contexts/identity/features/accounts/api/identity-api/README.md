@@ -2,11 +2,12 @@
 
 Eighteen reads: what a caller is shown as, how they want pages shown, what they agreed to, their account,
 its shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the
-keys programs sign in with, who has access to what, and how many founder numbers are taken. Beside them eleven
+keys programs sign in with, who has access to what, and how many founder numbers are taken. Beside them fourteen
 changes, and what came of each: a person's own name, the names of an account, the address it usually has things
 sent to, an address it gives up, an invitation that is made, sent again or cancelled, a member's role, a
-membership that is revoked or reinstated, and a consent that is taken back. Also what somebody reports about the
-profile of an account, and commands, which take no key: the same eleven changes, and an account that is made,
+membership that is revoked or reinstated, a consent that is taken back, and a key a program signs in with that is
+made, made anew or revoked. Also what somebody reports about the
+profile of an account, and commands, which take no key: the same fourteen changes, and an account that is made,
 suspended, given back or closed, a badge it is given or loses, a person who is made, suspended or given back, where they
 are reached, that this is proved, how they may sign in, a membership that is made, and an invitation that is
 declined. They are for the
@@ -45,6 +46,9 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/memberships/{id}/revoke` | `changes.rs`, and without one `memberships.rs` |
 | `POST /api/identity/memberships/{id}/reinstate` | `changes.rs`, and without one `memberships.rs` |
 | `POST /api/identity/consents/{id}/withdraw` | `changes.rs`, and without one `consents.rs` |
+| `POST /api/identity/api-keys` | `changes.rs`, and without one `api_key_changes.rs` |
+| `POST /api/identity/api-keys/{id}/rotate` | `changes.rs`, and without one `api_key_changes.rs` |
+| `POST /api/identity/api-keys/{id}/revoke` | `changes.rs`, and without one `api_key_changes.rs` |
 | `GET /api/identity/account-management/attempts`, for an `action` that is one of these | `changes.rs` |
 | `POST /api/identity/accounts/{accountId}/profile-reports` | `reports.rs` |
 | `POST /api/identity/accounts` | `account_commands.rs` |
@@ -65,14 +69,15 @@ tables and write the same events and receipts, so requests may be split between 
 
 The host relays the rest:
 
-1. Every other write: adding or changing an address, how somebody wants pages shown, giving a consent and which text of one is in force, what an account may do beyond its role, and making a key,
-   making it anew and revoking it.
+1. Every other write: adding or changing an address, how somebody wants pages shown, giving a consent and which
+   text of one is in force, and what an account may do beyond its role.
 2. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
 3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
    TypeScript API knows. One nobody knows is answered here.
 4. `GET /api/identity/consents/terms-of-service`.
 5. `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}`, with the grant and revoke it belongs to.
+6. `POST /api/identity/api-keys/resolve`.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
@@ -117,10 +122,10 @@ and the question after it are answered by the same host.
 10. The founders' count holds no account. It is told to every caller with a session or a grant, and to
     nobody without: `anonymousRoutes` in `context.json` does not name it.
 
-What proves a key is never read. It is in `identity_api_key_secrets`, on which the host's login needs nothing,
-and in the key's stream, of which only the kind, the time and the author of its events are read. A key is
-known by its first twelve characters. A test holds the columns that are read, and that no statement for keys or
-the hub names that table or what an event says.
+None of these reads what proves a key. That is in `identity_api_key_secrets`, and in the key's stream, of which
+only the kind, the time and the author of its events are read here. A key is known by its first twelve characters.
+A test holds the columns that are read, and that no statement for reading keys or the hub names that table or what
+an event says.
 
 Who is a platform administrator is decided in one place, `Acting::is_platform_admin` of `native-api-mounts`,
 from what the host resolved for the request: a member with that role who signed in. An agent acts for the
@@ -135,6 +140,7 @@ the same request again, or asks `attempts` what came of it.
    addresses of an account need `accounts.manage`, and an invitation and a membership need `memberships.manage`.
    All of them are those of the account the caller acts for, whatever their role. A consent is for who gave it.
    One they gave for an account needs `accounts.manage` or `security.manage` there as well, or `platform-admin`.
+   A key a program signs in with needs `security.manage`, and is made, made anew and revoked by whose it is.
 2. The key counts for the caller's user, account and tenant. Its receipt has a stream of its own, whose name
    is a digest of those four, so the key itself is stored nowhere.
 3. The change and its receipt are stored in one transaction, so there is never one without the other. The
@@ -198,13 +204,26 @@ A consent has rules of its own:
    consent.
 5. The body is not looked at.
 
+A key a program signs in with has rules of its own:
+
+1. The host makes the secret of 18 random bytes and tells it once, to the request that makes the key or makes it
+   anew. The same request again, and `attempts`, say `committed-secret-unrecoverable` instead: whoever lost that
+   answer makes the key anew with another `Idempotency-Key`.
+2. Only the SHA-256 digest of the secret is stored, in the key's stream and in `identity_api_key_secrets`, together
+   with its first twelve characters. The row there, the events and the receipt are stored in one transaction.
+3. The secret and its digest are in no log and no failure.
+4. The id of a new key is made of the attempt. `userId` may be left out, and so may the name.
+5. What was made anew or revoked opens nothing from then on. A revoked key is not made anew, and revoking it once
+   more stores a receipt and no event.
+6. No page is named that waits for a new key or one made anew.
+
 | What came of it | Status of a change | Answer |
 | --- | --- | --- |
 | It is stored, now (`newlyCommitted`) or by an earlier request with the key | 200 | `committed`, with the receipt, the version now, and a page that waits for it |
 | The key was used for another request of the same kind | 409 | `conflict`, `attempt-hash-conflict` |
 | Another change was first, or held on to the history for over 2 seconds, or Marketplace has not said that it takes no more grants for a membership | 409 | `conflict`, `owner-version-conflict` |
-| The person was never made; the account was never made or is closed; the address is not one of the account's, or was given up and is to be used; the invitation was never made or came to another end; the role is above the caller's, or for a member who was revoked | 409 | `conflict`, `owner-state-conflict` |
-| The invitation is over, or no longer waits and is sent again; the account it is for has no history; a member is to be reinstated who was never revoked | 409 | `conflict`, `conflict` |
+| The person was never made; the account was never made or is closed; the address is not one of the account's, or was given up and is to be used; the invitation was never made or came to another end; the role is above the caller's, or for a member who was revoked; the key to be revoked was never made | 409 | `conflict`, `owner-state-conflict` |
+| The invitation is over, or no longer waits and is sent again; the account it is for has no history; a member is to be reinstated who was never revoked; a key is to be made anew that was never made or was revoked | 409 | `conflict`, `conflict` |
 | The account would have no owner | 409 | `conflict`, `last-active-owner` |
 | Another consent counts for the same subject and policy | 409 | `conflict`, `current-consent` |
 | The body is not such a request | 400 | `not-recorded`, `validation-failed` |
@@ -216,7 +235,7 @@ A consent has rules of its own:
 
 `attempts` answers 200 whatever came of it: `committed`, `indeterminate`, or `not-recorded` when there is no such
 receipt, the question is not whole, or it is not the caller's to ask. Only `action` and `target`, once each, make
-a whole question, and for `create-invitation` there is no `target`.
+a whole question, and for `create-invitation` and `create-api-key` there is no `target`.
 
 A transaction waits up to 2 seconds for a lock, and a statement in it runs up to 5. A caller who leaves does not
 end a change that was begun. Where this differs from the TypeScript:
@@ -249,7 +268,8 @@ UUID, `reason`, one of seven, and `details`, up to 1,000 UTF-16 units or `null`.
 
 A command takes no key, so it is carried out once for each request that finds it can be. It reads the history of
 what it is about, decides, and stores one event at the version it decided on, in one transaction with nothing else.
-Who loses the answer reads what is there now.
+Of a key that is made or made anew there are two events, and what is kept of its secret is stored with them. Who
+loses the answer reads what is there now, and makes a key anew whose secret was in it.
 
 | Who may | What |
 | --- | --- |
@@ -260,7 +280,7 @@ Who loses the answer reads what is there now.
 | `platform-admin`, and the person with `security.manage` | Says how that person may sign in |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes a membership, in a role that is not above their own, and declines an invitation |
 
-The eleven changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
+The fourteen changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
 refused, as above.
 
 | Who may | What |
@@ -269,6 +289,7 @@ refused, as above.
 | `platform-admin`, and whoever has `accounts.manage` in the account | Changes the names of an account, chooses its usual address and gives one up |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes, sends again and cancels an invitation, and changes, ends and gives back a membership. No role above their own, before or after |
 | Who gave it, for an account only while they still manage it | Takes back a consent |
+| `platform-admin`, and the person with `security.manage` | Makes a key for that person, makes it anew and revokes it |
 
 | What came of it | Status | Answer |
 | --- | --- | --- |
@@ -281,7 +302,7 @@ refused, as above.
 | That wallet cannot be read | 503 | `account_close_wallet_unavailable` |
 | Another consent counts for the same subject and policy | 409 | `consent_superseded`, or `conflict` where another was first |
 | Another person has the e-mail address or phone | 409 | `contact_method_in_use` |
-| The invitation, the membership, the consent or the account it is for is nobody's | 404 | `not_found` |
+| The invitation, the membership, the consent, the key or the account or person it is for is nobody's | 404 | `not_found` |
 
 1. An account's id is `acc_` and up to 128 letters, digits, `_` and `-`. One without a `displayName` is shown under
    its `name`.
@@ -293,7 +314,7 @@ refused, as above.
    membership that changes with a key. A command for an account or a membership holds the account's lock.
 6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent
    taken back already are 200 and store nothing. Any other change that is so already is 400.
-7. Whose a membership, an invitation or a consent is, is looked up in its row first. The projection for memberships
+7. Whose a membership, an invitation, a consent or a key is, is looked up in its row first. The projection for memberships
    and the one for consents are believed when an event is stored as they are for a change with a key.
 8. Nobody can sign in to a closed account, so one is closed only once its wallet is empty. What is in it is asked of
    Settlement first, from the wallet's own events, so money of a moment ago counts. An active hold, a refund to a card
@@ -416,7 +437,9 @@ To change anything it needs:
    The login for `DATABASE_URL_MARKETPLACE` needs those three as well. To suspend an account or a person, to give
    one back or to close an account it needs the same three in both.
 5. To make a person and to say where one is reached, `SELECT` on `identity_user_emails` and `identity_user_phones`.
-6. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events`,
+6. To make a key, make it anew and revoke it, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `identity_api_key_secrets`.
+7. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events`,
    `settlement_wallet_funding_kept_facts` and `settlement_payout_pages`.
 
 ## What it refuses and what it keeps

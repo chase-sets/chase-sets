@@ -7,7 +7,7 @@ use crate::{
     products::{Chosen, in_order},
     refusal::{Stop, members, text},
 };
-use chase_sets_api_mounts::{Answer, Call, Failed, Limit, Limiter, Limits, rows::unread};
+use chase_sets_api_mounts::{Answer, Call, Failed, Limit, Limiter, Limits, coerce, rows::unread};
 use chase_sets_event_store::{NewEvent, Param, Pool, Row, Session, Type, column, create_id};
 use chase_sets_projection_runner::{js, postgres::row::node_row, time};
 use discovery_seller_overlay::{collation::EnglishOfferCollation, projection::OfferCollation};
@@ -101,7 +101,7 @@ fn address(call: &Call) -> String {
 pub fn guest(call: &Call) -> Option<String> {
     let guest = call.header(GUEST)?;
     let guest = js::trim(&guest);
-    guest.starts_with("anon_").then(|| guest.to_owned())
+    coerce::is_guest(guest).then(|| guest.to_owned())
 }
 
 fn no_guest() -> Answer {
@@ -347,6 +347,35 @@ mod tests {
     use chase_sets_api_mounts::{Body, Commits, Params, Query};
     use http::{HeaderMap, HeaderValue};
 
+    fn call(headers: HeaderMap) -> Call {
+        Call {
+            caller: None,
+            params: Params::default(),
+            query: Query::parse(None),
+            headers,
+            body: Body::empty(),
+            trace: None,
+            commits: Commits::default(),
+        }
+    }
+
+    #[test]
+    fn a_guest_has_a_name_after_the_prefix() {
+        for (header, named) in [
+            (" anon_1 ", Some("anon_1")),
+            ("anon_ 1", None),
+            ("anon_", None),
+            ("anon_ ", None),
+            ("guest_1", None),
+            ("", None),
+        ] {
+            let headers =
+                HeaderMap::from_iter([(GUEST.parse().unwrap(), HeaderValue::from_static(header))]);
+            assert_eq!(guest(&call(headers)).as_deref(), named, "{header:?}");
+        }
+        assert_eq!(guest(&call(HeaderMap::new())), None);
+    }
+
     #[test]
     fn an_address_is_the_first_one_named() {
         for (headers, told) in [
@@ -372,16 +401,7 @@ mod tests {
             let headers = headers
                 .iter()
                 .map(|&(name, value)| (name.parse().unwrap(), HeaderValue::from_static(value)));
-            let call = Call {
-                caller: None,
-                params: Params::default(),
-                query: Query::parse(None),
-                headers: headers.collect::<HeaderMap>(),
-                body: Body::empty(),
-                trace: None,
-                commits: Commits::default(),
-            };
-            assert_eq!(address(&call), told);
+            assert_eq!(address(&call(headers.collect())), told);
         }
     }
 

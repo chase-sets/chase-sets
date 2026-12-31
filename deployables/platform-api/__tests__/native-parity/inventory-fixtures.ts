@@ -443,13 +443,19 @@ const skuRows: readonly Row[] = [
   sku(85, { ...matching, facts: {} }),
   sku(86, { ...matching, listing: resembling }),
   sku(87, { ...matching, listing: resembling, refused_product_ids: "{555}" }),
+  // TCGplayer was asked about these often.
+  sku(88, { ...matching, listing: resembling, attempts: 7 }),
+  sku(89, { ...matching, listing: resembling, attempts: 8 }),
+  sku(90, { ...matching, facts: {}, attempts: 8 }),
+  sku(91, { ...matching, listing: resembling, attempts: 8, ignored: true }),
+  sku(92, { ...matching, attempts: 8 }),
   // Its card has nothing to choose.
   sku(1000, { catalog_item_id: card(cards.plain) }),
   sku(77, { account_id: accounts.stranger, ...matching, facts: {} }),
   sku(77, { account_id: accounts.recovery, state: "matched", reason: null, product_id: product(cards.whole) }),
 ];
 /** How many of the owner's there are of each kind. */
-export const linked = { matched: 1, needsYou: 4, awaitingForm: 1, excluded: 4, matching: 3 } as const;
+export const linked = { matched: 1, needsYou: 4, awaitingForm: 1, excluded: 7, matching: 5 } as const;
 const productReference = (key: string, of: number, options: unknown = raw): Row => ({
   provider_key: "tcgplayer",
   external_key: key,
