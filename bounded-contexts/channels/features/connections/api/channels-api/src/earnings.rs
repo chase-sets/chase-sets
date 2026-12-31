@@ -16,8 +16,12 @@ pub use self::{
     postage::LABELS,
 };
 
-use crate::{coded, refused, safe, unkept};
-use chase_sets_api_mounts::{Answer, Caller, Failed, Query, coerce, rows};
+use crate::{
+    NAME, coded, refused,
+    routes::{FULFILLMENT, INVENTORY, ORDERING, SETTLEMENT},
+    safe, unkept,
+};
+use chase_sets_api_mounts::{Answer, Caller, Failed, Hosted, Query, coerce, rows};
 use chase_sets_event_store::{Pool, room};
 use chase_sets_projection_runner::js;
 use costs::Costs;
@@ -35,11 +39,25 @@ pub struct Books {
     pub settlement: Pool,
 }
 
+impl Books {
+    pub fn of(hosted: &Hosted) -> Self {
+        Self {
+            channels: hosted.database(NAME),
+            fulfillment: hosted.database(FULFILLMENT),
+            inventory: hosted.database(INVENTORY),
+            ordering: hosted.database(ORDERING),
+            settlement: hosted.database(SETTLEMENT),
+        }
+    }
+}
+
 /// `saleEarningsPermissions`
-const NEEDS: [&str; 3] = ["orders.view", "inventory.view", "payouts.view"];
+pub const NEEDS: [&str; 3] = ["orders.view", "inventory.view", "payouts.view"];
 
 /// `earningsPeriods`
 const PERIODS: [i64; 3] = [7, 30, 90];
+/// `defaultEarningsPeriod`
+pub const USUAL: f64 = 30.0;
 
 /// `pageSize`
 const ROWS: i64 = 20;
@@ -182,11 +200,14 @@ fn dollars(cents: Option<f64>) -> Option<String> {
     cents.map(|cents| js::to_fixed_2(cents / 100.0 + 0.0))
 }
 
-/// `earningsPage`
 fn page(query: &Query) -> Option<(i64, i64)> {
-    let days = query.get("days").map_or(30.0, coerce::number_of);
+    let number = |name: &str, usual| query.get(name).map_or(usual, coerce::number_of);
+    page_of(number("days", USUAL), number("offset", 0.0))
+}
+
+/// `earningsPage`
+pub fn page_of(days: f64, offset: f64) -> Option<(i64, i64)> {
     let days = safe(days).filter(|days| PERIODS.contains(days))?;
-    let offset = query.get("offset").map_or(0.0, coerce::number_of);
     let offset = safe(offset).filter(|offset| (0..=MOST).contains(offset))?;
     Some((days, offset))
 }
@@ -203,7 +224,7 @@ pub async fn told_of(books: &Books, caller: &Caller, query: &Query) -> Result<An
     Ok(unkept(answer, "no-store"))
 }
 
-async fn read(books: &Books, caller: &Caller, days: i64, offset: i64) -> Result<Value, Failed> {
+pub async fn read(books: &Books, caller: &Caller, days: i64, offset: i64) -> Result<Value, Failed> {
     let account = caller.account_id.as_str();
     let connections = channel::Connections::of(&books.channels, account).await?;
     let stamp = stamp::read(&mut books.channels.session().await?, account).await?;

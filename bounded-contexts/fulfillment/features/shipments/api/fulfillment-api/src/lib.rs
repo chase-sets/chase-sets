@@ -3,6 +3,7 @@
 //! README.md lists the routes, those left to the TypeScript, and the database access they need.
 
 mod actions;
+pub mod agents;
 mod changes;
 mod command_center;
 mod evidence;

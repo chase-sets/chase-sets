@@ -20,12 +20,12 @@ use chase_sets_object_storage::Bucket;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
-const BOUGHT: &str = "/api/marketplace/account/shipments";
-const ONE_BOUGHT: &str = "/api/marketplace/account/shipments/{id}";
-const SOLD: &str = "/api/marketplace/account/sales/shipments";
+pub(crate) const BOUGHT: &str = "/api/marketplace/account/shipments";
+pub(crate) const ONE_BOUGHT: &str = "/api/marketplace/account/shipments/{id}";
+pub(crate) const SOLD: &str = "/api/marketplace/account/sales/shipments";
 const COMMAND_CENTER: &str = "/api/marketplace/account/sales/shipments/command-center";
 const PACKING_SLIPS: &str = "/api/marketplace/account/sales/shipments/packing-slips";
-const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
+pub(crate) const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
 const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-recovery";
 const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
 const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
@@ -42,11 +42,11 @@ const PACK_PACKAGE: &str =
     "/api/marketplace/account/sales/channel-postage/packages/{packageId}/pack";
 const SHIP_PACKAGES: &str = "/api/marketplace/account/sales/channel-postage/packages/ship";
 const RETRY_TRACKING: &str = "/api/marketplace/account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry";
-const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
+pub(crate) const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
 const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
-const INTAKE: &str = "/api/marketplace/operations/return-intake";
-const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
+pub(crate) const INTAKE: &str = "/api/marketplace/operations/return-intake";
+pub(crate) const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
 const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
 const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
 const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
@@ -63,7 +63,7 @@ const CATALOG: &str = "catalog";
 const CHANNELS: &str = "channels";
 const IDENTITY: &str = "identity";
 const INVENTORY: &str = "inventory";
-const ORDERING: &str = "ordering";
+pub(crate) const ORDERING: &str = "ordering";
 /// The list a guest sells from, which Checkout's server names.
 const GUEST_LIST: &str = "x-checkout-anonymous-sell-list-id";
 /// What the session of a guest who buys may do. No other session has it.

@@ -35,6 +35,7 @@ macro_rules! rows_incomplete {
     };
 }
 
+pub mod agents;
 mod alerts;
 mod attention;
 mod cases;

@@ -1,8 +1,12 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { PlatformApiContextName } from "../../src/config";
 import { sameKept } from "./agent-call-logs";
 import { call, expected, same } from "./agent-calls";
+import { minted } from "./agent-operators";
 import type { Bench } from "./bench";
-import type { CallerName } from "./callers";
+import { accounts, id, insert, type CallerName } from "./callers";
 import type { Answers, Ask } from "./compare";
+import { sides } from "./databases";
 
 export type Row = Readonly<Record<string, unknown>>;
 
@@ -105,3 +109,67 @@ export const pagesOf = (total: number, most: number): readonly (readonly [Row, s
     [{ offset: -1 }, "offset must be a non-negative integer."],
   ];
 };
+
+let granted = 0;
+/** An agent of the owner's that was granted these scopes. */
+export async function agentWith({ databases }: Bench, ...scopes: readonly string[]) {
+  const secret = `ucp_at_${randomBytes(24).toString("base64url")}`;
+  minted.push(secret);
+  granted += 1;
+  for (const side of sides)
+    await insert(databases.on(side, "identity"), "identity_linked_platform_authorizations", {
+      authorization_id: id("upa", 970 + granted),
+      platform_profile_url: "https://agent.example.test/profile",
+      client_id: "parity-reader",
+      user_id: id("usr", 1),
+      account_id: accounts.owner,
+      scopes,
+      status: "active",
+      access_token_hash: createHash("sha256").update(secret).digest("hex"),
+      access_token_expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      granted_at: "2026-12-01T00:00:00.000Z",
+    });
+  return { authorization: `Bearer ${secret}` };
+}
+
+/** Does something while nobody finds a table. */
+export async function without(
+  { databases }: Bench,
+  context: PlatformApiContextName,
+  table: string,
+  during: () => Promise<unknown>,
+) {
+  const rename = async (from: string, to: string) => {
+    for (const side of sides) await databases.on(side, context).query(`ALTER TABLE ${from} RENAME TO ${to}`);
+  };
+  await rename(table, "parity_gone");
+  try {
+    await during();
+  } finally {
+    await rename("parity_gone", table);
+  }
+}
+
+/** Asks each of these under each setting. Those that are `left` are answered by the TypeScript API. */
+export async function underSettings(
+  { compare, restart }: Bench,
+  asks: Readonly<Record<string, Ask>>,
+  settings: readonly (readonly [name: string, setting: Readonly<Record<string, string>>, left: readonly string[]])[],
+) {
+  for (const [name, setting, left] of settings) {
+    await restart(setting);
+    for (const [what, ask] of Object.entries(asks))
+      await same(compare, `the ${what} ${name}`, 200, ask, left.includes(what) ? { relayed: true } : {});
+  }
+  await restart();
+}
+
+/** No log says who somebody is, how they are reached or what only one side of a sale may see. */
+export async function logs({ compare, fixture, hosts }: Bench) {
+  for (const [name, text] of [
+    ["the logs", hosts.logs()],
+    ["what was exported", hosts.exported()],
+  ] as const)
+    for (const one of [...fixture.secrets, ...minted])
+      compare.note(name, text.includes(one) ? "holds what it must not" : null);
+}

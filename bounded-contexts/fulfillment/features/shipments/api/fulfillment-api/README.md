@@ -69,6 +69,25 @@ The host relays the rest: the other changes, the carrier's webhook, and
 
 A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers these tools and one address with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool or address                                               | Route under `/api/marketplace`                                        |
+| ------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `fulfillment.list-shipments`                                  | `/account/shipments`, or `/account/sales/shipments` for `side` `sale` |
+| `fulfillment.get-tracking`                                    | `/account/shipments/{id}`, or else `/account/sales/shipments/{id}`    |
+| `chase-sets://fulfillment/{accountId}/shipments/{shipmentId}` | the same                                                              |
+| `fulfillment.get-channel-shipping-preferences`                | `/account/sales/channel-shipping-preferences`                         |
+| `fulfillment.get-return-intake-queue`, for operators          | `/operations/return-intake`                                           |
+| `fulfillment.resolve-return-intake`, for operators            | `/operations/return-intake/resolve`                                   |
+
+The first 50 shipments of a list are told. A parcel is told as how far it has come, with the carrier's events; the
+address tells all that the side of it which asks may see. That no return is expected under an identifier, or more than
+one, is told as an `outcome` and not as a failure.
+
 ## Who may read what
 
 1. Every route but the two setups, those of a facility and the two of an operator needs `fulfillment.view`

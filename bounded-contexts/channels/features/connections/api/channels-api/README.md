@@ -63,6 +63,13 @@ credential.
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers `channels.get-sale-earnings` with what `GET /api/channels/sale-earnings` finds, and says
+whose it is. The [host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who
+may call it, and answers it only while that route is native. It needs `orders.view`, `inventory.view` and `payouts.view`,
+as the route does.
+
 ## Who may read and change what
 
 1. Every read needs `channels.view` and tells only of the session's account. Another account's connection

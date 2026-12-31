@@ -289,6 +289,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
 | `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
+| `POST /mcp`: `tools/call` of the tools that [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-read), [Channels](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#what-agents-read), [Platform Operations](../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api/README.md#what-agents-read) and its [reads over all contexts](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#what-agents-read) read for | What an account is sent and sends, how it ships, what its sales earned and its support requests, and for operators what arrives at a facility and what offers bring |
+| `POST /mcp`: `resources/read` of a shipment, a support request and what offers bring | The same of one of them |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
 1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
@@ -338,8 +340,10 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
 `native-agent-identity-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
-`native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts` and
-`native-agent-inventory-parity.test.ts` compare both hosts.
+`native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
+`native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
+`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
+`native-agent-economics-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 

@@ -89,6 +89,7 @@ const LIVE_EXPORT: &str = include_str!("../../../../outbound-sync/domain/live-ex
 const ORDER_PULL: &str = include_str!("../../../../outbound-sync/domain/order-pull-codec.ts");
 const CONNECTOR_ROUTES: &str = include_str!("../../../../connector-feed/api/routes.ts");
 const EARNINGS_ROUTES: &str = include_str!("../../../../sale-earnings/api/route.ts");
+const EARNINGS_AGENTS: &str = include_str!("../../../../sale-earnings/api/mcp.ts");
 const EARNINGS: &str = include_str!("../../../../sale-earnings/api/runtime.ts");
 const SOLD: &str = include_str!("../../../../sale-earnings/read-model/sales.ts");
 const EARNED: &str = include_str!("../../../../sale-earnings/domain/earnings.ts");
@@ -173,6 +174,12 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            EARNINGS_AGENTS,
+            "export function createSaleEarningsMcpHandlers(",
+            "",
+            0x8d0d_2891_7dc7_2340,
+        ),
         (
             API,
             "app.use(\"*\", async (c, next) => {",
