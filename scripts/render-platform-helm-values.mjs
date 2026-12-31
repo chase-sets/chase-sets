@@ -510,9 +510,7 @@ export const doksStagingNativeProjectionGroups = [
   // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
   "sold-quantity",
   "quantity-claims",
-  // The stock an order reserves, and what each channel should show of a listing. `desired-state` waits for the four
-  // groups that write down what it decides on.
-  "order-reserve",
+  // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
   "desired-state",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
