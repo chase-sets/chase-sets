@@ -66,7 +66,10 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 1. A policy is made as a draft with an id of its own, and changed whole. A number that the body leaves out is
    zero and a list is empty. A value that needs a signature or insurance is the usual one when it is left out,
    and none when it is null.
-2. The policy in force is retired by an append of its own after the new one is activated.
+2. An activation and the retirement of every policy in force are one append, all of it or nothing. What is in
+   force is read from the policies' own events, as the table may not show the last activation yet. Every other
+   policy that is not retired has to be at the version that was read. When one is not, all is read again, five
+   times at most, so of two activations at once the later one stays.
 3. A copy is a new draft with what the policy's page says.
 4. There is no key to send with a change. A policy that is made twice is there twice.
 5. A preview stores nothing. It takes any number, as a plan does, and does not say what is wrong with a policy.
@@ -98,7 +101,8 @@ yet. For the reads its login needs `SELECT` in Ordering on:
 2. `ordering_payment_deadline_inputs`, `ordering_fulfillment_cancellation_inputs` and
    `ordering_offer_acceptance_inputs`.
 3. `ordering_order_refund_timeline_pages`, `ordering_order_refund_totals`,
-   `ordering_order_support_money_pages` and `ordering_order_hold_reconciliations`.
+   `ordering_order_support_money_pages`, `ordering_order_hold_reconciliations` and
+   `ordering_order_payment_disputes`.
 4. `ordering_order_review_opportunity_pages`, `ordering_order_review_opportunity_sources` and
    `ordering_order_review_shipment_sources`.
 5. `ordering_postage_policy_pages` and `ordering_postage_policy_history`.

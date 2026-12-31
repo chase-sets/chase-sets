@@ -34,6 +34,8 @@ import {
   PREVIEW_POSTGRES_CA,
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
+  DELIVERY_ADMISSION_LEASE,
+  DELIVERY_RETRY_MS,
   createHostAdmission,
   createHostAdmissionWaitProbe,
   admittedHostPort,
@@ -74,6 +76,7 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
   sharedGroupAppends,
+  sharedGroupAsksStripe,
   sharedGroupFurtherContexts,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
@@ -872,7 +875,7 @@ describe("Discovery category host configuration", () => {
       };
     };
     const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
-    expect(names).toContain("csat-outcome");
+    expect(names).toContain("market-trades");
     for (const name of names) {
       const members = multiSourceMembers(name);
       const handlerKind = sharedGroupReacts(name) ? ("reaction" as const) : ("projection" as const);
@@ -1363,6 +1366,7 @@ describe("Discovery category host configuration", () => {
       "offer-accept",
       "offer-batch-end",
       "offer-work",
+      "channel-sold",
       "collision-case",
       "measure-publish",
       "order-page",
@@ -1389,10 +1393,13 @@ describe("Discovery category host configuration", () => {
       "buyer-instrument",
       "instrument-check",
       "account-closure",
+      "dispute-submit",
       "listing-supply",
       "repricing-signal",
       "observe-retry",
       "listing-stock",
+      "sold-quantity",
+      "quantity-claims",
       "desired-state",
       "cancel-refund",
       "support-refund",
@@ -2661,6 +2668,66 @@ describe("Discovery category host admission", () => {
     await first;
     expect(ran).toBe(0);
     expect(calls).toEqual([acquire, "release 1"]);
+  });
+
+  it("asks again while another worker has the admission, when it is told how often", async () => {
+    vi.useFakeTimers();
+    try {
+      let free = false;
+      const { calls, port } = leases({ acquire: () => free });
+      const options = { leaseName: DELIVERY_ADMISSION_LEASE, elsewhereRetryMs: DELIVERY_RETRY_MS };
+      const admission = createHostAdmission(port, "worker-a", options);
+      const ran: string[] = [];
+      const pass = admission.pass(live(), "mail", async () => ran.push("mail"));
+      await vi.advanceTimersByTimeAsync(3 * DELIVERY_RETRY_MS);
+      const asked = `acquire ${DELIVERY_ADMISSION_LEASE} worker-a 90000`;
+      expect(calls).toEqual([asked, asked, asked, asked]);
+      expect(ran).toEqual([]);
+      free = true;
+      await vi.advanceTimersByTimeAsync(DELIVERY_RETRY_MS);
+      await expect(pass).resolves.toEqual({ admitted: true, value: 1 });
+      expect(calls).toEqual([asked, asked, asked, asked, asked, "release 1"]);
+      // Nothing asks any more.
+      await vi.advanceTimersByTimeAsync(10 * DELIVERY_RETRY_MS);
+      expect(calls).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops asking for another worker's admission at its bound, keeping its place, and when it is cancelled", async () => {
+    vi.useFakeTimers();
+    try {
+      let free = false;
+      const { calls, port } = leases({ acquire: () => free });
+      const admission = createHostAdmission(port, "worker-a", { turnWaitMs: 1_000, elsewhereRetryMs: 250 });
+      const order: string[] = [];
+      const run = (name: string, signal = live()) =>
+        admission.pass(signal, name, async () => {
+          order.push(name);
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        });
+      const early = run("early");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(early).resolves.toEqual({ admitted: false });
+      const cancel = new AbortController();
+      const cancelled = expect(run("cancelled", cancel.signal)).rejects.toThrow("cancelled");
+      await vi.advanceTimersByTimeAsync(300);
+      cancel.abort();
+      await cancelled;
+      const before = calls.length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls).toHaveLength(before);
+      expect(order).toEqual([]);
+      // Among those that then wait for a pass of this worker, the one that asked first goes first.
+      free = true;
+      const passes = [run("first"), run("late"), run("early")];
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.all(passes);
+      expect(order).toEqual(["first", "early", "late"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops waiting for the other projection's turn at its bound and reports contention", async () => {
@@ -4072,6 +4139,98 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
+  it("gives the host the Stripe account with a group that asks Stripe, and never without one", () => {
+    const secretKey = "sk_test_fixture";
+    const environment = (name: NativeSharedGroupName, contexts: string[], stripe?: { secretKey: string }) => {
+      const own = Object.fromEntries(
+        contexts.map((context) => [context, url(`cs_production_${context}`, `chase_sets_production_${context}`)]),
+      );
+      return categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, ...own }, false, [name]),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { [name]: "/tmp/x/group-0.sock" },
+        undefined,
+        () => false,
+        [],
+        stripe,
+      );
+    };
+    expect(environment("dispute-submit", ["payments"], { secretKey }).NATIVE_STRIPE_SECRET_KEY).toBe(secretKey);
+    for (const missing of [undefined, { secretKey: "" }])
+      expect(() => environment("dispute-submit", ["payments"], missing)).toThrow("refused");
+    expect(Object.keys(environment("payment-email", ["payments"], { secretKey }))).not.toContain(
+      "NATIVE_STRIPE_SECRET_KEY",
+    );
+    // The host's own list of the groups that ask Stripe.
+    const registry = readFileSync(new URL("../native/src/projections/shared.rs", import.meta.url), "utf8");
+    const paid = /pub const PAID: &\[&str\] = &\[([^\]]*)\];/u.exec(registry)?.[1];
+    expect([...paid!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(
+      (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(sharedGroupAsksStripe),
+    );
+  });
+
+  it.each([undefined, "http://stripe.example.test", "https://stripe.example.test"])(
+    "hosts the group that sends dispute evidence only beside an account the host takes: %s",
+    async (apiBaseUrl) => {
+      if (process.platform === "win32") return;
+      const taken = apiBaseUrl === "https://stripe.example.test";
+      const root = await socketRoot();
+      const { children, spawnProcess } = fakeSpawn();
+      const errors: unknown[][] = [];
+      const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+      const { createServer } = await import("node:net");
+      const { startup } = await nativeStartup();
+      const starting = startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [categoryGroup()],
+        urls: { ...urls, payments: url("cs_production_payments", "chase_sets_production_payments") },
+        control: { query: async () => ({ rows: [] }) } as never,
+        logger: recording,
+        shared: ["dispute-submit"],
+        commitWakes: () => false,
+        ...(apiBaseUrl ? { stripe: { secretKey: "sk_test_fixture", apiBaseUrl } } : {}),
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          readyTimeoutMs: 5_000,
+          sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
+        },
+      });
+      await waitFor(() => children.length === 1, 5_000);
+      const { env } = children[0]!;
+      const disputes = env.NATIVE_HOST_DISPUTE_SUBMIT_SOCKET;
+      expect(disputes !== undefined).toBe(taken);
+      expect(env.NATIVE_STRIPE_SECRET_KEY).toBe(taken ? "sk_test_fixture" : undefined);
+      const servers = [env.DISCOVERY_CATEGORY_SOCKET, ...(disputes ? [disputes] : [])].map((socket) => {
+        const server = createServer((client) => client.on("error", () => {}).end());
+        return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
+      });
+      await Promise.all(servers.map(({ listening }) => listening));
+      const native = await starting;
+      if (native.state !== "native") throw new Error("expected native");
+      expect(Object.keys(native.sharedDispatches)).toEqual([]);
+      // With an account the host is given the group, and only this fixture's silent socket refuses it.
+      expect(errors).toEqual([
+        [
+          expect.stringContaining("TypeScript runner keeps the group"),
+          expect.objectContaining({
+            type: "discovery-dispute-submit-host.boot_refused",
+            stage: taken ? "dispatcher" : "host",
+          }),
+        ],
+      ]);
+      for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
+      const stopping = native.host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    },
+  );
+
   it("keeps category native without the market group when the worker gives no indexing decision", async () => {
     if (process.platform === "win32") return;
     const root = await socketRoot();
@@ -4932,7 +5091,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, name, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(input.ebayListingLabels === undefined ? {} : { ebayListingLabels: input.ebayListingLabels }), ...(idle ? { idle } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}), ...(idle ? { idle } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, ...(selected ? { schedule: selected } : {}), urls: input.urls, logger: input.logger, admission: { ...admission,",
@@ -4946,8 +5105,14 @@ describe("platform-worker category host wiring", () => {
       "scheduling ? { admission: HOST_ADMITS, hold: scheduling.hold(name) } : { admission, logger: input.logger };",
     );
     expect(host.match(/HOST_ADMITS/gu)).toHaveLength(2);
-    // So does each job, but for those that can take a minute, which share one of their own.
-    expect(host).toContain('admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,');
+    // So does each job, but for those that can take a minute: the ones that deliver share an
+    // admission of their own, and so do the others.
+    expect(host).toContain(
+      'admission: nativeJobDelivers(name) ? deliveryAdmission : nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
+    );
+    expect(host).toContain(
+      "const deliveryAdmission = createHostAdmission(leases, input.ownerId, { leaseName: DELIVERY_ADMISSION_LEASE, elsewhereRetryMs: DELIVERY_RETRY_MS,",
+    );
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

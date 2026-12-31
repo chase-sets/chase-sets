@@ -1,4 +1,7 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
+// As in the crate itself.
+#![recursion_limit = "256"]
+
 use chase_sets_pricing_repricing_dry_run_jobs_runner::postgres::*;
 use chase_sets_projection_runner::postgres::{contexts, lane::worker_stopping};
 use serde_json::Value;

@@ -1,8 +1,8 @@
 //! The session both web hosts sign in (the `chase_sets_session` cookie, resolved by
 //! `GET /api/auth/session`) and the color mode the user chose (`chase_sets_color_mode`).
 use corten::{
-    ClientIp, Req, Signal,
-    http::{HeaderMap, HeaderValue, IntoResponse, Request, Response, header, request::Parts, uri::PathAndQuery},
+    Req, Signal,
+    http::{HeaderMap, HeaderValue, Request, Response, header, request::Parts, uri::PathAndQuery},
     middleware::{Middleware, Next},
     security::cookie,
 };
@@ -101,31 +101,11 @@ impl Asked {
 }
 
 /// Provides what a page draws from the request itself: the visitor's color mode, whether they read
-/// or wrote, and the address to come back to. Keeps every page in one layout ([`Self::one_layout`]).
+/// or wrote, and the address to come back to.
 #[derive(Clone, Copy)]
 pub struct Appearance;
 
 impl Appearance {
-    /// Reads the visitor's address for every page and every write. Corten keys a page's layout by
-    /// it once a handler takes `ClientIp` (`corten-shell`), and its runtime reloads instead of
-    /// drawing an answer whose key is not the page's own. Writes take the address for the API's
-    /// limits, so a write that answered a page which had not read it lost its result to the reload
-    /// (corten-run/corten#3810).
-    ///
-    /// A request that names no HTML in `Accept` is left alone, so a file (`robots.txt`, the favicon)
-    /// and the offline page the service worker keeps stay the same for everyone. Opened as a page,
-    /// they are answered as private.
-    #[allow(clippy::result_large_err)]
-    fn one_layout(req: &mut Request) -> Result<(), Response> {
-        let headers = req.headers();
-        let html = |accept: &HeaderValue| accept.to_str().is_ok_and(|types| types.contains("text/html"));
-        let page = headers.contains_key("corten") || headers.get_all(header::ACCEPT).iter().any(html);
-        if page || !req.method().is_safe() {
-            ClientIp::of(req).map_err(IntoResponse::into_response)?;
-        }
-        Ok(())
-    }
-
     // Only the document that actually read Identity can reuse the time zone for a seller form.
     // Later visits must not draw a date using a stale zone from the display cache.
     fn remember_zone(parts: &Parts, zone: String) {
@@ -144,10 +124,7 @@ impl Appearance {
 }
 
 impl Middleware for Appearance {
-    async fn call(&self, mut req: Request, next: impl Next) -> Response {
-        if let Err(refused) = Self::one_layout(&mut req) {
-            return refused;
-        }
+    async fn call(&self, req: Request, next: impl Next) -> Response {
         if let Some(signal) = req.extensions().get::<Signal>() {
             signal.provide(ColorMode::visitor(req.headers()));
             signal.provide(if req.method().is_safe() { Asked::Read } else { Asked::Write });

@@ -24,7 +24,8 @@ import {
   createInventoryExternalChannelSaleRuntime,
   type InventoryExternalChannelSaleServices,
 } from "../../features/channel-sales/api/runtime";
-import type { RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
+import { cancelExternalChannelSale } from "../../features/channel-sales/api/cancellation";
+import type { CancelExternalChannelSale, RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
 import {
   createInventoryImportBatchRuntime,
   type InventoryConnectorLiveSnapshot,
@@ -266,6 +267,16 @@ export function createInventoryExternalChannelSaleRecorderForPool(
   return createInventoryExternalChannelSaleRuntime(deps, holdCollisions).bind(context);
 }
 
+/** The same for the cancellation of a sale that recorder recorded. */
+export function createInventoryExternalChannelSaleCancellationForPool(
+  pool: PgTransactionalPool,
+  context: EventStoreContext,
+  consumerPool?: PgTransactionalPool,
+): CancelExternalChannelSale {
+  const eventStore = createInventoryEventStore(pool, consumerPool).stockReservations.persistence;
+  return (command) => cancelExternalChannelSale({ eventStore, db: pool }, command, context);
+}
+
 export function createInventoryServices(
   pool: PgTransactionalPool,
   ports: InventoryHostPorts = {},
@@ -372,12 +383,12 @@ export function createInventoryStockAuthorityForPool(pool: PgTransactionalPool, 
     invalidateStock: reservations.invalidateStock,
     async settleInboundSale(evidenceId: string) {
       const result = await pool.query<{
-        payload: { command: RecordExternalChannelSaleCommand; context: EventStoreContext };
+        payload: { command: RecordExternalChannelSaleCommand; context: EventStoreContext; listingId?: string };
       }>("SELECT payload FROM event_owner_stream_inbound_evidence WHERE evidence_id = $1", [evidenceId]);
       if (result.rows.length !== 1) throw new Error("Inventory inbound sale evidence unavailable.");
-      const { command, context } = result.rows[0].payload;
+      const { command, context, listingId } = result.rows[0].payload;
       const services = createInventoryServices(pool, { stockReservationConsumerPool: consumerPool });
-      return services.channelSales.record(command, context);
+      return services.channelSales.record({ ...command, ...(listingId !== undefined ? { listingId } : {}) }, context);
     },
   };
 }

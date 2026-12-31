@@ -9,6 +9,16 @@ A sale has a key: the provider, the seller's connection and the order line. One 
 is one sale. `record` answers with the committed sale, by this command or by the
 same one before, or says that the key is another sale's.
 
+`postgres::cancel` records that the channel cancelled a sale, as Inventory's
+`cancelExternalChannelSale` does, so that Marketplace can give the units back to the
+listing they came from. See below.
+
+A command can say which listing the channel sold it from. The change of the item's
+stock then names the listing, the sale and when it was sold, so that Marketplace can
+take the units off that listing. The listing is no part of the sale: a retry that
+names another one, or none, is the same sale. It is kept beside the command in the
+pending evidence, where the first one given stays.
+
 The caller gives the command and nothing else. Every event is written for the
 command's account, in the tenant Inventory keeps its items in (`tnt_identity`), by
 `usr_channels_worker`.
@@ -40,6 +50,23 @@ codes, and nothing of it is written but its evidence:
 
 A caller that keeps no code turns a `Stop` into the shared runner's `Error`, where a
 refusal is `Error::Handler`.
+
+## A cancelled sale
+
+`cancel` takes the account and the sale's key. It writes one
+`inventory.external-channel-sale.cancelled` event to a stream of its own, because the
+sale's stream holds one event for every reader of it. The event names the sale, the item,
+the listing, and the stock change with its position. The stock itself is not changed.
+
+Nothing is written, and the call succeeds, when Inventory never recorded the sale, when
+the sale took nothing out of stock, when its stock change names no listing, or when the
+cancellation is there already. A caller can therefore repeat it after any stop. When the
+append fails, the stream is read once more, since another try may have been first.
+
+A sale's history that is not one sale of the account is
+`Stop::Refused("sale-history-unavailable")`.
+
+## Stock counts
 
 `postgres::stock_count` is `readInventoryStockCount`: when an item's stock was last
 counted, and last corrected by hand.

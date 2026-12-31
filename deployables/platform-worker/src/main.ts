@@ -18,7 +18,11 @@ import {
 } from "@chase-sets/marketplace/server";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
+import {
+  createChannelsWorkerExternalChannelSaleCanceller,
+  createChannelsWorkerExternalChannelSaleRecorder,
+  isChannelsServices,
+} from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
   collectNotificationOutboxContextNames,
@@ -136,9 +140,7 @@ import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projecti
 
 import {
   bootstrapPlatformControlPlane,
-  createEvidenceWindowCorrelation,
   createNullEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -217,10 +219,7 @@ const runtimeLifecycle = createRuntimeLifecycleRegistry();
 const controlPlane = createPostgresPlatformControlPlane(pools.control, {
   lifecycle: runtimeLifecycle,
 });
-const evidenceWindowCorrelation =
-  config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
-    ? createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(pools.control))
-    : createNullEvidenceWindowCorrelation();
+const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
 let projectionWakeRunnerLoop: WorkerRunnerLoop | null = null;
 let projectionRunnerLoop: WorkerRunnerLoop | null = null;
 const projectionWakeKey = createProjectionGroupRunnerName;
@@ -451,6 +450,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ebayListingStockEnabled: config.ebayListingStockEnabled,
       ebayListingPhotosEnabled: config.ebayListingPhotosEnabled,
       ebayListingComparisonEnabled: config.ebayListingComparisonEnabled,
+      channelListingRecheckEnabled: config.channelListingRecheckEnabled,
       // Photos from a seller's eBay listings go into their drafts here, stored where the API stores uploads. Support
       // evidence shares that store, so its settings are the listing photo settings.
       listingPhotoStorage: createCatalogAssetStorage(config.supportEvidenceStorage),
@@ -460,7 +460,10 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       // Closing an account here ends its TCGplayer extension's grant in Auth.
       connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
-        ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
+        ? {
+            channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace),
+            channelSaleCanceller: createChannelsWorkerExternalChannelSaleCanceller(pools.inventory, pools.marketplace),
+          }
         : {}),
       // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied,
       // and the SKUs it lists are linked once the seller's connector can read them.
@@ -663,7 +666,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
   // The account this worker moves money and takes payments on; the host is given it only with
-  // a job that asks Stripe. While either is a stand-in, such a job stays here.
+  // a group or a job that asks Stripe. While either is a stand-in, such a one stays here.
   ...(config.moneyMovement.kind === "stripe" && config.paymentProcessor.kind === "stripe"
     ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
     : {}),
@@ -702,9 +705,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
   // only with the job that settles wallet fundings.
   prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
-  // Whether sellers may ask for custom labels on their eBay listings, as this worker's own Channels
-  // is told; the host is told only with the job that gives them.
-  ebayListingLabels: config.ebayListingLabelsEnabled,
+  // What sellers may do with the eBay listings they have, as this worker's own Channels is told;
+  // the host is told each only with the job that works by it.
+  ebayListings: { labels: config.ebayListingLabelsEnabled, stock: config.ebayListingStockEnabled },
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
@@ -1003,8 +1006,10 @@ const runnerGroups = [
   createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
   // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
-  // the host's two admissions, which must not hold back the TypeScript jobs. Each
-  // admission lets one pass in at a time, so one slot serves the jobs under it.
+  // the host's admissions, which must not hold back the TypeScript jobs. Each
+  // admission lets one pass in at a time, so one slot serves the jobs under it. Those that
+  // deliver have the third admission and stay in the dispatch group, so no long job is ahead
+  // of them there.
   createRunnerGroup(
     NATIVE_JOBS_RUNNER_GROUP,
     nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName)),

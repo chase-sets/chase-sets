@@ -78,19 +78,19 @@ fn refused(message: &str) -> Answer {
 
 /// What a row says that has no known result when its job ends.
 #[derive(Debug, PartialEq, Serialize)]
-struct Outcome<'a> {
+pub struct Outcome<'a> {
     row_number: i32,
-    seller_sku: Option<&'a str>,
-    listing_id: Option<&'a str>,
-    requested: Option<String>,
-    outcome: &'static str,
-    message: String,
+    pub seller_sku: Option<&'a str>,
+    pub listing_id: Option<&'a str>,
+    pub requested: Option<String>,
+    pub outcome: &'static str,
+    pub message: String,
 }
 
 impl<'a> Outcome<'a> {
     /// `unresolvedBulkRepriceRow`: failed where the row was not valid or its price was certainly never
     /// sent, and otherwise unconfirmed.
-    fn of(line: &'a Line, is_unsent: bool) -> Self {
+    pub fn of(line: &'a Line, is_unsent: bool) -> Self {
         let message = match line.validation_errors.as_slice() {
             [] => is_unsent.then(|| CANCELLED_ROW.to_owned()),
             errors => Some(errors.join(" ")),

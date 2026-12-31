@@ -31,7 +31,7 @@ An explicit opt-out (`projectionPushOptOuts` in `projection-push-migration.ts`) 
 
 The validator also rejects opt-outs naming unknown projection groups and duplicates. **Current opt-out count: 0.** Every projection group on the platform is push-first eligible or enabled.
 
-## Projection Groups (215)
+## Projection Groups (216)
 
 Bold source contexts are staging-enabled in the registry. `Enabled` counts sources with relay fan-out enabled.
 
@@ -93,7 +93,6 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `customer-feedback:customer-feedback-case-attention-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-csat-analytics-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-csat-invitation-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
-| `customer-feedback:customer-feedback-csat-outcome-fact-projection` | Customer Feedback | auth, identity, discovery, fulfillment, payments, settlement, platform-operations, marketplace, inventory | push-eligible | 0/9 |
 | `customer-feedback:customer-feedback-feedback-case-opening` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-feedback-case-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-notification-delivery-recording` | Customer Feedback | notifications | push-eligible | 0/1 |
@@ -115,6 +114,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `fulfillment:fulfillment-channel-tracking-writeback-subscription` | Fulfillment | channels | push-eligible | 0/1 |
 | `fulfillment:fulfillment-order-source-projection` | Fulfillment | **ordering** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-order-group-admission-subscription` | Fulfillment | **ordering** | push-enabled | 1/1 |
+| `fulfillment:fulfillment-payment-dispute-source-projection` | Fulfillment | **payments** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-payment-fraud-source-projection` | Fulfillment | **payments** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-shipment-projection` | Fulfillment | fulfillment | push-eligible | 0/1 |
 | `fulfillment:fulfillment-return-shipment-projection` | Fulfillment | fulfillment | push-eligible | 0/1 |
@@ -155,6 +155,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `marketplace:marketplace-listing-projection` | Marketplace | **catalog**, **marketplace** | push-enabled | 2/2 |
 | `marketplace:marketplace-managed-offer-projection` | Marketplace | **marketplace** | push-enabled | 1/1 |
 | `marketplace:marketplace-managed-offer-reaction` | Marketplace | pricing | push-eligible | 0/1 |
+| `marketplace:marketplace-channel-sale-quantity-reaction` | Marketplace | **inventory** | push-enabled | 1/1 |
 | `marketplace:marketplace-listing-quantity-reaction` | Marketplace | **ordering**, **inventory** | push-enabled | 2/2 |
 | `marketplace:marketplace-listing-stock-reaction` | Marketplace | **inventory**, **marketplace** | push-enabled | 2/2 |
 | `marketplace:marketplace-listing-moderation-reaction` | Marketplace | **platform-operations** | push-enabled | 1/1 |
@@ -178,6 +179,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `marketplace:marketplace.offer-payment-authorization-projection` | Marketplace | **marketplace** | push-enabled | 1/1 |
 | `marketplace:marketplace.offer-payment-authorization-reconcile` | Marketplace | **marketplace** | push-enabled | 1/1 |
 | `marketplace:platform-policy-document-projection` | Marketplace | **marketplace** | push-enabled | 1/1 |
+| `notifications:notifications-payment-dispute-outbox-projection` | Notifications | **payments** | push-enabled | 1/1 |
 | `notifications:notifications-source-facts-outbox-projection` | Notifications | customer-feedback, fulfillment, **inventory**, **marketplace**, **ordering**, **platform-operations**, **settlement** | push-eligible | 5/7 |
 | `ordering:ordering-account-projection` | Ordering | **identity** | push-enabled | 1/1 |
 | `ordering:ordering-fulfillment-cancellation-inputs` | Ordering | fulfillment | push-eligible | 0/1 |
@@ -189,6 +191,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `ordering:ordering-marketplace-supply-input-projection` | Ordering | **catalog**, **marketplace** | push-enabled | 2/2 |
 | `ordering:ordering-order-review-opportunity-projection` | Ordering | fulfillment, **marketplace**, **ordering**, **platform-operations** | push-eligible | 3/4 |
 | `ordering:ordering-order-money-timeline-projection` | Ordering | **payments**, **platform-operations**, **settlement** | push-enabled | 3/3 |
+| `ordering:ordering-order-payment-dispute-projection` | Ordering | **payments** | push-enabled | 1/1 |
 | `ordering:ordering-order-projection` | Ordering | **ordering** | push-enabled | 1/1 |
 | `ordering:ordering-payment-capture` | Ordering | **payments** | push-enabled | 1/1 |
 | `ordering:ordering-postage-policy-projection` | Ordering | **ordering** | push-enabled | 1/1 |

@@ -1,4 +1,5 @@
 import type { AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import type { SupportRequestReturnDecidedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { ParticipantReceipt } from "./participant-attempt";
@@ -23,6 +24,7 @@ import {
   normalizeRequiredText,
   normalizeResolutionType,
   normalizeResponseType,
+  SupportDomainError,
   type SupportChecklistItem,
   type SupportAffectedLineItemAmount,
   type SupportEvidence,
@@ -87,6 +89,7 @@ import {
   type RetrySupportRemedyEffectCommand,
   type SupportRemedyApprovalEvent,
 } from "./remedy-approval";
+import { gateAfterReturnDecision } from "./return-decision";
 import { remedyProposalPending } from "./return-ending";
 const supportCsatOutcomeFactEventType = "platform-operations.csat-outcome-fact.v1" as const;
 
@@ -697,6 +700,15 @@ export type SupportRequestReturnRefundReleasedEvent = DomainEvent<
   }>
 >;
 
+/**
+ * Support's decision on a disputed return. Nothing records one yet: every reader understands it first,
+ * so a release that records them can run beside this one.
+ */
+export type SupportRequestReturnDecidedEvent = DomainEvent<
+  "support.support-request.return-decided",
+  SupportRequestReturnDecidedPayload
+>;
+
 export type SupportRequestEvent =
   | DomainEvent<"support.support-request.participant-attempt-recorded", ParticipantReceipt>
   | SupportRequestOpenedEvent
@@ -714,6 +726,7 @@ export type SupportRequestEvent =
   | SupportRequestReturnDeliveredEvent
   | SupportRequestReturnConditionDisputedEvent
   | SupportRequestReturnRefundReleasedEvent
+  | SupportRequestReturnDecidedEvent
   | SupportRemedyApprovalEvent
   | SupportRequestRemedyEvent
   | SupportCsatOutcomeFactPublishedEvent;
@@ -1189,9 +1202,25 @@ function remedyProposalExpired({ remedy, remedyApproval }: SupportRequestState, 
   );
 }
 
-/** Payments makes one refund for a case. Once the return's own refund is released, a remedy could not be paid. */
-function assertReturnRefundNotReleased({ returnRefundGateStatus }: SupportRequestState) {
-  assert(returnRefundGateStatus !== "return-refund-released", "The return refund of this case was already released.");
+/**
+ * Payments makes one refund for a case. A full or partial refund goes to it with the decision, and a return's own
+ * refund with its release. After that a remedy could not be paid. A refund the processor refused is resumed in
+ * Payments, and nothing tells this context about it, so it counts as made too.
+ */
+export function caseRefundAlreadyMade(
+  resolutionType: string | null | undefined,
+  returnRefundGateStatus: string | null | undefined,
+): string | null {
+  if (resolutionType === "full-refund" || resolutionType === "partial-refund")
+    return "This case's refund was already sent with the decision, so it can't be paid again through a remedy.";
+  if (returnRefundGateStatus === "return-refund-released")
+    return "The return refund of this case was already released.";
+  return null;
+}
+
+function assertCaseRefundNotMade({ resolution, returnRefundGateStatus }: SupportRequestState) {
+  const made = caseRefundAlreadyMade(resolution?.resolutionType, returnRefundGateStatus);
+  if (made) throw new SupportDomainError(made);
 }
 
 function resolutionsMatch(left: SupportResolution | null, right: SupportResolution): boolean {
@@ -1658,7 +1687,7 @@ export const decideSupportRequest = (
         );
         return [];
       }
-      assertReturnRefundNotReleased(state);
+      assertCaseRefundNotMade(state);
       let workflow = createRemedyApprovalWorkflow(command);
       for (const entry of state.deferredRemedyEffectFacts) {
         if (entry.remedyId === command.terms.remedyId && entry.coverageId === command.terms.coverageId) {
@@ -1681,7 +1710,7 @@ export const decideSupportRequest = (
       if (state.remedyApproval.approvals.some((approval) => approval.idempotencyKey === command.idempotencyKey)) {
         return [];
       }
-      assertReturnRefundNotReleased(state);
+      assertCaseRefundNotMade(state);
       const approval = createRemedyApproval(state.remedyApproval, command);
       const approvedWorkflow = applyRemedyApproval(state.remedyApproval, approval);
       const events: SupportRequestEvent[] = [
@@ -1786,7 +1815,7 @@ export const decideSupportRequest = (
         );
         return [];
       }
-      assertReturnRefundNotReleased(state);
+      assertCaseRefundNotMade(state);
 
       const deferredEntries = state.deferredRemedyEffectFacts.filter(
         (entry) =>
@@ -2227,6 +2256,8 @@ export const evolveSupportRequest: AggregateEvolver<SupportRequestState, Support
         ...state,
         returnRefundGateStatus: "return-refund-released",
       };
+    case "support.support-request.return-decided":
+      return { ...state, returnRefundGateStatus: gateAfterReturnDecision(event.data.outcome) };
     case "support.support-request.remedy-proposed":
       return { ...state, remedyApproval: event.data.workflow, autoCloseDueAt: null };
     case "support.support-request.remedy-approved":

@@ -27,8 +27,8 @@ pub const RECOVER_TYPES: [&str; 1] = [VALUE_REPORTED];
 /// Neither projection writes a table. Their events are their whole output.
 pub const OWNED_TABLES: &[&str] = &[];
 
-const RESERVED: &str = "settlement.protection-coverage.reserved.v1";
-const REJECTED: &str = "settlement.protection-coverage.rejected.v1";
+pub const RESERVED: &str = "settlement.protection-coverage.reserved.v1";
+pub const REJECTED: &str = "settlement.protection-coverage.rejected.v1";
 const SETTLED: &str = "settlement.protection-coverage.settled.v1";
 const RELEASED: &str = "settlement.protection-coverage.released.v1";
 const EXPIRED: &str = "settlement.protection-coverage.expired.v1";
@@ -195,17 +195,31 @@ pub fn stream(code: &Value) -> Result<String, Stop> {
 enum Status {
     Reserved,
     Settled,
-    Ended,
+    /// Released or expired, by that name.
+    Ended(&'static str),
 }
 
 struct Reservation<'a> {
     support: &'a Value,
     remedy: &'a Value,
     currency: &'a Value,
+    /// What `amount` was stored as.
+    reserved: &'a Value,
     amount: i64,
     status: Status,
     /// The refund a settled reservation was consumed by.
     refund: &'a Value,
+    policy: &'a Value,
+}
+
+/// A coverage's reservation as the reserve's events leave it.
+#[derive(Debug, PartialEq)]
+pub struct Held<'a> {
+    /// The amount as it was stored.
+    pub reserved: &'a str,
+    pub status: &'static str,
+    pub refund: Option<&'a str>,
+    pub policy: &'a str,
 }
 
 /// A `SettleProtectionCoverage` command, its amounts in cents.
@@ -235,11 +249,16 @@ pub struct Reserve<'a> {
 
 impl<'a> Reserve<'a> {
     pub fn fold(history: &'a [Fact]) -> Result<Self, Stop> {
+        let events = history.iter();
+        Self::of(events.map(|event| (event.kind.as_str(), &event.payload)))
+    }
+
+    /// The same of each event's type and payload.
+    pub fn of(events: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Result<Self, Stop> {
         let mut reserve = Self::default();
-        for event in history {
-            let data = &event.payload;
+        for (kind, data) in events {
             let id = |name: &str| data[name].as_str().ok_or(Stop::Shape);
-            match event.kind.as_str() {
+            match kind {
                 RESERVED => {
                     let amount = signed(&data["reservedAmount"])?;
                     let currency = &data["currencyCode"];
@@ -249,9 +268,11 @@ impl<'a> Reserve<'a> {
                         support: &data["supportRequestId"],
                         remedy: &data["remedyId"],
                         currency,
+                        reserved: &data["reservedAmount"],
                         amount,
                         status: Status::Reserved,
                         refund: &Value::Null,
+                        policy: &data["policyVersion"],
                     };
                     reserve.reservations.insert(id("coverageId")?, reservation);
                 }
@@ -265,7 +286,10 @@ impl<'a> Reserve<'a> {
                         continue;
                     };
                     reserve.outstanding = bounded(reserve.outstanding - held.amount)?;
-                    held.status = Status::Ended;
+                    held.status = Status::Ended(match kind {
+                        EXPIRED => "expired",
+                        _ => "released",
+                    });
                     if kind == SETTLED {
                         let consumed = signed(&data["allocation"]["platformFundedAmount"])?;
                         reserve.consumed = bounded(reserve.consumed + consumed)?;
@@ -282,6 +306,27 @@ impl<'a> Reserve<'a> {
             }
         }
         Ok(reserve)
+    }
+
+    /// The reservation of a coverage, if one was made.
+    pub fn held(&self, coverage: &str) -> Result<Option<Held<'a>>, Stop> {
+        let Some(held) = known(&self.reservations, coverage)? else {
+            return Ok(None);
+        };
+        let text = |value: &'a Value| value.as_str().ok_or(Stop::Shape);
+        Ok(Some(Held {
+            reserved: text(held.reserved)?,
+            status: match held.status {
+                Status::Reserved => "reserved",
+                Status::Settled => "settled",
+                Status::Ended(name) => name,
+            },
+            refund: match held.refund {
+                Value::Null => None,
+                refund => Some(text(refund)?),
+            },
+            policy: text(held.policy)?,
+        }))
     }
 
     /// `decideReserve` against the funded amount as PostgreSQL renders it.
@@ -332,7 +377,7 @@ impl<'a> Reserve<'a> {
         let held = known(&self.reservations, settle.coverage)?.ok_or(Stop::Poison)?;
         match held.status {
             Status::Settled if held.refund == settle.refund => return Ok(None),
-            Status::Settled | Status::Ended => return Err(Stop::Poison),
+            Status::Settled | Status::Ended(_) => return Err(Stop::Poison),
             Status::Reserved => {}
         }
         let currency = currency(settle.currency)?;

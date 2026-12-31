@@ -159,6 +159,13 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             API,
+            "app.get(\"/waitlist/export\", async (c) => {",
+            ROUTE,
+            0x34d3_5ab5_a433_2fb4,
+        ),
+        (API, "function csvCell(", "\n}\n", 0x90e3_b5c5_e43b_81ff),
+        (
+            API,
             "app.get(\"/waitlist/metrics\", async (c) => {",
             ROUTE,
             0xa972_1fc7_c294_c458,
@@ -231,27 +238,27 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESSES,
-            "export function publicClientRequestKey(",
+            "const MAX_KEPT_KEY_LENGTH =",
             FUNCTION,
-            0x717d_c838_f922_b84c,
+            0x8c9b_4929_f703_907d,
         ),
         (
             ADDRESSES,
             "function normalizedBucketKey(",
             FUNCTION,
-            0x81f0_850d_9f2a_06d5,
+            0xf2d8_5959_1b63_988f,
         ),
         (
             ADDRESSES,
-            "function evictIfFull(",
+            "function makeRoom(",
             FUNCTION,
-            0x70d0_1892_ccde_2b66,
+            0xc33b_f41e_75b5_db01,
         ),
         (
             ADDRESSES,
             "function decideBucket(",
             FUNCTION,
-            0xa916_9b4e_d941_149f,
+            0xbdb9_4c4b_c0f3_dd9b,
         ),
         (
             ADDRESSES,
@@ -480,8 +487,7 @@ const PARTS: [(&str, &str, &str); 6] = [
 ];
 
 /// What is left to the TypeScript. The README says why.
-const LEFT: [&str; 5] = [
-    "GET /api/public-presence/admin/waitlist/export",
+const LEFT: [&str; 4] = [
     "GET /api/public-presence/policy-values",
     "POST /api/public-presence/admin/waitlist/referral-link/provision",
     "POST /api/public-presence/analytics/waitlist",

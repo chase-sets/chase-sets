@@ -2,7 +2,11 @@
 //! of `domain.ts`, `acquisition-date.ts` and `instant` of `mutation-intent.ts`.
 
 use crate::mutations::Stop;
-use chase_sets_projection_runner::time::{civil_from_days, days_from_civil, days_in_month, iso};
+use chase_sets_api_mounts::Failed;
+use chase_sets_event_store::now;
+use chase_sets_projection_runner::time::{
+    self, civil_from_days, days_from_civil, days_in_month, iso,
+};
 use serde_json::{Value, json};
 
 pub const NO_TEXT: &str = "acquisitionOccurredAt must be a string instant.";
@@ -106,6 +110,20 @@ impl Instant {
         } else {
             (self.ms > now).then_some(TOO_LATE)
         }
+    }
+}
+
+/// An instant as an intent writes it, whose fraction has no zeros at its end.
+pub fn intended(instant: &str) -> String {
+    let read = Instant::read(instant);
+    read.map_or_else(|| instant.to_owned(), |instant| instant.canonical())
+}
+
+/// What time it is.
+pub fn clock() -> Result<i64, Failed> {
+    match time::parse(&now()) {
+        time::Parsed::Ms(ms) => Ok(ms),
+        _ => Err(Failed("a clock that tells no time".into())),
     }
 }
 

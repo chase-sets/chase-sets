@@ -21,6 +21,7 @@ export const cards = {
   accented: 9,
   beside: 10,
   awaiting: 11,
+  slabbed: 12,
 } as const;
 export const card = (n: number) => id("cat", n);
 export const item = (n: number) => id("inv", n);

@@ -22,6 +22,8 @@ import {
   releaseInventoryAdjustmentIdempotency,
 } from "../../../support/runtime-support/inventory-adjustment-idempotency";
 import { externalChannelSaleStreamId } from "../domain/validation";
+import { createInventoryExternalChannelSaleCancellationForPool } from "../../../support/runtime-support/services";
+import { externalChannelSaleCancellationStreamId } from "./cancellation";
 import type { RecordExternalChannelSaleCommand } from "./contracts";
 import { createInventoryExternalChannelSaleRuntime, externalChannelSaleCommandFingerprint } from "./runtime";
 
@@ -152,6 +154,92 @@ describeDb("external-channel-sale real event-store authority", () => {
     });
     expect(await countEvents("inventory.external-channel-sale.recorded")).toBe(1);
     expect(await countEvents("inventory.item.adjusted")).toBe(1);
+  });
+
+  it("names the Listing a channel sold from on the stock change alone, and never as part of the sale", async () => {
+    const adjustments = async () =>
+      (await eventStore.readStream({ streamId: "inventory.item-inv_external" })).flatMap((event) =>
+        event.eventType === "inventory.item.adjusted" ? [event.payload] : [],
+      );
+    const first = await services.channelSales.record(command("listed", { listingId: "lst_sold" }), context);
+    expect(first).toMatchObject({ status: "committed" });
+    const named = {
+      itemId: "inv_external",
+      quantityDelta: -1,
+      channelSale: {
+        saleId: externalChannelSaleStreamId(command("listed").saleKey),
+        listingId: "lst_sold",
+        soldAt: "2026-09-06T17:00:00.000Z",
+      },
+    };
+    expect(await adjustments()).toMatchObject([named]);
+    const [sale] = await eventStore.readStream({ streamId: named.channelSale.saleId });
+    expect(sale?.payload).not.toHaveProperty("listingId");
+
+    // The Listing can change hands between tries, and an earlier release names none.
+    expect(await services.channelSales.record(command("listed", { listingId: "lst_later" }), context)).toEqual(first);
+    expect(await services.channelSales.record(command("listed"), context)).toEqual(first);
+    expect(await adjustments()).toHaveLength(1);
+
+    await services.channelSales.record(command("unlisted"), context);
+    expect((await adjustments())[1]).not.toHaveProperty("channelSale");
+    await expect(services.channelSales.record(command("blank", { listingId: " " }), context)).rejects.toThrow(
+      "listingId is invalid",
+    );
+    expect(await adjustments()).toHaveLength(2);
+  });
+
+  describe("a sale its channel cancelled", () => {
+    const CANCELLED = "inventory.external-channel-sale.cancelled";
+    const cancel = (line: string, accountId = "acc_seller") =>
+      createInventoryExternalChannelSaleCancellationForPool(pool, {
+        ...context,
+        audit: { ...context.audit, forAccountId: accountId as never },
+      })({ accountId, saleKey: command(line).saleKey });
+
+    it("is told once, names what the sale took, and leaves the sale and its stock as they are", async () => {
+      const listed = command("listed", { listingId: "lst_sold", requestedQuantity: 2 });
+      const recorded = await services.channelSales.record(listed, context);
+      await Promise.all([cancel("listed"), cancel("listed")]);
+      await cancel("listed");
+      const [change] = (await eventStore.readStream({ streamId: "inventory.item-inv_external" })).slice(-1);
+      const stored = await eventStore.readStream({
+        streamId: externalChannelSaleCancellationStreamId(listed.saleKey),
+      });
+      expect(stored.map(({ eventType, payload }) => [eventType, payload])).toEqual([
+        [
+          CANCELLED,
+          {
+            eventVersion: 1,
+            saleId: externalChannelSaleStreamId(listed.saleKey),
+            accountId: "acc_seller",
+            inventoryItemId: "inv_external",
+            listingId: "lst_sold",
+            stockChange: { eventId: change!.eventId, globalPosition: String(change!.globalPosition) },
+          },
+        ],
+      ]);
+      expect(await countEvents(CANCELLED)).toBe(1);
+      expect(await countEvents("inventory.item.adjusted")).toBe(1);
+      // A later read of the order still finds the sale it recorded.
+      expect(await services.channelSales.record(listed, context)).toEqual(recorded);
+    });
+
+    it("says nothing for a sale never recorded, one that took nothing, and one that named no Listing", async () => {
+      await seedItem("inv_empty", 1);
+      await services.channelSales.record(command("last", { inventoryItemId: "inv_empty" }), context);
+      const none = command("none", { inventoryItemId: "inv_empty", listingId: "lst_empty" });
+      expect(await services.channelSales.record(none, context)).toMatchObject({ sale: { appliedQuantity: 0 } });
+      await services.channelSales.record(command("unlisted"), context);
+      for (const line of ["missing", "none", "unlisted"]) await cancel(line);
+      expect(await countEvents(CANCELLED)).toBe(0);
+    });
+
+    it("refuses another account's sale", async () => {
+      await services.channelSales.record(command("owned", { listingId: "lst_sold" }), context);
+      await expect(cancel("owned", "acc_other")).rejects.toThrow("belongs to another account");
+      expect(await countEvents(CANCELLED)).toBe(0);
+    });
   });
 
   it("migrates the existing recovery cache and rejects a late same-fingerprint generation", async () => {

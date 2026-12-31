@@ -10,6 +10,7 @@ import {
 import {
   createPostgresEventStore,
   createPgPool,
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
   eventCorePostgresSchemaSql,
   type PgQueryable,
   type PgTransactionalPool,
@@ -26,7 +27,6 @@ import { buildOrderingFulfillmentCancellationProjectionHandlers } from "../integ
 import { createAccountSaleOrderRoutes } from "./route";
 import { orderingOrderSchemaMigrations } from "../read-model/schema";
 import { claimOrderSource, compensatePendingOrderSourceClaim, getOrderSourceClaim } from "./order-source-claims";
-import { bindEvidenceWindowSource } from "./evidence-window-source-release";
 import {
   context,
   createCheckpointStore,
@@ -317,6 +317,40 @@ describeDb("ordering seller order capacity db", () => {
     ).toHaveLength(1);
   });
 
+  it("orders every line of the largest cart a checkout takes from one seller", async () => {
+    const seller = "acc_large_cart";
+    const listingIds = Array.from({ length: 48 }, (_, index) => `lst_${String(index).padStart(26, "0")}`);
+    for (const listingId of listingIds) await supply(listingId, seller);
+    await setSellerCap(pools.ordering, seller, null);
+    const names = {
+      itemTitle: "Blastoise ex, Stellar Crown Special Illustration Rare",
+      itemSubtitle: "Pokemon, 2024, English, card 200 of 165",
+      productSummary: "Near Mint, Holofoil, English",
+    };
+    const selectedOptions = ["condition", "finish", "language"].map((name) => ({
+      dimensionId: `dim_${name.padEnd(26, "0")}`,
+      optionId: `opt_${name.padEnd(26, "0")}`,
+    }));
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET item_title = $1, item_subtitle = $2, selected_options = $3::jsonb",
+      [names.itemTitle, names.itemSubtitle, JSON.stringify(selectedOptions)],
+    );
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    const cart = checkout("chk_large_cart", listingIds);
+
+    const { orderIds } = await runtime(store).createOrdersFromCheckout(
+      { ...cart, lines: cart.lines.map((line) => ({ ...line, ...names, selectedOptions })) },
+      context,
+    );
+
+    expect(orderIds).toHaveLength(1);
+    const [created] = await store.readStream({ streamId: `ordering.order-${orderIds[0]}` });
+    expect(created).toMatchObject({ eventType: "ordering.order.created" });
+    expect(JSON.stringify(created!.payload).length).toBeGreaterThan(EVENT_STORE_MAX_PAYLOAD_BYTES);
+    const { lines } = created!.payload as Readonly<{ lines: readonly Readonly<{ listingId: string }>[] }>;
+    expect(lines.map((line) => line.listingId).sort()).toEqual(listingIds);
+  });
+
   it("9013 AC1 compares fresh checkout, single and batched offers across retained runtime and first dispatch", async () => {
     const sellerAccountId = "acc_9013_fresh";
     const listingIds = ["lst_checkout", "lst_offer", "lst_batch_a", "lst_batch_b"];
@@ -570,8 +604,8 @@ describeDb("ordering seller order capacity db", () => {
     await expect(runtime(failing).createOrdersFromCheckout(checkout(), context)).rejects.toThrow("signal failed");
     expect(await snapshot()).toEqual(beforeRetry);
     await Promise.all([
-      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcileCompensatedSeller),
-      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcileCompensatedSeller),
+      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller),
+      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller),
       runtime().createOrdersFromCheckout(
         { ...checkout("chk_other"), buyerAccountId: "acc_other" as AccountId },
         context,
@@ -587,13 +621,7 @@ describeDb("ordering seller order capacity db", () => {
       { source_reference_id: "chk_other", buyer_account_id: "acc_other", status: "claimed" },
     ]);
     expect((await signalTypes(store)).at(-1)).toBe("ordering.seller-capacity.reached");
-    await compensatePendingOrderSourceClaim(
-      pools.ordering,
-      claim,
-      async () => false,
-      false,
-      reconcileCompensatedSeller,
-    );
+    await compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller);
     expect(await snapshot()).toEqual(after);
   });
 
@@ -813,55 +841,9 @@ describeDb("ordering seller order capacity db", () => {
     expect(after.sources).toEqual([expect.objectContaining({ status: "pending" })]);
     expect(after.usage).toEqual([expect.objectContaining({ day_quantity: 1, customer_account_quantity: 1 })]);
     const claim = (await getOrderSourceClaim(pools.ordering, "cart-checkout", "chk_failed"))!;
-    await compensatePendingOrderSourceClaim(
-      pools.ordering,
-      claim,
-      async () => false,
-      false,
-      reconcileCompensatedSeller,
-    );
+    await compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller);
     expect(await openClaimCount(pools.ordering, "acc_lst_a")).toBe(0);
     expect((await snapshot()).sources).toEqual([]);
-  });
-
-  it("AC2 refuses ordinary compensation for governed sources without changing their observed facts", async () => {
-    const source = {
-      sourceType: "cart-checkout" as const,
-      sourceReferenceId: "chk_governed",
-      buyerAccountId: context.audit.forAccountId,
-      orderIds: ["ord_governed" as OrderId],
-    };
-    await bindEvidenceWindowSource(pools.ordering, {
-      sourceIdentity: source,
-      windowId: "abcdef0123456789abcdef0123456789",
-      subInvocation: "2a",
-      windowOpenedAt: new Date().toISOString(),
-    });
-    await claimOrderSource(pools.ordering, source, true, true);
-    await claimSellerOrderCapacity(
-      pools.ordering,
-      [{ sellerAccountId: "acc_seller", orderIds: source.orderIds }],
-      undefined,
-      source,
-    );
-    const before = await snapshot();
-    const observedBefore = await runtime().evidenceWindowSources.observe(source);
-    expect(observedBefore).toMatchObject({
-      outcome: "owed",
-      surfaces: { sourceClaim: "owed", capacityAndSellerSignals: "owed" },
-    });
-    await compensatePendingOrderSourceClaim(
-      pools.ordering,
-      source,
-      async () => false,
-      true,
-      async () => {
-        throw new Error("must not signal");
-      },
-    );
-    expect(await snapshot()).toEqual(before);
-    expect(await runtime().evidenceWindowSources.observe(source)).toEqual(observedBefore);
-    expect(await openClaimCount(pools.ordering, "acc_seller")).toBe(1);
   });
 
   it("migrates pending and created sources and reapplies the compensating status constraint", async () => {

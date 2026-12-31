@@ -362,6 +362,7 @@
       "handlers": {
         "support.support-request.opened": "<function>",
         "support.support-request.resolved": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.closed": "<function>",
         "support.support-request.cancelled": "<function>"
       },
@@ -374,6 +375,7 @@
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],
@@ -400,6 +402,27 @@
       "eventTypes": ["settlement.protection-coverage.settled.v1"],
       "streamPrefixes": "<undefined>",
       "order": 76
+    },
+    {
+      "subscriptionName": "ordering.order-payment-dispute-projection",
+      "handlerKind": "projection",
+      "projectionName": "ordering-order-payment-dispute-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ordering-order-payment-dispute-projection:payments:v1",
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "order": 77
     },
     {
       "subscriptionName": "ordering.ordering-order-projection",
@@ -996,12 +1019,14 @@
       "handlers": {
         "support.support-request.opened": "<function>",
         "support.support-request.resolved": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.closed": "<function>",
         "support.support-request.cancelled": "<function>"
       },
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],
@@ -1034,6 +1059,26 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 76
+    },
+    {
+      "subscriptionName": "ordering.order-payment-dispute-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "ordering-order-payment-dispute-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 77
     },
     {
       "subscriptionName": "ordering.order-review-opportunity-projection",

@@ -706,8 +706,27 @@ fn the_statements_are_the_incumbents() {
         (
             RUNTIME,
             &[
-                DUE, ACCOUNT, LOOKED_AT, CURSOR, CLAIM, FENCE, RELEASE, CANARY, KEEP, MOVE,
-                PENDING, BEGIN, OTHERS, STARTED, REMEMBER, SETTLE, COMPLETE, SUMMARIES, TOTALS,
+                DUE,
+                ACCOUNT,
+                LOOKED_AT,
+                CURSOR,
+                CLAIM,
+                FENCE,
+                RELEASE,
+                CANARY,
+                KEEP,
+                MOVE,
+                PENDING,
+                BEGIN,
+                FAILED,
+                OTHERS,
+                CANCELLATION,
+                STARTED,
+                REMEMBER,
+                SETTLE,
+                COMPLETE,
+                SUMMARIES,
+                TOTALS,
                 PULL,
             ][..],
         ),
@@ -726,7 +745,8 @@ fn the_statements_are_the_incumbents() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_job_is_the_incumbents() {
-    use crate::postgres::TcgplayerOrders;
+    use crate::postgres::{FAILURES, TcgplayerOrders};
+    assert!(RUNTIME.contains(&format!("const failuresPerPass = {FAILURES};")));
     let schedule = TcgplayerOrders::SCHEDULE;
     assert!(schedule.valid());
     let manifest: Value =
@@ -759,7 +779,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "runtime.ts",
             RUNTIME,
-            "a5575a2d814ac7845e442b5a8957fc1662bfb3b1a243438d837363adf10b033e",
+            "689529573a6b164a6b5895546cf331527b307d5fdbff40767f1e327428b973d6",
         ),
         (
             "contracts.ts",

@@ -208,6 +208,13 @@ export type InventoryItemCreatedPayload = Readonly<{
   receipt?: InventoryReceiptFact;
 }>;
 
+/** The channel sale that took units out of stock, and the Listing it sold them from. `saleId` is the sale's stream. */
+export type InventoryChannelSaleSource = Readonly<{
+  saleId: string;
+  listingId: string;
+  soldAt?: string;
+}>;
+
 export type InventoryItemAdjustedPayload = Readonly<{
   requestIdempotencyKey?: string;
   itemId: string;
@@ -218,6 +225,8 @@ export type InventoryItemAdjustedPayload = Readonly<{
   sourceRef?: InventoryAdjustmentSourceRef;
   acquisitionOccurrence?: AcquisitionOccurrence;
   receipt?: InventoryReceiptFact;
+  /** Present only when a channel sold the units and its recorder knew the Listing. */
+  channelSale?: InventoryChannelSaleSource;
 }>;
 
 export type InventoryItemStockAuthorityClaimedPayload = Readonly<{
@@ -289,6 +298,21 @@ export type InventoryExternalChannelSaleRecordedPayload = Readonly<{
   collisionPolicyRevision: number;
   reasonCode: "sold-external-channel";
   result: CommittedExternalChannelSalePayload;
+}>;
+
+/**
+ * The channel cancelled the whole order of a sale that had taken units out of stock from a known Listing. Stock stays as
+ * it is: only the seller knows whether the units are back.
+ */
+export type InventoryExternalChannelSaleCancelledPayload = Readonly<{
+  eventVersion: 1;
+  /** The stream of the recorded sale. */
+  saleId: string;
+  accountId: string;
+  inventoryItemId: string;
+  listingId: string;
+  /** The `inventory.item.adjusted` event that took the units out of stock. */
+  stockChange: Readonly<{ eventId: string; globalPosition: string }>;
 }>;
 
 export const inventoryChannelAllocationModes = ["shared-pool", "partitioned"] as const;
@@ -391,6 +415,7 @@ export type InventoryEventPayloads = Readonly<{
   "inventory.item.stock-authority-claimed": InventoryItemStockAuthorityClaimedPayload;
   "inventory.item.offline-sale-recorded": InventoryItemOfflineSaleRecordedPayload;
   "inventory.external-channel-sale.recorded": InventoryExternalChannelSaleRecordedPayload;
+  "inventory.external-channel-sale.cancelled": InventoryExternalChannelSaleCancelledPayload;
   "inventory.channel-stock-allocation.set": InventoryChannelStockAllocationSetPayload;
   "inventory.hold.placed": InventoryHoldPlacedPayload;
   "inventory.hold.released": InventoryHoldReleasedPayload;

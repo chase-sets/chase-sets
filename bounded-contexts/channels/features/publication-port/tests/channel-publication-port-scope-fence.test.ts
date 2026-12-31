@@ -89,6 +89,12 @@ describe("channel-publication-port-scope-fence", () => {
           "Bind Inventory's typed account-scoped external Channel sale recorder for inline missed-sale reconciliation.",
       },
       {
+        portName: "channelSaleCanceller",
+        providedBy: "platform-worker",
+        purpose:
+          "Tell Inventory that eBay or TCGplayer cancelled a recorded sale, so its units return to their Listing's quantity; absent, a cancelled order read fails and is retried.",
+      },
+      {
         portName: "channelCredentialKeyring",
         providedBy: "platform-api, platform-worker",
         purpose:
@@ -141,6 +147,12 @@ describe("channel-publication-port-scope-fence", () => {
         providedBy: "platform-worker",
         purpose:
           "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
+      },
+      {
+        portName: "channelListingRecheckEnabled",
+        providedBy: "platform-worker",
+        purpose:
+          "Compare every managed listing with what Chase Sets wants it to be once a day, so a missed change still goes out; absent or false, no listing is looked at.",
       },
       {
         portName: "liveExportShadowImports",

@@ -8,9 +8,15 @@ committed, for Marketplace to create. It is
 when `WORKER_NATIVE_JOBS` lists `job:inventory.import-batch-jobs.lane-1`.
 
 A delivery claims the oldest message that is due, for a minute, and commits. It
-reads the card Inventory recorded for the message's item, hands both to the
-caller's `accept`, and records the receipt or the refusal. No transaction of
-Inventory's is open while Marketplace has the message.
+reads what Inventory recorded of the message's item, hands both to the caller's
+`accept`, and records the receipt or the refusal. No transaction of Inventory's is
+open while Marketplace has the message.
+
+What Inventory recorded is the fold of the item's whole stream: what the item is,
+its card, where it is kept, its cost, its quantity with every adjustment, and the
+version of its last event. An item of another account has none, and neither has one
+whose stream has a gap, does not begin with the item's creation, or has an event
+the incumbent does not know.
 
 The answer is recorded only while the claim's token is still the message's. A
 delivery whose claim ran out, and whose message another one took, records
@@ -19,7 +25,9 @@ reach Marketplace twice, and `accept` must be safe to repeat.
 
 A refusal is kept as `<error code>:<diagnostic>`. A message refused as
 `inventory-draft-conflict` has failed for good. Any other is due again after a
-second, then after twice as long each time, and its eighth delivery is the last.
+second, then after twice as long each time, up to an hour. The eighth delivery is
+the last of a message Marketplace read and will not list (`listing-rejected`). Where
+Marketplace could not be reached or was not ready, it is the 84th, after about three days.
 Marketplace creates one draft for a message however often it gets it.
 
 `Delivered::logged` is the line the incumbent's worker logs of a refusal: the
@@ -28,10 +36,11 @@ is a seller's data and is in no log, count or error.
 
 ## Differences from the incumbent
 
-- The item's card is read before Marketplace is asked, for every message. The
-  incumbent reads it only once Marketplace is about to create a draft. A card
+- The item's stream is read before Marketplace is asked, for every message. The
+  incumbent reads it only once Marketplace is about to create a draft. A stream
   that cannot be read refuses the messages the incumbent would refuse, and no
-  others.
+  others. An event recorded between the two reads is in the incumbent's quantity
+  and version and not in this one's. Marketplace adds it from the event itself.
 - A pass that has lost its lease does not hand its message to Marketplace, and
   Marketplace's transaction does not commit without the lease either. The claim
   is left to run out and the message is delivered again. Once Marketplace has

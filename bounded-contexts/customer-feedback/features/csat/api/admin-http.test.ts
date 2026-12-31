@@ -178,8 +178,15 @@ describe("existing membership real HTTP/session export authority", () => {
       expect(fixture.membership).toEqual(before);
       expect(fixture.projected).not.toHaveBeenCalled();
       expect(before.role_permissions).not.toContain("customer-feedback.privacy.export-sensitive-feedback");
+      // A session that began before a capability existed holds it on its next request.
       for (const resolved of fixture.actors)
-        expect(resolved?.permissions).toContain("customer-feedback.privacy.export-sensitive-feedback");
+        expect(resolved?.permissions.filter((key) => key.startsWith("customer-feedback.privacy."))).toEqual([
+          "customer-feedback.privacy.audit-feedback-privacy",
+          "customer-feedback.privacy.export-sensitive-feedback",
+          "customer-feedback.privacy.manage-feedback-holds",
+          "customer-feedback.privacy.redact-feedback",
+          "customer-feedback.privacy.view-comments",
+        ]);
       await fixture.projections[eventType]!(
         buildTransportEvent(eventType, { roleKey: "owner" }, { streamId: "identity.membership-mem_existing" }),
       );

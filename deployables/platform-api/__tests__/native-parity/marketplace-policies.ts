@@ -10,7 +10,7 @@ import { ago, day, hour } from "./times";
 
 export const gate = "/listing-gate-policy";
 export const gateOne = (n: number) => `${gate}/${id("pol", n)}`;
-const gateKey = "marketplace.listing-gate";
+export const gateKey = "marketplace.listing-gate";
 
 /** What a policy says, each number as text, as a number and as true, which the runtime takes alike. */
 const limits = (change: Row = {}): Row => ({

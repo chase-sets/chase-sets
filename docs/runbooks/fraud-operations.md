@@ -45,6 +45,7 @@ Payments records processor disputes and owns dispute evidence submission. Settle
 
 - A processor dispute records the provider dispute id, lifecycle state, evidence deadline, charge reference, affected orders, dispute reason, dispute amount, and seller payout exposure.
 - Settlement consumes the dispute fact to hold pending seller funds, claw back released seller exposure, or release a chargeback hold when the processor dispute is won.
+- An inquiry (processor status `warning_*`) debits no wallet, because the processor withdraws nothing for it. The debit is posted once, when the inquiry becomes a real dispute. Releases before this rule debited the inquiry itself; when such an inquiry closes, Settlement gives back the amount it took.
 - Payments assembles evidence from Payments order inputs and the Payments-owned Fulfillment evidence projection.
 - Evidence submission requires tracking proof. When no tracking proof is available, Payments records dispute evidence unavailable with reason `tracking-unavailable`.
 - Evidence payloads can include buyer email, shipping name and address, product description, carrier, shipping date, tracking number, and an order/fulfillment narrative assembled from platform records.
@@ -53,7 +54,7 @@ Operator response:
 
 - For `created` or `updated` disputes, verify whether evidence was submitted or recorded unavailable.
 - If evidence is unavailable, inspect Fulfillment for missing label purchase, missing tracking identifier, untracked letter mail, or projection lag before escalating.
-- When the processor does not answer, is busy or is unavailable, Payments sends the evidence again on every pass for up to an hour after it recorded the dispute; other disputes wait during that time. After an hour, or at once after a refusal or a server error (status 500), only that Payment's stream is blocked in `payments-dispute-evidence-submission` and the [Durable Stream Alert](./projection-operations.md#durable-stream-alert) fires. When the processor answered, the poison event gives its status and code.
+- When the processor does not answer, is busy or is unavailable, Payments sends the evidence again on every pass for up to an hour after it recorded the dispute; other disputes wait during that time. After an hour, or at once after a refusal or a server error (status 500), only that Payment's stream is blocked in `payments-dispute-evidence-submission` and the [Durable Stream Alert](./projection-operations.md#durable-stream-alert) fires. When the processor answered, the poison event gives its status and code. The native `dispute-submit` group gives the fixed text `payments dispute evidence submission rejected` instead; look at the dispute in the processor's dashboard then. When several Payments are blocked there at once, check the key and account the worker was given for the processor first: the fixed text does not say that it was refused.
 - For such a blocked stream, look at the dispute in the processor's dashboard first, then at the status in the poison event:
   - The dashboard already shows submitted evidence: retry the blocked stream. When the processor answers status 400 or 500 again, Payments looks the dispute up and records the evidence as submitted, including evidence an operator submitted.
   - No status, or status 409, 429, 502, 503 or 504: the processor did not answer, was busy or was unavailable for the whole hour. Retry the blocked stream once it is available again. Submit the evidence in the dashboard if the deadline does not allow the wait.
@@ -77,6 +78,8 @@ A platform admin releases a hold in Admin > Commerce > Wallet Workbench, under "
 
 1. Check the payment in the processor: its warning, every dispute and its outcome, and every refund. For a support request, check that the seller's part of the refund was charged or that none is due.
 2. Release the hold with a reason that says what you checked. It is kept with your user id in the `settlement.support-hold-operator-release-<support_request_id>` stream. A release cannot be undone.
+
+An operator can't release a hold on a sale when any account they belong to is the buyer or the seller, whichever account they are signed in to. Another operator has to do it. If the page says that it could not check your accounts, the hold stays as it was: Identity's memberships were not readable, are being rebuilt, or one of yours is stopped at an event. Try again in a few minutes, and if it repeats, look at Identity's membership projection ([Projection Operations](projection-operations.md)).
 
 What a release does and does not do:
 
@@ -195,3 +198,88 @@ Manual repayment:
 
 - Manual repayment through a Stripe payment against the balance is not part of the current runtime path.
 - Until that follow-up exists, operators should direct recovery through continued sales or Finance-approved manual ledger adjustment with audit notes.
+
+## Dispute Notices To Sellers
+
+Notifications tells each seller of a disputed payment about an inquiry, its end, a dispute, and a win or a loss, once for each dispute and order. The projection group is `notifications-payment-dispute-outbox-projection`.
+
+Reports can arrive out of order. A notice is left out when a later one for the same dispute and order is already in `notification_outbox`: nothing follows a win or a loss, and no inquiry notice follows the dispute. A dispute that follows a closed inquiry is still told.
+
+The outbox keeps a finished notice for 30 days, so after that the later notice is no longer found:
+
+- A replay, or a group that catches up, writes the earlier notice again, but never sends it when its event is 30 days old or older. The row ends as `failed` with `not sent: created after the outbox retention horizon`.
+- A report that Payments records for the first time that late has a new event, so its notice is sent. This is not expected: Stripe sends a missed report again for three days, and the hourly lookup reads the last 30. If a seller asks about such a notice, the order's `payment_dispute_state` says how the dispute ended.
+
+## Payment Disputes In Fulfillment
+
+Fulfillment keeps the disputes of payments in `fulfillment_payment_dispute_holds`, one row for each dispute. The projection group is `fulfillment-payment-dispute-source-projection`. No page shows the table and no shipment step reads it yet. An open or lost dispute does not stop packing, a label or a dispatch.
+
+A rebuild replays the reports over the rows and does not empty the table first.
+
+Before a release starts to read the table, compare it with Payments. Both queries only read, and return totals and a fingerprint. Run each in a `READ ONLY` transaction while the group is caught up with no blocked stream. The two rows must be the same.
+
+In the Payments database, the disputes as last reported:
+
+```sql
+WITH report AS (
+  SELECT COALESCE(payload ->> 'providerDisputeId', (payload ->> 'paymentId') || '-dispute') AS dispute_id,
+         payload ->> 'paymentId' AS payment_id,
+         payload -> 'orderIds' AS order_ids,
+         (payload ->> 'amount')::numeric(12, 2) AS amount,
+         (payload ->> 'disputedAt')::timestamptz AS reported_at,
+         CASE
+           WHEN COALESCE(payload ->> 'disputeLifecycleState', payload ->> 'disputeMessage')
+             IN ('won', 'warning_closed') THEN 'won'
+           WHEN COALESCE(payload ->> 'disputeLifecycleState', payload ->> 'disputeMessage') = 'lost' THEN 'lost'
+           WHEN payload ->> 'disputeMessage' LIKE 'warning\_%' THEN 'inquiry'
+           ELSE 'open'
+         END AS state,
+         global_position
+  FROM event_store_events
+  WHERE event_type = 'payments.payment-disputed'
+),
+dispute AS (
+  SELECT DISTINCT ON (dispute_id)
+         dispute_id,
+         payment_id,
+         state,
+         amount,
+         (SELECT string_agg(order_id, ',' ORDER BY order_id COLLATE "C")
+          FROM jsonb_array_elements_text(order_ids) AS order_id) AS orders
+  FROM report
+  ORDER BY dispute_id,
+           reported_at DESC,
+           CASE state WHEN 'inquiry' THEN 0 WHEN 'open' THEN 1 ELSE 2 END DESC,
+           global_position DESC
+)
+SELECT count(*)::int AS disputes,
+       count(*) FILTER (WHERE state = 'open')::int AS open,
+       count(*) FILTER (WHERE state = 'lost')::int AS lost,
+       md5(string_agg(concat_ws('|', dispute_id, payment_id, state, amount, orders), E'\n'
+         ORDER BY dispute_id COLLATE "C")) AS fingerprint
+FROM dispute;
+```
+
+In the Fulfillment database, the disputes it holds:
+
+```sql
+SELECT count(*)::int AS disputes,
+       count(*) FILTER (WHERE state = 'open')::int AS open,
+       count(*) FILTER (WHERE state = 'lost')::int AS lost,
+       md5(string_agg(concat_ws('|', provider_dispute_id, payment_id, state, amount,
+         (SELECT string_agg(order_id, ',' ORDER BY order_id COLLATE "C") FROM unnest(order_ids) AS order_id)), E'\n'
+         ORDER BY provider_dispute_id COLLATE "C")) AS fingerprint
+FROM fulfillment_payment_dispute_holds;
+```
+
+In the Fulfillment database, the shipments that have not left while a dispute of their payment is open or lost. Staff decide on the lost ones, because no release cancels an order for a dispute that ended before it:
+
+```sql
+SELECT count(DISTINCT shipment.shipment_id) FILTER (WHERE dispute.state = 'open')::int AS open,
+       count(DISTINCT shipment.shipment_id) FILTER (WHERE dispute.state = 'lost')::int AS lost
+FROM fulfillment_payment_dispute_holds dispute
+JOIN fulfillment_shipment_pages shipment ON shipment.order_id = ANY (dispute.order_ids)
+WHERE dispute.state IN ('open', 'lost')
+  AND shipment.dispatched_at IS NULL
+  AND shipment.status IN ('awaiting-package', 'packing', 'awaiting-label', 'label-attached', 'exception');
+```

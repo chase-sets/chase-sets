@@ -1,3 +1,4 @@
+import type { RaiseHoldReason } from "../../tcgplayer-orders/read-model/raise-hold";
 import { connectionWideStagedHolds, type StagedHoldReason } from "./contracts";
 
 const holds = {
@@ -62,7 +63,9 @@ const sellerReasons: readonly string[] = [
   "absent",
   "duplicate",
   "unconfirmed",
-] satisfies readonly (StagedHoldReason | UnconfirmedHold["reason"])[];
+  "sales-off",
+  "sale-unrecorded",
+] satisfies readonly (StagedHoldReason | UnconfirmedHold["reason"] | RaiseHoldReason)[];
 
 // The browser follows this link; the server never requests it. The repo verifies the seller
 // portal host, but no Staged deep-link is established, so unknown results use its root.
@@ -109,6 +112,26 @@ export function unconfirmedHold({ reason, listings, titles }: UnconfirmedHold): 
     summary: `${onHold(listings)} TCGplayer still hasn't confirmed Chase Sets' last change.${named}`,
     nextAction: `Check ${listings === 1 ? "this listing" : "these listings"} on TCGplayer. We'll keep trying once a day.`,
   };
+}
+
+/** Listings whose quantity can't go up on TCGplayer. Everything else about them still syncs. */
+export function raiseHold(reason: RaiseHoldReason, heldListings: number): StagedHold {
+  const listings = heldListings === 1 ? "1 listing" : `${heldListings} listings`;
+  const [summary, nextAction] = {
+    "sales-off": [
+      `Turn on automatic sales so Chase Sets can raise the quantity of ${listings} on TCGplayer.`,
+      "Lower quantities and price changes still go out.",
+    ],
+    "orders-unread": [
+      `Chase Sets can't raise the quantity of ${listings} on TCGplayer until it can read your TCGplayer orders.`,
+      "Keep the browser with the Chase Sets extension open, up to date and signed in to TCGplayer.",
+    ],
+    "sale-unrecorded": [
+      `Chase Sets can't raise the quantity of ${listings} on TCGplayer until a sale made there is recorded.`,
+      "Check your TCGplayer orders under automatic sales.",
+    ],
+  }[reason] as [string, string];
+  return { heldListings, summary, nextAction };
 }
 
 function onHold(listings: number): string {

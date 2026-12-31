@@ -25,6 +25,13 @@ const permanentCommands = new Set<ProviderWebhookInvariantCommand>([
   "RecordPaymentLiabilityShiftOutcome",
 ]);
 
+/** No payment of ours belongs to what the report names. It may only be too early, so the report has to come again. */
+export class PaymentWebhookTargetUnknown extends PaymentsDomainError {
+  constructor() {
+    super("Payment webhook target was not found.", "payment_webhook_target_not_ready");
+  }
+}
+
 export const decideWebhookPayment: typeof decidePayment = (state, command) => {
   try {
     return decidePayment(state, command);

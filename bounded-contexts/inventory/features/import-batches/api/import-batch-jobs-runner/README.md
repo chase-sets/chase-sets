@@ -16,8 +16,14 @@ as the incumbent does. Then it takes the first of these that is due:
    keeps it with what its seller has to correct
 3. a whole job of either kind, which is given one unit for each of its rows
 
+`src/intake.rs` is how a file gets there: the
+[Inventory API](../../../inventory-items/api/inventory-api/README.md) runs it when a seller sends one.
+`src/csv.rs` reads its rows, `src/conflicts.rs` finds rows of an eBay file that contradict
+each other, and every row is kept with the hashes that prove it is the file's.
+
 `src/snapshot.rs` reads the stored file and checks each row against the hash its
-intake took. `src/matching.rs`, `src/selection.rs` and `src/validation.rs` decide what
+intake took. `src/adapters.rs` says what the columns of each source mean, from the
+profiles in `src/import_sources.json`. `src/matching.rs`, `src/selection.rs` and `src/validation.rs` decide what
 a row comes to, and `src/gate.rs` what its seller's own TCGplayer SKU links say of
 it. `src/input.rs` reads the rows a commit was asked for, once for all of its units,
 and `src/plan.rs` weighs all of a file's rows for one stock against the entries its
@@ -26,7 +32,9 @@ change none. `src/slab.rs` reads which graded card a row names by its grader and
 certificate number. `src/commit.rs` writes what one row does to stock, and
 `src/postgres/certificate.rs` takes the certificate of a graded card that comes into
 it. `src/cutover.rs` compares a finished Live export with the stock a cutover counted.
-`src/postgres/` holds the SQL. `src/tests.rs` and `src/tests/` pin the incumbent rules
+`src/postgres/` holds the SQL, and `src/statements.rs` what the
+[Inventory API](../../../inventory-items/api/inventory-api/README.md) runs too: it reads a
+row by the same rules when its seller corrects it, without this crate's opt-in feature. `src/tests.rs` and `src/tests/` pin the incumbent rules
 by the hash of their text.
 
 ## What commits together
@@ -53,10 +61,11 @@ says. A repeated row finds its receipt.
   A unit fails on its 100th attempt, or when ten workers in a row lost it. One that
   waits for a repricing never fails. A job that has no units yet is tried ten times.
 - While a unit waits, the rest of its job waits with it, and other jobs go on. The
-  waiting job spends no attempt on that.
+  waiting job spends no attempt on that, and a commit none on being given its units.
 - A draft listing that cannot be handed over does not stop the pass.
 - An open job whose units have all ended is ended: completed if every row is there,
-  and failed otherwise.
+  and failed otherwise. A Live export that is completed so is compared with the stock a
+  cutover counted, as after its last row.
 
 ## What is refused
 
@@ -88,9 +97,10 @@ the same at any time.
 
 ## Large files
 
-Nothing limits the rows of a file but its size when it is uploaded. Cutting a job
-and reading what a commit was asked for each take one statement over all of its rows,
-and a statement has 15 seconds and the pause between two of them 8.
+The native API reads at most 100,000 rows of a file, most often fewer, and leaves a larger one to the
+TypeScript API, which takes as many as its size allows. [How a file is
+sent](../../../inventory-items/api/inventory-api/README.md#how-a-file-is-sent) names the limits. Cutting a
+job and reading what a commit was asked for each take one statement over all of its rows, and a statement has 15 seconds and the pause between two of them 8.
 
 With 50,000 rows, on a busy development machine, the longest statement took 1.9
 seconds and the longest pass 6.3. A process that turns to another commit first reads

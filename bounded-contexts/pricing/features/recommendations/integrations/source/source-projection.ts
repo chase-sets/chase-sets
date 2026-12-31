@@ -35,14 +35,52 @@ function referenceIdFromValue(value: unknown): string | null {
   return typeof referenceId === "string" && referenceId.length > 0 ? referenceId : null;
 }
 
-async function refreshProductLineInputs(
-  db: PgQueryable,
-  recordedAt: string,
-  scope: Readonly<{ catalogItemId: string } | { referenceId: string }>,
-): Promise<void> {
+// Runs for every field value of a card, so it reads that card's references only.
+async function refreshItemProductLine(db: PgQueryable, recordedAt: string, catalogItemId: string): Promise<void> {
+  await db.query(
+    `WITH RECURSIVE reference_frontier AS (
+       SELECT input.reference_id,
+              0 AS depth,
+              ARRAY[input.reference_id]::text[] AS path
+       FROM pricing_catalog_reference_inputs AS input
+       WHERE input.catalog_item_id = $1 AND input.reference_id IS NOT NULL
+       UNION ALL
+       SELECT relationship.value->>'referenceId',
+              frontier.depth + 1,
+              array_append(frontier.path, relationship.value->>'referenceId')
+       FROM reference_frontier AS frontier
+       JOIN pricing_catalog_reference_records AS record
+         ON record.reference_id = frontier.reference_id
+       CROSS JOIN LATERAL jsonb_array_elements(record.relationships) AS relationship(value)
+       WHERE relationship.value->>'relationshipType' = 'part-of'
+         AND relationship.value->>'referenceId' IS NOT NULL
+         AND NOT (relationship.value->>'referenceId' = ANY(frontier.path))
+     ), resolved AS (
+       SELECT frontier.reference_id, record.name
+       FROM reference_frontier AS frontier
+       JOIN pricing_catalog_reference_records AS record ON record.reference_id = frontier.reference_id
+       WHERE record.type_key = 'product-line'
+       ORDER BY frontier.depth ASC, frontier.reference_id ASC
+       LIMIT 1
+     )
+     UPDATE pricing_catalog_item_inputs AS item
+     SET product_line_reference_id = resolved.reference_id,
+         product_line_name = resolved.name,
+         product_line_version = COALESCE(item.product_line_version, 0) + 1,
+         updated_at = $2
+     FROM (SELECT 1) AS card LEFT JOIN resolved ON true
+     WHERE item.catalog_item_id = $1
+       AND (item.product_line_reference_id, item.product_line_name)
+           IS DISTINCT FROM (resolved.reference_id, resolved.name)`,
+    [catalogItemId, recordedAt],
+  );
+}
+
+// Every item that reaches the reference record.
+async function refreshProductLineInputs(db: PgQueryable, recordedAt: string, referenceId: string): Promise<void> {
   await db.query(
     `WITH RECURSIVE descendants(reference_id) AS (
-       SELECT $2::text WHERE $2::text IS NOT NULL
+       SELECT $1::text
        UNION
        SELECT record.reference_id
        FROM pricing_catalog_reference_records AS record
@@ -50,9 +88,7 @@ async function refreshProductLineInputs(
        JOIN descendants ON relationship.value->>'relationshipType' = 'part-of'
                         AND relationship.value->>'referenceId' = descendants.reference_id
      ), affected AS (
-       SELECT catalog_item_id FROM pricing_catalog_item_inputs WHERE catalog_item_id = $1
-       UNION
-       SELECT input.catalog_item_id
+       SELECT DISTINCT input.catalog_item_id
        FROM pricing_catalog_reference_inputs AS input
        JOIN descendants ON descendants.reference_id = input.reference_id
      ), reference_frontier AS (
@@ -87,16 +123,12 @@ async function refreshProductLineInputs(
      SET product_line_reference_id = resolved.reference_id,
          product_line_name = resolved.name,
          product_line_version = COALESCE(item.product_line_version, 0) + 1,
-         updated_at = $3
+         updated_at = $2
      FROM affected LEFT JOIN resolved ON resolved.catalog_item_id = affected.catalog_item_id
      WHERE item.catalog_item_id = affected.catalog_item_id
        AND (item.product_line_reference_id, item.product_line_name)
            IS DISTINCT FROM (resolved.reference_id, resolved.name)`,
-    [
-      "catalogItemId" in scope ? scope.catalogItemId : null,
-      "referenceId" in scope ? scope.referenceId : null,
-      recordedAt,
-    ],
+    [referenceId, recordedAt],
   );
 }
 
@@ -123,7 +155,7 @@ async function upsertReferenceRecord(db: PgQueryable, event: ReferenceRecordProj
       event.streamVersion,
     ],
   );
-  await refreshProductLineInputs(db, event.timing.recordedAt, { referenceId });
+  await refreshProductLineInputs(db, event.timing.recordedAt, referenceId);
 }
 
 export function buildPricingCatalogInputProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
@@ -136,7 +168,7 @@ export function buildPricingCatalogInputProjectionHandlers(db: PgQueryable): Pro
          WHERE reference_id = $1 AND last_stream_version < $4`,
         [referenceId, status, event.timing.recordedAt, event.streamVersion],
       );
-      await refreshProductLineInputs(db, event.timing.recordedAt, { referenceId });
+      await refreshProductLineInputs(db, event.timing.recordedAt, referenceId);
     };
   const setReferenceInput = async (
     catalogItemId: string,
@@ -157,7 +189,7 @@ export function buildPricingCatalogInputProjectionHandlers(db: PgQueryable): Pro
          WHERE pricing_catalog_reference_inputs.last_stream_version < EXCLUDED.last_stream_version`,
       [catalogItemId, fieldId, referenceId, recordedAt, streamVersion],
     );
-    await refreshProductLineInputs(db, recordedAt, { catalogItemId });
+    await refreshItemProductLine(db, recordedAt, catalogItemId);
   };
   const categoryStatus =
     (status: string): ProjectorHandlerMap[string] =>

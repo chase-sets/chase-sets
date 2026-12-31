@@ -9146,10 +9146,14 @@ async fn a_search_results_add_to_list_without_its_options_goes_to_the_item_page_
 #[tokio::test]
 async fn a_guests_add_to_list_from_a_search_result_registers_back_to_the_search() {
     let pilot = Pilot::new().await;
-    let (status, headers, html) = pilot.send(post_signed_out(SAVE, PREPARE)).await;
+    let mut req = post_signed_out(SAVE, PREPARE);
+    req.extensions_mut().insert(corten::PeerAddr("203.0.113.7:50000".parse().unwrap()));
+    let (status, headers, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(headers[header::LOCATION], "/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1");
-    let sent: Value = serde_json::from_str(&saved_list_calls(&pilot)[0].body).unwrap();
+    let call = saved_list_calls(&pilot).remove(0);
+    assert_eq!(call.headers["x-forwarded-for"], "203.0.113.7", "the guest's address, for the API's limit");
+    let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!((&sent["sourcePath"], &sent["sourceSurface"]), (&json!("/search?q=char"), &json!("search")));
     assert_eq!(sent["product"]["productId"], OFFERED);
 }
@@ -11629,12 +11633,14 @@ async fn a_report_is_received_once_and_a_repeat_or_a_busy_reporter_is_told_so() 
     let form = html.split(r#"aria-label="Report Listing""#).nth(1).unwrap();
     assert!(form.contains(r#"<input type="hidden" name="attempt" data-submit value=""#), "{form}");
     // A visitor's first report: a new reporter cookie, and the page says it was received.
-    let (status, headers, _) =
-        pilot.send(post("/listings/psa-8/report", "nobody", &keyed("reason=pricing-scam&details=Too+low"), false)).await;
+    let mut first = post("/listings/psa-8/report", "nobody", &keyed("reason=pricing-scam&details=Too+low"), false);
+    first.extensions_mut().insert(corten::PeerAddr("203.0.113.7:50000".parse().unwrap()));
+    let (status, headers, _) = pilot.send(first).await;
     assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::SEE_OTHER, "/listings/psa-8?reported=1"));
     let cookie = headers["set-cookie"].to_str().unwrap();
     assert!(cookie.starts_with("chase_sets_anonymous_reports=anon_cmd_"), "{cookie}");
     let call = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/report")).cloned().unwrap();
+    assert_eq!(call.headers["x-forwarded-for"], "203.0.113.7", "the visitor's address, for the API's limit");
     let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!(
         sent,
@@ -18418,7 +18424,7 @@ fn seller_listing(id: &str) -> Value {
                 "lst_paused_check" => (json!("inventory-capacity"), json!("publication-unavailable")),
                 "lst_paused_prices" => (json!("policy-input-missing"), Value::Null),
                 "lst_paused_channel" => (json!("channel-inbound-dark"), Value::Null),
-                "lst_paused_sold" => (json!("quantity-sold"), Value::Null),
+                _ if id.starts_with("lst_paused_sold") => (json!("quantity-sold"), Value::Null),
                 _ => (Value::Null, Value::Null),
             };
         }
@@ -18443,9 +18449,8 @@ fn seller_listing(id: &str) -> Value {
         _ => {}
     }
     // Every unit it offered is sold; the cap keeps the last number before that.
-    if id == "lst_paused_sold" {
-        listing["quantity_cap"] = json!(3);
-        listing["visible_quantity"] = json!(0);
+    if id.starts_with("lst_paused_sold") {
+        sell_out(&mut listing);
     }
     // It offers everything in stock: of the five units it has offered, one is sold.
     if id == "lst_all" {
@@ -18488,6 +18493,25 @@ fn seller_listing(id: &str) -> Value {
     }
     listing["catalog_picture"] = catalog_picture();
     listing
+}
+
+/// Makes `listing` one whose units have all sold. `lst_paused_sold` is as an API of an earlier release
+/// tells it, which does not say what else keeps it off sale; the other ids name that.
+fn sell_out(listing: &mut Value) {
+    let also = match listing["listing_id"].as_str().unwrap() {
+        "lst_paused_sold" => None,
+        "lst_paused_sold_only" => Some(Value::Null),
+        "lst_paused_sold_seller" => Some(json!("seller")),
+        "lst_paused_sold_channel" => Some(json!("channel-inbound-dark")),
+        "lst_paused_sold_prices" => Some(json!("policy-input-missing")),
+        id => panic!("no sold out listing {id}"),
+    };
+    if let Some(also) = also {
+        listing["pause_reason_before_sold"] = also;
+    }
+    listing["pause_reason"] = json!("quantity-sold");
+    listing["quantity_cap"] = json!(3);
+    listing["visible_quantity"] = json!(0);
 }
 
 /// The catalog's picture of Charizard, as Marketplace returns it with a listing.
@@ -18709,11 +18733,11 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             .into_response()
         }
         // Every unit it offered is sold; the cap keeps the last number before that.
-        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p == "search=Sold")) => {
-            let mut sold = row("lst_paused_sold", "paused", true);
-            sold["pause_reason"] = json!("quantity-sold");
-            sold["quantity_cap"] = json!(3);
-            sold["visible_quantity"] = json!(0);
+        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p.starts_with("search=Sold"))) => {
+            let also = query(&uri.to_string())["search"].trim_start_matches("Sold").to_lowercase();
+            let id = if also.is_empty() { "lst_paused_sold".to_owned() } else { format!("lst_paused_sold_{also}") };
+            let mut sold = row(&id, "paused", true);
+            sell_out(&mut sold);
             Json(json!({
                 "items": [sold], "total": 1, "count": 1, "limit": 100, "offset": 0,
                 "statusCounts": { "active": 0, "draft": 0, "paused": 1, "withdrawn": 0 },
@@ -18830,7 +18854,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             refusal(StatusCode::BAD_REQUEST, "listing_command_rejected", "Away window start must be in the future.")
         }
         ("POST", "/order-capacity") if sent["maxOpenOrders"] == 1000 => {
-            refusal(StatusCode::BAD_REQUEST, "order_capacity_invalid", "Order capacity must be a whole number of at least 1.")
+            refusal(StatusCode::BAD_REQUEST, "order_capacity_invalid", "Order capacity must be a whole number from 1 to 2147483647.")
         }
         ("POST", "/order-capacity") if sent["maxOpenOrders"] == 999 => {
             refusal(StatusCode::CONFLICT, "attempt_conflict", "Idempotency key was already used with a different request.")
@@ -19230,6 +19254,63 @@ async fn a_listing_whose_units_have_all_sold_asks_for_a_new_quantity_and_never_s
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("All sold") && !page.contains("Up to 3") && !page.contains("left in stock"), "{page}");
+}
+
+#[tokio::test]
+async fn a_sold_out_listing_says_what_else_keeps_it_off_sale_after_a_new_quantity() {
+    let pilot = Pilot::new().await;
+    let quantity = r##"<a href="#quantity-form">Change quantity</a>"##;
+    let repricing = r#"<a href="/account/desk/repricing">Open repricing</a>"#;
+    let channels = r#"<a href="/account/channels">Open your channels</a>"#;
+    let plain = "Everything you offered here has sold. To sell more, set a new quantity.";
+    for (id, search, says, link, row) in [
+        // An API of an earlier release leaves the field out, which reads as nothing else.
+        ("lst_paused_sold", "Sold", plain, "", ""),
+        ("lst_paused_sold_only", "SoldOnly", plain, "", ""),
+        (
+            "lst_paused_sold_seller",
+            "SoldSeller",
+            "Everything you offered here has sold, and the listing was paused as well. To sell more, set a new quantity, then publish it.",
+            "",
+            "It was paused as well. Set a new quantity, then publish it.",
+        ),
+        (
+            "lst_paused_sold_channel",
+            "SoldChannel",
+            "Everything you offered here has sold. We also paused it so it can't sell twice. We can't see the orders from one of your channels, or a manual TCGplayer sync paused it. You can set a new quantity now, but that alone won't put it back on sale.",
+            channels,
+            "We also paused it so it can't sell twice. A new quantity alone won't put it back on sale.",
+        ),
+        (
+            "lst_paused_sold_prices",
+            "SoldPrices",
+            "Everything you offered here has sold, and your repricing policy had no prices to work from. To sell more, set a new quantity. After that, it goes back on sale by itself once those prices have been back for a while and the policy is on.",
+            repricing,
+            "Its repricing policy also had no prices. After you set a new quantity, it waits for them.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let page = text(&html).replace("&#39;", "'");
+        assert!(page.contains(&format!("Paused {says} Change quantity")), "{id}: {page}");
+        assert!(html.contains(quantity), "{id}: {html}");
+        for other in [repricing, channels] {
+            assert_eq!(html.contains(other), other == link, "{id}, {other}: {html}");
+        }
+        // Marketplace refuses to publish it before there is a new quantity, whatever else keeps it paused.
+        assert!(!html.contains("Publish listing</button>"), "{id}: {html}");
+        assert!(page.contains("For sale All sold"), "{id}: {page}");
+        // Someone who may only read is told the same, with no link to a form that is not there.
+        let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lookout"))).await;
+        assert!(text(&html).replace("&#39;", "'").contains(says) && !html.contains("#quantity-form"), "{id}: {html}");
+
+        let (status, _, html) = pilot.send(get(&format!("/account/listings?search={search}"), Some("lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let page = text(&html).replace("&#39;", "'");
+        let (_, after) = page.split_once("All sold ").unwrap_or_else(|| panic!("{id}: {page}"));
+        // The next words are the reason, or the row's next fact when there is none.
+        assert!(after.starts_with(if row.is_empty() { "Location" } else { row }), "{id}: {after}");
+    }
 }
 
 #[tokio::test]
@@ -20315,18 +20396,20 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
         let notice = html.split("</h1>").nth(1).unwrap().split("<h3").next().unwrap();
         assert!(text(notice).contains(words), "{session}: {html}");
     }
-    // An order capacity that is not a whole number of at least 1.
-    let body = &format!("intent=set-order-capacity&maxOpenOrders=0&attempt={}", new_attempt());
-    let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter a whole-number order capacity of at least 1."), "{html}");
-    assert!(html.contains(r#"name="maxOpenOrders" value="0""#), "{html}");
+    // An order capacity below 1, or above what Marketplace stores.
+    for sent in ["0", "2147483648"] {
+        let body = &format!("intent=set-order-capacity&maxOpenOrders={sent}&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{sent}");
+        assert!(text(&html).contains("Enter a whole number from 1 to 2,147,483,647."), "{html}");
+        assert!(html.contains(&format!(r#"name="maxOpenOrders" value="{sent}""#)), "{html}");
+    }
     assert!(list_calls(&pilot, "/api/marketplace/account/").iter().all(|c| c.starts_with("GET")), "nothing was written");
     // The API's refusals, in marketplace's words, by the field when they name one.
     let body = &format!("intent=set-order-capacity&maxOpenOrders=1000&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter a whole-number order capacity of at least 1."), "{html}");
+    assert!(text(&html).contains("Enter a whole number from 1 to 2,147,483,647."), "{html}");
     assert!(html.contains("maxOpenOrders-error"), "{html}");
     let body = &format!("intent=disable-listing-availability&scope=offers&reasonCategory=bogus&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
@@ -33135,6 +33218,32 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     assert!(handoff_calls(&pilot).is_empty(), "a read writes nothing");
 }
 
+/// Units that neither sell nor go on a listing in this sale stay in the list, and the page says how many.
+#[tokio::test]
+async fn seller_checkout_says_how_many_units_stay_in_the_sell_list() {
+    let pilot = Pilot::new().await;
+    let listing = |quantity: u64| json!({ "quantity": quantity, "priceAmount": "21.00" });
+    for (snapshot, sold, listing, left) in [
+        ("srs_left", 1, Value::Null, Some("2 stay in your Sell List. Sell them next.")),
+        ("srs_one_left", 1, listing(1), Some("1 stays in your Sell List. Sell it next.")),
+        ("srs_none_left", 1, listing(2), None),
+    ] {
+        keep_review(&pilot, snapshot, &sell_plan("off_short", 1), SELL_DECISIONS);
+        let key = format!("sell_review:{snapshot}");
+        pilot.stand.kept.lock().unwrap().get_mut(&key).unwrap()["saleEstimate"] = json!({ "payoutAmount": "50.58", "lines": [
+            { "lineId": "sll_offer", "saleQuantity": 2, "payoutAmount": "33.72", "listing": null },
+            { "lineId": "sll_product", "saleQuantity": sold, "payoutAmount": "16.86", "listing": listing },
+        ] });
+        let (status, _, html) = pilot.send(get(&sell_checkout("chk_one", snapshot), Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        match left {
+            Some(words) => assert!(page.contains(words), "{snapshot}: {page}"),
+            None => assert!(!page.contains("in your Sell List. Sell"), "{snapshot}: {page}"),
+        }
+    }
+}
+
 /// The page never fills a payout in from the offer price: not while Checkout has no quote, and not
 /// for an answer from before the estimate.
 #[tokio::test]
@@ -39727,6 +39836,9 @@ fn checkout_start_api(method: &Method, path: &str, headers: &HeaderMap) -> Optio
             let count = if cart == Some("anon_full") { 2 } else { 0 };
             Some(Json(json!({ "items": [], "count": count })).into_response())
         }
+        ("POST", "/api/auth/guest-checkout/start") if headers.get("x-forwarded-for").is_some_and(|v| v == "203.0.113.99") => {
+            Some(refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests."))
+        }
         ("POST", "/api/auth/guest-checkout/start") => Some(
             (
                 StatusCode::CREATED,
@@ -39952,6 +40064,50 @@ async fn checkout_start_for_a_visitor_starts_a_guest_checkout_and_keeps_its_toke
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Your Buy Cart is empty"), "{html}");
     assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/guest-checkout/start").count(), 1);
+}
+
+/// Every way a visitor starts a guest checkout names their own address, as the other writes the API
+/// may limit by address do.
+#[tokio::test]
+async fn a_guest_checkout_start_names_the_visitors_own_address() {
+    let starts = || {
+        [
+            visitor_post(START_LISTING, None, "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9GUEST"),
+            visitor_post(ITEM_BUY, None, &buy_body("", "1", VAULT, "lst_vault", "")),
+            visitor_post("/listings/psa-8/buy", None, &format!("attempt={KEY}")),
+            visitor_post(CHECK_OUT, Some(GUEST_LINES), DECLINED),
+        ]
+    };
+    let pilot = Pilot::new().await;
+    for peer in ["203.0.113.21", "198.51.100.34"] {
+        for mut req in starts() {
+            pilot.stand.calls.lock().unwrap().clear();
+            let from = req.uri().clone();
+            let at: std::net::SocketAddr = format!("{peer}:50000").parse().unwrap();
+            req.extensions_mut().insert(corten::PeerAddr(at));
+            let (status, _, html) = pilot.send(req).await;
+            assert_eq!(status, StatusCode::TEMPORARY_REDIRECT, "{from}: {html}");
+            let calls = pilot.stand.calls.lock().unwrap().clone();
+            let start = calls.iter().find(|c| c.path == "/api/auth/guest-checkout/start").expect("the guest's start");
+            let named = start.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+            assert_eq!(named, Some(peer), "{from}");
+        }
+    }
+}
+
+/// A visitor whose address started too many guest checkouts is told so, with a way on.
+#[tokio::test]
+async fn a_visitor_over_the_guest_checkout_limit_is_told_to_try_again_or_sign_in() {
+    let pilot = Pilot::new().await;
+    let mut req = visitor_post(START_LISTING, None, "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9GUEST");
+    req.extensions_mut().insert(corten::PeerAddr("203.0.113.99:50000".parse().unwrap()));
+    let (status, headers, html) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
+    assert!(headers.get(header::SET_COOKIE).is_none(), "{headers:?}");
+    let page = text(&html);
+    assert!(page.contains("Try again in a few minutes") && page.contains("Nothing was ordered or charged."), "{page}");
+    assert_eq!(hrefs(&html, "Refresh checkout").len(), 1, "{html}");
+    assert!(!hrefs(&html, "Sign in to continue").is_empty(), "{html}");
 }
 
 /// The checkout-session entries and entry attempt lookups the stand-in received.
@@ -40310,7 +40466,7 @@ async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
 
 /// Corten's runtime draws a write's own page only in the layout it was sent from (`corten-shell`),
 /// and reloads otherwise, which loses what the page says about the write. Every write here reads
-/// the visitor's address, which is part of that key, so the page it was sent from has to as well.
+/// the visitor's address, which the page it was sent from doesn't: that must not part the two.
 #[tokio::test]
 async fn a_write_that_answers_with_its_page_keeps_the_layout_it_was_sent_from() {
     let pilot = Pilot::new().await;

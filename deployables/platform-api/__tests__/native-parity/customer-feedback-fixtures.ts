@@ -10,16 +10,8 @@ import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
 
-/** How many events each context has that Customer Feedback follows, without the later ones of its own. Auth has its own. */
+/** How many events each context has that Customer Feedback follows, without the later ones of its own. */
 export const noted = {
-  identity: 1,
-  discovery: 1,
-  fulfillment: 1,
-  payments: 1,
-  settlement: 1,
-  "platform-operations": 1,
-  marketplace: 1,
-  inventory: 1,
   notifications: 1,
   "customer-feedback": 2,
 } as const;

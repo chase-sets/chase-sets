@@ -297,9 +297,9 @@ impl Session {
         params: &[Param<'_>],
         make: impl FnOnce(Vec<Row>) -> T,
     ) -> Result<T, DbError> {
-        let rows = self.query_weighing(sql, params, Weight::PASSING).await?;
+        let (rows, cost) = self.query_costing(sql, params, Weight::PASSING).await?;
         let made = make(rows);
-        room::drops(sql, params);
+        room::gives_back(cost);
         Ok(made)
     }
 
@@ -309,6 +309,17 @@ impl Session {
         params: &[Param<'_>],
         weight: Weight,
     ) -> Result<Vec<Row>, DbError> {
+        let (rows, _) = self.query_costing(sql, params, weight).await?;
+        Ok(rows)
+    }
+
+    /// The rows, and what they are counted for.
+    async fn query_costing(
+        &mut self,
+        sql: &str,
+        params: &[Param<'_>],
+        weight: Weight,
+    ) -> Result<(Vec<Row>, usize), DbError> {
         self.sends(sql);
         let then = self.state;
         let ask = async |client: &tokio_postgres::Client| {
@@ -323,7 +334,7 @@ impl Session {
             Ok(counted.end().await)
         };
         match self.exchange(ask, then).await? {
-            Rows::All(rows) => Ok(rows),
+            Rows::All(rows, cost) => Ok((rows, cost)),
             Rows::Short => match give_up().await {},
             Rows::Refused => {
                 self.state = State::Busy;
@@ -347,10 +358,13 @@ impl Session {
 
     /// Sends several statements as one message, which is one transaction unless one is open, and
     /// returns their rows as text. A `SET LOCAL` in it ends with it. It takes no parameters, so
-    /// `sql` may hold constants and numbers and never a text from a request or a row.
+    /// `sql` may hold constants and numbers and never a text from a request or a row, and nothing that
+    /// ends a transaction that is open.
     pub async fn batch(&mut self, sql: &str) -> Result<Vec<SimpleQueryRow>, DbError> {
-        // It may hold several, of any kind.
-        room::sends();
+        // It may hold several, of any kind. In a transaction they are stored with its commit.
+        if self.state == State::Clear {
+            room::sends();
+        }
         let then = self.state;
         let answers = self
             .exchange(async |client| client.simple_query(sql).await, then)

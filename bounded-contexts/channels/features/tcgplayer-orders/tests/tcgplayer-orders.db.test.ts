@@ -10,7 +10,11 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "@chase-sets/inventory";
-import { readSoldStockCosts, type RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import {
+  readSoldStockCosts,
+  type CancelExternalChannelSale,
+  type RecordExternalChannelSale,
+} from "@chase-sets/inventory/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as channelsModule } from "../../../index";
 import { Hono } from "hono";
@@ -20,6 +24,8 @@ import { createTcgplayerOrderRuntime } from "../api/runtime";
 import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
 import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
 import { answerOrderToCheck } from "../read-model/orders-to-check";
+import { readRaiseHold } from "../read-model/raise-hold";
+import { salesReadBeforeChanges } from "../read-model/sales-before-changes";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder, OrderShipping } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
@@ -35,7 +41,10 @@ import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/compositi
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { readConnectionAttention } from "../../connection-attention/read-model/query";
 import { createChannelProviderRegistry } from "../../publication-port/api/registry";
-import { createChannelsWorkerExternalChannelSaleRecorder } from "../../../support/runtime-support/worker-jobs";
+import {
+  createChannelsWorkerExternalChannelSaleCanceller,
+  createChannelsWorkerExternalChannelSaleRecorder,
+} from "../../../support/runtime-support/worker-jobs";
 import { createChannelReconciliationRuntime } from "../../reconciliation/api/runtime";
 import { CHANNEL_RECONCILIATION_POLICY_FALLBACK } from "../../reconciliation/domain/policy";
 import { channelHealthPolicy } from "../../connection-health/domain/policy";
@@ -655,8 +664,9 @@ describeDb("TCGplayer connector sale interpretation", () => {
     ]);
     await runtime().interpretConnection("connection-1");
     expect(await openOrderAttention()).toEqual([{ order_reference: "KEPT", reason: "tcgplayer-order-cancelled" }]);
-    // The sale stays and Inventory is not reversed: the seller decides what to do with the stock.
-    expect(await inventoryEvents()).toEqual(inventory);
+    // The sale stays and stock is not put back: the seller decides what to do with it. Only its Listing hears of it.
+    expect((await inventoryEvents()).slice(0, -1)).toEqual(inventory);
+    expect(await cancellations()).toEqual(["listing-101"]);
     expect((await historyObservations()).every((row) => row.state === "completed")).toBe(true);
     const before = await effects();
     await runtime().interpretConnection("connection-1");
@@ -1448,6 +1458,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       for (let pass = 0; pass < 2; pass++) {
         await runtime().interpretConnection("connection-1");
         expect(await sales()).toMatchObject([{ payload: { inventoryItemId: "item-1", requestedQuantity: 2 } }]);
+        expect(await soldFrom()).toEqual(["listing-101"]);
         expect(await observations()).toEqual([{ state: "completed" }]);
         // Only the note that this months-old sale was recorded late; nothing asks the seller to match it.
         expect(await openOrderAttention()).toEqual([{ order_reference: "synthetic-order", reason: "backdated-sale" }]);
@@ -1476,6 +1487,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       { soldAt: order.soldAt, inventoryItemId: "item-1" },
       { soldAt: later, inventoryItemId: "item-2" },
     ]);
+    expect(await soldFrom()).toEqual(["listing-101", "listing-newer"]);
     // Packing checks the order against the same item.
     expect(await resolve()).toMatchObject({ kind: "mapped", inventoryItemId: "item-1" });
   });
@@ -1684,6 +1696,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
         saleCompleted = true;
         return result;
       },
+      channelSaleCanceller: canceller(),
       readAdmittedConnectorInboundEvents,
       backdatingAttentionAfterMs: async () => 21600000,
     });
@@ -1723,6 +1736,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
     const scheduled = createTcgplayerOrderRuntime({
       db: pools.channels,
       channelSaleRecorder: recorder(),
+      channelSaleCanceller: canceller(),
       readAdmittedConnectorInboundEvents: read,
       backdatingAttentionAfterMs: async () => 21600000,
     });
@@ -2164,6 +2178,203 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await sales()).toHaveLength(1);
   });
 
+  describe("an order whose sale cannot be recorded", () => {
+    const refused = "synthetic refusal";
+    /** Fails for these orders the way an item whose stock history can't be read does. */
+    function failingFor(failing: ReadonlySet<string>, tried: string[] = []): RecordExternalChannelSale {
+      const record = recorder();
+      return async (command) => {
+        const orderNumber = String(JSON.parse(command.saleKey.orderLineIdentity)[1]);
+        tried.push(orderNumber);
+        if (failing.has(orderNumber)) throw new Error(refused);
+        return record(command);
+      };
+    }
+    const numbered = (orderNumber: string, quantity = 1) => ({
+      ...order,
+      orderNumber,
+      lines: [{ ...order.lines[0]!, quantity }],
+    });
+    const reads = async () =>
+      (
+        await pools.channels.query<{ order_reference: string; state: string }>(
+          `SELECT order_reference,state FROM channel_order_observations ORDER BY sequence`,
+        )
+      ).rows.map((row) => `${row.order_reference} ${row.state}`);
+
+    it("does not hold back the orders after it, and is tried again after them", async () => {
+      await admit(numbered("BROKEN"));
+      await admit(numbered("NEXT"));
+      const failing = new Set(["BROKEN"]);
+      const tried: string[] = [];
+      const orders = runtime(failingFor(failing, tried));
+      const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(warned.mock.calls).toEqual([
+        [
+          "[channels] a TCGplayer order could not be interpreted",
+          { connectionId: "connection-1", providerEventId: expect.any(String), errorName: "Error", errorCode: null },
+        ],
+      ]);
+      expect(JSON.stringify(warned.mock.calls)).not.toMatch(/BROKEN|synthetic refusal/);
+      warned.mockRestore();
+      expect(await reads()).toEqual(["BROKEN processing", "NEXT completed"]);
+      expect(await sales()).toHaveLength(1);
+
+      await admit(numbered("NEWER"));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(tried).toEqual(["BROKEN", "NEXT", "NEWER", "BROKEN"]);
+      expect(await sales()).toHaveLength(2);
+
+      failing.clear();
+      await orders.interpretConnection("connection-1");
+      expect(await reads()).toEqual(["BROKEN completed", "NEXT completed", "NEWER completed"]);
+      expect(await sales()).toHaveLength(3);
+    });
+
+    it("keeps that order's later reads behind it, also one that arrives after it failed", async () => {
+      await admit(numbered("BROKEN", 2));
+      await admit({ ...numbered("BROKEN", 1), pullId: "second-pull" });
+      const failing = new Set(["BROKEN"]);
+      const tried: string[] = [];
+      const orders = runtime(failingFor(failing, tried));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(tried).toEqual(["BROKEN"]);
+
+      await admit({ ...numbered("BROKEN"), pullId: "third-pull", cancelled: true });
+      failing.clear();
+      await orders.interpretConnection("connection-1");
+      // The first read is the sale. What the later ones say is the seller's to check.
+      expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([2]);
+      expect(await openOrderAttention()).toEqual([
+        { order_reference: "BROKEN", reason: "backdated-sale" },
+        { order_reference: "BROKEN", reason: "tcgplayer-order-cancelled" },
+        { order_reference: "BROKEN", reason: "tcgplayer-order-recording-refused" },
+      ]);
+    });
+
+    it("ends a pass after five failures, and starts the next one with the orders it did not reach", async () => {
+      const broken = Array.from({ length: 7 }, (_, index) => `BROKEN-${index + 1}`);
+      for (const orderNumber of broken) await admit(numbered(orderNumber));
+      await admit(numbered("NEXT"));
+      const tried: string[] = [];
+      const orders = runtime(failingFor(new Set(broken), tried));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(tried).toEqual(broken.slice(0, 5));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(tried.slice(5)).toEqual(["BROKEN-6", "BROKEN-7", "NEXT", "BROKEN-1", "BROKEN-2", "BROKEN-3"]);
+      expect(await sales()).toHaveLength(1);
+    });
+
+    it("does not end the pass for other connections, which still reports it", async () => {
+      await seedScheduledConnection("connection-2");
+      await admit(numbered("BROKEN"));
+      const read = vi.fn(createConnectorInboundReader(pools.channels));
+      const scheduled = createTcgplayerOrderRuntime({
+        db: pools.channels,
+        channelSaleRecorder: failingFor(new Set(["BROKEN"])),
+        channelSaleCanceller: canceller(),
+        readAdmittedConnectorInboundEvents: read,
+        backdatingAttentionAfterMs: async () => 21600000,
+      });
+      await expect(scheduled.interpretDueConnections()).rejects.toThrow(refused);
+      expect(read.mock.calls.map(([input]) => input.connectionId)).toEqual(["connection-1", "connection-2"]);
+    });
+
+    it("is tried again although new orders fill every pass", async () => {
+      await admit(numbered("BROKEN"));
+      const failing = new Set(["BROKEN"]);
+      const orders = runtime(failingFor(failing));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      // A pass leaves a read without a record as it is, so these stay ahead of it as new orders would.
+      await pools.channels.query(
+        `INSERT INTO channel_order_observations (provider_event_id,connection_id,account_id,sequence,state,received_at)
+         SELECT 'new-'||n,'connection-1','account-1',1000+n,'pending',now() FROM generate_series(1,150) AS n`,
+      );
+
+      failing.clear();
+      expect(await orders.interpretConnection("connection-1")).toBe(100);
+      expect(await sales()).toHaveLength(1);
+    });
+
+    it("leaves an order's reads in their order for the previous release, also one admitted later", async () => {
+      await admit(numbered("BROKEN", 2));
+      await admit({ ...numbered("BROKEN", 1), pullId: "second-pull" });
+      const orders = runtime(failingFor(new Set(["BROKEN"])));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      await admit({ ...numbered("BROKEN"), pullId: "third-pull", cancelled: true });
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+
+      // The statement the previous release takes observations by.
+      const previous = await pools.channels.query<{ sequence: string; state: string }>(
+        `SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
+          sale_started,sale_targets
+        FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
+        ORDER BY attempted_at,channel_order_observations.sequence LIMIT 100`,
+        ["connection-1"],
+      );
+      expect(previous.rows.map((row) => row.state)).toEqual(["processing", "pending", "pending"]);
+      const sequences = previous.rows.map((row) => Number(row.sequence));
+      expect(sequences).toEqual([...sequences].sort((left, right) => left - right));
+    });
+
+    it("holds only its own SKU's higher quantities, and other listing changes for ten minutes", async () => {
+      const db = pools.channels;
+      await link("102", "Lightly Played");
+      // Automatic sales are on, and the orders waiting to ship were read. Neither list is due while this runs.
+      await db.query(
+        `INSERT INTO channel_order_absorption (connection_id,account_id,absorb_from,updated_at)
+         VALUES ('connection-1','account-1',now(),now())`,
+      );
+      await db.query(
+        `INSERT INTO channel_order_history_scans
+           (connection_id,account_id,scan_id,listing,total,status,due_at,last_attempt,new_orders_due_at,new_orders_read)
+         VALUES ('connection-1','account-1',$1,false,0,'complete',now()+interval '1 day',now(),now()+interval '1 day',true)`,
+        [crypto.randomUUID()],
+      );
+      await admit(numbered("BROKEN"));
+      await admit({ ...order, orderNumber: "NEXT", lines: [{ ...order.lines[0]!, skuId: "102", quantity: 1 }] });
+      const failing = new Set(["BROKEN"]);
+      const orders = runtime(failingFor(failing));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await reads()).toEqual(["BROKEN processing", "NEXT completed"]);
+      const { rows } = await db.query<{ received_at: Date }>(
+        "SELECT max(received_at) AS received_at FROM channel_order_observations",
+      );
+      const after = (seconds: number) => new Date(rows[0]!.received_at.getTime() + seconds * 1000);
+      const held = () => readRaiseHold(db, "connection-1", after(601));
+      expect(await held()).toEqual({ reason: "sale-unrecorded", skus: ["101"] });
+      expect(await salesReadBeforeChanges(db, "connection-1", after(590))).toBe(true);
+      expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
+
+      // Trying it again does not start the ten minutes anew, and once it is recorded nothing is held.
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
+      failing.clear();
+      await orders.interpretConnection("connection-1");
+      expect(await held()).toBeNull();
+      expect(await salesReadBeforeChanges(db, "connection-1", after(0))).toBe(false);
+    });
+
+    it("changes nothing more once another worker has taken the connection over", async () => {
+      await admit(numbered("BROKEN"));
+      await admit(numbered("NEXT"));
+      const taken = runtime(async () => {
+        await pools.channels.query(
+          `UPDATE channel_order_consumer SET owner='other',revision=revision+1 WHERE connection_id='connection-1'`,
+        );
+        throw new Error(refused);
+      });
+      await expect(taken.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await reads()).toEqual(["BROKEN processing", "NEXT pending"]);
+      expect(await sales()).toHaveLength(0);
+      const { rows } = await pools.channels.query(
+        `SELECT 1 FROM channel_order_observations WHERE failed_at IS NOT NULL`,
+      );
+      expect(rows).toHaveLength(0);
+    });
+  });
+
   it("tcgplayer-order-unmapped: one repaired line cannot clear another line and repeated gaps do not churn attention", async () => {
     await admit({
       ...order,
@@ -2207,6 +2418,103 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await runtime().interpretConnection("connection-1");
     expect(await effects()).toEqual(before);
     expect(await sales()).toHaveLength(0);
+  });
+
+  describe("tells Inventory when TCGplayer cancels", () => {
+    const cancelled = { ...order, pullId: "later-pull", cancelled: true };
+    const pass = (cancel?: CancelExternalChannelSale, record?: RecordExternalChannelSale) =>
+      runtime(record, undefined, undefined, cancel).interpretConnection("connection-1");
+
+    it.each([
+      ["with its lines", order.lines],
+      ["without them", []],
+    ])("a recorded sale once, from a read %s", async (_name, lines) => {
+      await admit(order);
+      await pass();
+      expect(await cancellations()).toEqual([]);
+      const cancel = vi.fn(canceller());
+      await admit({ ...cancelled, lines });
+      await pass(cancel);
+      expect(await cancellations()).toEqual(["listing-101"]);
+      await admit({ ...cancelled, pullId: "last-pull", lines });
+      await pass(cancel);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(await soldFrom()).toEqual(["listing-101"]);
+    });
+
+    it("again when a pass stopped before the read was done", async () => {
+      await admit(order);
+      await pass();
+      await admit(cancelled);
+      await expect(
+        pass(async (command) => {
+          await canceller()(command);
+          throw new Error("stopped");
+        }),
+      ).rejects.toThrow("stopped");
+      expect((await observations()).map(({ state }) => state)).toEqual(["completed", "processing"]);
+      await pass();
+      expect(await cancellations()).toEqual(["listing-101"]);
+      expect((await observations()).every(({ state }) => state === "completed")).toBe(true);
+    });
+
+    it("about a sale whose own read finishes after the one that cancels it", async () => {
+      await admit(order);
+      const refuse = vi.fn(async () => ({ code: "external-channel-sale-conflict" }) as never);
+      await pass(undefined, refuse);
+      expect(await observations()).toEqual([{ state: "gap" }]);
+      await admit(cancelled);
+      const told: string[] = [];
+      await pass(
+        async (command) => {
+          told.push(`cancel after ${(await sales()).length}`);
+          await canceller()(command);
+        },
+        async (command) => {
+          told.push("record");
+          return recorder()(command);
+        },
+      );
+      expect(told).toEqual(["cancel after 0", "record", "cancel after 1"]);
+      expect(await cancellations()).toEqual(["listing-101"]);
+    });
+
+    it("nothing about a cancellation an earlier release has read", async () => {
+      await admit(order);
+      await pass();
+      await admit(cancelled);
+      // What an earlier release did with that read.
+      await pass(async () => {});
+      await admit({ ...cancelled, pullId: "last-pull" });
+      await pass();
+      expect(await cancellations()).toEqual([]);
+    });
+
+    it("each sale once, however many reads the order has and whichever began it", async () => {
+      const second = { ...order.lines[0]!, skuId: "102" };
+      const many = (first: number, last: number, record: unknown, started: readonly string[]) =>
+        pools.channels.query(
+          `INSERT INTO channel_order_observations
+             (provider_event_id,connection_id,account_id,sequence,pull_id,order_reference,record,state,sale_started,received_at)
+           SELECT 'many-'||n,'connection-1','account-1',n,'pull-'||n,$1,$2::jsonb,'completed',$3::jsonb,now()
+           FROM generate_series($4::int,$5::int) AS n`,
+          [order.orderNumber, JSON.stringify(record), JSON.stringify(started), first, last],
+        );
+      const identity = (line: (typeof order.lines)[number]) => JSON.stringify([line.productId, line.skuId]);
+      // Only the oldest read has the second line.
+      await many(1000, 1000, { ...order, lines: [order.lines[0], second] }, [identity(second)]);
+      await many(1001, 1600, order, [identity(order.lines[0]!)]);
+      await many(1601, 2200, order, []);
+      await admit(cancelled);
+      const cancel = vi.fn<CancelExternalChannelSale>(async () => {});
+      await pass(cancel);
+      expect(
+        cancel.mock.calls.map(([{ saleKey }]) => (JSON.parse(saleKey.orderLineIdentity) as string[]).slice(1)).sort(),
+      ).toEqual([
+        [order.orderNumber, order.lines[0]!.productId, order.lines[0]!.skuId],
+        [order.orderNumber, order.lines[0]!.productId, "102"],
+      ]);
+    });
   });
 
   it("tcgplayer-order-steady-state: conflicting facts keep first committed sale and an independent gap", async () => {
@@ -2860,6 +3168,9 @@ async function seedLiveSnapshot(generation: number, capturedAt: Date, source: "c
 function recorder() {
   return createChannelsWorkerExternalChannelSaleRecorder(pools.inventory);
 }
+function canceller() {
+  return createChannelsWorkerExternalChannelSaleCanceller(pools.inventory);
+}
 async function seedScheduledConnection(connectionId: string, providerKey = "tcgplayer") {
   await pools.channels.query(
     `INSERT INTO channel_connections
@@ -2872,10 +3183,12 @@ function runtime(
   record: RecordExternalChannelSale = recorder(),
   threshold = 21600000,
   readStockCount?: ChannelSkuReadPort["stockCount"],
+  cancel: CancelExternalChannelSale = canceller(),
 ) {
   return createTcgplayerOrderRuntime({
     db: pools.channels,
     channelSaleRecorder: record,
+    channelSaleCanceller: cancel,
     ...(readStockCount ? { readStockCount } : {}),
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
     backdatingAttentionAfterMs: async () => threshold,
@@ -2901,6 +3214,21 @@ async function sales() {
       `SELECT payload FROM event_store_events WHERE event_type='inventory.external-channel-sale.recorded' ORDER BY global_position`,
     )
   ).rows;
+}
+/** The Listing each stock change names, which Marketplace takes the units off. */
+async function soldFrom() {
+  return (
+    await pools.inventory.query<{ listing: string | null }>(
+      `SELECT payload->'channelSale'->>'listingId' AS listing FROM event_store_events
+       WHERE event_type='inventory.item.adjusted' ORDER BY global_position`,
+    )
+  ).rows.map((row) => row.listing);
+}
+/** The Listing of each sale Inventory was told its channel cancelled. */
+async function cancellations() {
+  return (await inventoryEvents()).flatMap(({ event_type, payload }) =>
+    event_type === "inventory.external-channel-sale.cancelled" ? [(payload as { listingId: string }).listingId] : [],
+  );
 }
 async function observations() {
   return (

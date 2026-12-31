@@ -1,7 +1,6 @@
 import { SCHEMA_MIGRATIONS_TABLE } from "@chase-sets/bounded-context-runtime";
 import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
-import { EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN } from "./evidence-window-journal-principal";
 import { platformUcpRuntimeSchemaSql } from "./ucp";
 import { platformWorkSignalStoreSchemaSql } from "./work-signal-store";
 import { evidenceWindowProviderWriteSchemaSql } from "./evidence-window-provider-write";
@@ -18,26 +17,14 @@ export type { PlatformLease } from "./worker-lease";
 
 export {
   createEvidenceWindowCorrelation,
-  createEvidenceWindowRegistrationRoutes,
   createNullEvidenceWindowCorrelation,
   createPostgresEvidenceWindowRegistration,
-  createPostgresEvidenceWindowById,
-  EVIDENCE_WINDOW_ADMISSION_HEADER,
   EvidenceWindowRegistrationError,
-  type EvidenceWindowAuthorityProbe,
-  type EvidenceWindowAuthoritySnapshot,
   type EvidenceWindowCorrelation,
   type EvidenceWindowCurrent,
-  type EvidenceWindowById,
   type EvidenceWindowRegistration,
   type EvidenceWindowRegistrationErrorCode,
-  type EvidenceWindowRoutesOptions,
 } from "./evidence-window-registration";
-export {
-  createEvidenceWindowSourceAdmissionMiddleware,
-  createEvidenceWindowSourceRecoveryRoutes,
-  type EvidenceWindowSourceRecoveryRoutesOptions,
-} from "./evidence-window-source-recovery";
 
 const DEFAULT_PROJECTION_OPERATION_LIMIT = 50;
 const PROJECTION_OPERATION_NOTIFY_CHANNEL = "platform_projection_operation_events";
@@ -605,7 +592,7 @@ export const platformControlPlaneSchemaMigrations: readonly PlatformControlPlane
       `CREATE OR REPLACE FUNCTION evidence_window_refuse_journal_principal_write() RETURNS trigger
 LANGUAGE plpgsql AS $function$
 BEGIN
-  IF current_user ~ '${EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN}' THEN
+  IF current_user ~ '^evidence_window_journal_[1-9][0-9]{0,19}_[1-9][0-9]{0,5}$' THEN
     RAISE EXCEPTION 'evidence-window-journal-principal-write-refused' USING ERRCODE = '42501';
   END IF;
   RETURN NULL;
@@ -1166,6 +1153,19 @@ export function createPostgresPlatformControlPlane(
       ).rows,
     enqueueProjectionOperation: async (input) => {
       return runControlPlaneWrite(db, async (queryable) => {
+        const target = [
+          input.operationKind,
+          input.contextName,
+          input.projectionName ?? null,
+          input.projectionKey ?? null,
+          input.streamId ?? null,
+        ];
+        await queryable.query(PROJECTION_OPERATION_TARGET_LOCK_SQL, [JSON.stringify(target)]);
+        const pending = await queryable.query<ProjectionOperationRow>(PENDING_PROJECTION_OPERATION_SQL, target);
+        if (pending.rows[0]) {
+          return mapProjectionOperationRow(pending.rows[0]);
+        }
+
         const result = await queryable.query<ProjectionOperationRow>(
           `INSERT INTO platform_projection_operations (
            operation_id,
@@ -1772,6 +1772,22 @@ function projectionOperationColumns(alias?: string): string {
     ",\n  ",
   );
 }
+
+/** One request at a time for the same work. The platform API's native host takes the same lock. */
+const PROJECTION_OPERATION_TARGET_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtextextended('projection-operation:' || $1::text, 0))";
+
+/** What was already asked for and has not ended. Asked for again, it is answered instead of done twice. */
+const PENDING_PROJECTION_OPERATION_SQL = `SELECT ${PROJECTION_OPERATION_COLUMNS}
+  FROM platform_projection_operations
+  WHERE state IN ('queued', 'running')
+    AND operation_kind = $1
+    AND context_name = $2
+    AND projection_name IS NOT DISTINCT FROM $3::text
+    AND projection_key IS NOT DISTINCT FROM $4::text
+    AND stream_id IS NOT DISTINCT FROM $5::text
+  ORDER BY requested_at, operation_id
+  LIMIT 1`;
 
 function createProjectionOperationId(): string {
   return createInternalId("projection-operation");

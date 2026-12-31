@@ -133,6 +133,7 @@
         "support.support-request.response-reminder-emitted": "<function>",
         "support.support-request.return-delivered": "<function>",
         "support.support-request.return-condition-disputed": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.return-refund-released": "<function>"
       },
       "inlineApply": false,
@@ -151,6 +152,7 @@
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released"
       ],
       "streamPrefixes": "<undefined>",
@@ -197,6 +199,27 @@
       "eventTypes": ["settlement.payout-readiness.recorded"],
       "streamPrefixes": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "notifications.payment-dispute-outbox-projection",
+      "handlerKind": "projection",
+      "projectionName": "notifications-payment-dispute-outbox-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "notifications",
+      "subscriptionVersion": 1,
+      "checkpointKey": "notifications-payment-dispute-outbox-projection:payments:v1",
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "order": 100
     }
   ],
   "subscriptions": [
@@ -325,6 +348,7 @@
         "support.support-request.response-reminder-emitted": "<function>",
         "support.support-request.return-delivered": "<function>",
         "support.support-request.return-condition-disputed": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.return-refund-released": "<function>"
       },
       "eventTypes": [
@@ -337,6 +361,7 @@
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released"
       ],
       "streamPrefixes": "<undefined>",
@@ -389,6 +414,26 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "notifications.payment-dispute-outbox-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "notifications-payment-dispute-outbox-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 100
     }
   ]
 }

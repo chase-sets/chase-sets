@@ -3,6 +3,7 @@ import type { PlatformApiContextName } from "../../src/config";
 import type { Bench } from "./bench";
 import { waitLogged } from "./checkout-changes";
 import { readable } from "./compare";
+import { parityConfig } from "./config";
 import { sides, type Side } from "./databases";
 import { after, append, applied, type Subscribed } from "./freshness";
 import { some } from "./inventory-changes";
@@ -158,5 +159,6 @@ export async function handledEvents(bench: Bench) {
   const told = `${before} is then ${await total("an item whose change is applied", 200, there!)}`;
   compare.note("the stock of the item", told === "3 and 3 is then 7 and 7" ? null : told);
 
-  await bench.waitForHandledEvents(false);
+  // As the run was asked for, which is how a host that is restarted later starts too.
+  await bench.waitForHandledEvents(parityConfig()!.handledEvents);
 }

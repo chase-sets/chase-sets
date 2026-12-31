@@ -28,6 +28,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * handler for lists them in `unhandledEventTypes`; its runner passes over them too.
  * A group whose runner creates orders with the zero-tax quote declares
  * `zeroTaxOrders`; it stays on TypeScript while the worker refuses such orders.
+ * A group whose handlers ask Stripe declares `asksStripe`; its host is given the
+ * worker's account, and without one the group stays on TypeScript.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -343,6 +345,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "pricing",
     reaction: true,
   }),
+  // A reaction: what TCGplayer or eBay sells uses up the quantity a seller typed.
+  "channel-sold": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-channel-sale-quantity-reaction",
+    sourceContextName: "inventory",
+    reaction: true,
+  }),
   "collision-case": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-inventory-hold-collision",
@@ -529,6 +538,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "identity",
     furtherContextNames: Object.freeze(["marketplace", "auth"] as const),
     reaction: true,
+  }),
+  // A reaction: a payment's dispute has its evidence sent to Stripe, and the payment records what became of it.
+  "dispute-submit": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-dispute-evidence-submission",
+    sourceContextName: "payments",
+    reaction: true,
+    asksStripe: true,
   }),
   economics: Object.freeze({
     targetContextName: "pricing",
@@ -1107,6 +1124,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-affected-line-amount-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
   }),
+  "refund-basis": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-order-refund-source-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
   "seller-accounts": Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout-seller-accounts-projection",
@@ -1130,6 +1152,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "support-hold": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-support-hold-projection",
+    sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
+  }),
+  "hold-release": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-support-hold-release-projection",
     sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
   }),
   // Reads the worker's marketplace indexing decision, which the host attests.
@@ -1192,21 +1219,6 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "seller-compliance-sales-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
-  }),
-  "csat-outcome": Object.freeze({
-    targetContextName: "customer-feedback",
-    projectionName: "customer-feedback-csat-outcome-fact-projection",
-    sourceContextNames: Object.freeze([
-      "auth",
-      "identity",
-      "discovery",
-      "fulfillment",
-      "payments",
-      "settlement",
-      "platform-operations",
-      "marketplace",
-      "inventory",
-    ] as const),
   }),
   "waitlist-email": Object.freeze({
     targetContextName: "public-presence",
@@ -1282,6 +1294,22 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-listing-stock-reaction",
     sourceContextNames: Object.freeze(["inventory", "marketplace"] as const),
     furtherContextNames: Object.freeze(["commercial-terms"] as const),
+    reaction: true,
+  }),
+  // A reaction: an order uses up the quantity a seller typed for each of its listings, and gives it back when it is
+  // cancelled.
+  "sold-quantity": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-quantity-reaction",
+    sourceContextNames: Object.freeze(["ordering", "inventory"] as const),
+    reaction: true,
+  }),
+  // A reaction that appends nothing: it keeps the units each listing offers, and gives back an order's claim on
+  // them once Marketplace has counted the order or the order is cancelled.
+  "quantity-claims": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-listing-quantity-reaction",
+    sourceContextNames: Object.freeze(["marketplace", "ordering"] as const),
     reaction: true,
   }),
   // A reaction: a changed fact composes a listing for its channels again, and queues what they should show.
@@ -1369,6 +1397,11 @@ export function sharedGroupReadsPrepaidSetting(name: NativeSharedGroupName) {
 /** Whether a registered group's runner creates orders that carry no sales tax. */
 export function sharedGroupCreatesZeroTaxOrders(name: NativeSharedGroupName) {
   return "zeroTaxOrders" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether a registered group's handlers ask Stripe. Its host takes the worker's account. */
+export function sharedGroupAsksStripe(name: NativeSharedGroupName) {
+  return "asksStripe" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** Whether the API also applies a registered group's facts as it commits them. */

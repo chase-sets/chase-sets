@@ -4,14 +4,14 @@ use super::{
     Captured, Error, Group, Halt, captured_payment,
     delivery::{self, Placeholder, Target, Told},
     first, input, order_behind,
-    reserve::{Ask, Outcome, reserve},
+    reserve::{Ask, Outcome, attention, reserve},
     run, stopped, with,
 };
 use crate::{
-    Data, REMEDY_RELEASED, RESOLVED, RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED, Statement,
-    Stop, amounts, cents, data, money, optional,
+    Data, REMEDY_RELEASED, RESOLVED, RETURN_DECIDED, RETURN_DELIVERED, RETURN_DISPUTED,
+    RETURN_RELEASED, Statement, Stop, amounts, cents, data, money, optional,
     release::{Held, Release},
-    remedy_refund, remedy_run, support_effect, support_refund, text,
+    remedy_refund, remedy_run, support_effect, support_refund, text, written,
 };
 use chase_sets_projection_runner::{
     Fact,
@@ -103,18 +103,6 @@ const REVIEW: &str = "UPDATE payments_support_refund_effects
          updated_at = $3
      WHERE support_request_id = $1
        AND status NOT IN ('refund-requested', 'processing')";
-/// `recordPaymentReconciliationRun`, which `recordRemedyRefundNotMade` tells an operator with.
-const NOT_MADE: &str = "INSERT INTO payments_reconciliation_runs (
-       reconciliation_run_id,
-       kind,
-       checked_count,
-       attention_count,
-       status,
-       summary,
-       started_at,
-       completed_at
-     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
-     ON CONFLICT (reconciliation_run_id) DO NOTHING";
 const FAILED: &str = "UPDATE payments_support_refund_effects
      SET status = 'failed',
          failure_message = $2,
@@ -178,6 +166,20 @@ const DISPUTED: &str = "UPDATE payments_support_refund_effects
          updated_at = $2
      WHERE support_request_id = $1
        AND status = 'return-received'";
+/// Support decided that a return is not refunded.
+const DECLINED: &str = "UPDATE payments_support_refund_effects
+     SET status = 'declined',
+         failure_message = NULL,
+         updated_at = $2
+     WHERE support_request_id = $1
+       AND status IN ('return-received', 'return-condition-disputed')";
+/// It decided on a refund and named no amount for it.
+const UNDECIDED: &str = "UPDATE payments_support_refund_effects
+     SET status = 'manual-review',
+         failure_message = $2,
+         updated_at = $3
+     WHERE support_request_id = $1
+       AND status IN ('return-received', 'return-condition-disputed')";
 
 /// `data.resolution`, and its type when that refunds the buyer.
 fn resolution(data: &Data) -> Result<Option<(&Data, &str)>, Stop> {
@@ -224,7 +226,16 @@ pub async fn decide(handler: &mut Handler<'_>, told: &Told) -> Result<(), Halt> 
     match &*told.kind {
         RESOLVED => resolved(handler, data, context).await,
         REMEDY_RELEASED => remedy(handler, &Release::read(data)?, context).await,
-        RETURN_RELEASED => returned(handler, data, context).await,
+        RETURN_RELEASED => {
+            let return_ = Returned {
+                request: text(data, "supportRequestId")?,
+                order: text(data, "orderId")?,
+                at: text(data, "releasedAt")?,
+                decided: None,
+            };
+            returned(handler, &return_, context).await
+        }
+        RETURN_DECIDED => decided(handler, data, context).await,
         RETURN_DELIVERED => {
             let own = |field| text(data, field);
             let request = own("supportRequestId")?;
@@ -342,19 +353,10 @@ async fn not_made(
     why: &str,
 ) -> Result<(), Halt> {
     let reason = format!("The remedy's refund was not made, because {why}");
-    let summary = release.not_made(held, &reason)?.to_string();
-    let values = [
-        &*remedy_run(&release.remedy),
-        "support-remedy-refund-not-made",
-        "1",
-        "1",
-        "attention-required",
-        &summary,
-        &release.at,
-        &release.at,
-    ];
-    run(handler, &with(NOT_MADE, values)).await?;
-    Ok(())
+    let summary = release.not_made(held, &reason)?;
+    let id = remedy_run(&release.remedy);
+    let kind = "support-remedy-refund-not-made";
+    Ok(attention(handler, &id, kind, &summary, &release.at).await?)
 }
 
 /// A remedy's release. Its refund's id comes from the remedy, so a release delivered again
@@ -430,11 +432,93 @@ async fn remedy(
     issue(handler, request, &ask, context).await
 }
 
-/// A return's release: the promised amount, held again to what is left of the order, less
-/// the postage the buyer pays.
-async fn returned(handler: &mut Handler<'_>, data: &Data, context: &Context) -> Result<(), Halt> {
-    let (request, id) = (text(data, "supportRequestId")?, text(data, "orderId")?);
-    let at = text(data, "releasedAt")?;
+/// What support's decision on a return means for its refund.
+#[derive(Debug, PartialEq, Eq)]
+enum Decision {
+    /// All of it: the release recorded with the decision refunds it.
+    Released,
+    /// Nothing.
+    Declined,
+    /// This many cents, which is what the buyer receives.
+    Part(i64),
+    /// No amount that can be refunded. A guess could refund too much, so an operator decides.
+    Unclear,
+}
+
+impl Decision {
+    fn read(data: &Data) -> Result<Self, Stop> {
+        Ok(match text(data, "outcome")? {
+            "full" => Self::Released,
+            "none" => Self::Declined,
+            "part" => {
+                let named = cents(&written(data.get("refundAmount"))?);
+                let named = named.filter(|cents| *cents > 0);
+                named.map_or(Self::Unclear, Self::Part)
+            }
+            _ => Self::Unclear,
+        })
+    }
+}
+
+/// Support's decision on a return whose condition the seller disputed.
+async fn decided(handler: &mut Handler<'_>, data: &Data, context: &Context) -> Result<(), Halt> {
+    // supportReturnDecisionOf throws where one of the four is not text.
+    let own = |field| text(data, field).map_err(|_| Stop::Poison);
+    let (request, order) = (own("supportRequestId")?, own("orderId")?);
+    own("outcome")?;
+    let at = own("decidedAt")?;
+    match Decision::read(data)? {
+        Decision::Released => Ok(()),
+        Decision::Declined => {
+            run(handler, &with(DECLINED, [request, at])).await?;
+            Ok(())
+        }
+        Decision::Unclear => {
+            let words = "Support's decision on the return names no amount that can be refunded.";
+            run(handler, &with(UNDECIDED, [request, words, at])).await?;
+            Ok(())
+        }
+        Decision::Part(cents) => {
+            let return_ = Returned {
+                request,
+                order,
+                at,
+                decided: Some(cents),
+            };
+            returned(handler, &return_, context).await
+        }
+    }
+}
+
+/// A return that came back and is refunded now.
+struct Returned<'a> {
+    request: &'a str,
+    order: &'a str,
+    at: &'a str,
+    /// The cents support decided the buyer receives, or None for all the return is worth.
+    decided: Option<i64>,
+}
+
+/// What a return refunds: the promised amount, held again to what is `left` of the order, less
+/// the `postage` the buyer pays. The postage is not taken off a `decided` amount again, which
+/// is only held to the same limit.
+fn worth(promised: i64, left: i64, postage: i64, decided: Option<i64>) -> i64 {
+    let most = promised.min(left) - postage;
+    decided.map_or(most, |decided| decided.min(most))
+}
+
+/// `refundReturn`, once.
+async fn returned(
+    handler: &mut Handler<'_>,
+    of: &Returned<'_>,
+    context: &Context,
+) -> Result<(), Halt> {
+    let &Returned {
+        request,
+        order: id,
+        at,
+        decided,
+    } = of;
     let Some(pending) = first(handler, &with(RETURNING, [request])).await? else {
         return Ok(());
     };
@@ -449,7 +533,7 @@ async fn returned(handler: &mut Handler<'_>, data: &Data, context: &Context) -> 
         run(handler, &with(FAILED, [request, words, at])).await?;
         return Ok(());
     };
-    let amount = promised.min(left) - postage;
+    let amount = worth(promised, left, postage, decided);
     if amount <= 0 {
         let words = "Order had no remaining refundable amount when the return refund released.";
         run(handler, &with(SKIPPED, [request, words, at])).await?;
@@ -460,7 +544,12 @@ async fn returned(handler: &mut Handler<'_>, data: &Data, context: &Context) -> 
     let Some(claimed) = claimed else {
         return Ok(());
     };
-    let reason = format!("Support {request}: return refund released after inspection window.");
+    let reason = match decided {
+        None => format!("Support {request}: return refund released after inspection window."),
+        Some(_) => {
+            format!("Support {request}: part of the return refund, as support decided.")
+        }
+    };
     let ask = Ask {
         refund: text(&claimed, "refund_id")?,
         payment: &captured.payment,
@@ -529,12 +618,14 @@ mod tests {
             RETURNING,
             DELIVERED,
             DISPUTED,
+            DECLINED,
+            UNDECIDED,
         ] {
             assert!(source.contains(&crate::tests::flat(sql)), "{sql}");
         }
         let source = include_str!("../../../../../payments/read-model/queries.ts");
         let source = crate::tests::flat(source);
-        assert!(source.contains(&crate::tests::flat(NOT_MADE)));
+        assert!(source.contains(&crate::tests::flat(super::super::reserve::RUN)));
     }
 
     #[test]
@@ -555,6 +646,50 @@ mod tests {
             ("full-refund", Some(0), 5870, None),
         ] {
             assert_eq!(asked(of, named, left), refunds, "{of} {named:?} {left}");
+        }
+    }
+
+    #[test]
+    fn a_decision_on_a_return_names_what_the_buyer_receives() {
+        for (outcome, amount, means) in [
+            ("full", json!(null), Decision::Released),
+            ("full", json!("7.50"), Decision::Released),
+            ("none", json!(null), Decision::Declined),
+            ("none", json!("7.50"), Decision::Declined),
+            ("part", json!("7.50"), Decision::Part(750)),
+            ("part", json!(" 7.5 "), Decision::Part(750)),
+            ("part", json!(7.5), Decision::Part(750)),
+            ("part", json!(null), Decision::Unclear),
+            ("part", json!("0.00"), Decision::Unclear),
+            ("part", json!("-7.50"), Decision::Unclear),
+            ("part", json!("seven"), Decision::Unclear),
+            ("something-newer", json!("7.50"), Decision::Unclear),
+        ] {
+            let data = json!({ "outcome": outcome, "refundAmount": amount });
+            let read = Decision::read(data.as_object().unwrap());
+            assert_eq!(read, Ok(means), "{outcome} {amount}");
+        }
+        let silent = json!({ "outcome": "part" });
+        let read = Decision::read(silent.as_object().unwrap());
+        assert_eq!(read, Ok(Decision::Unclear));
+        let list = json!({ "outcome": "part", "refundAmount": ["7.50"] });
+        let read = Decision::read(list.as_object().unwrap());
+        assert_eq!(read, Err(Stop::Coercion));
+    }
+
+    #[test]
+    fn a_decided_amount_is_held_to_what_a_full_refund_would_pay() {
+        for (promised, left, postage, decided, refunds) in [
+            (1000, 1000, 350, None, 650),
+            (1000, 500, 350, None, 150),
+            (1000, 1000, 350, Some(400), 400),
+            (1000, 1000, 350, Some(650), 650),
+            (1000, 1000, 350, Some(900), 650),
+            (1000, 500, 350, Some(400), 150),
+            (1000, 0, 0, Some(400), 0),
+            (1000, 1000, 1200, Some(400), -200),
+        ] {
+            assert_eq!(worth(promised, left, postage, decided), refunds);
         }
     }
 

@@ -46,6 +46,7 @@ import type {
   IdentityFounderNumberClaimedPayload,
   InventoryHoldPlacedPayload,
   InventoryChannelStockAllocationSetPayload,
+  InventoryExternalChannelSaleCancelledPayload,
   InventoryExternalChannelSaleRecordedPayload,
   InventoryItemCreatedPayload,
   InventoryItemAdjustedPayload,
@@ -208,6 +209,12 @@ describe("native CSAT source payloads", () => {
       ChaseSetsEventPayloads["support.support-request.resolved"]
     >().toEqualTypeOf<SupportRequestResolvedPayload>();
     expectTypeOf<SupportRequestResolvedPayload["resolution"]["resolvedAt"]>().toEqualTypeOf<string>();
+    expectTypeOf<ChaseSetsEventPayloads["support.support-request.return-decided"]["outcome"]>().toEqualTypeOf<
+      "full" | "part" | "none"
+    >();
+    expectTypeOf<ChaseSetsEventPayloads["support.support-request.return-decided"]["refundAmount"]>().toEqualTypeOf<
+      string | null
+    >();
   });
 });
 
@@ -1060,6 +1067,10 @@ const aggregateTypeIdentity = {
   "inventory.external-channel-sale.recorded": true satisfies IsExactly<
     ChaseSetsEventPayloads["inventory.external-channel-sale.recorded"],
     InventoryExternalChannelSaleRecordedPayload
+  >,
+  "inventory.external-channel-sale.cancelled": true satisfies IsExactly<
+    ChaseSetsEventPayloads["inventory.external-channel-sale.cancelled"],
+    InventoryExternalChannelSaleCancelledPayload
   >,
   "inventory.channel-stock-allocation.set": true satisfies IsExactly<
     ChaseSetsEventPayloads["inventory.channel-stock-allocation.set"],

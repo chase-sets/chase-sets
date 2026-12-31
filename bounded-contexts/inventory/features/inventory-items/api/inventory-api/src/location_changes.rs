@@ -15,7 +15,7 @@ const FIELDS: [&str; 5] = [
     "shipFromAddress",
     "isArchived",
 ];
-const ADDRESS: [&str; 10] = [
+pub const ADDRESS: [&str; 10] = [
     "name",
     "company",
     "line1",
@@ -28,7 +28,7 @@ const ADDRESS: [&str; 10] = [
     "email",
 ];
 /// What an address cannot do without.
-const NEEDED: [&str; 6] = ["name", "line1", "city", "state", "postalCode", "country"];
+pub const NEEDED: [&str; 6] = ["name", "line1", "city", "state", "postalCode", "country"];
 /// More events than any place will ever have.
 const MOST: usize = 10_000;
 
@@ -40,7 +40,7 @@ pub const NOT_FOUND: &str = "Storage location not found.";
 pub const NOT_CREATED: &str = "Storage location must be created first.";
 pub const IS_ARCHIVED: &str = "Archived storage locations cannot be updated.";
 
-const FOUND: &str = "SELECT is_archived FROM inventory_storage_locations \
+pub const FOUND: &str = "SELECT is_archived FROM inventory_storage_locations \
     WHERE storage_location_id = $1 AND account_id = $2";
 /// The time an event was stored, which is all a row takes from it that its payload does not say.
 macro_rules! stored_at {
@@ -87,7 +87,7 @@ fn is_accepted(body: &Map<String, Value>) -> bool {
 
 /// A place as a seller describes it, with the space around each text left out.
 #[derive(Clone, Debug, PartialEq)]
-struct Place {
+pub struct Place {
     name: String,
     description: Option<String>,
     code: String,
@@ -107,7 +107,7 @@ fn text(value: Option<&Value>) -> Result<String, Failed> {
 }
 
 impl Place {
-    fn read(body: &Value) -> Result<Self, Failed> {
+    pub fn read(body: &Value) -> Result<Self, Failed> {
         let description = body.get("description").and_then(Value::as_str);
         Ok(Self {
             name: text(body.get("name"))?,
@@ -150,7 +150,7 @@ impl Place {
 }
 
 /// `parseShipFromAddress`, then what an intent and an event both make of it.
-fn address(source: &Value) -> Result<Value, Failed> {
+pub fn address(source: &Value) -> Result<Value, Failed> {
     let mut address = Map::new();
     for name in ADDRESS {
         let given = source.get(name).filter(|given| !given.is_null());
@@ -198,7 +198,7 @@ async fn made(
         loop {
             let mut work = making.begin().await?;
             let done = match id {
-                None => add(&mut work, account, &place).await,
+                None => add(&mut work, account, &place, "").await,
                 Some(id) => change(&mut work, account, id, &place).await,
             };
             if let Some(done) = making.finish(work, done).await? {
@@ -223,10 +223,15 @@ fn stream(id: &str) -> String {
     format!("inventory.storage-location-{id}")
 }
 
-/// `createStorageLocation`
-async fn add(work: &mut Work<'_>, account: &str, place: &Place) -> Result<Value, Stop> {
+/// `createStorageLocation`, as a change or as a part of one.
+pub async fn add(
+    work: &mut Work<'_>,
+    account: &str,
+    place: &Place,
+    path: &str,
+) -> Result<Value, Stop> {
     let step = Step {
-        path: "",
+        path,
         family: "location-create",
         target: "draft",
         intent: place.intent(account, None, false),

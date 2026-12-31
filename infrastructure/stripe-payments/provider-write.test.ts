@@ -396,6 +396,44 @@ it.each([
   else expect(failure).not.toBeInstanceOf(PaymentCreateRejected);
 });
 
+it.each([
+  {
+    answer: "an invalid request",
+    error: { type: "invalid_request_error", message: "Synthetic refusal." },
+    invalid: true,
+  },
+  {
+    answer: "an invalid request that names a payment",
+    error: { type: "invalid_request_error", payment_intent: { id: "pi_SYNTHETIC" } },
+    invalid: false,
+  },
+  { answer: "a reused key", error: { type: "idempotency_error" }, invalid: false },
+  { answer: "no reason", error: undefined, invalid: false },
+])("a new card's 400 is a refusal of the request only for $answer", async ({ error, invalid }) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) =>
+      init.method === "GET"
+        ? Response.json({ payment_method_preview: { type: "card" } })
+        : Response.json({ error }, { status: 400 }),
+    ),
+  );
+  const gateway = createStripePaymentProcessorGateway({
+    secretKey: "sk_live_SYNTHETIC",
+    publishableKey: "pk_live_SYNTHETIC",
+    webhookSecret: "whsec_SYNTHETIC",
+    apiBaseUrl: "https://stripe.test",
+    evidenceWindowCorrelation: { currentOpenWindow: async () => null },
+  });
+  await expect(
+    gateway.createPaymentSession({
+      ...rejectionInput,
+      confirmationTokenId: "ctoken_SYNTHETIC",
+      creationDispatch: { claim: async () => Infinity },
+    }),
+  ).rejects.toMatchObject({ name: "PaymentCreateUnqualifiedBadRequest", requestInvalid: invalid });
+});
+
 it("J4 a concurrent same-key replay answered 409 idempotency_key_in_use stays pending, then ambiguous, never failed", async () => {
   const journal = casJournal();
   let release!: () => void;
@@ -566,6 +604,7 @@ describe("governed provider writes", () => {
         "bank plus Link",
         "extra index",
         "missing required type",
+        "bank account that waits for deposits",
       ]) {
         const changed = new URLSearchParams(fields);
         if (mutation === "removed parameter") changed.set("payment_method_types[0]", "card");
@@ -574,6 +613,8 @@ describe("governed provider writes", () => {
           changed.set("allowed_payment_method_types[0]", "us_bank_account");
           changed.set("allowed_payment_method_types[1]", "link");
         }
+        if (mutation === "bank account that waits for deposits")
+          changed.set("payment_method_options[us_bank_account][verification_method]", "automatic");
         if (mutation === "extra index") changed.set("allowed_payment_method_types[2]", "link");
         if (mutation === "missing required type") changed.delete("allowed_payment_method_types[0]");
         expect(

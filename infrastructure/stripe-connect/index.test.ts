@@ -721,6 +721,57 @@ describe("money movement adapters", () => {
     ]);
   });
 
+  it.each(["v1", "v2"] as const)(
+    "reads an account's owner and opens nothing for another account (%s)",
+    async (accountsApi) => {
+      const opened: string[] = [];
+      let owner: string | null = "acc_owner";
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/v1/account_sessions" || path === "/v1/account_links") {
+          opened.push(path);
+          return Response.json({ client_secret: "acs_secret", url: "https://connect.stripe.test/x" });
+        }
+        return Response.json({
+          id: "acct_123",
+          metadata: owner ? { chase_sets_account_id: owner } : {},
+          method: init?.method,
+        });
+      }) as typeof fetch;
+      const adapter = createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test",
+        webhookSecret: "whsec_test",
+        accountsApi,
+        apiBaseUrl: "https://stripe.test",
+      });
+      const open = (accountId: string) => {
+        const input = { accountId: accountId as never, providerReference: "acct_123", idempotencyKey: "key" };
+        return [
+          () => adapter.createPayoutSetupSession(input),
+          () => adapter.createPayoutAccountManagementSession(input),
+          () => adapter.createPayoutNotificationBannerSession(input),
+          () => adapter.createPayoutSetupLink({ ...input, returnUrl: "https://a.test", refreshUrl: "https://a.test" }),
+        ];
+      };
+
+      await expect(
+        adapter.refreshPayoutReadiness({ accountId: "acc_other" as never, providerReference: "acct_123" }),
+      ).resolves.toMatchObject({ ownerAccountId: "acc_owner" });
+      for (const call of open("acc_other")) {
+        await expect(call()).rejects.toMatchObject({ code: "provider_account_owner_mismatch" });
+      }
+      expect(opened).toEqual([]);
+
+      for (const call of open("acc_owner")) await call();
+      expect(opened).toHaveLength(4);
+
+      // An account with no owner on it is opened: only an account already on record gets this far.
+      owner = null;
+      for (const call of open("acc_other")) await call();
+      expect(opened).toHaveLength(8);
+    },
+  );
+
   it("Stripe adapter creates hosted payout setup account links", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1766,6 +1817,44 @@ describe("money movement adapters", () => {
     });
   });
 
+  describe("reads a payout back with what it was made for", () => {
+    const payout = {
+      id: "po_123",
+      amount: 1221,
+      currency: "USD",
+      status: "paid",
+      metadata: { payout_id: "pyo_123" },
+    };
+    const read = (body: object) => {
+      globalThis.fetch = vi.fn(async () => Response.json(body));
+      return createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test_SYNTHETIC",
+        webhookSecret: "whsec_SYNTHETIC",
+        apiBaseUrl: "https://stripe.test",
+      }).retrieveConnectedAccountPayout({ providerReference: "acct_v1", providerPayoutReference: "po_123" });
+    };
+
+    it("answers its amount, currency and payout", async () => {
+      await expect(read(payout)).resolves.toEqual({
+        providerPayoutReference: "po_123",
+        providerStatus: "paid",
+        amount: "12.21",
+        currencyCode: "usd",
+        payoutId: "pyo_123",
+        failureCode: null,
+        failureMessage: null,
+      });
+    });
+
+    it.each([
+      ["no amount", { amount: undefined }, { amount: null }],
+      ["an amount that is not in whole cents", { amount: 12.5 }, { amount: null }],
+      ["no currency", { currency: undefined }, { currencyCode: null }],
+      ["no payout", { metadata: {} }, { payoutId: null }],
+    ])("says so when Stripe names %s", async (_case, change, expected) => {
+      await expect(read({ ...payout, ...change })).resolves.toMatchObject(expected);
+    });
+  });
   it("Stripe adapter creates embedded payout account management sessions", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1887,6 +1976,8 @@ describe("money movement adapters", () => {
         object: {
           id: "po_123",
           status: "failed",
+          amount: 1221,
+          currency: "USD",
           metadata: { payout_id: "pyo_123" },
           failure_code: "account_closed",
           failure_message: "The account is closed.",
@@ -1905,6 +1996,8 @@ describe("money movement adapters", () => {
       payoutId: "pyo_123",
       providerPayoutReference: "po_123",
       providerStatus: "failed",
+      amount: "12.21",
+      currencyCode: "usd",
       failureCode: "account_closed",
       failureMessage: "The account is closed.",
       occurredAt: "2026-04-12T13:20:00.000Z",
@@ -1974,6 +2067,7 @@ describe("money movement adapters", () => {
       providerReference: "acct_123",
       readiness: {
         providerReference: "acct_123",
+        ownerAccountId: null,
         contactEmail: null,
         onboardingStatus: "pending",
         transferCapabilityStatus: "active",
@@ -2075,6 +2169,7 @@ describe("money movement adapters", () => {
       providerReference: "acct_v1",
       readiness: {
         providerReference: "acct_v1",
+        ownerAccountId: null,
         contactEmail: null,
         onboardingStatus: "pending",
         transferCapabilityStatus: "active",
@@ -2178,7 +2273,12 @@ describe("money movement adapters", () => {
         rawBody,
         signatureHeader: `t=${timestamp},v1=${"0".repeat(64)},v1=${previousDigest}`,
       }),
-    ).resolves.toMatchObject({ providerEventId: "evt_rotated", providerPayoutReference: "po_rotated" });
+    ).resolves.toMatchObject({
+      providerEventId: "evt_rotated",
+      providerPayoutReference: "po_rotated",
+      amount: null,
+      currencyCode: null,
+    });
   });
 
   it("rejects webhook signatures with a digest created from a different secret", async () => {

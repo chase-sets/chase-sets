@@ -13,7 +13,8 @@ ryu-js = "1"
 serde = "1"
 # JSON.parse reads each number as the nearest double, and an object keeps the order it was written in.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
 tokio = { version = "1", features = ["sync", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }

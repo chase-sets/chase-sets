@@ -282,6 +282,10 @@
       "name": "EBAY_OAUTH_RUNAME",
       "secret": true,
       "secretKey": "EBAY_SANDBOX_RUNAME"
+    },
+    {
+      "name": "EBAY_LISTING_PHOTOS_ENABLED",
+      "value": "true"
     }
   ],
   "stagingPrepaidBalanceEnv": [
@@ -318,6 +322,10 @@
     },
     {
       "name": "EBAY_LISTING_STOCK_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "EBAY_LISTING_PHOTOS_ENABLED",
       "value": "true"
     }
   ],
@@ -769,12 +777,6 @@
           "secretKey": "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
         },
         {
-          "name": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "secret": true,
-          "secretKey": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "optional": true
-        },
-        {
           "name": "DATABASE_URL_CHANNELS",
           "secret": true,
           "secretKey": "DATABASE_URL_CHANNELS"
@@ -1022,6 +1024,10 @@
           "name": "SCRYDEX_TEAM_ID",
           "secret": true,
           "secretKey": "SCRYDEX_TEAM_ID"
+        },
+        {
+          "name": "SES_EVENT_TOPIC_ARN",
+          "value": ""
         },
         {
           "name": "STRIPE_API_BASE_URL",
@@ -1330,12 +1336,6 @@
           "name": "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN",
           "secret": true,
           "secretKey": "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
-        },
-        {
-          "name": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "secret": true,
-          "secretKey": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "optional": true
         },
         {
           "name": "DATABASE_URL_CHANNELS",

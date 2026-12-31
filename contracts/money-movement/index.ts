@@ -12,8 +12,23 @@ export type ProviderPayoutAccountSessionComponent =
   | "payout-account-management"
   | "notification-banner";
 
+/**
+ * The provider account belongs to another account, or names none when it is about to be recorded for the first time.
+ * Nothing was opened or recorded.
+ */
+export class ProviderAccountOwnerError extends Error {
+  public readonly code = "provider_account_owner_mismatch";
+
+  public constructor() {
+    super("The provider account does not belong to this account.");
+    this.name = "ProviderAccountOwnerError";
+  }
+}
+
 export type ProviderPayoutReadiness = Readonly<{
   providerReference: string;
+  /** The account this provider account was created for, as the provider has it. Null when the provider names none. */
+  ownerAccountId: string | null;
   contactEmail?: string | null;
   onboardingStatus: ProviderSetupStatus;
   transferCapabilityStatus: ProviderCapabilityStatus;
@@ -87,13 +102,19 @@ export type ProviderCreationLookup<Found> =
   | (Readonly<{ outcome: "found" }> & Found)
   | Readonly<{ outcome: "unclear"; reason: string }>;
 
+/** A payout as the provider has it. What the provider does not say is null; `currencyCode` is in lower case. */
 export type RetrievedProviderPayout = Readonly<{
   providerPayoutReference: string;
   providerStatus: string;
+  amount: string | null;
+  currencyCode: string | null;
+  /** The payout marker every provider payout is created with. */
+  payoutId: string | null;
   failureCode: string | null;
   failureMessage: string | null;
 }>;
 
+/** What the provider reports by itself. An amount or currency it does not say is null; `currencyCode` is in lower case. */
 export type MoneyMovementWebhookEvent =
   | Readonly<{
       kind: "payout-completed";
@@ -101,6 +122,8 @@ export type MoneyMovementWebhookEvent =
       payoutId: PayoutId | null;
       providerPayoutReference: string;
       providerStatus: string;
+      amount: string | null;
+      currencyCode: string | null;
       occurredAt: string;
     }>
   | Readonly<{
@@ -109,6 +132,8 @@ export type MoneyMovementWebhookEvent =
       payoutId: PayoutId | null;
       providerPayoutReference: string;
       providerStatus: string;
+      amount: string | null;
+      currencyCode: string | null;
       failureCode: string | null;
       failureMessage: string | null;
       occurredAt: string;
@@ -121,6 +146,11 @@ export type MoneyMovementWebhookEvent =
       occurredAt: string;
     }>;
 
+/**
+ * The calls that open or link to a provider account (setup, management, banner and hosted link) refuse with
+ * `ProviderAccountOwnerError` when the provider names another account as its owner. `refreshPayoutReadiness` answers
+ * with the owner, and the caller decides.
+ */
 export type MoneyMovementGateway = Readonly<{
   providerName: string;
   ensurePayoutAccount: (

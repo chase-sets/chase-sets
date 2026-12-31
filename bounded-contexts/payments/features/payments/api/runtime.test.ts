@@ -347,8 +347,11 @@ const buyerPaymentFields = {
   refunded_amount: true,
   order_refunded_amounts: true,
   disputed_at: true,
+  dispute_state: true,
+  dispute_ended_at: true,
   processor_publishable_key: true,
   provider_events: true,
+  buyer_action: true,
 } satisfies Record<keyof BuyerPaymentRow, true>;
 
 function existingPaymentRow() {
@@ -2035,6 +2038,15 @@ describe("payment runtime", () => {
       sellerPayouts: [expect.objectContaining({ sellerAccountId: "acc_seller" })],
     });
     expect(webhookEvents).toHaveLength(1);
+
+    const read = () => services.getAccountPayment(payment.payment_id, "acc_buyer");
+    await expect(read()).resolves.toMatchObject({ dispute_state: null, dispute_ended_at: null });
+    paymentsById.set(payment.payment_id, {
+      ...paymentsById.get(payment.payment_id),
+      status: "disputed",
+      disputed_at: "2026-07-06T12:05:00.000Z",
+    });
+    await expect(read()).resolves.toMatchObject({ dispute_state: "open", dispute_ended_at: null });
   });
 
   it.each(["pending-confirmation", "captured", "failed"] as const)(
@@ -2185,7 +2197,10 @@ describe("payment runtime", () => {
   it("possible send does not resend after an empty provider search and an explicit replay", async () => {
     const { eventStore } = createInMemoryEventStore();
     const processorGateway = createProcessorGateway();
-    processorGateway.createPaymentSession.mockRejectedValue(new Error("create response lost"));
+    processorGateway.createPaymentSession.mockImplementation(async (input) => {
+      await input.creationDispatch!.claim(input.idempotencyKey!, null);
+      throw new Error("create response lost");
+    });
     const services = createPaymentRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
@@ -2435,6 +2450,63 @@ describe("payment runtime", () => {
     });
     expect(retrievePaymentResult).toHaveBeenCalledExactlyOnceWith("pi_existing");
     expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "says what an open bank payment waits for", asked: true, told: true },
+    { name: "asks nothing without a status read", readStatus: false, asked: false, told: false },
+    { name: "asks nothing once the money is taken", row: { status: "captured" }, asked: false, told: false },
+    { name: "asks nothing for a card", row: { payment_method_category: "card" }, asked: false, told: false },
+    { name: "ignores the answer for another payment", found: "pay_other", asked: true, told: false },
+    { name: "still shows the payment when the processor is away", found: null, asked: true, told: false },
+  ])("bank deposits: $name", async ({ readStatus = true, row = {}, found = "pay_existing", asked, told }) => {
+    const recorded = {
+      ...existingPaymentRow(),
+      payment_method_category: "bank-account",
+      processor_payment_kind: "checkout-session",
+      processor_payment_reference: "cs_existing",
+      processor_client_secret: "cs_existing_secret",
+      processor_status: "open",
+      source_context: "checkout",
+      ...row,
+    };
+    const url = "https://payments.stripe.test/microdeposit/synthetic";
+    const retrievePaymentResult = vi.fn(async () => {
+      if (!found) throw new Error("synthetic outage");
+      return {
+        processorName: "stripe" as const,
+        processorPaymentKind: "checkout-session" as const,
+        processorPaymentReference: "cs_existing",
+        internalPaymentId: found as never,
+        processorStatus: "unpaid",
+        outcome: "authorized" as const,
+        occurredAt: "2026-11-20T00:00:00.000Z",
+        buyerAction: {
+          kind: "confirm-bank-deposits" as const,
+          depositType: "amounts" as const,
+          arrivesAt: "2026-11-23T08:00:00.000Z",
+          url,
+        },
+      };
+    });
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: vi.fn(async (sql: string) => ({ rows: sql.includes("payments_payment_pages") ? [recorded] : [] })),
+      } as never,
+      processorGateway: { ...createProcessorGateway(), retrievePaymentResult },
+    });
+
+    const payment = await services.getAccountPayment("pay_existing", "acc_buyer", readStatus);
+
+    expect(payment).toMatchObject({ payment_id: "pay_existing", processor_status: "open" });
+    expect(payment?.buyer_action).toEqual(
+      told
+        ? { kind: "confirm-bank-deposits", deposit_type: "amounts", arrives_at: "2026-11-23T08:00:00.000Z", url }
+        : undefined,
+    );
+    expect(retrievePaymentResult).toHaveBeenCalledTimes(asked ? 1 : 0);
   });
 
   it.each([false, true])("gives a buyer only the buyer's side of a Payment (status read: %s)", async (readStatus) => {
@@ -3903,6 +3975,51 @@ describe("payment runtime", () => {
       savedCheckoutInstrumentId: "sci_card_1",
     });
   });
+
+  it.each(["setup-required", "removed"])(
+    "refuses to pay for an order with a stored bank account that is %s",
+    async (readiness) => {
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      const processorGateway = createProcessorGateway();
+      const services = createPaymentRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: createOrderInputDb({
+          savedCheckoutInstrumentRows: [
+            {
+              instrument_id: "sci_bank_1",
+              account_id: "acc_buyer",
+              payment_method_category: "bank-account",
+              provider: "stripe",
+              provider_customer_reference: "cus_buyer",
+              provider_reference: "pm_bank_1",
+              confirmation_experience: "off-session-token",
+              readiness,
+            },
+          ],
+        }) as never,
+        processorGateway,
+      });
+      const input = {
+        accountId: "acc_buyer" as never,
+        orderIds: ["ord_1" as never],
+        paymentMethodCategory: "bank-account" as const,
+      };
+      const status = await services.getCheckoutStatus(input);
+      await expect(
+        services.createAccountPayment(
+          {
+            ...input,
+            marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint,
+            savedCheckoutInstrumentId: "sci_bank_1",
+          },
+          context,
+        ),
+      ).rejects.toThrow("Saved checkout instrument is not ready for checkout.");
+      expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
+      expect(readAllEvents()).toEqual([]);
+    },
+  );
 
   it.each(["lost-reply", "definite-rejection"])(
     "keeps the original saved-card Payment and key after %s",

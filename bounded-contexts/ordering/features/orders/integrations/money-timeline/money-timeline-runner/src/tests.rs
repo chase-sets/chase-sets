@@ -164,7 +164,10 @@ fn the_handlers_are_the_incumbent_text() {
     assert_eq!(
         source.trim_end_matches('\n'),
         format!(
-            r#"import type {{ ChaseSetsEventPayloads }} from "@chase-sets/event-core/public-event-payloads";
+            r#"import type {{
+  ChaseSetsEventPayloads,
+  SupportRequestReturnDecidedPayload,
+}} from "@chase-sets/event-core/public-event-payloads";
 import {{ defineProjectorHandlers, type ProjectorHandlerMap }} from "@chase-sets/event-core/projector";
 import type {{ PgQueryable }} from "@chase-sets/event-core-postgres";
 
@@ -273,6 +276,22 @@ export function buildOrderingMoneyTimelineProjectionHandlers(db: PgQueryable): P
         ],
       );
     }},
+    ...defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "support.support-request.return-decided">>({{
+      "support.support-request.return-decided": async (event) => {{
+        const {{ data }} = event;
+        const refundsNothing = data.outcome === "none";
+        await db.query(
+          `{RETURN_DECIDED_SQL}`,
+          [
+            data.supportRequestId,
+            refundsNothing ? "0.00" : data.refundAmount,
+            refundsNothing,
+            data.decidedAt,
+            event.streamVersion,
+          ],
+        );
+      }},
+    }}),
     "support.support-request.closed": async (event) => {{
       const data = event.data as {{ supportRequestId: string; closedAt: string }};
       await db.query(
@@ -616,6 +635,47 @@ fn a_resolution_keeps_the_hold_only_for_refunds() {
     );
 }
 
+/// Only a decision that refunds nothing ends the hold, whatever amount it names.
+#[test]
+fn a_return_decision_binds_its_amount_and_whether_it_refunds_nothing() {
+    let decided = |outcome: Value, amount: Value| {
+        steps(
+            RETURN_DECIDED,
+            json!({
+                "supportRequestId": "sup_1",
+                "outcome": outcome,
+                "refundAmount": amount,
+                "decidedAt": AT,
+            }),
+        )
+    };
+    let bound = |amount: Option<&str>, nothing: bool| {
+        Ok(vec![Statement {
+            sql: RETURN_DECIDED_SQL,
+            values: vec![
+                s("sup_1"),
+                amount.map(str::to_owned),
+                s(&nothing.to_string()),
+                s(AT),
+                s("3"),
+            ],
+        }])
+    };
+    for (outcome, amount, expected) in [
+        (json!("full"), json!(null), bound(None, false)),
+        (json!("full"), json!("9.00"), bound(Some("9.00"), false)),
+        (json!("part"), json!("7.50"), bound(Some("7.50"), false)),
+        (json!("none"), json!(null), bound(Some("0.00"), true)),
+        // The amount is not read.
+        (json!("none"), json!(["7.50"]), bound(Some("0.00"), true)),
+        (json!("newer"), json!("7.50"), bound(Some("7.50"), false)),
+        (json!(["none"]), json!(null), bound(None, false)),
+        (json!("part"), json!([1]), Err(Stop::Stall("refundAmount"))),
+    ] {
+        assert_eq!(decided(outcome, amount), expected);
+    }
+}
+
 #[test]
 fn closing_cancelling_and_coverage_bind_the_request_time_and_version() {
     for (kind, sql, at) in [
@@ -666,6 +726,7 @@ fn each_statement_has_one_type_per_value() {
         (PAYMENT_REFUNDED, json!({ "refundedOrderAmounts": [{}] })),
         (OPENED, json!({})),
         (RESOLVED, json!({ "resolution": {} })),
+        (RETURN_DECIDED, json!({})),
         (CLOSED, json!({})),
         (CANCELLED, json!({})),
         (COVERAGE_SETTLED, json!({})),

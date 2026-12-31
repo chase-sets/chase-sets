@@ -25,8 +25,11 @@ import {
   unspoken,
 } from "./inventory-reads";
 import { unlogged as whyIt } from "./inventory-adjustments";
+import { unlogged as wantedBy } from "./inventory-checkouts";
 import { unlogged as setAside } from "./inventory-holds";
 import { unlogged } from "./inventory-locations";
+import { unlogged as fixed } from "./inventory-import-rows";
+import { unlogged as keptAt } from "./inventory-new-items";
 import { unlogged as soldTo } from "./inventory-offline-sales";
 import { unlogged as found } from "./inventory-recovered";
 import { unlogged as cameBack } from "./inventory-returns";
@@ -272,10 +275,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["an item that is added", 401, at(all, "nobody", post)],
-    ["stock that is counted in", 401, at("/stock-intake", "nobody", post)],
     ["a hold", 401, at("/holds", "nobody", post)],
-    ["a file that is sent", 401, at(files, "nobody", post)],
     ["a file for a seller to fill in", 200, at(`${files}/templates/native-csv`, "owner")],
     ["a seller's stock as a file", 200, at(`${files}/exports/native-csv`, "stranger")],
     ["a record to fill in", 200, at(`${records}/template.csv`, "owner")],
@@ -298,12 +298,19 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
+const ofJob = "(SELECT created_at FROM inventory_import_batch_jobs job WHERE job.job_id = row.job_id)";
+const ofInput = "(SELECT created_at FROM inventory_import_batch_job_inputs input WHERE input.input_id = row.input_id)";
+
 /** Both sides hold the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
-  for (const [table, key] of [
-    ["inventory_items", "item_id"],
+  // The id of a listing's stock says nothing of when it was made. The position of its first event does.
+  const inOrder = (id: string) =>
+    `COALESCE(regexp_replace(${id}, 'inv_listing_stock_[0-9a-f]+', (SELECT 'inv_listing_stock_' || lpad(min(global_position)::text, 12, '0')
+        FROM event_store_events WHERE stream_id = 'inventory.item-' || substring(${id} FROM 'inv_listing_stock_[0-9a-f]+'))), ${id})`;
+  for (const [table, key, minted = ""] of [
+    ["inventory_items", inOrder("item_id")],
     ["inventory_holds", "hold_id"],
-    ["inventory_item_ledger", "stream_id, stream_version, ledger_entry_id"],
+    ["inventory_item_ledger", `${inOrder("row.stream_id")}, stream_version, ledger_entry_id`],
     ["inventory_storage_locations", "storage_location_id"],
     ["inventory_hold_collisions", "collision_id"],
     ["inventory_reservation_pages", "reservation_request_id"],
@@ -316,13 +323,20 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_recovered_item_values", "recovery_id"],
     ["inventory_mutation_attempts", "attempt_key"],
     ["inventory_item_adjustment_idempotency", "idempotency_key"],
-    ["inventory_import_batches", "batch_id"],
     ["inventory_import_batch_rows", "row_id"],
-    ["inventory_import_batch_jobs", "job_id"],
+    // An id that is made here is another one on each side.
+    ["inventory_import_batches", "created_at, batch_id"],
+    ["inventory_import_batch_job_inputs", "created_at, input_id"],
+    ["inventory_import_snapshot_rows", `${ofInput}, input_id, row_number`],
+    ["inventory_import_batch_jobs", "created_at, job_id"],
+    ["inventory_import_batch_job_events", `${ofJob}, job_id, sequence`],
+    ["inventory_import_batch_work_units", `${ofJob}, job_id, unit_id`],
+    ["inventory_import_commit_inputs", "batch_id, created_at"],
     ["inventory_import_connector_shadows", "batch_id"],
     ["inventory_import_draft_listing_outbox", "message_id"],
-    ["inventory_import_account_sku_mappings", "mapping_id"],
-    ["inventory_switch_runs", "run_id"],
+    // Its ids are of a kind no other thing has, and nothing names them.
+    ["inventory_import_account_sku_mappings", "account_id, normalized_seller_sku, catalog_item_id", "mapping_id"],
+    ["inventory_switch_runs", "account_id, source, as_of"],
     ["inventory_switch_cutover_baselines", "account_id"],
     ["inventory_channel_sku_links", "account_id, sku_id"],
     ["inventory_channel_sku_form_assertions", "account_id"],
@@ -332,12 +346,16 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_turnaround_receipt_entries", "entry_id"],
     ["inventory_turnaround_listing_states", "event_id"],
     ["event_store_events", "global_position"],
-    ["event_store_streams", "stream_id"],
-    ["event_owner_stream_invalidations", "owner_stream_id"],
+    ["event_store_streams", inOrder("row.stream_id")],
+    ["event_owner_stream_invalidations", inOrder("owner_stream_id")],
     ["event_owner_stream_reservations", "reservation_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "inventory");
-    const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
+    const rows = await compare.rows(
+      table,
+      on,
+      `SELECT (to_jsonb(row) - '${minted}')::text AS row FROM ${table} row ORDER BY ${key}`,
+    );
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   const requests = "event_request_terminals";
@@ -347,20 +365,45 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     `SELECT to_jsonb(row)::text AS row FROM ${requests} row ORDER BY request_id`,
   );
   compare.note(`${requests} at all`, rows > 0 ? null : "none");
+  // What both hosts agree on between databases. A digest is of times, so each side has its own.
+  for (const database of ["inventory", "marketplace"] as const)
+    for (const [table, key] of [
+      ["event_configuration_store_identity", "singleton"],
+      ["event_configuration_journal_heads", `role, ${inOrder("key")}`],
+      ["event_configuration_guard_history", `role, ${inOrder("key")}, sequence`],
+      ["event_owner_stream_inbound_evidence", inOrder("evidence_id")],
+    ] as const)
+      await compare.rows(
+        `${table} of ${database}`,
+        (side) => databases.on(side, database),
+        `SELECT regexp_replace(to_jsonb(row)::text, '[0-9a-f]{64}', 'a digest', 'g') AS row FROM ${table} row ORDER BY ${key}`,
+      );
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/inventory/import-batches/{id}"],
     ["what was exported of changes", hosts.exported(), "/api/inventory/storage-locations/{id}"],
+    ["what was exported of new stock", hosts.exported(), "/api/inventory/items/listing-stock/ensure"],
+    ["what was exported of counting in", hosts.exported(), "/api/inventory/stock-intake"],
     ["what was exported of stock", hosts.exported(), "/api/inventory/items/{id}/adjustments"],
     ["what was exported of holds", hosts.exported(), "/api/inventory/items/{id}/holds"],
+    ["what was exported of checkouts", hosts.exported(), "/api/inventory/checkout-reservations"],
+    ["what was exported of more time", hosts.exported(), "/api/inventory/checkout-reservations/{id}/extend"],
+    [
+      "what was exported of checkouts that let go",
+      hosts.exported(),
+      "/api/inventory/checkout-reservations/{id}/release",
+    ],
     ["what was exported of releases", hosts.exported(), "/api/inventory/holds/{id}/release"],
     ["what was exported of decisions", hosts.exported(), "/api/inventory/restock-decisions/{id}/decision"],
     ["what was exported of actions", hosts.exported(), "/api/inventory/recovered-items/{id}/actions"],
     ["what was exported of answers", hosts.exported(), "/api/inventory/channel-skus/tcgplayer/{skuId}/answer"],
+    ["what was exported of rows", hosts.exported(), "/api/inventory/import-batches/{id}/rows/{rowId}/resolve"],
+    ["what was exported of files", hosts.exported(), "/api/inventory/import-batches/{id}/commit"],
+    ["what was exported of records", hosts.exported(), "/api/inventory/switching-tools/activate"],
     ["what was exported of sales", hosts.exported(), "/api/inventory/items/{id}/offline-sales"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    const said = [unspoken, unlogged, whyIt, soldTo, setAside, cameBack, found].flat();
+    const said = [unspoken, unlogged, whyIt, soldTo, setAside, cameBack, found, fixed, keptAt, wantedBy].flat();
     for (const secret of [...fixture.secrets, ...said])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }

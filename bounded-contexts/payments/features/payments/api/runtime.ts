@@ -20,6 +20,7 @@ import {
 import {
   decideWebhookPayment,
   PaymentWebhookInvariant,
+  PaymentWebhookTargetUnknown,
   paymentWebhookErrorFromUnknown,
   paymentWebhookFailureCause,
 } from "./webhook-errors";
@@ -57,10 +58,13 @@ import type {
   CreateProcessorPaymentInput,
   PaymentProcessorGateway,
   PaymentProcessorPublicConfig,
+  PaymentProcessorWebhookEvent,
   ProcessorPaymentReconciliationResult,
   ProcessorWebhookEventKind,
 } from "@chase-sets/payment-processing";
 import type { BalanceCreditResolver } from "./balance-credit-resolver";
+import { paymentDisputeAnswer, type PaymentDisputeAnswer } from "./payment-dispute-read";
+import { lookUpNamedIntent, webhookKindsNamedByIntent } from "./webhook-intent-lookup";
 import { retireFailedPaymentReservation, sweepPaymentCreationReservations } from "./reservation-sweep";
 import {
   attachPaymentCreation,
@@ -1297,7 +1301,17 @@ type PaymentAnswerFields = Readonly<{
 
 export type StartedPaymentRow = Omit<PaymentDetailRow, (typeof riskPaymentFields)[number]> & PaymentAnswerFields;
 
-export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]>;
+/** What the processor waits for the buyer to do. Only in a read that asked the processor, and only while it waits. */
+export type BuyerPaymentAction = Readonly<{
+  kind: "confirm-bank-deposits";
+  deposit_type: "amounts" | "descriptor-code";
+  arrives_at: string | null;
+  url: string;
+}>;
+
+export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]> &
+  Readonly<{ buyer_action?: BuyerPaymentAction }> &
+  Partial<PaymentDisputeAnswer>;
 
 function withoutFields(payment: object, fields: readonly string[]) {
   return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
@@ -1479,7 +1493,10 @@ export type PaymentServices = Readonly<{
     context?: EventStoreContext,
   ) => Promise<PaymentReconciliationResult>;
   processWebhook: (
-    params: Readonly<{ rawBody: string; signatureHeader: string | null }>,
+    /** A signed report, or one that was read from the processor itself because it never arrived. */
+    params:
+      | Readonly<{ rawBody: string; signatureHeader: string | null }>
+      | Readonly<{ foundReport: PaymentProcessorWebhookEvent }>,
     context: EventStoreContext,
   ) => Promise<PaymentWebhookResult>;
   submitDisputeEvidence: (
@@ -1645,6 +1662,26 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         return { reference, payment: payment ?? null };
       }
       reference = `${firstReference}:after:${payment.payment_id}`;
+    }
+  }
+
+  /**
+   * The name a checkout's next payment takes. A payment that was never sent to the processor is followed by one named
+   * after it, so the buyer can press Pay again in the same checkout. Any other payment keeps the checkout's name.
+   */
+  async function checkoutPaymentReference(sessionId: string, accountId: AccountId) {
+    let reference = sessionId;
+    for (;;) {
+      const named =
+        (await getPaymentBySource(deps.db, "checkout", reference, accountId)) ??
+        (await getActivePaymentCreationReservationBySource(deps.db, "checkout", reference, true));
+      const payment =
+        named?.buyer_account_id === accountId
+          ? await loadExistingPaymentSnapshot(named.payment_id as PaymentId, accountId)
+          : null;
+      if (payment?.failure_code !== "payment_creation_rejected" || payment.processor_payment_reference)
+        return reference;
+      reference = `${sessionId}:after:${payment.payment_id}`;
     }
   }
 
@@ -2624,19 +2661,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     async createAccountPayment(params, context) {
       const accountId = normalizeRequiredText(params.accountId, "Account is required.") as AccountId;
       const sourceContext = params.sourceContext?.trim() || null;
-      const sourceReferenceId = params.sourceReferenceId?.trim() || null;
+      const requestedReferenceId = params.sourceReferenceId?.trim() || null;
       const confirmationTokenId = params.confirmationTokenId ?? null;
       if (
         confirmationTokenId !== null &&
         (!isPaymentConfirmationTokenId(confirmationTokenId) ||
           sourceContext !== "checkout" ||
-          !sourceReferenceId ||
+          !requestedReferenceId ||
           params.savedCheckoutInstrumentId ||
           params.agenticPayment ||
           params.paymentMethodCategory !== "card")
       ) {
         throw new PaymentsDomainError("Invalid new-card confirmation.", "invalid_payment_confirmation");
       }
+      const sourceReferenceId =
+        sourceContext === "checkout" && requestedReferenceId
+          ? await checkoutPaymentReference(requestedReferenceId, accountId)
+          : requestedReferenceId;
       const orderIds = normalizeOrderIds(params.orderIds);
       const orderSetKey = paymentCreationOrderSetKey(orderIds);
       const requestedCurrencyCode = (params.currencyCode ?? "usd").trim().toLowerCase();
@@ -3147,10 +3188,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       };
     },
     async getCheckoutPaymentStart(sessionId, accountId) {
-      const recorded = await getPaymentBySource(deps.db, "checkout", sessionId, accountId);
+      const reference = await checkoutPaymentReference(sessionId, accountId);
+      const recorded = await getPaymentBySource(deps.db, "checkout", reference, accountId);
       const reservation = recorded
         ? null
-        : await getActivePaymentCreationReservationBySource(deps.db, "checkout", sessionId, true);
+        : await getActivePaymentCreationReservationBySource(deps.db, "checkout", reference, true);
       const paymentId =
         recorded?.payment_id ?? (reservation?.buyer_account_id === accountId ? reservation.payment_id : null);
       if (!paymentId) return { state: "not-started" };
@@ -3174,7 +3216,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         internalPaymentId: payment.payment_id,
       });
       let shown = payment;
-      if (readProcessorStatus && payment.processor_payment_reference && isDeferredCheckoutPayment(payment)) {
+      let action: { buyer_action?: BuyerPaymentAction } = {};
+      const deferred = isDeferredCheckoutPayment(payment);
+      const openBankPayment =
+        payment.payment_method_category === "bank-account" && payment.status === "pending-confirmation";
+      if (readProcessorStatus && payment.processor_payment_reference && (deferred || openBankPayment)) {
         const current = await deps.processorGateway
           .retrievePaymentResult(payment.processor_payment_reference)
           .catch(() => null);
@@ -3183,14 +3229,24 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         const matched =
           current?.internalPaymentId === payment.payment_id &&
           current.processorPaymentReference === payment.processor_payment_reference;
-        shown = {
-          ...payment,
-          processor_status: matched ? current.processorStatus : payment.processor_status,
-          processor_redirect_url:
-            matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
-        };
+        if (deferred)
+          shown = {
+            ...payment,
+            processor_status: matched ? current.processorStatus : payment.processor_status,
+            processor_redirect_url:
+              matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
+          };
+        if (openBankPayment && matched && current.buyerAction) {
+          const { kind, depositType, arrivesAt, url } = current.buyerAction;
+          action = { buyer_action: { kind, deposit_type: depositType, arrives_at: arrivesAt, url } };
+        }
       }
-      return buyerPayment(exposePayment(shown, providerEvents));
+      const disputes = payment.disputed_at ? (await readPaymentState(payment.payment_id)).state.disputes : [];
+      return {
+        ...buyerPayment(exposePayment(shown, providerEvents)),
+        ...paymentDisputeAnswer(disputes),
+        ...action,
+      };
     },
     async getPaymentMoneyTimeline(params) {
       const payment = await getAccountPayment(deps.db, params.paymentId, params.accountId);
@@ -3464,12 +3520,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       return result;
     },
     async processWebhook(params, context) {
+      // A report that was looked up is no delivery, so it counts in the job that found it.
+      const recordTelemetry = "foundReport" in params ? () => undefined : recordWebhookTelemetry;
       let webhookEvent;
       try {
-        webhookEvent = await deps.processorGateway.parseWebhook(params);
+        webhookEvent = "foundReport" in params ? params.foundReport : await deps.processorGateway.parseWebhook(params);
       } catch (error) {
         const classified = paymentWebhookErrorFromUnknown(error);
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: classified.failureClass,
           outcome: classified.retryable ? "failed" : "ignored",
@@ -3482,7 +3540,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         throw classified;
       }
       if (!webhookEvent) {
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: "unknown-event",
           outcome: "ignored",
@@ -3507,9 +3565,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 webhookEvent.providerObjectReference ??
                 webhookEvent.processorPaymentReference),
         };
+        const namedIntent = await lookUpNamedIntent(deps, webhookEvent);
         await deps.cardDeclineStore.record(webhookEvent);
         const outerDeps = deps;
         let operationKey: string | null = null;
+        let ignoredCause: ProviderWebhookTelemetryEvent["causeCode"];
         const committed = await deps.runWebhookTransaction(inboxEntry, async (transaction) => {
           const deps = { ...outerDeps, db: transaction.db, eventStore: transaction.eventStore };
           const { commandHandler } = createAggregateCommandHandler({
@@ -3619,13 +3679,28 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             return refundFailedAtProcessor(transaction, refundAggregate(deps.eventStore), webhookEvent, context);
           }
 
+          const namedByIntent = webhookKindsNamedByIntent.has(webhookEvent.kind);
+          // What was asked about before the locks. The payment is read again here, under them.
           const paymentId =
             webhookEvent.internalPaymentId ??
             (await findPaymentIdByProcessorReference(
               deps.db,
               webhookEvent.processorName,
               webhookEvent.processorPaymentReference,
-            ));
+            )) ??
+            namedIntent.paymentId;
+          if (
+            !webhookEvent.internalPaymentId &&
+            paymentId?.startsWith("wfp_") &&
+            deps.walletFunding &&
+            (await deps.walletFunding.processWebhook(
+              { ...webhookEvent, internalPaymentId: paymentId as PaymentId },
+              context,
+              transaction,
+            ))
+          ) {
+            return { received: true, ignored: false };
+          }
 
           if (!paymentId) {
             if (
@@ -3635,14 +3710,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             ) {
               return { received: true, ignored: true, failure_class: "unknown-event" };
             }
-            throw new PaymentsDomainError("Payment webhook target was not found.", "payment_webhook_target_not_ready");
+            throw new PaymentWebhookTargetUnknown();
           }
 
           await transaction.lock(paymentLockKey(paymentId));
           const { state } = await aggregate(transaction.eventStore).repository.load(`payments.payment-${paymentId}`);
           let payment = state.creation ? paymentStateToDetailRow(state) : await getPaymentById(deps.db, paymentId);
           if (!payment) {
-            throw new PaymentsDomainError("Payment webhook target was not found.", "payment_webhook_target_not_ready");
+            throw new PaymentWebhookTargetUnknown();
           }
           const refundOrderIds = webhookEvent.orderIds ?? [];
           if (webhookEvent.kind === "payment-refunded") {
@@ -3665,48 +3740,71 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           ) {
             throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
           }
-          if (state.creation) {
-            if (state.status === "provider-pending") {
-              const outcome = attachingWebhookOutcomes[webhookEvent.kind];
-              const attached =
-                outcome &&
-                (await attachPaymentCreation(
-                  transaction,
-                  state,
-                  {
-                    processorName: webhookEvent.processorName,
-                    processorPaymentKind: webhookEvent.processorPaymentKind,
-                    processorPaymentReference: webhookEvent.processorPaymentReference,
-                    internalPaymentId: webhookEvent.internalPaymentId,
-                    processorStatus: webhookEvent.processorStatus,
-                    occurredAt: webhookEvent.occurredAt,
-                    outcome,
-                    failureCode: webhookEvent.failureCode,
-                    failureMessage: webhookEvent.failureMessage,
-                  },
-                  webhookEvent.occurredAt,
-                  context,
-                ));
-              if (!attached) return { received: true, ignored: true };
-              payment = paymentStateToDetailRow(attached);
-            } else {
-              if (!state.providerAttachedAt || state.processorName !== webhookEvent.processorName)
-                return { received: true, ignored: true };
+          if (state.creation && state.status === "provider-pending") {
+            // Money moved on a payment whose creation is not settled yet, so the report has to come again.
+            if (namedByIntent) {
+              throw new PaymentsDomainError(
+                "Payment webhook target is still being created.",
+                "payment_webhook_target_not_ready",
+              );
+            }
+            const outcome = attachingWebhookOutcomes[webhookEvent.kind];
+            const attached =
+              outcome &&
+              (await attachPaymentCreation(
+                transaction,
+                state,
+                {
+                  processorName: webhookEvent.processorName,
+                  processorPaymentKind: webhookEvent.processorPaymentKind,
+                  processorPaymentReference: webhookEvent.processorPaymentReference,
+                  internalPaymentId: webhookEvent.internalPaymentId,
+                  processorStatus: webhookEvent.processorStatus,
+                  occurredAt: webhookEvent.occurredAt,
+                  outcome,
+                  failureCode: webhookEvent.failureCode,
+                  failureMessage: webhookEvent.failureMessage,
+                },
+                webhookEvent.occurredAt,
+                context,
+              ));
+            if (!attached) return { received: true, ignored: true };
+            payment = paymentStateToDetailRow(attached);
+          } else if (state.creation || namedByIntent) {
+            let ownReference =
+              (!state.creation || Boolean(state.providerAttachedAt)) &&
+              payment.processor_name === webhookEvent.processorName;
+            if (
+              ownReference &&
+              (payment.processor_payment_reference !== webhookEvent.processorPaymentReference ||
+                payment.processor_payment_kind !== webhookEvent.processorPaymentKind)
+            ) {
+              ownReference = false;
               if (
-                state.processorPaymentReference !== webhookEvent.processorPaymentReference ||
-                state.processorPaymentKind !== webhookEvent.processorPaymentKind
+                namedByIntent &&
+                webhookEvent.processorPaymentKind === "payment-intent" &&
+                payment.processor_payment_kind === "checkout-session" &&
+                payment.processor_payment_reference
               ) {
-                if (
-                  webhookEvent.kind !== "payment-refunded" ||
-                  webhookEvent.processorPaymentKind !== "payment-intent" ||
-                  state.processorPaymentKind !== "checkout-session" ||
-                  !state.processorPaymentReference ||
-                  (await deps.processorGateway.retrieveCheckoutSessionPaymentIntentReference?.(
-                    state.processorPaymentReference,
-                  )) !== webhookEvent.processorPaymentReference
-                )
-                  return { received: true, ignored: true };
+                // No answer about this session says nothing about the intent, so the report has to come again. That is
+                // also so when the payment got its session only after it was looked up.
+                const intentReference =
+                  namedIntent.session?.reference === payment.processor_payment_reference
+                    ? namedIntent.session.intentReference
+                    : null;
+                if (!intentReference) {
+                  throw new PaymentsDomainError(
+                    "Payment webhook session did not name its payment intent.",
+                    "payment_webhook_target_not_ready",
+                  );
+                }
+                ownReference = intentReference === webhookEvent.processorPaymentReference;
               }
+            }
+            if (!ownReference) {
+              if (!namedByIntent) return { received: true, ignored: true };
+              ignoredCause = "payment_webhook_reference_mismatch";
+              return { received: true, ignored: true, failure_class: "handler-failure" };
             }
           }
 
@@ -4042,7 +4140,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           return { received: true, ignored: false };
         });
         if (operationKey && !committed.result.ignored) await tryWebhookProviderOperation(deps, operationKey);
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: committed.result.failure_class ?? null,
           outcome: committed.result.ignored ? "ignored" : "processed",
@@ -4051,6 +4149,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           providerEventId: webhookEvent.eventId,
           eventKind: webhookEvent.kind,
           invariantCode: committed.invariantCode,
+          ...(ignoredCause ? { causeCode: ignoredCause } : {}),
         });
         return committed.result;
       } catch (error) {
@@ -4058,7 +4157,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           providerEventId: webhookEvent.eventId,
           eventKind: webhookEvent.kind,
         });
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: classified.failureClass,
           outcome: classified.retryable ? "failed" : "ignored",

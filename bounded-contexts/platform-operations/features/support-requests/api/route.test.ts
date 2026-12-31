@@ -292,6 +292,7 @@ describe("customer list authority", () => {
     type: "ProposeSupportRemedy",
     terms,
     proposedByAccountId: "acc_operator",
+    proposedByUserId: "usr_operator",
     permissionUsed: "support.remedies.propose",
     rationale: "Existing evidence",
     evidenceReferences: ["evidence:1"],
@@ -1671,6 +1672,7 @@ function createServices(overrides: Partial<SupportRequestServices> = {}): Suppor
     retryRemedyEffect: vi.fn(),
     requestRemedyCorrection: vi.fn(),
     recordRemedyEffect: vi.fn(),
+    getAuthorizedRefundTrigger: vi.fn(),
     overrideRemedyEffect: vi.fn(),
     closeSupportRequest: vi.fn(),
     cancelSupportRequest: vi.fn(),
@@ -1685,6 +1687,7 @@ function createServices(overrides: Partial<SupportRequestServices> = {}): Suppor
     listSellerSupportRequests: vi.fn(),
     getAccountSupportRequest: vi.fn(),
     getSupportOperationsRequest: vi.fn(async () => supportRequestDetail()),
+    getReturnDecision: vi.fn(async () => null),
     describeSupportRemedyOffer: vi.fn(async (_request, _actor) => remedyOffer),
     projectors: [],
     ...overrides,
@@ -1725,6 +1728,32 @@ describe("support request routes", () => {
       if (accountId !== "acc_operator") expect(body).not.toHaveProperty("operatorPolicy");
     },
   );
+
+  it.each([
+    ["/support-requests/ops/sup_1/return-decision", "support.platform.view", { party: null }],
+    ["/support-requests/sup_1/return-decision", "support.view", { party: "acc_reader" }],
+  ] as const)("reads what was said and decided about a return at %s", async (path, permission, params) => {
+    const read = { objection: { reason: "Creased.", disputedAt: "2026-06-06T00:00:00.000Z" }, decision: null };
+    const getReturnDecision = vi.fn<SupportRequestServices["getReturnDecision"]>(async () => read);
+    const services = createServices({ getReturnDecision });
+    const response = await buildApp(services, [permission], "acc_reader").request(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(read);
+    expect(getReturnDecision).toHaveBeenCalledWith({ supportRequestId: "sup_1", ...params });
+
+    getReturnDecision.mockResolvedValueOnce(null);
+    expect((await buildApp(services, [permission], "acc_reader").request(path)).status).toBe(404);
+    expect((await buildApp(services, ["orders.view"], "acc_reader").request(path)).status).toBe(403);
+    expect(getReturnDecision).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes the return step to the operations queue", async () => {
+    const listSupportOperationsQueue = vi.fn(async () => ({ items: [], total: 0 }));
+    const app = buildApp(createServices({ listSupportOperationsQueue }), ["support.platform.view"], "acc_operator");
+    expect((await app.request("/support-requests/ops?returnStep=decision")).status).toBe(200);
+    expect(listSupportOperationsQueue).toHaveBeenCalledWith(expect.objectContaining({ returnStep: "decision" }));
+  });
 
   it("proposes and records remedy execution through purpose-authorized command endpoints", async () => {
     const proposeRemedy = vi.fn(async () => ({
@@ -1864,6 +1893,20 @@ describe("support request routes", () => {
       const longest = "k".repeat(limit);
       expect((await send(longest)).status).toBe(200);
       expect(command.mock.calls[0]?.[0].idempotencyKey.startsWith(longest)).toBe(true);
+    });
+
+    it("tells the approvals of two colleagues apart, because the page offers both the same key", async () => {
+      const approveRemedy = vi.fn(async (_input: { idempotencyKey: string }) => ({ supportRequestId: "sup_1" }));
+      const response = await buildApp(createServices({ approveRemedy } as never)).request(
+        "/support-requests/ops/sup_1/remedy-proposals/approve",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idempotencyKey: "rmd_1:approval" }),
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(approveRemedy.mock.calls[0]?.[0].idempotencyKey).toBe("rmd_1:approval:acc_operator:usr_operator");
     });
   });
 

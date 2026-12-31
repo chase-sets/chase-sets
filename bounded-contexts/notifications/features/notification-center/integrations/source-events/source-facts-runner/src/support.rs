@@ -7,7 +7,8 @@ use crate::message::{Message, object, text, web};
 use crate::value::{Js, Stop, data, link, member, reference, truthy};
 use crate::{
     CASE_CANCELLED, CASE_ESCALATED, CASE_OFFER_DECLINED, CASE_OPENED, CASE_REMINDER, CASE_RESOLVED,
-    CASE_RESPONSE, CASE_RETURN_DELIVERED, CASE_RETURN_DISPUTED, CASE_RETURN_REFUNDED,
+    CASE_RESPONSE, CASE_RETURN_DECIDED, CASE_RETURN_DELIVERED, CASE_RETURN_DISPUTED,
+    CASE_RETURN_REFUNDED,
 };
 use chase_sets_projection_runner::Fact;
 use serde_json::{Map, Value};
@@ -272,6 +273,7 @@ pub fn followed(row: &Fact, case: &Case) -> Result<Vec<Message>, Stop> {
             };
             Ok(vec![notify(case, &case.buyer, &copy)?])
         }
+        CASE_RETURN_DECIDED => return_decided(data, case),
         CASE_RETURN_REFUNDED => {
             let copy = Copy {
                 message_type: CASE_RETURN_REFUNDED,
@@ -417,6 +419,38 @@ fn reminder(data: &Map<String, Value>, case: &Case) -> Result<Vec<Message>, Stop
         subject: Some(subject),
     };
     Ok(vec![notify(case, case.party(role), &copy)?])
+}
+
+/// What support decided on a disputed return, the seller first. The buyer hears
+/// of a full refund when it is released, and nobody of an outcome not known here.
+fn return_decided(data: &Map<String, Value>, case: &Case) -> Result<Vec<Message>, Stop> {
+    let outcome = data.get("outcome").and_then(Value::as_str);
+    let (outcome, told) = match outcome {
+        Some("full") => ("full", &["seller"][..]),
+        Some("part") => ("part", &["seller", "buyer"][..]),
+        Some("none") => ("none", &["seller", "buyer"][..]),
+        _ => return Ok(Vec::new()),
+    };
+    let decided_at = at(data, "decidedAt")?;
+    let to = |role: &&str| {
+        let account = if *role == "buyer" {
+            &case.buyer
+        } else {
+            &case.seller
+        };
+        let copy = Copy {
+            message_type: CASE_RETURN_DECIDED,
+            critical: true,
+            title: "returnDecided.title",
+            body: say(&format!("returnDecided.{outcome}.{role}.body"), &[]),
+            template_id: "support_dispute_return_decided",
+            rest: &[("outcome", Some(text(outcome)))],
+            stage: "return-decided",
+            subject: Some(decided_at.clone()),
+        };
+        notify(case, account, &copy)
+    };
+    told.iter().map(to).collect()
 }
 
 /// The same message to the buyer, then the seller.

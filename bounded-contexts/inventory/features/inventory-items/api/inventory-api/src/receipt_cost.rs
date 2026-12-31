@@ -36,14 +36,13 @@ fn whole(given: Option<&Value>, usual: i64, most: f64) -> Option<i64> {
 }
 
 /// `trySignedMoneyToCents`
-fn signed(given: Option<&Value>) -> Option<i64> {
-    money::cents(js::trim(given?.as_str()?))
+fn signed(text: &str) -> Option<i64> {
+    money::cents(js::trim(text))
 }
 
 /// `tryMoneyToCents`, which takes no sign at all.
-fn unsigned(given: Option<&Value>) -> Option<i64> {
-    let text = js::trim(given?.as_str()?);
-    signed(given).filter(|_| !text.starts_with('-'))
+pub fn unsigned(text: &str) -> Option<i64> {
+    signed(text).filter(|_| !js::trim(text).starts_with('-'))
 }
 
 impl Cost {
@@ -51,13 +50,14 @@ impl Cost {
     pub fn read(given: &Value) -> Option<Self> {
         let fields = given.as_object()?;
         let only = |names: &[&str]| fields.keys().all(|name| names.contains(&name.as_str()));
-        let kind = fields.get("kind")?.as_str()?;
+        let words = |name: &str| fields.get(name)?.as_str();
+        let kind = words("kind")?;
         if kind == "unknown" {
             return only(&["kind"]).then_some(Self::Unknown);
         }
         if kind == "market-rate-v2" {
             let cost = Self::MarketRate {
-                cents: unsigned(fields.get("marketUnitAmount"))?,
+                cents: unsigned(words("marketUnitAmount")?)?,
                 rate_bps: whole(fields.get("rateBps"), 7500, 10_000.0)?,
                 deduction_cents: whole(fields.get("deductionCents"), 30, SAFE)?,
             };
@@ -67,11 +67,11 @@ impl Cost {
         let currency = currency(fields)?;
         let is_actual = kind == "actual";
         if is_actual && fields.contains_key("unitAmount") {
-            let cents = unsigned(fields.get("unitAmount"))?;
+            let cents = unsigned(words("unitAmount")?)?;
             let known = ["kind", "currencyCode", "unitAmount"];
             return only(&known).then_some(Self::Unit { currency, cents });
         }
-        let cents = signed(fields.get("totalAmount"))?;
+        let cents = signed(words("totalAmount")?)?;
         let is_known = is_actual || kind == "estimated";
         (is_known && only(&["kind", "currencyCode", "totalAmount"])).then_some(Self::Total {
             is_actual,

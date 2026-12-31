@@ -6,7 +6,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
-import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
+import { readEnv, readOption } from "./lib/cli-options.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -27,9 +27,16 @@ export const DEPLOY_STAGE_LIMIT_MINUTES = Object.freeze({
   "Record Staging Release Health": 10,
   "Deploy Production": 180,
 });
-export const DEFAULT_MAX_JOBS = 30;
+export const DEFAULT_MAX_JOBS = 100;
 export const DEFAULT_MAX_LOG_BYTES = 128 * 1024;
-export const ACTIVE_CIRCUIT_STATES = Object.freeze(["observed", "holding", "repairing"]);
+const NATIVE_CRATE_JOB = "Native Crate Tests";
+// One step tests every selected crate, so its log is far larger than other steps' logs.
+const NATIVE_CRATE_MAX_LOG_BYTES = 4 * 1024 * 1024;
+// Tests that compare a native copy with its TypeScript are usually named after it. The name is a hint, not proof.
+const NATIVE_MIRROR_TEST = /incumbent|typescript|this_follows|left_on_purpose/;
+// A circuit issue keeps up to 100 observations in a body that GitHub limits to 65,536 characters.
+const MAX_DETAIL_LENGTH = 120;
+export const ACTIVE_CIRCUIT_STATES = Object.freeze(["observed", "holding"]);
 export const DELIVERY_LANES = Object.freeze([
   "merge-group",
   "release-dispatch",
@@ -49,38 +56,22 @@ const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
 
 export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
-  const repeatedLanes = readRepeatedOptions(argv, "--lane");
   const checkedAt = readOption(argv, "--checked-at");
   return {
-    command: readOption(argv, "--command") ?? "reconcile",
     repository: readOption(argv, "--repository") ?? readEnv("GITHUB_REPOSITORY", env),
     token: readOption(argv, "--token") ?? readEnv("GH_TOKEN", env) ?? readEnv("GITHUB_TOKEN", env),
     checkedAt: checkedAt ?? new Date().toISOString(),
     now: () => checkedAt ?? new Date().toISOString(),
     windowDays: positiveInteger(readOption(argv, "--window-days"), DEFAULT_WINDOW_DAYS),
     sourceRunId: readOption(argv, "--source-run-id") ?? readEnv("SOURCE_WORKFLOW_RUN_ID", env),
-    workflowRunId: readOption(argv, "--workflow-run-id") ?? readEnv("GITHUB_RUN_ID", env),
     sourceWorkflow: readOption(argv, "--source-workflow") ?? readEnv("SOURCE_WORKFLOW_NAME", env),
-    baseSha: readOption(argv, "--base-sha") ?? readEnv("DELIVERY_CIRCUIT_BASE_SHA", env),
-    candidateSha: readOption(argv, "--candidate-sha") ?? readEnv("DELIVERY_CIRCUIT_CANDIDATE_SHA", env),
-    actor: readOption(argv, "--actor") ?? readEnv("GITHUB_TRIGGERING_ACTOR", env) ?? readEnv("GITHUB_ACTOR", env),
-    automatic: parseBoolean(readOption(argv, "--automatic") ?? "false"),
-    circuitIssueNumber: optionalInteger(
-      readOption(argv, "--circuit-issue-number") ?? readEnv("DELIVERY_CIRCUIT_ISSUE_NUMBER", env),
-    ),
-    circuitReason: readOption(argv, "--circuit-reason") ?? readEnv("DELIVERY_CIRCUIT_REASON", env) ?? "",
-    lanes: (repeatedLanes.length > 0 ? repeatedLanes : [readOption(argv, "--lane")]).filter(Boolean),
-    enforcement: parseBoolean(
-      readOption(argv, "--enforcement") ?? readEnv("DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT", env) ?? "false",
-    ),
     mutate: parseBoolean(readOption(argv, "--mutate") ?? "true"),
     maxRuns: positiveInteger(readOption(argv, "--max-runs"), DEFAULT_MAX_RUNS),
     recentDeploys: DEFAULT_RECENT_DEPLOYS,
     maxJobs: positiveInteger(readOption(argv, "--max-jobs"), DEFAULT_MAX_JOBS),
-    maxLogBytes: positiveInteger(readOption(argv, "--max-log-bytes"), DEFAULT_MAX_LOG_BYTES),
+    maxLogBytes: positiveInteger(readOption(argv, "--max-log-bytes"), undefined),
     outPath: readOption(argv, "--out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_OUT", env),
     markdownOutPath: readOption(argv, "--markdown-out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_MARKDOWN_OUT", env),
-    githubOutputPath: readOption(argv, "--github-output") ?? readEnv("GITHUB_OUTPUT", env),
     githubSummaryPath: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env),
     fetchImpl: globalThis.fetch,
     apiBaseUrl: "https://api.github.com",
@@ -138,6 +129,27 @@ export function buildDeliveryFailureSignature(input) {
 export function extractFailureSignatures(log, context = {}) {
   const step = context.stepName || "unknown-step";
   const failedStepOutput = failedStepOutputFromLog(log, context);
+  const signature = (identity, evidence) => {
+    const delivery = buildDeliveryFailureSignature({
+      lane: context.lane || "merge-group",
+      workflow: context.workflow || "Platform PR",
+      job: context.jobName,
+      step,
+      ...identity,
+    });
+    return {
+      ...delivery,
+      testName: delivery.testTitle,
+      assertionShape: delivery.errorShape,
+      jobName: delivery.job,
+      jobId: Number.isInteger(context.jobId) ? context.jobId : null,
+      ...evidence,
+    };
+  };
+  const native = context.jobName === NATIVE_CRATE_JOB ? nativeCrateFailures(failedStepOutput) : [];
+  if (native.length > 0) {
+    return native.map(({ detail, ...identity }) => signature(identity, { failureClass: "test", detail }));
+  }
   const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
   let rootCause = null;
@@ -160,28 +172,19 @@ export function extractFailureSignatures(log, context = {}) {
       });
     }
   }
-  const delivery = buildDeliveryFailureSignature({
-    lane: context.lane || "merge-group",
-    workflow: context.workflow || "Platform PR",
-    job: context.jobName,
-    step,
-    testFile: test?.testFile,
-    testTitle: test?.testTitle,
-    rootCauseCode: rootCause?.rootCauseCode,
-    rootCauseSignature: rootCause?.rootCauseSignature,
-    providerReason: rootCause?.providerReason,
-    errorText: test?.assertionShape || semanticError,
-    blocking: rootCause?.blocking ?? true,
-  });
   return [
-    {
-      ...delivery,
-      testName: delivery.testTitle,
-      assertionShape: test?.assertionShape ?? delivery.errorShape,
-      failureClass: test ? "test" : "infrastructure",
-      jobName: delivery.job,
-      jobId: Number.isInteger(context.jobId) ? context.jobId : null,
-    },
+    signature(
+      {
+        testFile: test?.testFile,
+        testTitle: test?.testTitle,
+        rootCauseCode: rootCause?.rootCauseCode,
+        rootCauseSignature: rootCause?.rootCauseSignature,
+        providerReason: rootCause?.providerReason,
+        errorText: test?.assertionShape || semanticError,
+        blocking: rootCause?.blocking ?? true,
+      },
+      { failureClass: test ? "test" : "infrastructure", ...(test ? { assertionShape: test.assertionShape } : {}) },
+    ),
   ];
 }
 
@@ -311,13 +314,7 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
   const first = allObservations[0];
   const last = allObservations.at(-1);
   const state =
-    previous.state === "repairing"
-      ? "repairing"
-      : threshold.crossed && signature.blocking !== false
-        ? "holding"
-        : previous.state === "holding"
-          ? "holding"
-          : "observed";
+    (threshold.crossed && signature.blocking !== false) || previous.state === "holding" ? "holding" : "observed";
   return {
     ...previous,
     schemaVersion: DELIVERY_FAILURE_SIGNATURE_VERSION,
@@ -332,7 +329,6 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     errorFingerprint: signature.errorFingerprint,
     errorShape: signature.errorShape,
     blocking: signature.blocking !== false,
-    baseSha: last?.baseSha ?? previous.baseSha ?? null,
     candidateSha: last?.candidateSha ?? previous.candidateSha ?? null,
     runId: last?.runId ?? previous.runId ?? null,
     runAttempt: last?.runAttempt ?? previous.runAttempt ?? 1,
@@ -348,9 +344,7 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     state,
     canonicalIssueNumber: previous.canonicalIssueNumber ?? null,
     holdReason: state === "holding" ? previous.holdReason || threshold.reason || "active deterministic failure" : null,
-    recoveryCriteria:
-      previous.recoveryCriteria ||
-      "An authorized repair must pass the complete affected battery and the actual release/verification, or the lane must record 3 consecutive successes.",
+    recoveryCriteria: "The lane must record 3 consecutive successes, or a retry of a failed run must pass.",
     consecutiveSuccesses: addedCount > 0 ? 0 : (previous.consecutiveSuccesses ?? 0),
     successfulRunKeys: startsFreshWindow ? [] : (previous.successfulRunKeys ?? []),
     recoveredAt: state === "recovered" ? previous.recoveredAt : null,
@@ -372,27 +366,7 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
     (record.observations ?? []).some(
       (entry) => String(entry.runId) === String(success.runId) && entry.runAttempt < success.runAttempt,
     );
-  const repairBatteryPass =
-    record.state === "repairing" &&
-    record.lane === "merge-group" &&
-    success.workflow === "Platform PR" &&
-    success.lanes.includes("merge-group") &&
-    repairPrMatches(record, success);
-  const mergeGroupRepairRelease =
-    record.state === "repairing" &&
-    record.lane === "merge-group" &&
-    Boolean(record.repairBatteryPassedAt) &&
-    success.workflow === "Platform Deploy" &&
-    success.lanes.includes("production") &&
-    repairPrMatches(record, success);
-  const laneRepairRelease =
-    record.state === "repairing" &&
-    record.lane !== "merge-group" &&
-    success.candidateSha === record.repairCandidateSha &&
-    success.lanes.includes(record.lane);
-  const repairRelease = mergeGroupRepairRelease || laneRepairRelease;
-  const affectedLane = record.state !== "repairing" && success.lanes.includes(record.lane);
-  if (!retryPass && !repairBatteryPass && !repairRelease && !affectedLane) return null;
+  if (!retryPass && !success.lanes.includes(record.lane)) return null;
   // A pass can read an older success, or an older retry, after a newer failure. It says nothing about that failure.
   if (Date.parse(success.observedAt) <= Date.parse(record.lastObservedAt)) return null;
 
@@ -405,19 +379,6 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
     next.recoveryReason = "retry-pass evidence classified this occurrence as a flake";
     next.recoveredAt = recoveredAt;
     return { record: next, flake: true };
-  }
-  if (repairBatteryPass) {
-    next.repairBatteryPassedAt = checkedAt;
-    next.repairBatteryRunId = success.runId;
-    next.repairBatteryCandidateSha = success.candidateSha ?? null;
-    next.consecutiveSuccesses = 1;
-    return { record: next, flake: false };
-  }
-  if (repairRelease) {
-    next.state = "recovered";
-    next.recoveryReason = "repairing circuit passed the actual release and verification";
-    next.recoveredAt = recoveredAt;
-    return { record: next, flake: false };
   }
   next.consecutiveSuccesses = (next.consecutiveSuccesses ?? 0) + 1;
   next.lastSuccessfulRunId = success.runId;
@@ -455,7 +416,7 @@ export function renderCircuitSummary(record) {
     .reverse()
     .map(
       (entry) =>
-        `- [Run ${entry.runId}, attempt ${entry.runAttempt}](${entry.url}) — candidate \`${shortSha(entry.candidateSha)}\` at ${entry.observedAt}`,
+        `- [Run ${entry.runId}, attempt ${entry.runAttempt}](${entry.url}) — candidate \`${shortSha(entry.candidateSha)}\` at ${entry.observedAt}${entry.detail ? `: \`${entry.detail}\`` : ""}`,
     );
   return [
     "<!-- delivery-circuit-summary:start -->",
@@ -466,7 +427,7 @@ export function renderCircuitSummary(record) {
     `- Identity: ${identity}`,
     `- Root cause: \`${record.rootCauseCode || "not-available"}\``,
     `- Occurrences: ${record.occurrenceCount}; distinct candidates: ${record.distinctCandidateCount}`,
-    `- Hold reason: ${record.holdReason || "threshold not crossed"}`,
+    `- Repeat reason: ${record.holdReason || "threshold not crossed"}`,
     `- Recovery: ${record.recoveryCriteria}`,
     "",
     "### Recent redacted evidence",
@@ -478,54 +439,8 @@ export function renderCircuitSummary(record) {
   ].join("\n");
 }
 
-export function evaluateCircuitGuardDecision(input) {
-  const holds = (input.circuits ?? []).filter(
-    (circuit) =>
-      ["holding", "repairing"].includes(circuit.state) &&
-      circuit.blocking !== false &&
-      input.lanes.includes(circuit.lane) &&
-      circuit.baseCovered !== false,
-  );
-  if (holds.length === 0) return { decision: "allow", holds: [], reason: "no active circuit covers the lane" };
-  if (input.automatic) {
-    return { decision: "block", holds, reason: "automatic execution is held by an active delivery circuit" };
-  }
-  const selected = holds.find((circuit) => circuit.canonicalIssueNumber === input.circuitIssueNumber);
-  if (!selected) {
-    return { decision: "block", holds, reason: "manual recovery must reference an active canonical circuit issue" };
-  }
-  if (
-    selected.state === "repairing" &&
-    ((selected.repairPrNumber && selected.repairPrNumber !== input.repairPrNumber) ||
-      (!selected.repairPrNumber && selected.repairCandidateSha && selected.repairCandidateSha !== input.candidateSha))
-  ) {
-    return { decision: "block", holds, reason: "another repair PR already owns the circuit repair escape" };
-  }
-  if (!String(input.circuitReason ?? "").trim()) {
-    return { decision: "block", holds, reason: "manual recovery requires an audited reason" };
-  }
-  if (input.actorAuthorized !== true) {
-    return { decision: "block", holds, reason: "manual recovery actor does not have write permission" };
-  }
-  if (input.lanes.includes("merge-group") && input.repairPrValid !== true) {
-    return {
-      decision: "block",
-      holds,
-      reason: "merge-group escape requires one ci-circuit-repair PR with a Repairs link",
-    };
-  }
-  const unrelated = holds.filter((circuit) => circuit.canonicalIssueNumber !== selected.canonicalIssueNumber);
-  if (unrelated.length > 0) {
-    return { decision: "block", holds, reason: "another active circuit still holds the requested lane" };
-  }
-  return { decision: "escape", holds: [selected], reason: "authorized audited recovery escape" };
-}
-
 export async function collectMergeGroupFailureSignatures(options) {
   validateOptions(options);
-  if (options.command === "guard") return evaluateDeliveryCircuitGuard(options);
-
-  await ensureRepairLabel(options);
   // Read the runs first. A deploy files its incident before its attempt ends, so every finished
   // attempt in this list already has its incident in the issues read after it.
   const selectedRuns = options.sourceRunId
@@ -561,7 +476,6 @@ export async function collectMergeGroupFailureSignatures(options) {
   }
   const updated = [];
   const flakeEvidence = [];
-  const pullRequestsByCandidate = new Map();
   for (const analysis of analyses) {
     for (const observation of analysis.failures) {
       let issue = issueBySignature.get(observation.signature.signature);
@@ -609,7 +523,7 @@ export async function collectMergeGroupFailureSignatures(options) {
       issue = await upsertCircuitIssue(options, issue, record, { reopen });
       if (creating && issue.user?.login !== CIRCUIT_ISSUE_CREATOR) {
         throw new Error(
-          `Circuit issue ${issue.number} was not created by ${CIRCUIT_ISSUE_CREATOR}, so the guard cannot see it. ` +
+          `Circuit issue ${issue.number} was not created by ${CIRCUIT_ISSUE_CREATOR}, so the detector cannot see it. ` +
             "Run the Platform Delivery Failure Signatures workflow instead.",
         );
       }
@@ -627,18 +541,7 @@ export async function collectMergeGroupFailureSignatures(options) {
       for (const issue of [...issueBySignature.values()]) {
         const record = parseCircuitMarker(issue.body);
         if (!record || !ACTIVE_CIRCUIT_STATES.includes(record.state)) continue;
-        const recoverySuccess =
-          record.state === "repairing" && record.lane === "merge-group" && success.candidateSha
-            ? {
-                ...success,
-                pullRequestNumbers: await cachedPullRequestNumbers(
-                  options,
-                  success.candidateSha,
-                  pullRequestsByCandidate,
-                ),
-              }
-            : success;
-        const transition = advanceCircuitRecovery(record, recoverySuccess, options.checkedAt);
+        const transition = advanceCircuitRecovery(record, success, options.checkedAt);
         if (!transition) continue;
         const next = transition.record;
         if (transition.flake) {
@@ -699,7 +602,12 @@ async function analyzeRun(options, run, recorded) {
   if (!isEligibleRun(options, workflow, run)) return [];
   if (workflow !== "Platform Deploy") {
     const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
-    return [await analyzeAttempt(options, run, jobs, jobs.filter(isFailedJob))];
+    const failed = jobs.filter(isFailedJob);
+    // PR Required fails whenever another job does, so it is left out when a failed job already explains it. GitHub
+    // shows a job that ran out of time as cancelled. That job is not recorded itself, so PR Required then stays.
+    const causes = failed.filter((job) => job.name !== "PR Required");
+    const explained = causes.length > 0 && !jobs.some((job) => job.conclusion === "cancelled");
+    return [await analyzeAttempt(options, run, jobs, explained ? causes : failed)];
   }
   const latest = run.run_attempt ?? 1;
   // An attempt that is still running may not have filed its incident yet. The next pass reads it.
@@ -735,7 +643,6 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
     if (!jobLogs.has(job.id)) jobLogs.set(job.id, await fetchJobLog(options, job.id));
     return jobLogs.get(job.id);
   };
-  const baseSha = workflow === "Platform PR" ? await mergeGroupBaseSha(options, run.head_sha) : run.head_sha;
   let candidateSha = deployScope === "staging-only" ? null : (run.head_sha ?? null);
   let releasedNothing = false;
   if (workflow === "Platform Deploy" && scopedJobs.length > 0) {
@@ -756,8 +663,8 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
     const stepEnds = job.conclusion === "failure" ? ["failure"] : ["failure", "timed_out", "cancelled"];
     // Later failed steps are usually evidence uploads that fail because the first one did.
     const failedStep = (job.steps ?? []).find((step) => stepEnds.includes(step.conclusion));
-    const log = failedStep ? await fetchFailedStepLog(options, job.id, failedStep) : "";
-    const [extracted] = extractFailureSignatures(log, {
+    const log = failedStep ? await fetchFailedStepLog(options, job, failedStep) : "";
+    const signatures = extractFailureSignatures(log, {
       lane,
       workflow,
       jobName: job.name,
@@ -766,18 +673,20 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
       failedStepCompletedAt: failedStep?.completed_at,
       jobId: job.id,
     });
-    failures.push({
-      signature: extracted,
-      occurrence: {
-        runId: run.id,
-        runAttempt: run.run_attempt ?? 1,
-        observedAt: (workflow === "Platform Deploy" && job.completed_at) || observedAt,
-        url: runUrl,
-        baseSha,
-        candidateSha,
-        jobId: job.id,
-      },
-    });
+    for (const signature of signatures) {
+      failures.push({
+        signature,
+        occurrence: {
+          runId: run.id,
+          runAttempt: run.run_attempt ?? 1,
+          observedAt: (workflow === "Platform Deploy" && job.completed_at) || observedAt,
+          url: runUrl,
+          candidateSha,
+          jobId: job.id,
+          ...(signature.detail ? { detail: signature.detail } : {}),
+        },
+      });
+    }
   }
   const successJobs = workflow === "Platform Deploy" ? currentPlatformDeployJobs(run, scopedJobs) : scopedJobs;
   const jobsByLane = Map.groupBy(successJobs, (job) => laneForJob(workflow, job.name));
@@ -811,150 +720,6 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
           ]
         : [],
   };
-}
-
-async function evaluateDeliveryCircuitGuard(options) {
-  const lanes = options.lanes.filter((lane) => DELIVERY_LANES.includes(lane));
-  if (lanes.length === 0) throw new Error("At least one valid --lane is required for guard evaluation.");
-  const issues = await fetchCircuitIssues(options);
-  const circuits = [];
-  for (const issue of issues) {
-    const record = parseCircuitMarker(issue.body);
-    if (
-      !record ||
-      !lanes.includes(record.lane) ||
-      !["holding", "repairing"].includes(record.state) ||
-      record.blocking === false
-    ) {
-      continue;
-    }
-    record.canonicalIssueNumber = issue.number;
-    record.baseCovered = await circuitCoversBase(options, record, options.baseSha);
-    circuits.push(record);
-  }
-  const covered = circuits.filter((record) => record.baseCovered !== false);
-  const repair = lanes.includes("merge-group")
-    ? await validateRepairPullRequest(options, circuits, options.candidateSha)
-    : { valid: true, issueNumber: options.circuitIssueNumber, reason: options.circuitReason, actor: options.actor };
-  const recoveryActor = repair.actor || options.actor;
-  const actorAuthorized =
-    covered.length === 0 || options.automatic ? false : await actorHasWritePermission(options, recoveryActor);
-  const issueNumber = options.circuitIssueNumber ?? repair.issueNumber;
-  const decision = evaluateCircuitGuardDecision({
-    circuits,
-    lanes,
-    automatic: options.automatic,
-    circuitIssueNumber: issueNumber,
-    circuitReason: options.circuitReason || repair.reason,
-    actorAuthorized,
-    repairPrValid: repair.valid,
-    repairPrNumber: repair.prNumber,
-    candidateSha: options.candidateSha,
-  });
-  if (decision.decision === "escape" && options.mutate !== false) {
-    const selectedIssue = issues.find((issue) => issue.number === issueNumber);
-    const selected = parseCircuitMarker(selectedIssue?.body);
-    if (selectedIssue && selected) {
-      const repairing = {
-        ...selected,
-        state: "repairing",
-        repairActor: recoveryActor,
-        repairReason: boundedIdentifier(options.circuitReason || repair.reason),
-        repairCandidateSha: options.candidateSha ?? null,
-        repairPrNumber: repair.prNumber ?? selected.repairPrNumber ?? null,
-        repairHeadSha: repair.headSha ?? selected.repairHeadSha ?? null,
-        repairHeadShas: [...(selected.repairHeadShas ?? []), ...(repair.headSha ? [repair.headSha] : [])]
-          .filter((sha, index, values) => values.indexOf(sha) === index)
-          .slice(-20),
-        repairAttempts: [
-          ...(selected.repairAttempts ?? []),
-          {
-            candidateSha: options.candidateSha ?? null,
-            headSha: repair.headSha ?? null,
-            workflowRunId: options.workflowRunId ?? null,
-            startedAt: options.checkedAt,
-            actor: recoveryActor,
-          },
-        ].slice(-20),
-        repairWorkflowRunId: options.workflowRunId ?? null,
-        repairStartedAt:
-          selected.state === "repairing" ? (selected.repairStartedAt ?? options.checkedAt) : options.checkedAt,
-        ...(selected.state !== "repairing" ||
-        (repair.headSha && selected.repairHeadSha && repair.headSha !== selected.repairHeadSha)
-          ? { repairBatteryPassedAt: null, repairBatteryRunId: null, repairBatteryCandidateSha: null }
-          : {}),
-        canonicalIssueNumber: selectedIssue.number,
-      };
-      await updateCircuitIssue(options, selectedIssue, repairing, { reopen: true });
-    }
-  }
-  const record = {
-    schemaVersion: DELIVERY_FAILURE_SIGNATURE_VERSION,
-    checkedAt: options.checkedAt,
-    command: "guard",
-    enforcement: options.enforcement,
-    decision: decision.decision,
-    reason: decision.reason,
-    holds: decision.holds.map((hold) => ({
-      issueNumber: hold.canonicalIssueNumber,
-      lane: hold.lane,
-      signature: hold.signature,
-      state: hold.state,
-    })),
-  };
-  return { record, markdown: renderGuardMarkdown(record), blocked: decision.decision === "block" };
-}
-
-async function validateRepairPullRequest(options, circuits, candidateSha) {
-  if (!candidateSha) return { valid: false, issueNumber: null, reason: "", actor: null, prNumber: null };
-  const candidates = await githubJson(options, `/commits/${candidateSha}/pulls?per_page=100`);
-  const repairs = (Array.isArray(candidates) ? candidates : []).filter((pr) => {
-    const labels = (pr.labels ?? []).map((label) => (typeof label === "string" ? label : label.name));
-    return labels.includes("ci-circuit-repair") && /(?:^|\s)Repairs\s+#\d+\b/i.test(pr.body ?? "");
-  });
-  if (repairs.length !== 1)
-    return { valid: false, issueNumber: null, reason: "", actor: null, prNumber: null, headSha: null };
-  const match = repairs[0].body.match(/(?:^|\s)Repairs\s+#(\d+)\b/i);
-  const issueNumber = Number(match?.[1]);
-  const active = circuits.some(
-    (record) => record.canonicalIssueNumber === issueNumber && ["holding", "repairing"].includes(record.state),
-  );
-  return {
-    valid: active,
-    issueNumber,
-    reason: `Repair PR #${repairs[0].number} declares Repairs #${issueNumber}`,
-    actor: repairs[0].user?.login ?? null,
-    prNumber: repairs[0].number,
-    headSha: repairs[0].head?.sha ?? null,
-  };
-}
-
-async function pullRequestNumbersForCommit(options, candidateSha) {
-  const candidates = await githubJson(options, `/commits/${candidateSha}/pulls?per_page=100`);
-  return (Array.isArray(candidates) ? candidates : [])
-    .map((candidate) => candidate.number)
-    .filter((number) => Number.isInteger(number));
-}
-
-async function cachedPullRequestNumbers(options, candidateSha, cache) {
-  if (!cache.has(candidateSha)) cache.set(candidateSha, pullRequestNumbersForCommit(options, candidateSha));
-  return cache.get(candidateSha);
-}
-
-async function actorHasWritePermission(options, actor) {
-  if (!actor) return false;
-  const result = await githubJson(options, `/collaborators/${encodeURIComponent(actor)}/permission`);
-  return ["admin", "maintain", "write"].includes(result?.permission);
-}
-
-async function circuitCoversBase(options, record, baseSha) {
-  if (record.lane !== "merge-group") return true;
-  if (!baseSha || !record.baseSha || record.baseSha === baseSha) return true;
-  const comparison = await githubJson(
-    options,
-    `/compare/${encodeURIComponent(record.baseSha)}...${encodeURIComponent(baseSha)}`,
-  );
-  return ["ahead", "identical"].includes(comparison?.status);
 }
 
 async function fetchEligibleRuns(options) {
@@ -1029,7 +794,7 @@ function uncountedDeploySuccesses(deploys, records, analyses) {
   const waiting = records.filter(
     (record) =>
       ACTIVE_CIRCUIT_STATES.includes(record.state) &&
-      (["release-dispatch", "staging", "production"].includes(record.lane) || record.state === "repairing"),
+      ["release-dispatch", "staging", "production"].includes(record.lane),
   );
   return deploys.filter(
     (run) =>
@@ -1078,12 +843,6 @@ export function laneForJob(workflow, jobName) {
   return "release-dispatch";
 }
 
-async function mergeGroupBaseSha(options, headSha) {
-  if (!headSha) return null;
-  const commit = await githubJson(options, `/commits/${headSha}`);
-  return commit?.parents?.[0]?.sha ?? headSha;
-}
-
 async function fetchRunJobs(options, runId) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/actions/runs/${runId}/jobs`);
   url.searchParams.set("filter", "latest");
@@ -1111,19 +870,20 @@ function refuseHtmlPage(text) {
   if (/^\s*<(?:!doctype|html)\b/i.test(text)) throw new Error("GitHub returned an HTML page instead of a job log.");
 }
 
-async function fetchFailedStepLog(options, jobId, failedStep) {
+async function fetchFailedStepLog(options, job, failedStep) {
   const window = failedStepWindow({
     failedStepStartedAt: failedStep?.started_at,
     failedStepCompletedAt: failedStep?.completed_at,
   });
   if (!window) return "";
-  return requestJobLog(options, jobId, {}, (response) =>
-    readTimestampWindow(response, window, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES),
+  const maxBytes = job.name === NATIVE_CRATE_JOB ? NATIVE_CRATE_MAX_LOG_BYTES : DEFAULT_MAX_LOG_BYTES;
+  return requestJobLog(options, job.id, {}, (response) =>
+    readTimestampWindow(response, window, options.maxLogBytes ?? maxBytes),
   );
 }
 
 // Workflows create every circuit, so a circuit is an issue by CIRCUIT_ISSUE_CREATOR and no other issue counts. Anyone
-// can remove a label from an active hold; nobody can change its creator.
+// can remove a label from an active circuit; nobody can change its creator.
 async function fetchCircuitIssues(options) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/issues`);
   url.searchParams.set("state", "all");
@@ -1146,27 +906,13 @@ async function fetchCircuitIssues(options) {
     issues.push(...values.filter((issue) => issue?.user?.login === CIRCUIT_ISSUE_CREATOR));
     page = next;
   }
-  // GitHub answers an unknown creator with an empty list, which must not read as "no holds".
+  // GitHub answers an unknown creator with an empty list, which must not read as "no circuits".
   if (issues.length === 0) {
-    throw new Error(`GitHub returned no issue created by ${CIRCUIT_ISSUE_CREATOR}, so circuit holds are unknown.`);
+    throw new Error(`GitHub returned no issue created by ${CIRCUIT_ISSUE_CREATOR}, so its circuits are unknown.`);
   }
   return issues
     .filter(isCircuitIssue)
     .sort((left, right) => Date.parse(right.updated_at ?? 0) - Date.parse(left.updated_at ?? 0));
-}
-
-async function ensureRepairLabel(options) {
-  if (options.mutate === false) return;
-  const response = await githubFetch(options, "/labels/ci-circuit-repair", { allowStatuses: [404] });
-  if (response.status !== 404) return;
-  await githubJson(options, "/labels", {
-    method: "POST",
-    body: {
-      name: "ci-circuit-repair",
-      color: "B60205",
-      description: "Authorized full-battery repair for one active delivery circuit",
-    },
-  });
 }
 
 async function upsertCircuitIssue(options, issue, record, { reopen }) {
@@ -1228,7 +974,6 @@ function circuitTitle(record) {
 
 function buildReport(options, analyses, circuits, flakeEvidence) {
   const holding = circuits.filter((record) => record.state === "holding").length;
-  const repairing = circuits.filter((record) => record.state === "repairing").length;
   return {
     schemaVersion: DELIVERY_FAILURE_SIGNATURE_VERSION,
     checkedAt: options.checkedAt,
@@ -1239,7 +984,6 @@ function buildReport(options, analyses, circuits, flakeEvidence) {
       evaluatedRuns: analyses.length,
       activeSignatures: circuits.filter((record) => ACTIVE_CIRCUIT_STATES.includes(record.state)).length,
       holding,
-      repairing,
       flakeEvidence: flakeEvidence.length,
     },
     circuits,
@@ -1253,7 +997,7 @@ export function renderDeliveryFailureSignatureMarkdown(record) {
     "",
     `- Mode: ${record.mode}`,
     `- Evaluated runs: ${record.counts.evaluatedRuns}`,
-    `- Active signatures: ${record.counts.activeSignatures}; holding: ${record.counts.holding}; repairing: ${record.counts.repairing}`,
+    `- Active signatures: ${record.counts.activeSignatures}; holding: ${record.counts.holding}`,
     `- Retry-pass flake evidence: ${record.counts.flakeEvidence}`,
     "",
   ];
@@ -1275,23 +1019,62 @@ export function renderMergeGroupFailureSignatureMarkdown(record) {
   return renderDeliveryFailureSignatureMarkdown(record);
 }
 
-function renderGuardMarkdown(record) {
-  const lines = [
-    "## Known Failure Guard",
-    "",
-    `- Decision: **${record.decision}**`,
-    `- Enforcement: ${record.enforcement ? "enabled" : "advisory"}`,
-    `- Reason: ${record.reason}`,
-  ];
-  for (const hold of record.holds) lines.push(`- Circuit: #${hold.issueNumber} (${hold.lane}, ${hold.state})`);
-  return lines.join("\n");
-}
-
 export function buildWindow(checkedAt, windowDays = DEFAULT_WINDOW_DAYS) {
   const end = new Date(checkedAt);
   if (Number.isNaN(end.getTime())) throw new Error("checkedAt must be an ISO date.");
   const start = new Date(end.getTime() - Math.max(1, Math.floor(windowDays)) * 24 * 60 * 60 * 1000);
   return { start: start.toISOString(), end: end.toISOString() };
+}
+
+/**
+ * Failed tests that compare a native copy with its TypeScript share one signature, so a cause that moves from crate
+ * to crate still shows as recurring. Every other failed test, and a crate that failed without one, gets an ordinary
+ * signature beside it. The detail names the crates and tests. A log that names no failed test returns nothing.
+ */
+function nativeCrateFailures(output) {
+  const testsByCrate = new Map();
+  const testsOf = (path) => {
+    if (!testsByCrate.has(path)) testsByCrate.set(path, new Set());
+    return testsByCrate.get(path);
+  };
+  let current = "unknown crate";
+  for (const line of String(output ?? "").split(/\r?\n/)) {
+    current = line.match(/^##\[group\](\S+)$/)?.[1] ?? current;
+    const test = line.match(/^test (\S+)(?: - should panic)? \.\.\. FAILED$/)?.[1];
+    if (test) testsOf(current).add(test.split("::").at(-1));
+    const failedCrate = line.match(/^Native crate tests failed in (\S+)$/)?.[1];
+    if (failedCrate) testsOf(failedCrate);
+  }
+  const crates = [...testsByCrate].map(([path, tests]) => ({ name: path.split("/").at(-1), tests: [...tests].sort() }));
+  if (crates.every(({ tests }) => tests.length === 0)) return [];
+
+  const isMirror = (test) => NATIVE_MIRROR_TEST.test(test);
+  const detailOf = (entries) =>
+    boundedIdentifier(
+      entries.map(({ name, tests }) => `${name}: ${tests.join(", ") || "no failed test"}`).join("; "),
+    ).slice(0, MAX_DETAIL_LENGTH);
+  const mirrors = crates
+    .map(({ name, tests }) => ({ name, tests: tests.filter(isMirror) }))
+    .filter(({ tests }) => tests.length > 0);
+  const others = crates
+    .filter(({ tests }) => tests.length === 0 || !tests.every(isMirror))
+    .map(({ name, tests }) => ({ name, tests: tests.filter((test) => !isMirror(test)) }));
+  const failures = [];
+  if (mirrors.length > 0) {
+    failures.push({
+      rootCauseCode: "native-mirror-drift",
+      errorText: "a native copy no longer matches the TypeScript it follows",
+      detail: detailOf(mirrors),
+    });
+  }
+  if (others.length > 0) {
+    const names = others.flatMap(({ name, tests }) => (tests.length > 0 ? tests : [`${name} without a failed test`]));
+    failures.push({
+      errorText: `native tests failed: ${[...new Set(names)].sort().join(", ")}`,
+      detail: detailOf(others),
+    });
+  }
+  return failures;
 }
 
 function extractTestIdentity(log) {
@@ -1523,10 +1306,6 @@ function rootCauseFingerprintFor(input) {
   return digest(JSON.stringify({ providerReason, rootCauseSignature }), 20);
 }
 
-function repairPrMatches(record, success) {
-  return Number.isInteger(record.repairPrNumber) && (success.pullRequestNumbers ?? []).includes(record.repairPrNumber);
-}
-
 function isCircuitIssue(issue) {
   return (
     !issue.pull_request &&
@@ -1661,11 +1440,6 @@ function positiveInteger(value, fallback) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function optionalInteger(value) {
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
 function parseBoolean(value) {
   return /^(?:1|true|yes)$/i.test(String(value ?? ""));
 }
@@ -1680,17 +1454,6 @@ async function writeOutputs(options, result) {
     await writeFile(options.markdownOutPath, `${result.markdown}\n`);
   }
   if (options.githubSummaryPath) await appendFile(options.githubSummaryPath, `${result.markdown}\n`);
-  if (options.githubOutputPath) {
-    await appendFile(
-      options.githubOutputPath,
-      [
-        `decision=${result.record.decision ?? "evaluated"}`,
-        `blocked=${result.blocked ? "true" : "false"}`,
-        `holding_count=${result.record.counts?.holding ?? result.record.holds?.length ?? 0}`,
-        "",
-      ].join("\n"),
-    );
-  }
 }
 
 export async function main(argv, env = process.env) {
@@ -1699,18 +1462,17 @@ export async function main(argv, env = process.env) {
     const result = await collectMergeGroupFailureSignatures(options);
     await writeOutputs(options, result);
     if (!options.githubSummaryPath) console.log(result.markdown);
-    return result.blocked && options.enforcement ? 1 : 0;
+    return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(message);
-    const advisory = !options.enforcement;
-    if (advisory && options.githubSummaryPath) {
+    if (options.githubSummaryPath) {
       await appendFile(
         options.githubSummaryPath,
         `## Delivery failure signatures\n\nAdvisory evaluation unavailable: ${message}\n`,
       );
     }
-    return advisory && !["ISSUE_CREATION_TYPE_MISMATCH", "ISSUE_CREATION_FAILED"].includes(error?.code) ? 0 : 2;
+    return ["ISSUE_CREATION_TYPE_MISMATCH", "ISSUE_CREATION_FAILED"].includes(error?.code) ? 2 : 0;
   }
 }
 

@@ -165,11 +165,25 @@
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released"
       ],
       "order": 80,
       "projectionHandlerSetNames": [
         "notifications-support-dispute-facts-projection"
+      ]
+    },
+    {
+      "sourceContextName": "payments",
+      "projectionName": "notifications-payment-dispute-outbox-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "payments.payment-disputed"
+      ],
+      "order": 100,
+      "projectionHandlerSetNames": [
+        "notifications-payment-dispute-outbox-projection"
       ]
     }
   ],
@@ -192,6 +206,16 @@
       ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "append-only-no-reset"
+    },
+    {
+      "projectionName": "notifications-payment-dispute-outbox-projection",
+      "sourceContextNames": [
+        "payments"
+      ],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
     }
   ],
   "hostPorts": [

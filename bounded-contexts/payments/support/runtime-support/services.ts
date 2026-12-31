@@ -1,3 +1,4 @@
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
@@ -8,6 +9,10 @@ import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-s
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
+import {
+  recordMissedDisputeReports,
+  type MissedDisputeReports,
+} from "../../features/payments/api/missed-dispute-reports";
 import { createPaymentRuntime } from "../../features/payments/api/runtime";
 import {
   createPaymentTransactionRunner,
@@ -71,6 +76,8 @@ export type PaymentsServices = Readonly<{
   refunds: ReturnType<typeof createRefundRuntime>;
   /** Decides the refunds that waited on a read model, and says how many it looked at. */
   takeUpWaitingRefundDecisions: () => Promise<number>;
+  /** Records the disputes whose webhook never arrived. Asks the processor once an hour. */
+  recordMissedDisputeReports: (context: EventStoreContext, now?: Date) => Promise<MissedDisputeReports>;
   publicConfig: PaymentProcessorPublicConfig;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
@@ -177,6 +184,16 @@ export function createPaymentsServices(
     payments,
     refunds,
     takeUpWaitingRefundDecisions: () => takeUpWaitingRefundEffects(pool, refundEffectDeciders),
+    recordMissedDisputeReports: (context, now) =>
+      recordMissedDisputeReports(
+        {
+          db,
+          processorGateway,
+          processReport: (foundReport, reportContext) => payments.processWebhook({ foundReport }, reportContext),
+        },
+        context,
+        now,
+      ),
     publicConfig: processorGateway.getPublicConfiguration(),
     projectors: [...payments.projectors, ...refunds.projectors, ...walletFunding.projectors, ...policies.projectors],
     evidenceWindowCorrelation: options.evidenceWindowCorrelation,

@@ -13,7 +13,7 @@ import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { module as collectionsModule } from "../../../index";
 import { buildSavedListCatalogProjectionHandlers } from "../integrations/catalog/projection";
 import { buildSavedListProjectionHandlers } from "./projection";
-import { listSavedListSummaries, loadSavedListDetail } from "./queries";
+import { listSavedListSummaries, loadSavedListDetail, SavedListChangedError } from "./queries";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -545,7 +545,7 @@ describeDb("Saved List read-model SQL boundary", () => {
     expect(observed).not.toContain("svl_0251");
   });
 
-  it("loads a 10k-line Saved List in deterministic position order", async () => {
+  it("reads a 10k-line Saved List page by page, each line once and in order", async () => {
     const db = pools.collections;
     await insertSummary(db, 1);
     await db.query(
@@ -586,11 +586,29 @@ describeDb("Saved List read-model SQL boundary", () => {
          WHERE list_id = 'svl_0001'`,
     );
 
-    const detail = await loadSavedListDetail(db, { ownerAccountId, listId: "svl_0001" as never });
+    await db.query(
+      "UPDATE collections_saved_list_summaries SET cover_line_id = 'sll_05000' WHERE list_id = 'svl_0001'",
+    );
 
-    expect(detail?.lines).toHaveLength(10_000);
-    expect(detail?.lines[0]).toMatchObject({ lineId: "sll_00001", position: 0 });
-    expect(detail?.lines.at(-1)).toMatchObject({ lineId: "sll_10000", position: 9_999 });
+    const read = (cursor?: string | null) =>
+      loadSavedListDetail(db, { ownerAccountId, listId: "svl_0001" as never, cursor });
+    const first = await read();
+    const lines = [...first!.lines];
+    let pages = 1;
+    for (let cursor = first!.nextCursor; cursor; pages += 1) {
+      const page = await read(cursor);
+      expect(page).toMatchObject({ lineCount: 10_000, cover: { lineId: "sll_05000" } });
+      lines.push(...page!.lines);
+      cursor = page!.nextCursor;
+    }
+
+    expect(pages).toBe(100);
+    expect(lines.map((line) => line.position)).toEqual(Array.from({ length: 10_000 }, (_, position) => position));
+    expect(lines[0]).toMatchObject({ lineId: "sll_00001" });
+    expect(lines.at(-1)).toMatchObject({ lineId: "sll_10000" });
+
+    await db.query("UPDATE collections_saved_list_summaries SET last_stream_version = 3 WHERE list_id = 'svl_0001'");
+    await expect(read(first!.nextCursor)).rejects.toBeInstanceOf(SavedListChangedError);
   }, 30_000);
 });
 

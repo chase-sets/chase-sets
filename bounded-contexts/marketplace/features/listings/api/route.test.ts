@@ -1,4 +1,5 @@
 import { sendListingCommandsWithFreshAttempts } from "../tests/listing-attempt-test-support";
+import { recordedInventoryItem } from "../tests/recorded-inventory-item-test-support";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
@@ -2016,10 +2017,9 @@ describe("marketplace listing routes", () => {
       }),
     };
     // Inventory holds the item as raw, whatever the request says.
-    const resolve = vi.fn(async () => ({
-      gradedCard: null,
-      selectedOptions: validInventorySnapshot.selectedOptions,
-    }));
+    const resolve = vi.fn(async () =>
+      recordedInventoryItem({ selectedOptions: validInventorySnapshot.selectedOptions }),
+    );
     const unused = () => {
       throw new Error("This in-memory test does not use projection checkpoints.");
     };
@@ -2137,7 +2137,7 @@ describe("marketplace listing routes", () => {
       eventStore,
       checkpointStore: { loadCheckpoint: unused, saveCheckpoint: unused },
       commercialTermsResolver: createMarketplaceCommercialTermsResolver(db as never),
-      inventoryItemGradedCardAuthority: { resolve: async () => ({ gradedCard, selectedOptions }) },
+      inventoryItemGradedCardAuthority: { resolve: async () => recordedInventoryItem({ gradedCard, selectedOptions }) },
       inventoryCurrentItemAuthority: inventoryRecordsValidSnapshot,
     });
     const app = buildApp({ actor: sellerActor, services });
@@ -2945,6 +2945,7 @@ describe("public product Listings route", () => {
     evidence_requirements: { policyHash: "hash_private" },
     evidence: [{ storageKey: "evidence/private-key.webp" }],
     pause_reason: "inventory-capacity",
+    pause_reason_before_sold: "seller",
     inventory_capacity_recovery_block: { reason: "blocked_private" },
     quantity_cap: 9,
   };

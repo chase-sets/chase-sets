@@ -217,7 +217,6 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.description":
     "{name} immediately loses access to your account. You can still finish a checkout it started. You can't undo this.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.cancel": "Cancel",
-  "auth.features.sessions.api.route.forbidden": "Forbidden.",
   "auth.features.sessions.api.route.session.not.found": "Session not found.",
   "auth.features.sessions.api.route.refused.notActive": "This session is no longer active.",
   "auth.features.sessions.api.route.refused.accountRequired": "Choose an account to switch to.",
@@ -332,6 +331,8 @@ export const authEnglishTranslations = {
   "auth.support.routeSupport.magicLinkLanding.request.a.new.sign.in.link": "Request a new sign-in link to continue.",
   "auth.support.routeSupport.magicLinkLanding.request.new.link": "Request New Link",
   "auth.support.routeSupport.magicLinkLanding.sign.in.temporarily.unavailable": "Sign-in is temporarily unavailable",
+  "auth.support.apiSupport.passkeyRoutes.challenge.invalid":
+    "We couldn't start with that passkey. Check your email address and try again.",
   "auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired":
     "Passkey challenge is invalid or expired.",
   "auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2":

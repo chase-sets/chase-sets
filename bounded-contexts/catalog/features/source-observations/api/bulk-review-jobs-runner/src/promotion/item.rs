@@ -18,6 +18,7 @@ pub const STREAM: &str = "catalog.item-";
 const CREATED: &str = "catalog.catalog-item.created";
 pub const FIELD_SET: &str = "catalog.catalog-item.field-value-set";
 pub const FALLBACK_SET: &str = "catalog.catalog-item.image-fallback-set";
+pub const IMAGES_SET: &str = "catalog.catalog-item.image-urls-set";
 pub const ASSETS_SET: &str = "catalog.catalog-item.product-asset-sets-set";
 pub const DISPLAY_RESOLVED: &str = "catalog.catalog-item.display-identity-resolved";
 const CATEGORY_ASSIGNED: &str = "catalog.catalog-item.category-assigned";

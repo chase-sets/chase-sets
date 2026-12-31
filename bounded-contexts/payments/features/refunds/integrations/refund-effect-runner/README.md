@@ -16,7 +16,7 @@ incumbent groups and job ask at once, after their commit, and leave to that job 
 refund decided here reaches Stripe up to one reconciliation interval later.
 
 This crate selects nothing. The host runs the groups when `WORKER_NATIVE_PROJECTION_GROUPS` lists
-them and the job when `WORKER_NATIVE_JOBS` does. No environment does today.
+them and the job when `WORKER_NATIVE_JOBS` does. Staging lists the job.
 
 ## Rules
 
@@ -30,6 +30,12 @@ them and the job when `WORKER_NATIVE_JOBS` does. No environment does today.
   payment when it states none, and never more than what is left. That share includes the order's part
   of the checkout fee, so a refund can be more than the order's total. A partial refund without an
   amount, and an amount of zero, refund nothing.
+- When support decides a disputed return, `none` leaves the effect `declined`, and `part` refunds the
+  amount it names, which is what the buyer receives: the label's cost is not taken off it again, and it
+  is never more than a full release would refund. `full` changes nothing, because the release recorded
+  with it makes the refund. Any other outcome, and a part without an amount above zero, leaves the
+  effect for `manual-review`. A remedy released after `none` is still refunded.
+  One released after `part` is not: the request already has its refund.
 - A support request gets one refund, and a platform remedy brings its own amount and its own split
   between the seller and the platform. So a remedy's refund is never taken for another one. When it
   cannot be made, one row in `payments_reconciliation_runs` with `attention-required` tells an operator
@@ -39,6 +45,14 @@ them and the job when `WORKER_NATIVE_JOBS` does. No environment does today.
   that is recorded and not on the payment's page. The group tries again after 100, 200, 400 and 800
   ms. After one wait in vain neither group pauses again for 15 seconds. The event is then kept on the
   effect row (`waiting_events`) and the group goes on.
+- **An open dispute is a wait too**, also while the payment's page still says that it is captured. The event
+  is kept at once (`"awaits": "dispute-outcome"`), without the four tries and without the 15 seconds, and
+  `payments.reconciliation` does not list it for an operator, because a bank can take months. What counts is
+  the newest report of each dispute. One from before the outcome never opens a decided dispute again.
+- When the dispute is won or withdrawn, the refund is made as if there had been none. When it is lost, the bank
+  gave the buyer the money, so the effect ends as `skipped` and nothing is refunded. An operator is told in
+  `payments_reconciliation_runs` (`refund-after-lost-dispute`) when the bank gave back less than what was
+  left of the payment, or when a remedy had promised its own amount.
 - Events of one refund are decided in the order they came. A later one waits behind an earlier one.
 - The job tries up to 50 waiting effects of each group, longest untried first, and starts on nothing
   more after 25 seconds. What it does not come to goes first in the next pass. One effect whose decision
@@ -72,7 +86,8 @@ and write the same rows. A waiting event that one kept is decided by the other.
 incumbent over copies of the deployed schemas of Payments and its sources, on PostgreSQL 16 and 18. It
 compares every row, every appended fact, the checkpoints and the schedule. It covers
 cancellations of whole, shared, wallet and mixed payments, late captures, returns with and without a
-label, remedies and why one is not made, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
+label, what support decided on a return, remedies and why one is not made, disputes that are open, won, lost, lost in
+part or withdrawn, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
 blocked streams and handover in both directions. It leaves out the text of an error, the token of a
 lease, and the call to Stripe.
 

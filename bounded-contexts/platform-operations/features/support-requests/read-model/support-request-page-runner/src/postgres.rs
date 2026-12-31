@@ -23,6 +23,7 @@ use tokio_postgres::{
 };
 
 pub mod deadlines;
+pub mod place;
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
     postgres::run_once(Cases, endpoints, owner).await

@@ -112,7 +112,7 @@ const listingPublished = {
 function reportListingAsVisitor(reports: ReturnType<typeof createMarketplaceReportRuntime>, index: number) {
   return reports.reportListing(
     {
-      attemptId: `activation_listing_report_${index}`,
+      attemptId: `visitor_listing_report_${index}`,
       listingId: "lst_reported",
       reporterKind: "visitor",
       reporterKey: `anon_reporter_${index}`,
@@ -125,11 +125,28 @@ function reportListingAsVisitor(reports: ReturnType<typeof createMarketplaceRepo
   );
 }
 
-/** Stores one earlier visitor Report against the Listing, submitted `ageMs` before now. */
+function reportListingAsAccount(reports: ReturnType<typeof createMarketplaceReportRuntime>, index: number) {
+  const accountId = `acc_reporter_${index}`;
+  return reports.reportListing(
+    {
+      attemptId: `activation_listing_report_${index}`,
+      listingId: "lst_reported",
+      reporterKind: "account",
+      reporterKey: accountId,
+      reporterAccountId: accountId,
+      reporterUserId: `usr_reporter_${index}`,
+      reason: "counterfeit-concern",
+      sourceRoutePath: "/listings/reported-listing",
+    },
+    { ...context, audit: { ...context.audit, forAccountId: accountId as never } },
+  );
+}
+
+/** Stores one earlier account Report against the Listing, submitted `ageMs` before now. */
 async function seedEarlierListingReport(eventStore: EventStore, ageMs: number, listingId = "lst_reported") {
   const submittedAt = new Date(Date.now() - ageMs).toISOString();
   await eventStore.appendToStream({
-    streamId: `marketplace.report-listing-${listingId}-anon_earlier` as never,
+    streamId: `marketplace.report-listing-${listingId}-account:acc_earlier` as never,
     expectedVersion: 0,
     events: [
       {
@@ -139,10 +156,10 @@ async function seedEarlierListingReport(eventStore: EventStore, ageMs: number, l
           targetType: "listing",
           targetId: listingId,
           targetOwnerAccountId: "acc_seller",
-          reporterKind: "visitor",
-          reporterKey: "anon_earlier",
-          reporterAccountId: null,
-          reporterUserId: null,
+          reporterKind: "account",
+          reporterKey: "acc_earlier",
+          reporterAccountId: "acc_earlier",
+          reporterUserId: "usr_earlier",
           reason: "counterfeit-concern",
           details: null,
           sourceRoutePath: "/listings/reported-listing",
@@ -255,20 +272,7 @@ describe("Marketplace report runtime", () => {
     const reports = createMarketplaceReportRuntime({ eventStore, db: createReviewModerationTargetDbStub({}) });
 
     for (let index = 1; index < DEFAULT_DISTINCT_REPORTER_THRESHOLD; index += 1) {
-      const result = await reports.reportListing(
-        {
-          attemptId: `listing_report_attempt_${index.toString().padStart(4, "0")}`,
-          listingId: "lst_reported",
-          reporterKind: "visitor",
-          reporterKey: `anon_${index}`,
-          reporterAccountId: null,
-          reporterUserId: null,
-          reason: "counterfeit-concern",
-          details: null,
-          sourceRoutePath: "/listings/reported-listing",
-        },
-        context,
-      );
+      const result = await reportListingAsAccount(reports, index);
 
       expect(result.autoUnlisted).toBe(false);
       expect(result.reportCount).toBe(index);
@@ -301,6 +305,68 @@ describe("Marketplace report runtime", () => {
     expect(getMutationResultCommandReceipt(thresholdResult)?.commitEventIds).toEqual([allEvents.at(-1)!.eventId]);
   });
 
+  it.each([
+    { threshold: undefined, label: "the default terms" },
+    { threshold: 2, label: "a threshold of 2" },
+  ])("never auto-unlists for visitors, however many report it, under $label", async ({ threshold }) => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    await seedActiveListing(eventStore);
+    const reports = createMarketplaceReportRuntime({
+      eventStore,
+      db: createReviewModerationTargetDbStub({}),
+      ...(threshold
+        ? { policies: createListingReportPolicies({ distinctReporterThreshold: threshold, windowDays: 7 }).policies }
+        : {}),
+    });
+
+    for (let index = 1; index <= DEFAULT_DISTINCT_REPORTER_THRESHOLD + 2; index += 1) {
+      expect(await reportListingAsVisitor(reports, index)).toMatchObject({ reportCount: 0, autoUnlisted: false });
+    }
+
+    expect(autoUnlistedEvents(allEvents)).toEqual([]);
+    // Every one of them is still on record for the moderation queue.
+    expect(allEvents.filter(({ eventType }) => eventType === "marketplace.report.submitted")).toHaveLength(
+      DEFAULT_DISTINCT_REPORTER_THRESHOLD + 2,
+    );
+  });
+
+  it("counts only the accounts when visitors and accounts report the same listing", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    await seedActiveListing(eventStore);
+    const reports = createMarketplaceReportRuntime({ eventStore, db: createReviewModerationTargetDbStub({}) });
+
+    for (const index of [1, 2]) {
+      await reportListingAsVisitor(reports, index);
+      expect(await reportListingAsAccount(reports, index)).toMatchObject({ reportCount: index, autoUnlisted: false });
+    }
+    expect(await reportListingAsVisitor(reports, 3)).toMatchObject({ reportCount: 2, autoUnlisted: false });
+    const third = await reportListingAsAccount(reports, 3);
+
+    expect(third).toMatchObject({ reportCount: 3, threshold: 3, autoUnlisted: true });
+    expect(autoUnlistedEvents(allEvents)).toMatchObject([{ payload: { reportId: third.reportId, reportCount: 3 } }]);
+  });
+
+  it("leaves a republished listing on sale when only visitors report it again", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    await seedActiveListing(eventStore);
+    const reports = createMarketplaceReportRuntime({ eventStore, db: createReviewModerationTargetDbStub({}) });
+    for (const index of [1, 2, 3]) await reportListingAsAccount(reports, index);
+    expect(autoUnlistedEvents(allEvents)).toHaveLength(1);
+    const streamId = "marketplace.listing-lst_reported";
+    await eventStore.appendToStream({
+      streamId,
+      expectedVersion: (await eventStore.readStream({ streamId })).length,
+      events: [listingPublished],
+      context,
+    });
+
+    for (const index of [1, 2, 3, 4]) {
+      expect(await reportListingAsVisitor(reports, index)).toMatchObject({ autoUnlisted: false });
+    }
+
+    expect(autoUnlistedEvents(allEvents)).toHaveLength(1);
+  });
+
   it.each([0, 501])(
     "mints one listing enforcement identity per automatic removal and keeps the threshold payload after %i unrelated reports",
     async (unrelatedCount) => {
@@ -317,29 +383,15 @@ describe("Marketplace report runtime", () => {
               reportId: `rpt_unrelated_${index}`,
               targetType: "listing",
               targetId: "lst_unrelated",
-              reporterKind: "visitor",
-              reporterKey: `anon_unrelated_${index}`,
+              reporterKind: "account",
+              reporterKey: `acc_unrelated_${index}`,
               submittedAt: new Date().toISOString(),
             },
           })),
         });
       }
       const reports = createMarketplaceReportRuntime({ eventStore, db: createReviewModerationTargetDbStub({}) });
-      const report = (index: number) =>
-        reports.reportListing(
-          {
-            attemptId: `enforcement_report_attempt_${index.toString().padStart(4, "0")}`,
-            listingId: "lst_reported",
-            reporterKind: "visitor",
-            reporterKey: `anon_enforcement_${index}`,
-            reporterAccountId: null,
-            reporterUserId: null,
-            reason: "counterfeit-concern",
-            details: null,
-            sourceRoutePath: "/listings/reported-listing",
-          },
-          context,
-        );
+      const report = (index: number) => reportListingAsAccount(reports, index);
       const { createId, parseStrictTypedUlid } = await import("@chase-sets/primitives/typed-ids");
       const { parseIsoUtcTimestamp } = await import("@chase-sets/primitives/iso-utc-timestamp");
       vi.mocked(createId).mockClear();
@@ -383,20 +435,7 @@ describe("Marketplace report runtime", () => {
     const { eventStore, allEvents } = createInMemoryEventStore();
     await seedActiveListing(eventStore);
     const reports = createMarketplaceReportRuntime({ eventStore, db: createReviewModerationTargetDbStub({}) });
-    const report = (index: number) =>
-      reports.reportListing(
-        {
-          attemptId: `republished_listing_report_${index}`,
-          listingId: "lst_reported",
-          reporterKind: "visitor",
-          reporterKey: `anon_reporter_${index}`,
-          reporterAccountId: null,
-          reporterUserId: null,
-          reason: "counterfeit-concern",
-          sourceRoutePath: "/listings/reported-listing",
-        },
-        context,
-      );
+    const report = (index: number) => reportListingAsAccount(reports, index);
 
     await report(1);
     await report(2);
@@ -428,7 +467,7 @@ describe("Marketplace report runtime", () => {
       const reports = createMarketplaceReportRuntime({ eventStore, db: createReviewModerationTargetDbStub({}) });
       const report = (index: number) => {
         vi.setSystemTime(new Date(`2026-07-07T00:0${index}:00.000Z`));
-        return reportListingAsVisitor(reports, index);
+        return reportListingAsAccount(reports, index);
       };
 
       await report(1);
@@ -478,7 +517,7 @@ describe("Marketplace report runtime", () => {
         },
       };
       const report = (index: number, store = eventStore) =>
-        reportListingAsVisitor(
+        reportListingAsAccount(
           createMarketplaceReportRuntime({ eventStore: store, db: createReviewModerationTargetDbStub({}) }),
           index,
         );
@@ -541,16 +580,16 @@ describe("Marketplace report runtime", () => {
           await seedEarlierListingReport(eventStore, 7 * MILLISECONDS_PER_DAY + beyondWindowMs);
           const reports = createMarketplaceReportRuntime({ eventStore, db: createReviewModerationTargetDbStub({}) });
 
-          expect(await reportListingAsVisitor(reports, 1)).toMatchObject({
+          expect(await reportListingAsAccount(reports, 1)).toMatchObject({
             reportCount: counted ? 2 : 1,
             threshold: 3,
             autoUnlisted: false,
           });
-          const second = await reportListingAsVisitor(reports, 2);
+          const second = await reportListingAsAccount(reports, 2);
           expect(second).toMatchObject({ reportCount: counted ? 3 : 2, threshold: 3, autoUnlisted: counted });
           if (!counted) {
             expect(autoUnlistedEvents(allEvents)).toEqual([]);
-            expect(await reportListingAsVisitor(reports, 3)).toMatchObject({
+            expect(await reportListingAsAccount(reports, 3)).toMatchObject({
               reportCount: 3,
               threshold: 3,
               autoUnlisted: true,
@@ -576,14 +615,14 @@ describe("Marketplace report runtime", () => {
           policies,
         });
 
-        expect(await reportListingAsVisitor(reports, 1)).toMatchObject({
+        expect(await reportListingAsAccount(reports, 1)).toMatchObject({
           reportCount: 1,
           threshold: 2,
           autoUnlisted: false,
         });
         expect(autoUnlistedEvents(allEvents)).toEqual([]);
         vi.setSystemTime(new Date(reportedAt.getTime() + 60_000));
-        const second = await reportListingAsVisitor(reports, 2);
+        const second = await reportListingAsAccount(reports, 2);
 
         expect(second).toMatchObject({ reportCount: 2, threshold: 2, autoUnlisted: true });
         expect(autoUnlistedEvents(allEvents)).toMatchObject([
@@ -608,7 +647,7 @@ describe("Marketplace report runtime", () => {
           policies,
         });
 
-        const first = await reportListingAsVisitor(reports, 1);
+        const first = await reportListingAsAccount(reports, 1);
 
         expect(first).toMatchObject({ reportCount: 2, threshold: 2, autoUnlisted: true });
         expect(autoUnlistedEvents(allEvents)).toMatchObject([
@@ -639,14 +678,14 @@ describe("Marketplace report runtime", () => {
         policies,
       });
 
-      await reportListingAsVisitor(reports, 1);
-      await expect(reportListingAsVisitor(interruptedBeforeCompletion, 2)).rejects.toThrow("Effect interrupted");
+      await reportListingAsAccount(reports, 1);
+      await expect(reportListingAsAccount(interruptedBeforeCompletion, 2)).rejects.toThrow("Effect interrupted");
       const stored = allEvents.filter(({ eventType }) => eventType === "marketplace.report.submitted");
       expect(stored).toHaveLength(2);
       expect(autoUnlistedEvents(allEvents)).toEqual([]);
 
       revise({ distinctReporterThreshold: 2, windowDays: 7 });
-      const retry = await reportListingAsVisitor(reports, 2);
+      const retry = await reportListingAsAccount(reports, 2);
 
       expect(retry).toMatchObject({
         reportId: stored[1]!.payload.reportId,
@@ -674,11 +713,11 @@ describe("Marketplace report runtime", () => {
         db: createReviewModerationTargetDbStub({}),
         policies,
       });
-      await reportListingAsVisitor(reports, 1);
-      await reportListingAsVisitor(reports, 2);
+      await reportListingAsAccount(reports, 1);
+      await reportListingAsAccount(reports, 2);
 
       failWith(new Error("platform policy documents are unavailable"));
-      await expect(reportListingAsVisitor(reports, 3)).rejects.toThrow("platform policy documents are unavailable");
+      await expect(reportListingAsAccount(reports, 3)).rejects.toThrow("platform policy documents are unavailable");
 
       const stored = allEvents.filter(({ eventType }) => eventType === "marketplace.report.submitted");
       expect(stored).toHaveLength(3);
@@ -689,7 +728,7 @@ describe("Marketplace report runtime", () => {
       expect(allEvents.at(-1)).toBe(stored[2]);
 
       revise({ distinctReporterThreshold: 3, windowDays: 7 });
-      const retry = await reportListingAsVisitor(reports, 3);
+      const retry = await reportListingAsAccount(reports, 3);
 
       expect(retry).toMatchObject({
         reportId: stored[2]!.payload.reportId,

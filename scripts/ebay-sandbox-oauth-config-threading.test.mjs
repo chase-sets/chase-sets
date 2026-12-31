@@ -24,6 +24,7 @@ const productionConnection = [
   { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
   { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
   { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+  { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
 ];
 const connectionNames = productionConnection.map((entry) => entry.name);
 describe("ebay-sandbox-oauth-config-threading", () => {
@@ -95,6 +96,21 @@ describe("ebay-sandbox-oauth-config-threading", () => {
       );
     }
   });
+  it("turns photos from eBay listings on for staging's and production's API and worker, and nowhere else", () => {
+    const base = buildPlatformHelmValues();
+    for (const [values, on] of [
+      [base, []],
+      [buildPlatformHelmPreviewValues(), []],
+      [buildPlatformHelmStagingValues(), ["platform-api", "platform-worker"]],
+      [buildPlatformHelmProductionValues(), ["platform-api", "platform-worker"]],
+    ])
+      for (const [id, component] of Object.entries(values.components)) {
+        const env = component.env ?? base.components[id]?.env ?? [];
+        expect(env.filter(({ name }) => name === "EBAY_LISTING_PHOTOS_ENABLED")).toEqual(
+          on.includes(id) ? [{ name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" }] : [],
+        );
+      }
+  });
   it("hands the listing comparison setting to the worker, off unless a deployment sets it", () => {
     const worker = "deployables/platform-worker";
     expect(read(`${worker}/src/main.ts`)).toContain(
@@ -102,6 +118,14 @@ describe("ebay-sandbox-oauth-config-threading", () => {
     );
     expect(read(`${worker}/src/config.ts`)).toContain('getBooleanEnv("EBAY_LISTING_COMPARISON_ENABLED", false)');
     expect(read(`${worker}/.env.example`).split(/\r?\n/)).toContain("EBAY_LISTING_COMPARISON_ENABLED=false");
+  });
+  it("hands the daily listing check setting to the worker, off unless a deployment sets it", () => {
+    const worker = "deployables/platform-worker";
+    expect(read(`${worker}/src/main.ts`)).toContain(
+      "channelListingRecheckEnabled: config.channelListingRecheckEnabled",
+    );
+    expect(read(`${worker}/src/config.ts`)).toContain('getBooleanEnv("CHANNEL_LISTING_RECHECK_ENABLED", false)');
+    expect(read(`${worker}/.env.example`).split(/\r?\n/)).toContain("CHANNEL_LISTING_RECHECK_ENABLED=false");
   });
   it("connects real seller accounts only from production's API and worker", () => {
     const base = buildPlatformHelmValues();

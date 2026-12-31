@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "@chase-sets/typescript-compiler-api";
+import { policyCitationAnchors } from "../domain/policy-citation-anchors.ts";
 import {
   colorModeWriters,
   privacyDerivedEvidence,
@@ -2112,31 +2113,39 @@ const isPilotEvidenceFile = (file) =>
 const pilotEvidence = new Set([...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters]);
 const derivedEvidence = new Set(privacyDerivedEvidence.flatMap((fact) => fact.evidence));
 const namedAnchors = new Map();
-for (const evidence of [...pilotEvidence, ...derivedEvidence]) {
+// The other policies' named references. Privacy bindings can't use them: they aren't in its reviewed paths.
+const policyAnchors = new Map();
+function registerAnchor(anchors, evidence, isAllowedFile) {
   const { ref, token, before = 0, after = 0 } = evidence;
   const [file, name, ...extra] = ref.split("#");
   if (
-    !(pilotEvidence.has(evidence) ? isPilotEvidenceFile(file) : isPrivacyProductTruthCandidateModule(file)) ||
+    !isAllowedFile(file) ||
     !name ||
     !/^[a-z][a-z0-9-]*$/.test(name) ||
     extra.length ||
     namedAnchors.has(ref) ||
+    policyAnchors.has(ref) ||
     !token.trim() ||
     /[\r\n]/.test(token) ||
     ![before, after].every((n) => Number.isSafeInteger(n) && n >= 0)
   )
     throw new Error(`Invalid or duplicate named evidence: ${ref}`);
-  namedAnchors.set(ref, { file, token, before, after });
+  anchors.set(ref, { file, token, before, after });
 }
+for (const evidence of pilotEvidence) registerAnchor(namedAnchors, evidence, isPilotEvidenceFile);
+for (const evidence of derivedEvidence)
+  if (!pilotEvidence.has(evidence)) registerAnchor(namedAnchors, evidence, isPrivacyProductTruthCandidateModule);
+for (const evidence of policyCitationAnchors)
+  registerAnchor(policyAnchors, evidence, (file) => /^[\w./-]+\.(?:ts|md)$/.test(file));
 
-export function readCitedSourceSlice(repoRoot, ref) {
-  const anchor = namedAnchors.get(ref);
+export function readCitedSourceSlice(repoRoot, ref, readText = readTrackedText) {
+  const anchor = namedAnchors.get(ref) ?? policyAnchors.get(ref);
   const match = citedRefPattern.exec(ref.trim());
   if (!anchor && !match) return { ref, error: "unknown named anchor or invalid line reference" };
   const relativePath = anchor?.file ?? match[1];
   let content;
   try {
-    content = normalizeSource(readTrackedText(repoRoot, relativePath));
+    content = normalizeSource(readText(repoRoot, relativePath));
   } catch (error) {
     return { ref, error: `unreadable cited source (${error instanceof Error ? error.message : String(error)})` };
   }
@@ -2172,7 +2181,9 @@ export function computePrivacyCitedSourceDigest(repoRoot, bindings) {
   for (const binding of [...bindings].sort((left, right) => left.factId.localeCompare(right.factId))) {
     const citedSources = [];
     for (const ref of [...binding.evidenceRefs].sort()) {
-      const slice = readCitedSourceSlice(repoRoot, ref);
+      const slice = policyAnchors.has(ref)
+        ? { ref, error: "not reviewed privacy evidence" }
+        : readCitedSourceSlice(repoRoot, ref);
       if (slice.error !== undefined) {
         errors.push(`${binding.factId}: ${ref} — ${slice.error}`);
         continue;

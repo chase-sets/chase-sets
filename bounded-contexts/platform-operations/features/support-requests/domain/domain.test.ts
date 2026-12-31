@@ -1682,6 +1682,7 @@ describe("support request domain", () => {
         evidenceReferences: ["evidence-1"],
         requestedByAccountId: account,
         approvedByAccountId: account,
+        approvedByUserId: "usr_support" as never,
         requestedAt: "2026-05-21T00:00:00.000Z",
         approvedAt: "2026-05-21T00:00:00.000Z",
         idempotencyKey: "review-1",
@@ -1718,6 +1719,7 @@ describe("support request domain", () => {
             authorizedAt: "2026-05-20T12:00:00.000Z",
           }),
           proposedByAccountId: account,
+          proposedByUserId: "usr_support" as never,
           permissionUsed: "support.remedies.propose",
           rationale: "The seller pays.",
           evidenceReferences: ["evidence-1"],
@@ -1772,7 +1774,11 @@ describe("support request domain", () => {
         expect(approved.remedy).not.toBeNull();
         expect(() => decideSupportRequest(approved, release("support"))).toThrow(waits);
 
-        const reviewer = { ...approve, approvedByAccountId: "acc_reviewer" as never };
+        const reviewer = {
+          ...approve,
+          approvedByAccountId: "acc_reviewer" as never,
+          approvedByUserId: "usr_reviewer" as never,
+        };
         const half = after({ ...propose(reservationExpiresAt), requiredApprovalCount: 2 }, reviewer, delivery);
         expect(half.remedyApproval).toMatchObject({ status: "approval-pending", approvals: [{}] });
         expect(() => decideSupportRequest(half, release("support", "2026-05-21T23:59:59.999Z"))).toThrow(waits);
@@ -1799,6 +1805,26 @@ describe("support request domain", () => {
         );
         expect(decideSupportRequest(proposed, propose(null))).toEqual([]);
       });
+
+      it.each(["full-refund", "partial-refund"] as const)(
+        "starts no remedy on a %s, which is refunded with the decision",
+        (resolutionType) => {
+          const waiting = after();
+          const decided = {
+            ...waiting,
+            returnRefundGateStatus: null,
+            resolution: { ...waiting.resolution!, resolutionType },
+          };
+          const refused =
+            "This case's refund was already sent with the decision, so it can't be paid again through a remedy.";
+          expect(() => decideSupportRequest(decided, propose(null))).toThrow(refused);
+          // A proposal from before this rule can still be corrected, but not approved.
+          const proposed = { ...decided, remedyApproval: after(propose(null)).remedyApproval };
+          expect(() => decideSupportRequest(proposed, approve)).toThrow(refused);
+          expect(decideSupportRequest(proposed, propose(null))).toEqual([]);
+          expect(decideSupportRequest(proposed, correct)).toHaveLength(1);
+        },
+      );
 
       it("does not move the remedy forward when support records the delivery by hand", () => {
         const authorized = after(propose(null), approve);
@@ -1932,6 +1958,29 @@ describe("support request domain", () => {
       expect(fold([...events, ...delivered, ...disputed, ...released]).returnRefundGateStatus).toBe(
         "return-refund-released",
       );
+    });
+
+    it.each([
+      ["full", null, "return-refund-released"],
+      ["part", "7.50", "return-refund-released"],
+      ["none", null, "return-refund-declined"],
+    ] as const)("reads support's decision on a disputed return: %s", (outcome, refundAmount, gate) => {
+      const events = resolveReturnForRefund();
+      const decided = {
+        type: "support.support-request.return-decided",
+        data: {
+          supportRequestId: "sup_1" as never,
+          orderId: "ord_1" as never,
+          outcome,
+          refundAmount,
+          reason: "The photos show a new crease.",
+          decidedAt: "2026-05-23T00:00:00.000Z",
+          decidedByAccountId: "acc_support" as never,
+        },
+      } as const;
+      const state = fold([...events, decided]);
+      expect(state).toEqual({ ...fold(events), returnRefundGateStatus: gate });
+      expect(fold([...events, decided, decided])).toEqual(state);
     });
 
     it("lets support release early from awaiting-return-inspection without waiting for the deadline", () => {

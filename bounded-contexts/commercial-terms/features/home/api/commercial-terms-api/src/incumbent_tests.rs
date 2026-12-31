@@ -25,7 +25,6 @@ const SCHEDULE_CHANGES: &str = include_str!("../../../../schedules/api/runtime.t
 const AGREEMENT_CHANGES: &str = include_str!("../../../../agreements/api/runtime.ts");
 const AGREEMENT_ACCOUNT: &str = include_str!("../../../../agreements/api/account-id.ts");
 const RESOLUTIONS: &str = include_str!("../../../../resolutions/api/runtime.ts");
-const RESOLVED: &str = include_str!("../../../../resolutions/read-model/resolve.ts");
 const RUNTIME: &str = include_str!("../../../../../support/runtime-support/policy-runtime.ts");
 const WINDOWS: &str = include_str!("../../../../../support/runtime-support/policy-window.ts");
 const EARLIER: &str =
@@ -267,30 +266,6 @@ fn the_typescript_is_the_one_this_follows() {
             0x2fe4_c151_46ca_16c2,
         ),
         (
-            RESOLVED,
-            "async function getProjectedAccount(",
-            FUNCTION,
-            0xcb01_1383_124a_c235,
-        ),
-        (
-            RESOLVED,
-            "async function getActiveSchedule(",
-            "\n/**",
-            0x5721_c709_2049_b968,
-        ),
-        (
-            RESOLVED,
-            "async function resolveListingTermsBasis(",
-            "\nasync function openListingTermsSession(",
-            0x1b4b_d857_f835_b4d5,
-        ),
-        (
-            PUBLISHED,
-            "export function quoteMarketplaceSalesFee(",
-            FUNCTION,
-            0x0491_cd51_8487_33fa,
-        ),
-        (
             COMMON,
             "export function ensureIsoTimestamp(",
             "\nexport function normalizeLabel(",
@@ -301,12 +276,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export function normalizeCommercialAccountType(",
             "\nexport function numberToMoneyAmount(",
             0x30bd_f5b0_7ac1_2c1b,
-        ),
-        (
-            COMMON,
-            "export function applyFeeFormula(",
-            "\nfunction numberToCents(",
-            0x7114_df2a_8123_3033,
         ),
         (
             TERMS,

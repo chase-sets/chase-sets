@@ -1,12 +1,13 @@
 //! What keeps a seller's TCGplayer listings from changing, in the seller's words:
-//! `outbound-sync/domain/staged-hold.ts` over `readSellerHolds` of `api/staged-holds.ts`.
+//! `outbound-sync/domain/staged-hold.ts` over `readSellerHolds` of `api/staged-holds.ts`, and what keeps a
+//! quantity from going up, `tcgplayer-orders/read-model/raise-hold.ts`.
 
-use crate::{Row, count, refused, text, texts, unkept};
+use crate::{Row, column, count, iso, millis, refused, text, texts, unkept};
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, now};
 use http::StatusCode;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -59,6 +60,36 @@ pub const UNCONFIRMED: &str = "WITH stopped AS MATERIALIZED (
 
 /// `unconfirmedChanges.tries`
 pub const TRIES: i64 = 3;
+
+/// The connections with quantities that wait to go up.
+pub const RAISES: &str = "SELECT o.connection_id, count(DISTINCT o.listing_id)::int AS listings
+     FROM channel_connections c JOIN channel_outbound_operations o USING (connection_id)
+     WHERE c.account_id=$1 AND c.provider_key='tcgplayer' AND c.status='active'
+       AND ($2::text IS NULL OR c.connection_id=$2)
+       AND o.status='pending' AND o.last_rejection_code=$3
+     GROUP BY o.connection_id ORDER BY o.connection_id";
+
+pub const READING: &str = "SELECT a.absorb_from IS NOT NULL AS enabled, COALESCE(s.new_orders_read AND ($2::timestamptz IS NULL OR s.new_orders_due_at>$2::timestamptz),false) AS orders_read,
+         EXISTS (SELECT 1 FROM channel_order_history_members m
+           WHERE m.connection_id=s.connection_id AND m.scan_id=s.scan_id AND m.new_order AND NOT m.checked) AS detail_unread
+       FROM channel_order_absorption a
+       LEFT JOIN channel_order_history_scans s ON s.connection_id=a.connection_id AND s.account_id=a.account_id
+       WHERE a.connection_id=$1";
+
+pub const UNRECORDED: &str = "SELECT DISTINCT line->>'skuId' AS sku
+       FROM channel_order_observations o
+       LEFT JOIN LATERAL jsonb_array_elements(o.record->'lines') AS line ON true
+       WHERE o.connection_id=$1 AND o.record->>'kind' IS DISTINCT FROM 'summary'
+         AND (o.state IN ('pending','processing','gap') OR o.order_reference IN (
+           -- Only the seller knows whether their stock already leaves this sale out.
+           SELECT order_reference FROM channel_order_attention
+           WHERE connection_id=$1 AND reason='tcgplayer-order-in-snapshot-interval' AND resolved_at IS NULL))";
+
+/// `heldRaiseReason`
+pub const RAISE_HELD: &str = "staged-raise-held";
+
+/// `overdueMs`: a list of the orders that wait to ship is not taken as read once it is due for this long.
+pub const OVERDUE: i64 = 900_000;
 
 const UNKEPT: &str = "private, no-store";
 
@@ -178,8 +209,12 @@ fn hold(reason: &str, listings: i64, summary: String, next: String) -> Hold {
 }
 
 fn on_hold(listings: i64) -> String {
+    format!("{} on hold.", counted(listings))
+}
+
+fn counted(listings: i64) -> String {
     let plural = if listings == 1 { "" } else { "s" };
-    format!("{listings} listing{plural} on hold.")
+    format!("{listings} listing{plural}")
 }
 
 /// `mapStagedHold`
@@ -232,6 +267,82 @@ fn unconfirmed(reason: &str, listings: i64, titles: &[&str]) -> Hold {
     )
 }
 
+/// `RaiseHoldReason`: why no quantity of a connection may go up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Raise {
+    SalesOff,
+    OrdersUnread,
+    SaleUnrecorded,
+}
+
+impl Raise {
+    /// What the connection's own orders say, or none when they are read as they should be.
+    fn of(reading: Option<&Row>) -> Result<Option<Self>, Failed> {
+        let Some(row) = reading else {
+            return Ok(Some(Self::SalesOff));
+        };
+        let is = |name| column(row, name).map(|value| *value == Value::Bool(true));
+        Ok(if !is("enabled")? {
+            Some(Self::SalesOff)
+        } else if !is("orders_read")? || is("detail_unread")? {
+            Some(Self::OrdersUnread)
+        } else {
+            None
+        })
+    }
+
+    /// `raiseHold`
+    fn told(self, listings: i64) -> Value {
+        let held = counted(listings);
+        let (summary, next) = match self {
+            Self::SalesOff => (
+                format!(
+                    "Turn on automatic sales so Chase Sets can raise the quantity of {held} on TCGplayer."
+                ),
+                "Lower quantities and price changes still go out.",
+            ),
+            Self::OrdersUnread => (
+                format!(
+                    "Chase Sets can't raise the quantity of {held} on TCGplayer until it can read your TCGplayer orders."
+                ),
+                "Keep the browser with the Chase Sets extension open, up to date and signed in to TCGplayer.",
+            ),
+            Self::SaleUnrecorded => (
+                format!(
+                    "Chase Sets can't raise the quantity of {held} on TCGplayer until a sale made there is recorded."
+                ),
+                "Check your TCGplayer orders under automatic sales.",
+            ),
+        };
+        json!({ "heldListings": listings, "summary": summary, "nextAction": next })
+    }
+}
+
+/// `readRaiseHold`, as the seller's page asks it.
+async fn raise(db: &Pool, connection: &str) -> Result<Option<Raise>, Failed> {
+    let since = iso(millis(&now())? - OVERDUE)?;
+    let binds = [Bind::Text(connection), Bind::Text(&since)];
+    let reading = rows::all(db, READING, &binds).await?;
+    if let Some(reason) = Raise::of(reading.first())? {
+        return Ok(Some(reason));
+    }
+    let lines = rows::all(db, UNRECORDED, &binds[..1]).await?;
+    Ok((!lines.is_empty()).then_some(Raise::SaleUnrecorded))
+}
+
+/// `readRaiseHolds`. One that has ended is told no more, although its changes still wait to be sent.
+async fn raises(db: &Pool, account: &str) -> Result<Vec<Value>, Failed> {
+    let (whose, any) = (Bind::Text(account), Bind::Maybe(None));
+    let waiting = rows::all(db, RAISES, &[whose, any, Bind::Text(RAISE_HELD)]).await?;
+    let mut told = Vec::new();
+    for row in &waiting {
+        if let Some(reason) = raise(db, text(row, "connection_id")?).await? {
+            told.push(reason.told(count(row, "listings")?));
+        }
+    }
+    Ok(told)
+}
+
 /// `GET /connections/sync/holds`
 pub async fn sellers(db: &Pool, account: &str, query: &Query) -> Result<Answer, Failed> {
     if query.has_nameless() || query.names().next().is_some() {
@@ -246,11 +357,12 @@ pub async fn sellers(db: &Pool, account: &str, query: &Query) -> Result<Answer, 
     let (whose, any) = (Bind::Text(account), Bind::Maybe(None));
     let found = rows::all(db, STAGED, &[whose, any, Bind::Texts(&codes)]).await?;
     let stopped = rows::all(db, UNCONFIRMED, &[whose, any, Bind::Whole(TRIES)]).await?;
-    let items = in_order(&found, &stopped)?;
+    let items = in_order(&found, &stopped, raises(db, account).await?)?;
     Ok(unkept(Answer::ok(json!({ "items": items })), UNKEPT))
 }
 
-fn in_order(found: &[Row], stopped: &[Row]) -> Result<Vec<Value>, Failed> {
+/// What the seller has to clear, then what keeps quantities from going up and stops nothing else, then the rest.
+fn in_order(found: &[Row], stopped: &[Row], raises: Vec<Value>) -> Result<Vec<Value>, Failed> {
     let mut holds = Vec::new();
     for reason in &REASONS {
         for row in found {
@@ -269,7 +381,10 @@ fn in_order(found: &[Row], stopped: &[Row]) -> Result<Vec<Value>, Failed> {
         ));
     }
     holds.sort_by_key(|hold| (!hold.is_sellers, Reverse(hold.listings)));
-    Ok(holds.into_iter().map(|hold| hold.told).collect())
+    let sellers = holds.iter().filter(|hold| hold.is_sellers).count();
+    let mut told: Vec<Value> = holds.into_iter().map(|hold| hold.told).collect();
+    told.splice(sellers..sellers, raises);
+    Ok(told)
 }
 
 #[cfg(test)]
@@ -295,7 +410,8 @@ mod tests {
             { "reason": "checking", "listings": 1, "titles": ["Charizard"] },
             { "reason": "unconfirmed", "listings": 5, "titles": ["A", "B", "C"] },
         ]));
-        let told = in_order(&found, &stopped).unwrap();
+        let raises = vec![Raise::SalesOff.told(1), Raise::OrdersUnread.told(20)];
+        let told = in_order(&found, &stopped, raises).unwrap();
         let said: Vec<&str> = told
             .iter()
             .map(|hold| hold["summary"].as_str().unwrap())
@@ -305,6 +421,8 @@ mod tests {
             "4 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.",
             "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.",
             "1 listing on hold. Two Chase Sets listings are linked to the same TCGplayer item.",
+            "Turn on automatic sales so Chase Sets can raise the quantity of 1 listing on TCGplayer.",
+            "Chase Sets can't raise the quantity of 20 listings on TCGplayer until it can read your TCGplayer orders.",
             "All automatic TCGplayer inventory changes are paused. Chase Sets couldn't check TCGplayer inventory.",
             "9 listings on hold. There are too many changes to send together safely.",
             "1 listing on hold. TCGplayer didn't confirm Chase Sets' last change.",
@@ -313,6 +431,29 @@ mod tests {
         assert_eq!(told[1]["reconnectId"], "chn_1");
         assert_eq!(told[3]["reviewListings"], true);
         assert_eq!(told[4].as_object().unwrap().len(), 3);
+        let raises = vec![Raise::SaleUnrecorded.told(2)];
+        let told = in_order(&found[2..3], &[], raises).unwrap();
+        assert_eq!(told.len(), 2);
+        assert_eq!(told[1]["heldListings"], 9);
+    }
+
+    #[test]
+    fn the_first_reason_no_quantity_may_go_up_is_told() {
+        let reading = |enabled: bool, read: bool, unread: bool| {
+            let row = json!({ "enabled": enabled, "orders_read": read, "detail_unread": unread });
+            Raise::of(row.as_object()).unwrap()
+        };
+        assert_eq!(Raise::of(None).unwrap(), Some(Raise::SalesOff));
+        for (row, reason) in [
+            ((false, true, false), Some(Raise::SalesOff)),
+            ((false, false, true), Some(Raise::SalesOff)),
+            ((true, false, false), Some(Raise::OrdersUnread)),
+            ((true, true, true), Some(Raise::OrdersUnread)),
+            ((true, true, false), None),
+        ] {
+            assert_eq!(reading(row.0, row.1, row.2), reason, "{row:?}");
+        }
+        assert!(Raise::of(json!({ "enabled": true }).as_object()).is_err());
     }
 
     #[test]

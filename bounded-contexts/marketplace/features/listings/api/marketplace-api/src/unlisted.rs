@@ -81,16 +81,14 @@ fn items() -> String {
     )
 }
 
-/// `GET /account/unlisted-stock`
-pub async fn summary(db: &Pool, account: &str) -> Result<Answer, Failed> {
+/// `GET /account/unlisted-stock`, and what each change of the review answers.
+pub async fn read(db: &Pool, account: &str) -> Result<Value, Failed> {
     let of = [Bind::Text(account)];
     let unlisted = rows::all(db, &unlisted(), &of).await?;
     let unlisted = unlisted.into_iter().next().ok_or_else(rows::unread)?;
     let review = rows::all(db, &review(), &of).await?;
     let review = review.first().map(told).transpose()?;
-    Ok(Answer::ok(
-        json!({ "unlisted": unlisted, "review": review }),
-    ))
+    Ok(json!({ "unlisted": unlisted, "review": review }))
 }
 
 fn told(review: &Row) -> Result<Value, Failed> {

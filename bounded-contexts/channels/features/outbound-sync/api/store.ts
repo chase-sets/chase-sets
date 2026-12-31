@@ -25,6 +25,9 @@ import {
   type ReserveConnectorClaimedOperationsInput,
 } from "../domain/contracts";
 import { assertEnqueueOutboundOperation, assertOutboundClaimLeaseMs } from "../domain/validation";
+import { heldRaiseReason, raiseRecheckReason } from "../domain/held-raise";
+import { readRaiseHold, type RaiseHold } from "../../tcgplayer-orders/read-model/raise-hold";
+import { markHeldRaises, sortHeldRaises, type LoweredPayload } from "./held-raises";
 import { payloadDigest } from "./payload-digest";
 import { reserveOrderPull } from "./order-pull";
 import { reserveLiveExport } from "./live-export";
@@ -89,6 +92,9 @@ const operationColumns = `operation_id, connection_id, channel_listing_id, listi
   attempt_count, next_attempt_at, last_rejection_code, terminal_reason, link_write_state,
   source_event_id, source_stream_id, source_stream_version, source_global_position,
   source_desired_state_hash, source_occurred_at, enqueued_at, first_claimed_at, terminal_at`;
+
+const heldRaisesPerRound = 1000;
+const heldRaiseRounds = 10;
 
 const laneColumns = `connection_id, channel_listing_id, generation, blocked_operation_id,
   blocked_reason, blocked_at, cleared_at, revision`;
@@ -432,7 +438,7 @@ export function createOutboundOperationStore(
     reserveConnectorClaimedOperations: async (
       input: ReserveConnectorClaimedOperationsInput,
     ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> => {
-      const { capabilities, letterMessages, ...reservation } = input;
+      const { capabilities, letterMessages, raisesWait, unseenWaits, ...reservation } = input;
       assertReserveClaimedOutboundOperationsInput(reservation, true);
       if (
         reservation.claimant.claimantKind !== "connector" ||
@@ -443,7 +449,10 @@ export function createOutboundOperationStore(
         throw new OutboundSyncError("invalid-input", "connector claim capabilities are invalid.");
       }
       return withPgTransaction(dependencies.db, (db) =>
-        reserveClaimedOutboundOperations(dependencies, db, reservation, now, capabilities, letterMessages),
+        reserveClaimedOutboundOperations(dependencies, db, reservation, now, capabilities, letterMessages, {
+          raisesWait: raisesWait === true,
+          unseenWaits: unseenWaits === true,
+        }),
       );
     },
   };
@@ -463,6 +472,8 @@ function assertReserveClaimedOutboundOperationsInput(input: ReserveClaimedOutbou
   }
 }
 
+type OrdersToRead = Readonly<{ raisesWait: boolean; unseenWaits: boolean }>;
+
 async function reserveClaimedOutboundOperations(
   dependencies: OutboundSyncRuntimeDependencies,
   db: PgQueryable,
@@ -476,6 +487,7 @@ async function reserveClaimedOutboundOperations(
   now: () => string,
   capabilities: ReserveConnectorClaimedOperationsInput["capabilities"],
   letterMessages?: boolean,
+  orders?: OrdersToRead,
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null>;
 async function reserveClaimedOutboundOperations(
   dependencies: OutboundSyncRuntimeDependencies,
@@ -484,6 +496,7 @@ async function reserveClaimedOutboundOperations(
   now: () => string,
   capabilities?: ReserveConnectorClaimedOperationsInput["capabilities"],
   letterMessages?: boolean,
+  orders: OrdersToRead = { raisesWait: false, unseenWaits: false },
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> {
   const connection = await readConnection(db, input.connectionId, true);
   if (!connection) throw new OutboundSyncError("connection-not-found");
@@ -535,9 +548,17 @@ async function reserveClaimedOutboundOperations(
     : capabilities
       ? outboundOperationKinds.filter((kind) => capabilities.includes(kind))
       : outboundOperationKinds;
-  const selected = listingKinds.length
-    ? await db.query<OperationRow>(
-        `SELECT ${operationColumns.replaceAll(/\b([a-z][a-z0-9_]*)\b/g, "operation.$1")}
+  // Only the seller's extension is held: a file the seller prepares and uploads themselves goes on.
+  const holdsRaises =
+    capabilities !== undefined && listingKinds.length > 0 && admission.providerIdentity.providerKey === "tcgplayer";
+  const lastingHold = holdsRaises ? await readRaiseHold(db, input.connectionId, new Date(reservedAt)) : null;
+  const raisesWait = holdsRaises && orders.raisesWait;
+  const raiseHold: RaiseHold | null = raisesWait ? { reason: "orders-unread", skus: null } : lastingHold;
+  // A read that is about to finish is no hold to show the seller, so what waits for it alone is not marked.
+  const marksHeld = !raisesWait || (lastingHold !== null && lastingHold.skus === null);
+  const readCandidates = (limit: number, setAside: readonly string[] = []) =>
+    db.query<OperationRow>(
+      `SELECT ${operationColumns.replaceAll(/\b([a-z][a-z0-9_]*)\b/g, "operation.$1")}
            FROM channel_outbound_operations AS operation
            JOIN channel_outbound_lanes AS lane
              ON lane.connection_id = operation.connection_id
@@ -545,7 +566,8 @@ async function reserveClaimedOutboundOperations(
            WHERE operation.connection_id = $1
              AND operation.operation_kind = ANY($4::text[])
              AND operation.status = 'pending'
-             AND (operation.next_attempt_at <= $2 OR ($5 = 'manual' AND operation.staged_hold_count > 0))
+             AND (operation.next_attempt_at <= $2 OR ($5 = 'manual' AND operation.staged_hold_count > 0)
+               OR (operation.last_rejection_code = $7 AND ($5 = 'manual' OR $8)))
              AND ($5 <> 'connector' OR NOT EXISTS (
                SELECT 1 FROM channel_outbound_operations AS pause
                WHERE pause.connection_id=$1 AND pause.status='pending' AND pause.next_attempt_at > $2
@@ -575,19 +597,42 @@ async function reserveClaimedOutboundOperations(
                  AND active.channel_listing_id = operation.channel_listing_id
                  AND active.status = 'in-flight'
              )
-           ORDER BY operation.enqueued_at, operation.operation_id
+             AND operation.operation_id <> ALL($10::text[])
+           -- While raises are held, those already looked at come last, the longest ago first. A lower quantity or a
+           -- price behind any number of them is then found, and every one of them is looked at in turn.
+           ORDER BY ($9 AND operation.last_rejection_code IS NOT DISTINCT FROM $7),
+             CASE WHEN $9 AND operation.last_rejection_code = $7 THEN operation.next_attempt_at END,
+             operation.enqueued_at, operation.operation_id
            LIMIT $3
            FOR UPDATE OF operation SKIP LOCKED`,
-        [
-          input.connectionId,
-          reservedAt,
-          input.maxOperations,
-          listingKinds,
-          input.claimant.claimantKind,
-          connectionWideStagedHolds.map((reason) => `staged-${reason}`),
-        ],
-      )
-    : { rows: [] };
+      [
+        input.connectionId,
+        reservedAt,
+        limit,
+        listingKinds,
+        input.claimant.claimantKind,
+        connectionWideStagedHolds.map((reason) => `staged-${reason}`),
+        heldRaiseReason,
+        raiseHold === null || raiseHold.skus !== null,
+        raiseHold !== null,
+        setAside,
+      ],
+    );
+  let selected: { rows: readonly OperationRow[] } = { rows: [] };
+  let lowered: ReadonlyMap<string, LoweredPayload> = new Map();
+  if (listingKinds.length && !raiseHold) selected = await readCandidates(input.maxOperations);
+  // Many raises can wait in front of a lower quantity or a price, so each round looks past the ones already set aside.
+  const setAside: string[] = [];
+  for (let round = 0; raiseHold && round < heldRaiseRounds && selected.rows.length === 0; round += 1) {
+    const candidates = await readCandidates(Math.max(input.maxOperations, heldRaisesPerRound), setAside);
+    if (candidates.rows.length === 0) break;
+    const sorted = await sortHeldRaises(db, input.connectionId, raiseHold, candidates.rows, orders.unseenWaits);
+    if (marksHeld) await markHeldRaises(db, sorted.held, reservedAt);
+    setAside.push(...sorted.held, ...sorted.unseen);
+    ({ lowered } = sorted);
+    selected = { rows: sorted.sent.slice(0, input.maxOperations) };
+    if (sorted.held.length + sorted.unseen.length === 0) break;
+  }
   if (claimsOrderPull) {
     const pull = await reserveOrderPull(db, dependencies, {
       ...reservation,
@@ -602,12 +647,17 @@ async function reserveClaimedOutboundOperations(
     // One connector executor must own the entire reservation. Manual batches are unchanged.
     if (capabilities && selectedRow.operation_kind !== selected.rows[0]!.operation_kind) continue;
     const attemptId = `coa_${randomUUID()}`;
+    const sent = lowered.get(selectedRow.operation_id);
     const updated = await db.query<OperationRow>(
       `UPDATE channel_outbound_operations
              SET status = 'in-flight', revision = revision + 1, attempt_id = $2,
                  claim_generation = claim_generation + 1, claimant_kind = $3,
                  claim_owner_id = $4, reservation_id = $5, claimed_until = $6,
-                 attempt_count = attempt_count + 1, first_claimed_at = COALESCE(first_claimed_at, $7)
+                 attempt_count = attempt_count + 1, first_claimed_at = COALESCE(first_claimed_at, $7),
+                 last_rejection_code = CASE WHEN last_rejection_code = ANY($12::text[]) THEN NULL ELSE last_rejection_code END,
+                 sent_payload = $9::jsonb, sent_payload_digest = $10::text,
+                 sent_claim_generation = CASE WHEN $11 THEN claim_generation + 1 END,
+                 no_raise_claim_generation = CASE WHEN $13 THEN claim_generation + 1 END
              WHERE operation_id = $1 AND status = 'pending' AND revision = $8
              RETURNING ${operationColumns}`,
       [
@@ -619,6 +669,11 @@ async function reserveClaimedOutboundOperations(
         leaseExpiresAt,
         reservedAt,
         selectedRow.revision,
+        sent ? JSON.stringify(sent.payload) : null,
+        sent?.digest ?? null,
+        sent !== undefined,
+        [heldRaiseReason, raiseRecheckReason],
+        raisesWait,
       ],
     );
     const row = updated.rows[0];
@@ -634,8 +689,8 @@ async function reserveClaimedOutboundOperations(
       operationKind: row.operation_kind,
       listingRevision: Number(row.listing_revision),
       desiredStateSequence: Number(row.source_desired_state_sequence),
-      payload: row.payload as never,
-      payloadDigest: row.payload_digest,
+      payload: (sent?.payload ?? row.payload) as never,
+      payloadDigest: sent?.digest ?? row.payload_digest,
       sourceOccurredAt: timestamp(row.source_occurred_at)!,
       enqueuedAt: timestamp(row.enqueued_at)!,
     });

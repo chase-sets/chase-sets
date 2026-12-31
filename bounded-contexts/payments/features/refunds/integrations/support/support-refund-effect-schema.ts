@@ -3,7 +3,8 @@
 // (return delivered back, inspection window running), then either
 // return-condition-disputed (seller disputed within the window; needs a
 // support release) or straight through to the existing processing,
-// refund-requested, and failed terminal states once the gate opens.
+// refund-requested, and failed terminal states once the gate opens. A disputed
+// return support decides not to refund ends as declined.
 // A row with status awaiting-source only keeps events whose decision is waiting on a read model;
 // the decision replaces it. Events still waiting on any row are kept in waiting_events.
 export const paymentsSupportRefundEffectSchemaSql = `

@@ -1,5 +1,5 @@
-//! The wallet, payout and payout setup reads of the platform API, for its native host. README.md lists
-//! them and the database access they need.
+//! The wallet, payout and payout setup reads of the platform API and the policies behind them, for its native host.
+//! README.md lists the routes and the database access they need.
 
 /// A column's time as `toISOString` writes it.
 macro_rules! iso {
@@ -33,17 +33,46 @@ macro_rules! object {
     };
 }
 
+/// `toDurableJobPublicSnapshot` of a reconciliation job.
+macro_rules! job {
+    () => {
+        concat!(
+            "json_build_object('jobId', job_id, 'jobKind', job_kind, 'status', status, 'progress', progress, \
+                'result', result, 'errorMessage', error_message, 'createdAt', ",
+            iso!("created_at"),
+            ", 'startedAt', ",
+            iso!("started_at"),
+            ", 'completedAt', ",
+            iso!("completed_at"),
+            ", 'updatedAt', ",
+            iso!("updated_at"),
+            ")"
+        )
+    };
+}
+
+mod adjusting;
+mod adjustment;
 mod adjustments;
+mod asking;
+mod collections;
 mod holds;
 #[cfg(test)]
 mod incumbent_tests;
+mod jobs;
+mod kept;
 mod operations;
+mod operator;
 mod page;
 mod payouts;
+mod policies;
+mod prepaid;
 mod readiness;
 mod reconciliation;
 mod routes;
+mod rules;
 mod seller;
+mod signals;
 mod status;
 mod wallet;
 
@@ -51,14 +80,18 @@ pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, Param, Row, Session, column};
-use chase_sets_projection_runner::time::{self, Parsed};
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
+use chase_sets_settlement_fulfillment_source_runner::wallet::signed_cents;
 use http::StatusCode;
 use serde_json::{Value, json};
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "settlement";
 
-/// Why a read has nothing to show: a refusal its caller is told, or a failure that is only logged.
+/// Why there is nothing to answer with: a refusal its caller is told, or a failure that is only logged.
 #[derive(Debug)]
 enum Stop {
     Refused(Answer),
@@ -85,6 +118,21 @@ impl From<DbError> for Stop {
 
 fn not_found(message: &str) -> Stop {
     Stop::Refused(Answer::error(StatusCode::NOT_FOUND, "not_found", message))
+}
+
+/// `normalizeMoneyAmount`, in cents.
+fn cents(text: &str, field: &str, may_be_zero: bool) -> Result<i64, String> {
+    let is_signed = js::trim(text).starts_with('-');
+    match signed_cents(text).filter(|_| !is_signed) {
+        None => Err(format!("{field} must be a valid decimal.")),
+        Some(0) if !may_be_zero => Err(format!("{field} must be greater than zero.")),
+        Some(cents) => Ok(cents),
+    }
+}
+
+/// How a change that cannot be made is refused.
+fn conflict(message: &str) -> Stop {
+    Stop::Refused(Answer::error(StatusCode::CONFLICT, "conflict", message))
 }
 
 /// The one JSON column of every row.
