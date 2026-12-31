@@ -297,7 +297,7 @@ export async function openBench(
 }
 
 type Route = readonly [
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   status: number,
   own?: Readonly<{ needs?: Needs; body?: unknown }>,

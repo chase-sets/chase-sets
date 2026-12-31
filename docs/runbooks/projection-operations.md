@@ -439,6 +439,8 @@ Before listing any of the three coverage-facts-wait groups (`payment-source`,
 database role must have `SELECT` on `settlement_protection_coverage_rejections`.
 The roles of both workers had it on 2026-12-31.
 
+If the host cannot verify the Channels credential, hand back `observe-retry,account-closure` of the eighth step in both environments, along with the groups named for it below.
+
 Production handed `payment-page` back on 2026-12-24, because one of its streams there was blocked, so its rebuild could not finish. The host then applied the other streams only when it retried the recovery, up to 60 s apart. Since [#13648 Keep a natively hosted group applying other streams while one blocked stream holds its rebuild open](https://github.com/chase-sets/chase-sets/issues/13648) it keeps them current, as the TypeScript runner does, and logs `recovery_blocked` (above). The rebuild completed in production on 2026-12-28 with no stream of the group blocked, so production lists it again. The blocked stream left there belongs to `payment-source`, which no environment lists ([#13317 Rebuild the payment page when a refund predates cumulative refund tracking](https://github.com/chase-sets/chase-sets/issues/13317)). A census rebuilds into an empty target, so it shows neither a blocked stream nor an unfinished rebuild. Before listing any other group, check that Projection Operations shows neither for it in that environment.
 
 The Channels and Public Presence rows each need another binding, `BOOTSTRAP_DATABASE_URL_CHANNELS` and `…_PUBLIC_PRESENCE`. All recover as above. If the host cannot verify the Channels credential, hand back `item-facts,channel-connect,sync-run,policy-channels,channel-catalog,channel-stock,channel-listing,channel-state,seller-evidence`; for the Public Presence credential, hand back `waitlist,policy-presence,waitlist-email`. Of the groups up to the fifth step only those use them. For Channels, also hand back `evidence-erasure,ebay-setup,channel-shipped,channel-order,shipped-outcome` of the sixth step, and in staging `observe-retry,account-closure` of the eighth and `desired-state` of the tenth. Jobs use them too. For Channels, hand back `channels.connector-liveness-sweep`, `channels.ebay-account-deletion-receipt-expiry` and `channels-order-fulfillment-observations`, and in staging `channels-drift-reconciliation`, `channels-live-export-snapshots` and `retention-sweeps`. For Public Presence, hand back `public-presence.notification-dispatcher`, with the nine others that share its way of sending, and `retention-sweeps`, all in staging only. The host binds neither database once all are gone. The other rows share their bindings with the groups listed before them, so for any other credential hand back this batch too, along with the groups named above for that context. Both workers also bind Notifications' database (`BOOTSTRAP_DATABASE_URL_NOTIFICATIONS`), which the notification dispatchers, `retention-sweeps`, `notice-facts` and `case-delivery` need; until a worker lists one of them, the host does not open it. Check each group as above, and then check what people see:
@@ -542,7 +544,7 @@ After the handoff, check each group as above, and then check in staging only:
 
 Each is handed back by removing it alone from the list, except `review-orders,review-ships,review-support`: they go together, because a worker refuses to start with only some of them. If the host cannot verify a credential, also hand back the groups of this step that name that context in the table, as target or as source.
 
-The seventh step is three groups: `inventory-supply`, `measure-publish` and `repricing-signal`. Staging lists all three, and production only `measure-publish`. It needs no binding beyond those above. Each opens at most four sessions, so the widest pass stays at eight.
+The seventh step is three groups: `inventory-supply`, `measure-publish` and `repricing-signal`. Staging and production list all three. It needs no binding beyond those above. Each opens at most four sessions, so the widest pass stays at eight.
 
 | Target | Group | Sources beyond the target | What it does |
 | --- | --- | --- | --- |
@@ -564,7 +566,7 @@ After the handoff, check each group as above. In production, wait for the next c
 
 Each is handed back by removing it alone from the list. Hand all three back on the conditions named above for a step, or if a listing pauses or returns twice for one change of stock.
 
-The eighth step is six groups, and only staging lists them. It needs no binding beyond those above. `order-webhook` opens the most sessions of them, six, so the widest pass stays at eight.
+The eighth step is six groups. Staging lists all six, and production all but `magic-link-email`. It needs no binding beyond those above. `order-webhook` opens the most sessions of them, six, so the widest pass stays at eight.
 
 | Target | Group | Sources beyond the target | What it does |
 | --- | --- | --- | --- |
@@ -590,6 +592,10 @@ After the handoff, check each group as above, and then check in staging only:
 3. Set the Card Variant of one published card and confirm that an order placed after that names the printing.
 
 Do not close an account or give an agent client a callback address only to test this. Each of the six is handed back by removing it alone from the list, but `listing-stock` goes first, or along, when `inventory-supply` does. Hand all six back on the conditions named above for a step, or if one fact raises a listing, queues an update or sends an email twice.
+
+Production took `inventory-supply` and `repricing-signal` of the step before and five of this one together. Their read-only production censuses were clean on 2026-12-31. On that day each was at an active generation with no blocked stream, no unfinished rebuild and no fact past its checkpoint. Production held no listing paused as `inventory-capacity`, no listing that follows its stock, no repricing policy, no agent client and no `identity.account.closed` fact, so a rebuild would have changed nothing. `marketplace_listing_created_item_idx` was valid, and `terms-account` was caught up. `account-closure` had handled no fact there and `listing-stock` six, so watch the first ones that come. Release them while no card set is imported, because `card-variant` reads the Catalog. Hand the seven back on the conditions named above for a step in production, or if one fact pauses, returns or raises a listing twice.
+
+`magic-link-email` waits for the check in staging: nobody had asked for a sign-in link there between its handoff and 2026-12-31, so the host had not sent one yet.
 
 The ninth step is ten groups that follow money and sold quantities, and only staging lists them. It needs no binding beyond those above. `hold-release` opens the most sessions of them, five, so the widest pass stays at eight.
 

@@ -1,5 +1,6 @@
 pub mod detail;
 pub mod evidence;
+pub mod impact;
 #[cfg(test)]
 mod incumbent_tests;
 pub mod merge_candidates;
