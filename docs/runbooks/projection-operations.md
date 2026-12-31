@@ -640,6 +640,8 @@ Each is handed back by removing it alone from the list. Hand every group of this
 
 On 2026-12-31 staging followed two paid orders, a cancellation, a refund from a support case and added funds with these groups. Each sale lowered the listing's quantity once and the cancellation raised it once; each credit, debit and refund was booked once. The two coverage groups had no fact to follow, and no payment used wallet balance, so neither is shown by it.
 
+Production took `refund-basis`, `sold-quantity` and `quantity-claims` first. Their read-only production censuses were clean on 2026-12-31. On that day each was at an active generation with no blocked stream, no unfinished rebuild and no fact past its checkpoint, and so was `inventory-supply`. Production had little for them to follow: the first had handled seven facts, the second four and the third 22, the newest of them listings created that day. So watch the first order there that is paid, cancelled or refunded: the listing's quantity falls by what was sold, once, and rises again when the order is cancelled.
+
 The tenth step is one group, and only staging lists it. It needs no binding beyond those above, and the widest pass stays at eight sessions.
 
 | Target | Group | Sources beyond the target | What it does |
