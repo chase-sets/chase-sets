@@ -152,7 +152,11 @@ export async function doubted(bench: Bench) {
   says(bench, corrected);
   await compare.same("an address to be written another way", 409, send(bench, n));
   await compare.same("one that is nowhere, in two ways", 409, send(bench, 398));
-  await compare.same("one in a territory, in two ways", 409, send(bench, n, { shippingAddress: { ...home, state: "PR" } }));
+  await compare.same(
+    "one in a territory, in two ways",
+    409,
+    send(bench, n, { shippingAddress: { ...home, state: "PR" } }),
+  );
   await compare.same("another decision", 409, send(bench, n, { ...good, addressVerificationDecision: "neither" }));
   expected(bench, "the events before anything is chosen", await count(bench, ofSession(n)), 1);
   await compare.same("the way that is suggested", 200, send(bench, n, { ...good, ...suggest }));
