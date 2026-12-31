@@ -71,6 +71,8 @@ export async function reserveListingCensus(
   limits: CensusLimits,
   // A check that may start later waits out the time between two scans instead of being refused.
   mayWait = false,
+  // How many of the seller's daily checks only managing matched listings may use.
+  keptForManaging = 0,
 ): Promise<
   | { reservationId: string; waitSeconds: number }
   | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean }
@@ -87,11 +89,13 @@ export async function reserveListingCensus(
     [bindingId, limits.windowSeconds],
   );
   const usage = rows[0]!;
-  const counted = { appCalls: usage.app_calls, sellerChecks: usage.seller_checks, sinceScanSeconds: usage.since_scan };
-  // The seller's last check of the day is kept for managing matched listings, so any other
-  // check may use all but that one. The application's own limit comes before both.
-  const allowed = intent === "manage" ? limits.sellerChecksPerDay : limits.sellerChecksPerDay - 1;
-  const refused = censusDeferral(counted, intent, limits);
+  // The application's own limit comes before the checks kept for managing.
+  const allowed = limits.sellerChecksPerDay - (intent === "manage" ? 0 : keptForManaging);
+  const refused = censusDeferral(
+    { appCalls: usage.app_calls, sellerChecks: usage.seller_checks, sinceScanSeconds: usage.since_scan },
+    intent,
+    limits,
+  );
   const deferred = refused !== "app-daily" && usage.seller_checks >= allowed ? "seller-daily" : refused;
   const waits = mayWait && deferred === "seller-cooldown";
   if (deferred && !waits) {
@@ -101,7 +105,7 @@ export async function reserveListingCensus(
         checksToExpire: usage.seller_checks - allowed + 1,
         callsToExpire: usage.app_calls + limits.callsPerCheck - limits.appCallsPerDay,
       }),
-      managementAvailable: censusDeferral(counted, "manage", limits) === null,
+      managementAvailable: refused !== "app-daily" && usage.seller_checks < limits.sellerChecksPerDay,
     };
   }
   const reservationId = randomUUID();

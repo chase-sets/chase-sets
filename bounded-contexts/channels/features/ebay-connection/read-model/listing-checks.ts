@@ -96,7 +96,7 @@ export async function listingCheck(
         (row.state !== "checking" || row.fence !== fence) &&
         (request.action.intent === "scan" || row.state === "complete"));
     if (starts && census) {
-      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census, mayWait);
+      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census, mayWait, 1);
       if ("deferred" in reserved) return reserved;
       reservation = reserved.reservationId;
       waitSeconds = reserved.waitSeconds;

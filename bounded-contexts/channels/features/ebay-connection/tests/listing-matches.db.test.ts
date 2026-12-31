@@ -1021,7 +1021,7 @@ describe("committed existing offer links", () => {
 
     // A second scan waits for the cooldown, not for the day; managing isn't spaced.
     await reserve("cooling", "scan", 20);
-    const cooling = await reserveListingCensus(db, "cooling", "scan", limits);
+    const cooling = await reserveListingCensus(db, "cooling", "scan", limits, false, 1);
     expect(cooling).toMatchObject({ deferred: "seller-cooldown", managementAvailable: true });
     near(await secondsUntilNext(cooling), 100);
 
@@ -1029,13 +1029,13 @@ describe("committed existing offer links", () => {
     await reserve("kept", "scan", 80000);
     await reserve("kept", "review", 70000);
     await reserve("kept", "scan", 20);
-    const kept = await reserveListingCensus(db, "kept", "scan", limits, true);
+    const kept = await reserveListingCensus(db, "kept", "scan", limits, true, 1);
     expect(kept).toMatchObject({ deferred: "seller-daily", managementAvailable: true });
     near(await secondsUntilNext(kept), 6400);
 
     // All four used: managing waits for the oldest to expire, anything else for the second oldest.
     await reserve("kept", "manage", 10);
-    const scan = await reserveListingCensus(db, "kept", "scan", limits);
+    const scan = await reserveListingCensus(db, "kept", "scan", limits, false, 1);
     expect(scan).toMatchObject({ deferred: "seller-daily", managementAvailable: false });
     near(await secondsUntilNext(scan), 16400);
     const manage = await reserveListingCensus(db, "kept", "manage", limits);
@@ -1073,7 +1073,7 @@ describe("committed existing offer links", () => {
       );
     }
 
-    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits);
+    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits, false, 1);
     expect(ordinary).toMatchObject({
       deferred: "seller-daily",
       managementAvailable: true,
