@@ -4,6 +4,7 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
 import { claimCheck, interruptCheck, saveProgress } from "../read-model/listing-checks";
@@ -1090,17 +1091,14 @@ describe("committed existing offer links", () => {
          VALUES (gen_random_uuid(),'seller-c','scan',1,1)`,
       );
     }
-    const [firstAvailable, secondAvailable] = await Promise.all([
-      reserveListingCensus(db, "seller-c", "manage", limits),
-      reserveListingCensus(db, "seller-c", "manage", limits),
-    ]);
+    // A check is reserved in the transaction that starts it, which is what holds the lock.
+    const manage = (bindingId: string) =>
+      withPgTransaction(db, (tx) => reserveListingCensus(tx, bindingId, "manage", limits));
+    const [firstAvailable, secondAvailable] = await Promise.all([manage("seller-c"), manage("seller-c")]);
     expect([firstAvailable, secondAvailable].filter((result) => "reservationId" in result)).toHaveLength(1);
     expect([firstAvailable, secondAvailable].filter((result) => "deferred" in result)).toHaveLength(1);
 
-    const [first, second] = await Promise.all([
-      reserveListingCensus(db, "seller-a", "manage", limits),
-      reserveListingCensus(db, "seller-a", "manage", limits),
-    ]);
+    const [first, second] = await Promise.all([manage("seller-a"), manage("seller-a")]);
     expect([first, second].filter((result) => "reservationId" in result)).toHaveLength(0);
     expect([first, second]).toEqual([
       expect.objectContaining({ deferred: "seller-daily" }),
