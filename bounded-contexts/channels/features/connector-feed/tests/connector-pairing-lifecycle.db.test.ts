@@ -1137,10 +1137,7 @@ describeDb("connector-pairing-lifecycle", () => {
     const work = vi.fn();
     for (const operation of ["ingest", "claim", "report"] as const)
       await expect(
-        feed().withAuthority(
-          { token: refreshed.access_token, connectionId: target.connectionId, operation },
-          work,
-        ),
+        feed().withAuthority({ token: refreshed.access_token, connectionId: target.connectionId, operation }, work),
       ).rejects.toMatchObject({ code: "invalid-credential" });
     await expect(feed().withGrantAuthority(refreshed.access_token, work)).rejects.toMatchObject({
       code: "invalid-credential",
