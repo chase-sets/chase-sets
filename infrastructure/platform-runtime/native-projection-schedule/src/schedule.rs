@@ -1114,12 +1114,13 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     fn fail(&self, i: usize, stage: Stage, failure: Failure) -> Ended {
         self.tell_positions(i);
         self.tracks[i].borrow_mut().failing = true;
+        let waits = failure.cause == Cause::Waiting;
         self.host.report(Event::Failed {
             group: i,
             stage,
             failure,
         });
-        Ended::Failed
+        if waits { Ended::Waits } else { Ended::Failed }
     }
 
     /// One turn of a group: a pass with the reads around it, or one step of its recovery.
@@ -1249,6 +1250,14 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 processed
             }
         };
+        // While an event waits, the group's other sources go on as in any pass. Only once
+        // they have nothing left does the group back off.
+        if ran.waits && processed == 0 {
+            self.make_ready(i, &after, &before)
+                .await
+                .map_err(at(Stage::Readiness))?;
+            return Err((Stage::Run, Cause::Waiting.into()));
+        }
         {
             let mut track = self.tracks[i].borrow_mut();
             let first = track.rests_until.is_none();
@@ -1321,6 +1330,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             StepReply::Failed(cause) => {
                 if cause == Cause::Overrun {
                     why = STEP_OVERRAN;
+                } else if cause == Cause::Waiting {
+                    why = STEP_WAITS;
                 } else {
                     // A step says only that it failed, not whether the control plane did.
                     let _ = self.lease_held(group).await;
@@ -1432,9 +1443,12 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             }
             Recovery::Blocked => Ended::Quiet,
             Recovery::Contended => Ended::Contended { recovering: true },
-            Recovery::Failed(_) => {
+            Recovery::Failed(why) => {
                 track.failing = true;
-                Ended::Failed
+                match why {
+                    STEP_WAITS => Ended::Waits,
+                    _ => Ended::Failed,
+                }
             }
         };
         if outcome != Recovery::Blocked {
@@ -1449,6 +1463,8 @@ const STEP_FAILED: &str = "Native projection group recovery step failed; handbac
 const STEP_OVERRAN: &str =
     "Native projection group recovery step ran out of time on its host; a later one goes on.";
 const RESET_TWICE: &str = "Native projection group recovery reset twice; handback required.";
+const STEP_WAITS: &str =
+    "Native projection group recovery waits for another projection; a later step goes on.";
 const UNSETTLED: &str =
     "Native projection group recovery left the group unrecovered; handback required.";
 const UNREAD: &str = "Native projection group recovery could not read the group's status in time.";

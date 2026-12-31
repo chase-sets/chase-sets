@@ -2,10 +2,11 @@
 //! `evolveWaitlistSignup` of `waitlist/domain/domain.ts` and `waitlist/domain/signup-address.ts`, behind the
 //! command handler of `waitlist/api/runtime.ts`.
 
-use crate::NAME;
+use crate::{NAME, referral::Link};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Session, StoreError, append, now, read_stream,
+    Append, Context, Expected, NewEvent, Session, StoreError, Stored, append, now, read_stream,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -96,12 +97,21 @@ pub struct Signup {
     pub email: String,
     pub role: String,
     pub sells: Sells,
+    /// What joining said besides, which only turning the news off tells again: the interests, when the
+    /// mail and the news were agreed to, and where somebody came from.
+    pub interests: Value,
+    pub agreed: Value,
+    pub wants_news: Value,
+    pub source: Value,
     /// The wave that let them in, and the invitation it sent.
     pub admission: Option<(i64, String)>,
+    /// The code by which they bring others, and the links that were made with it.
+    pub code: Option<String>,
+    pub links: Vec<Link>,
 }
 
 /// Of a stored event nothing here writes. No value is in it.
-fn unknown() -> Failed {
+pub fn unknown() -> Failed {
     Failed("a stored event is not one of a waitlist signup".into())
 }
 
@@ -131,7 +141,8 @@ impl Signup {
             "waitlist-signup.admitted" => {
                 self.admission = Some((event["waveNumber"].as_i64()?, text("invitationId")?));
             }
-            "waitlist-referral-code.issued" | "waitlist-referral-link.provisioned" => {}
+            "waitlist-referral-code.issued" => self.code = Some(text("publicReferralCode")?),
+            "waitlist-referral-link.provisioned" => self.links.push(Link::stored(event)?),
             _ => return None,
         }
         Some(())
@@ -141,6 +152,10 @@ impl Signup {
     fn say(&mut self, event: &Value) -> Option<()> {
         self.email = event["email"].as_str()?.to_owned();
         self.role = event["role"].as_str()?.to_owned();
+        self.interests = event["interests"].clone();
+        self.agreed = event["emailConsentAcceptedAt"].clone();
+        self.wants_news = event["marketingConsentAcceptedAt"].clone();
+        self.source = event["source"].clone();
         if !event["cohortQuality"].is_null() {
             self.sells = Sells::stored(&event["cohortQuality"])?;
         }
@@ -174,13 +189,25 @@ impl Maker {
             at: now(),
         }
     }
+
+    pub fn user(&self) -> &str {
+        &self.context.performed_by_user_id
+    }
+
+    pub fn context(&self) -> &Context {
+        &self.context
+    }
+
+    pub fn record(&self, stored: &[Stored]) {
+        self.commits.record(NAME, stored);
+    }
 }
 
 /// A signup as it was read, which a change is stored behind.
 pub struct Known {
     pub signup: Signup,
-    stream: String,
-    version: i64,
+    pub stream: String,
+    pub version: i64,
 }
 
 pub async fn read(session: &mut Session, id: &str) -> Result<Known, Failed> {
@@ -216,7 +243,7 @@ impl Known {
             StoreError::Conflict => Stop::Behind,
             error => error.into(),
         })?;
-        maker.commits.record(NAME, &stored);
+        maker.record(&stored);
         Ok(stored.last().map_or(self.version, |event| event.version))
     }
 }
@@ -225,7 +252,7 @@ impl Known {
 /// `WaitlistAddressReservation`.
 #[derive(Debug, PartialEq)]
 pub struct Reserved {
-    signup: String,
+    pub signup: String,
     key: String,
 }
 
@@ -254,15 +281,20 @@ pub async fn reserved(session: &mut Session, email: &str) -> Result<Option<Reser
 }
 
 /// `waitlistAddressStreamId`
-fn stream_of(email: &str) -> String {
+pub fn stream_of(email: &str) -> String {
     let email = js::trim(email).to_lowercase();
     format!("public-presence.waitlist-address-{}", digest(&email))
 }
 
 /// `sha256Hex`
-fn digest(text: &str) -> String {
+pub fn digest(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Bytes as `base64url` writes them.
+pub fn written(bytes: impl AsRef<[u8]>) -> String {
+    BASE64_URL_SAFE_NO_PAD.encode(bytes)
 }
 
 pub fn event(kind: &'static str, payload: Value) -> NewEvent {
@@ -314,7 +346,7 @@ pub mod tests {
             email: "one@example.test".into(),
             role: "sell".into(),
             sells: Sells::stored(&sells()).unwrap(),
-            admission: None,
+            ..Signup::default()
         };
         assert_eq!(signup, wanted);
         assert_eq!(signup.sells.told(), sells());
@@ -322,10 +354,19 @@ pub mod tests {
 
         let admitted = json!({ "waveNumber": 2, "invitationId": "wvi_2_1" });
         let changed = json!({ "email": "two@example.test", "role": "both" });
+        let link = json!({
+            "provisioningId": "wlp_1",
+            "tupleSha256": "a",
+            "referralLinkSha256": "b",
+            "issuedAt": "",
+        });
         let signup = after(&[
             first(),
-            ("referral-code.issued", json!({})),
-            ("referral-link.provisioned", json!({})),
+            (
+                "referral-code.issued",
+                json!({ "publicReferralCode": "wlr_1" }),
+            ),
+            ("referral-link.provisioned", link.clone()),
             ("signup.admitted", admitted),
             ("signup.updated", changed),
         ])
@@ -334,6 +375,8 @@ pub mod tests {
             email: "two@example.test".into(),
             role: "both".into(),
             admission: Some((2, "wvi_2_1".into())),
+            code: Some("wlr_1".into()),
+            links: vec![Link::stored(&link).unwrap()],
             ..wanted
         };
         assert_eq!(signup, wanted);
@@ -356,6 +399,11 @@ pub mod tests {
             ("signup.updated", json!({ "email": 1, "role": "buy" })),
             ("signup.cohort-quality-provided", json!({})),
             ("signup.admitted", json!({ "waveNumber": "1" })),
+            ("referral-code.issued", json!({})),
+            (
+                "referral-link.provisioned",
+                json!({ "provisioningId": "wlp_1" }),
+            ),
         ] {
             assert_eq!(after(&[(kind, event)]), Err(unknown()), "{kind}");
         }

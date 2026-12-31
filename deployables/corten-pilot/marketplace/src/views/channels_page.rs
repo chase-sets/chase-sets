@@ -2763,10 +2763,10 @@ pub fn EbayPhotosPage<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, screen: &'a eba
                     </section>
                 }
                 if !check.is_empty() {
-                    <EbayPhotosCheck t={t} p={p} here={&here} screen={screen} cards={&check} />
+                    <EbayPhotosCheck t={t} p={p} id={id} here={&here} screen={screen} cards={&check} />
                 }
                 if !needs.is_empty() {
-                    <EbayPhotosNeeded t={t} p={p} here={&here} allowed={screen.allowed} cards={&needs} />
+                    <EbayPhotosNeeded t={t} p={p} id={id} here={&here} allowed={screen.allowed} cards={&needs} />
                 }
                 if !done.is_empty() { <EbayPhotosDone t={t} p={p} cards={&done} /> }
                 if photos.pages > 1 {
@@ -2810,11 +2810,13 @@ fn photo_title(t: ChannelsMsg, card: &ebay_photos::Card) -> &str {
 fn EbayPhotosCheck<'a>(
     t: ChannelsMsg,
     p: Pilot,
+    id: &'a str,
     here: &'a str,
     screen: &'a ebay_photos::Screen,
     cards: &'a [&'a ebay_photos::Card],
 ) -> impl Render {
     let one = cards.len() == 1;
+    let again = |card: &ebay_photos::Card| screen.allowed && card.missed.iter().any(|missed| missed.reason == "unavailable");
     html! {
         <form id={EbayPhotosBringId} method="post" action={here}></form>
         <form class={Section} method="post" action={here}>
@@ -2836,9 +2838,10 @@ fn EbayPhotosCheck<'a>(
                             <span class={Strong}>{p.ebay_photos_right()}</span>
                         </label>
                     }
+                    if again(card) && card.list_old { <PhotoListOld p={p} id={id} card={card} /> }
                     <p class={Row}>
                         <PhotoDraft t={t} p={p} card={card} />
-                        if screen.allowed && card.missed.iter().any(|missed| missed.reason == "unavailable") {
+                        if again(card) && !card.list_old {
                             <button
                                 type="submit"
                                 class={ghost()}
@@ -2923,6 +2926,14 @@ fn PhotoNotes<'a>(p: Pilot, card: &'a ebay_photos::Card) -> impl Render {
     }
 }
 
+/// Why this card's photos can't be asked for now, and the way to the list that must be read again.
+#[component(css = ChannelsPage)]
+fn PhotoListOld<'a>(p: Pilot, id: &'a str, card: &'a ebay_photos::Card) -> impl Render {
+    let some = card.draft.as_ref().is_some_and(|draft| !draft.photos.is_empty());
+    let words = if some { p.ebay_photos_list_old_more() } else { p.ebay_photos_list_old() };
+    html! { <p>{words} " " <a href={url::EbayStock { id }}>{p.ebay_stock_read_again()}</a></p> }
+}
+
 /// The way to the card's own listing.
 #[component(css = ChannelsPage)]
 fn PhotoDraft<'a>(t: ChannelsMsg, p: Pilot, card: &'a ebay_photos::Card) -> impl Render {
@@ -2943,18 +2954,20 @@ fn PhotoDraft<'a>(t: ChannelsMsg, p: Pilot, card: &'a ebay_photos::Card) -> impl
 fn EbayPhotosNeeded<'a>(
     t: ChannelsMsg,
     p: Pilot,
+    id: &'a str,
     here: &'a str,
     allowed: bool,
     cards: &'a [&'a ebay_photos::Card],
 ) -> impl Render {
     let bring = PhotoFields::FIELDS.bring;
+    let ready: Vec<_> = cards.iter().filter(|card| !card.list_old).collect();
     html! {
         <section class={Section}>
             <h2 class={PartTitle {}}>{p.ebay_photos_needs(cards.len())}</h2>
-            if allowed && cards.len() > 1 {
+            if allowed && ready.len() > 1 {
                 <form method="post" action={here}>
-                    for card in cards { <input type="hidden" name={bring} value={&card.listing_id}> }
-                    <button type="submit" class={primary()}>{p.ebay_photos_get_all(cards.len())}</button>
+                    for card in &ready { <input type="hidden" name={bring} value={&card.listing_id}> }
+                    <button type="submit" class={primary()}>{p.ebay_photos_get_all(ready.len())}</button>
                 </form>
             }
             <ul class={Cards} role="list">
@@ -2974,8 +2987,9 @@ fn EbayPhotosNeeded<'a>(
                             </p>
                         }
                         <PhotoNotes p={p} card={card} />
+                        if allowed && card.list_old { <PhotoListOld p={p} id={id} card={card} /> }
                         <div class={Row}>
-                            if allowed {
+                            if allowed && !card.list_old {
                                 <form method="post" action={here}>
                                     <input type="hidden" name={bring} value={&card.listing_id}>
                                     <button
@@ -3064,6 +3078,8 @@ fn unsupported_words(t: ChannelsMsg, blocker: Option<&str>) -> &str {
     match blocker {
         Some("ended" | "inactive") => t.ebay_matches_blocker_inactive(),
         Some("format") => t.ebay_matches_blocker_format(),
+        // eBay's own answer has no number we can use, which nothing in Seller Hub changes.
+        Some("quantity" | "quantity-missing") => t.ebay_matches_blocker_quantity(),
         Some("sold-out" | "copies") => t.ebay_matches_legacy_blocker_quantity(),
         Some("grader" | "grade" | "certificate") => t.ebay_matches_legacy_blocker_grading(),
         Some("descriptors" | "unreadable") => t.ebay_matches_blocker_details(),
@@ -3187,7 +3203,12 @@ fn EbayLegacyPanel<'a>(
                                 <section class={Card}>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <LegacyFacts t={t} row={row} />
-                                    <p class={Muted}>{blocker_words(t, row.blocker.as_deref().unwrap_or_default())}</p>
+                                    <p class={Muted}>
+                                        {match row.blocker.as_deref() {
+                                            Some("quantity") if row.quantity.is_none() => t.ebay_matches_blocker_quantity(),
+                                            blocker => blocker_words(t, blocker.unwrap_or_default()),
+                                        }}
+                                    </p>
                                     // One still to identify has this above, with the question about it.
                                     if row.identity != "unknown" || !screen.can_review {
                                         <AddSlab p={p} id={id} row={row} adding={adding} />

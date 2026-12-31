@@ -21,6 +21,7 @@ import {
   resolveRecentAuthenticationStatus,
   type AgentOAuthScope,
 } from "@chase-sets/auth-context";
+import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { RevokeAgentGrantPaymentInstruments } from "../../features/agent-grants/api/payment-instrument-revocation";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
@@ -36,6 +37,7 @@ import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import { DEFAULT_AUTH_SECURITY_LIFETIMES_MS } from "../../features/sessions/domain/auth-flow";
 import { evidenceOf, isEndedByFirstProof, readSignInClock } from "../auth-support/store";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
+import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { UcpOAuthAuthServices } from "./oauth-services";
 import {
@@ -78,6 +80,50 @@ export const authUcpOAuthConsentSchemaMigrations: readonly BcSchemaMigration[] =
     statements: consentSchemaStatements,
   },
 ];
+
+const ucpOAuthRegistrationIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.register.ip", {
+  max: 120,
+  windowMs: 60 * 60 * 1000,
+});
+const ucpOAuthAuthorizeIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.authorize.ip", {
+  max: 60,
+  windowMs: 60 * 1000,
+});
+// Hosted agents renew many people's tokens from a few addresses, so this one is wider than the others.
+const ucpOAuthTokenIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.token.ip", {
+  max: 300,
+  windowMs: 60 * 1000,
+});
+const ucpOAuthConsentUserRateLimiter = createAuthRateLimit("auth.ucp-oauth.consent.user", {
+  max: 30,
+  windowMs: 60 * 1000,
+});
+
+function oauthRateLimitResponse(response: Response): Response {
+  if (response.status !== 429) return response;
+  return new Response(
+    JSON.stringify({
+      error: "temporarily_unavailable",
+      error_description: "Too many OAuth requests. Please retry after the rate-limit window.",
+    }),
+    {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": response.headers.get("Retry-After") ?? "60",
+      },
+    },
+  );
+}
+
+async function checkOAuthRateLimit(
+  limiter: ReturnType<typeof createAuthRateLimit>,
+  db: UcpOAuthAuthServices["db"],
+  key: string,
+) {
+  const response = await limiter.check(db, key);
+  return response ? oauthRateLimitResponse(response) : null;
+}
 
 export const authUcpOAuthSchemaSql = `
 CREATE TABLE IF NOT EXISTS identity_ucp_oauth_clients (
@@ -148,6 +194,33 @@ export type UcpOAuthRoutesOptions = Readonly<{
 export const MAX_CLIENT_METADATA_URL_LENGTH = 2048;
 export const CIMD_FETCH_DEADLINE_MS = 5_000;
 export const CIMD_RESPONSE_MAX_BYTES = 32_768;
+/** How many Client ID Metadata Documents one process reads at once. The next one waits for a place, at most a read's time. */
+export const CIMD_MAX_CONCURRENT_FETCHES = 16;
+const cimdPlaces = { taken: 0, waiting: [] as (() => void)[] };
+
+async function takeCimdPlace(): Promise<boolean> {
+  if (cimdPlaces.taken < CIMD_MAX_CONCURRENT_FETCHES) {
+    cimdPlaces.taken++;
+    return true;
+  }
+  return new Promise((resolve) => {
+    const take = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      cimdPlaces.waiting.splice(cimdPlaces.waiting.indexOf(take), 1);
+      resolve(false);
+    }, CIMD_FETCH_DEADLINE_MS);
+    cimdPlaces.waiting.push(take);
+  });
+}
+
+function leaveCimdPlace() {
+  const next = cimdPlaces.waiting.shift();
+  if (next) next();
+  else cimdPlaces.taken--;
+}
 const MAX_CLIENT_NAME_LENGTH = 120;
 const MAX_REDIRECT_URIS = 10;
 const OPERATOR_GRANT_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -240,8 +313,20 @@ async function readConsentRequest(auth: UcpOAuthAuthServices, token: string, act
   return result.rows[0] ?? null;
 }
 
+function clientDocumentsBusy(c: Context) {
+  c.header("Retry-After", String(CIMD_FETCH_DEADLINE_MS / 1_000));
+  return c.json(
+    {
+      error: "temporarily_unavailable",
+      error_description: "Too many OAuth clients are being checked right now. Please retry in a few seconds.",
+    },
+    503,
+  );
+}
+
 async function resolveConsentClient(options: UcpOAuthRoutesOptions, consent: ConsentRequestRow) {
   const client = await resolveOAuthClientMetadata(options, consent.client_id);
+  if (client === "busy") return client;
   return client?.responseTypes.includes("code") &&
     client.grantTypes.includes("authorization_code") &&
     client.redirectUris.includes(consent.redirect_uri) &&
@@ -319,6 +404,12 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   }
 
   app.post("/register", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthRegistrationIpRateLimiter,
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const contentType = c.req.raw.headers.get("content-type") ?? "";
     if (!contentType.includes("application/json")) {
       return c.json(
@@ -410,6 +501,12 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.get("/authorize", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthAuthorizeIpRateLimiter,
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const url = new URL(c.req.url);
     const redirectUri = url.searchParams.get("redirect_uri")?.trim() ?? "";
     const clientId = url.searchParams.get("client_id")?.trim() ?? "";
@@ -439,6 +536,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     }
 
     const client = await resolveOAuthClientMetadata(options, clientId);
+    if (client === "busy") return clientDocumentsBusy(c);
     if (!client) {
       return c.json(
         {
@@ -518,9 +616,16 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     c.header("Referrer-Policy", "no-referrer");
     const actor = await options.resolveActor(c.req.raw);
     if (!isInteractiveSessionActor(actor)) return c.json({ error: "login_required" }, 401);
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthConsentUserRateLimiter,
+      options.auth.db,
+      `user:${actor.userId}`,
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const consent = await readConsentRequest(options.auth, c.req.query("consent_token") ?? "", actor);
     if (!consent) return c.json({ error: "invalid_request" }, 400);
     const client = await resolveConsentClient(options, consent);
+    if (client === "busy") return clientDocumentsBusy(c);
     if (!client) return c.json({ error: "invalid_request" }, 400);
     if (scopesContainOperatorScope(consent.scopes)) {
       if (!options.auth?.identity?.operatorAuthority) return c.json({ error: "invalid_scope" }, 400);
@@ -558,6 +663,12 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.post("/authorize", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthAuthorizeIpRateLimiter,
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     if (
@@ -574,6 +685,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     const consent = await readConsentRequest(options.auth, readString(body.consent_token) ?? "", actor);
     if (!consent) return c.json({ error: "invalid_request" }, 400);
     const client = await resolveConsentClient(options, consent);
+    if (client === "busy") return clientDocumentsBusy(c);
     if (!client) return c.json({ error: "invalid_request" }, 400);
     if (scopesContainOperatorScope(consent.scopes)) {
       if (!options.auth?.identity?.operatorAuthority) return c.json({ error: "invalid_scope" }, 400);
@@ -645,7 +757,20 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     return c.redirect(redirect.toString(), 302);
   });
 
+  // RFC 6749 section 5.1, for refusals and failures too.
+  app.use("/token", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+    c.header("Pragma", "no-cache");
+  });
+
   app.post("/token", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthTokenIpRateLimiter,
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const body = await readFormOrJson(c.req.raw);
     const grantType = readString(body.grant_type);
     if (grantType === "refresh_token") {
@@ -674,7 +799,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     const codeRow = await consumeAuthorizationCode(
       options.auth,
       options.auth.auth.hashSecret(code),
-      redirectUri,
+      { clientId: readString(body.client_id), redirectUri },
       codeVerifier,
     );
     if (!codeRow) {
@@ -1410,7 +1535,8 @@ async function revokeActivatedGrant(
 async function consumeAuthorizationCode(
   auth: UcpOAuthAuthServices,
   codeHash: string,
-  redirectUri: string | undefined,
+  // Every client is public. One that leaves its client_id out is still held to the code's PKCE challenge.
+  { clientId, redirectUri }: Readonly<{ clientId?: string; redirectUri?: string }>,
   codeVerifier: string,
 ) {
   const result = await auth.db.query<AuthorizationCodeRow>(
@@ -1425,7 +1551,12 @@ async function consumeAuthorizationCode(
     [codeHash, redirectUri ?? null],
   );
   const row = result.rows[0];
-  if (!row || row.code_challenge_method !== "S256" || pkceS256(codeVerifier) !== row.code_challenge) {
+  if (
+    !row ||
+    (clientId !== undefined && clientId !== row.client_id) ||
+    row.code_challenge_method !== "S256" ||
+    pkceS256(codeVerifier) !== row.code_challenge
+  ) {
     return null;
   }
 
@@ -1606,12 +1737,18 @@ async function readRegisteredOAuthClient(
 async function readClientIdMetadataDocument(
   options: UcpOAuthRoutesOptions,
   clientId: string,
-): Promise<OAuthClientMetadata | null> {
-  const body = readObject(
-    options.fetchClientIdMetadata
-      ? await readInjectedClientIdMetadata(options.fetchClientIdMetadata, clientId)
-      : await fetchPinnedClientIdMetadata(clientId, options),
-  );
+): Promise<OAuthClientMetadata | null | "busy"> {
+  if (!(await takeCimdPlace())) return "busy";
+  let body: ReturnType<typeof readObject>;
+  try {
+    body = readObject(
+      options.fetchClientIdMetadata
+        ? await readInjectedClientIdMetadata(options.fetchClientIdMetadata, clientId)
+        : await fetchPinnedClientIdMetadata(clientId, options),
+    );
+  } finally {
+    leaveCimdPlace();
+  }
   if (!body) {
     return null;
   }

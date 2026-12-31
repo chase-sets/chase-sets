@@ -37,7 +37,9 @@ import {
   listPolicyDocumentHistory,
   listPolicyRegistry,
 } from "@chase-sets/platform-policy/queries";
+import { replacePolicyDocument } from "@chase-sets/platform-policy/replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
+import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import {
   type LegacyCommercialTermsPolicyEvent,
   upcastLegacyAgreementCreated,
@@ -253,6 +255,7 @@ export type CommercialTermsPolicyRuntime = Readonly<{
     params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
     context: EventStoreContext,
   ) => Promise<{ documentId: string; version: number }>;
+  replacePolicyDocument: PolicyRuntime["replacePolicyDocument"];
   revisePolicyDocument: <Value>(
     definition: PolicyDefinition<Value>,
     documentId: string,
@@ -507,6 +510,7 @@ export function createCommercialTermsPolicyRuntime(
       return { agreementId, version };
     },
     resolvePolicy: resolver.resolvePolicy,
+    replacePolicyDocument: (definition, params, context) => replacePolicyDocument(deps, definition, params, context),
     getPolicyDocument: (documentId) => getPolicyDocument(deps.db, documentId),
     listPolicyDocumentHistory: (documentId) => listPolicyDocumentHistory(deps.db, documentId),
     listPolicyRegistry: () => listPolicyRegistry(deps.db),

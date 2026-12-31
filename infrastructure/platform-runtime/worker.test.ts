@@ -18,6 +18,7 @@ import {
   hostProjectionName,
   type ProjectionDispatch,
   createDurableJobLaneRunners,
+  createProjectionGroupWorkerRunner,
   createWorkerRunnerLeaseName,
   createWorkerRunnerLoop,
   DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
@@ -146,6 +147,7 @@ describe("native projection transport", () => {
         ["contended\n", { kind: "contended" }],
         ["failed\n", { kind: "failed" }],
         ["overrun\n", { kind: "failed", overran: true }],
+        ["waiting\n", { kind: "failed", waits: true }],
       ] as const) {
         const { connect, peer, writes, port } = socket(projection);
         try {
@@ -3065,6 +3067,44 @@ describe("worker runner loop", () => {
     }
   });
 
+  it.each([
+    [true, [0, 5, 10, 15, 20]],
+    [undefined, [0, 5, 15]],
+  ])("backs off a pass that waits, no longer each time if its sources are independent (%s)", async (says, expected) => {
+    vi.useFakeTimers({ now: 0 });
+    const passes: number[] = [];
+    const loop = createWorkerRunnerLoop({
+      workerId: "waiting-reaction",
+      controlPlane: createInMemoryLeaseCoordinator().createControlPlane(),
+      runners: [
+        {
+          name: "channels.channel-listing-desired-state-reaction",
+          kind: "projection-group",
+          independentSources: says,
+          runOnce: async () => {
+            passes.push(Math.floor(Date.now() / 1_000));
+            throw createProjectionDependencyWaitError("facts have not applied evt_1 yet.", "evt_1");
+          },
+        },
+      ],
+      maxConcurrentRunners: 1,
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+      pollIntervalMs: 100,
+      failureBackoffBaseMs: 5_000,
+      failureBackoffMaxMs: 30_000,
+      onError: () => undefined,
+    });
+    try {
+      loop.start();
+      await vi.advanceTimersByTimeAsync(24_000);
+      expect(passes).toEqual(expected);
+    } finally {
+      await loop.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an actively draining projection-group lease held so backlog replay is never churned", async () => {
     // Busy passes (processed > 0) keep single lease ownership and reschedule
     // immediately — only IDLE passes yield (#4730). Backlog draining must not
@@ -4820,6 +4860,134 @@ describe("worker runner loop", () => {
     expect(reset).not.toHaveBeenCalled();
   });
 
+  describe("while one source's event waits for another projection", () => {
+    // Four sources in the order of a reaction that decides from facts others write.
+    function fourSources(independentSources?: boolean) {
+      const calls: string[] = [];
+      const subscriptions = ["marketplace", "catalog", "inventory", "channels"].map((sourceContextName, i) => {
+        const state = { left: 1, blocked: 0, error: undefined as Error | undefined, running: false };
+        let position = 0n;
+        const status = () => ({
+          checkpointKey: `reaction:${sourceContextName}:v1`,
+          lastGlobalPosition: String(position),
+          blockedStreamCount: state.blocked,
+        });
+        return {
+          state,
+          status,
+          runner: {
+            order: 60 + i,
+            sourceContextName,
+            checkpointKey: `reaction:${sourceContextName}:v1`,
+            refreshStatus: async () => status(),
+            runOnce: async () => {
+              expect(subscriptions.some((other) => other.state.running)).toBe(false);
+              state.running = true;
+              await new Promise((resolve) => setImmediate(resolve));
+              state.running = false;
+              calls.push(sourceContextName);
+              if (state.error) throw state.error;
+              const processed = state.left;
+              position += BigInt(processed);
+              state.left = 0;
+              return { processed, lastGlobalPosition: String(position) as never, blockedStreams: state.blocked };
+            },
+          },
+        };
+      });
+      const markRevisionSynced = vi.fn(async () => undefined);
+      const group = createProjectionGroup({
+        independentSources,
+        subscriptionRunners: subscriptions.map(({ runner }) => runner),
+        markRevisionSynced,
+        refreshStatus: async () => ({
+          revisionStale: true,
+          rebuildingProjectionRevision: 2,
+          revisionSyncToken: { generation: "2", startedAt: "2026-01-01T00:00:00.000Z" },
+        }),
+      });
+      const getStatus = group.getStatus;
+      Object.assign(group, {
+        getStatus: () => ({ ...getStatus(), subscriptions: subscriptions.map(({ status }) => status()) }),
+      });
+      const ready: string[][] = [];
+      const worker = createProjectionGroupWorkerRunner(group as unknown as ContextProjectionGroup, {
+        onCheckpointsAdvanced: async (status) => {
+          ready.push(status.subscriptions.map((member) => String(member.lastGlobalPosition)));
+        },
+      });
+      const [marketplace, catalog, inventory, channels] = subscriptions.map(({ state }) => state);
+      return {
+        calls,
+        ready,
+        worker,
+        markRevisionSynced,
+        states: { marketplace: marketplace!, catalog: catalog!, inventory: inventory!, channels: channels! },
+      };
+    }
+    const wait = () => createProjectionDependencyWaitError("facts have not applied evt_1 yet.", "evt_1");
+
+    it("applies independent sources one after the other, and does not call the group caught up", async () => {
+      const f = fourSources(true);
+      f.states.catalog.error = wait();
+      await expect(f.worker.runOnce()).resolves.toMatchObject({ processed: 3, state: "running" });
+      expect(f.calls).toEqual(["marketplace", "catalog", "inventory", "channels"]);
+      expect(f.ready).toEqual([["1", "0", "1", "1"]]);
+      // New events of a later source are applied by each pass that waits.
+      for (const position of ["2", "3", "4"]) {
+        f.states.inventory.left = 1;
+        await expect(f.worker.runOnce()).resolves.toMatchObject({ processed: 1, state: "running" });
+        expect(f.ready.at(-1)).toEqual(["1", "0", position, "1"]);
+      }
+      // With nothing else left the pass ends as the wait, which does not end a rebuild.
+      await expect(f.worker.runOnce()).rejects.toBe(f.states.catalog.error);
+      expect(f.markRevisionSynced).not.toHaveBeenCalled();
+
+      f.states.catalog.error = undefined;
+      await expect(f.worker.runOnce()).resolves.toMatchObject({ processed: 1, state: "running" });
+      await expect(f.worker.runOnce()).resolves.toMatchObject({ processed: 0, state: "caught-up" });
+      expect(f.markRevisionSynced).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends the pass of independent sources at any other failure, before or after the one that waits", async () => {
+      const f = fourSources(true);
+      f.states.catalog.error = new Error("handler failed");
+      await expect(f.worker.runOnce()).rejects.toThrow("handler failed");
+      expect(f.calls).toEqual(["marketplace", "catalog"]);
+      f.calls.length = 0;
+      f.states.catalog.error = wait();
+      f.states.inventory.error = new Error("handler failed");
+      await expect(f.worker.runOnce()).rejects.toThrow("handler failed");
+      expect(f.calls).toEqual(["marketplace", "catalog", "inventory"]);
+    });
+
+    it("goes on past a blocked stream only with independent sources, and does not end a rebuild", async () => {
+      for (const waits of [false, true]) {
+        const f = fourSources(true);
+        f.states.catalog.blocked = 1;
+        if (waits) f.states.catalog.error = wait();
+        await expect(f.worker.runOnce()).resolves.toMatchObject({ state: "degraded", blockedStreams: 1 });
+        expect(f.calls).toEqual(["marketplace", "catalog", "inventory", "channels"]);
+        const idle = f.worker.runOnce();
+        if (waits) await expect(idle).rejects.toBe(f.states.catalog.error);
+        else await expect(idle).resolves.toMatchObject({ processed: 0, state: "degraded", blockedStreams: 1 });
+        expect(f.markRevisionSynced).not.toHaveBeenCalled();
+      }
+      const ordered = fourSources();
+      ordered.states.catalog.blocked = 1;
+      await expect(ordered.worker.runOnce()).resolves.toMatchObject({ state: "degraded", blockedStreams: 1 });
+      expect(ordered.calls).toEqual(["marketplace", "catalog"]);
+    });
+
+    it("ends the pass of every other group at the wait", async () => {
+      const f = fourSources();
+      f.states.catalog.error = wait();
+      await expect(f.worker.runOnce()).rejects.toBe(f.states.catalog.error);
+      expect(f.calls).toEqual(["marketplace", "catalog"]);
+      expect(f.ready).toEqual([]);
+    });
+  });
+
   it("shares source-head cache across subscription runners in one projection group pass", async () => {
     let sourceHeadReads = 0;
     const readSourceHead = (context: ProjectionRunContext | undefined, sourceContextName: string) => {
@@ -5724,6 +5892,7 @@ function createClaimedOperationRecord(overrides: Partial<ProjectionOperationReco
 function createProjectionGroup(
   overrides: Readonly<{
     subscriptionRunners?: readonly unknown[];
+    independentSources?: boolean;
     refreshStatus?: (
       ...args: Parameters<ContextProjectionGroup["refreshStatus"]>
     ) => Promise<
@@ -5747,6 +5916,7 @@ function createProjectionGroup(
     requiredDuringBootstrap: true,
     projectors: [],
     subscriptionRunners: overrides.subscriptionRunners ?? [],
+    independentSources: overrides.independentSources,
     reset: overrides.reset ?? (async () => undefined),
     getStatus: () => ({
       projectionName: "inventory-catalog-item-projection",

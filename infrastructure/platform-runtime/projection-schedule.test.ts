@@ -163,7 +163,8 @@ describe("the schedule", () => {
     say({ event: "status", group: "one", status: told });
     say({ event: "completed", group: "one" });
     expect(one.onStatus.mock.calls).toEqual([[told]]);
-    expect(one.onPass.mock.calls).toEqual([["completed"]]);
+    // The alert sees by them that a source of a group whose pass completed is stuck.
+    expect(one.onPass.mock.calls).toEqual([["completed", told.subscriptions]]);
     // Until the host has read it, the group is where this worker last saw it.
     const second = status("q", ["catalog", "ordering"]);
     say({ event: "failed", group: "two", stage: "run", cause: "refused", code: null });
@@ -189,7 +190,7 @@ describe("the schedule", () => {
     const { one, say } = await started();
     say({ event: "completed", group: "one" });
     say({ event: "failed", group: "one", stage: "readiness", cause: "deadline", code: null });
-    expect(one.onPass.mock.calls).toEqual([["completed"]]);
+    expect(one.onPass.mock.calls).toEqual([["completed", expect.anything()]]);
     expect(one.onFailure.mock.calls).toEqual([[{ stage: "readiness", cause: "deadline" }]]);
   });
 
@@ -392,7 +393,7 @@ describe("the schedule", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(connections[0]!.told).toEqual(["stop", "stop"]);
     say({ event: "completed", group: "one" });
-    expect(one.onPass.mock.calls).toEqual([["completed"]]);
+    expect(one.onPass.mock.calls).toEqual([["completed", expect.anything()]]);
     expect(stopped[0]).not.toHaveBeenCalled();
     connections[0]!.end();
     await vi.advanceTimersByTimeAsync(0);

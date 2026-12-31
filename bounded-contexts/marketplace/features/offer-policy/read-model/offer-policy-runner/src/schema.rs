@@ -101,30 +101,14 @@ pub fn decode<'a>(kind: &str, data: &'a Object) -> Option<Decoded<'a>> {
     };
     match kind {
         crate::PREVIEWED | crate::AUTHORIZED => {
-            let preview_id = hex64(get("previewId"))?;
-            let policy_version = safe_integer(get("policyVersion")).filter(|v| *v > 0)?;
-            let terms = terms(get("terms"))?;
-            let outcomes = match get("outcomes") {
-                Some(outcomes) => {
-                    let outcomes = outcomes
-                        .as_array()
-                        .filter(|outcomes| outcomes.len() <= 100)?;
-                    Some(outcomes.iter().map(outcome).collect::<Option<Value>>()?)
-                }
-                None => None,
-            };
+            let preview = preview(data)?;
             if kind == crate::AUTHORIZED {
                 decoded.revision = Some(safe_integer(get("revision")).filter(|v| *v > 0)?);
                 if !string(get("consentedAt")).is_some_and(datetime) {
                     return None;
                 }
             }
-            decoded.preview = Some(Preview {
-                preview_id,
-                policy_version,
-                terms,
-                outcomes,
-            });
+            decoded.preview = Some(preview);
         }
         crate::COMMITMENT_CONSUMED => {
             let positive = |key: &str| safe_integer(get(key)).is_some_and(|v| v > 0);
@@ -147,6 +131,25 @@ pub fn decode<'a>(kind: &str, data: &'a Object) -> Option<Decoded<'a>> {
     Some(decoded)
 }
 
+/// The members of a preview, whatever else is beside them.
+pub fn preview(data: &Object) -> Option<Preview<'_>> {
+    let outcomes = match data.get("outcomes") {
+        Some(outcomes) => {
+            let outcomes = outcomes
+                .as_array()
+                .filter(|outcomes| outcomes.len() <= 100)?;
+            Some(outcomes.iter().map(outcome).collect::<Option<Value>>()?)
+        }
+        None => None,
+    };
+    Some(Preview {
+        preview_id: hex64(data.get("previewId"))?,
+        policy_version: safe_integer(data.get("policyVersion")).filter(|v| *v > 0)?,
+        terms: terms(data.get("terms"))?,
+        outcomes,
+    })
+}
+
 fn string(value: Option<&Value>) -> Option<&str> {
     match value {
         Some(Value::String(s)) => Some(s),
@@ -161,7 +164,7 @@ fn length(s: &str) -> usize {
 }
 
 /// `z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/)`.
-fn identity(value: Option<&Value>) -> Option<&str> {
+pub fn identity(value: Option<&Value>) -> Option<&str> {
     string(value).filter(|s| {
         !s.is_empty()
             && s.len() <= 128
@@ -171,7 +174,7 @@ fn identity(value: Option<&Value>) -> Option<&str> {
 }
 
 /// `z.string().regex(/^[a-f0-9]{64}$/)`.
-fn hex64(value: Option<&Value>) -> Option<&str> {
+pub fn hex64(value: Option<&Value>) -> Option<&str> {
     string(value).filter(|s| {
         s.len() == 64
             && s.bytes()
@@ -191,7 +194,7 @@ fn literal_one(value: Option<&Value>) -> bool {
 
 /// `z.number().int().safe()`: a number `Number.isSafeInteger` accepts, as
 /// the integer `JSON.stringify` writes (`-0` as 0).
-fn safe_integer(value: Option<&Value>) -> Option<i64> {
+pub fn safe_integer(value: Option<&Value>) -> Option<i64> {
     let Some(Value::Number(n)) = value else {
         return None;
     };
@@ -234,7 +237,7 @@ fn strict(object: &Object, required: &[&str], optional: &[&str]) -> bool {
 
 /// The preview's `terms`: `buyerOfferPolicyTermsSchema` extended with the
 /// retired optional `itemCommitmentAllowance`, which the transform drops.
-fn terms(value: Option<&Value>) -> Option<Value> {
+pub fn terms(value: Option<&Value>) -> Option<Value> {
     let terms = value?.as_object()?;
     if !strict(
         terms,

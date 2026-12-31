@@ -106,6 +106,7 @@ impl Crowd<'_> {
                 checkpoint: to,
                 processed: (to - from).unsigned_abs(),
             })],
+            waits: false,
         }
     }
 }

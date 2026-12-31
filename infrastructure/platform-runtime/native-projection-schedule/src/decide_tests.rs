@@ -63,6 +63,7 @@ fn ran(token: i64, members: &[(i64, u64)]) -> Ran {
                 })
             })
             .collect(),
+        waits: false,
     }
 }
 

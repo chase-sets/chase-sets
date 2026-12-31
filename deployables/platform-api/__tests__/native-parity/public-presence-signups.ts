@@ -17,7 +17,7 @@ import { leaves } from "./public-presence-writes";
 import { ago, day, minute } from "./times";
 
 type Data = Readonly<Record<string, JsonValue>>;
-type Event = readonly [kind: string, data: Data];
+export type Event = readonly [kind: string, data: Data];
 type Saved = Readonly<{ version: number }>;
 
 const quality = (one: string) => `/waitlist/${one}/cohort-quality`;
@@ -33,17 +33,17 @@ const say = ({ at }: Bench, one: string, body?: unknown) => {
 };
 const letIn = ({ at }: Bench, wave: string | number, body?: unknown) =>
   at(admission(wave), operator, { method: "POST", body });
-const stored = (bench: Bench) => events(bench, "native", own);
-const streamOf = (one: string) => `${own}.waitlist-signup-${one}`;
-const streamOfAddress = (one: string) => `${own}.waitlist-address-${digest(`${one}@example.test`)}`;
+export const stored = (bench: Bench) => events(bench, "native", own);
+export const streamOf = (one: string) => `${own}.waitlist-signup-${one}`;
+export const streamOfAddress = (one: string) => `${own}.waitlist-address-${digest(`${one}@example.test`)}`;
 
-const visitor = {
+export const visitor = {
   tenantId: "tnt_public_presence",
   audit: { performedByUserId: "usr_public_presence", forAccountId: "acc_public_presence" },
 } as unknown as EventStoreContext;
 
 const sold = { games: ["pokemon"], hasStoreLink: true, storeUrl: "https://shop.example.test/a", inventorySize: null };
-const signed = (one: string, change: Data = {}): Event => [
+export const signed = (one: string, change: Data = {}): Event => [
   "signup.recorded",
   {
     signupId: one,
@@ -67,11 +67,11 @@ const signed = (one: string, change: Data = {}): Event => [
     ...change,
   },
 ];
-const written = (told: readonly Event[]) =>
+export const written = (told: readonly Event[]) =>
   told.map(([kind, payload]) => ({ eventType: `${own}.waitlist-${kind}`, payload }));
 
 /** Stores the first events of a stream on both sides. */
-async function tell({ databases }: Bench, streamId: string, told: readonly Event[]) {
+export async function tell({ databases }: Bench, streamId: string, told: readonly Event[]) {
   for (const side of sides)
     await createPostgresEventStore({ pool: databases.on(side, own) }).appendToStream({
       streamId,
@@ -83,7 +83,7 @@ async function tell({ databases }: Bench, streamId: string, told: readonly Event
 
 let made = 0;
 /** Somebody new who signed up, with what happened to them since, and nothing kept of their address. */
-async function early(bench: Bench, change: Data = {}, since: readonly Event[] = []) {
+export async function early(bench: Bench, change: Data = {}, since: readonly Event[] = []) {
   made += 1;
   const one = `wls_told${made}`;
   await tell(bench, streamOf(one), [signed(one, change), ...since]);
@@ -325,19 +325,19 @@ export async function heldUp(bench: Bench) {
   await bench.sync();
 }
 
-const inserted = (one: string): Caught => ({
+export const inserted = (one: string): Caught => ({
   table: "event_store_events",
   on: "BEFORE INSERT ON event_store_events",
   when: `NEW.stream_id = '${streamOf(one)}'`,
 });
-const atCommit = (one: string): Caught => ({
+export const atCommit = (one: string): Caught => ({
   ...inserted(one),
   kind: "CONSTRAINT",
   on: "AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED",
 });
 
 /** The native host dies while a write of its side is caught, and another takes its place. */
-async function dies(bench: Bench, name: string, ask: Ask) {
+export async function dies(bench: Bench, name: string, ask: Ask) {
   const native = bench.databases.on("native", own);
   await holding(native, async (caught) => {
     const answer = send(bench.native().port, ask).then(
@@ -604,7 +604,7 @@ const lastOf = async ({ databases }: Bench) => {
 };
 const waited = (bench: Bench, position: number) => after(bench, paths.metrics, { [own]: position }, operator);
 
-const crowded = 12;
+export const crowded = 12;
 
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function races(bench: Bench) {

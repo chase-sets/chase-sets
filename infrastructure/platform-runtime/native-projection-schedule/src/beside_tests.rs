@@ -17,6 +17,8 @@ struct Plane {
     /// Another worker holds the lease that asks for a turn.
     waiting: Cell<bool>,
     unread: Cell<bool>,
+    /// How many seconds it takes to say who else holds a lease.
+    reads_for: Cell<u64>,
     held: Cell<bool>,
     began: Instant,
     /// When it was taken and given back, in seconds.
@@ -29,6 +31,7 @@ impl Plane {
             renewal: Cell::new(Renewal::Kept),
             waiting: Cell::new(false),
             unread: Cell::new(false),
+            reads_for: Cell::new(0),
             held: Cell::new(false),
             began: Instant::now(),
             log: RefCell::default(),
@@ -66,6 +69,7 @@ impl Leases for Plane {
         Ok(())
     }
     async fn held_by_other(&self, _: [&str; 2], _: &str) -> Result<Option<i64>, ()> {
+        sleep(Duration::from_secs(self.reads_for.get())).await;
         match self.unread.get() {
             true => Err(()),
             // Whoever waits has its turn once this worker gives the lease back.
@@ -209,6 +213,29 @@ async fn one_begins_beside_another_only_while_the_lease_outlasts_it() {
         let taken = plane.log.borrow().iter().filter(|l| l.0 == "taken").count();
         assert_eq!(taken, 1 + usize::from(began == 60), "asked at {asks}");
         assert!(!plane.held.get());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn none_begins_beside_another_once_the_lease_is_lost_while_it_asks() {
+    for (renewal, began) in [(Renewal::Kept, 11), (Renewal::Lost, 60)] {
+        let (plane, stop) = (Plane::new(), watch::Sender::new(false));
+        plane.renewal.set(renewal);
+        let host = Host::new(&plane, &stop);
+        // Asks from 9 to 11, while the first pass's renewal at 10 has its answer.
+        let second = async {
+            sleep(Duration::from_secs(9)).await;
+            plane.reads_for.set(2);
+            let asked =
+                async { while host.pass("b", Some(("y", 3)), 0, 1).await != Admitted::Ran(()) {} };
+            let quick = async {
+                sleep(Duration::from_secs(3)).await;
+                plane.reads_for.set(0);
+            };
+            tokio::join!(asked, quick);
+        };
+        tokio::join!(host.pass("a", Some(("x", 3)), 0, 60), second);
+        assert_eq!(host.began("b"), began);
     }
 }
 

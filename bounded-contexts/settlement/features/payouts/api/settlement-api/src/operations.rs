@@ -67,15 +67,35 @@ const JOB: &str = concat!(
     " FROM settlement_payout_reconciliation_jobs WHERE job_id = $1 AND ($2 IS NULL OR payload->>'accountId' = $2)"
 );
 
-/// How a filter narrows the list: to one status, or to payouts Stripe has not named. A word that is
-/// no filter narrows nothing.
-fn narrowed(filter: Option<&str>) -> (Option<&'static str>, bool) {
-    match filter {
-        Some("in-transit") => (Some("in-transit"), false),
-        Some("failed") => (Some("failed"), false),
-        Some("stale-requested") => (Some("requested"), false),
-        Some("missing-provider-reference") => (None, true),
-        _ => (None, false),
+/// How the list is narrowed: to one status, or to payouts Stripe has not named.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Filter {
+    All,
+    InTransit,
+    Failed,
+    StaleRequested,
+    Unnamed,
+}
+
+impl Filter {
+    /// A word that is no filter narrows nothing.
+    fn read(word: Option<&str>) -> Self {
+        match word {
+            Some("in-transit") => Self::InTransit,
+            Some("failed") => Self::Failed,
+            Some("stale-requested") => Self::StaleRequested,
+            Some("missing-provider-reference") => Self::Unnamed,
+            _ => Self::All,
+        }
+    }
+
+    const fn status(self) -> Option<&'static str> {
+        match self {
+            Self::InTransit => Some("in-transit"),
+            Self::Failed => Some("failed"),
+            Self::StaleRequested => Some("requested"),
+            Self::All | Self::Unnamed => None,
+        }
     }
 }
 
@@ -86,19 +106,7 @@ pub async fn unfinished(
     filter: Option<&str>,
     limit: i64,
 ) -> Result<Value, DbError> {
-    let (status, is_unnamed) = narrowed(filter);
-    let rows = db
-        .query(
-            UNFINISHED,
-            &[
-                (&account, Type::TEXT),
-                (&status, Type::TEXT),
-                (&is_unnamed, Type::BOOL),
-                (&limit, Type::INT8),
-            ],
-        )
-        .await?;
-    let payouts = objects(&rows)?;
+    let payouts = listed(db, account, Filter::read(filter), limit).await?;
     let attention = attention(&payouts, milliseconds(&now())?)?;
     let count = payouts.len();
     Ok(json!({
@@ -109,15 +117,25 @@ pub async fn unfinished(
     }))
 }
 
-/// The payouts a run is to look at, of one account.
-pub async fn due(db: &mut Session, account: &str, limit: i64) -> Result<Vec<Value>, DbError> {
+/// `listPayoutsNeedingReconciliation`: of every account where none is given.
+pub async fn listed(
+    db: &mut Session,
+    account: Option<&str>,
+    filter: Filter,
+    limit: i64,
+) -> Result<Vec<Value>, DbError> {
     let params: [Param<'_>; 4] = [
         (&account, Type::TEXT),
-        (&None::<&str>, Type::TEXT),
-        (&false, Type::BOOL),
+        (&filter.status(), Type::TEXT),
+        (&(filter == Filter::Unnamed), Type::BOOL),
         (&limit, Type::INT8),
     ];
     objects(&db.query(UNFINISHED, &params).await?)
+}
+
+/// The payouts a run is to look at, of one account.
+pub async fn due(db: &mut Session, account: &str, limit: i64) -> Result<Vec<Value>, DbError> {
+    listed(db, Some(account), Filter::All, limit).await
 }
 
 fn is_unnamed(payout: &Value) -> bool {
@@ -182,6 +200,11 @@ pub async fn runs(db: &mut Session, limit: i64) -> Result<Value, DbError> {
     whole(db, RUNS, &[(&limit, Type::INT8)]).await
 }
 
+/// The last runs, as they are.
+pub async fn last_runs(db: &mut Session, limit: i64) -> Result<Vec<Value>, DbError> {
+    objects(&db.query(RUNS, &[(&limit, Type::INT8)]).await?)
+}
+
 /// `GET /payouts/provider-idempotency`: of every account where none is given.
 pub async fn keys(db: &mut Session, account: Option<&str>, limit: i64) -> Result<Value, DbError> {
     whole(db, KEYS, &[(&account, Type::TEXT), (&limit, Type::INT8)]).await
@@ -242,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_filter_names_a_status_or_payouts_without_a_reference() {
-        for (filter, read) in [
+        for (word, read) in [
             (None, (None, false)),
             (Some("all"), (None, false)),
             (Some("Failed"), (None, false)),
@@ -251,7 +274,12 @@ mod tests {
             (Some("stale-requested"), (Some("requested"), false)),
             (Some("missing-provider-reference"), (None, true)),
         ] {
-            assert_eq!(narrowed(filter), read, "{filter:?}");
+            let filter = Filter::read(word);
+            assert_eq!(
+                (filter.status(), filter == Filter::Unnamed),
+                read,
+                "{word:?}"
+            );
         }
     }
 

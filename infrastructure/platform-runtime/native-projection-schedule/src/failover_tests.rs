@@ -122,6 +122,7 @@ impl Host for Storm<'_> {
                     checkpoint: 5,
                     processed: 0,
                 })],
+                waits: false,
             }),
             _ => RunReply::Contended,
         }

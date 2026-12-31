@@ -9,6 +9,7 @@ import {
   authUcpOAuthConsentSchemaMigrations,
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
+  CIMD_FETCH_DEADLINE_MS,
   CIMD_RESPONSE_MAX_BYTES,
   UCP_OAUTH_SUPPORTED_SCOPES,
   type UcpOAuthRoutesOptions,
@@ -2770,7 +2771,12 @@ function createOAuthOptions(overrides: Partial<Parameters<typeof createUcpOAuthR
   } as unknown as Parameters<typeof createUcpOAuthRoutes>[0];
 }
 
-function createAuthorizationCodeDb() {
+function createAuthorizationCodeDb(
+  options: Readonly<{
+    rateLimitAttempts?: number;
+    rateLimitAttemptsByKey?: Readonly<Record<string, number>>;
+  }> = {},
+) {
   const codes = new Map<string, Record<string, unknown>>();
   const clients = new Map<string, Record<string, unknown>>();
   const consents = new Map<string, Record<string, unknown>>();
@@ -2788,6 +2794,18 @@ function createAuthorizationCodeDb() {
       consumeHook = hook;
     },
     async query<Row = Record<string, unknown>>(text: string, values: readonly unknown[] = []) {
+      if (text.includes("INSERT INTO auth_attempt_counts")) {
+        const keys = values[0] as readonly string[];
+        return {
+          rows: keys.map((limit_key) => ({
+            limit_key,
+            attempts: options.rateLimitAttemptsByKey?.[limit_key] ?? options.rateLimitAttempts ?? 1,
+            retry_after_seconds: 60,
+          })) as Row[],
+          rowCount: keys.length,
+        };
+      }
+      if (text.includes("DELETE FROM auth_attempt_counts")) return { rows: [] as Row[], rowCount: 0 };
       if (text.includes("clock_timestamp()")) {
         return { rows: [{ now: new Date().toISOString() }] as Row[], rowCount: 1 };
       }
@@ -3060,8 +3078,11 @@ function largestValidClientIdMetadata() {
   return { clientId, redirectUris, body };
 }
 
-async function consentFixture(redirectUri = "https://agent.example/callback") {
-  const db = createAuthorizationCodeDb();
+async function consentFixture(
+  redirectUri = "https://agent.example/callback",
+  db = createAuthorizationCodeDb(),
+  overrides: Partial<Parameters<typeof createUcpOAuthRoutes>[0]> = {},
+) {
   const base = createOAuthOptions();
   let currentActor: Awaited<ReturnType<typeof base.resolveActor>> = actor;
   const options = createOAuthOptions({
@@ -3071,6 +3092,7 @@ async function consentFixture(redirectUri = "https://agent.example/callback") {
       auth: { ...base.auth.auth, hashSecret: (value) => createHash("sha256").update(value).digest("hex") },
     },
     resolveActor: async () => currentActor,
+    ...overrides,
   });
   const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
   const registration = await registerClient(app, {
@@ -3121,11 +3143,295 @@ async function consentFixture(redirectUri = "https://agent.example/callback") {
   };
 }
 
-function registerClient(app: Hono, metadata: Readonly<Record<string, unknown>>) {
+it("limits anonymous OAuth registrations by client address before storing a client", async () => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 121 });
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({ auth: { ...base.auth, db } });
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+  const response = await registerClient(
+    app,
+    { redirect_uris: ["https://agent.example/callback"], scope: "account:manage" },
+    { "X-Forwarded-For": "198.51.100.20" },
+  );
+
+  expect(response.status).toBe(429);
+  await expect(response.json()).resolves.toEqual({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(response.headers.get("Retry-After")).toBeTruthy();
+  expect(db.clients.size).toBe(0);
+});
+
+it("limits OAuth authorization address resolution by client address", async () => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 61 });
+  const fetchClientIdMetadata = vi.fn(async () => ({}));
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({
+    auth: { ...base.auth, db },
+    fetchClientIdMetadata,
+  });
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+  const response = await app.request(
+    authorizeUrl({
+      clientId: "https://client.example/.well-known/oauth-client",
+      redirectUri: "https://agent.example/callback",
+      scope: "account:manage",
+      challenge: pkceChallenge("rate-limit-verifier"),
+    }),
+    { headers: { "X-Forwarded-For": "198.51.100.21" } },
+  );
+
+  expect(response.status).toBe(429);
+  await expect(response.json()).resolves.toEqual({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(response.headers.get("Retry-After")).toBeTruthy();
+  expect(fetchClientIdMetadata).not.toHaveBeenCalled();
+});
+
+it("limits consent reads by signed-in user and refuses before client metadata resolution", async () => {
+  const fetchClientIdMetadata = vi.fn(async () => ({}));
+  const db = createAuthorizationCodeDb({
+    rateLimitAttemptsByKey: {
+      [attemptCountKey("auth.ucp-oauth.consent.user", "user:user_1")]: 31,
+      [attemptCountKey("auth.ucp-oauth.consent.user", "user:user_2")]: 1,
+    },
+  });
+  const fixture = await consentFixture("https://agent.example/callback", db, { fetchClientIdMetadata });
+  const firstToken = await fixture.start();
+  const refused = await fixture.app.request(`/ucp/oauth/consent?consent_token=${firstToken}`);
+  expect(refused.status).toBe(429);
+  await expect(refused.json()).resolves.toMatchObject({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(refused.headers.get("Retry-After")).toBeTruthy();
+  expect(fetchClientIdMetadata).not.toHaveBeenCalled();
+
+  fixture.setActor({ ...actor, sessionId: "sess_2", userId: "user_2" });
+  const secondToken = await fixture.start();
+  const allowed = await fixture.app.request(`/ucp/oauth/consent?consent_token=${secondToken}`);
+  expect(allowed.status).toBe(200);
+});
+
+it("limits consent POST by client address before resolving the client", async () => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 61 });
+  const fetchClientIdMetadata = vi.fn(async () => ({}));
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({ auth: { ...base.auth, db }, fetchClientIdMetadata });
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+  const response = await app.request("/ucp/oauth/authorize", {
+    method: "POST",
+    body: new URLSearchParams({ consent_token: "unused", decision: "approve" }),
+    headers: {
+      Origin: "http://localhost",
+      "Sec-Fetch-Site": "same-origin",
+      "X-Forwarded-For": "198.51.100.22",
+    },
+  });
+  expect(response.status).toBe(429);
+  await expect(response.json()).resolves.toMatchObject({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(response.headers.get("Retry-After")).toBeTruthy();
+  expect(fetchClientIdMetadata).not.toHaveBeenCalled();
+});
+
+describe("exchanging an authorization code for the client it was made for", () => {
+  async function approvedCode() {
+    const f = await consentFixture();
+    const response = await f.decide(await f.start());
+    const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
+    const exchange = (client?: string) =>
+      f.app.request("/ucp/oauth/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://agent.example/callback",
+          code_verifier: "synthetic-verifier",
+          ...(client === undefined ? {} : { client_id: client }),
+        }),
+      });
+    return { ...f, exchange };
+  }
+
+  it("refuses another client and leaves the code to its own", async () => {
+    const f = await approvedCode();
+    const refused = await f.exchange("ocl_another");
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: "invalid_grant",
+      error_description: "Authorization code is invalid or expired.",
+    });
+    expect([...f.db.codes.values()].map((code) => code.consumed_at)).toEqual([null]);
+    expect((await f.exchange(f.clientId)).status).toBe(200);
+  });
+
+  it.each([undefined, "", " "])("serves a public client that leaves its client_id out: %j", async (client) => {
+    expect((await (await approvedCode()).exchange(client)).status).toBe(200);
+  });
+});
+
+it.each<Record<string, string>>([
+  { grant_type: "authorization_code", code: "unused", code_verifier: "unused" },
+  { grant_type: "refresh_token", refresh_token: "unused" },
+])("limits token requests by client address before looking at the grant: $grant_type", async (body) => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 301 });
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({ auth: { ...base.auth, db } });
+  const query = vi.spyOn(db, "query");
+  const rotate = vi.spyOn(options.linkedPlatformAuthorizations, "rotateRefreshToken");
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+  const refused = await app.request("/ucp/oauth/token", {
+    method: "POST",
+    body: new URLSearchParams(body),
+    headers: { "X-Forwarded-For": "198.51.100.23" },
+  });
+
+  expect(refused.status).toBe(429);
+  await expect(refused.json()).resolves.toEqual({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(refused.headers.get("Retry-After")).toBeTruthy();
+  expect(query).toHaveBeenCalledOnce();
+  expect(rotate).not.toHaveBeenCalled();
+});
+
+it("keeps every token answer out of caches", async () => {
+  const f = await consentFixture();
+  const exchange = (app: Hono, body: Record<string, string>) =>
+    app.request("/ucp/oauth/token", { method: "POST", body: new URLSearchParams(body) });
+  const approved = await f.decide(await f.start());
+  const issued = await exchange(f.app, {
+    grant_type: "authorization_code",
+    code: new URL(approved.headers.get("location")!).searchParams.get("code")!,
+    code_verifier: "synthetic-verifier",
+  });
+  const { refresh_token } = (await issued.clone().json()) as { refresh_token: string };
+  const base = createOAuthOptions();
+  const appWith = (db: unknown) =>
+    new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes(createOAuthOptions({ auth: { ...base.auth, db } as typeof base.auth })),
+    );
+  const failing = {
+    query: async () => {
+      throw new Error("database unavailable");
+    },
+  };
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const answers = [
+    issued,
+    await exchange(f.app, { grant_type: "refresh_token", refresh_token }),
+    await exchange(f.app, { grant_type: "refresh_token", refresh_token: "unknown" }),
+    await exchange(f.app, { grant_type: "password" }),
+    await exchange(appWith(createAuthorizationCodeDb({ rateLimitAttempts: 301 })), { grant_type: "refresh_token" }),
+    await exchange(appWith(failing), { grant_type: "refresh_token" }),
+  ];
+  quiet.mockRestore();
+  expect(answers.map(({ status, headers }) => [status, headers.get("Cache-Control"), headers.get("Pragma")])).toEqual(
+    [200, 200, 400, 400, 429, 500].map((status) => [status, "no-store", "no-cache"]),
+  );
+});
+
+describe("reading many client documents at once", () => {
+  function documents() {
+    const pending: (() => void)[] = [];
+    const options = createOAuthOptions({
+      fetchClientIdMetadata: (url) =>
+        new Promise((resolve) => {
+          pending.push(() =>
+            resolve({
+              client_id: url,
+              client_uri: "https://agent.example/.well-known/ucp",
+              redirect_uris: ["https://agent.example/callback"],
+              scope: "catalog:read",
+            }),
+          );
+        }),
+    });
+    const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+    const ask = async (count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        app.request(
+          authorizeUrl({
+            clientId: `https://agent.example/client-${i}.json`,
+            redirectUri: "https://agent.example/callback",
+            scope: "catalog:read",
+            challenge: pkceChallenge("synthetic-verifier"),
+          }),
+        ),
+      );
+    return { pending, ask };
+  }
+
+  it("reads 16 and starts the next one when a place is free", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pending, ask } = documents();
+      const answers = await ask(17);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(pending).toHaveLength(16);
+      pending[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pending).toHaveLength(17);
+      for (const answer of pending) answer();
+      expect((await Promise.all(answers)).map(({ status }) => status)).toEqual(Array(17).fill(302));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks to come back when no place is free in time, and gives every place back", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pending, ask } = documents();
+      const answers = await ask(16);
+      await vi.advanceTimersByTimeAsync(1);
+      answers.push(...(await ask(17)));
+      await vi.advanceTimersByTimeAsync(CIMD_FETCH_DEADLINE_MS);
+      expect(pending).toHaveLength(32);
+      const busy = await answers[32]!;
+      expect(busy.status).toBe(503);
+      expect(busy.headers.get("Retry-After")).toBe("5");
+      expect(await busy.json()).toEqual({
+        error: "temporarily_unavailable",
+        error_description: expect.any(String),
+      });
+      await vi.advanceTimersByTimeAsync(CIMD_FETCH_DEADLINE_MS);
+      expect((await Promise.all(answers.slice(0, 32))).map(({ status }) => status)).toEqual(Array(32).fill(400));
+
+      const later = await ask(16);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pending).toHaveLength(48);
+      for (const answer of pending) answer();
+      expect((await Promise.all(later)).map(({ status }) => status)).toEqual(Array(16).fill(302));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+function attemptCountKey(surface: string, key: string) {
+  return `${surface}:${createHash("sha256").update(key.trim()).digest("hex")}`;
+}
+
+function registerClient(
+  app: Hono,
+  metadata: Readonly<Record<string, unknown>>,
+  extraHeaders: Record<string, string> = {},
+) {
   return app.request("/ucp/oauth/register", {
     method: "POST",
     body: JSON.stringify(metadata),
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 }
 

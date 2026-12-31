@@ -58,6 +58,10 @@ Staging keeps rate limits active so deploy smoke exercises the same limiter beha
 | `auth.password-change.user-failures` | 5 wrong current passwords / 5 minutes |
 | `auth.password-change.ip-failures` | 5 wrong current passwords / 5 minutes |
 | `auth.register.ip` | 3 attempts / 1 hour |
+| `auth.ucp-oauth.register.ip` | 120 attempts / 1 hour |
+| `auth.ucp-oauth.authorize.ip` | 60 attempts / 1 minute |
+| `auth.ucp-oauth.token.ip` | 300 attempts / 1 minute |
+| `auth.ucp-oauth.consent.user` | 30 attempts / 1 minute |
 | `auth.magic-link.request.identifier` | 3 attempts / 1 hour |
 | `auth.magic-link.request.ip` | 10 attempts / 1 hour |
 | `auth.magic-link.consume.ip` | 10 attempts / 10 minutes |

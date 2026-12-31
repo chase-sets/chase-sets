@@ -125,6 +125,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalog-source-observation-run-status"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -185,10 +193,28 @@ dependencies = [
 name = "chase-sets-auth-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
+ "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
+ "chase-sets-owner-writes",
+ "chase-sets-projection-runner",
+ "ciborium",
+ "getrandom 0.4.4",
  "http",
+ "icu_normalizer",
+ "icu_properties",
+ "reqwest 0.12.28",
+ "ring",
+ "scrypt",
  "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -205,6 +231,16 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-auth-revocation-recovery-runner"
+version = "0.1.0"
+dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
@@ -259,9 +295,11 @@ version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
  "catalog-source-observation-list",
+ "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
+ "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
  "chase-sets-catalog-provider-scope-refresh-runner",
@@ -295,6 +333,14 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-catalog-item-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-measure-resolution-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
@@ -767,6 +813,7 @@ dependencies = [
 name = "chase-sets-identity-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chase-sets-api-mounts",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
@@ -774,11 +821,14 @@ dependencies = [
  "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "hmac",
  "http",
  "icu_normalizer",
  "icu_properties",
  "serde_json",
  "sha2 0.11.3",
+ "subtle",
  "url",
 ]
 
@@ -789,10 +839,12 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-inventory-channel-sku-rematch-runner",
+ "chase-sets-inventory-current-item",
  "chase-sets-inventory-import-batch-jobs-runner",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
+ "chase-sets-product-selection",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",
@@ -831,6 +883,15 @@ name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-inventory-current-item"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-inventory-order-reservation-runner",
  "serde_json",
 ]
 
@@ -900,8 +961,10 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-listing-terms",
  "chase-sets-event-store",
+ "chase-sets-inventory-current-item",
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-command-runner",
+ "chase-sets-marketplace-listing-moderation-runner",
  "chase-sets-marketplace-listing-runner",
  "chase-sets-marketplace-managed-offer-work-runner",
  "chase-sets-marketplace-offer-payment-authorization-runner",
@@ -913,11 +976,19 @@ dependencies = [
  "chase-sets-marketplace-review-sweeps-runner",
  "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-ordering-offer-order-admission",
+ "chase-sets-owner-writes",
+ "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
+ "chase-sets-product-selection",
  "chase-sets-projection-runner",
  "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
  "unicode-normalization",
  "unicode-properties",
@@ -1180,6 +1251,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-offer-order-admission"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-ordering-review-opportunity-runner"
 version = "0.1.0"
 dependencies = [
@@ -1216,8 +1297,10 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
  "http",
  "serde_json",
  "sha2 0.11.3",
@@ -1264,6 +1347,7 @@ dependencies = [
  "chase-sets-public-presence-api",
  "chase-sets-realtime-lease",
  "chase-sets-settlement-api",
+ "chase-sets-stripe",
  "corten-run",
  "futures-util",
  "http-body",
@@ -1308,6 +1392,7 @@ dependencies = [
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
+ "chase-sets-support-hold-collision-runner",
  "chase-sets-support-request-page-runner",
  "http",
  "serde_json",
@@ -1427,6 +1512,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-product-selection"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-projection-runner"
 version = "0.1.0"
 dependencies = [
@@ -1455,6 +1548,7 @@ dependencies = [
 name = "chase-sets-public-presence-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
@@ -1466,8 +1560,11 @@ dependencies = [
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-payout-policy-windows",
  "http",
+ "opentelemetry",
+ "ring",
  "serde_json",
  "sha2 0.11.3",
+ "tracing",
 ]
 
 [[package]]
@@ -1495,9 +1592,13 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-check-runner",
  "chase-sets-settlement-payout-policy-windows",
  "chase-sets-settlement-payout-runner",
+ "chase-sets-stripe",
  "http",
+ "icu_collator",
+ "icu_locale_core",
  "opentelemetry",
  "serde_json",
  "sha2 0.11.3",
@@ -1522,6 +1623,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-settlement-payout-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-runner",
+ "chase-sets-settlement-wallet-funding-source-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-settlement-payout-policy-windows"
 version = "0.1.0"
 dependencies = [
@@ -1535,6 +1647,35 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-wallet-funding-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-stripe"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-support-hold-collision-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1554,6 +1695,44 @@ dependencies = [
  "iana-time-zone",
  "num-traits",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "ciborium"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
+dependencies = [
+ "ciborium-io",
+ "ciborium-ll",
+ "serde",
+]
+
+[[package]]
+name = "ciborium-io"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
+
+[[package]]
+name = "ciborium-ll"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
+dependencies = [
+ "ciborium-io",
+ "half",
+]
+
+[[package]]
+name = "cipher"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
+dependencies = [
+ "block-buffer 0.12.3",
+ "crypto-common 0.2.2",
+ "inout",
 ]
 
 [[package]]
@@ -1632,6 +1811,12 @@ checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "crunchy"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypto-common"
@@ -1906,6 +2091,17 @@ dependencies = [
  "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "half"
+version = "2.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
+dependencies = [
+ "cfg-if",
+ "crunchy",
+ "zerocopy",
 ]
 
 [[package]]
@@ -2227,6 +2423,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inout"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
+dependencies = [
+ "hybrid-array",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2496,6 +2701,16 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "pbkdf2"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
+dependencies = [
+ "digest 0.11.3",
+ "hmac",
 ]
 
 [[package]]
@@ -2951,10 +3166,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
+name = "salsa20"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
+dependencies = [
+ "cfg-if",
+ "cipher",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "scrypt"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d87af57419b594aa23fa95f09f0e06d80d84ba01c26148c43844cad6ff4485f0"
+dependencies = [
+ "cfg-if",
+ "pbkdf2",
+ "salsa20",
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "serde"

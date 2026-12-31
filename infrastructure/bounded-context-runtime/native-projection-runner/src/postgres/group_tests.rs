@@ -1,5 +1,8 @@
-use super::{MemberPass, deferred, halted, valid};
-use crate::{Cascades, Replay};
+use super::{MemberPass, Members, declared, deferred, halted, valid};
+use crate::{
+    Cascades, Fact, Replay,
+    postgres::{Error, Handler, Projection},
+};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -89,6 +92,29 @@ fn a_blocked_order_stops_only_later_orders() {
     assert!(!halted(&orders, &[passed(0), passed(2)], 2));
     assert!(halted(&orders, &[passed(0), passed(2), passed(0)], 3));
     assert!(!halted(&orders, &[passed(0), passed(0), passed(0)], 3));
+}
+
+/// One member, in a group whose sources are independent or not.
+struct Of<const ORDER: u32, const INDEPENDENT: bool>;
+
+impl<const ORDER: u32, const INDEPENDENT: bool> Projection for Of<ORDER, INDEPENDENT> {
+    const REPLAY: Replay = if ORDER == 71 { ORDERING } else { PAYMENTS };
+    const ORDER: u32 = ORDER;
+    const INDEPENDENT: bool = INDEPENDENT;
+    async fn apply(&self, _: &mut Handler<'_>, _: &Fact) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_members_of_a_group_agree_on_whether_its_sources_are_independent() {
+    type Pair<const A: bool, const B: bool> = (Of<71, A>, Of<72, B>);
+    assert!(declared::<Pair<true, true>>() && declared::<Pair<false, false>>());
+    assert!(!declared::<Pair<true, false>>() && !declared::<Pair<false, true>>());
+    let independent = (Of::<71, true>, Of::<72, true>);
+    assert!(independent.members().iter().all(|m| m.independent));
+    let ordered = (Of::<71, false>, Of::<72, false>);
+    assert!(ordered.members().iter().all(|m| !m.independent));
 }
 
 #[test]

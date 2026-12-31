@@ -51,32 +51,40 @@ macro_rules! job {
     };
 }
 
+mod account;
 mod adjusting;
 mod adjustment;
 mod adjustments;
 mod asking;
+mod attention;
 mod collections;
+mod health;
 mod holds;
 #[cfg(test)]
 mod incumbent_tests;
 mod jobs;
 mod kept;
+mod notice;
 mod operations;
 mod operator;
 mod page;
 mod payouts;
 mod policies;
 mod prepaid;
+mod preview;
 mod readiness;
 mod reconciliation;
+mod reported;
 mod routes;
 mod rules;
 mod seller;
+mod setup;
 mod signals;
 mod status;
 mod wallet;
+mod webhook;
 
-pub use routes::CONTEXT;
+pub use routes::{ASKING_STRIPE, CONTEXT, WEBHOOK};
 
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, Param, Row, Session, column};
@@ -118,6 +126,15 @@ impl From<DbError> for Stop {
 
 fn not_found(message: &str) -> Stop {
     Stop::Refused(Answer::error(StatusCode::NOT_FOUND, "not_found", message))
+}
+
+/// How the domain's own errors are answered: as a wrong request.
+fn refused(message: &str) -> Stop {
+    Stop::Refused(Answer::error(
+        StatusCode::BAD_REQUEST,
+        "validation_failed",
+        message,
+    ))
 }
 
 /// `normalizeMoneyAmount`, in cents.
