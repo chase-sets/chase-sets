@@ -5,7 +5,6 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ts from "@chase-sets/typescript-compiler-api";
 import type { ProjectorHandlerContext } from "@chase-sets/event-core/projector";
-import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import {
   buildEventSubscriptionsFromManifest,
   type BcApiModule,
@@ -791,31 +790,6 @@ describe("bounded context subscription runner", () => {
       subscriptionVersion: 1,
       targetContextName: "checkout",
     });
-  });
-
-  it("reads a local projector's events in the page that fits their types", async () => {
-    const firstPage = async (eventType: string) => {
-      const pool = createMockPool();
-      const [runner] = resolveModuleSubscriptions([
-        {
-          contextName: "ordering",
-          module: { contextName: "ordering", buildSubscriptions: () => [] } as unknown as BcApiModule,
-          services: {},
-          pool: pool as never,
-          projectionHandlerSets: [
-            createProjectionHandlerSet({
-              projectionName: "ordering.order-projection",
-              handlers: { [eventType]: async () => undefined },
-            }),
-          ],
-        },
-      ]);
-      await runner!.runOnce();
-      return getReadAllCalls(pool)[0]?.limit;
-    };
-
-    expect(await firstPage("ordering.order.shipped")).toBe(100);
-    expect(await firstPage("ordering.order.created")).toBe(20);
   });
 
   it("does not let a same-named local projector resolve a cross-context declaration", () => {
@@ -3124,95 +3098,6 @@ describe("bounded context subscription runner", () => {
     expect(getCheckpointWriteCountStore(targetPool).get("inventory-catalog-item-projection:catalog:v1")).toBe(1);
     expect(targetSql.filter((sql) => sql.includes("INSERT INTO event_subscription_checkpoints"))).toHaveLength(1);
     expect(targetSql.filter((sql) => sql.includes("event_subscription_checkpoints:'"))).toHaveLength(1);
-  });
-
-  it("reads fewer events at a time when one of them may be large, unless it sets its own page", async () => {
-    const firstPage = async (
-      subscription: Readonly<{ handled: readonly string[]; eventTypes?: readonly string[]; batchSize?: number }>,
-    ) => {
-      const sourcePool = createMockPool();
-      const runner = createSubscriptionRunner("settlement", createMockPool() as never, sourcePool as never, {
-        subscriptionName: "settlement.order-projection",
-        sourceContextName: "ordering",
-        projectionName: "settlement-order-projection",
-        subscriptionVersion: 1,
-        handlers: Object.fromEntries(subscription.handled.map((eventType) => [eventType, async () => undefined])),
-        ...(subscription.eventTypes ? { eventTypes: subscription.eventTypes } : {}),
-        ...(subscription.batchSize === undefined ? {} : { batchSize: subscription.batchSize }),
-      });
-      await runner.runOnce();
-      return { limit: getReadAllCalls(sourcePool)[0]?.limit, checkpointBatchSize: runner.checkpointBatchSize };
-    };
-    const small = "ordering.order.shipped";
-    const large = "ordering.order.created";
-
-    expect(await firstPage({ handled: [small], eventTypes: [small] })).toEqual({
-      limit: 100,
-      checkpointBatchSize: 100,
-    });
-    // Checkpoints are saved as often as before: after every page, and within one only as configured.
-    expect(await firstPage({ handled: [large], eventTypes: [small, large] })).toEqual({
-      limit: 20,
-      checkpointBatchSize: 100,
-    });
-    expect(await firstPage({ handled: [small, large] })).toMatchObject({ limit: 20 });
-    // No handler and no type reads every type of the source.
-    expect(await firstPage({ handled: [] })).toMatchObject({ limit: 20 });
-    expect(await firstPage({ handled: [], eventTypes: [] })).toMatchObject({ limit: 20 });
-    expect(await firstPage({ handled: [large], batchSize: 100 })).toMatchObject({ limit: 100 });
-    expect(await firstPage({ handled: [small], batchSize: 7 })).toEqual({ limit: 7, checkpointBatchSize: 7 });
-  });
-
-  it.each([
-    ["before", 21],
-    ["on", 20],
-    ["after", 19],
-  ])("applies every event once when a page ends %s a large event", async (_where, largeAt) => {
-    const sourcePool = createMockPool();
-    const targetPool = createMockPool();
-    const key = "settlement-order-projection:ordering:v1";
-    const largePayload = { lines: "x".repeat(1024 * 1024 - 12) };
-    sourceEventsByPool.set(sourcePool, [
-      ...Array.from({ length: 41 }, (_, index) => {
-        const position = index + 1;
-        return position === largeAt
-          ? createStoredEvent(String(position), "ordering.order.created", largePayload, `ordering.order-${position}`)
-          : createStoredEvent(String(position), "ordering.order.shipped", {}, `ordering.order-${position}`);
-      }),
-      // An event the subscription does not read: only a page that is not full may pass over it.
-      createStoredEvent("42", "ordering.order.noted", {}, "ordering.order-42"),
-    ]);
-    const seen: string[] = [];
-    const record = async (event: { globalPosition: string }) => {
-      seen.push(event.globalPosition);
-    };
-    const runner = createSubscriptionRunner("settlement", targetPool as never, sourcePool as never, {
-      subscriptionName: "settlement.order-projection",
-      sourceContextName: "ordering",
-      projectionName: "settlement-order-projection",
-      subscriptionVersion: 1,
-      handlers: { "ordering.order.created": record, "ordering.order.shipped": record },
-    });
-
-    const passes = [await runner.runOnce(), await runner.runOnce(), await runner.runOnce()];
-
-    expect(passes.map((pass) => [pass.processed, pass.lastGlobalPosition])).toEqual([
-      [20, "20"],
-      [20, "40"],
-      [1, "42"],
-    ]);
-    expect(getReadAllCalls(sourcePool).map((read) => [read.afterGlobalPosition, read.limit])).toEqual([
-      ["0", 20],
-      ["20", 20],
-      ["40", 20],
-    ]);
-    expect(seen).toEqual(Array.from({ length: 41 }, (_, index) => String(index + 1)));
-    expect(getCheckpointStore(targetPool).get(key)).toBe("42");
-    expect(runner.getStatus()).toMatchObject({
-      lastGlobalPosition: "42",
-      outstandingEventCount: "0",
-      state: "caught-up",
-    });
   });
 
   it("uses checkpoint batch size as the projection transaction chunk boundary", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createProjectionHandlerSet, createTransactionalProjectorHandlerMap } from "./projector";
+import { createTransactionalProjectorHandlerMap } from "./projector";
 import { buildTransportEvent } from "./test-support";
 import type { TransportEvent } from "./transport";
 
@@ -37,22 +37,5 @@ describe("transactional projection handlers", () => {
     await handlers["catalog.catalog-item.published"]?.(event, { db, throwIfLeaseLost, readSourceStreamHistory });
     expect(handler).toHaveBeenLastCalledWith(event, { db, throwIfLeaseLost, readSourceStreamHistory });
     expect(await readSourceStreamHistory()).toEqual([event]);
-  });
-
-  it("leaves the page to the runner unless a handler set names its own", () => {
-    const handlers = { "catalog.catalog-item.published": async () => undefined };
-
-    const unset = createProjectionHandlerSet({ projectionName: "catalog.item-projection", handlers });
-    expect("batchSize" in unset).toBe(false);
-    expect(unset.checkpointBatchSize).toBe(100);
-
-    const own = createProjectionHandlerSet({ projectionName: "catalog.item-projection", handlers, batchSize: 7 });
-    expect(own).toMatchObject({ batchSize: 7, checkpointBatchSize: 7 });
-    expect(
-      createProjectionHandlerSet({ projectionName: "catalog.item-projection", handlers, checkpointBatchSize: 1 }),
-    ).toMatchObject({ checkpointBatchSize: 1 });
-    expect(() =>
-      createProjectionHandlerSet({ projectionName: "catalog.item-projection", handlers, batchSize: 0 }),
-    ).toThrow("batchSize must be a positive integer.");
   });
 });

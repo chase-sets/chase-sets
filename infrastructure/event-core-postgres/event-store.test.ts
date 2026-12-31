@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import { EVENT_STORE_READ_ALL_PAGE_SIZE_BOUNDARIES } from "@chase-sets/event-core/test-support";
@@ -7,16 +5,12 @@ import * as observability from "@chase-sets/observability";
 import {
   DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL,
   DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_SOURCE,
-  EVENT_STORE_CATCH_UP_PAGE_SIZE,
-  EVENT_STORE_LARGE_EVENT_CATCH_UP_PAGE_SIZE,
   EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES,
   EVENT_STORE_MAX_PAYLOAD_BYTES,
   EVENT_STORE_READ_PAGE_SIZE_DEFAULT,
   EVENT_STORE_READ_PAGE_SIZE_LIMIT,
   EVENT_STORE_WAKE_NOTIFICATION_KIND,
   createPostgresEventStore,
-  eventStoreCatchUpPageSize,
-  eventStoreMaxPayloadBytes,
   parseEventStoreWakeNotificationEnvelope,
   serializeEventStoreWakeNotificationEnvelope,
   type EventStoreWakeNotificationEnvelope,
@@ -250,38 +244,6 @@ describe("postgres event store", () => {
         details: { maxPayloadBytes: EVENT_STORE_MAX_PAYLOAD_BYTES },
       });
     }
-  });
-
-  it("gives a reader the shorter page exactly when one of its event types may be large", () => {
-    const ordinary = EVENT_STORE_CATCH_UP_PAGE_SIZE;
-    const short = EVENT_STORE_LARGE_EVENT_CATCH_UP_PAGE_SIZE;
-    expect([ordinary, short]).toEqual([100, 20]);
-
-    // Every type the store lists, read from the list itself, so that a type added there is covered here.
-    const source = readFileSync(path.join(import.meta.dirname, "event-store.ts"), "utf8");
-    const listed = source
-      .split("const LARGE_EVENT_TYPES")[1]!
-      .split("]);")[0]!
-      .split('"')
-      .filter((_, index) => index % 2 === 1);
-    expect(listed).toContain("ordering.order.created");
-    for (const eventType of listed) {
-      expect(eventStoreMaxPayloadBytes(eventType), eventType).toBe(EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES);
-      expect(eventStoreCatchUpPageSize([eventType]), eventType).toBe(short);
-      expect(eventStoreCatchUpPageSize(["catalog.catalog-item.published", eventType]), eventType).toBe(short);
-    }
-
-    for (const eventType of ["checkout.session.started", "catalog.catalog-item.published", "toString"]) {
-      const page = eventStoreMaxPayloadBytes(eventType) === EVENT_STORE_MAX_PAYLOAD_BYTES ? ordinary : short;
-      expect(eventStoreCatchUpPageSize([eventType]), eventType).toBe(page);
-    }
-    expect(eventStoreCatchUpPageSize(["catalog.catalog-item.published", "catalog.catalog-item.archived"])).toBe(
-      ordinary,
-    );
-
-    // A reader that names no type reads every type.
-    expect(eventStoreCatchUpPageSize(undefined)).toBe(short);
-    expect(eventStoreCatchUpPageSize([])).toBe(short);
   });
 
   it("appends on a caller-owned transaction without beginning, committing, or releasing it", async () => {

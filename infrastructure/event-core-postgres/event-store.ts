@@ -90,8 +90,9 @@ export const POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES = 7_999;
 export const EVENT_STORE_READ_PAGE_SIZE_DEFAULT = EVENT_STORE_READ_PAGE_SIZE_MAX;
 export const EVENT_STORE_READ_PAGE_SIZE_LIMIT = EVENT_STORE_READ_PAGE_SIZE_MAX;
 // Bounds the payload portion of a full 500-event catch-up page to about 32 MiB, except for the
-// events in `LARGE_EVENT_TYPES`. A reader that may meet those takes fewer events at a time; see
-// `eventStoreCatchUpPageSize`.
+// events in `LARGE_EVENT_TYPES`. Those are not bounded by the page yet: carts are still held back
+// by `checkout.session.started`, which has this limit. Before it may be larger, a page has to end
+// earlier when it holds such events.
 export const EVENT_STORE_MAX_PAYLOAD_BYTES = 64 * 1024;
 /** The limit of the events in `LARGE_EVENT_TYPES`. */
 export const EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES = 1024 * 1024;
@@ -116,20 +117,6 @@ const LARGE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "payments.payment-fraud-review-opened",
   "payments.payment-fraud-review-closed",
 ]);
-/** The events a catch-up reader takes at a time when none of them can be one of `LARGE_EVENT_TYPES`. */
-export const EVENT_STORE_CATCH_UP_PAGE_SIZE = 100;
-/** The same when one can: a page of the largest events is then about 20 MiB of JSON, not about 100. */
-export const EVENT_STORE_LARGE_EVENT_CATCH_UP_PAGE_SIZE = 20;
-
-/**
- * The events a catch-up reader of these types takes at a time. A reader that names no type reads
- * every type, and so can meet a large event.
- */
-export function eventStoreCatchUpPageSize(eventTypes: readonly string[] | undefined): number {
-  return !eventTypes?.length || eventTypes.some((eventType) => LARGE_EVENT_TYPES.has(eventType))
-    ? EVENT_STORE_LARGE_EVENT_CATCH_UP_PAGE_SIZE
-    : EVENT_STORE_CATCH_UP_PAGE_SIZE;
-}
 // Appenders take the shared side; catch-up horizon reads take the exclusive
 // side. Every canonical writer and global-position reader uses this same key.
 export const EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY = "-8041932795057830931";

@@ -30,8 +30,6 @@ import type { GlobalPosition } from "@chase-sets/event-core/storage";
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
-  EVENT_STORE_CATCH_UP_PAGE_SIZE,
-  eventStoreCatchUpPageSize,
   isPgRetryableTransientError,
   runInProjectionCascadeContext,
   type PgTransactionalPool,
@@ -554,15 +552,9 @@ export function createSubscriptionRunner(
   subscription: BcEventSubscription,
 ): ContextSubscriptionRunner {
   const sourceEventStore = createPostgresEventStore({ pool: sourcePool });
-  const subscriptionEventTypes = subscription.eventTypes ?? Object.keys(subscription.handlers).sort();
-  // A page is shorter when it can hold large events, unless the subscription sets its own.
-  const batchSize = subscription.batchSize ?? eventStoreCatchUpPageSize(subscriptionEventTypes);
+  const batchSize = subscription.batchSize ?? 100;
   const handlerKind = subscription.handlerKind ?? "projection";
-  // The shorter page does not change how often a checkpoint is saved: one is saved after every page.
-  const configuredCheckpointBatchSize = Math.max(
-    1,
-    subscription.checkpointBatchSize ?? subscription.batchSize ?? EVENT_STORE_CATCH_UP_PAGE_SIZE,
-  );
+  const configuredCheckpointBatchSize = Math.max(1, subscription.checkpointBatchSize ?? batchSize);
   const checkpointBatchSize =
     handlerKind === "reaction"
       ? Math.min(configuredCheckpointBatchSize, REACTION_CHECKPOINT_BATCH_SIZE)
@@ -577,6 +569,7 @@ export function createSubscriptionRunner(
     subscription.checkpointBatchSize !== undefined &&
     checkpointBatchSize > 1 &&
     subscription.projectionCascadeChunkSize !== undefined;
+  const subscriptionEventTypes = subscription.eventTypes ?? Object.keys(subscription.handlers).sort();
   const nativeHost = subscription.nativeHost === true;
   // A group the native host applies registers no handlers, and so cannot be applied here.
   if (
