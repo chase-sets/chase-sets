@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
+import { DB_TEST_GROUPS } from "./db-test-groups.mjs";
 import { SUBCOMMANDS } from "./ops.mjs";
 import {
   MAX_LOG_BYTES,
@@ -324,28 +325,97 @@ describe("sharded DB observation", () => {
     }
   });
 
+  // The platform API partitions run apart, and so do those of any other split workspace.
+  const partitioned = {
+    ...sharded,
+    topology: "two-api-three-other/v1",
+    workspacePartitions: new Map([
+      [api, ["test:db:1", "test:db:2"]],
+      [extra, ["test:db:1", "test:db:2"]],
+    ]),
+  };
+  const partLog = (...parts) => {
+    const entry = summary(parts.map(([name]) => name));
+    entry.tasks.forEach((task, index) => (task.script = parts[index][1] ?? "test:db"));
+    return `RUN_WORKSPACES_SUMMARY ${JSON.stringify(entry)}`;
+  };
+
+  function partitionedSource() {
+    const data = splitSource();
+    const names = ["api-1", "api-2", "other-1", "other-2", "other-3"];
+    data.jobs = names.map((name, index) => ({ ...data.jobs[0], id: index + 1, name: `DB Profile Tests (${name})` }));
+    data.logs = [
+      partLog([api, "test:db:1"]),
+      partLog([api, "test:db:2"]),
+      partLog([extra, "test:db:1"], [workspaceName]),
+      partLog([extra, "test:db:2"]),
+      partLog([third]),
+    ];
+    return data;
+  }
+
+  it("adds each workspace's partitions from separate jobs into one duration", async () => {
+    const result = await collectDbDurationJobs({ ...partitioned, fetchImpl: github(partitionedSource()) });
+    expect(result.status).toBe("complete");
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs[0].tasks).toBeUndefined();
+    expect(result.jobs[0]).toMatchObject({
+      topology: partitioned.topology,
+      sources: [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }, { jobId: 4 }, { jobId: 5 }],
+      workspaces: { [api]: 480000, [workspaceName]: 240000, [extra]: 480000, [third]: 240000 },
+    });
+  });
+
+  it.each([
+    ["a missing partition", 3, partLog([workspaceName])],
+    ["a repeated partition", 3, partLog([extra, "test:db:1"])],
+    ["an unknown partition", 3, partLog([extra, "test:db:3"])],
+    ["a repeated API partition", 1, partLog([api, "test:db:1"])],
+  ])("excludes an observation with %s", async (_label, index, replacement) => {
+    const data = partitionedSource();
+    data.logs[index] = replacement;
+    const result = await collectDbDurationJobs({ ...partitioned, fetchImpl: github(data) });
+    expect(result).toMatchObject({ status: "complete", jobs: [] });
+    expect(result.excluded).toMatchObject([{ reason: "incomplete-or-overlapping-db-group" }]);
+  });
+
+  it.each([
+    ["only some DB jobs", (jobs) => jobs.slice(2, 4)],
+    ["only the Discovery proof", (jobs) => [{ ...jobs[0], name: "DB Profile Tests (discovery-parity)" }]],
+  ])("excludes a run that started %s without reading a log", async (_label, select) => {
+    const data = partitionedSource();
+    data.jobs = select(data.jobs);
+    const fetchImpl = github(data);
+    const result = await collectDbDurationJobs({ ...partitioned, fetchImpl });
+    expect(result).toMatchObject({
+      status: "complete",
+      jobs: [],
+      excluded: [{ runId: 101, reason: "scoped-db-jobs" }],
+    });
+    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toEqual([]);
+  });
+
   it("reads the job names the Platform PR matrix produces by default, from the day it was split", async () => {
     const job = parse(await readFile(".github/workflows/platform-pr.yml", "utf8")).jobs["db-tests"];
-    const groups = JSON.parse(job.strategy.matrix["db-workspace-group"].match(/&& '(\[[^']+\])'/)[1]);
-    const data = shardedSource();
-    expect(groups.map((group) => job.name.replace("${{ matrix.db-workspace-group }}", group))).toEqual(
-      data.jobs.map(({ name }) => name),
-    );
-    const byDefault = { ...sharded, topology: undefined };
+    const data = partitionedSource();
+    expect(
+      [...DB_TEST_GROUPS.keys()].map((group) => job.name.replace("${{ matrix.db-workspace-group }}", group)),
+    ).toEqual(data.jobs.map(({ name }) => name));
+    const byDefault = { ...partitioned, topology: undefined };
     const observed = await collectDbDurationJobs({ ...byDefault, fetchImpl: github(data) });
-    expect(observed.topology).toBe(sharded.topology);
+    expect(observed.topology).toBe(partitioned.topology);
     expect(observed.jobs).toHaveLength(1);
 
     const fetchImpl = github(data);
     const result = await collectDbDurationJobs({
       ...byDefault,
       createdAfter: undefined,
-      checkedAt: "2026-12-31T00:00:00Z",
+      checkedAt: "2027-01-01T00:00:00Z",
       fetchImpl,
     });
     expect(result).toMatchObject({ status: "complete", jobs: [], excluded: [] });
     const created = fetchImpl.mock.calls.map(([url]) => new URL(url).searchParams.get("created")).filter(Boolean);
-    expect(created).toEqual(["2026-12-30T00:00:00.000Z..2026-12-31T00:00:00.000Z"]);
+    expect(created).toEqual(["2026-12-31T00:00:00.000Z..2027-01-01T00:00:00.000Z"]);
   });
 
   it("excludes a scoped run from its shards without reading the API log", async () => {

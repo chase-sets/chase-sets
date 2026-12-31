@@ -291,6 +291,7 @@ const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$
 // shipped runtime. scripts/e2e-suites.mjs selects the Corten admin and marketplace browser jobs for the Playwright config.
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
 const schedulerOwnedArtifacts = new Set([
+  "scripts/db-test-groups.mjs",
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",
   "scripts/workspace-test-duration-hints-v1.json",
