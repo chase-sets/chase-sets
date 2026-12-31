@@ -3879,6 +3879,8 @@ name = "chase-sets-stripe"
 version = "0.1.0"
 dependencies = [
  "reqwest",
+ "ring",
+ "serde",
  "serde_json",
 ]
 

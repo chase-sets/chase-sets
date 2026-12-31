@@ -11,6 +11,7 @@ mod disputes;
 mod payouts;
 mod refunds;
 mod standing;
+mod webhooks;
 
 /// Answers each call with the next of `replies`, and returns what `ask` made of them
 /// and what each call sent. Every reply must be asked for.
@@ -216,6 +217,7 @@ async fn an_account_is_read_by_the_interface_it_was_created_with() {
                 base: stripe.base.clone(),
                 key: stripe.key.clone(),
                 accounts: AccountsApi::default(),
+                connect: None,
             }
             .with_accounts(accounts);
             assert_eq!(stripe.accounts(), accounts);

@@ -13,7 +13,7 @@ use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNIN
 use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
-use chase_sets_stripe::{Stripe, accounts::AccountsApi, key_kind};
+use chase_sets_stripe::{Stripe, accounts::AccountsApi, key_kind, webhooks::Secrets};
 use corten::http::Method;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -56,6 +56,10 @@ const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 /// Which of Stripe's interfaces the payout accounts are kept with, as the TypeScript API is told it.
 const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
 const ASKING_STRIPE: &[&[(Method, &str)]] = &[chase_sets_settlement_api::ASKING_STRIPE];
+/// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
+/// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
+const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
+const CONNECT_SECRETS_BEFORE: &str = "STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS";
 /// The same of requests that are set apart by what they ask.
 const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
@@ -280,7 +284,14 @@ impl Config {
                     Some(name) => AccountsApi::named(&name).ok_or(StripeRefused::Accounts)?,
                 };
                 let stripe = stripe(&key, base.as_deref(), publishable.as_deref(), is_production)?;
-                Ok(stripe.with_accounts(accounts))
+                let stripe = stripe.with_accounts(accounts);
+                let Some(secret) = set(CONNECT_SECRET) else {
+                    return Ok(stripe);
+                };
+                let before = set(CONNECT_SECRETS_BEFORE).unwrap_or_default();
+                let before = before.split(',').map(str::trim);
+                let secrets = before.filter(|secret| !secret.is_empty());
+                Ok(stripe.hearing(Secrets::new(std::iter::once(&*secret).chain(secrets))))
             })
             .transpose()
             .map_err(ConfigRefused::Stripe)?;
@@ -292,6 +303,10 @@ impl Config {
             for asked in ASKED_OF_STRIPE {
                 ownership.take_over(asked);
             }
+        }
+
+        if stripe.as_ref().and_then(Stripe::connect).is_none() {
+            ownership.hand_back(&Method::POST, chase_sets_settlement_api::WEBHOOK);
         }
 
         // The connector still refuses every server but the preview's own.
@@ -804,6 +819,21 @@ mod tests {
                 !["sk_", "rk_"].iter().any(|key| said.contains(key)),
                 "{more:?}"
             );
+        }
+        let secret = (CONNECT_SECRET, "whsec_fixture");
+        for (more, is_heard) in [
+            (&[secret][..], false),
+            (&[key], false),
+            (&[key, (CONNECT_SECRET, " ")], false),
+            (&[key, (CONNECT_SECRETS_BEFORE, "whsec_fixture")], false),
+            (&[key, secret], true),
+            (&[key, secret, (CONNECT_SECRETS_BEFORE, "whsec_1, ,")], true),
+        ] {
+            let more = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], more].concat();
+            let config = told(&more).unwrap();
+            let webhook = chase_sets_settlement_api::WEBHOOK;
+            assert_eq!(is_native(&config, &Method::POST, webhook), is_heard);
+            assert!(!format!("{config:?}").contains("whsec"), "{more:?}");
         }
         let production = ("DEPLOYMENT_ENVIRONMENT", "production");
         for (more, refused) in [

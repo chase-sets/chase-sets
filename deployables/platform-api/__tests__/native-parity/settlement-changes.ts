@@ -483,6 +483,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["platform_policy_documents", "policy_key, effective_from, updated_at, value::text, document_id"],
     ["platform_policy_document_history", "history_id"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "settlement");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

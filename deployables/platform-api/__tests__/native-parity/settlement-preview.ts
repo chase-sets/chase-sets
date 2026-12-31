@@ -26,8 +26,8 @@ const setup = `settlement.payout-readiness-${account}`;
 const asked = (amount: unknown): Row => ({ amount });
 const ten = asked("10.00");
 /** The words of a refusal at Stripe, which nobody is told and nobody logs. */
-const words = "parity-stripe-words";
-const refusal = (status: number): Reply => ({
+export const words = "parity-stripe-words";
+export const refusal = (status: number): Reply => ({
   status,
   body: { error: { code: "parity", message: `${words} ${reference}`, type: "invalid_request_error" } },
 });
@@ -65,7 +65,7 @@ async function has(bench: Bench, wallet: Row = {}, readiness: Row = {}) {
 }
 
 /** Stores events at the end of a stream, on both sides. */
-async function tell(bench: Bench, streamId: string, events: readonly (readonly [string, JsonObject])[]) {
+export async function tell(bench: Bench, streamId: string, events: readonly (readonly [string, JsonObject])[]) {
   const context = {
     tenantId: "tnt_identity",
     audit: { performedByUserId: id("usr", 9), forAccountId: account },
@@ -344,12 +344,12 @@ export async function reasons(bench: Bench) {
   bench.compare.note("a sale on hold", unavailable_reasons.includes("support-hold-active") ? null : "is not said");
 }
 
-const bank = { id: "ba_1", object: "bank_account", country: "US", currency: "usd", last4: "6789", status: "new" };
+export const bank = { id: "ba_1", object: "bank_account", country: "US", currency: "usd", last4: "6789", status: "new" };
 const active = { stripe_transfers: { status: "active" }, payouts: { status: "active" } };
 const recipient = (stripe_balance: Row) => ({ recipient: { capabilities: { stripe_balance } } });
 
 /** A seller's account that wants nothing, as each of Stripe's two interfaces tells of it. */
-const whole = {
+export const whole = {
   v1: {
     id: reference,
     object: "account",
@@ -396,7 +396,7 @@ const refresh = ["payout-setup-refresh-required"];
 const incomplete = ["payout-setup-incomplete", "provider-requirements-open"];
 
 /** What each interface says of an account, and what is in the way of a payout then. */
-const told = {
+export const told = {
   v1: [
     ["all is well", {}, []],
     ["nobody's name on it", { metadata: {} }, []],

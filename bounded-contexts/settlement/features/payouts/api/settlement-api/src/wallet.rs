@@ -146,14 +146,20 @@ pub async fn folded(db: &mut Session, account: &str) -> Result<(Wallet, i64), St
     loop {
         let after = version;
         let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
-        let events = db.query(HISTORY, &params).await.map_err(StoreError::Db)?;
-        for row in events {
-            let (next, kind, payload) = event(&row).map_err(StoreError::Db)?;
-            wallet
-                .apply(&kind, &payload)
-                .map_err(|_| StoreError::History)?;
-            version = next;
-        }
+        // A wallet's history can be long, so nothing of a page is kept once it is read.
+        let read = |rows: Vec<Row>| {
+            for row in &rows {
+                let (next, kind, payload) = event(row).map_err(StoreError::Db)?;
+                wallet
+                    .apply(&kind, &payload)
+                    .map_err(|_| StoreError::History)?;
+                version = next;
+            }
+            Ok::<_, StoreError>(())
+        };
+        db.query_into(HISTORY, &params, read)
+            .await
+            .map_err(StoreError::Db)??;
         if version == after {
             return Ok((wallet, version));
         }

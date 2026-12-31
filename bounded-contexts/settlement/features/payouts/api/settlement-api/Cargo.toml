@@ -12,6 +12,7 @@ chase-sets-policy-documents = { path = "../../../../../../infrastructure/platfor
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-settlement-clearance-window = { path = "../../../wallets/read-model/clearance-window-backend" }
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../wallets/integrations/fulfillment-source/fulfillment-source-runner" }
+chase-sets-settlement-payout-check-runner = { path = "../payout-reconciliation-runner" }
 chase-sets-settlement-payout-policy-windows = { path = "../../read-model/native-payout-policy-windows" }
 chase-sets-settlement-payout-runner = { path = "../../read-model/payout-runner" }
 chase-sets-stripe = { path = "../../../../../../infrastructure/stripe-connect/native" }

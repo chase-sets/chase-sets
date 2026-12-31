@@ -28,6 +28,21 @@ pub enum Signal {
     SetupNotChecked,
     /// Stripe did not say what the platform has there.
     BalanceUnavailable,
+    /// Stripe reported something that is not kept here, or that was taken in before.
+    MoneyWebhookIgnored,
+    PayoutCompleted,
+    PayoutFailed,
+    /// A failed payout's money is back in the wallet.
+    PayoutReversed,
+    /// A person has to look at a payout.
+    PayoutToReview,
+    /// Stripe reported how a payout account is, and it was stored.
+    SetupReported,
+    /// The same of an account nobody here has.
+    SetupReportIgnored,
+    /// The same of one that is somebody else's at Stripe.
+    SetupReportRefused,
+    DestinationChanged,
 }
 
 impl Signal {
@@ -48,6 +63,15 @@ impl Signal {
             Self::SetupChecked => "payout-readiness-refresh-succeeded",
             Self::SetupNotChecked => "payout-readiness-refresh-failed",
             Self::BalanceUnavailable => "platform-balance-unavailable",
+            Self::MoneyWebhookIgnored => "money-movement-webhook-ignored",
+            Self::PayoutCompleted => "payout-completed",
+            Self::PayoutFailed => "payout-failed",
+            Self::PayoutReversed => "payout-reversal-posted",
+            Self::PayoutToReview => "payout-review-required",
+            Self::SetupReported => "payout-readiness-webhook-recorded",
+            Self::SetupReportIgnored => "payout-readiness-webhook-ignored",
+            Self::SetupReportRefused => "payout-readiness-webhook-refused",
+            Self::DestinationChanged => "payout-destination-changed",
         }
     }
 
@@ -57,7 +81,16 @@ impl Signal {
             Self::ProviderChecked
             | Self::SetupChecked
             | Self::SetupNotChecked
-            | Self::BalanceUnavailable => Some("stripe"),
+            | Self::BalanceUnavailable
+            | Self::MoneyWebhookIgnored
+            | Self::PayoutCompleted
+            | Self::PayoutFailed
+            | Self::PayoutReversed
+            | Self::PayoutToReview
+            | Self::SetupReported
+            | Self::SetupReportIgnored
+            | Self::SetupReportRefused
+            | Self::DestinationChanged => Some("stripe"),
             _ => None,
         }
     }

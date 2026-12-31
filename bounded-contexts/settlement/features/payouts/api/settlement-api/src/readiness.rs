@@ -6,31 +6,39 @@ use chase_sets_event_store::{DbError, Session, Type};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 
-const READINESS: &str = concat!(
-    "SELECT ",
-    object!(
-        account_id,
-        status,
-        missing_requirements,
-        advisory_requirements,
-        disabled_reason,
-        requirements_deadline time,
-        provider_reference,
-        contact_email,
-        onboarding_status,
-        transfer_capability_status,
-        payout_capability_status,
-        payout_destination_status,
-        payout_destination_fingerprint,
-        payout_destination_changed_at time,
-        payout_account_dashboard,
-        losses_collector,
-        fees_collector,
-        requirements_collector,
-        updated_at time,
-    ),
-    " FROM settlement_payout_readiness_pages WHERE account_id = $1"
-);
+macro_rules! page {
+    ($filter:literal) => {
+        concat!(
+            "SELECT ",
+            object!(
+                account_id,
+                status,
+                missing_requirements,
+                advisory_requirements,
+                disabled_reason,
+                requirements_deadline time,
+                provider_reference,
+                contact_email,
+                onboarding_status,
+                transfer_capability_status,
+                payout_capability_status,
+                payout_destination_status,
+                payout_destination_fingerprint,
+                payout_destination_changed_at time,
+                payout_account_dashboard,
+                losses_collector,
+                fees_collector,
+                requirements_collector,
+                updated_at time,
+            ),
+            " FROM settlement_payout_readiness_pages WHERE ",
+            $filter
+        )
+    };
+}
+
+const READINESS: &str = page!("account_id = $1");
+const OF_PROVIDER_ACCOUNT: &str = page!("provider_reference = $1");
 
 /// What each status can be. The first stands for any other word.
 const WORDS: [(&str, &[&str]); 9] = [
@@ -67,6 +75,15 @@ pub struct Readiness(Value);
 pub async fn read(db: &mut Session, account: &str) -> Result<Readiness, DbError> {
     let page = one(db, READINESS, &[(&account, Type::TEXT)]).await?;
     Ok(page.map_or_else(|| Readiness::none(account), Readiness::of))
+}
+
+/// `getPayoutReadinessByProviderReference`
+pub async fn of_provider_account(
+    db: &mut Session,
+    reference: &str,
+) -> Result<Option<Readiness>, DbError> {
+    let page = one(db, OF_PROVIDER_ACCOUNT, &[(&reference, Type::TEXT)]).await?;
+    Ok(page.map(Readiness::of))
 }
 
 /// The stream of an account's own setup.

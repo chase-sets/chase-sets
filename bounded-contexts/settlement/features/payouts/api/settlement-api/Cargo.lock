@@ -222,6 +222,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-check-runner",
  "chase-sets-settlement-payout-policy-windows",
  "chase-sets-settlement-payout-runner",
  "chase-sets-stripe",
@@ -253,6 +254,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-settlement-payout-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-settlement-payout-policy-windows"
 version = "0.1.0"
 dependencies = [
@@ -273,6 +284,8 @@ name = "chase-sets-stripe"
 version = "0.1.0"
 dependencies = [
  "reqwest",
+ "ring",
+ "serde",
  "serde_json",
 ]
 

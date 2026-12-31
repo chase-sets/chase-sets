@@ -13,6 +13,7 @@ pub mod payouts;
 pub mod refunds;
 #[cfg(test)]
 mod tests;
+pub mod webhooks;
 
 /// `STRIPE_API_VERSION` of infrastructure/stripe-config.
 pub const VERSION: &str = "2026-10-28.endive";
@@ -99,6 +100,17 @@ impl Fault {
     }
 }
 
+/// In words for the record, and none of them Stripe's own.
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.error {
+            Error::Refused(status) => write!(f, "Stripe request failed with status {status}."),
+            Error::Unreachable => f.write_str("Stripe could not be reached."),
+            Error::Unreadable => f.write_str("Stripe's answer could not be read."),
+        }
+    }
+}
+
 impl From<reqwest::Error> for Fault {
     fn from(error: reqwest::Error) -> Self {
         if error.is_timeout() {
@@ -146,6 +158,7 @@ pub struct Stripe {
     base: Url,
     key: String,
     accounts: accounts::AccountsApi,
+    connect: Option<webhooks::Secrets>,
 }
 
 impl fmt::Debug for Stripe {
@@ -174,7 +187,21 @@ impl Stripe {
             base: origin(base.unwrap_or(LIVE))?,
             key: key.to_owned(),
             accounts: accounts::AccountsApi::default(),
+            connect: None,
         })
+    }
+
+    /// The same account, with what its deliveries about payouts and payout accounts are signed with.
+    pub fn hearing(self, connect: webhooks::Secrets) -> Self {
+        Self {
+            connect: Some(connect),
+            ..self
+        }
+    }
+
+    /// What checks a delivery about payouts and payout accounts, if that is known here.
+    pub fn connect(&self) -> Option<&webhooks::Secrets> {
+        self.connect.as_ref()
     }
 
     /// What the platform's own balance has available in `currency`, in its minor

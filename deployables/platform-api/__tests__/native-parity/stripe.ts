@@ -7,6 +7,7 @@ export const keys = {
   secret: "sk_test_parity",
   publishable: "pk_test_parity",
   webhook: "whsec_parity",
+  webhookBefore: "whsec_parity_before",
 } as const;
 
 /** What Stripe says to one request. */
@@ -117,6 +118,8 @@ export async function startStripe(): Promise<StripeStandIns> {
       NATIVE_STRIPE_SECRET_KEY: keys.secret,
       NATIVE_STRIPE_API_BASE_URL: both.native.url,
       STRIPE_PUBLISHABLE_KEY: keys.publishable,
+      STRIPE_CONNECT_WEBHOOK_SECRET: keys.webhook,
+      STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS: keys.webhookBefore,
     },
     answers: (replies, then) => {
       for (const side of sides) both[side].answers(replies, then);

@@ -12,6 +12,7 @@ use crate::{
     page, payouts,
     policies::{self, Policy},
     prepaid, preview, readiness, reconciliation,
+    reported::Books,
     setup::Seller,
     status, wallet,
 };
@@ -46,6 +47,9 @@ const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
 const FORECAST: &str = "/api/settlement/payouts/platform-balance-forecast";
 const MONEY: &str = "/api/settlement/money-health";
 const PROVIDER: &str = "/api/settlement/provider-health";
+/// Where Stripe reports payouts and payout accounts. The host leaves it to the TypeScript API unless it was also
+/// told how those reports are signed ([`Stripe::hearing`]).
+pub const WEBHOOK: &str = "/api/settlement/provider/money-movement/webhooks";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
 const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
 const ADJUSTMENT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}";
@@ -205,6 +209,13 @@ pub static CONTEXT: Context = Context {
             read(FORECAST, Access::SignedIn, PAYOUT_PAGES),
             read(MONEY, Access::SignedIn, Waits::All),
             read(PROVIDER, Access::SignedIn, Waits::All),
+            Rule {
+                method: Method::POST,
+                path: WEBHOOK,
+                access: Access::Open,
+                refusals: UNSAID,
+                waits: Waits::None,
+            },
             Rule {
                 method: Method::GET,
                 path: HOLD,
@@ -437,6 +448,29 @@ impl Routes {
         Ok(Answer::ok(seller.preview(&asked).await?))
     }
 
+    /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
+    async fn hear(&self, call: Call) -> Result<Answer, Stop> {
+        let signature = call.header("stripe-signature");
+        let body = call.body.read().await?;
+        let stripe = stripe()?;
+        let secrets = stripe
+            .connect()
+            .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
+        let context = chase_sets_event_store::Context {
+            tenant_id: "tnt_identity".into(),
+            performed_by_user_id: "usr_identity_system".into(),
+            for_account_id: "acc_identity_system".into(),
+            trace: None,
+        };
+        let books = Books {
+            db: &self.settlement,
+            stripe,
+            context: &context,
+            commits: &call.commits,
+        };
+        Ok(books.hear(secrets, &body, signature.as_deref()).await)
+    }
+
     /// What an operator does about payouts, about accounts that owe money, and about facts that wait to be
     /// applied to a wallet.
     async fn operate(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
@@ -548,6 +582,7 @@ impl Answers for Routes {
             let told = match (&rule.method, rule.path) {
                 (&Method::GET, _) => self.handle(rule, call).await,
                 (_, QUOTE) => self.quote(call).await,
+                (_, WEBHOOK) => self.hear(call).await,
                 (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {
                     self.adjust(rule, call, acting).await
                 }

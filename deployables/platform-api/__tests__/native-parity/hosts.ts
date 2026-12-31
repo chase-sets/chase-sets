@@ -105,6 +105,7 @@ export function composeTypeScriptApi(urls: ContextUrls, stripe?: string, account
         ? createStripeConnectMoneyMovementGateway({
             secretKey: keys.secret,
             webhookSecret: keys.webhook,
+            previousWebhookSecrets: [keys.webhookBefore],
             apiBaseUrl: stripe,
             accountsApi,
           })
