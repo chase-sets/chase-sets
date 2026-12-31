@@ -1740,7 +1740,8 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 /// Pay now with a card the page took (a `confirmationTokenId`): `chk_3ds`'s issuer asks for 3-D
 /// Secure, `chk_declined`'s card is declined, `chk_notsent`'s payment is refused without a reason
 /// (`payment_creation_rejected`), and `chk_startlost`'s Payments cannot tell whether it started
-/// (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a session's
+/// (`payment_start_ambiguous`), though it recorded `pay_1`. `chk_payopen`'s order has another
+/// payment, and `chk_paysent`'s payment waits for the provider's answer. Payments' record of a session's
 /// payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
 /// Pay now went and `chk_ordered_paid`; `chk_ordered_unsure` cannot tell; any other has none.
 ///
@@ -2034,6 +2035,10 @@ fn checkout_sessions(
         "confirm" if id == "chk_notsent" => {
             refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected.")
         }
+        "confirm" if id == "chk_payopen" => refusal(StatusCode::BAD_REQUEST, "active_payment_exists_for_order_set", ACTIVE_PAYMENT),
+        "confirm" if id == "chk_paysent" => {
+            refusal(StatusCode::CONFLICT, "payment_creation_in_progress", "Payment creation is in progress.")
+        }
         "confirm" if id == "chk_startlost" => refusal(StatusCode::CONFLICT, "payment_start_ambiguous", "Payment is in progress."),
         // Confirm made the order, but Payments could not see it yet (Checkout's 409 with the
         // metadata of the writes it made, `paymentStartPendingFromMissingOrder`).
@@ -2161,6 +2166,23 @@ fn wallet_of(session: &str, path: &str) -> Option<Response> {
     Some(Json(json!({ "available_balance_amount": balance, "currency_code": "USD" })).into_response())
 }
 
+/// Payments' own words for an order that has a payment, which no page shows.
+const ACTIVE_PAYMENT: &str = "An active payment already exists for this order set.";
+
+/// Payments' refusal to start a payment for `body`'s orders: `ord_paying` has another payment, the
+/// provider has not answered for `ord_unnamed`'s, and it refused to make `ord_unmade`'s.
+fn held_order(body: &str) -> Option<Response> {
+    if body.contains("ord_paying") {
+        Some(refusal(StatusCode::BAD_REQUEST, "active_payment_exists_for_order_set", ACTIVE_PAYMENT))
+    } else if body.contains("ord_unnamed") {
+        Some(refusal(StatusCode::CONFLICT, "payment_creation_in_progress", "Payment creation is in progress."))
+    } else if body.contains("ord_unmade") {
+        Some(refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected."))
+    } else {
+        None
+    }
+}
+
 /// A buyer's payments, as Payments answers them. `pay_1` waits for the buyer with a Payment
 /// Intent's secret, `pay_cs` with a Checkout Session's; `pay_paid` is captured, `pay_failed`
 /// was declined, `pay_noemail`'s order has no email, `pay_slow` has not caught up with any
@@ -2172,12 +2194,15 @@ fn wallet_of(session: &str, path: &str) -> Option<Response> {
 /// credit it applies is what was asked, at most the orders' $620.00 ($500.00 for `held_rich`), and
 /// each method's fee is on what that leaves, as Payments' own policy has it: nothing left has no fee
 /// and is paid by the wallet alone. A quote's fingerprint names the credit it applied. Starting a
-/// payment (Continue to payment) starts `pay_new`.
+/// payment (Continue to payment) starts `pay_new`, except for the orders of `held_order`.
 fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     if *method == Method::POST && uri.path() == "/api/marketplace/account/payments" {
         let sent: Value = serde_json::from_str(body).unwrap_or_default();
         if sent["orderIds"] == json!(["ord_refused"]) {
             return Some(refusal(StatusCode::CONFLICT, "payment_quote_stale", "The payment quote changed. Review it again."));
+        }
+        if let Some(held) = held_order(body) {
+            return Some(held);
         }
         let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
         let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
@@ -2188,6 +2213,9 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
     }
     // Retry payment: a new payment for the orders, at the quote Payments gives for them again.
     if *method == Method::POST && uri.path() == "/api/marketplace/account/checkout/recover" {
+        if let Some(held) = held_order(body) {
+            return Some(held);
+        }
         let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
         let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
         return Some(
@@ -2299,11 +2327,12 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             })
         };
         let mut orders = Vec::new();
-        if asked.contains("ord_pay") {
-            orders.push(order("ord_pay", Some("collector@chasesets.test")));
-        }
-        if asked.contains("ord_noemail") {
-            orders.push(order("ord_noemail", None));
+        for id in asked.split(['=', ',', '&']) {
+            match id {
+                "ord_pay" => orders.push(order(id, Some("collector@chasesets.test"))),
+                "ord_noemail" | "ord_paying" | "ord_unnamed" | "ord_unmade" => orders.push(order(id, None)),
+                _ => {}
+            }
         }
         return Some(Json(json!({ "orders": orders })).into_response());
     }
@@ -2420,7 +2449,11 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 .map(|(kind, at)| json!({ "provider_event_id": kind, "event_kind": kind, "received_at": at }))
                 .collect();
         }
-        "pay_failed" => {
+        // `pay_failed_held`'s order has a newer payment.
+        "pay_failed" | "pay_failed_held" => {
+            if id == "pay_failed_held" {
+                payment["order_ids"] = json!(["ord_paying"]);
+            }
             payment["status"] = json!("failed");
             payment["failure_code"] = json!("card_declined");
             payment["failure_message"] = json!("Your card was declined.");
@@ -4893,6 +4926,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             vec![
                 item("7003001", "Pikachu", "printing-not-in-catalog", json!({"kind": "ignore"})),
                 item("7003002", "Eevee", "ignored", json!({"kind": "include-again"})),
+                item("7003004", "Mew", "not-read", json!({"kind": "ignore"})),
                 item("7003003", "Snorlax", "a-reason-from-later", json!({"kind": "ignore"})),
             ]
         } else {
@@ -5383,6 +5417,7 @@ async fn tcgplayer_listing_review_asks_one_raw_cards_question_and_keeps_held_lis
     let (_, _, held) = pilot.send(get(&format!("{SKU_REVIEW}?show=held"), Some("seller"))).await;
     for text in [
         "This printing isn&#39;t in the Chase Sets catalog for this item yet.",
+        "We couldn&#39;t get this listing&#39;s details from TCGplayer yet. We keep trying while your paired browser is open.",
         "You chose not to link this listing.",
         "We can&#39;t link this listing yet.",
         "Link this again",
@@ -13215,7 +13250,11 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
 async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     let pilot = Pilot::new().await;
     for (order, buyer, seller) in [
-        ("inquiry", "Your order goes on as usual. Any refund from us waits", "You can still ship."),
+        (
+            "inquiry",
+            "Your order goes on as usual. Any refund from us waits",
+            "You can still ship. The bank’s question doesn’t take any money",
+        ),
         ("open", "Your bank decides how the dispute ends.", "don’t ship it yet."),
         ("won", "Your bank closed it without returning the money.", "you can now."),
         ("lost", "returned the disputed amount.", "don’t ship it."),
@@ -18504,7 +18543,8 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// saved; `lst_graded_active` is published with its number. `lst_all` offers everything in stock.
 /// `lst_bare` is a draft that needs no photos and has none, only the catalog's picture;
 /// `lst_bare_active` is on sale so. `lst_counted` is a draft that needs three photos of any view and has
-/// two; `lst_counted_enough` needs one.
+/// two; `lst_counted_enough` needs one. `lst_views` is a draft that needs a front and a back view and
+/// has three photos nobody matched to one; `lst_view_left` has its back and one photo without a view.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -18599,6 +18639,26 @@ fn seller_listing(id: &str) -> Value {
             "ready": true, "requirements": { "requiredSlots": [] }, "nextActions": [], "publicGallery": [],
             "coverage": { "complete": true, "slots": [], "activePhotoCount": 0, "minimumPhotoCount": 0 },
         });
+    }
+    if id == "lst_views" || id == "lst_view_left" {
+        let slot = |view: &str| json!({ "slotId": view, "viewKind": view, "satisfied": false, "unmetCode": "slot-missing" });
+        listing["status"] = json!("draft");
+        listing["evidence"] =
+            json!([photo("ph_1", 0, Value::Null), photo("ph_2", 1, Value::Null), photo("ph_3", 2, Value::Null)]);
+        let readiness = &mut listing["evidence_readiness"];
+        readiness["ready"] = json!(false);
+        readiness["requirements"] = json!({ "requiredSlots": [
+            { "slotId": "front", "viewKind": "front" }, { "slotId": "back", "viewKind": "back" },
+        ] });
+        readiness["coverage"] = json!({
+            "complete": false, "slots": [slot("back"), slot("front")], "activePhotoCount": 3, "minimumPhotoCount": 2,
+        });
+        if id == "lst_view_left" {
+            readiness["coverage"]["slots"][0]["satisfied"] = json!(true);
+            readiness["coverage"]["slots"][0]["unmetCode"] = Value::Null;
+            readiness["coverage"]["activePhotoCount"] = json!(2);
+            listing["evidence"] = json!([photo("ph_1", 0, json!("back")), photo("ph_2", 1, Value::Null)]);
+        }
     }
     if id.starts_with("lst_counted") {
         let needed = if id == "lst_counted" { 3 } else { 1 };
@@ -19197,6 +19257,13 @@ fn seller_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum.")
         }
         ("POST", "price") if sent["priceAmount"] == "5.00" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        ("POST", "photos/views") if sent["views"][0]["slotId"] == sent["views"][1]["slotId"] => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": {
+                "code": "listing_photo_view_taken", "message": VIEW_TAKEN, "photoId": sent["views"][1]["photoId"],
+            } })),
+        )
+            .into_response(),
         ("POST", a) if a.ends_with("/classify") && sent["altText"].as_str().is_some_and(|t| t.contains('\u{202E}')) => {
             refusal(StatusCode::BAD_REQUEST, "text_direction_override", "Remove hidden text-direction characters.")
         }
@@ -19763,6 +19830,86 @@ async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_
     let (status, _, html) =
         pilot.send(get(&format!("/account/listings/lst_draft?afterWrite={}", receipt_at("50")), Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+}
+
+const VIEW_TAKEN: &str = "Another photo is chosen for the same view, so nothing was saved. Choose one photo for each view.";
+
+/// The form that says what several photos show: its words, and each choice it has made.
+fn name_photos_form(html: &str) -> Option<(String, Vec<String>)> {
+    let form = html.split("<form ").find(|form| form.contains(r#"value="name-photos""#))?;
+    let form = form.split("</form>").next().unwrap();
+    let chosen = form.split("<option ").skip(1).filter_map(|option| {
+        let tag = option.split('>').next().unwrap();
+        tag.contains("selected").then(|| tag.split('"').nth(1).unwrap().to_owned())
+    });
+    Some((text(form), chosen.collect()))
+}
+
+#[tokio::test]
+async fn several_photos_are_matched_to_the_needed_views_with_one_save() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/listings/lst_views", Some("lister"))).await;
+    let (words, chosen) = name_photos_form(&html).expect("the form");
+    for photo in ["Photo 1", "Photo 2", "Photo 3"] {
+        assert!(words.contains(&format!("{photo} What this photo shows Something else Back Front")), "{words}");
+    }
+    assert!(chosen.is_empty(), "never guessed: {chosen:?}");
+
+    let sent = "intent=name-photos&photoViews=ph_1%3D&photoViews=ph_2%3Dfront&photoViews=ph_3%3Dback";
+    let (status, headers, html) = pilot.send(post("/account/listings/lst_views", "lister", sent, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let q = query(headers[header::LOCATION].to_str().unwrap());
+    assert!(q.contains_key("afterWrite") && q["evidenceEvent"] == "remediation_completed", "{q:?}");
+    let [call] = &listing_writes(&pilot, "lst_views")[..] else { panic!("one write") };
+    assert_eq!(call.path, format!("{SELLER_LISTINGS}lst_views/photos/views"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&call.body).unwrap(),
+        json!({ "views": [
+            { "photoId": "ph_2", "slotId": "front", "viewKind": "front" },
+            { "photoId": "ph_3", "slotId": "back", "viewKind": "back" },
+        ] })
+    );
+}
+
+#[tokio::test]
+async fn one_photo_for_the_one_needed_view_is_chosen_and_waits_for_save() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/listings/lst_view_left", Some("lister"))).await;
+    let (words, chosen) = name_photos_form(&html).expect("the form");
+    assert_eq!(chosen, ["ph_2=front"]);
+    assert!(!words.contains("Photo 1") && words.contains("Photo 2"), "only the photo without a view: {words}");
+    assert!(html.contains(r#"value="classify-photo""#), "a photo can still be changed on its own");
+    assert!(listing_writes(&pilot, "lst_view_left").is_empty());
+    // Nothing is missing, or the listing can't be changed.
+    for (id, who) in [("lst_paused", "lister"), ("lst_active", "lister"), ("lst_bare", "lister"), ("lst_views", "lookout")] {
+        let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some(who))).await;
+        assert!(name_photos_form(&html).is_none(), "{id} {who}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_save_of_several_photos_names_the_photo_and_keeps_every_choice() {
+    let pilot = Pilot::new().await;
+    let sent = "intent=name-photos&photoViews=ph_1%3Dfront&photoViews=ph_2%3Dfront&photoViews=ph_3%3Dback";
+    let (status, _, html) = pilot.send(post("/account/listings/lst_views", "lister", sent, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains(&format!("Your change wasn&#39;t saved Photo 2: {VIEW_TAKEN}")), "{}", text(&html));
+    let (words, chosen) = name_photos_form(&html).expect("the form");
+    assert_eq!(chosen, ["ph_1=front", "ph_2=front", "ph_3=back"]);
+    assert_eq!(words.matches(VIEW_TAKEN).count(), 1, "{words}");
+    assert!(words.split("Photo 3").next().unwrap().contains(VIEW_TAKEN), "at photo 2: {words}");
+    let before = listing_writes(&pilot, "lst_views").len();
+    for (views, says) in [
+        ("", "Choose what at least one photo shows, then save."),
+        ("&photoViews=ph_1%3D&photoViews=ph_2%3D", "Choose what at least one photo shows, then save."),
+        ("&photoViews=ph_1%3Dfront&photoViews=ph_2%3Dslab", "The photos this listing needs have changed"),
+    ] {
+        let sent = format!("intent=name-photos{views}");
+        let (status, _, html) = pilot.send(post("/account/listings/lst_views", "lister", &sent, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(text(&html).contains(says), "{views}: {}", text(&html));
+    }
+    assert_eq!(listing_writes(&pilot, "lst_views").len(), before, "nothing was sent");
 }
 
 #[tokio::test]
@@ -26524,6 +26671,29 @@ async fn pay_now_with_a_new_card_whose_answer_is_lost_asks_payments_whether_it_s
 }
 
 #[tokio::test]
+async fn pay_now_for_an_order_that_already_has_a_payment_says_so_and_is_held_back() {
+    let pilot = Pilot::new().await;
+    let body = checkout_body(&format!("intent=confirm-checkout&{CARD_TOKEN}"));
+    for (id, status, says, never) in [
+        ("chk_payopen", StatusCode::CONFLICT, "A payment was already started We didn’t start another one", ACTIVE_PAYMENT),
+        // This Pay now may be the payment that was sent, so the page cannot say nothing was charged.
+        ("chk_paysent", StatusCode::OK, "We’re checking your payment Stripe hasn’t told us yet", "nothing new was charged"),
+    ] {
+        let at = format!("/checkout/buy/session/{id}");
+        let (answered, _, html) = pilot.send(post(&at, "payer", &body, false)).await;
+        let page = text(&html);
+        assert_eq!(answered, status, "{id}: {html}");
+        assert!(page.contains(says) && !page.contains(never), "{id}: {page}");
+        assert!(
+            !page.contains("We couldn&#39;t confirm your order yet") && !html.contains("data-checkout-error"),
+            "{id}: {page}"
+        );
+        assert!(!html.contains("card-entry-part") && !html.contains(r#"data-commit="pay">"#), "{id}: {html}");
+        assert_eq!(hrefs(&html, "Check again"), [at.as_str()], "{id}: {html}");
+    }
+}
+
+#[tokio::test]
 async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_pay_now_back() {
     let pilot = Pilot::new().await;
     let (status, headers, html) = pilot.send(get("/checkout/buy/session/chk_ordered_paid", Some("payer"))).await;
@@ -26532,7 +26702,8 @@ async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_
 
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_ordered_unsure", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("We could not confirm whether your order went through."), "{html}");
+    assert!(text(&html).contains("We’re checking your payment Stripe hasn’t told us yet if it went through"), "{html}");
+    assert_eq!(hrefs(&html, "Check again"), ["/checkout/buy/session/chk_ordered_unsure"], "{html}");
     assert!(!html.contains("card-entry-part") && !html.contains(r#"data-commit="pay">"#), "{html}");
     let page = text(&html);
     assert!(!page.contains("waiting for payment") && !page.contains("nothing was charged"), "it cannot tell: {page}");
@@ -27355,6 +27526,45 @@ async fn while_the_read_after_accepting_catches_up_the_wallet_stays_withheld_wit
     assert!(text(&html).contains("Wallet status is catching up. Refresh before using wallet balance."), "{html}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(!calls.iter().any(|c| c.method == Method::POST && c.path == "/api/marketplace/account/payments"), "{calls:?}");
+}
+
+#[tokio::test]
+async fn starting_a_payment_for_orders_that_have_one_links_to_it() {
+    let pilot = Pilot::new().await;
+    let start = |ids: &str| format!("order_ids={ids}&payment_method_category=card&balance_credit_mode=none");
+    let open = "A payment was already started We didn’t start another one, and nothing new was charged. Open the first one";
+    let checking = "We’re checking your payment Stripe hasn’t told us yet if it went through, so don’t pay again.";
+    for (ids, says, link, to) in [
+        ("ord_paying", open, "Go to payment", "/account/payments/pay_1"),
+        ("ord_unnamed", checking, "Open purchase", "/account/purchases/ord_unnamed"),
+    ] {
+        let (status, _, html) = pilot.send(post("/account/payments/new", "payer", &start(ids), false)).await;
+        let page = text(&html);
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{ids}: {html}");
+        assert!(page.contains(says), "{ids}: {page}");
+        assert!(!page.contains(ACTIVE_PAYMENT) && !page.contains("Payment creation"), "{ids}: {page}");
+        assert_eq!(hrefs(&html, link).first(), Some(&to), "{ids}: {html}");
+        // Nothing on the page asks for another payment or names a total for one.
+        for not in ["Continue to payment", "Pick a payment method", "Pay by card", "Total due"] {
+            assert!(!page.contains(not), "{ids}: {not}: {page}");
+        }
+        assert!(!html.contains("payment_method_category"), "{ids}: {html}");
+    }
+    // The provider refused and made no payment, so the buyer can pay again at once.
+    let (_, _, html) = pilot.send(post("/account/payments/new", "payer", &start("ord_unmade"), false)).await;
+    let page = text(&html);
+    assert!(page.contains("Your payment didn’t go through and nothing was charged. Try again, or pay another way."), "{page}");
+    assert!(page.contains("Continue to payment") && !page.contains("Payment creation"), "{page}");
+
+    // A guest who retries a payment that a newer one replaced reads the same words.
+    let (status, _, html) =
+        pilot.send(as_guest(Method::POST, "/checkout/payments/pay_failed_held", "intent=retry-payment")).await;
+    let page = text(&html);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(
+        page.contains("We didn’t start another one, and nothing new was charged.") && !page.contains(ACTIVE_PAYMENT),
+        "{page}"
+    );
 }
 
 #[tokio::test]

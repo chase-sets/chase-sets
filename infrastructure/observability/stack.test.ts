@@ -922,6 +922,10 @@ describe("observability stack contracts", () => {
     expect(platformApiAlerts).not.toContain("- uid: checkout-operator-alert-events");
     expect(platformApiAlerts).toContain("uid: platform-api-projection-errors");
     expect(platformApiAlerts).not.toContain("- uid: platform-api-projection-errors");
+
+    const catalogAlerts = readStackFile("grafana/provisioning/alerting/catalog-integration-alerts.yml");
+    expect(catalogAlerts).toMatch(/deleteRules:\n  - orgId: 1\n    uid: catalog-control-plane-blockers\n/);
+    expect(catalogAlerts).not.toContain("- uid: catalog-control-plane-blockers");
   });
 
   it("keeps the Checkout dashboard aligned with the typed observability profiles", () => {

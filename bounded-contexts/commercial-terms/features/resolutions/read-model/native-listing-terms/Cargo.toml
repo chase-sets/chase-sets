@@ -11,6 +11,7 @@ chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-p
 chase-sets-identity-account-state = { path = "../../../../../identity/features/accounts/domain/native-account-state" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.

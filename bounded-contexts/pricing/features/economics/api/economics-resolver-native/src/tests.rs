@@ -165,8 +165,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "const REQUEST_KEYS = [",
                 "export function parseEconomicsScope(",
             ),
-            1388,
-            0x7725_2a43_607a_13c3,
+            863,
+            0xbb7c_787c_878f_a9a5,
         ),
         (
             "money",

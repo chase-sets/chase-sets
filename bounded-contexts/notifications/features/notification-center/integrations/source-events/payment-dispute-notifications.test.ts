@@ -47,9 +47,9 @@ describe("payment dispute notifications", () => {
     [{ disputeLifecycleState: "won" }, "won", "The money is back in your balance."],
     [{ disputeLifecycleState: "lost" }, "lost", "don't ship it"],
     [{ disputeLifecycleState: "created", disputeMessage: "warning_needs_response" }, "inquiry", "You can still ship"],
-    [{ disputeLifecycleState: "updated", disputeMessage: "warning_under_review" }, "inquiry", "You can still ship"],
+    [{ disputeLifecycleState: "updated", disputeMessage: "warning_under_review" }, "inquiry", "doesn't take any money"],
     [{ disputeLifecycleState: "won", disputeMessage: "warning_closed" }, "inquiryClosed", "without a dispute"],
-    [{ disputeMessage: "warning_closed" }, "inquiryClosed", "The money is back in your balance."],
+    [{ disputeMessage: "warning_closed" }, "inquiryClosed", "Nothing was taken from your balance"],
     [{ disputeMessage: "needs_response" }, "opened", "We'll tell you when it has ended."],
   ] as const)("tells the seller of every order about %j", async (dispute, notice, words) => {
     const messages = await sent(report("evt_1", dispute));

@@ -190,6 +190,11 @@ export type ProjectionRunContext = Readonly<{
   statementTimeoutMs?: number;
   throwIfLeaseLost?: () => void;
   /**
+   * The run says that from here on it waits for its turn outside this process and uses no
+   * pooled connection until it has had it, so its loop may start the next runner.
+   */
+  waiting?: () => void;
+  /**
    * Force idle checkpoint fast-forwards to persist immediately, bypassing the
    * steady-state gap/heartbeat throttle. Used by one-time drains (for example
    * host bootstrap seeding) that must leave every subscription fully settled at

@@ -36,6 +36,7 @@ import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { pictureSettings, pictureStorage } from "./pictures";
 import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 import { emailWebhooks, startSns, twilioToken } from "./webhook-providers";
@@ -174,6 +175,7 @@ export function composeTypeScriptApi(
         : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
+      returnIntakeEvidenceStorage: pictureStorage(),
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
         createGoogleSocialLoginProvider(companies.google),
@@ -380,6 +382,7 @@ export async function nativeHosts(
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
+        ...pictureSettings(),
         GOOGLE_SOCIAL_LOGIN_CLIENT_ID: companies.google.clientId,
         GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET: companies.google.clientSecret,
         NATIVE_SOCIAL_LOGIN_BASE_URL: standIn.url,

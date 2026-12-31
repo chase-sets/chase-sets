@@ -18,7 +18,7 @@ Catalog Integration metrics use bounded labels only. Never label by account id, 
 | --- | --- | --- |
 | `chase_sets_catalog_integration_option_queries_total` | Provider option query attempts from the Catalog authoring API. | `context`, `provider`, `query_kind`, `cache_status`, `cache_source`, `result`, `degraded`, `cache_only`, `force_refresh` |
 | `chase_sets_catalog_integration_jobs_total` | Catalog integration job and bulk review work-unit outcomes. | `context`, `operation`, `job_kind`, `result` |
-| `chase_sets_catalog_control_plane_events_total` | Product/UX funnel events for the rebuilt Catalog Control Plane primary import-to-promotion journey and supporting workflow detours. | `context`, `event`, `provider`, `unit`, `scope`, `profile`, `job_ref`, `observation_status`, `observation_count`, `promotion_result`, `promotion_count`, `blocker_category`, `detour_target`, `detour_outcome`, `role_bucket`, `read_model_freshness` |
+| `chase_sets_catalog_control_plane_events_total` | Import and promotion results that the Catalog workers record. | `context`, `event`, `provider`, `unit`, `scope`, `profile`, `job_ref`, `observation_status`, `observation_count`, `promotion_result`, `promotion_count`, `blocker_category`, `detour_target`, `detour_outcome`, `role_bucket`, `read_model_freshness` |
 
 Related platform metrics remain authoritative for generic runtime health:
 
@@ -42,26 +42,14 @@ Trace context is attached to event-store contexts where request flows already pa
 
 ## Control Plane Funnel Events
 
-The rebuilt Catalog Control Plane records these product/UX events through the Catalog `sourceObservationTelemetry` host port and the `chase_sets_catalog_control_plane_events_total` metric:
+Workers record these events through the Catalog `sourceObservationTelemetry` host port and the `chase_sets_catalog_control_plane_events_total` metric:
 
 | Event | Emitted From | Meaning |
 | --- | --- | --- |
-| `catalog_control_plane.primary_workbench_viewed` | Admin integrations loader | Operator viewed the primary rebuilt workbench route. |
-| `catalog_control_plane.provider_scope_selected` | Admin integrations loader | Route/read-model context includes provider, ingestion unit, and import scope. |
-| `catalog_control_plane.import_started` | Admin integrations action | Operator queued or resumed a provider import. |
 | `catalog_control_plane.import_completed` | Catalog integration job worker | Provider import reached a terminal successful or partial-success state. |
-| `catalog_control_plane.import_failed` | Admin integrations action and Catalog integration job worker | Import command failed before enqueue or a durable import job reached a failed state. |
-| `catalog_control_plane.observation_review_opened` | Admin integrations loader | Source Observation review state is available in the workbench context. |
-| `catalog_control_plane.observation_evidence_opened` | Admin integrations loader mapping | A selected Source Observation context reached the review/evidence state. Drawer clicks remain local UI state; this route-context event is the server-side equivalent for funnel evidence. |
-| `catalog_control_plane.promotion_preview_opened` | Admin integrations loader/action | Operator opened or generated a promotion preview context. |
+| `catalog_control_plane.import_failed` | Catalog integration job worker | A durable import job reached a failed state. |
 | `catalog_control_plane.promotion_completed` | Bulk review worker | A promote work unit completed. |
 | `catalog_control_plane.promotion_failed` | Bulk review worker | A promote work unit failed. |
-| `catalog_control_plane.observation_rejected` | Admin integrations action | Operator submitted or attempted a rejection command. |
-| `catalog_control_plane.observation_deferred` | Admin integrations action mapping | Operator queued a defer decision that records a reason while keeping reviewable Source Observations in review. |
-| `catalog_control_plane.reapply_replay_started` | Admin integrations action | Operator queued current-active-profile reapply or original-source-profile replay. |
-| `catalog_control_plane.blocker_hit` | Admin integrations loader/action | Workbench or command context reached a permission, rollout, readiness, active-job, missing-profile, missing-fixture, provider-transport, promotion-conflict, stale-context, or unknown blocker. |
-| `catalog_control_plane.supporting_workflow_detour_opened` | Admin integrations loader | Operator opened a supporting workflow workspace instead of the primary import-to-promotion workspace. |
-| `catalog_control_plane.returned_to_primary_path` | Admin integrations loader | Operator returned to the primary workbench from a detour context. |
 
 The event dimensions are intentionally bounded:
 
@@ -69,7 +57,7 @@ The event dimensions are intentionally bounded:
 - `job_ref` is `present` or `none`; raw job IDs stay in durable job evidence and must not become metric labels.
 - `observation_status`, `observation_count`, `promotion_result`, and `promotion_count` are enum or count buckets, not raw Source Observation facts or provider values.
 - `blocker_category` is one of `permission`, `rollout`, `readiness`, `active-job`, `missing-profile`, `missing-fixture`, `provider-transport`, `promotion-conflict`, `stale-context`, or `unknown`.
-- `detour_target` is one rebuilt supporting workspace key, and `detour_outcome` is `opened`, `returned`, `blocked`, `abandoned`, or `not-applicable`.
+- `detour_target` and `detour_outcome` are `none` and `not-applicable` for what a worker records.
 - `role_bucket` is a persona bucket when available and never a user, account, email, or membership identifier.
 
 Example Prometheus funnel query path:
@@ -78,18 +66,7 @@ Example Prometheus funnel query path:
 sum by (event) (
   increase(chase_sets_catalog_control_plane_events_total{
     context="catalog",
-    event=~"catalog_control_plane.primary_workbench_viewed|catalog_control_plane.provider_scope_selected|catalog_control_plane.import_started|catalog_control_plane.import_completed|catalog_control_plane.import_failed|catalog_control_plane.observation_review_opened|catalog_control_plane.promotion_preview_opened|catalog_control_plane.promotion_completed|catalog_control_plane.promotion_failed"
-  }[24h])
-)
-```
-
-Example support-detour readiness query:
-
-```promql
-sum by (detour_target, detour_outcome, blocker_category) (
-  increase(chase_sets_catalog_control_plane_events_total{
-    context="catalog",
-    event=~"catalog_control_plane.supporting_workflow_detour_opened|catalog_control_plane.returned_to_primary_path|catalog_control_plane.blocker_hit"
+    event=~"catalog_control_plane.import_completed|catalog_control_plane.import_failed|catalog_control_plane.promotion_completed|catalog_control_plane.promotion_failed"
   }[24h])
 )
 ```
@@ -114,13 +91,13 @@ Staging UAT and production launch for MTGJSON, Scryfall, and TCGplayer must moni
 
 | Launch signal | Admin evidence | Telemetry or metric evidence |
 | --- | --- | --- |
-| Provider availability | Integration health provider readiness, credential readiness, transport readiness, and latest provider diagnostic by provider/unit. | Provider option query result labels, adapter diagnostics, request/worker metrics, and `catalog_control_plane.blocker_hit` with `blocker_category="provider-transport"` when transport blocks a workflow. |
+| Provider availability | Integration health provider readiness, credential readiness, transport readiness, and latest provider diagnostic by provider/unit. | Provider option query result labels, adapter diagnostics, request/worker metrics. |
 | Option-query freshness and cache-only/stale state | Import scope option selectors show cache status, stale window, cache-only state, degraded state, and unavailable empty-cache state. | `chase_sets_catalog_integration_option_queries_total` labels `cache_status`, `cache_source`, `result`, `degraded`, `cache_only`, and `force_refresh`. |
 | Job lag | Import jobs and bulk review job cards show queued/running age, progress, active-job conflicts, stale job state, and terminal status. | `chase_sets_catalog_integration_jobs_total`, worker processed counts, worker duration, and projection freshness metrics. |
-| Failure rate | Failed import, reapply, promote, reject, and defer outcomes are visible in job cards and health triage. | `chase_sets_catalog_integration_jobs_total` by `job_kind` and `result`, plus control-plane events `import_failed`, `promotion_failed`, and `blocker_hit`. |
-| Blocked promotions | Promotion preview shows blocked counts and blocker categories before writes. | Control-plane events with `promotion_result="blocked"` and blocker categories `promotion-conflict`, `readiness`, `rollout`, or `stale-context`. |
-| Conflict counts | Conflict resolution workspace and Source Observation review show conflicting counts and evidence summaries. | Control-plane events with `promotion_result="conflicting"` and bounded promotion count buckets. |
-| Duplicate-prevention blocks | Source Observation review and dry-run duplicate-prevention preview show duplicate candidate counts and blocking rule. | Bounded control-plane promotion count buckets and reviewed dry-run evidence; do not export raw duplicate evidence lists as metric labels. |
+| Failure rate | Failed import, reapply, promote, reject, and defer outcomes are visible in job cards and health triage. | `chase_sets_catalog_integration_jobs_total` by `job_kind` and `result`, plus control-plane events `import_failed` and `promotion_failed`. |
+| Blocked promotions | Promotion preview shows blocked counts and blocker categories before writes. | None; read the promotion preview. |
+| Conflict counts | Conflict resolution workspace and Source Observation review show conflicting counts and evidence summaries. | None; read the workspace and the review. |
+| Duplicate-prevention blocks | Source Observation review and the promotion preview show duplicate candidates and the blocking rule. | Bounded control-plane promotion count buckets; do not export raw duplicate evidence lists as metric labels. |
 | Emergency-stop state | Integration health rollout controls summary shows `provider-api-emergency-stop` active for the intended provider scope only. | Rollout denial evidence with `metricKey="catalog.integration.rollout.provider_api_emergency_stop"` and `blocker_category="rollout"`; provider keys remain bounded labels. |
 
 Launch monitoring is passing only when the three providers are distinguishable by bounded provider key, no signal requires raw provider payloads or credentials to diagnose, and a single-provider stop is visible without hiding the readiness of the other two providers.
@@ -133,7 +110,6 @@ Start with low-noise alerts and tune thresholds after production baselines:
 - Stale/cache-only option queries: elevated `degraded="true"` for required import selectors.
 - Integration job failures: any sustained `operation="integration-job", result="failed"` for active provider imports or reapply.
 - Bulk review failures: sustained `operation="bulk-review-work-unit", result="failed"` for promote/reject/reapply.
-- Primary journey fallout: elevated `catalog_control_plane.blocker_hit` or support detours without matching `returned_to_primary_path` over 24 hours.
 - Worker starvation: Catalog job runner processed count stays zero while active work units or queued jobs exist.
 - Read-model lag: Source Observation, profile section, audit, or projection-lag views exceed SLO `staleAfterSeconds`.
 - Adapter auth failure: credential-readiness diagnostics show missing, expired, revoked, invalid, or authentication-failed states.
@@ -154,7 +130,7 @@ Release verification should include:
 
 - option-query metrics for cache hit, live success, stale fallback, cache-only, and unavailable/failure paths when practical;
 - job metrics for import/reapply and bulk promote/reject/reapply terminal outcomes;
-- control-plane funnel metrics for workbench view, provider/scope selection, import start/completion/failure, review, preview, promotion completion/failure, blocker, support detour, and return-to-primary events;
+- control-plane metrics for import completion/failure and promotion completion/failure;
 - platform worker/request/projection metrics still present in Grafana/Prometheus;
 - runbook links available from release notes and docs map;
 - redaction checks proving provider credentials and raw payload data are absent from logs and metric labels.

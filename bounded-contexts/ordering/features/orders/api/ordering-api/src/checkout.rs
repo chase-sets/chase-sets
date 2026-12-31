@@ -17,7 +17,7 @@ mod triage;
 pub use confirm::{STALE, TOO_LARGE};
 pub use {confirm::confirm, preview::Sources};
 
-use crate::changes::{Maker, Stop};
+use crate::changes::Stop;
 use asked::Asked;
 use chase_sets_api_mounts::{Answer, Query};
 use chase_sets_event_store::Pool;
@@ -43,9 +43,9 @@ pub async fn orders(db: &Pool, query: &Query, account: &str) -> Result<Answer, S
 }
 
 /// `previewCheckoutFulfillment`
-pub async fn preview(from: &Sources, body: &Value, maker: &Maker) -> Result<Answer, Stop> {
+pub async fn preview(from: &Sources, body: &Value, buyer: &str) -> Result<Answer, Stop> {
     let asked = Asked::read(body, false)?;
-    let basis = Basis::read(from, asked, maker.account()).await?;
+    let basis = Basis::read(from, asked, buyer).await?;
     let (_, preview) = basis.work(Basis::preview).await?;
     Ok(Answer::ok(preview))
 }

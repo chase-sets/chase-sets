@@ -5,6 +5,7 @@
 mod actions;
 mod changes;
 mod command_center;
+mod evidence;
 #[cfg(test)]
 mod incumbent_tests;
 mod intake;
@@ -22,6 +23,7 @@ mod returns;
 mod routes;
 mod setup;
 mod shipments;
+mod taking;
 mod unshipped;
 
 pub use routes::CONTEXT;

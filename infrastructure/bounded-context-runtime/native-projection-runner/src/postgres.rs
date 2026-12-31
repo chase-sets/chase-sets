@@ -57,6 +57,12 @@ pub trait Projection {
     /// again in this one, which would ask twice. One whose append can meet a
     /// reserved owner key (`Error::Unsettled`) is still applied twice.
     const ASKS: bool = false;
+    /// A reaction whose handler writes and locks no row itself: it reads, and appends.
+    /// Events for which it appends nothing then share a transaction, which ends right
+    /// after the first event that appends something. Each event keeps its own ledger row,
+    /// and an append holds its locks no longer than it does alone. `Handler::execute` is
+    /// refused, and a query must not lock rows either. Not together with `ASKS`.
+    const ONLY_READS: bool = false;
     /// Where the request terminals of the owner keys its writes close are.
     const TERMINALS: Terminals = Terminals::Target;
     /// The further contexts its handler reads (`Handler::read_context`) and the work
@@ -200,8 +206,10 @@ pub enum Error {
     /// A write's owner predicate still waits on an open reservation.
     Unsettled,
     /// A handler waits for another projection to apply the fact first, as the
-    /// incumbent's dependency wait does. Only a group with `Projection::INDEPENDENT`
-    /// sources tells it from any other passing failure.
+    /// incumbent's dependency wait does. A group with `Projection::INDEPENDENT`
+    /// sources goes on past it, and one with `Projection::ONLY_READS` does not try the
+    /// fact again in the same pass. A pass that ends with it says so, and the schedule
+    /// asks again within a few polls instead of after up to a minute.
     Waiting,
     Database,
     Cursor,

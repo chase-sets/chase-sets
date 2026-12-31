@@ -2,46 +2,23 @@ import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { Hono, type Context } from "hono";
 import { EconomicsContractError } from "../domain/contracts";
 import { EconomicsOverrideConflictError } from "../domain/overrides";
-import type { EconomicsResolver } from "../domain/resolution";
-import { ChannelConnectionNotFoundError } from "../domain/source-resolution";
 import type { EconomicsOverrideRuntime } from "./override-runtime";
 import {
   parseAuthenticatedClearAllEconomicsOverridesRequest,
   parseAuthenticatedClearEconomicsOverrideRequest,
-  parseAuthenticatedResolveEconomicsRequest,
   parseAuthenticatedSetEconomicsOverrideRequest,
 } from "./contracts";
 
-export function createEconomicsRoutes(
-  resolver: EconomicsResolver,
-  overrides: Pick<EconomicsOverrideRuntime, "execute">,
-) {
+export function createEconomicsRoutes(overrides: Pick<EconomicsOverrideRuntime, "execute">) {
   const app = new Hono<AuthenticatedApiEnv>();
 
-  // Resolving is a read, although it is sent as a POST. Everything else here changes the account's costs.
+  // Everything here changes the account's costs.
   app.use("*", async (c, next) => {
     const actor = c.get("actor");
     if (!actor) return c.json({ error: { code: "authentication_required" } }, 401);
-    const permission = c.req.path.endsWith("/resolve") ? "pricing.view" : "pricing.manage";
-    if (!actor.permissions.includes(permission)) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (!actor.permissions.includes("pricing.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
     await next();
-  });
-
-  app.post("/resolve", async (c) => {
-    const actor = c.get("actor");
-    if (!actor) return c.json({ error: { code: "authentication_required" } }, 401);
-    try {
-      const request = parseAuthenticatedResolveEconomicsRequest(await c.req.json(), actor.accountId);
-      return c.json(await resolver.resolve(request));
-    } catch (error) {
-      if (error instanceof ChannelConnectionNotFoundError) {
-        return c.json({ error: { code: error.code } }, 404);
-      }
-      if (error instanceof EconomicsContractError || error instanceof SyntaxError) {
-        return c.json({ error: { code: "invalid-economics-request" } }, 400);
-      }
-      throw error;
-    }
   });
 
   app.post("/overrides/set", async (c) => executeOverride(c, overrides, parseAuthenticatedSetEconomicsOverrideRequest));

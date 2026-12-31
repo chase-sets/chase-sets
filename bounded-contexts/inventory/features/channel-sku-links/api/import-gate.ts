@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
-import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
+import { channelSkuHeldReason, isUnreadChannelSku, type ChannelSkuHeldReason } from "../domain/seller-copy";
 import { lockChannelSkuLinks, readChannelSkuLinks, type ChannelSkuLinkRow } from "../read-model/store";
 
 export type ChannelSkuImportReference = Readonly<{ providerKey: string; externalKey: string }>;
@@ -76,7 +76,12 @@ function channelSkuImportGateOf<Reference extends ChannelSkuImportReference>(
         kind: "held",
         reference,
         // Nothing is being read for a matching SKU the Catalog cannot name, so it is not in the catalog.
-        reason: link.state === "matching" && link.readable ? "matching" : channelSkuHeldReason(link.reason, fallback),
+        reason:
+          link.state === "matching" && link.readable
+            ? isUnreadChannelSku(link)
+              ? "not-read"
+              : "matching"
+            : channelSkuHeldReason(link.reason, fallback),
       };
     }
     // Two of the row's SKUs matched to different products prove neither.

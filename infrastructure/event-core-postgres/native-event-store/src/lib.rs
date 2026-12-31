@@ -9,6 +9,7 @@ mod pool;
 pub mod room;
 mod store;
 mod wakes;
+mod watch;
 
 pub use id::{create_id, is_id};
 pub use pool::{DbError, Limits, Param, Pool, Session, column};
@@ -21,3 +22,4 @@ pub use tokio_postgres::{
     Row, SimpleQueryRow,
     types::{FromSql, ToSql, Type},
 };
+pub use watch::{Operation, watch};

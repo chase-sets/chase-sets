@@ -129,71 +129,6 @@ describe("source observation routes: review and control-plane reads", () => {
     expect(getCatalogIntegrationControlPlaneReadiness).toHaveBeenCalledOnce();
   });
 
-  it("allows catalog.view actors to record redaction-safe control-plane telemetry events", async () => {
-    const recordControlPlaneTelemetry = vi.fn();
-    const app = buildApp(
-      { recordControlPlaneTelemetry } as unknown as SourceObservationRouteServices,
-      undefined,
-      viewOnlyActor,
-    );
-
-    const response = await app.request("/source-observations/control-plane-events", {
-      method: "POST",
-      body: JSON.stringify({
-        eventName: "catalog_control_plane.primary_workbench_viewed",
-        providerKey: "tcgdex",
-        unitKey: "tcgdex:pokemon:single-card:source-observation-import",
-        scopeId: "en:3:base:base1",
-        profileRef: "pokemon-tcg:2026.06.04",
-        roleBucket: "view-only",
-      }),
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(202);
-    await expect(response.json()).resolves.toEqual({ status: "recorded" });
-    expect(recordControlPlaneTelemetry).toHaveBeenCalledWith({
-      eventName: "catalog_control_plane.primary_workbench_viewed",
-      providerKey: "tcgdex",
-      unitKey: "tcgdex:pokemon:single-card:source-observation-import",
-      scopeId: "en:3:base:base1",
-      profileRef: "pokemon-tcg:2026.06.04",
-      jobRefState: null,
-      observationStatus: null,
-      observationCount: null,
-      promotionResult: null,
-      promotionCount: null,
-      blockerCategory: null,
-      detourTarget: null,
-      detourOutcome: null,
-      roleBucket: "view-only",
-      readModelFreshness: null,
-    });
-  });
-
-  it("rejects unknown control-plane telemetry events before recording metrics", async () => {
-    const recordControlPlaneTelemetry = vi.fn();
-    const app = buildApp({ recordControlPlaneTelemetry } as unknown as SourceObservationRouteServices);
-
-    const response = await app.request("/source-observations/control-plane-events", {
-      method: "POST",
-      body: JSON.stringify({
-        eventName: "catalog_control_plane.raw_json_opened",
-        providerKey: "tcgdex",
-      }),
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
-      error: {
-        code: "invalid_control_plane_event",
-        message: "Unknown Catalog control plane telemetry event.",
-      },
-    });
-    expect(recordControlPlaneTelemetry).not.toHaveBeenCalled();
-  });
-
   it("requires catalog.manage for destructive control-plane actions", async () => {
     const services = {
       enqueueIntegrationJob: vi.fn(),
@@ -208,9 +143,7 @@ describe("source observation routes: review and control-plane reads", () => {
     } as unknown as SourceObservationRouteServices;
     const app = buildApp(services, undefined, viewOnlyActor);
     const requests: Array<readonly [string, RequestInit | undefined]> = [
-      ["/source-observations/provider-profiles", { method: "POST", body: "{}" }],
       ["/source-observations/provider-profiles/tcgdex/v1/sections/basics", { method: "PATCH", body: "{}" }],
-      ["/source-observations/provider-profiles/tcgdex/v1/dry-run", { method: "POST", body: "{}" }],
       ["/source-observations/provider-profiles/tcgdex/v1/activate", { method: "POST" }],
       ["/source-observations/provider-profiles/tcgdex/v1/clone", { method: "POST", body: "{}" }],
       ["/source-observations/provider-profiles/tcgdex/v1/rollback", { method: "POST" }],
@@ -224,7 +157,6 @@ describe("source observation routes: review and control-plane reads", () => {
       ["/source-observations/reapply/preview", { method: "POST", body: "{}" }],
       ["/source-observations/reapply/impact", { method: "POST", body: "{}" }],
       ["/source-observations/reapply", { method: "POST", body: "{}" }],
-      ["/source-observations/bulk-promote", { method: "POST", body: "{}" }],
       ["/source-observations/bulk-reject", { method: "POST", body: '{"reason":"duplicate"}' }],
       ["/source-observations/bulk-promote/jobs", { method: "POST", body: "{}" }],
       ["/source-observations/bulk-reject/jobs", { method: "POST", body: '{"reason":"duplicate"}' }],
