@@ -12,9 +12,9 @@ tables and write the same events, so requests may be split between them. `PLATFO
 hands routes back: `fulfillment:writes` all twenty-seven changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
-Two changes ask EasyPost: a shipment's label is bought or voided. Nothing here sends a file, prices postage,
-or buys a label for a channel's order or a return. Where the TypeScript API
-writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
+Three changes ask EasyPost: a shipment's label is bought or voided, and a review of labels for a channel's orders
+asks for prices. Nothing here sends a file, or buys a label for a channel's order or a return. Where the TypeScript
+API writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
 
 | Route | Handler |
 | --- | --- |
