@@ -139,13 +139,26 @@ impl Card {
     /// Whether a result can be this card: the title has all of its name, and its number when it states one.
     pub fn may_be(&self, found: &Suggestion) -> bool {
         let named = plain(&found.title);
-        let number = found.subtitle.as_deref().and_then(|subtitle| subtitle.rsplit_once('#')).map(|(_, number)| number.trim());
         !named.is_empty()
             && named.iter().all(|word| self.said.contains(word))
-            && number.is_none_or(|number| {
+            && stated(found).is_none_or(|number| {
                 printed(number).iter().any(|form| self.numbers.iter().any(|own| own.eq_ignore_ascii_case(form)))
             })
     }
+
+    /// Whether a result may be this card although the title leaves out part of its name: few cards share a number
+    /// with letters, as GG67. Sets do repeat them, so this is only for a title that no whole name matches.
+    pub fn nearly(&self, found: &Suggestion) -> bool {
+        stated(found).is_some_and(|number| {
+            number.starts_with(|c: char| c.is_ascii_alphabetic())
+                && self.numbers.iter().any(|own| own.eq_ignore_ascii_case(number))
+        }) && plain(&found.title).iter().any(|word| self.names.contains(word))
+    }
+}
+
+/// The number a result states, after its set.
+fn stated(found: &Suggestion) -> Option<&str> {
+    Some(found.subtitle.as_deref()?.rsplit_once('#')?.1.trim())
 }
 
 /// The company and grade a title says a slab has: CGC Pristine 10, PSA 9 Mint.
@@ -209,6 +222,17 @@ mod tests {
         Card::read(title).map(|card| card.searches()).unwrap_or_default()
     }
 
+    fn result(name: &str, subtitle: Option<&str>) -> Suggestion {
+        Suggestion {
+            catalog_item_id: "cat".into(),
+            title: name.into(),
+            subtitle: subtitle.map(str::to_owned),
+            category: None,
+            card_variant: None,
+            slug: None,
+        }
+    }
+
     #[test]
     fn a_title_is_searched_by_its_cards_number_and_the_words_nearest_it() {
         let first = |title: &str| searches(title).first().cloned().unwrap_or_default();
@@ -236,18 +260,7 @@ mod tests {
 
     #[test]
     fn a_result_is_the_titles_card_only_by_its_whole_name_and_number() {
-        let found = |title: &str, name: &str, subtitle: Option<&str>| {
-            let subtitle = subtitle.map(str::to_owned);
-            let result = Suggestion {
-                catalog_item_id: "cat".into(),
-                title: name.into(),
-                subtitle,
-                category: None,
-                card_variant: None,
-                slug: None,
-            };
-            Card::read(title).unwrap().may_be(&result)
-        };
+        let found = |title: &str, name: &str, subtitle: Option<&str>| Card::read(title).unwrap().may_be(&result(name, subtitle));
         assert!(found("1999 Pokemon Base Set Ponyta 60/102 PSA 9", "Ponyta", Some("Base Set #60")));
         assert!(found("Koga’s Beedrill Holo 9/132 Gym Challenge", "Koga's Beedrill", Some("Gym Challenge #9")));
         assert!(found("Okidogi ex #090/064", "Okidogi ex", Some("Shrouded Fable #90")));
@@ -255,6 +268,24 @@ mod tests {
         assert!(found("Ponyta 60/102", "Ponyta", None), "a result that states no number");
         assert!(!found("Suicune ex 010/034", "Hariyama ex", Some("Deoxys #10")), "another card's name");
         assert!(!found("Suicune ex 010/034", "Suicune ex", Some("Deoxys #100")), "another card's number");
+    }
+
+    #[test]
+    fn part_of_a_name_is_nearly_the_titles_card_only_with_the_same_lettered_number() {
+        let nearly = |title: &str, name: &str, subtitle: &str| {
+            let (card, result) = (Card::read(title).unwrap(), result(name, Some(subtitle)));
+            assert!(!card.may_be(&result), "{name}: not the whole name and number");
+            card.nearly(&result)
+        };
+        let palkia = "2023 Pokemon Crown Zenith Palkia VSTAR GG67/GG70 Secret PSA 9";
+        assert_eq!(searches(palkia).first().map(String::as_str), Some("palkia GG67"));
+        assert!(nearly(palkia, "Origin Forme Palkia VSTAR", "Crown Zenith Galarian Gallery #GG67"));
+        assert!(!nearly(palkia, "Origin Forme Palkia VSTAR", "Crown Zenith Galarian Gallery #GG68"));
+        assert!(!nearly(palkia, "Origin Forme Dialga VSTAR", "Crown Zenith Galarian Gallery #GG67"), "only VSTAR in common");
+        assert!(!nearly("Palkia VSTAR 067/070", "Origin Forme Palkia VSTAR", "Crown Zenith #67"));
+        let shiny = "2019 Pokemon Hidden Fates Shiny Vault Rowlet SV25/SV94 PSA 10";
+        assert!(searches(shiny).contains(&"rowlet SV25".to_owned()));
+        assert!(nearly(shiny, "Alolan Rowlet", "Hidden Fates: Shiny Vault #SV25"));
     }
 
     fn card() -> CatalogItem {
