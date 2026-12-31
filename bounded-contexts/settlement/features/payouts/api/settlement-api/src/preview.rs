@@ -11,12 +11,12 @@ use crate::{
     signals::Signal,
 };
 use chase_sets_api_mounts::{Failed, coerce, money};
-use chase_sets_event_store::{DbError, Pool, Type, column, now};
+use chase_sets_event_store::{DbError, Pool, Session, Type, column, now};
 use chase_sets_policy_documents as documents;
 use chase_sets_settlement_payout_policy_windows::Policy;
 use serde_json::{Value, json};
 
-const COOLING: Reason = (
+pub const COOLING: Reason = (
     "payout-destination-cooling-period",
     "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
 );
@@ -100,11 +100,7 @@ impl Amount {
                 "Payout amount selection must be minimum or available.",
             ));
         }
-        let given = match body.get("amount") {
-            None | Some(Value::Null) => String::new(),
-            Some(amount) => coerce::string(amount)
-                .ok_or_else(|| refused("Cannot convert object to primitive value"))?,
-        };
+        let given = given(body)?;
         Ok(match selection {
             "minimum" => Self::Minimum,
             "available" => Self::Available,
@@ -127,16 +123,25 @@ impl Amount {
     }
 }
 
-const FIELD: &str = "Payout amount";
+/// The amount a body says, whatever it is.
+pub fn given(body: &Value) -> Result<String, Stop> {
+    match body.get("amount") {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(amount) => coerce::string(amount)
+            .ok_or_else(|| refused("Cannot convert object to primitive value")),
+    }
+}
+
+pub const FIELD: &str = "Payout amount";
 
 /// The least and the most of one payout, in cents.
-struct Bounds {
-    least: i64,
-    most: i64,
+pub struct Bounds {
+    pub least: i64,
+    pub most: i64,
 }
 
 impl Bounds {
-    fn of(policy: &Value) -> Result<Self, DbError> {
+    pub fn of(policy: &Value) -> Result<Self, DbError> {
         let cents = |name: &str| money::stored(policy[name].as_str().unwrap_or_default());
         Ok(Self {
             least: cents("minimumAmount")?,
@@ -147,13 +152,17 @@ impl Bounds {
 
 /// `payoutFeeAmount` and what the first payout of a month costs beside it, in cents.
 #[derive(Debug, PartialEq, Eq)]
-struct Fee {
-    each: i64,
-    monthly: i64,
+pub struct Fee {
+    pub each: i64,
+    pub monthly: i64,
 }
 
 impl Fee {
-    fn of(amount: i64, policy: &Value, is_first: bool) -> Result<Self, DbError> {
+    pub fn all(&self) -> i64 {
+        self.each + self.monthly
+    }
+
+    pub fn of(amount: i64, policy: &Value, is_first: bool) -> Result<Self, DbError> {
         let cents = |name: &str| money::stored(policy[name].as_str().unwrap_or_default());
         let share = policy["percentageBps"].as_i64().ok_or(DbError::Column)?;
         Ok(Self {
@@ -220,25 +229,17 @@ impl Seller<'_> {
         let mut readiness = readiness::read(&mut session, account).await?;
         let funds = payouts::funds(&mut session, account).await?;
         let (bounds, _) = payouts::policy(&mut session, Policy::Bounds, &now()).await?;
-        let risk = session.query(RISK, &[(&account, Type::TEXT)]).await?;
-        let risk = risk.first().ok_or(DbError::Column)?;
-        let (has_failed, is_unconfirmed) = (column(risk, 0)?, column(risk, 1)?);
+        let (has_failed, is_unconfirmed) = risk(&mut session, account).await?;
         let (fees, document) = payouts::policy(&mut session, Policy::Fee, &at).await?;
         // Nothing of the database waits for Stripe.
         drop(session);
-        let stream = format!("settlement.payout-month-{account}-{}", &at[..7]);
-        let history = documents::history(db, &stream).await.map_err(damaged)?;
+        let is_first = is_first(db, account, &at).await?;
         let platform = self.platform().await?;
 
         let bounds = Bounds::of(&bounds)?;
         let amount = asked.of(&funds, &bounds)?;
-        let events = history.iter().map(|event| (&*event.kind, &event.payload));
-        let (has_begun, active) =
-            month(events).ok_or_else(|| Failed("a month of payouts cannot be read".into()))?;
-        let is_first = active.is_empty() && (has_begun || !paid_out(db, account, &at).await?);
         let fee = Fee::of(amount, &fees, is_first)?;
-        let platform = money::within(platform)
-            .ok_or_else(|| refused("Platform available amount must be a valid signed decimal."))?;
+        let platform = within(platform)?;
 
         let mut reasons = Vec::new();
         let today = crate::milliseconds(&now())?;
@@ -267,12 +268,35 @@ impl Seller<'_> {
     }
 
     /// `readPlatformBalance`, in cents.
-    async fn platform(&self) -> Result<i64, Stop> {
+    pub async fn platform(&self) -> Result<i64, Stop> {
         self.stripe.balance_shown("usd").await.map_err(|error| {
             Signal::BalanceUnavailable.record(Some(self.account), Some(&category(error)));
             refused(PLATFORM.1)
         })
     }
+}
+
+/// What the platform has, if the domain takes it for money.
+pub fn within(platform: i64) -> Result<i64, Stop> {
+    money::within(platform)
+        .ok_or_else(|| refused("Platform available amount must be a valid signed decimal."))
+}
+
+/// Whether a payout failed lately, and whether one was asked for and not sent.
+pub async fn risk(db: &mut Session, account: &str) -> Result<(bool, bool), DbError> {
+    let risk = db.query(RISK, &[(&account, Type::TEXT)]).await?;
+    let risk = risk.first().ok_or(DbError::Column)?;
+    Ok((column(risk, 0)?, column(risk, 1)?))
+}
+
+/// Whether a payout asked for at this time is the first one of its month.
+pub async fn is_first(db: &Pool, account: &str, at: &str) -> Result<bool, Stop> {
+    let stream = format!("settlement.payout-month-{account}-{}", &at[..7]);
+    let history = documents::history(db, &stream).await.map_err(damaged)?;
+    let events = history.iter().map(|event| (&*event.kind, &event.payload));
+    let (has_begun, active) =
+        month(events).ok_or_else(|| Failed("a month of payouts cannot be read".into()))?;
+    Ok(active.is_empty() && (has_begun || !paid_out(db, account, at).await?))
 }
 
 /// What is wrong with a history is nothing its reader can mend.
@@ -308,7 +332,7 @@ struct Quote {
 
 impl Quote {
     fn net(&self) -> i64 {
-        (self.amount - self.fee.each - self.fee.monthly).max(0)
+        (self.amount - self.fee.all()).max(0)
     }
 
     /// Every reason why it cannot be asked for now.
@@ -370,7 +394,7 @@ impl Quote {
         json!({
             "account_id": account,
             "requested_amount": money::amount(self.amount),
-            "fee_amount": money::amount(self.fee.each + self.fee.monthly),
+            "fee_amount": money::amount(self.fee.all()),
             "net_amount": money::amount(self.net()),
             "monthly_active_fee_amount": monthly,
             "is_first_payout_of_month": self.is_first,
@@ -414,6 +438,7 @@ mod tests {
         Funds {
             available: money::cents(available).unwrap(),
             on_hold: 0,
+            set_aside: 0,
             wallet,
         }
     }

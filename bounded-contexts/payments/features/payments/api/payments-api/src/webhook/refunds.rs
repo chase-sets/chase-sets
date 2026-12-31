@@ -7,7 +7,11 @@ use super::{
     course::{Held, facts, history_is_of},
     effects::{Effect, Wanted},
 };
-use crate::{keeping::name_of, payments::MOST_EVENTS};
+use crate::{
+    keeping::name_of,
+    payments::MOST_EVENTS,
+    waiting::{self, key_of},
+};
 use chase_sets_api_mounts::money;
 use chase_sets_event_store::{Param, Type, column, create_id, now, read_stream};
 use chase_sets_payments_payment_outcome_runner::refund as outcome;
@@ -20,39 +24,6 @@ use chase_sets_projection_runner::{Fact, js};
 use chase_sets_stripe::events::{self, Happened};
 use serde_json::{Value, json};
 
-/// The same statement for each table of effects that reserve a refund. A refund belongs to one effect at most.
-macro_rules! effects {
-    ($after:literal) => {
-        [
-            concat!("UPDATE payments_order_cancellation_refund_effects", $after),
-            concat!("UPDATE payments_support_refund_effects", $after),
-        ]
-    };
-}
-
-/// `recordRefundEffectAtProcessor`
-const AT_STRIPE: [&str; 2] = effects!(
-    "
-SET requested_amount = $3::text::numeric,
-    status = 'refund-requested',
-    failure_message = NULL,
-    updated_at = $4::text::timestamptz
-WHERE order_id = $1
-  AND refund_id = $2
-  AND status IN ('processing', 'manual-review')"
-);
-
-/// `parkRefundEffectFailedAtProcessor`
-const PARK_EFFECT: [&str; 2] = effects!(
-    "
-SET status = 'manual-review',
-    failure_message = $3,
-    updated_at = $4::text::timestamptz
-WHERE order_id = $1
-  AND refund_id = $2
-  AND status IN ('processing', 'refund-requested')"
-);
-
 /// `getRefundEffectOperation`, held until the transaction ends.
 const OPERATION: &str = "\
 SELECT status, provider_object_reference
@@ -63,18 +34,6 @@ FOR UPDATE";
 
 /// `getPaymentProviderOperationStatus`
 const STANDING: &str = "SELECT status FROM payments_provider_operations WHERE operation_key = $1";
-
-/// `completeRefundEffectOperation`
-const COMPLETE: &str = "\
-UPDATE payments_provider_operations
-SET status = 'succeeded',
-    provider_object_reference = $2,
-    error_message = NULL,
-    completed_at = $3::text::timestamptz,
-    updated_at = $3::text::timestamptz
-WHERE operation_key = $1
-  AND operation_kind = 'refund-effect'
-  AND status IN ('pending', 'failed')";
 
 /// `parkSubmittedRefundEffectOperation`
 const PARK: &str = "\
@@ -125,10 +84,6 @@ fn distinct<'a>(named: impl IntoIterator<Item = &'a str>) -> Vec<String> {
         }
     }
     orders
-}
-
-fn key_of(refund: &str) -> String {
-    format!("payments:refund:{refund}")
 }
 
 /// An amount Stripe tells, in cents.
@@ -206,23 +161,6 @@ impl Work<'_> {
             reference: column(row, 6)?,
             was_disputed: column(row, 7)?,
         }))
-    }
-
-    async fn on_effect(
-        &mut self,
-        statements: [&str; 2],
-        [order, refund, value, at]: [&str; 4],
-    ) -> Result<(), Trouble> {
-        for statement in statements {
-            let of: [Param<'_>; 4] = [
-                (&order, Type::TEXT),
-                (&refund, Type::TEXT),
-                (&value, Type::TEXT),
-                (&at, Type::TEXT),
-            ];
-            self.db.execute(statement, &of).await?;
-        }
-        Ok(())
     }
 
     /// `refundFailedAtProcessor`: Stripe took a refund and then did not make it. Nothing is sent, and the refund keeps the
@@ -313,8 +251,8 @@ impl Work<'_> {
         if operation.is_some() {
             let first = history[0].payload["orderIds"][0].as_str();
             if let Some(order) = first.filter(|order| !order.is_empty()) {
-                self.on_effect(PARK_EFFECT, [order, id, &words, &at])
-                    .await?;
+                let of = [order, id, &words, &at];
+                waiting::on_effect(self.db, waiting::PARK, &of).await?;
             }
             let page = self.page(&payment).await?.and_then(|page| page.reference);
             let target = page.unwrap_or_else(|| event.reference.clone());
@@ -407,19 +345,8 @@ impl Work<'_> {
                 issued.into_iter().collect(),
             )
             .await?;
-            // Nothing waits any more for a refund that Stripe has made, whether it was being sent or was parked.
-            let closed = now();
-            if let Some(order) = orders.first() {
-                let amount = money::amount(cents);
-                self.on_effect(AT_STRIPE, [order, id, &amount, &closed])
-                    .await?;
-            }
-            let of: [Param<'_>; 3] = [
-                (&key_of(id), Type::TEXT),
-                (&reference, Type::TEXT),
-                (&closed, Type::TEXT),
-            ];
-            self.db.execute(COMPLETE, &of).await?;
+            let first = orders.first().map(String::as_str);
+            waiting::is_made(self.db, id, first, cents, reference, &now()).await?;
         }
         let orders = distinct(orders.iter().map(String::as_str));
         let refunded = payment.refund(Completed {

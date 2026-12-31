@@ -20,7 +20,7 @@ import { event, type Outcome } from "./stripe-deliveries";
 type Fact = readonly [kind: string, payload: JsonObject];
 
 export const refundOf = (n: number) => id("rfd", n);
-const madeOf = (n: number) => `re_parity_${n}`;
+export const madeOf = (n: number) => `re_parity_${n}`;
 const orders = (n: number, count: number) => Array.from({ length: count }, (_, at) => id("ord", n * 100 + at));
 
 /** What Stripe says of a charge, with all that was refunded of it. */
@@ -203,7 +203,7 @@ export async function unasked(bench: Bench) {
   );
 }
 
-type Reserved = Readonly<{
+export type Reserved = Readonly<{
   /** What of it goes back to the balance. */
   credit?: string;
   orders?: readonly string[];
@@ -286,11 +286,11 @@ const settled = (n: number, change: JsonObject): JsonObject => ({
   processorName: "stripe",
   ...change,
 });
-const issued = (n: number, processorRefundReference = madeOf(n)): Fact => [
+export const issued = (n: number, processorRefundReference = madeOf(n)): Fact => [
   "payments.refund-issued",
   settled(n, { processorRefundReference, processorStatus: "succeeded", issuedAt: then }),
 ];
-const failed = (n: number): Fact => [
+export const failed = (n: number): Fact => [
   "payments.refund-failed",
   settled(n, { processorStatus: "failed", failureCode: null, failureMessage: "It failed.", failedAt: then }),
 ];

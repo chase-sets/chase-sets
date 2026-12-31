@@ -628,6 +628,84 @@ fn the_typescript_is_the_one_this_follows() {
             0x7df8_d42b_0785_940e,
         ),
         (
+            PAYOUT_ROUTES,
+            "app.post(\"/payouts\", ",
+            "\n  });\n",
+            0x21e6_94cd_a7cf_f705,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "const MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH ",
+            "\nfunction payoutReadinessIsStale(",
+            0x6ca9_0f27_3f7e_bfe3,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function replayReservedPayout(",
+            "\n  }\n",
+            0xcea0_8c34_85d9_240c,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function commitPayoutRequest(",
+            "\n  }\n",
+            0x55d2_a0ab_2f57_343f,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "    async requestPayout(",
+            "\n    async markPayoutInTransit(",
+            0x46f4_1ead_409f_28d7,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "const PROVIDER_ATTEMPT_TTL_MS ",
+            "\nexport function providerOperationByKind(",
+            0xa8dd_c376_e8ce_911d,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function isTerminalProviderFailure(",
+            "\n}\n",
+            0xb921_3a61_e6af_d065,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function claimProviderAttempt(",
+            "\n  }\n",
+            0x9e1e_1e05_70e3_4cab,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function recordPayoutProviderReferences(",
+            "\n  }\n",
+            0xd0ac_4a6e_d28f_0bc9,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export type PayoutRequestIdempotencyRecord ",
+            "\nexport async function recordSettlementProviderOperationPending(",
+            0xb08f_44c4_88ed_29b8,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export function assertPayoutAmountWithinPolicy(",
+            "\n}\n",
+            0x0193_1c11_9c56_489d,
+        ),
+        (
+            PAYOUT,
+            "export function planPayoutMonthRequest(",
+            "\n}\n",
+            0x50f2_3e4c_4043_24af,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async postEntry(params, context) {",
+            "\n    },\n",
+            0xab60_1c53_6bde_235d,
+        ),
+        (
             PAYOUT_PRIMITIVES,
             "export function payoutReconciliationErrorCode(",
             "\n}\n",
@@ -1366,12 +1444,11 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 9] = [
+const LEFT: [&str; 8] = [
     "GET /accounts/{accountId}/support-holds",
     "GET /wallet/prepaid/attention",
     "GET /wallet/staging-proof-credits/{accountId}",
     "POST /accounts/{accountId}/support-holds/{supportRequestId}/release",
-    "POST /payouts",
     "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",

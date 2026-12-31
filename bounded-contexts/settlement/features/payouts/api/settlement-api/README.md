@@ -32,6 +32,7 @@ Stripe](#what-asks-stripe) stay with TypeScript until the host has a key for it.
 | `GET /payouts/{id}/timeline`                               | `payouts.rs`        |
 | `GET /payouts/quick-amounts`                               | `payouts.rs`        |
 | `POST /payouts/preview`                                    | `preview.rs`        |
+| `POST /payouts`                                            | `request.rs`        |
 | `GET /payouts/reconciliation`                              | `operations.rs`     |
 | `GET /payouts/reconciliation/runs`                         | `operations.rs`     |
 | `POST /payouts/reconciliation/run`                         | `jobs.rs`           |
@@ -73,7 +74,9 @@ policies in `rules.rs`. The wallet it moves money in is folded and decided by
 Stripe says in `account.rs`, looked at again and stored in `setup.rs`, and made and shown in `onboarding.rs`. What Stripe reports is read in `webhook.rs` and
 taken in by `reported.rs`, with the rules of
 [`payout-reconciliation-runner`](../payout-reconciliation-runner), which asks Stripe about the same payouts.
-`notice.rs` tells a seller that their payouts go somewhere else.
+`notice.rs` tells a seller that their payouts go somewhere else. A payout is asked for and sent in `request.rs`,
+which answers with the payout as its own events have it (`snapshot.rs`) and closes one that fails as
+`reported.rs` does.
 
 The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
@@ -91,8 +94,8 @@ The host relays every other request under `/api/settlement`: the other changes, 
 ## Who may read what
 
 1. The first ten and the lots of added funds need `payouts.view` and read only what belongs to the
-   session's account. Another account's payout, adjustment or lot is not found. What a payout would cost needs
-   `payouts.request`, and is told of the same account only.
+   session's account. Another account's payout, adjustment or lot is not found. A payout, and what one would cost,
+   is asked for with `payouts.request`, of the same account only.
 2. Unfinished payouts, runs, jobs, the platform's balance, the health of money and that of the provider
    need `payouts.reconcile` or `payouts.platform.view`, and idempotency keys need
    `payouts.reconcile`. Without `payouts.platform.view` a caller sees the payouts, jobs and keys of
@@ -144,7 +147,9 @@ facts need `SELECT` and `UPDATE` on
 needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations`,
 `settlement_provider_idempotency_keys` and `notification_outbox`, `SELECT` and `INSERT` on
 `settlement_money_movement_webhook_events`, `SELECT` on `settlement_work_claims`, and `USAGE` on the sequence
-`notification_outbox_outbox_id_seq`.
+`notification_outbox_outbox_id_seq`. A payout needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+`settlement_payout_request_idempotency`, and `SELECT`, `INSERT` and `UPDATE` on `settlement_work_claims`,
+`settlement_provider_operations` and `settlement_provider_idempotency_keys`.
 
 ## What it refuses and what it keeps
 
@@ -209,6 +214,40 @@ Of what a payout would cost:
 5. Stored rows, a policy or a month that cannot be read are 500, where the TypeScript answers 400.
 6. Another bank account or card than before starts the day in which no payout may be asked for. No log holds the
    id Stripe gave the account.
+
+Of a payout:
+
+1. Everything that may be in the way of it is looked at first, in the order of the TypeScript, and is 400 with one
+   sentence. Nothing is stored for one that is refused, except how the seller's account is when it was looked at
+   again. The platform has to have what is sent, less only the fee that every payout costs.
+2. A request with a `sensitiveActionToken` that is not blank is left to the TypeScript API whole, before anything is
+   looked at: only that can have the token verified. Without one, a seller whose payouts go somewhere else since less
+   than a day is answered 400 `step_up_required`.
+3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken just before the
+   payout is stored. Whoever sends it again is told of that payout as it is now, and nothing else happens; with
+   another amount it is 400. It is free again when it turns out before the payout is stored that it cannot be. When
+   storing it fails, the key is kept, because nobody knows whether it was: until the payout is there, the same key is
+   answered 400 after half a second. Without a key every request is a payout.
+4. The payout and the month that counts it are stored together, at the versions that were read, up to five times.
+   Which payout is the first of a month, and what it costs, is decided there.
+5. The wallet is charged with what is sent and then with the fee, each at the version that was read and each under a
+   name made of the payout's, so neither can be taken twice. The wallet's own events decide whether it has enough,
+   whatever its page says. When it cannot be charged, the payout fails and what was taken is given back, and Stripe
+   is not asked.
+6. Then the request takes the hold on the payout that the workers' check takes as well, for two minutes at a time.
+   Before each request to Stripe it puts on record what it asks for, and renews the hold. Without the hold it asks
+   for nothing, and tells of the payout as far as it knows it. The check settles it.
+7. Stripe is asked for a transfer to the seller's account, for that account to pay out only when it is told to, and
+   for the payout. Each has an idempotency key for good, made of the payout's id, and none is asked for twice here.
+8. When Stripe says that it will never do it, the payout fails: the transfer comes back to the platform first, and
+   then the wallet gets its money. After any other failure, or an answer that is lost or cannot be read, the payout
+   stays `requested` and is answered 201. What was asked for is on record, and the workers' check finds out from
+   Stripe what became of it.
+9. A request goes on when its caller leaves. When the host stops halfway, whatever is on record by then is what the
+   workers' check goes on from.
+10. A database that fails before the payout is stored, or while the hold is taken, is 500, where the TypeScript answers
+   400. The record of a request that failed says which kind of failure it was, and has Stripe's own words only when
+   those are its last. No answer and no log has them.
 
 Of a seller's payout account:
 
@@ -357,6 +396,8 @@ for what asks Stripe, with a stand-in for it on each side, and compares every re
 path, body and headers, but for those in which a client tells of itself, of its connection and of its trace.
 `native-settlement-webhook-parity.test.ts` signs what Stripe would report, sends it to both, and compares
 everything that is stored as well. `native-settlement-setup-parity.test.ts` sets payout accounts up on both, by
-each of Stripe's two interfaces for accounts. They are run like the one for
+each of Stripe's two interfaces for accounts. `native-settlement-payout-request-parity.test.ts` asks both for
+payouts while Stripe answers, refuses, fails or says nothing, while somebody else has the payout, and while the host is
+killed at each thing it stores. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

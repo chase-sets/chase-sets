@@ -15,6 +15,7 @@ use crate::{
     policies::{self, Policy},
     prepaid, preview, readiness, reconciliation,
     reported::Books,
+    request::{self, Requester},
     setup::Seller,
     status, wallet,
 };
@@ -87,6 +88,7 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::GET, MONEY),
     (Method::GET, PROVIDER),
     (Method::POST, QUOTE),
+    (Method::POST, PAYOUTS),
     (Method::POST, BEGIN),
     (Method::POST, MANAGE),
     (Method::POST, NOTIFY),
@@ -216,6 +218,7 @@ pub static CONTEXT: Context = Context {
             own(TIMELINE, Waits::All),
             own(QUICK_AMOUNTS, PAYOUT_PAGES),
             change(Method::POST, QUOTE, "payouts.request"),
+            change(Method::POST, PAYOUTS, "payouts.request"),
             change(Method::POST, BEGIN, "payouts.setup"),
             change(Method::POST, MANAGE, "payouts.setup"),
             change(Method::POST, NOTIFY, "payouts.view"),
@@ -470,6 +473,43 @@ impl Routes {
         Ok(Answer::ok(seller.preview(&asked).await?))
     }
 
+    /// Pays a seller out.
+    async fn pay_out(&self, call: Call) -> Result<Answer, Stop> {
+        let caller = call.signed_in()?.clone();
+        let maker = documents::Maker::new(&caller, call.trace.clone(), call.commits.clone());
+        let context = chase_sets_event_store::Context {
+            tenant_id: caller.tenant_id.clone(),
+            performed_by_user_id: caller.user_id.clone(),
+            for_account_id: caller.account_id.clone(),
+            trace: call.trace.clone(),
+        };
+        let key = call.header("idempotency-key");
+        let commits = call.commits.clone();
+        let body = call.body.read().await?;
+        let body = coerce::parse(&body)
+            .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
+        if request::is_confirmed(&body) {
+            return Ok(Answer::relayed());
+        }
+        let asked = request::Asked::read(&body, key.as_deref())?;
+        let (db, stripe) = (&self.settlement, stripe()?);
+        let requester = Requester {
+            seller: Seller {
+                db,
+                stripe,
+                account: &caller.account_id,
+                maker: &maker,
+            },
+            books: Books {
+                db,
+                stripe,
+                context: &context,
+                commits: &commits,
+            },
+        };
+        requester.request(&asked).await
+    }
+
     /// Has a seller's payout account made, shown or looked at again.
     async fn set_up(
         &self,
@@ -652,6 +692,7 @@ impl Answers for Routes {
             let told = match (&rule.method, rule.path) {
                 (&Method::GET, _) => self.handle(rule, call).await,
                 (_, QUOTE) => self.quote(call).await,
+                (_, PAYOUTS) => self.pay_out(call).await,
                 (_, WEBHOOK) => self.hear(call).await,
                 (_, BEGIN | MANAGE | NOTIFY | REFRESH) => self.set_up(rule, call, acting).await,
                 (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {

@@ -766,3 +766,62 @@ fn every<'a>(value: &'a Value, found: &mut Vec<&'a Data>) {
         _ => {}
     }
 }
+
+#[test]
+fn what_the_processor_holds_is_known_one_refund_at_a_time() {
+    let mut payment = paid(created(), []);
+    let ids = orders(&["ord_1", "ord_2"]);
+    // Nobody asked for the first two here. One of them has no reference on record.
+    for (refund, reference, cents) in [
+        (None, json!("re_1"), 500),
+        (Some("rfd_0"), json!(null), 300),
+    ] {
+        let done = json!({
+            "paymentId": "pay_1", "refundId": refund, "orderIds": ["ord_1"],
+            "amount": money(cents).unwrap(), "refundedAmount": money(cents).unwrap(),
+            "processorRefundReference": reference, "processorStatus": "succeeded", "refundedAt": AT,
+        });
+        payment
+            .evolve(payment::REFUNDED, done.as_object().unwrap())
+            .unwrap();
+    }
+    for (refund, cents, credit) in [("rfd_1", 200, "0.50"), ("rfd_2", 400, "0.00")] {
+        let asked = json!({
+            "paymentId": "pay_1", "refundId": refund, "orderIds": ids,
+            "amount": money(cents).unwrap(), "balanceCreditRefundAmount": credit, "requestedAt": AT,
+        });
+        payment
+            .evolve(payment::REFUND_REQUESTED, asked.as_object().unwrap())
+            .unwrap();
+    }
+    assert_eq!(payment.processor_part("rfd_1"), Some(150));
+    assert_eq!(payment.processor_part("rfd_0"), Some(300));
+    assert_eq!(payment.processor_part("rfd_9"), None);
+
+    let held = |reference: &'static str, refund: Option<&'static str>, cents| payment::Held {
+        reference,
+        refund,
+        cents,
+    };
+    let first = held("re_1", None, 500);
+    let second = held("re_2", Some("rfd_0"), 300);
+    let asked = held("re_3", Some("rfd_1"), 150);
+    for (held, is_known) in [
+        (vec![], true),
+        (vec![first, second, asked], true),
+        (vec![asked, second, first], true),
+        // A record answers for one refund, of its own amount.
+        (vec![first, first], false),
+        (vec![held("re_1", None, 501)], false),
+        (vec![second, held("re_4", Some("rfd_0"), 300)], false),
+        (vec![asked, held("re_4", Some("rfd_1"), 150)], false),
+        (vec![held("re_3", Some("rfd_1"), 200)], false),
+        // One that has a reference on record is known by that alone.
+        (vec![held("re_9", None, 500)], false),
+        // The refund that is resumed answers for nothing.
+        (vec![held("re_3", Some("rfd_2"), 400)], false),
+        (vec![held("re_9", Some("rfd_9"), 400)], false),
+    ] {
+        assert_eq!(payment.knows_all(&held, "rfd_2"), is_known, "{held:?}");
+    }
+}

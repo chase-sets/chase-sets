@@ -160,6 +160,18 @@ pub struct Listed {
     pub currency: Option<String>,
 }
 
+/// A refund that Stripe made of a payment and has neither failed nor cancelled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub reference: String,
+    /// The one it was asked for as, if it says so.
+    pub refund_id: Option<String>,
+    /// In minor units.
+    pub amount: i64,
+    /// None for one that cannot be read.
+    pub currency: Option<String>,
+}
+
 impl Stripe {
     /// Asks for a refund.
     pub async fn refund(&self, refund: &NewRefund<'_>) -> Result<Made, NotMade> {
@@ -243,6 +255,45 @@ impl Stripe {
             return Err(Error::Unreadable);
         }
         Ok(held.into_iter().next())
+    }
+
+    /// Every refund Stripe holds of the payment `payment_id`, which it knows by `reference`,
+    /// a payment intent or a Checkout Session (`retrievePaymentRefunds`). An error unless the
+    /// whole list can be read, or when `refund_id` is there as another payment's.
+    pub async fn refunds_held(
+        &self,
+        payment_id: &str,
+        refund_id: &str,
+        reference: &str,
+    ) -> Result<Vec<Held>, Error> {
+        let intent = match reference.starts_with("cs_") {
+            true => self.intent_of(reference).await?.ok_or(Error::Unreadable)?,
+            false => reference.to_owned(),
+        };
+        let query = [("payment_intent", &*intent)];
+        let (refunds, _) = self.list(&["refunds"], &query).await?;
+        let mut held = Vec::new();
+        for refund in &refunds {
+            let id = refund["id"].as_str().filter(|id| !id.is_empty());
+            let status = refund["status"].as_str().filter(|of| !of.is_empty());
+            let (Some(reference), Some(status), Some(amount)) = (id, status, amount(refund)) else {
+                return Err(Error::Unreadable);
+            };
+            if matches!(Status::of(Some(status)), Status::Failed | Status::Cancelled) {
+                continue;
+            }
+            let own = text(&refund["metadata"], "refund_id")?;
+            if own == Some(refund_id) && refund["metadata"]["payment_id"] != payment_id {
+                return Err(Error::Unreadable);
+            }
+            held.push(Held {
+                reference: reference.to_owned(),
+                refund_id: own.map(str::to_owned),
+                amount,
+                currency: currency(refund),
+            });
+        }
+        Ok(held)
     }
 
     async fn the_refund(&self, reference: &str) -> Result<Value, Error> {

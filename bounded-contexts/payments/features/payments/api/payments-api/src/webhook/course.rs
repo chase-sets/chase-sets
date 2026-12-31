@@ -138,7 +138,7 @@ pub(super) fn history_is_of(
     })
 }
 
-pub(super) fn facts(history: Vec<Stored>) -> Vec<Fact> {
+pub(crate) fn facts(history: Vec<Stored>) -> Vec<Fact> {
     let fact = |event: Stored| Fact {
         id: event.id,
         stream: String::new(),

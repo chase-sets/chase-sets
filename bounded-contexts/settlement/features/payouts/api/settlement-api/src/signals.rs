@@ -36,6 +36,17 @@ pub enum Signal {
     BannerNotShown,
     /// Stripe did not say what the platform has there.
     BalanceUnavailable,
+    /// It has less there than a payout takes.
+    PlatformShort,
+    /// A payout could not be asked for because of how the payout account is.
+    PayoutBlocked,
+    /// The same because payouts go somewhere else since a short time.
+    PayoutTooSoon,
+    PayoutRequested,
+    /// Stripe has a payout's money in the seller's account.
+    TransferSent,
+    /// Stripe is paying it out from there.
+    PayoutSent,
     /// Stripe reported something that is not kept here, or that was taken in before.
     MoneyWebhookIgnored,
     PayoutCompleted,
@@ -76,6 +87,12 @@ impl Signal {
             Self::ManagementNotShown => "payout-account-management-session-failed",
             Self::BannerNotShown => "payout-notification-banner-session-failed",
             Self::BalanceUnavailable => "platform-balance-unavailable",
+            Self::PlatformShort => "platform-balance-insufficient",
+            Self::PayoutBlocked => "payout-request-blocked-by-setup",
+            Self::PayoutTooSoon => "payout-request-blocked-by-destination-friction",
+            Self::PayoutRequested => "payout-requested",
+            Self::TransferSent => "provider-transfer-submitted",
+            Self::PayoutSent => "provider-payout-submitted",
             Self::MoneyWebhookIgnored => "money-movement-webhook-ignored",
             Self::PayoutCompleted => "payout-completed",
             Self::PayoutFailed => "payout-failed",
@@ -100,6 +117,12 @@ impl Signal {
             | Self::ManagementNotShown
             | Self::BannerNotShown
             | Self::BalanceUnavailable
+            | Self::PlatformShort
+            | Self::PayoutBlocked
+            | Self::PayoutTooSoon
+            | Self::PayoutRequested
+            | Self::TransferSent
+            | Self::PayoutSent
             | Self::MoneyWebhookIgnored
             | Self::PayoutCompleted
             | Self::PayoutFailed

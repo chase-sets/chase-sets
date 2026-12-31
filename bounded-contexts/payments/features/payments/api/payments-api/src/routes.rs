@@ -6,7 +6,7 @@ use crate::{
     checkout::Checkout,
     chosen, fees, funding,
     methods::{self, View},
-    orders, payments, refreshed, removed,
+    orders, payments, refreshed, removed, resumed,
     setups::Desk,
     webhook::{self, Ear},
 };
@@ -45,6 +45,9 @@ pub const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-session
 const SETUP_OVER: &str =
     "/api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile";
 
+/// Where an operator puts a refund that was set aside back in line.
+const RESUME: &str = "/api/marketplace/admin/refunds/{refundId}/resume";
+
 /// The changes that ask Stripe. The host answers them when it has an account there, and leaves them to the TypeScript
 /// API otherwise.
 pub const ASKING_STRIPE: &[(Method, &str)] = &[
@@ -52,6 +55,7 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::POST, REFRESH),
     (Method::POST, SETUPS),
     (Method::POST, SETUP_OVER),
+    (Method::POST, RESUME),
 ];
 
 /// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
@@ -161,6 +165,13 @@ pub static CONTEXT: Context = Context {
             change(REFRESH),
             change(SETUPS),
             change(SETUP_OVER),
+            Rule {
+                method: Method::POST,
+                path: RESUME,
+                access: Access::Permission("support.remedies.retry"),
+                refusals: REFUSALS,
+                waits: Waits::None,
+            },
             Rule {
                 method: Method::POST,
                 path: WEBHOOK,
@@ -290,6 +301,7 @@ impl Answers for Routes {
                 REFRESH => refreshed::refresh(db, stripe()?, call).await,
                 SETUPS => self.desk()?.begin(call, acting).await,
                 SETUP_OVER => self.desk()?.finish(call).await,
+                RESUME => resumed::resume(db, stripe()?, call).await,
                 WEBHOOK => self.hear(call).await,
                 _ => self.handle(rule, call).await,
             }

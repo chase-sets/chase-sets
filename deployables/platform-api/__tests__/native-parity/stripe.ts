@@ -137,7 +137,11 @@ export async function startStripe(): Promise<StripeStandIns> {
     asked,
     difference: (times, { twins, isUnordered = false } = {}) => {
       const [one, other] = sides.map((side) => {
-        const all = asked()[side].map((request) => JSON.stringify(request));
+        const all = asked()[side].map((request) => {
+          const text = JSON.stringify(request);
+          // An id behind an escaped colon looks like the end of a longer word.
+          return twins ? text.replaceAll("%3A", "%3A ") : text;
+        });
         return isUnordered ? all.sort() : all;
       }) as [string[], string[]];
       if (one.length !== other.length || (times !== undefined && one.length !== times))

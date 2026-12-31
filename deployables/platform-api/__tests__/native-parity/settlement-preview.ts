@@ -28,9 +28,9 @@ const asked = (amount: unknown): Row => ({ amount });
 const ten = asked("10.00");
 /** The words of a refusal at Stripe, which nobody is told and nobody logs. */
 export const words = "parity-stripe-words";
-export const refusal = (status: number): Reply => ({
+export const refusal = (status: number, code = "parity"): Reply => ({
   status,
-  body: { error: { code: "parity", message: `${words} ${reference}`, type: "invalid_request_error" } },
+  body: { error: { code, message: `${words} ${reference}`, type: "invalid_request_error" } },
 });
 
 const on = ({ databases }: Bench, side: Side) => databases.on(side, "settlement");

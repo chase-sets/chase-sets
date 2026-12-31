@@ -3,7 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, affordances, changes, checkout, fees, fold, keeping, orders, payments, routes, setups,
+    CONTEXT, affordances, changes, checkout, fees, fold, keeping, orders, payments, resumed,
+    routes, setups,
 };
 use chase_sets_api_mounts::{Asked, Waits};
 use http::Method;
@@ -31,6 +32,7 @@ const ORDER_QUERIES: &str =
     include_str!("../../../integrations/order-input/order-input-queries.ts");
 const RETRY: &str = include_str!("../../../../refunds/integrations/refund-effect-retry.ts");
 const REFUNDS: &str = include_str!("../../../../refunds/api/runtime.ts");
+const REFUND_ROUTES: &str = include_str!("../../../../refunds/api/route.ts");
 const CONTRACT: &str = include_str!("../../../../../../../contracts/payment-processing/index.ts");
 const FUNDING_ROUTES: &str = include_str!("../../../../wallet-funding/api/route.ts");
 const FUNDING_VIEW: &str = include_str!("../../../../wallet-funding/api/account-view.ts");
@@ -256,6 +258,66 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function requestedRefundProcessorAmount(",
             "\n}\n",
             0xbb8a_241b_891d_937e,
+        ),
+        (
+            REFUNDS,
+            "    async resumeParkedRefund(params, context) {",
+            "\n    },\n",
+            0xc782_783c_7b74_21d9,
+        ),
+        (
+            REFUNDS,
+            "function everyProcessorRefundIsRecorded(",
+            "\n}\n",
+            0x1330_73db_66f0_63a5,
+        ),
+        (
+            REFUNDS,
+            "function idempotencyKeyRecordedAt(",
+            "\n}\n",
+            0x5ddb_d078_77eb_806f,
+        ),
+        (
+            REFUNDS,
+            "const REFUND_RESUBMISSION_WINDOW_MS",
+            "\n",
+            0x73e8_19f5_38f7_099a,
+        ),
+        (
+            REFUNDS,
+            "const keyConflictParkReason",
+            ";\n",
+            0x81d5_c865_78c1_cca6,
+        ),
+        (
+            REFUND_ROUTES,
+            "export const RESUME_PARKED_REFUND_PERMISSION",
+            "",
+            0xe489_8cda_fe15_20f6,
+        ),
+        (
+            RETRY,
+            "export async function resumeParkedRefundEffect(",
+            "\n}\n",
+            0x24e5_2f39_7a16_bc79,
+        ),
+        (
+            QUERIES,
+            "const refundEffectOperationColumns",
+            "\n}\n",
+            0xd0bd_f1da_ee9d_bf13,
+        ),
+        (
+            QUERIES,
+            "export async function reopenParkedRefundEffectOperation(",
+            "\n}\n",
+            0x19bf_3393_17b5_44ba,
+        ),
+        (
+            STRIPE,
+            "    async retrievePaymentRefunds(",
+            "\n    },\n",
+            0x4f7a_78eb_6877_1dbe,
         ),
         (
             CONTRACT,
@@ -1222,17 +1284,18 @@ const BASE: &str = "/api/marketplace";
 
 /// The changes of these routes that are made here, and what the payment provider reports. Every other one is of a
 /// payment, a refund or a balance.
-const CHANGES: [&str; 6] = [
+const CHANGES: [&str; 7] = [
     "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
     "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
+    "POST /api/marketplace/admin/refunds/{refundId}/resume",
     "POST /api/payments/provider/webhooks",
 ];
 
 #[test]
-fn the_changes_here_are_those_of_saved_methods() {
+fn the_changes_here_are_those_of_saved_methods_and_of_refunds_set_aside() {
     let rules = CONTEXT.mount.rules.iter();
     let changes = rules.filter(|rule| rule.method != Method::GET);
     let changes: Vec<String> = changes
@@ -1244,7 +1307,7 @@ fn the_changes_here_are_those_of_saved_methods() {
     let asking: Vec<String> = asking
         .map(|(method, path)| format!("{method} {path}"))
         .collect();
-    assert_eq!(asking, CHANGES[1..5]);
+    assert_eq!(asking, CHANGES[1..6]);
     let offered = part(
         ROUTES,
         "export function createAccountPaymentRoutes(",
@@ -1252,6 +1315,23 @@ fn the_changes_here_are_those_of_saved_methods() {
     );
     let offered: String = offered.split_whitespace().collect();
     assert_eq!(offered.matches(".post(\"/payment-methods/").count(), 5);
+    let operators: String = REFUND_ROUTES.split_whitespace().collect();
+    assert_eq!(operators.matches(".post(").count(), 1);
+    assert!(operators.contains(".post(\"/refunds/:refundId/resume\""));
+}
+
+#[test]
+fn a_refund_that_stays_set_aside_is_told_in_the_typescript_s_words() {
+    let words = part(REFUNDS, "const resumeRefusals:", "\n};\n");
+    for (code, message) in resumed::Why::ALL.map(resumed::Why::told) {
+        let told = words.split_once(&format!("  {code}:")).unwrap().1;
+        assert!(
+            told.trim_start().starts_with(&format!("\"{message}\"")),
+            "{code}"
+        );
+    }
+    assert_eq!(words.matches(".\",").count(), resumed::Why::ALL.len());
+    assert!(REFUNDS.contains("export const RESUME_REASON_MAX_LENGTH = 500;"));
 }
 
 /// The paths a function registers a `GET` for under an account, with its parameters as a rule

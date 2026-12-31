@@ -1,12 +1,12 @@
 # Payments API
 
-Twelve reads of what an account pays and five changes of its saved methods, under
-`/api/marketplace/account`, and [what Stripe reports](#what-stripe-reports) of payments, for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same
-tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with
-`payments:writes` leaves the changes and the reports to the TypeScript API. One read and
-four of the changes [ask Stripe](#what-asks-stripe), and only on a host that has a key for it.
+Twelve reads of what an account pays and five changes of its saved methods, under `/api/marketplace/account`,
+[a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
+payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
+requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with `payments:writes` leaves the changes and the
+reports to the TypeScript API. One read and five of the changes [ask Stripe](#what-asks-stripe), and only on a host
+that has a key for it.
 
 | Route | Handler |
 | --- | --- |
@@ -27,11 +27,12 @@ four of the changes [ask Stripe](#what-asks-stripe), and only on a host that has
 | `POST /account/payment-methods/reconcile` | `refreshed.rs` |
 | `POST /account/payment-methods/setup-sessions` | `setups.rs` |
 | `POST /account/payment-methods/setup-sessions/{processorSetupReference}/reconcile` | `setups.rs` |
+| `POST /admin/refunds/{refundId}/resume` | `resumed.rs` |
 | `POST /api/payments/provider/webhooks` | `webhook.rs` |
 
-The host relays the rest: every other write, a payment read with `readProcessorStatus=1` and the last four
-changes of saved methods unless the host has a key for Stripe, `wallet-fundings/availability`, which needs settings this host is not given, and
-[some of what Stripe reports](#what-stripe-reports).
+The host relays the rest: every other write, `wallet-fundings/availability`, which needs settings this host is not
+given, [some of what Stripe reports](#what-stripe-reports) and, unless the host has a key for it,
+[what asks Stripe](#what-asks-stripe).
 
 ## Who may read what
 
@@ -44,6 +45,7 @@ changes of saved methods unless the host has a key for Stripe, `wallet-fundings/
    can use, without what the page that manages them shows besides.
 5. Changing the saved methods needs `orders.manage`, also for an agent. To choose or remove one, or to set
    another up, the body names the account the caller was shown, and another one is 409 `account_changed`.
+6. To put a refund back in line an operator needs `support.remedies.retry`.
 
 ## Changes of saved methods
 
@@ -80,10 +82,29 @@ changes of saved methods unless the host has a key for Stripe, `wallet-fundings/
    Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
    same time into both.
 
+## A refund that was set aside
+
+`POST /admin/refunds/{refundId}/resume` lets a refund go on that nobody sends any more, for the amount it was reserved
+with. Nothing is sent from here. It is due at once for whoever sends refunds, and is sent under the key it has then.
+
+1. The body gives a `reason` of 1 to 500 characters. It is kept with who asked and what was decided in
+   `payments_reconciliation_runs`, also when the refund stays set aside. A refund nobody asked for is 404
+   `refund_not_found`, and one that is in line or done is told as `not-parked`. Neither is kept.
+2. Stripe is asked for all refunds of the payment, before the payment is locked and while no database connection is
+   held. The refund is looked at again under the lock, and what is decided is one transaction.
+3. A refund that Stripe holds already is finished with Stripe's reference: `at-processor`, or `completed` when it was
+   on record as issued.
+4. It goes on (`resumed`) only when every refund that Stripe holds of the payment is on record here. Each record answers
+   for one of the same amount, by its reference or by the id it was asked for under.
+5. It keeps its key while Stripe still knows that key and has refused neither the refund nor the key. Otherwise it gets
+   a new one, since Stripe then holds no such refund.
+6. Whatever leaves a doubt is 409 with the reason, and the refund stays set aside: Stripe does not answer, holds more
+   than one or another amount, holds one that is not on record, or no longer holds one that was issued.
+
 ## What asks Stripe
 
-`GET /account/payments/{id}?readProcessorStatus=1` and every change of saved methods but the choice of one are
-answered here only with a secret key for the platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay
+`GET /account/payments/{id}?readProcessorStatus=1`, a refund that is put back in line and every change of saved methods
+but the choice of one are answered here only with a secret key for the platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay
 with the TypeScript API, and the same read without the question is native either way. With a key for Stripe's test
 mode a setup also needs `PLATFORM_CONTROL_DATABASE_URL`, where proofs are registered. Without it a setup stays with
 the TypeScript API. The [host's README](../../../../../../deployables/platform-api/native/README.md)
@@ -186,7 +207,7 @@ For the choice of a method it needs besides:
 2. `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
 
-For what Stripe reports it needs besides:
+For what Stripe reports, and in part to put a refund back in line, it needs besides:
 
 1. `SELECT` and `INSERT` on `payments_provider_webhook_events` and `payments_card_decline_events`, and those with
    `UPDATE` and `DELETE` on `payments_card_decline_counters`.
@@ -246,3 +267,5 @@ and compares every request the two send.
 each stores as well. A host dies or loses a right while it stores one, and Stripe answers late, badly or not at all.
 `native-payments-saved-parity.test.ts` does the same for the changes of saved methods. A removal, a setup and a refresh
 are asked for many times at once, wait for each other and are cut short, and Stripe is asked for each no more than once.
+`native-payments-resume-parity.test.ts` does it for refunds that were set aside. It also changes what is on record while
+Stripe is asked, and compares what is stored of the refund, its operation, its claim and the decision.

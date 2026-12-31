@@ -16,6 +16,8 @@ mod intents;
 mod refunds;
 mod saved;
 
+pub(crate) use course::facts;
+
 use crate::{NAME, keeping};
 use chase_sets_api_mounts::{
     Answer, Commits, Failed, Limit,
