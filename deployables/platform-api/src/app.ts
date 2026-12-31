@@ -84,6 +84,7 @@ import {
   readIdentityListingActivationAuthority,
   readIdentityMountedAgentAuthorizations,
   readIdentityOperatorMemberships,
+  readIdentityUsers,
   type AccountWalletReader,
   type IdentityServices,
 } from "@chase-sets/identity/server";
@@ -400,6 +401,8 @@ export function createPlatformApiHost(
   const operatorAuthority = createIdentityOperatorAuthority({
     getMembershipState: (membershipId) =>
       readIdentityOperatorMemberships(runtime?.services.identity).getMembershipState(membershipId),
+    getAccountState: (accountId) => readIdentityAccounts(runtime?.services.identity)!.getAccountState(accountId),
+    getUserState: (userId) => readIdentityUsers(runtime?.services.identity)!.getUserState(userId),
   });
   const catalogOperatorAuthority: CatalogOperatorAuthority = {
     forActor: operatorAuthority,

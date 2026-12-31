@@ -5,6 +5,11 @@ import type { MembershipServices } from "./runtime";
 export type OperatorGrantCreator = Readonly<{ userId: string; membershipId: string }>;
 export type IdentityOperatorAuthority = OperatorAuthority &
   Readonly<{ forGrantCreator: (creator: OperatorGrantCreator) => Promise<OperatorAuthorityDecision> }>;
+type OperatorAuthorityStateReaders = Readonly<{
+  getMembershipState: MembershipServices["getMembershipState"];
+  getAccountState: (accountId: string) => Promise<Readonly<{ status: string }> | null>;
+  getUserState: (userId: string) => Promise<Readonly<{ status: string }> | null>;
+}>;
 
 function denied(reason: Extract<OperatorAuthorityDecision, { kind: "denied" }>["reason"]): OperatorAuthorityDecision {
   return { kind: "denied", reason };
@@ -12,21 +17,27 @@ function denied(reason: Extract<OperatorAuthorityDecision, { kind: "denied" }>["
 
 /**
  * Grants operator capabilities only to an active platform-admin Membership
- * whose aggregate belongs to the actor's user and account. The actor's own
+ * whose aggregate belongs to an active user and account. The actor's own
  * `roleKey` comes from a projection and is never consulted.
  */
 export function createIdentityOperatorAuthority(
-  memberships: Pick<MembershipServices, "getMembershipState">,
+  services: OperatorAuthorityStateReaders,
 ): IdentityOperatorAuthority {
   const forGrantCreator = async ({
     userId,
     membershipId,
   }: OperatorGrantCreator): Promise<OperatorAuthorityDecision> => {
-    const membership = await memberships.getMembershipState(membershipId);
+    const membership = await services.getMembershipState(membershipId);
     if (!membership?.id) return denied("no-membership");
     if (membership.userId !== userId) return denied("membership-mismatch");
     if (membership.status !== "active") return denied("inactive");
     if (membership.roleKey !== PLATFORM_ADMIN_ROLE_KEY) return denied("not-platform-admin");
+    if (!membership.accountId) return denied("inactive");
+    const [account, user] = await Promise.all([
+      services.getAccountState(membership.accountId),
+      services.getUserState(membership.userId),
+    ]);
+    if (account?.status !== "active" || user?.status !== "active") return denied("inactive");
     const rolePermissions = ROLE_PERMISSIONS[PLATFORM_ADMIN_ROLE_KEY];
     if (!rolePermissions.includes("catalog.manage")) return denied("not-platform-admin");
     return {
@@ -39,7 +50,7 @@ export function createIdentityOperatorAuthority(
 
   const forActor: OperatorAuthority = async (actor) => {
     if (!actor.membershipId) return denied("no-membership");
-    const membership = await memberships.getMembershipState(actor.membershipId);
+    const membership = await services.getMembershipState(actor.membershipId);
     if (!membership?.id) return denied("authority-unavailable");
     if (membership.userId !== actor.userId || membership.accountId !== actor.accountId) {
       return denied("membership-mismatch");

@@ -49,7 +49,16 @@ function createFixture() {
     permissions: [],
     ...overrides,
   });
-  return { authority: createIdentityOperatorAuthority(memberships), run, grant, actor };
+  return {
+    authority: createIdentityOperatorAuthority({
+      ...memberships,
+      getAccountState: async () => ({ status: "active" }),
+      getUserState: async () => ({ status: "active" }),
+    }),
+    run,
+    grant,
+    actor,
+  };
 }
 
 describe("Identity operator authority", () => {
@@ -125,6 +134,40 @@ describe("Identity operator authority", () => {
       reason: "inactive",
     });
     await expect(authority(actor("mem_revoked"))).resolves.toEqual({ kind: "denied", reason: "inactive" });
+  });
+
+  it.each([
+    { label: "a suspended account", accountStatus: "suspended", userStatus: "active" },
+    { label: "a closed account", accountStatus: "closed", userStatus: "active" },
+    { label: "a suspended user", accountStatus: "active", userStatus: "suspended" },
+  ])("denies a platform-admin whose $label", async ({ accountStatus, userStatus }) => {
+    const memory = createInMemoryEventStore();
+    const db = { query: async () => ({ rows: [] }) };
+    const memberships = createMembershipRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createPostgresProjectionStore({ db }),
+      db,
+    });
+    const run = (membershipId: string, command: MembershipCommand) =>
+      memberships.commandHandler({ streamId: `identity.membership-${membershipId}`, command, context });
+    const authority = createIdentityOperatorAuthority({
+      ...memberships,
+      getAccountState: async () => ({ status: accountStatus }),
+      getUserState: async () => ({ status: userStatus }),
+    });
+    await run("mem_active", {
+      type: "GrantMembership",
+      membershipId: "mem_active" as MembershipId,
+      userId: "usr_op" as UserId,
+      accountId: "acc_op" as AccountId,
+      roleKey: "platform-admin",
+      assignmentAuthority: { type: "platform-bootstrap" },
+    });
+
+    await expect(authority.forGrantCreator({ userId: "usr_op", membershipId: "mem_active" })).resolves.toEqual({
+      kind: "denied",
+      reason: "inactive",
+    });
   });
 
   it("denies a missing membership aggregate", async () => {
