@@ -154,23 +154,27 @@ export async function preferences(bench: Bench) {
 }
 
 const projection = "notifications-source-facts-outbox-projection";
-const checkpoints = { ordering: `${projection}:ordering:v1`, fulfillment: `${projection}:fulfillment:v2` } as const;
+const checkpoints = {
+  ordering: `${projection}:ordering:v1`,
+  fulfillment: `${projection}:fulfillment:v2`,
+  payments: "notifications-payment-dispute-outbox-projection:payments:v1",
+} as const;
 type Source = keyof typeof checkpoints;
 
-/** A read that names what another context has just stored waits for the outbox projection. */
+/** A read that names what another context has just stored waits for the outbox projections. */
 export async function readAfterWrite(bench: Bench) {
   const { compare, at, databases } = bench;
   const everywhere = async (sql: string, values: readonly unknown[]) => {
     for (const side of sides) await databases.on(side, "notifications").query(sql, [...values]);
   };
-  /** How far the projection has come with a source, and how far that is known to have been kept. */
+  /** How far the projection of a source has come, and how far that is known to have been kept. */
   const applied = async (source: Source, position: number, kept = position) => {
     await everywhere(
       `INSERT INTO event_subscription_checkpoints
           (checkpoint_key, projection_name, source_context_name, subscription_version, last_global_position, updated_at)
         VALUES ($1, $2, $3, $4, $5, now())
         ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position`,
-      [checkpoints[source], projection, source, Number(checkpoints[source].slice(-1)), position],
+      [checkpoints[source], checkpoints[source].split(":")[0], source, Number(checkpoints[source].slice(-1)), position],
     );
     await everywhere(
       `INSERT INTO event_projection_recovery_markers (projection_kind, projection_key, last_global_position, updated_at)
@@ -208,6 +212,9 @@ export async function readAfterWrite(bench: Bench) {
   await compare.same("the other source is behind", 503, after("/center", { ordering: events, fulfillment: 1 }));
   await applied("fulfillment", 1);
   await compare.same("both are there", 200, after("/center", { ordering: events, fulfillment: 1 }));
+  await compare.same("a dispute nobody was told of", 503, after("/center", { payments: events }));
+  await applied("payments", events);
+  await compare.same("a dispute that was told", 200, after("/center", { payments: events }));
   await compare.same("a source it does not follow", 200, after("/center", { identity: events }));
   await applied("ordering", events, events - 1);
   await compare.same("a checkpoint that outlived its rows", 503, after("/center", { ordering: 1 }));
