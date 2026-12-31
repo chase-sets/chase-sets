@@ -909,10 +909,10 @@ export function createStripeConnectMoneyMovementGateway(
 
   return {
     providerName: "stripe",
-    // Only the idempotency key keeps a repeated call from creating a second account, and Stripe forgets a v1 key after
-    // about a day. The caller must record the returned reference and refresh that account from then on.
+    // An account that was made but never recorded is found again here. The schedule is set for a found account too,
+    // because setting it may be what failed. The caller must record the reference and refresh it from then on.
     async ensurePayoutAccount(input) {
-      const readiness = await accountStrategy.ensurePayoutAccount(input);
+      const readiness = await ensureOneAccount(input, accountsApi, accountStrategy, stripeRequest);
       await configureOnDemandPayouts(readiness.providerReference, `${input.idempotencyKey}:manual-payouts`);
 
       return readiness;
@@ -1326,6 +1326,8 @@ export function createStripeConnectMoneyMovementGateway(
 }
 
 // Declared after the gateway so that the line positions other documents cite above stay where they are.
+import { typedUlidTime } from "@chase-sets/primitives/typed-ids";
+
 type StripeListResponse<T> = Readonly<{
   data?: readonly T[];
   has_more?: boolean;
@@ -1348,6 +1350,103 @@ type StripeListedPayout = Readonly<{
   status?: string | null;
   metadata?: Readonly<Record<string, string>> | null;
 }>;
+
+type StripeListedAccount = Readonly<{ id?: string; metadata?: Readonly<Record<string, string>> | null }>;
+
+/** How many pages of the platform's accounts a lookup reads before it gives up and nothing is created. */
+const ACCOUNT_LOOKUP_PAGE_LIMIT = 100;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * How long a repeated creation surely gets the first one's account back. Stripe keeps an idempotency key for 24 hours
+ * on Accounts v1 and for 30 days on v2 (https://docs.stripe.com/api-v2-overview#idempotency).
+ */
+const CREATION_KEY_KEPT_MS: Readonly<Record<StripeConnectAccountsApi, number>> = {
+  v1: 23 * HOUR_MS,
+  v2: 29 * 24 * HOUR_MS,
+};
+
+/**
+ * One Stripe account per owner. No Stripe account is older than its owner, so while the owner is younger than Stripe's
+ * memory of the creation key, the key alone keeps a second one away. After that the accounts Stripe has are read first.
+ */
+async function ensureOneAccount(
+  input: Parameters<MoneyMovementGateway["ensurePayoutAccount"]>[0],
+  accountsApi: StripeConnectAccountsApi,
+  strategy: StripeConnectAccountApiStrategy,
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+): Promise<ProviderPayoutReadiness> {
+  const ownerSince = typedUlidTime(input.accountId);
+  const read = async (reference: string) => mapAccountReadiness(await strategy.retrieveAccount(reference));
+
+  if (ownerSince === null || Math.abs(Date.now() - ownerSince) >= CREATION_KEY_KEPT_MS[accountsApi]) {
+    const existing = await findOwnersAccount(input.accountId, ownerSince, accountsApi, request);
+    return existing ? read(existing) : strategy.ensurePayoutAccount(input);
+  }
+
+  try {
+    return await strategy.ensurePayoutAccount(input);
+  } catch (error) {
+    // Stripe also answers with an error when the first creation carried another email address, or repeats an old one.
+    if (!(error instanceof ProviderAdapterError) || error.providerStatus === undefined) {
+      throw error;
+    }
+    const existing = await findOwnersAccount(input.accountId, ownerSince, accountsApi, request).catch(() => null);
+    if (!existing) {
+      throw error;
+    }
+    return read(existing);
+  }
+}
+
+/** The Stripe account created for this owner, or null when there is none. Refuses when Stripe's list does not settle it. */
+async function findOwnersAccount(
+  accountId: string,
+  ownerSince: number | null,
+  accountsApi: StripeConnectAccountsApi,
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+): Promise<string | null> {
+  const unclear = () => new ProviderAccountOwnerError("provider_account_owner_unclear");
+  const query =
+    accountsApi === "v1"
+      ? new URLSearchParams({
+          limit: "100",
+          // A day earlier, in case the clocks differ.
+          ...(ownerSince === null ? {} : { "created[gte]": String(Math.floor((ownerSince - 24 * HOUR_MS) / 1000)) }),
+        })
+      : // Stripe names no largest page for v2 accounts. 20 is the smallest largest page it names for any v2 list.
+        new URLSearchParams({ limit: "20" });
+  const matches: StripeListedAccount[] = [];
+
+  for (let page = 1; ; page += 1) {
+    const listed = await request<
+      Readonly<{ data?: readonly StripeListedAccount[]; has_more?: boolean; next_page_url?: string | null }>
+    >(`${accountsApi === "v1" ? "/v1/accounts" : "/v2/core/accounts"}?${query}`, { method: "GET" });
+    if (!Array.isArray(listed?.data)) {
+      throw unclear();
+    }
+    matches.push(...listed.data.filter((account) => account.metadata?.[OWNER_METADATA_KEY]?.trim() === accountId));
+
+    if (accountsApi === "v1" ? listed.has_more === false : listed.next_page_url === null) {
+      break;
+    }
+    const next =
+      accountsApi === "v1"
+        ? listed.has_more === true && listed.data.at(-1)?.id
+        : listed.next_page_url && new URLSearchParams(listed.next_page_url.split("?")[1]).get("page");
+    if (!next || page === ACCOUNT_LOOKUP_PAGE_LIMIT) {
+      throw unclear();
+    }
+    query.set(accountsApi === "v1" ? "starting_after" : "page", next);
+  }
+
+  const reference = matches[0]?.id?.trim();
+  if (matches.length > 1 || (matches.length === 1 && !reference)) {
+    throw unclear();
+  }
+  return reference ?? null;
+}
 
 /** The amount and currency of a payout as Stripe reports it. Null where it does not say. */
 function reportedPayoutMoney(payout: Readonly<{ amount?: unknown; currency?: unknown }>) {

@@ -760,12 +760,12 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
       }
     },
     async createPayoutNotificationBannerSession(params) {
-      const existing = await ownRecordedReadiness(params.accountId);
-      if (!existing.provider_reference) {
-        throw new SettlementDomainError("Payout setup must be started before showing payout notifications.");
-      }
-
       try {
+        const existing = await ownRecordedReadiness(params.accountId);
+        if (!existing.provider_reference) {
+          throw new SettlementDomainError("Payout setup must be started before showing payout notifications.");
+        }
+
         const session = await deps.moneyMovementGateway.createPayoutNotificationBannerSession({
           ...(await governedSessionSlot(deps, 3)),
           accountId: params.accountId,
@@ -780,11 +780,13 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           components: session.components,
         };
       } catch (error) {
-        await recordOperation({
-          kind: "payout-notification-banner-session-failed",
-          accountId: params.accountId,
-          safeCategory: setupFailureCategory(error),
-        });
+        if (!(error instanceof SettlementDomainError)) {
+          await recordOperation({
+            kind: "payout-notification-banner-session-failed",
+            accountId: params.accountId,
+            safeCategory: setupFailureCategory(error),
+          });
+        }
         throw sellerSetupError(error);
       }
     },

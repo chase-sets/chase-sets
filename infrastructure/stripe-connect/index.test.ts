@@ -4,8 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStripeConnectMoneyMovementGateway } from "./index";
 import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
 import { isDefiniteProviderRefusal } from "@chase-sets/http/provider-errors";
+import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 
 const originalFetch = globalThis.fetch;
+
+/** A seller who joined just now, so Stripe can't have forgotten the key of an account made for them. */
+const newSeller = createId("acc") as AccountId;
+/** A seller who joined on 2016-07-30. */
+const oldSeller = "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV" as AccountId;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -254,7 +260,7 @@ describe("money movement adapters", () => {
         expect(body.get("controller[losses][payments]")).toBe("application");
         expect(body.get("controller[fees][payer]")).toBe("application");
         expect(body.get("controller[requirement_collection]")).toBe("application");
-        expect(body.get("metadata[chase_sets_account_id]")).toBe("acc_seller");
+        expect(body.get("metadata[chase_sets_account_id]")).toBe(newSeller);
         expect(body.get("metadata[funds_strategy]")).toBe("platform-held-on-demand-payout");
         expect(body.has("type")).toBe(false);
 
@@ -293,7 +299,7 @@ describe("money movement adapters", () => {
 
     await expect(
       adapter.ensurePayoutAccount({
-        accountId: "acc_seller" as never,
+        accountId: newSeller,
         currencyCode: "usd",
         contactEmail: " seller@example.test ",
         countryCode: "US",
@@ -457,6 +463,9 @@ describe("money movement adapters", () => {
     const calls: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       calls.push(String(input));
+      if (String(input).startsWith("https://stripe.test/v1/accounts?")) {
+        return Response.json({ data: [], has_more: false });
+      }
       expect(String(input)).toBe("https://stripe.test/v1/accounts");
       return new Response(
         JSON.stringify({
@@ -476,7 +485,7 @@ describe("money movement adapters", () => {
 
     await expect(
       adapter.ensurePayoutAccount({
-        accountId: "acc_seller" as never,
+        accountId: newSeller,
         currencyCode: "usd",
         idempotencyKey: "provider-error-key",
       }),
@@ -486,7 +495,10 @@ describe("money movement adapters", () => {
       providerStatus: 400,
       message: "controller.requirement_collection is not supported for this platform account.",
     });
-    expect(calls).toEqual(["https://stripe.test/v1/accounts"]);
+    expect(calls.map((call) => call.split("?")[0])).toEqual([
+      "https://stripe.test/v1/accounts",
+      "https://stripe.test/v1/accounts",
+    ]);
   });
 
   it("Stripe adapter requests Accounts v2 transfer and payout capabilities", async () => {
@@ -519,7 +531,7 @@ describe("money movement adapters", () => {
             country: "US",
           },
           metadata: {
-            chase_sets_account_id: "acc_seller",
+            chase_sets_account_id: newSeller,
           },
           configuration: {
             recipient: {
@@ -584,7 +596,7 @@ describe("money movement adapters", () => {
 
     await expect(
       adapter.ensurePayoutAccount({
-        accountId: "acc_seller" as never,
+        accountId: newSeller,
         currencyCode: "usd",
         contactEmail: "seller@example.test",
         countryCode: "US",
@@ -1235,7 +1247,7 @@ describe("money movement adapters", () => {
 
     await expect(
       adapter.ensurePayoutAccount({
-        accountId: "acc_seller" as never,
+        accountId: newSeller,
         currencyCode: "usd",
         idempotencyKey: "restricted-key",
       }),
@@ -1323,7 +1335,7 @@ describe("money movement adapters", () => {
 
     await expect(
       adapter.ensurePayoutAccount({
-        accountId: "acc_seller" as never,
+        accountId: newSeller,
         currencyCode: "usd",
         idempotencyKey: "entries-key",
       }),
@@ -1394,7 +1406,7 @@ describe("money movement adapters", () => {
 
     await expect(
       adapter.ensurePayoutAccount({
-        accountId: "acc_seller" as never,
+        accountId: newSeller,
         currencyCode: "usd",
         idempotencyKey: "status-detail-key",
       }),
@@ -1954,7 +1966,7 @@ describe("money movement adapters", () => {
 
     await expect(
       adapter.ensurePayoutAccount({
-        accountId: "acc_seller" as never,
+        accountId: newSeller,
         currencyCode: "usd",
         idempotencyKey: "account-key",
       }),
@@ -2311,5 +2323,146 @@ describe("money movement adapters", () => {
         signatureHeader: stripeSignature(originalBody, "whsec_test", timestamp),
       }),
     ).rejects.toThrow("Stripe webhook signature verification failed.");
+  });
+});
+
+describe("one payout account per seller", () => {
+  type Listed = Readonly<{ id?: string; metadata?: Record<string, string> | null }>;
+  const ownedBy = (id: string, accountId: string): Listed => ({ id, metadata: { chase_sets_account_id: accountId } });
+
+  /** Stripe with the pages of accounts it lists, an answer to a creation, and every request it got. */
+  function stripe(
+    api: "v1" | "v2",
+    options: Readonly<{ pages?: readonly unknown[]; create?: () => Response; settings?: () => Response }> = {},
+  ) {
+    const list = api === "v1" ? "/v1/accounts" : "/v2/core/accounts";
+    const requests: string[] = [];
+    let page = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      requests.push(`${init?.method} ${url.pathname}`);
+      if (url.pathname === "/v1/balance_settings") {
+        requests.push(`manual payouts on ${(init?.headers as Headers).get("Stripe-Account")}`);
+        return options.settings?.() ?? Response.json({});
+      }
+      if (url.pathname === list && init?.method === "POST") {
+        return options.create?.() ?? Response.json({ id: "acct_new" });
+      }
+      if (url.pathname === list) {
+        queries.push(Object.fromEntries(url.searchParams));
+        return Response.json((options.pages ?? [])[page++] ?? { data: [], has_more: false, next_page_url: null });
+      }
+      return Response.json({ id: url.pathname.split("/").at(-1), requirements: {} });
+    }) as typeof fetch;
+    const queries: Record<string, string>[] = [];
+    const gateway = createStripeConnectMoneyMovementGateway({
+      secretKey: "sk_test",
+      webhookSecret: "whsec_test",
+      accountsApi: api,
+      apiBaseUrl: "https://stripe.test",
+    });
+    const ensure = (accountId: AccountId) =>
+      gateway.ensurePayoutAccount({ accountId, currencyCode: "usd", idempotencyKey: "account-key" });
+    return { ensure, requests, queries, created: () => requests.includes(`POST ${list}`) };
+  }
+
+  const v1Page = (data: readonly Listed[], more = false) => ({ data, has_more: more });
+  const v2Page = (data: readonly Listed[], next: string | null = null) => ({
+    data,
+    next_page_url: next && `/v2/core/accounts?page=${next}&limit=20`,
+  });
+
+  it.each([
+    ["v1", v1Page],
+    ["v2", v2Page],
+  ] as const)("uses the %s account that was made for the seller but never recorded", async (api, page) => {
+    const fake = stripe(api, {
+      pages: [
+        page([ownedBy("acct_other", newSeller), { id: "acct_bare", metadata: null }, ownedBy("acct_own", oldSeller)]),
+      ],
+    });
+
+    await expect(fake.ensure(oldSeller)).resolves.toMatchObject({ providerReference: "acct_own" });
+    expect(fake.created()).toBe(false);
+    // Setting the schedule may be what failed the first time.
+    expect(fake.requests).toContain("manual payouts on acct_own");
+  });
+
+  it.each([
+    ["v1", v1Page],
+    ["v2", v2Page],
+  ] as const)("creates a %s account when Stripe has none for the seller", async (api, page) => {
+    const fake = stripe(api, { pages: [page([ownedBy("acct_other", newSeller)])] });
+
+    await expect(fake.ensure(oldSeller)).resolves.toMatchObject({ providerReference: "acct_new" });
+  });
+
+  it("reads every page of the list", async () => {
+    const first = stripe("v1", {
+      pages: [v1Page([ownedBy("acct_other", newSeller)], true), v1Page([ownedBy("acct_own", oldSeller)])],
+    });
+    await expect(first.ensure(oldSeller)).resolves.toMatchObject({ providerReference: "acct_own" });
+    const since = String(Date.parse("2016-07-29T23:54:10.259Z") / 1000).split(".")[0];
+    expect(first.queries).toEqual([
+      { limit: "100", "created[gte]": since },
+      { limit: "100", "created[gte]": since, starting_after: "acct_other" },
+    ]);
+
+    const second = stripe("v2", {
+      pages: [v2Page([ownedBy("acct_other", newSeller)], "page_two"), v2Page([ownedBy("acct_own", oldSeller)])],
+    });
+    await expect(second.ensure(oldSeller)).resolves.toMatchObject({ providerReference: "acct_own" });
+    expect(second.queries).toEqual([{ limit: "20" }, { limit: "20", page: "page_two" }]);
+  });
+
+  it.each([
+    ["has two accounts for the seller", [v2Page([ownedBy("acct_a", oldSeller), ownedBy("acct_b", oldSeller)])]],
+    ["has an account for the seller without its name", [v2Page([{ metadata: { chase_sets_account_id: oldSeller } }])]],
+    ["does not say whether there is more", [{ data: [] }]],
+    ["answers without a list", [{}]],
+    ["never ends its list", Array.from({ length: 200 }, () => v2Page([], "again"))],
+  ])("creates nothing when Stripe %s", async (_case, pages) => {
+    const fake = stripe("v2", { pages });
+
+    await expect(fake.ensure(oldSeller)).rejects.toMatchObject({ code: "provider_account_owner_unclear" });
+    expect(fake.created()).toBe(false);
+    expect(fake.queries.length).toBeLessThanOrEqual(100);
+  });
+
+  it("creates nothing when Stripe can't be asked", async () => {
+    const fake = stripe("v2");
+    globalThis.fetch = vi.fn(async () => Response.json({ error: { message: "Try again." } }, { status: 503 }));
+
+    await expect(fake.ensure(oldSeller)).rejects.toMatchObject({ providerStatus: 503 });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the list for a seller Stripe can't have forgotten", async () => {
+    const fake = stripe("v2");
+
+    await expect(fake.ensure(newSeller)).resolves.toMatchObject({ providerReference: "acct_new" });
+    expect(fake.queries).toEqual([]);
+  });
+
+  it("reads the list once Stripe may have forgotten the key", async () => {
+    vi.useFakeTimers();
+    for (const [api, hours] of [
+      ["v1", 24],
+      ["v2", 30 * 24],
+    ] as const) {
+      vi.setSystemTime(Date.now() + hours * 60 * 60 * 1000);
+      const fake = stripe(api, { pages: [api === "v1" ? v1Page([]) : v2Page([])] });
+      await fake.ensure(newSeller);
+      expect(fake.queries).toHaveLength(1);
+    }
+  });
+
+  it("uses the account of an earlier creation when Stripe refuses to repeat it", async () => {
+    const refused = () => Response.json({ error: { message: "Keys must match." } }, { status: 400 });
+    const found = stripe("v2", { create: refused, pages: [v2Page([ownedBy("acct_own", newSeller)])] });
+    await expect(found.ensure(newSeller)).resolves.toMatchObject({ providerReference: "acct_own" });
+
+    const none = stripe("v2", { create: refused, pages: [v2Page([])] });
+    await expect(none.ensure(newSeller)).rejects.toThrow("Keys must match.");
   });
 });

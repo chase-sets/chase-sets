@@ -943,6 +943,7 @@ Replace the first line with `SELECT t.payout_id, p.account_id, p.status, t.provi
 2. If requirements remain missing, create a fresh embedded setup session.
 3. If the embedded Account Session expired, send the account operator through the payout setup page again so a new session is generated after authentication.
 4. Do not collect bank account, tax, identity, or other sensitive payout details in the app.
+5. `provider_account_owner_unclear` in the failure signal means Stripe may already have an account for this seller, and Chase Sets has none on record. Nothing was created. In Stripe, look at the connected accounts whose `chase_sets_account_id` is the seller's account. If there are two, find out which one the seller used, and close the other one only when it holds no money. Setup then uses the account that is left. If there is one or none, Stripe's list of accounts was unreadable or longer than setup reads (100 pages): have the seller try again, and if it stays, hand it to engineering.
 
 ## Stuck Checkout
 
