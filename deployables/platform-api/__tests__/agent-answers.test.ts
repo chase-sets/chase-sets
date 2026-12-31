@@ -172,16 +172,20 @@ describe("answers to agents", () => {
   it("tells an agent of a payment provider's failure in our own words and keeps the provider's for the log", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const fail = async () => {
-        throw new ProviderAdapterError(
+      const fail = (name: string) => async () => {
+        const failure = new ProviderAdapterError(
           "configuration",
           `No such checkout.session: 'cs_live_synthetic' for ${clientSecret}`,
           404,
           false,
           "resource_missing",
         );
+        throw Object.assign(failure, { name });
       };
-      const { rpc } = host(agent, undefined, { reconcileSavedCheckoutSetupSession: fail, getAccountPayment: fail });
+      const { rpc } = host(agent, undefined, {
+        reconcileSavedCheckoutSetupSession: fail("ProviderAdapterError"),
+        getAccountPayment: fail("PaymentCreateRejected"),
+      });
       const accountId = "acc_buyer";
       const confirmed = await rpc("tools/call", {
         name: "payments.confirm-payment-method-setup",

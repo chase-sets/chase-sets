@@ -1521,9 +1521,9 @@ async function callTool(
   }
 }
 
-/** By name, because the scripts that read this module cannot load the class. Its subclasses keep the name. */
+/** By a field only this error and its subclasses have, because the scripts that read this module cannot load the class. */
 const isProviderFailure = (error: unknown): error is ProviderAdapterError =>
-  error instanceof Error && error.name === "ProviderAdapterError";
+  error instanceof Error && "definiteRefusal" in error && "category" in error;
 
 /** A provider's own words can name its ids, so they are for the log only, and there without a client secret. */
 function loggableProviderFailure({ name, category, providerStatus, providerCode, message }: ProviderAdapterError) {
