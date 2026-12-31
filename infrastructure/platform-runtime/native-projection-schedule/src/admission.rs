@@ -351,3 +351,6 @@ mod beside_tests;
 #[cfg(test)]
 #[path = "admission_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "jobs_tests.rs"]
+mod jobs_tests;
