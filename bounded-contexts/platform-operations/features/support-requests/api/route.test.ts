@@ -1078,15 +1078,14 @@ describe("support attachment capability x role x participation", () => {
                 expect(fixture.storage.putPrivate).not.toHaveBeenCalled();
                 expect(fixture.storage.readPrivate).not.toHaveBeenCalled();
               }
-              expect(fixture.allEvents.filter((e) => e.streamId === "support.evidence-access-sup_case")).toHaveLength(
-                1,
-              );
+              // A case that doesn't exist has no access audit.
               expect(
-                fixture.allEvents.filter((e) => e.streamId === "support.evidence-access-sup_case").at(-1)?.payload,
-              ).toMatchObject({
-                decision: status >= 400 ? "denied" : "allowed",
-                action,
-              });
+                fixture.allEvents
+                  .filter((e) => e.streamId === "support.evidence-access-sup_case")
+                  .map((event) => event.payload),
+              ).toMatchObject(
+                participation === "missing" ? [] : [{ decision: status >= 400 ? "denied" : "allowed", action }],
+              );
             });
           }
         }
@@ -1095,9 +1094,11 @@ describe("support attachment capability x role x participation", () => {
   }
 
   it.each(["upload", "download", "audit-read"])(
-    "%s signed out kills unauthenticated unrecorded-denial mutant",
+    "%s signed out is refused alike for any case, and stores nothing",
     async (action) => {
       const fixture = await attachmentRouteFixture();
+      const read = vi.spyOn(fixture.eventStore, "readStream");
+      const before = fixture.allEvents.length;
       const request = new Request(
         `http://localhost/support-requests/${action === "audit-read" ? "ops/" : ""}sup_case/attachments${action === "download" ? "/sea_photo" : action === "audit-read" ? "/access-audit" : ""}`,
         {
@@ -1106,15 +1107,20 @@ describe("support attachment capability x role x participation", () => {
         },
       );
       const parse = vi.spyOn(request, "formData");
-      expect((await attachmentApp(fixture.runtime, null).request(request)).status).toBe(401);
+      const unknown = new Request(request.url.replace("sup_case", "sup_unknown"), {
+        method: request.method,
+        ...(action === "upload" ? { body: "unparsed" } : {}),
+      });
+      const refused = await attachmentApp(fixture.runtime, null).request(request);
+      const refusedUnknown = await attachmentApp(fixture.runtime, null).request(unknown);
+      expect(refused.status).toBe(401);
+      expect(refusedUnknown.status).toBe(401);
+      expect(await refusedUnknown.text()).toBe(await refused.text());
       expect(parse).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
       expect(fixture.storage.readPrivate).not.toHaveBeenCalled();
       expect(fixture.storage.putPrivate).not.toHaveBeenCalled();
-      expect(fixture.allEvents.filter((e) => e.streamId === "support.evidence-access-sup_case")).toHaveLength(1);
-      expect(fixture.allEvents.at(-1)).toMatchObject({
-        tenantId: "tnt_identity",
-        payload: { tenantId: null, userId: null, accountId: null, membershipId: null },
-      });
+      expect(fixture.allEvents).toHaveLength(before);
     },
   );
 
@@ -1149,18 +1155,37 @@ describe("support attachment capability x role x participation", () => {
     },
   );
 
+  it.each(["download", "upload", "audit-read"])(
+    "%s by a guest of another order is refused and stores nothing",
+    async (action) => {
+      const fixture = await attachmentRouteFixture();
+      const before = fixture.allEvents.length;
+      const response = await attachmentApp(fixture.runtime, guestCheckoutActorThroughAuth("acc_other")).request(
+        `http://localhost/support-requests/${action === "audit-read" ? "ops/" : ""}sup_case/attachments${action === "download" ? "/sea_photo" : action === "audit-read" ? "/access-audit" : ""}`,
+        { method: action === "upload" ? "POST" : "GET", ...(action === "upload" ? { body: "unparsed" } : {}) },
+      );
+      expect(response.status).toBe(403);
+      expect(fixture.allEvents).toHaveLength(before);
+    },
+  );
+
   it.each([
     ["the access audit", "audit-read", "GET", "attachments/access-audit"],
     ["a cleanup request", "cleanup-request", "POST", "attachment-operations/sao_01ARZ3NDEKTSV4RRFFQ69G5FAV/cleanup"],
     ["evidence with files", "submit-operations", "POST", "evidence"],
-  ] as const)("refuses %s without the staff permission before reading the case, and records it", async (...route) => {
+  ] as const)("refuses %s without the staff permission and records it only on a readable case", async (...route) => {
     const [, action, method, path] = route;
-    for (const [actor, status, reason] of [
-      [evidenceActor("owner", ["support.view", "support.manage"], true, "acc_buyer"), 403, "base-permission-required"],
-      [null, 401, "authentication-required"],
+    const owner = evidenceActor("owner", ["support.view", "support.manage"], true, "acc_buyer");
+    const bodies = new Set<string>();
+    for (const [actor, status, found] of [
+      [owner, 403, "found"],
+      [owner, 403, "missing"],
+      [owner, 403, "unreadable"],
+      [null, 401, "found"],
     ] as const) {
-      const fixture = await attachmentRouteFixture();
-      const read = vi.spyOn(fixture.eventStore, "readStream");
+      const fixture = await attachmentRouteFixture(found !== "missing");
+      if (found === "unreadable")
+        vi.spyOn(fixture.eventStore, "readStream").mockRejectedValue(new Error("PLANTED_READ_SECRET"));
       const response = await attachmentApp(fixture.runtime, actor).request(`/support-requests/ops/sup_case/${path}`, {
         method,
         ...(path === "evidence"
@@ -1171,12 +1196,15 @@ describe("support attachment capability x role x participation", () => {
           : {}),
       });
       expect(response.status).toBe(status);
-      expect(read).not.toHaveBeenCalled();
+      if (actor) bodies.add(await response.text());
       const attempts = fixture.allEvents.filter((event) => event.streamId === "support.evidence-access-sup_case");
-      expect(attempts.map((event) => event.payload)).toMatchObject([
-        { action, decision: "denied", reason, participation: actor ? "missing" : "anonymous" },
-      ]);
+      expect(attempts.map((event) => event.payload)).toMatchObject(
+        actor && found === "found"
+          ? [{ action, decision: "denied", reason: "base-permission-required", participation: "buyer" }]
+          : [],
+      );
     }
+    expect(bodies.size).toBe(1);
   });
 
   it("downloads for principals minted and persisted by the real Identity API with one allowed attempt", async () => {
@@ -1312,7 +1340,7 @@ describe("support attachment capability x role x participation", () => {
       expect(response.status).toBe(200);
       expect(fixture.allEvents.filter((e) => e.streamId === "support.evidence-access-sup_case")).toHaveLength(0);
     });
-    it(`signed-out nonempty ${operations ? "operations" : "participant"} submission is durably denied`, async () => {
+    it(`signed-out nonempty ${operations ? "operations" : "participant"} submission is refused and stores nothing`, async () => {
       const fixture = await attachmentRouteFixture();
       const response = await attachmentApp(fixture.runtime, null).request(
         `/support-requests/${operations ? "ops/" : ""}sup_case/evidence`,
@@ -1323,7 +1351,7 @@ describe("support attachment capability x role x participation", () => {
         },
       );
       expect(response.status).toBe(401);
-      expect(fixture.allEvents.filter((e) => e.streamId === "support.evidence-access-sup_case")).toHaveLength(1);
+      expect(fixture.allEvents.filter((e) => e.streamId === "support.evidence-access-sup_case")).toHaveLength(0);
     });
   }
 
@@ -1448,7 +1476,7 @@ describe("support attachment capability x role x participation", () => {
     expect(read).toHaveBeenCalledWith({ streamId: "support.support-request-sup_case", fromVersion: 501, limit: 500 });
   });
 
-  it("authoritative stream gap is bounded unavailable, recorded, and never authorizes storage", async () => {
+  it("authoritative stream gap is bounded unavailable, stores nothing, and never authorizes storage", async () => {
     const fixture = await attachmentRouteFixture();
     const original = fixture.eventStore.readStream;
     vi.spyOn(fixture.eventStore, "readStream").mockImplementation(async (input) =>
@@ -1459,7 +1487,7 @@ describe("support attachment capability x role x participation", () => {
     );
     expect(response.status).toBe(503);
     expect(fixture.storage.readPrivate).not.toHaveBeenCalled();
-    expect(fixture.allEvents.at(-1)?.payload).toMatchObject({ decision: "denied", reason: "authority-unavailable" });
+    expect(fixture.allEvents.filter((event) => event.streamId.startsWith("support.evidence-access-"))).toHaveLength(0);
   });
 
   it("malformed case ids return the same 404 unaudited with an unparsed upload", async () => {
