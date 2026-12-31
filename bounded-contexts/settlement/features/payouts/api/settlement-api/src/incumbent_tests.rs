@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, adjusting, adjustments, operations, payouts,
+    CONTEXT, WEBHOOK, adjusting, adjustments, operations, payouts,
     policies::{self, Policy},
-    prepaid,
+    prepaid, preview,
     rules::Rules,
     wallet,
 };
@@ -45,6 +45,10 @@ const ADJUSTMENT_LIMITS: &str =
 const CREDIT_ROUTES: &str = include_str!("../../../../wallets/api/staging-proof-credit-runtime.ts");
 const CLEARANCE_ROUTES: &str = include_str!("../../../../wallets/api/clearance-policy-route.ts");
 const WALLET_QUERIES: &str = include_str!("../../../../wallets/read-model/queries.ts");
+const CLOSED_BALANCES: &str =
+    include_str!("../../../../wallets/read-model/closed-account-balances.ts");
+const CLOSED_ACCOUNTS: &str =
+    include_str!("../../../../../../identity/features/accounts/read-model/closed-accounts.ts");
 const ADJUSTMENT_QUERIES: &str =
     include_str!("../../../../wallets/read-model/wallet-adjustment-queries.ts");
 const ADJUSTMENT_REPORT: &str =
@@ -52,10 +56,27 @@ const ADJUSTMENT_REPORT: &str =
 const READINESS_ROUTES: &str = include_str!("../../../../payout-readiness/api/route.ts");
 const READINESS_QUERIES: &str = include_str!("../../../../payout-readiness/read-model/queries.ts");
 const SETUP_PROGRESS: &str = include_str!("../../../../payout-readiness/domain/setup-progress.ts");
+const READINESS_RUNTIME: &str = include_str!("../../../../payout-readiness/api/runtime.ts");
+const READINESS_DOMAIN: &str = include_str!("../../../../payout-readiness/domain/domain.ts");
+const PAYOUT: &str = include_str!("../../../domain/domain.ts");
+const PROVIDER_ERRORS: &str = include_str!("../../../../../support/runtime-support/operations.ts");
+const STRIPE: &str = include_str!("../../../../../../../infrastructure/stripe-connect/index.ts");
+const MOUNTS: &str = include_str!("../../../../../index.ts");
+const PROVIDER_REFUSALS: &str =
+    include_str!("../../../../../../../contracts/http/provider-errors.ts");
+const INBOX: &str =
+    include_str!("../../../../../../../infrastructure/provider-webhook-inbox/index.ts");
+const OUTBOX: &str =
+    include_str!("../../../../../../../infrastructure/notification-outbox/index.ts");
+const DELIVERIES: &str = include_str!("../../../../../../../contracts/outbound-messaging/index.ts");
+const WIRE: &str = include_str!("../../../../../../../infrastructure/stripe-config/wire.ts");
+const COUNTS: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 const PAYOUT_ROUTES: &str = include_str!("../../route.ts");
 const PAYOUT_LIFECYCLE: &str = include_str!("../../payout-request-lifecycle.ts");
 const PAYOUT_RUNTIME: &str = include_str!("../../runtime.ts");
 const PAYOUT_PRIMITIVES: &str = include_str!("../../payout-primitives.ts");
+const PAYOUT_RECONCILIATION: &str = include_str!("../../payout-reconciliation.ts");
+const PROVIDER_EVENTS: &str = include_str!("../../payout-provider-events.ts");
 const PAYOUT_JOBS: &str = include_str!("../../payout-reconciliation-jobs.ts");
 const BOUNDS_ROUTES: &str = include_str!("../../payout-bounds-policy-route.ts");
 const PAYOUT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
@@ -492,6 +513,72 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PAYOUT_ROUTES,
+            "app.get(\"/payouts/platform-balance-forecast\"",
+            "\n  });\n",
+            0x5560_870c_420a_8643,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "app.get(\"/money-health\"",
+            "\n  app.post(",
+            0xe2b2_8c2e_6ec0_d754,
+        ),
+        (
+            PAYOUT_RECONCILIATION,
+            "    async getPlatformBalanceForecast(params) {",
+            "\n    },\n",
+            0xb272_d58b_4045_dc3d,
+        ),
+        (
+            PROVIDER_EVENTS,
+            "    async getProviderHealth() {",
+            "\n    },\n",
+            0xca25_5e9d_5e80_4e26,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "    const providerName = event.providerName",
+            "\n    const review =",
+            0xd021_fbab_818d_d797,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function listSettlementReconciliationRuns(",
+            "\n}\n",
+            0xc716_d313_33d7_b113,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function listNegativeBalanceAccounts(",
+            "\n}\n",
+            0xab81_f2ff_5cdd_cbcf,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function listBalanceCreditShortfalls(",
+            "\n}\n",
+            0xb6d1_ef6a_d21f_da01,
+        ),
+        (
+            CLOSED_BALANCES,
+            "export const CLOSED_ACCOUNTS_PER_READ",
+            "\n",
+            0xdacb_34de_2dca_db97,
+        ),
+        (
+            CLOSED_BALANCES,
+            "export function createClosedAccountBalances(",
+            "",
+            0x2545_0365_73f5_09cd,
+        ),
+        (
+            CLOSED_ACCOUNTS,
+            "export function createIdentityClosedAccountsReader(",
+            "",
+            0x98e2_d293_8bf7_f8d6,
+        ),
+        (
+            PAYOUT_ROUTES,
             "app.get(\"/payouts/reconciliation/jobs/:jobId\", ",
             "\n  });\n",
             0x6211_e71d_efa5_3fb9,
@@ -507,6 +594,360 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/payouts/:id\", ",
             "\n  app.post(",
             0x3a92_e08c_9d70_41ca,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "app.post(\"/payouts/preview\", ",
+            "\n  });\n",
+            0xb3b6_619c_860f_4e6e,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "function payoutReadinessIsStale(",
+            "\nasync function resolvePayoutBoundsPolicy(",
+            0x0db8_1a81_02a6_2833,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "type ResolvedPayoutFeePolicy ",
+            "\nexport function createPayoutRequestLifecycle(",
+            0xd8d1_03b5_d458_e4c9,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function refreshPayoutReadinessWhenStalenessIsOnlyBlocker(",
+            "\n  }\n",
+            0x3a7a_c597_aa54_59dd,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "    async previewPayoutRequest(",
+            "\n    async requestPayout(",
+            0x7df8_d42b_0785_940e,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function payoutReconciliationErrorCode(",
+            "\n}\n",
+            0xed91_fc61_2be2_fa1e,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function readPlatformBalance(",
+            "\n  }\n",
+            0x189e_a856_2453_e2b0,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function listActivePayoutIdsInUtcMonth(",
+            "\n}\n",
+            0x4972_1adc_8b95_265c,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export function quotePayoutFee(",
+            "\nexport function capPayoutAmountToPolicy(",
+            0x2a75_3877_7451_bce5,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export function resolvePayoutAmountSelection(",
+            "\n}\n",
+            0x39e3_2bf5_18c0_367c,
+        ),
+        (
+            PAYOUT,
+            "export type PayoutMonthState ",
+            "\nexport function planPayoutMonthRequest(",
+            0x4dc4_32c9_52c3_2c98,
+        ),
+        (
+            PAYOUT,
+            "export function payoutMonthStreamId(",
+            "",
+            0x8d81_5675_dd45_e486,
+        ),
+        (
+            READINESS_RUNTIME,
+            "function readinessStatus(",
+            "\nexport function createPayoutReadinessRuntime(",
+            0x5a39_ac3c_e11c_392e,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  async function ownRecordedReadiness(",
+            "\n  }\n",
+            0x0614_4b31_2bc3_0bd6,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  function payoutDestinationChange(",
+            "\n  }\n",
+            0xbe7a_963d_c3a1_589e,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  async function recordProviderReadiness(",
+            "\n  }\n",
+            0xb0d2_3746_1575_6c1c,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async refreshProviderReadiness(",
+            "\n    async recordProviderReadinessFromWebhook(",
+            0x2eb3_af36_bfea_4791,
+        ),
+        (
+            READINESS_RUNTIME,
+            "function setupFailureCategory(",
+            "\n}\n",
+            0x07ad_8a5c_452f_d003,
+        ),
+        (
+            READINESS_DOMAIN,
+            "export type PayoutReadinessRecordedEvent ",
+            "",
+            0x5190_5d0c_8fe4_0019,
+        ),
+        (
+            PROVIDER_ERRORS,
+            "export function classifySettlementProviderError(",
+            "",
+            0x1668_76de_0992_fd52,
+        ),
+        (
+            STRIPE,
+            "const OWNER_METADATA_KEY ",
+            "\nfunction expiresAtFromStripeTimestamp(",
+            0xf392_4c8d_f3a7_8ad1,
+        ),
+        (
+            STRIPE,
+            "function providerFailureCategoryFromStripeError(",
+            "\nexport function createStripeConnectMoneyMovementGateway(",
+            0xa15f_b503_ec0a_19dc,
+        ),
+        (
+            STRIPE,
+            "  function createAccountsV1Strategy(",
+            "\n    return {\n",
+            0x7978_676f_f023_4894,
+        ),
+        (
+            STRIPE,
+            "  function createAccountsV2Strategy(",
+            "\n    return {\n",
+            0x1b39_d270_8cab_a072,
+        ),
+        (
+            STRIPE,
+            "  async function retrieveOwnReadiness(",
+            "\n  }\n",
+            0xb372_7c7d_219d_852c,
+        ),
+        (
+            STRIPE,
+            "function stripeAdapterError(",
+            "\n}\n",
+            0x6b64_cf89_5de3_63a8,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "function providerWebhookFailureResponse(",
+            "\n}\n",
+            0x35bb_538e_ba5a_f790,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "export function createMoneyMovementWebhookRoutes(",
+            "\n}\n",
+            0x908a_655e_b64e_0a31,
+        ),
+        (
+            PROVIDER_EVENTS,
+            "function providerObjectReferenceFromEvent(",
+            "\n}\n",
+            0xcdbd_4b57_65ec_b416,
+        ),
+        (
+            PROVIDER_EVENTS,
+            "  async function getCommittedPayout(",
+            "\n    async getProviderHealth() {",
+            0xdd65_33bb_087d_6830,
+        ),
+        (
+            PROVIDER_EVENTS,
+            "    async processMoneyMovementWebhook(",
+            "",
+            0x5ee1_2980_8e40_5b4a,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function providerOperationByKind(",
+            "\n}\n",
+            0x45e3_677b_2c38_02a1,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function requirePayoutSnapshot(",
+            "\n}\n",
+            0x1d36_6b99_da83_f1a1,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function closeAnsweredReviews(",
+            "\n  async function commitPayoutFailure(",
+            0xa73b_2b3d_d905_158d,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function commitPayoutFailure(",
+            "\n  }\n",
+            0xd4da_35ec_435a_87c1,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function returnPayoutTransfer(",
+            "\n  }\n",
+            0x9339_113a_62a6_2663,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function failPayoutAndReverseWallet(",
+            "\n  }\n",
+            0xeb95_44bb_c437_4851,
+        ),
+        (
+            PAYOUT_RECONCILIATION,
+            "export function payoutRecordsDiffer(",
+            "\n}\n",
+            0x0049_6b42_772c_0ac3,
+        ),
+        (
+            PAYOUT_RECONCILIATION,
+            "export function reportsThisPayout(",
+            "\n}\n",
+            0x47db_7712_7eda_5994,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function getPayoutByProviderPayoutReference(",
+            "\n}\n",
+            0xebc1_5242_d64d_e500,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function getPayoutByProviderOperationReference(",
+            "\n}\n",
+            0x52a8_8975_8d57_e4b3,
+        ),
+        (
+            READINESS_QUERIES,
+            "export async function getPayoutReadinessByProviderReference(",
+            "\n}\n",
+            0x10fb_d1bd_fc5d_523d,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  async function findCommittedPayoutReadinessByProviderReference(",
+            "\n  }\n",
+            0xcc8f_f4a8_f1ca_4f39,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  async function notifyPayoutDestinationChanged(",
+            "\n  }\n",
+            0xa976_e8e3_e05b_c656,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async recordProviderReadinessFromWebhook(",
+            "\n    },\n",
+            0x9b2a_c83d_c178_8eda,
+        ),
+        (
+            STRIPE,
+            "function metadataValue(",
+            "\n}\n",
+            0xe2ca_d0f0_6a52_251c,
+        ),
+        (
+            STRIPE,
+            "function providerEventIdFromEvent(",
+            "\nfunction providerFailureCategoryFromStripeError(",
+            0x4a72_8a64_a71b_edbd,
+        ),
+        (
+            STRIPE,
+            "      handlesReadinessWebhook: (eventType) => eventType === \"account.updated\"",
+            "\n",
+            0xadbc_1254_21c4_1a5e,
+        ),
+        (
+            STRIPE,
+            "      handlesReadinessWebhook: (eventType) =>\n",
+            "\n    };\n",
+            0xe93e_2598_8894_9f07,
+        ),
+        (
+            STRIPE,
+            "    async parseMoneyMovementWebhook(",
+            "\n    },\n",
+            0x46e0_b69a_2812_6244,
+        ),
+        (
+            STRIPE,
+            "function reportedPayoutMoney(",
+            "\n}\n",
+            0xe8f9_e653_a37e_470c,
+        ),
+        (
+            WIRE,
+            "export function stripeEventOccurredAt(",
+            "\n}\n",
+            0xb64f_7801_ff11_bc4a,
+        ),
+        (
+            WIRE,
+            "function parseStripeWebhookEnvelope(",
+            "\n}\n",
+            0x6716_300b_6909_91d9,
+        ),
+        (
+            PROVIDER_REFUSALS,
+            "export class ProviderWebhookError ",
+            "\nexport function providerFailureCategoryFromHttpStatus(",
+            0x1e13_a611_c325_8c54,
+        ),
+        (
+            INBOX,
+            "export async function hasProcessedProviderWebhookEvent(",
+            "",
+            0x8fbf_bcbe_3b8b_da83,
+        ),
+        (
+            OUTBOX,
+            "    async enqueueNotification(input: EnqueueNotificationInput) {",
+            "\n    },\n",
+            0x030e_4eed_56ac_f110,
+        ),
+        (
+            DELIVERIES,
+            "export function createNotificationDeliveryId(",
+            "\n}\n",
+            0xab37_b5f3_6801_9ffb,
+        ),
+        (
+            COUNTS,
+            "export function recordProviderWebhookIngestion(",
+            "\n}\n",
+            0xdce2_7ef3_989d_232e,
+        ),
+        (
+            COUNTS,
+            "function boundedMetricLabel(",
+            "\n}\n",
+            0x52df_9c09_27c4_b53c,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -869,11 +1310,8 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 17] = [
+const LEFT: [&str; 13] = [
     "GET /accounts/{accountId}/support-holds",
-    "GET /money-health",
-    "GET /payouts/platform-balance-forecast",
-    "GET /provider-health",
     "GET /wallet/prepaid/attention",
     "GET /wallet/staging-proof-credits/{accountId}",
     "POST /accounts/{accountId}/support-holds/{supportRequestId}/release",
@@ -882,7 +1320,6 @@ const LEFT: [&str; 17] = [
     "POST /payout-setup/notification-banner-session",
     "POST /payout-setup/refresh",
     "POST /payouts",
-    "POST /payouts/preview",
     "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
@@ -925,6 +1362,12 @@ fn every_route_is_here_or_is_left_to_typescript() {
         let code = part(source, &format!("export function {function}("), "\n}\n");
         offered.extend(registered(&code, mount.trim_end_matches('/')));
     }
+    // Stripe's way in has a mount of its own.
+    let mounts = MOUNTS.replace('\r', "");
+    assert!(mounts.contains("mountPath: \"/api/settlement/provider\","));
+    let webhooks = "export function createMoneyMovementWebhookRoutes(";
+    let webhooks = part(PAYOUT_ROUTES, webhooks, "\n}\n");
+    offered.extend(registered(&webhooks, "/provider"));
     let here = CONTEXT.mount.rules.iter().map(|rule| {
         let path = rule.path.strip_prefix(BASE).unwrap();
         format!("{} {path}", rule.method)
@@ -1112,7 +1555,7 @@ fn a_caller_reads_the_same_words() {
             signed_out,
             forbidden,
         } = rule.refusals;
-        if rule.path.ends_with("/payout-review-hold") {
+        if rule.path.ends_with("/payout-review-hold") || rule.path == WEBHOOK {
             assert_eq!((signed_out, forbidden), (None, None));
             continue;
         }
@@ -1172,8 +1615,10 @@ fn a_caller_reads_the_same_words() {
         adjusting::STEP_UP
     );
     assert!(WORDS.replace('\r', "").contains(&step_up));
-    for (code, message) in payouts::REASONS {
+    // A long one is on a line of its own.
+    let words = MONEY_WORDS.replace('\r', "").replace(":\n    ", ": ");
+    for (code, message) in payouts::REASONS.into_iter().chain(preview::REASONS) {
         let line = format!("\"{code}\": \"{message}\",\n");
-        assert_eq!(MONEY_WORDS.matches(&line).count(), 1, "{code}");
+        assert_eq!(words.matches(&line).count(), 1, "{code}");
     }
 }

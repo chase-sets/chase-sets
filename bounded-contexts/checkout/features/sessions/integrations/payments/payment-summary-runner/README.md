@@ -16,7 +16,8 @@ subscription has no stream prefix), becomes the statement of the incumbent
 `buildCheckoutPaymentSummaryProjectionHandlers`, with the values node-postgres
 would bind, sent as text: a string as itself, a number or boolean through
 `String`, undefined and null as NULL, and the fact's stream version. A
-creation sends its order ids through `JSON.stringify` for the jsonb column.
+creation sends its order ids through `JSON.stringify` for the jsonb column, and
+the checkout fee, which is NULL for a payment that was not told one.
 A status fact takes its time from the first of `capturedAt`, `failedAt`,
 `cancelledAt`, `refundedAt` and `disputedAt` that is neither undefined
 nor null, whatever the status, and writes nothing when that time (or, for a
