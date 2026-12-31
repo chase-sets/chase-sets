@@ -3337,9 +3337,9 @@ it("keeps every token answer out of caches", async () => {
     await exchange(appWith(failing), { grant_type: "refresh_token" }),
   ];
   quiet.mockRestore();
-  expect(
-    answers.map(({ status, headers }) => [status, headers.get("Cache-Control"), headers.get("Pragma")]),
-  ).toEqual([200, 200, 400, 400, 429, 500].map((status) => [status, "no-store", "no-cache"]));
+  expect(answers.map(({ status, headers }) => [status, headers.get("Cache-Control"), headers.get("Pragma")])).toEqual(
+    [200, 200, 400, 400, 429, 500].map((status) => [status, "no-store", "no-cache"]),
+  );
 });
 
 describe("reading many client documents at once", () => {
