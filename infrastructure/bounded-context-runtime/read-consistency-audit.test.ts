@@ -265,6 +265,56 @@ describe("bounded context read consistency audit", () => {
     expect(serializedAudit).not.toContain("todd.skelton@outlook.com");
   });
 
+  it.each(["fresh", "timeout"])("names only known source contexts of a receipt in a %s audit", async (outcome) => {
+    const middlewares: ((context: unknown, next: () => Promise<void>) => Promise<unknown>)[] = [];
+    const auditRecords: unknown[] = [];
+    const source = (sourceContextName: string) => ({ sourceContextName, maxGlobalPosition: "5", eventIds: [] });
+    // Written by hand, as a caller can: the encoder never repeats a context.
+    const receipt = encodeURIComponent(
+      JSON.stringify({
+        observedAtMs: Date.now(),
+        sources: ["checkout", "checkout", "invented-one", "invented-two"].map(source),
+      }),
+    );
+    attachReadConsistencyMiddleware(
+      { use: (_path, middleware) => middlewares.push(middleware) },
+      [{ contextName: "checkout", mountPath: "/api/marketplace" }],
+      [
+        {
+          targetContextName: "checkout",
+          projectionName: "checkout.session-projection",
+          ownedTables: ["checkout_session_pages"],
+          subscriptionRunners: [
+            {
+              sourceContextName: "checkout",
+              refreshStatus: async () => ({
+                lastGlobalPosition: outcome === "fresh" ? "5" : "1",
+                state: outcome === "fresh" ? "caught-up" : "behind",
+                lastError: null,
+              }),
+            },
+          ],
+        },
+      ],
+      { timeoutMs: 0, pollIntervalMs: 1, recordReadConsistencyAudit: (record) => auditRecords.push(record) },
+    );
+    await middlewares[0](
+      {
+        req: {
+          method: "GET",
+          path: "/api/marketplace/account/checkout-sessions/chk_one",
+          header: (name: string) => (name === CHASE_SETS_READ_AFTER_WRITE_HEADER ? receipt : undefined),
+        },
+        json: (body: unknown, status: number) => ({ body, status }),
+      },
+      async () => undefined,
+    );
+    expect(auditRecords).toMatchObject([
+      { outcome, receiptSourceContextNames: ["checkout", "other"], receiptSourceCount: 4 },
+    ]);
+    expect(JSON.stringify(auditRecords)).not.toContain("invented");
+  });
+
   it("audits projection freshness timeouts with pending lag diagnostics", async () => {
     const middlewares: ((context: unknown, next: () => Promise<void>) => Promise<unknown>)[] = [];
     const auditRecords: unknown[] = [];

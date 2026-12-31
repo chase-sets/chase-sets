@@ -1001,6 +1001,17 @@ export function attachReadConsistencyMiddleware(
   const routeDependenciesByMountPath = new Map<string, ReturnType<typeof createRouteDependencyMatcher>[]>();
   const routeTuningByMountPath = new Map<string, ReturnType<typeof createRouteTuningMatcher>[]>();
   const nowMs = options.nowMs ?? Date.now;
+  const sourceContextNames = new Set(
+    projectionGroups.flatMap((group) => group.subscriptionRunners.map((runner) => runner.sourceContextName)),
+  );
+  // A caller writes the receipt, so a context that no projection here reads is not repeated by name.
+  const auditedSourceContextNames = (receipt: Readonly<{ sources: readonly SourceCommitPosition[] }>) => [
+    ...new Set(
+      receipt.sources.map(({ sourceContextName }) =>
+        sourceContextNames.has(sourceContextName) ? sourceContextName : "other",
+      ),
+    ),
+  ];
   for (const mount of mounts) {
     contextsByMountPath.set(mount.mountPath, [...(contextsByMountPath.get(mount.mountPath) ?? []), mount.contextName]);
     for (const route of mount.readFreshnessRoutes ?? []) {
@@ -1142,7 +1153,7 @@ export function attachReadConsistencyMiddleware(
             targetContextNames: error.details.targetContextNames,
             waitMode: error.details.waitMode,
             durationMs: nowMs() - startedAt,
-            receiptSourceContextNames: receipt.sources.map((source) => source.sourceContextName),
+            receiptSourceContextNames: auditedSourceContextNames(receipt),
             receiptSourceCount: receipt.sources.length,
             receiptEventCount: receipt.sources.reduce((count, source) => count + source.eventIds.length, 0),
             dependencies: error.details.dependencies,
@@ -1199,7 +1210,7 @@ export function attachReadConsistencyMiddleware(
         targetContextNames: waitTargetContextNames,
         waitMode,
         durationMs: nowMs() - startedAt,
-        receiptSourceContextNames: receipt.sources.map((source) => source.sourceContextName),
+        receiptSourceContextNames: auditedSourceContextNames(receipt),
         receiptSourceCount: receipt.sources.length,
         receiptEventCount: receipt.sources.reduce((count, source) => count + source.eventIds.length, 0),
         dependencies: exactDependencies ?? [],
