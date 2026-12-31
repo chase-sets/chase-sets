@@ -84,11 +84,11 @@ const day = 24 * hour;
 const month = 30 * day;
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
- * or two days, what the platform bears is reserved for a day, a return is refunded after five days, a decided
- * request closes after seven, a checkout as a guest lasts a day and keeps stock for 15 minutes and then for 5 more,
- * and somebody is signed in for two weeks and has ten minutes to choose an account and fifteen to use a link. A
- * founder is one for sixty days. A time that only one side puts ahead still differs, because the two may not be
- * `apart`.
+ * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
+ * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
+ * and keeps stock for 15 minutes and then for 5 more, and somebody is signed in for two weeks and has ten minutes to
+ * choose an account and fifteen to use a link. A founder is one for sixty days. A time that only one side puts ahead
+ * still differs, because the two may not be `apart`.
  */
 const ahead = [
   0,
@@ -96,8 +96,10 @@ const ahead = [
   10 * minute,
   15 * minute,
   4 * hour,
+  12 * hour,
   day,
   2 * day,
+  3 * day,
   5 * day,
   7 * day,
   14 * day,

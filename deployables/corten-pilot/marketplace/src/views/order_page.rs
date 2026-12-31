@@ -270,6 +270,11 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, side: Side, order: &'
     let confirming =
         order.status == "pending-payment" && order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
     let status = if confirming { p.order_status_confirming().to_owned() } else { status_words(p, side, &order.status) };
+    let dispute = match (order.payment_dispute_state.as_deref(), side) {
+        (Some("open"), _) => Some(p.order_dispute_badge()),
+        (Some("lost"), Side::Seller) => Some(p.order_dispute_badge_lost()),
+        _ => None,
+    };
     // A purchase that still needs paying leads with that: its page has Pay now, or says why not.
     let to_pay = side == Side::Buyer && order.status == "pending-payment" && !confirming;
     let deadline = order.payment_deadline_at.as_deref().filter(|_| to_pay).map(|at| clock.moment(at));
@@ -283,6 +288,9 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, side: Side, order: &'
                     <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>
                         {&status}
                     </span>
+                    if let Some(dispute) = dispute {
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{dispute}</span>
+                    }
                 </div>
             </div>
             <dl class={(Facts, CardFacts)}>
@@ -604,6 +612,57 @@ fn OrderView<'a>(
     }
 }
 
+/// The bank's dispute of the order's payment, in the reader's words: what it means for them now.
+struct Dispute {
+    title: &'static str,
+    text: &'static str,
+    /// When it opened or ended.
+    when: Option<String>,
+    /// The seller is told not to ship a paid order: the money may not come back, or did not.
+    stop: bool,
+    over: bool,
+}
+
+impl Dispute {
+    fn of(clock: Clock, p: Pilot, facts: &Known<'_>) -> Option<Self> {
+        let o = facts.order;
+        let state = o.payment_dispute_state.as_deref()?;
+        // Nothing is left to send for these, so shipping is not mentioned.
+        let done = matches!(facts.state, State::Cancelled | State::Unshipped);
+        let (title, text) = match (facts.side, state) {
+            (Side::Buyer, "inquiry") => {
+                (p.order_dispute_inquiry_title(), if done { p.order_dispute_inquiry_done() } else { p.order_dispute_inquiry() })
+            }
+            (Side::Buyer, "open") => (p.order_dispute_open_title(), p.order_dispute_open()),
+            (Side::Buyer, "won") => (p.order_dispute_ended_title(), p.order_dispute_won()),
+            (Side::Buyer, "lost") => (p.order_dispute_lost_title(), p.order_dispute_lost()),
+            (Side::Seller, "inquiry") => (
+                p.order_dispute_sale_inquiry_title(),
+                if done { p.order_dispute_sale_inquiry_done() } else { p.order_dispute_sale_inquiry() },
+            ),
+            (Side::Seller, "open") => {
+                (p.order_dispute_open_title(), if done { p.order_dispute_sale_open_done() } else { p.order_dispute_sale_open() })
+            }
+            (Side::Seller, "won") => {
+                (p.order_dispute_ended_title(), if done { p.order_dispute_sale_won_done() } else { p.order_dispute_sale_won() })
+            }
+            (Side::Seller, "lost") => (
+                p.order_dispute_sale_lost_title(),
+                if done { p.order_dispute_sale_lost_done() } else { p.order_dispute_sale_lost() },
+            ),
+            _ => return None,
+        };
+        let over = matches!(state, "won" | "lost");
+        let when = if over {
+            o.payment_dispute_ended_at.as_deref().map(|at| p.order_dispute_ended_on(clock.day(at)).to_string())
+        } else {
+            o.payment_dispute_opened_at.as_deref().map(|at| p.order_dispute_opened_on(clock.day(at)).to_string())
+        };
+        let stop = facts.side == Side::Seller && !done && matches!(state, "open" | "lost");
+        Some(Self { title, text, when, stop, over })
+    }
+}
+
 /// The headline and the sentence under it: what is happening, or what the reader does next.
 fn said(clock: Clock, t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
     let o = facts.order;
@@ -672,7 +731,15 @@ fn said(clock: Clock, t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Opt
 fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl Render {
     let order = facts.order;
     let kind = facts.kind(t);
-    let (headline, sentence) = said(clock, t, p, facts);
+    let dispute = Dispute::of(clock, p, facts);
+    // A paid sale says to pack it. While its payment is disputed, or once that is lost, the dispute
+    // takes that place.
+    let stopped = dispute.as_ref().is_some_and(|d| d.stop);
+    let leads = stopped && matches!(facts.state, State::Paid | State::Preparing);
+    let (headline, sentence) = match &dispute {
+        Some(dispute) if leads => (dispute.title.to_owned(), Some(dispute.text.to_owned())),
+        _ => said(clock, t, p, facts),
+    };
     // Pay now needs orders.manage, as Payments' start does; a buyer without it is told why
     // instead of being sent to a refusal.
     let awaiting_payment = facts.awaiting_payment();
@@ -708,7 +775,7 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
     let follow = matches!(
         (facts.side, facts.state),
         (_, State::Started) | (Side::Seller, State::Paid) | (Side::Buyer, State::PartDelivered)
-    );
+    ) && !stopped;
     let open = facts.cases().iter().find(|c| !closed(c));
     let problem = (facts.side == Side::Seller && facts.state != State::Cancelled).then_some("seller-cannot-fulfill");
     // Past cancelling here, a buyer asks for it; once the shipment is cancelled, either side does, and
@@ -731,6 +798,22 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
                     <p>{sentence}</p>
                 }
             </div>
+            if let Some(dispute) = &dispute {
+                if !leads {
+                    <Alert
+                        variant={if dispute.over && !dispute.stop { AlertVariant::Info } else { AlertVariant::Warning }}
+                        emphasis={AlertEmphasis::Soft}
+                    >
+                        <strong>{dispute.title}</strong>
+                        <p>{dispute.text}</p>
+                        if let Some(when) = &dispute.when {
+                            <p>{when}</p>
+                        }
+                    </Alert>
+                } else if let Some(when) = &dispute.when {
+                    <p class={Muted}>{when}</p>
+                }
+            }
             if let Some((href, title, description)) = &verify {
                 <div class={Callout::INFO}>
                     <strong>{title}</strong>
@@ -982,6 +1065,7 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     let unpaid = matches!(facts.state, State::Reserving | State::AwaitingPayment | State::Confirming);
     let paid = matches!(facts.state, State::Paid | State::Preparing | State::Started | State::Unshipped);
     let o = facts.order;
+    let lost = o.payment_dispute_state.as_deref() == Some("lost");
     let (items, fee) = (cents(&o.item_subtotal_amount), cents(&o.marketplace_sales_fee_amount));
     let protection = cents(&o.protection_allowance_amount);
     let shipping = cents(&o.seller_payout_amount) - (items - fee - protection);
@@ -1006,7 +1090,12 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                     }
                     {p.order_payout_postage()}
                 </p>
-                if unpaid {
+                if lost {
+                    <p data-order-money="lost">
+                        {p.order_payout_lost()}" "
+                        <a href={crate::app::url::Money::default()}>{p.order_payout_money()}</a>
+                    </p>
+                } else if unpaid {
                     <p data-order-money="unpaid">{p.order_payout_unpaid()}</p>
                 } else if paid {
                     <p data-order-money="pending">
