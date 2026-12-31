@@ -302,6 +302,14 @@ const listingCompositionCases = [
     identity: "bd4f4ba1fc7209ef",
   },
   {
+    name: "case 4c: a repeated request whose stock changed reserves nothing while its first terminal is %s",
+    identity: "1c8cd798ffb32a30",
+  },
+  {
+    name: "case 4c: a request that stopped before it reserved anything finishes under its own open terminal",
+    identity: "6602945ab521398b",
+  },
+  {
     name: "case 4d: class M pre-COMMIT failure rolls back terminal CAS and both event streams",
     identity: "20012497ec0bfa1a",
   },
@@ -486,14 +494,14 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(result.partitionUnitCount).toBe(2);
   });
 
-  it("preserves all 69 non-bootstrap composition case identities and their DB enrollment", () => {
+  it("preserves all 71 non-bootstrap composition case identities and their DB enrollment", () => {
     const fileName = "listing-channel-activation-composition.db.test.ts";
     const entry = `__tests__/${fileName}`;
     const census = derivePlatformApiDbTestCensus();
     expect(census.dbEntries).toContain(entry);
     expect(census.bootstrapEntries).not.toContain(entry);
     expect(platformApiNonBootstrapDbCensus.entries[entry]).toBe("test:db:1");
-    expect(listingCompositionCases).toHaveLength(69);
+    expect(listingCompositionCases).toHaveLength(71);
     expect(deriveBootstrapDbCaseIdentities(fileName, readFileSync(join(testDirectory, fileName), "utf8"))).toEqual(
       listingCompositionCases,
     );

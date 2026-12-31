@@ -123,7 +123,7 @@ pub fn identified(attempt: &Attempt, events: Vec<(&'static str, Value)>) -> Vec<
 }
 
 /// The last event an earlier send of it stored, which its answer names again so that a read can wait for it.
-fn receipt(attempt: &Attempt, history: &History) -> Result<Option<Stored>, Misnamed> {
+pub fn receipt(attempt: &Attempt, history: &History) -> Result<Option<Stored>, Misnamed> {
     let prefix = format!("{}:", attempt.prefix());
     let events = history.facts.iter().zip(&history.origins);
     let own: Vec<_> = events

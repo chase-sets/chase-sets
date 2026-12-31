@@ -16,7 +16,7 @@ use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, StoreError, Stored, Trace,
     Type, append_all, column, now, read_stream,
 };
-use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
+use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js, time};
 use http::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -36,18 +36,20 @@ WHERE policy_key = $1 AND status = 'active' AND ($4::text IS NULL OR document_id
 LIMIT 1";
 
 /// The documents of a policy, how often one was put in force or changed while it was, and how many were made out of
-/// force. The two counts only grow. One statement reads it all, so that it is of one moment.
+/// force. The two counts only grow. One statement reads it all, so that it is of one moment. It has the value of the
+/// document `$2` alone.
 const DOCUMENTS: &str = "\
 SELECT revisions.active, revisions.made_inactive, document.document_id, document.status = 'active', document.stream_version::bigint, \
   floor(extract(epoch FROM document.effective_from) * 1000)::bigint, \
-  floor(extract(epoch FROM document.effective_until) * 1000)::bigint \
+  floor(extract(epoch FROM document.effective_until) * 1000)::bigint, \
+  CASE WHEN document.document_id = $2 THEN document.value::text END \
 FROM (SELECT count(*) FILTER (WHERE status = 'active') AS active, \
     count(*) FILTER (WHERE status = 'inactive' AND event_type = 'created') AS made_inactive \
   FROM platform_policy_document_history WHERE policy_key = $1) AS revisions \
 LEFT JOIN platform_policy_documents AS document ON document.policy_key = $1";
 
 /// `POLICY_CHANGED_MESSAGE`
-const CHANGED: &str =
+pub const CHANGED: &str =
     "This policy was changed a moment ago. Look at it again, then repeat your change.";
 
 /// How many others may have been made out of force since the pages were read, before one more is refused.
@@ -398,18 +400,26 @@ struct Shown {
     /// How many of its documents were made out of force.
     made_inactive: i64,
     documents: Vec<Held>,
+    /// What the document says whose value was asked for.
+    value: Option<Value>,
 }
 
 impl Shown {
-    async fn read(db: &Pool, policy: &'static str) -> Result<Self, Stop> {
-        let rows = rows(db, DOCUMENTS, &[(&policy, Type::TEXT)]).await?;
+    /// `valued` is the document whose value is wanted too.
+    async fn read(db: &Pool, policy: &'static str, valued: Option<&str>) -> Result<Self, Stop> {
+        let params: [Param<'_>; 2] = [(&policy, Type::TEXT), (&valued, Type::TEXT)];
+        let rows = rows(db, DOCUMENTS, &params).await?;
         let count = |at| rows.first().map_or(Ok(0), |row| column(row, at));
         let documents = rows.iter().map(Held::read).collect::<Result<Vec<_>, _>>()?;
+        let values = rows.iter().map(|row| column::<Option<String>>(row, 7));
+        let value = values.collect::<Result<Vec<_>, _>>()?.into_iter().flatten();
+        let value = value.map(|value| serde_json::from_str(&value)).next();
         Ok(Self {
             policy,
             active: count(0)?,
             made_inactive: count(1)?,
             documents: documents.into_iter().flatten().collect(),
+            value: value.transpose().map_err(|_| unknown())?,
         })
     }
 
@@ -456,6 +466,30 @@ impl Shown {
         }
     }
 
+    /// The version of the document in force that ends where `next` begins, and the time it holds then. One that ends
+    /// by then anyway keeps its end, for another can be in force between the two.
+    fn ended(&self, id: &str, next: &Window) -> Result<Option<(i64, Window)>, Stop> {
+        let mut in_force = self.documents.iter().filter(|held| held.is_active);
+        let held = in_force.find(|held| held.id == id);
+        let held = held.ok_or_else(|| Stop::refused(CHANGED))?;
+        let from = time::iso(held.begins).ok_or_else(unknown)?;
+        if next.begins <= held.begins {
+            return Err(Stop::Refused(format!(
+                "The new policy must start after the one it replaces, which started at {from}."
+            )));
+        }
+        if held.ends.is_some_and(|end| end <= next.begins) {
+            return Ok(None);
+        }
+        let window = Window {
+            from,
+            until: Some(next.from.clone()),
+            begins: held.begins,
+            ends: Some(next.begins),
+        };
+        Ok(Some((held.version, window)))
+    }
+
     /// The streams of all but `id`, each at the version that is shown. One that is not in force is held too, for a
     /// change can put it in force.
     fn streams(&self, id: Option<&str>) -> Vec<(String, i64)> {
@@ -477,22 +511,94 @@ fn next_id(policy: &str, is_active: bool, made: i64) -> String {
     format!("pol_0{}", &digits[..25])
 }
 
-fn stream(id: &str) -> String {
+/// The stream of the document that has `id`.
+pub fn stream(id: &str) -> String {
     format!("{SOURCE}.document-{id}")
 }
 
 /// What holds documents in place was not as it was shown.
-fn overtaken(stop: Stop) -> Stop {
+pub fn overtaken(stop: Stop) -> Stop {
     match stop {
         Stop::Overtaken => Stop::refused(CHANGED),
         stop => stop,
     }
 }
 
-/// `createPolicyDocument`. One in force is made as `replacePolicyDocument` makes one in place of none: the pages can
-/// be behind, so nothing is stored unless every document they show is still at the version they show, and none was
-/// made since. One out of force is made as `createPolicyDocumentOutOfForce` does it: it goes by the ids that others
-/// have taken since, one at a time, so that there is never a gap.
+/// `decodeValue` of a policy: a value as it is stored from now on.
+pub type Decode = fn(&Value) -> Result<Value, Stop>;
+
+/// What a document in force is made instead of.
+#[derive(Clone, Copy)]
+pub struct Instead<'a> {
+    /// The one that ends where the new one begins at the latest, and what its value is stored as then.
+    pub ends: Option<(&'a str, Decode)>,
+    /// Another document of the policy that is changed with it, at the version that was read.
+    pub with: Option<(&'a str, usize, &'a Change<'a>)>,
+}
+
+/// `replacePolicyDocument` with a document that is in force. All of it is stored, or nothing. The pages can be behind,
+/// so nothing is unless every document they show is still at the version they show, and none was made since.
+pub async fn replace(
+    db: &Pool,
+    policy: Definition,
+    instead: Instead<'_>,
+    change: &Change<'_>,
+    maker: &Maker,
+) -> Result<String, Stop> {
+    let ends = instead.ends.map(|(id, _)| id);
+    let shown = Shown::read(db, policy.key, ends).await?;
+    let ended = match ends {
+        Some(id) => shown.ended(id, change.window)?,
+        None => None,
+    };
+    shown.has_room(policy, change.window, ends)?;
+    let with = instead.with.map(|(id, version, _)| (id, version as i64));
+    let unseen = shown.unseen(with);
+    let id = unseen.first().ok_or_else(unknown)?.clone();
+    let mut held: Vec<(String, i64)> = unseen.iter().skip(1).map(|id| (stream(id), 0)).collect();
+    held.extend(shown.streams(with.map(|(id, _)| id)));
+
+    let Definition {
+        context,
+        key,
+        schema,
+        source,
+    } = policy;
+    let document = Document::new(id.clone(), key, context, schema);
+    let mut events = vec![(stream(&id), 0, maker.document(&document, change))];
+    let revised = |id: &str, change: &Change<'_>| {
+        let document = Document::held(id, key.to_owned());
+        maker.document(&document, change)
+    };
+    if let (Some((id, decoded)), Some((version, window))) = (instead.ends, &ended) {
+        let value = decoded(shown.value.as_ref().ok_or_else(unknown)?)?;
+        let until_then = Change {
+            is_active: true,
+            window,
+            value: &value,
+        };
+        let own = stream(id);
+        held.retain(|(held, _)| *held != own);
+        let version = usize::try_from(*version).map_err(|_| unknown())?;
+        events.push((own, version, revised(id, &until_then)));
+    }
+    if let Some((id, version, change)) = instead.with {
+        events.push((stream(id), version, revised(id, change)));
+    }
+    // `appendTogether`: in the order of their streams.
+    events.sort_by(|(one, ..), (other, ..)| one.cmp(other));
+    let events: Vec<_> = events
+        .iter()
+        .map(|(stream, version, event)| (&**stream, *version, event.clone()))
+        .collect();
+    let stored = maker.append_beside(db, source, &events, &held);
+    stored.await.map_err(overtaken)?;
+    Ok(id)
+}
+
+/// `createPolicyDocument`. One in force is made as [`replace`] makes one instead of none. One out of force is made as
+/// `createPolicyDocumentOutOfForce` does it: it goes by the ids that others have taken since, one at a time, so that
+/// there is never a gap.
 async fn create(
     db: &Pool,
     policy: Definition,
@@ -505,31 +611,25 @@ async fn create(
         schema,
         source,
     } = policy;
-    let make = async |id: &str, held: &[(String, i64)]| {
-        let document = Document::new(id.to_owned(), key, context, schema);
-        let event = maker.document(&document, change);
-        let events = [(&*stream(id), 0, event)];
-        maker.append_beside(db, source, &events, held).await
-    };
-    let shown = Shown::read(db, key).await?;
-    if !change.is_active {
-        for taken in 0..MOST_TAKEN {
-            let id = shown.next_id(false, taken);
-            match make(&id, &[]).await {
-                Ok(()) => return Ok(id),
-                Err(Stop::Overtaken) => {}
-                Err(stop) => return Err(stop),
-            }
-        }
-        return Err(Stop::refused(CHANGED));
+    if change.is_active {
+        let instead = Instead {
+            ends: None,
+            with: None,
+        };
+        return replace(db, policy, instead, change, maker).await;
     }
-    shown.has_room(policy, change.window, None)?;
-    let id = shown.next_id(true, 0);
-    let mut held = shown.streams(None);
-    let unseen = shown.unseen(None).into_iter().filter(|next| *next != id);
-    held.extend(unseen.map(|next| (stream(&next), 0)));
-    make(&id, &held).await.map_err(overtaken)?;
-    Ok(id)
+    let shown = Shown::read(db, key, None).await?;
+    for taken in 0..MOST_TAKEN {
+        let id = shown.next_id(false, taken);
+        let document = Document::new(id.clone(), key, context, schema);
+        let events = [(&*stream(&id), 0, maker.document(&document, change))];
+        match maker.append(db, source, &events).await {
+            Ok(()) => return Ok(id),
+            Err(Stop::Overtaken) => {}
+            Err(stop) => return Err(stop),
+        }
+    }
+    Err(Stop::refused(CHANGED))
 }
 
 /// `createPolicyDocument`, and `revisePolicyDocument` of the document that has `id`. The value has to be
@@ -550,7 +650,7 @@ pub async fn change(
         return Ok(Answer::new(StatusCode::CREATED, made));
     };
     let shown = if change.is_active {
-        let shown = Shown::read(db, policy.key).await?;
+        let shown = Shown::read(db, policy.key, None).await?;
         shown.has_room(policy, change.window, Some(id))?;
         Some(shown)
     } else {
@@ -598,6 +698,40 @@ pub async fn set(
         value,
     };
     change(db, policy, id, &to, maker).await
+}
+
+/// What a document of a policy says, as its own events have it. The table can be behind them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stated {
+    pub is_active: bool,
+    pub from: String,
+    pub value: Value,
+    pub version: usize,
+}
+
+/// `readPolicyDocumentState` of one that is of the policy with `key`: `evolvePolicyDocument`. None where there is no
+/// such document.
+pub fn stated(history: &[Stored], key: &str) -> Result<Option<Stated>, Failed> {
+    let mut policy = None;
+    for event in history {
+        match event.kind.as_str() {
+            CREATED => policy = event.payload["policyKey"].as_str(),
+            REVISED => {}
+            _ => return Err(unknown()),
+        }
+    }
+    let (Some(last), true) = (history.last(), policy == Some(key)) else {
+        return Ok(None);
+    };
+    if last.payload["effectiveFrom"].is_null() {
+        return Ok(None);
+    }
+    Ok(Some(Stated {
+        is_active: last.payload["status"] == status(true),
+        from: text(last, "effectiveFrom")?.to_owned(),
+        value: last.payload["value"].clone(),
+        version: history.len(),
+    }))
 }
 
 /// Whether the document of a stream, which holds no other events than its own, is in force by the last of them.
@@ -697,6 +831,7 @@ mod tests {
                 begins: 0,
                 ends: None,
             }],
+            value: None,
         };
         let next = |is_active, made| next_id("a.b", is_active, made);
         let one = [next(true, 4), next(false, 2)];
@@ -763,6 +898,7 @@ mod tests {
             active: 1,
             made_inactive: 1,
             documents: vec![held("pol_1", false, 3), held("pol_2", true, 5)],
+            value: None,
         };
         let (one, two) = (
             "platform-policy.document-pol_1",
@@ -790,6 +926,100 @@ mod tests {
             let words = "Active policy document pol_2 already covers policy 'a.b' for that effective window.";
             assert_eq!(told, Err(Stop::refused(words)));
         }
+    }
+
+    #[test]
+    fn a_document_ends_where_the_next_begins() {
+        let held = |id: &str, is_active, ends| Held {
+            id: id.into(),
+            is_active,
+            version: 3,
+            begins: 86_400_000,
+            ends,
+        };
+        let shown = Shown {
+            policy: "a.b",
+            active: 2,
+            made_inactive: 1,
+            documents: vec![
+                held("pol_1", false, None),
+                held("pol_2", true, None),
+                held("pol_4", true, Some(86_400_005)),
+            ],
+            value: None,
+        };
+        let next = |begins| Window {
+            from: "as it was given".into(),
+            until: None,
+            begins,
+            ends: None,
+        };
+        let ended = Window {
+            from: "1970-01-02T00:00:00.000Z".into(),
+            until: Some("as it was given".into()),
+            begins: 86_400_000,
+            ends: Some(86_400_001),
+        };
+        assert_eq!(
+            shown.ended("pol_2", &next(86_400_001)),
+            Ok(Some((3, ended.clone())))
+        );
+        // One that has an end is ended earlier, and never later.
+        assert_eq!(
+            shown.ended("pol_4", &next(86_400_001)),
+            Ok(Some((3, ended)))
+        );
+        for later in [86_400_005, 86_400_006] {
+            assert_eq!(shown.ended("pol_4", &next(later)), Ok(None));
+        }
+        let early = "The new policy must start after the one it replaces, which started at 1970-01-02T00:00:00.000Z.";
+        assert_eq!(
+            shown.ended("pol_2", &next(86_400_000)),
+            Err(Stop::refused(early))
+        );
+        for gone in ["pol_1", "pol_3"] {
+            let told = shown.ended(gone, &next(86_400_001));
+            assert_eq!(told, Err(Stop::refused(CHANGED)));
+        }
+    }
+
+    #[test]
+    fn a_document_says_what_its_last_event_does() {
+        let made = |policy: &str| {
+            let payload = json!({
+                "policyKey": policy, "status": "active", "value": 1, "effectiveFrom": "2026-01-01",
+            });
+            event(CREATED, payload)
+        };
+        let changed = event(
+            REVISED,
+            json!({ "policyKey": "a.b", "status": "inactive", "value": 2, "effectiveFrom": "2026-02-01" }),
+        );
+        let says = |is_active, from: &str, value: i64, version| {
+            Ok(Some(Stated {
+                is_active,
+                from: from.into(),
+                value: value.into(),
+                version,
+            }))
+        };
+        assert_eq!(
+            stated(&[made("a.b")], "a.b"),
+            says(true, "2026-01-01", 1, 1)
+        );
+        assert_eq!(
+            stated(&[made("a.b"), changed.clone()], "a.b"),
+            says(false, "2026-02-01", 2, 2)
+        );
+        let timeless = event(
+            CREATED,
+            json!({ "policyKey": "a.b", "effectiveFrom": null }),
+        );
+        for none in [vec![], vec![changed], vec![made("a.c")], vec![timeless]] {
+            assert_eq!(stated(&none, "a.b"), Ok(None));
+        }
+        let odd = event("a.b", json!({}));
+        assert_eq!(stated(&[made("a.b"), odd], "a.b"), Err(unknown()));
     }
 
     #[test]
