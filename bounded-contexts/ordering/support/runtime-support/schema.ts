@@ -5,6 +5,7 @@ import { orderingAccountSchemaSql } from "../account-support/schema";
 import { orderingOrderSchemaMigrations, orderingOrderSchemaSql } from "../../features/orders/read-model/schema";
 import { orderingFulfillmentSourceSchemaSql } from "../../features/orders/integrations/fulfillment/fulfillment-source-schema";
 import { orderingCatalogCardVariantSchemaSql } from "../../features/orders/integrations/catalog/card-variant";
+import { orderingPaymentDisputeSchemaSql } from "../../features/orders/integrations/payment-disputes/payment-dispute-projection";
 import { orderingReputationSourceSchemaSql } from "../../features/orders/integrations/reputation/reputation-source-schema";
 import {
   orderingOpportunitySchemaSql,
@@ -25,6 +26,7 @@ export const orderingSchemaSql = [
   orderingListingQuantitySchemaSql,
   orderingCatalogCardVariantSchemaSql,
   orderingFulfillmentSourceSchemaSql,
+  orderingPaymentDisputeSchemaSql,
   orderingReputationSourceSchemaSql,
   orderingOpportunitySchemaSql,
   postagePolicySchemaSql,

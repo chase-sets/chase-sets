@@ -1,6 +1,5 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { OrderingDomainError } from "../domain/common";
-import { lockOpenEvidenceWindowSource, type EvidenceWindowSourceIdentity } from "./evidence-window-source-release";
 
 /**
  * How long units stay claimed without an answer from Marketplace. Every claim check leaves out expired claims by the
@@ -144,15 +143,11 @@ function claimsForOrders(orders: readonly PlannedOrder[]): readonly ListingQuant
 export async function claimCheckoutListingQuantities(
   db: PgTransactionalPool,
   orders: readonly PlannedOrder[],
-  governedSource?: EvidenceWindowSourceIdentity,
   lockSource?: (client: PgQueryable) => Promise<void>,
 ): Promise<void> {
   const claims = claimsForOrders(orders);
   await withPgTransaction(db, async (client) => {
     await lockSource?.(client);
-    if (governedSource && !(await lockOpenEvidenceWindowSource(client, governedSource))) {
-      throw new OrderingDomainError("Evidence window source binding is missing.");
-    }
     const shortage = await findListingQuantityShortage(client, claims);
     if (shortage) {
       const line = orders.flatMap((order) => order.lines).find(({ listingId }) => listingId === shortage.listingId);
