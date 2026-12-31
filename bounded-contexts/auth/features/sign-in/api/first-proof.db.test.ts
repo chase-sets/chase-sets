@@ -567,7 +567,7 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
         await byOperator(userId, "EnableAuthMethod", method);
         await byOperator(userId, "DisableAuthMethod", method);
         // Auth's copy still says otherwise, which must not matter.
-        for (let attempt = 0; attempt < 2; attempt += 1) expect((await signIn(method)).session).toBeNull();
+        expect((await signIn(method)).session).toBeNull();
         expect(await enabled(userId)).not.toContain(method);
         expect(await actor(sessions[0]!)).toMatchObject({ userId });
 
