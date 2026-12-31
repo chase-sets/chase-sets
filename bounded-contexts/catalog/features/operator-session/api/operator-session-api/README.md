@@ -28,8 +28,8 @@ pages it reads in the operator's own browser, and sends it to the routes that st
    host has is never the same. The host turns a change from another site's page away before that, as on every route:
    403 with its own words, and `private, no-cache`. That is one with `Sec-Fetch-Site` other than `same-origin` or
    `none`, or without it and with another `Origin`. The TypeScript API refuses here only `cross-site`, and does not
-   look at it where the extension ends its grant. The extension has the right to read this host, so its browser says
-   `none`.
+   look at it where the extension ends its grant. The extension calls from its service worker and has the right to
+   read this host, so its browser is to say `none`.
 3. A change needs a sign-in of the last ten minutes, or is 400 `step_up_required`. Agents have none.
 4. A grant is 32 random bytes, told once. Only its SHA-256 is stored. It ends after 30 days without use, and at
    most one is alive.
@@ -43,6 +43,11 @@ pages it reads in the operator's own browser, and sends it to the routes that st
 8. A change has no body. Anything in it is 400 `invalid-request`, and one that does not end in 5 seconds is 408.
 9. `HEAD` is the read without its body. The TypeScript API wants for it what a change wants.
 10. A read does not wait for projections, also when the request names a change. None of them writes these rows.
+
+## Before an environment names it
+
+Unpair the real extension once on staging while this host answers there. The grant must be ended, not refused with
+403: only that shows what the browser says of where the extension's request comes from.
 
 ## Database access
 
