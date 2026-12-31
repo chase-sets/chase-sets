@@ -44,6 +44,7 @@ pub struct Member<'a> {
     pub(super) reaction: bool,
     pub(super) signals: bool,
     pub(crate) asks: bool,
+    pub(crate) independent: bool,
     pub(super) terminals: Terminals,
     handlers: &'a dyn Handles,
 }
@@ -58,6 +59,8 @@ impl<'a> Member<'a> {
             reaction: P::REACTION,
             signals: P::SIGNALS,
             asks: P::ASKS,
+            // Only a group has sources that can be (`Members::members`).
+            independent: false,
             terminals: P::TERMINALS,
             handlers: projection,
         }

@@ -28,7 +28,7 @@ After a start every group owes a pass, and those take a minute or more one after
 
 ## Groups With An Event That Waits
 
-When an event waits until another group has applied it, the pass goes on with the group's other sources, and the host answers `waiting` with what each of them did. The schedule confirms and publishes that as after any pass, reports the turn as failed with the cause `waiting`, and asks again after 1, 2, 4 and then every 5 polls instead of doubling up to a minute, because the other sources go on only with the group's turns. So one event that waits for an hour costs the host about twelve short turns a minute. `Group::awaits` spares a turn when what the event waits for is another group in line.
+A group that declares its sources independent (`independentSources`) goes on with the others when an event of one waits until another group has applied it, and the host answers `waiting` with what each of them did. The schedule confirms and publishes that as after any pass. As long as a turn applied something, the next one follows as usual. One that applied nothing is reported as failed with the cause `waiting`, and the group is asked again after 1, 2, 4 and then every 5 polls instead of doubling up to a minute, because its other sources go on only with its turns. So one event that waits for an hour costs the host about twelve short turns a minute. In every other group a wait fails the pass and backs off like any failure. `Group::awaits` spares a turn when what the event waits for is another group in line.
 
 ## Quiet Groups
 

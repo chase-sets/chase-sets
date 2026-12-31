@@ -1272,7 +1272,10 @@ it.skipIf(!config)(
             const members = tally(await probe(), "waiting");
             expect(members).toHaveLength(4);
             members!.forEach(([processed], n) => (applied[n]! += processed));
-            await expect(ts()).rejects.toThrow("has not applied ");
+            // The incumbent reports the wait once nothing else is left.
+            const incumbentPass = ts();
+            if (i < 5) await incumbentPass.catch((error) => expect(String(error)).toContain("has not applied "));
+            else await expect(incumbentPass).rejects.toThrow("has not applied ");
           }
           note("m-goes-on-" + left, applied.join(",") + " | " + (await news()));
           await parity();
@@ -1309,6 +1312,14 @@ it.skipIf(!config)(
         await listed("l-lane", { price_amount: "5" });
         await marketplace("l-lane", "price-updated");
         await both("m-stopped");
+        // The sources after the stopped one go on, by either runtime over the same rows.
+        await stocked("item-l-a", 2);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await both("m-stopped-goes-on");
+        await incumbentDrained(native, control);
+        await stocked("item-l-a", 1);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await both("m-stopped-goes-on-again");
         const ofListing = { retry: "marketplace.listing-l-a", checkpoint: keys[0] };
         note("m-retry", await probe(ofListing));
         note("m-retry-incumbent", await retryIncumbent(keys[0], ofListing.retry));
@@ -1318,7 +1329,6 @@ it.skipIf(!config)(
         note("m-resolved-incumbent", await retryIncumbent(keys[0], ofListing.retry));
         note("m-composed", await news());
         await parity();
-        // The stopped stream held back what the later subscriptions had to do.
         await both("m-caught-up");
         console.info("m: a stream its facts have stopped on stops here too, and the others go on");
 
@@ -1426,7 +1436,6 @@ it.skipIf(!config)(
         note("l-foreign", await probe({ retry: stream, checkpoint: "other:marketplace:v1" }));
         console.info("l: what the incumbent refuses quarantines the stream until it is corrected");
 
-        // A blocked member holds the later ones back, so each of the others is met alone.
         const corrected = async (
           tag: string,
           key: (typeof keys)[number],

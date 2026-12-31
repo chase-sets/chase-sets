@@ -27,8 +27,8 @@ pub enum Cause {
     Deadline,
     /// The runner stopped the pass when its time was over, and holds nothing of it.
     Overrun,
-    /// An event waits for another projection to apply it first. What the group's other
-    /// sources had was applied.
+    /// An event waits for another projection to apply it first, and the group's other
+    /// sources, which are independent, had nothing left.
     Waiting,
     /// A check did not hold, or the runner reported a failed pass.
     Refused,

@@ -553,15 +553,16 @@ describe("multi-source group dispatch", () => {
     await expect(other.dispatch.pass()).rejects.toThrow("handback");
   });
 
-  it("goes on with the other members every few polls while one waits, and is never level", async () => {
+  it("goes on with the other members while one waits, and asks every few polls once they are level", async () => {
     vi.useFakeTimers({ now: 0 });
     try {
       const f = fixture();
       let to = 5n;
+      let head = 8n;
       const passes: number[] = [];
       f.port.run.mockImplementation(async () => {
-        passes.push(Date.now() / 1_000);
-        if (to < 8n) to += 1n;
+        passes.push(Math.floor(Date.now() / 1_000));
+        if (to < head) to += 1n;
         return { ...f.apply([5n, to]), waits: true };
       });
       const ready: unknown[] = [];
@@ -579,15 +580,21 @@ describe("multi-source group dispatch", () => {
         onPass: (step) => steps.push(step),
       });
       await vi.advanceTimersByTimeAsync(23_000);
-      expect(passes).toEqual([0, 1, 3, 7, 12, 17, 22]);
+      expect(passes).toEqual([0, 0, 0, 0, 1, 3, 7, 12, 17, 22]);
       expect(ready).toEqual(["6", "7", "8"].map((position) => [members[1]!.checkpointKey, position]));
-      expect(failures).toEqual(passes.map(() => ({ stage: "run", cause: "waiting" })));
-      expect(steps).toEqual(passes.map(() => "failed"));
+      expect(failures).toEqual(passes.slice(3).map(() => ({ stage: "run", cause: "waiting" })));
+      expect(steps).toEqual(passes.map((_, i) => (i < 3 ? "completed" : "failed")));
+      // One more event of another member has the pace start over.
+      passes.length = 0;
+      failures.length = 0;
+      head = 9n;
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(passes).toEqual([27, 27, 28, 30, 34]);
       f.port.run.mockImplementation(async () => f.apply([9n, 9n]));
       await vi.advanceTimersByTimeAsync(5_000);
       await pump.stop();
       expect(steps.at(-1)).toBe("completed");
-      expect(failures).toHaveLength(passes.length);
+      expect(failures).toHaveLength(passes.length - 1);
     } finally {
       vi.useRealTimers();
     }

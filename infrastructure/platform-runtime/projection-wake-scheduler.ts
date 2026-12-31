@@ -605,8 +605,8 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
             try {
               await entry.runner!.runOnce(wakeRunContext);
             } catch (error) {
-              // One of the group's other sources may be the one that waits.
-              if (projectionDependencyWaitEventId(error) === null) throw error;
+              // Another of the group's independent sources may be the one that waits.
+              if (!entry.group.independentSources || projectionDependencyWaitEventId(error) === null) throw error;
               wait = error;
             }
             const status = subscription.getStatus();

@@ -251,6 +251,7 @@ macro_rules! member {
             // context.json: the group resets by replay alone.
             const RESET: Option<Reset> = Some(Reset::ReplayOnly);
             const REACTION: bool = true;
+            const INDEPENDENT: bool = true;
             async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
                 apply(handler, row).await
             }

@@ -15,7 +15,7 @@ pub enum Ended {
         recovering: bool,
     },
     Failed,
-    /// An event waits for another projection.
+    /// An event waits for another projection, and nothing else was left to apply.
     Waits,
 }
 

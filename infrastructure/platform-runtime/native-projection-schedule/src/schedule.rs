@@ -1139,8 +1139,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 processed
             }
         };
-        if ran.waits {
-            // Its other sources moved all the same, and their readers wait for that.
+        // While an event waits, the group's other sources go on as in any pass. Only once
+        // they have nothing left does the group back off.
+        if ran.waits && processed == 0 {
             self.make_ready(i, &after, &before)
                 .await
                 .map_err(at(Stage::Readiness))?;

@@ -875,10 +875,10 @@ async fn a_group_with_an_event_that_waits_goes_on_with_the_others_every_few_poll
         world.append("one");
         world.append("one");
         seconds(120).await;
-        // After 1, 2 and 4 s, then every 5.
+        // At once after the one that moved it, then after 1, 2 and 4 s, then every 5.
         let runs = world.count("run a");
-        assert!((22..=27).contains(&runs), "{runs}");
-        // What it did apply is told at once, and that it is not level each time.
+        assert!((23..=28).contains(&runs), "{runs}");
+        // What it did apply is told at once, and that it waits each time nothing else is left.
         assert_eq!(world.count("ready a 6"), 1);
         assert_eq!(
             world.count("publish a 1 \"behind\""),
@@ -892,13 +892,18 @@ async fn a_group_with_an_event_that_waits_goes_on_with_the_others_every_few_poll
             stage: Stage::Run,
             failure: Cause::Waiting.into(),
         };
-        assert_eq!(events.iter().filter(|event| **event == waits).count(), runs);
-        assert!(!events.contains(&Event::Completed { group: 0 }));
+        let waited = events.iter().filter(|event| **event == waits).count();
+        assert_eq!(waited, runs - 1);
 
-        // What another of its sources appended meanwhile is applied with the next pass.
+        // What another of its sources appended meanwhile is applied with the next pass, and
+        // the turns start over from there.
         world.append("one");
-        seconds(6).await;
+        let before = world.count("run a");
+        seconds(5).await;
         assert_eq!(world.count("ready a 7"), 1);
+        seconds(8).await;
+        let runs = world.count("run a") - before;
+        assert!((4..=6).contains(&runs), "{runs}");
         world.waiting.set(None);
         seconds(6).await;
         assert_eq!(world.count("ready a 8"), 1);
