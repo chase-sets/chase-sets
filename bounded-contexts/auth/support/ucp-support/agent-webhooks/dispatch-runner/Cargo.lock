@@ -120,6 +120,7 @@ name = "chase-sets-auth-webhook-dispatch-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "hmac",
  "http-body-util",
