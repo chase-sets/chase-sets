@@ -82,7 +82,8 @@ so requests may be split between them.
 | `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 
-The host relays everything else under `/api/catalog`. That includes, of an item,
+The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
+[a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue and the synchronization of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the

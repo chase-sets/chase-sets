@@ -25,6 +25,7 @@ chase-sets-inventory-api = { path = "../../../bounded-contexts/inventory/feature
 chase-sets-marketplace-api = { path = "../../../bounded-contexts/marketplace/features/listings/api/marketplace-api" }
 chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications/features/notification-center/api/notifications-api" }
 chase-sets-observability = { path = "../../../infrastructure/observability/native" }
+chase-sets-operator-session-api = { path = "../../../bounded-contexts/catalog/features/operator-session/api/operator-session-api" }
 chase-sets-ordering-api = { path = "../../../bounded-contexts/ordering/features/orders/api/ordering-api" }
 chase-sets-payments-api = { path = "../../../bounded-contexts/payments/features/payments/api/payments-api" }
 chase-sets-platform-control-api = { path = "../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api" }

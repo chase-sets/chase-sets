@@ -2,7 +2,7 @@
 //! `evolveMembership` and `evolveInvitation`, as far as a read needs them.
 
 use crate::{Row, some};
-use chase_sets_api_mounts::Failed;
+use chase_sets_api_mounts::{Caller, Failed, PLATFORM_ADMIN};
 use chase_sets_event_store::{Pool, Stored, read_stream};
 use chase_sets_identity_account_state::{Status, fold};
 use serde_json::Value;
@@ -106,6 +106,20 @@ pub struct Membership {
 
 pub async fn membership(db: &Pool, id: &str) -> Result<Membership, Failed> {
     membership_of(&events(db, &format!("identity.membership-{id}")).await?)
+}
+
+/// `createIdentityOperatorAuthority`: whether the membership's own stream says that this caller operates the
+/// platform. The role they come with is read from a projection and is not looked at.
+pub async fn operates(db: &Pool, caller: &Caller, membership_id: &str) -> Result<bool, Failed> {
+    if membership_id.is_empty() {
+        return Ok(false);
+    }
+    let told = membership(db, membership_id).await?;
+    Ok(told.id.is_some()
+        && told.user_id.as_ref() == Some(&caller.user_id)
+        && told.account_id.as_ref() == Some(&caller.account_id)
+        && told.is_active
+        && told.role_key.as_deref() == Some(PLATFORM_ADMIN))
 }
 
 fn membership_of(events: &[Stored]) -> Result<Membership, Failed> {

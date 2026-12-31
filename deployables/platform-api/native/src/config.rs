@@ -13,6 +13,7 @@ use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNIN
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
+use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use corten::http::Method;
 use std::{
@@ -271,8 +272,16 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // The first reads the databases of the others, and the other two have none.
-                .filter(|name| ![realtime::NAME, AGENT_DOCUMENTS, AGENT_TOOLS].contains(name));
+                // None of these has a database of its own.
+                .filter(|name| {
+                    let without = [
+                        realtime::NAME,
+                        AGENT_DOCUMENTS,
+                        AGENT_TOOLS,
+                        OPERATOR_SESSION,
+                    ];
+                    !without.contains(name)
+                });
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = if CONTROLLED.contains(context) {
                     chase_sets_platform_control_api::DATABASE.to_owned()

@@ -14,7 +14,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_auth_request_actor::of_role;
 use chase_sets_event_store::{Pool, room};
-use chase_sets_identity_api::membership;
+use chase_sets_identity_api::operates;
 use chase_sets_projection_runner::js;
 use corten::http::{HeaderMap, Method, StatusCode};
 use protocol::Protocol;
@@ -150,22 +150,13 @@ impl AgentTools {
         }
     }
 
-    /// `createIdentityOperatorAuthority`: only the membership's own stream says who operates the
-    /// platform, not the projection the caller's role comes from. Whatever cannot be read is a no.
+    /// Whether the caller operates the platform. Whatever cannot be read is a no.
     async fn is_operator(&self, asker: &Asker<'_>) -> bool {
         let reaches = |scope: &String| scope == OPERATE || scope == OBSERVE;
         let may = (asker.scopes).is_none_or(|scopes| scopes.iter().any(reaches));
-        if !may || asker.membership_id.is_empty() {
-            return false;
-        }
-        let Ok(told) = membership(&self.identity, asker.membership_id).await else {
-            return false;
-        };
-        told.id.is_some()
-            && told.user_id.as_deref() == Some(&asker.caller.user_id)
-            && told.account_id.as_deref() == Some(&asker.caller.account_id)
-            && told.is_active
-            && told.role_key.as_deref() == Some(PLATFORM_ADMIN)
+        may && operates(&self.identity, asker.caller, asker.membership_id)
+            .await
+            .unwrap_or(false)
     }
 
     /// A list between the two texts given. None leaves the request to the TypeScript API.
