@@ -805,6 +805,17 @@ const OWN: &[(&str, Sweep)] = &[
             500,
         ),
     ),
+    (
+        "platform-control",
+        sweep(
+            "unused-realtime-stream-counters",
+            "platform_realtime_stream_counters",
+            "candidate.counter_key <> 'global' AND candidate.updated_at < now() - interval '1 day' AND NOT EXISTS ( SELECT 1 FROM platform_realtime_stream_leases AS lease WHERE candidate.counter_key = 'connection:' || lease.connection_key )",
+            "candidate.updated_at ASC",
+            6,
+            500,
+        ),
+    ),
 ];
 
 const fn sweep(
