@@ -31,7 +31,12 @@ pub(crate) async fn pass(
     };
     let clock = t.clock();
     let passed = replay(
-        (config, member.stream_prefixes, member.unhandled),
+        (
+            config,
+            member.stream_prefixes,
+            member.unhandled,
+            member.asks,
+        ),
         t,
         lease,
         active,
@@ -71,13 +76,20 @@ pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailu
     }
 }
 
+fn classifying(config: &Replay) -> impl for<'e> Fn(&'e Error) -> SubscriptionHandlerFailure<'e> {
+    move |err| classify(config, err)
+}
+
 /// stream_prefixes narrows the page as the incumbent's streamPrefixes do;
-/// unhandled types are read past without a claim, as the incumbent does.
+/// unhandled types are read past without a claim, as the incumbent does. A
+/// page that fails for a passing reason is applied again in the same pass, one
+/// event at a time. A projection that `asks` starts with that, so it asks once.
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
-    (config, stream_prefixes, unhandled): (
+    (config, stream_prefixes, unhandled, asks): (
         Replay,
         &'static [&'static str],
         &'static [&'static str],
+        bool,
     ),
     t: &mut T,
     lease: SubscriptionCheckpointLease<'_>,
@@ -130,29 +142,28 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
             (r.last_global_position, 0, false, true)
         }
         Err(page) => {
-            let r = page
-                .apply_batched(
-                    t,
-                    ApplySubscriptionPageSettings {
-                        lease,
-                        policy: SubscriptionErrorPolicy::StrictPerStream,
-                        checkpoint_stride: config.checkpoint_stride,
-                        settle_idle_checkpoints: true,
-                        target_context: config.target,
-                        batch_bounded_cascades: matches!(config.cascades, Cascades::Bounded { .. }),
-                        budget_escalation_ms: 60_000.try_into().unwrap(),
-                    },
-                    &mut clock,
-                    now,
-                    active,
-                    |e| {
-                        let kind = e.kind.as_str();
-                        config.event_types.contains(&kind) && !unhandled.contains(&kind)
-                    },
-                    |err| classify(&config, err),
-                )
-                .await
-                .map_err(|_| Error::Database)?;
+            let settings = ApplySubscriptionPageSettings {
+                lease,
+                policy: SubscriptionErrorPolicy::StrictPerStream,
+                checkpoint_stride: config.checkpoint_stride,
+                settle_idle_checkpoints: true,
+                target_context: config.target,
+                batch_bounded_cascades: matches!(config.cascades, Cascades::Bounded { .. }),
+                budget_escalation_ms: 60_000.try_into().unwrap(),
+            };
+            let handled = |e: &Fact| {
+                let kind = e.kind.as_str();
+                config.event_types.contains(&kind) && !unhandled.contains(&kind)
+            };
+            let failure = classifying(&config);
+            let r = if asks {
+                page.apply_individually(t, settings, &mut clock, now, active, handled, failure)
+                    .await
+            } else {
+                page.apply_batched(t, settings, &mut clock, now, active, handled, failure)
+                    .await
+            }
+            .map_err(|_| Error::Database)?;
             // Replay starts at zero without a row. A committed partial cascade
             // persists its site cursor, not a checkpoint past the pending event.
             let first_chunk = started_without_checkpoint
