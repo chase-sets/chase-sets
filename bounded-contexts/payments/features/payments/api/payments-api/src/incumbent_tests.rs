@@ -16,6 +16,8 @@ const ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
 const INTENTS: &str = include_str!("../../webhook-intent-lookup.ts");
+const MISSED: &str = include_str!("../../missed-dispute-reports.ts");
+const JOBS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 const ERRORS: &str = include_str!("../../webhook-errors.ts");
 const EFFECTS: &str = include_str!("../../webhook-effects.ts");
 const RECOVERY: &str = include_str!("../../creation-recovery.ts");
@@ -38,6 +40,7 @@ const FUNDING_ROUTES: &str = include_str!("../../../../wallet-funding/api/route.
 const FUNDING_VIEW: &str = include_str!("../../../../wallet-funding/api/account-view.ts");
 const FUNDING_RUNTIME: &str = include_str!("../../../../wallet-funding/api/runtime.ts");
 const FUNDING_REFUNDS: &str = include_str!("../../../../wallet-funding/domain/refund-operation.ts");
+const FUNDING: &str = include_str!("../../../../wallet-funding/domain/domain.ts");
 const FUNDING_QUERIES: &str = include_str!("../../../../wallet-funding/read-model/queries.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../../commercial-terms/server.ts");
@@ -493,6 +496,62 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    case \"",
             0x6828_350c_28cb_d5c6,
         ),
+        (MISSED, "const RUN_KIND", "", 0x599c_03a7_6a25_d411),
+        (
+            QUERIES,
+            "export async function hasReconciliationRunSince(",
+            "\n}\n",
+            0xc812_b4cc_33b0_f700,
+        ),
+        (
+            QUERIES,
+            "export async function listProviderEventsLeftOut(",
+            "\n}\n",
+            0x195d_833a_3356_01a9,
+        ),
+        (
+            QUERIES,
+            "export async function recordPaymentReconciliationRun(",
+            "\n}\n",
+            0xd0a3_824b_4e02_c686,
+        ),
+        (
+            JOBS,
+            "        \"payments.reconciliation\",\n        input",
+            "\n        },\n",
+            0x682a_4e97_dbf7_3051,
+        ),
+        (
+            STRIPE,
+            "    async listDisputeReports(input) {",
+            "\n    },\n",
+            0x9a4b_251b_da48_6e5c,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "function disputeCommand(",
+            "\n}\n",
+            0x771e_424e_0337_3bef,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async processWebhook(",
+            "\n    },\n",
+            0x7198_0383_3758_9f4a,
+        ),
+        (
+            FUNDING,
+            "  if (command.type === \"RecordCreated\") {",
+            "\n  if (command.type",
+            0x4e85_a150_4d30_186a,
+        ),
+        (
+            FUNDING,
+            "  if (command.type === \"RecordDispute\") {",
+            "\n  if (command.type",
+            0xd407_05c1_9fa0_fb8e,
+        ),
+        (FUNDING, "function fact(", "\n}\n", 0xd5f7_9e60_b9c6_e48c),
         (
             FUNDING_QUERIES,
             "export async function fundingIdForProcessorReference(",

@@ -16,6 +16,8 @@ mod keeping;
 mod methods;
 mod orders;
 mod payments;
+#[cfg(feature = "native-postgres")]
+pub mod reconciliation;
 mod refreshed;
 mod removed;
 mod resumed;

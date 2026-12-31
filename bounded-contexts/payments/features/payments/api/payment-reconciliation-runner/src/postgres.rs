@@ -30,6 +30,9 @@ const SETTLEMENT: &str = "settlement";
 /// The context this job opens beyond its own, for the wallet credit a payment uses.
 pub const FURTHER: &[&str] = &[SETTLEMENT];
 
+/// When what comes before a pass begins on nothing more, and when it is given up.
+const LOOKING: Duration = Duration::from_secs(15);
+const LOOKED: Duration = Duration::from_secs(35);
 /// When each part of a pass starts on nothing more, so that the parts after it have their
 /// turn. The first of each part starts even so.
 pub(crate) const RESERVING: Duration = Duration::from_secs(10);
@@ -121,10 +124,43 @@ pub async fn run_payment_reconciliation(
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Done, Error> {
+    let nothing = async |_: &Stripe, _: &dyn Fn() -> bool| Ok(First::default());
+    run_payment_reconciliation_after(interval_ms, target, control, owner, nothing).await
+}
+
+/// What was done before a pass, counted with it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct First {
+    pub due: u64,
+    pub ran: u64,
+    pub acted: u64,
+    /// Each thing that is left open, with why.
+    pub left: Vec<(String, String)>,
+}
+
+/// `run_payment_reconciliation`, with work before it that has no transaction of the pass's own. `first` begins on nothing
+/// more once what it is given says so, and must be safe to be dropped at any await and to be done again: it is given up
+/// where it takes too long. An error of it ends the pass, and what it leaves open does not.
+pub async fn run_payment_reconciliation_after(
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    first: impl AsyncFnOnce(&Stripe, &dyn Fn() -> bool) -> Result<First, Error>,
+) -> Result<Done, Error> {
     let stripe = chase_sets_stripe::kept().ok_or(Error::Session)?;
     let reconciliation = async |steps: &mut Steps<'_>| {
-        let started = now()?;
         let mut tally = Tally::default();
+        let goes_on = || steps.active() && steps.elapsed() < LOOKING;
+        let left = LOOKED.saturating_sub(steps.elapsed());
+        match tokio::time::timeout(left, first(stripe, &goes_on)).await {
+            Ok(done) => tally.begin(done?),
+            Err(_) => {
+                tally.due += 1;
+                tally.left("first", TIME_SPENT);
+            }
+        }
+        let started = now()?;
         let mut reach = Reach { steps, stripe };
         reservations::retire(&mut reach, &mut tally).await?;
         creations::settle(&mut reach, &mut tally).await?;
@@ -186,6 +222,17 @@ pub(crate) fn named(item: &str) -> String {
 }
 
 impl Tally {
+    fn begin(&mut self, first: First) {
+        self.due += first.due;
+        self.ran += first.ran;
+        self.acted += first.acted;
+        let left = first.left.into_iter().map(|(item, code)| Failed {
+            item: named(&item),
+            code: Some(code),
+        });
+        self.failed.extend(left);
+    }
+
     /// Nothing is left to do about one thing for now.
     fn done(&mut self, acted: bool) {
         self.ran += 1;

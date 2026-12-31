@@ -272,10 +272,15 @@ async fn whole(reply: Response) -> Result<Value, Error> {
 }
 
 /// `whole`, which also tells a reply that came too late from a lost connection.
-async fn read(mut reply: Response) -> Result<Value, Fault> {
+async fn read(reply: Response) -> Result<Value, Fault> {
+    read_up_to(LARGEST_REPLY, reply).await
+}
+
+/// `read` of a reply that has at most so many bytes.
+async fn read_up_to(most: usize, mut reply: Response) -> Result<Value, Fault> {
     let mut body = Vec::new();
     while let Some(part) = reply.chunk().await? {
-        if body.len() + part.len() > LARGEST_REPLY {
+        if body.len() + part.len() > most {
             return Err(Error::Unreadable.into());
         }
         body.extend_from_slice(&part);

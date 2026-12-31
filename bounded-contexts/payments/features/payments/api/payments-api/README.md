@@ -132,10 +132,12 @@ Without either it leaves every report to the TypeScript API.
    another kind of event, or a capture of a payment that was canceled here. What cannot be done now is 400
    `provider_webhook_handler_failure`, for a payment nobody knows yet and a failing database alike. No answer and no
    log has Stripe's words, a card's or a customer's name there.
-3. Reports of money that is added to a balance are left to the TypeScript API, and nothing of them is stored here.
-   Whether money is for a balance is looked up first. Where only Stripe knows, it is asked for the payment intent
-   (item 8), and the report is left then. One that gets its name in between is 400, and is left when it comes again.
-   JSON that cannot be held here, such as half a character, is left to it as well.
+3. How the payment of money that is added to a balance went, its refunds and its fraud warnings are left to the
+   TypeScript API, and nothing of them is stored here. Whether money is for a balance is looked up first. Where only
+   Stripe knows, it is asked for the payment intent (item 8), and the report is left then. One that gets its name in
+   between is 400, and is left when it comes again. JSON that cannot be held here, such as half a character, is left
+   to it as well. A dispute of such money is recorded here, once for each way it goes, and a dispute that ended stays
+   as it ended.
 4. Stripe is asked for what a report does not say, such as who bears a charge, which method was saved or whose a
    payment intent is (item 8), before anything is locked and while no database connection is held.
 5. An event is remembered by its id in the transaction of everything it changes. So it changes that once, at however
@@ -175,6 +177,21 @@ Without either it leaves every report to the TypeScript API.
     `payments_reconciliation_runs` when the bank took only a part.
 15. A declined card is counted by a digest of Stripe's print of it, once for each event, in a transaction of its own.
     More than the limit is logged (`rate-limit.exceeded`) without the card, and refuses nothing.
+
+### Disputes whose report never arrived
+
+The worker's `payments.reconciliation` ([its README](../payment-reconciliation-runner/README.md)) begins with them. It
+runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
+
+1. Once an hour Stripe is asked for its reports of disputes, from 30 days to 15 minutes ago. Those that are not in the
+   inbox are taken in as if they had just arrived, at most 20 an hour. Whichever of the two comes second changes nothing.
+2. When Stripe does not answer, or not in a way that can be read, the next pass asks again. When it has more than 500
+   reports, the newest 500 count, and an operator is told.
+3. A report that names no payment here waits for a day. After that an operator is told once.
+4. What cannot be recorded keeps none of the others back. It is tried again an hour later, and an operator is told.
+5. After 15 seconds no further report is begun, so that the rest of the pass has its time. An operator is told
+   (`dispute-reports-cut-short`), and the others follow an hour later. The TypeScript goes on until it is done.
+6. What came of it is a row of `payments_reconciliation_runs`, of the kind `processor-dispute-reports`.
 
 ## Settings
 1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public.

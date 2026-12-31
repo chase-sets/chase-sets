@@ -2,7 +2,7 @@
 //! command, with `attachPaymentCreation` and `holdOrdersAgain`.
 
 use super::{
-    DONE, Delivery, IGNORED, OF_ANOTHER, Told, Trouble, Work,
+    DONE, Delivery, FUNDED, IGNORED, OF_ANOTHER, Told, Trouble, Work,
     asides::{Asides, Source},
     context,
     intents::FIND,
@@ -35,7 +35,6 @@ const OPEN: &str = "RecordPaymentFraudReviewOpened:validation_failed";
 const CLOSE: &str = "RecordPaymentFraudReviewClosed:validation_failed";
 const BEAR: &str = "RecordPaymentLiabilityShiftOutcome:validation_failed";
 
-const NO_TARGET: Trouble = Trouble::Early("Payment webhook target was not found.");
 const BEING_MADE: Trouble = Trouble::Early("Payment webhook target is still being created.");
 const NO_INTENT: Trouble =
     Trouble::Early("Payment webhook session did not name its payment intent.");
@@ -331,10 +330,13 @@ impl Work<'_> {
         if !is_funding && event.happened == Happened::Captured && event.kind == Kind::Intent {
             return Ok(None);
         }
-        Err(NO_TARGET)
+        Err(Trouble::Unknown)
     }
 
     pub(super) async fn go_on(&mut self) -> Result<Told, Trouble> {
+        if let Some(id) = self.funding().await? {
+            return self.funding_disputed(&id).await;
+        }
         let event = &self.delivery.event;
         if event.happened == Happened::Refunded && event.status != "succeeded" {
             return self.refund_undone().await;
@@ -342,6 +344,11 @@ impl Work<'_> {
         let Some(id) = self.payment().await? else {
             return Ok(Told::classed(Class::Unknown));
         };
+        // Only Stripe said that it is of money for a balance.
+        if event.happened == Happened::Disputed && event.payment.is_none() && id.starts_with(FUNDED)
+        {
+            return self.funding_disputed(&id).await;
+        }
         self.lock(&format!("payment:{id}")).await?;
         let mut held = held(self.db, &id).await?;
         let is_recorded_first = held.as_ref().is_some_and(|it| it.payment.branch.is_some());
@@ -352,7 +359,7 @@ impl Work<'_> {
             }
             None => {
                 let rows = self.db.query(PAGE, &[(&id, Type::TEXT)]).await?;
-                let row = rows.first().ok_or(NO_TARGET)?;
+                let row = rows.first().ok_or(Trouble::Unknown)?;
                 let made = Made {
                     is_stripes: column(row, 4)?,
                     reference: column(row, 3)?,

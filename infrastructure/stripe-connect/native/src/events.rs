@@ -5,7 +5,7 @@ use super::{
     Error, Stripe,
     methods::{self, Method},
     payments::{Kind, Liability, Returned, liability, reference, returned, text, three_d_secure},
-    trim,
+    read_up_to, trim,
 };
 use serde_json::Value;
 
@@ -201,7 +201,8 @@ fn fee(transactions: &Value) -> Result<Option<i64>, Error> {
         };
         sum = sum.checked_add(fee as i64).ok_or(Error::Unreadable)?;
     }
-    Ok(Some(sum))
+    // A sum below zero is no amount of money (`centsToMoneyAmount`).
+    (sum >= 0).then_some(Some(sum)).ok_or(Error::Unreadable)
 }
 
 /// What an event tells before Stripe is asked for the rest. None for what nobody takes in. An error
@@ -482,7 +483,61 @@ fn refund(object: &Value) -> Result<Refund, Error> {
     })
 }
 
+/// What Stripe tells of a dispute.
+const OF_DISPUTES: [&str; 3] = [
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+];
+const DISPUTE_PAGES: usize = 5;
+/// Each report has the whole dispute in it, with the evidence that was sent.
+const LARGEST_DISPUTE_PAGE: usize = 16 << 20;
+
 impl Stripe {
+    /// The reports Stripe made of disputes of every payment from one second until another, both included, whether
+    /// or not they were delivered (`listDisputeReports`). The newest is first, and only if the second is true
+    /// are they all here: the oldest are missing otherwise.
+    pub async fn dispute_reports(
+        &self,
+        from: i64,
+        until: i64,
+    ) -> Result<(Vec<Value>, bool), Error> {
+        let (from, until) = (from.to_string(), until.to_string());
+        let mut reports: Vec<Value> = Vec::new();
+        for _ in 0..DISPUTE_PAGES {
+            let mut query = vec![
+                ("limit", "100"),
+                ("created[gte]", &*from),
+                ("created[lte]", &*until),
+            ];
+            query.extend(OF_DISPUTES.map(|told| ("types[]", told)));
+            let last = match reports.last() {
+                Some(last) => Some(text(last, "id")?.ok_or(Error::Unreadable)?),
+                None => None,
+            };
+            query.extend(last.map(|last| ("starting_after", last)));
+            let reply = self.ask(self.reading(&["events"], &query)?).await?;
+            if !reply.status().is_success() {
+                return Err(Error::Refused(reply.status().as_u16()));
+            }
+            let mut page = read_up_to(LARGEST_DISPUTE_PAGE, reply).await?;
+            let (Some(is_more), Value::Array(told)) =
+                (page["has_more"].as_bool(), page["data"].take())
+            else {
+                return Err(Error::Unreadable);
+            };
+            // More of nothing has no end.
+            if is_more && told.is_empty() {
+                return Err(Error::Unreadable);
+            }
+            reports.extend(told);
+            if !is_more {
+                return Ok((reports, true));
+            }
+        }
+        Ok((reports, false))
+    }
+
     /// The event `read` made of `raw`, with what Stripe has to be asked for.
     pub async fn completed(&self, event: Event, raw: &Value) -> Result<Event, Error> {
         let object = &raw["data"]["object"];

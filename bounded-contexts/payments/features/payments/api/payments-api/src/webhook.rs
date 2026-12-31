@@ -5,14 +5,17 @@
 //! will never be done with 200. A delivery is kept in an inbox in the transaction of what it changes, so it changes
 //! that once, however often and at however many hosts it comes.
 //!
-//! What this host does not take in yet is left to the TypeScript API, and nothing of it is stored here: money that is added
-//! to a balance.
+//! What this host does not take in yet is left to the TypeScript API, and nothing of it is stored here: how the payment of
+//! money that is added to a balance went, and its refunds. A dispute of such money is taken in here.
 
 mod asides;
 mod course;
 pub mod declines;
 pub(crate) mod effects;
+mod fundings;
 mod intents;
+#[cfg(any(test, feature = "native-postgres"))]
+pub(crate) mod missed;
 mod refunds;
 mod saved;
 
@@ -68,6 +71,8 @@ enum Trouble {
     Never(&'static str),
     /// What it is about is not known here yet.
     Early(&'static str),
+    /// No payment here is what it is about (`PaymentWebhookTargetUnknown`). It may only be too early for that.
+    Unknown,
     Refused(&'static str),
     /// Refused as well, in words that name what it is about.
     Rule(String),
@@ -84,6 +89,7 @@ impl Trouble {
     fn why(&self) -> Cow<'_, str> {
         match self {
             Self::Left => "it is left to the TypeScript API".into(),
+            Self::Unknown => "Payment webhook target was not found.".into(),
             Self::Never(why) | Self::Early(why) | Self::Refused(why) => (*why).into(),
             Self::Provider(why) => format!("Stripe: {why}").into(),
             Self::Rule(why) | Self::Other(why) => why.into(),
@@ -93,7 +99,7 @@ impl Trouble {
     /// `paymentWebhookFailureCause`
     fn cause(&self) -> &'static str {
         match self {
-            Self::Early(_) => "payment_webhook_target_not_ready",
+            Self::Early(_) | Self::Unknown => "payment_webhook_target_not_ready",
             Self::Never(_) | Self::Refused(_) | Self::Rule(_) => "PaymentsDomainError",
             Self::Provider(_) => "ProviderAdapterError",
             Self::Left | Self::Other(_) => "Error",
@@ -199,11 +205,12 @@ fn is_named_by_intent(happened: Happened) -> bool {
     )
 }
 
-/// Whether `walletFunding.processWebhook` is asked about it.
+/// Whether it is left to the TypeScript API when it is of money that is added to a balance.
 fn may_be_funding(happened: Happened) -> bool {
     !matches!(
         happened,
-        Happened::MethodSaved
+        Happened::Disputed
+            | Happened::MethodSaved
             | Happened::MethodNotSaved
             | Happened::MethodDetached
             | Happened::TokenUsed
@@ -265,16 +272,7 @@ impl Ear<'_> {
             Err(trouble) => return failed(&trouble, None, None),
         };
         let kind = Some(delivery.event.happened.as_str());
-        match self.is_of_a_funding(&delivery.event).await {
-            Ok(true) => return Answer::relayed(),
-            Ok(false) => {}
-            Err(trouble) => return failed(&trouble, Some(&delivery.id), kind),
-        }
-        let taken = match self.named(&delivery).await {
-            Ok(named) => self.take_in(&delivery, &named).await,
-            Err(trouble) => Err(trouble),
-        };
-        match taken {
+        match self.handle(&delivery).await {
             Ok(told) => {
                 Ingested {
                     endpoint: NAME,
@@ -292,6 +290,14 @@ impl Ear<'_> {
             Err(Trouble::Left) => Answer::relayed(),
             Err(trouble) => failed(&trouble, Some(&delivery.id), kind),
         }
+    }
+
+    async fn handle(&self, delivery: &Delivery) -> Result<Told, Trouble> {
+        if self.is_of_a_funding(&delivery.event).await? {
+            return Err(Trouble::Left);
+        }
+        let named = self.named(delivery).await?;
+        self.take_in(delivery, &named).await
     }
 
     /// `parseWebhook`. No connection is held meanwhile.

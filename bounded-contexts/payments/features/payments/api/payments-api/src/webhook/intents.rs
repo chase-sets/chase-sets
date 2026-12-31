@@ -2,7 +2,7 @@
 //! asked before anything is locked and while no connection is held. The payment is read again under its lock, and an
 //! answer counts there only for what it was asked about.
 
-use super::{Delivery, Ear, FUNDED, Trouble, course, is_named_by_intent};
+use super::{Delivery, Ear, FUNDED, Trouble, course, is_named_by_intent, is_of_a_funding};
 use chase_sets_event_store::{Type, column};
 use chase_sets_stripe::{events::Happened, payments::Kind};
 
@@ -47,8 +47,12 @@ impl Ear<'_> {
         if !received.is_empty() {
             return Ok(Named::default());
         }
+        let is_dispute = event.happened == Happened::Disputed;
         let mut payment = event.payment.clone().filter(|id| !id.is_empty());
         if payment.is_none() {
+            if is_dispute && is_of_a_funding(&mut db, &event.reference).await? {
+                return Ok(Named::default());
+            }
             let rows = db.query(FIND, &[(&event.reference, Type::TEXT)]).await?;
             payment = rows.first().map(|row| column(row, 0)).transpose()?;
         }
@@ -60,13 +64,14 @@ impl Ear<'_> {
             let intent = self.stripe.standing(&event.reference).await?;
             let intent = intent.filter(|intent| intent.reference == event.reference);
             named = intent.and_then(|intent| intent.payment_id);
-            if named.as_ref().is_some_and(|id| id.starts_with(FUNDED)) {
+            if !is_dispute && named.as_ref().is_some_and(|id| id.starts_with(FUNDED)) {
                 return Err(Trouble::Left);
             }
             payment.clone_from(&named);
             db = self.db.session().await?;
         }
-        let Some(id) = payment.filter(|id| !id.is_empty()) else {
+        let is_own = |id: &String| !id.is_empty() && !id.starts_with(FUNDED);
+        let Some(id) = payment.filter(is_own) else {
             return Ok(Named {
                 payment: named,
                 session: None,

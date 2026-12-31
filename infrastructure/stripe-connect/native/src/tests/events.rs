@@ -197,6 +197,11 @@ fn a_refund_and_a_dispute_say_how_much_and_why() {
         dispute(created, "needs_response", fees),
         ("created", Some(1_000), None)
     );
+    // Less than nothing is no fee.
+    let back = json!([{ "fee": -500, "currency": "usd" }]);
+    let object = json!({ "id": "dp_1", "balance_transactions": back });
+    let less = self::event(created, object);
+    assert_eq!(read(&less), Err(Error::Unreadable));
     let other = json!([{ "fee": 1_500, "currency": "eur" }]);
     assert_eq!(
         dispute("charge.dispute.updated", "Warning_Closed", other),
@@ -297,4 +302,58 @@ async fn a_buyer_who_could_not_prove_who_they_are_is_no_other_failure() {
     let intent = json!({ "id": "pi_1" });
     let (event, asked) = completed(kind, failed("card_declined"), &[intent]).await;
     assert_eq!((event.liability, asked.len()), (None, 1));
+}
+
+#[tokio::test]
+async fn reports_of_disputes_are_listed_to_the_end_or_five_pages_back() {
+    let ask = async |s: &Stripe| s.dispute_reports(1_000, 2_000).await;
+    let page = |ids: &[&str], more: Value| {
+        let told: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+        ok(json!({ "data": told, "has_more": more }))
+    };
+    let ids = |found: &Result<(Vec<Value>, bool), Error>| {
+        let (found, is_all) = found.as_ref().unwrap();
+        let ids: Vec<_> = found.iter().map(|one| one["id"].clone()).collect();
+        (ids, *is_all)
+    };
+    let two = [
+        page(&["evt_3", "evt_2"], json!(true)),
+        page(&["evt_1"], json!(false)),
+    ];
+    let (found, requests) = asking(&two, ask).await;
+    assert_eq!(
+        ids(&found),
+        (vec![json!("evt_3"), json!("evt_2"), json!("evt_1")], true)
+    );
+    let list = "GET /v1/events?limit=100&created%5Bgte%5D=1000&created%5Blte%5D=2000\
+                &types%5B%5D=charge.dispute.created&types%5B%5D=charge.dispute.updated\
+                &types%5B%5D=charge.dispute.closed";
+    assert_eq!(parts(&requests[0]), (list, None, ""));
+    assert_eq!(
+        parts(&requests[1]),
+        (&*format!("{list}&starting_after=evt_2"), None, "")
+    );
+
+    let endless: Vec<_> = (0..5)
+        .map(|n| page(&[&format!("evt_{n}")], json!(true)))
+        .collect();
+    let (found, requests) = asking(&endless, ask).await;
+    assert_eq!((ids(&found).0.len(), ids(&found).1), (5, false));
+    assert_eq!(requests.len(), 5);
+
+    let none = page(&[], json!(false));
+    assert_eq!(asking(&[none], ask).await.0, Ok((Vec::new(), true)));
+    for unclear in [
+        page(&[], json!(true)),
+        page(&["evt_1"], json!("false")),
+        ok(json!({ "has_more": false })),
+        ok(json!({ "data": {}, "has_more": false })),
+    ] {
+        let (found, _) = asking(std::slice::from_ref(&unclear), ask).await;
+        assert_eq!(found, Err(Error::Unreadable), "{unclear}");
+    }
+    let nameless = ok(json!({ "data": [{ "id": " " }], "has_more": true }));
+    assert_eq!(asking(&[nameless], ask).await.0, Err(Error::Unreadable));
+    let refused = reply("429 Too Many Requests", "{}");
+    assert_eq!(asking(&[refused], ask).await.0, Err(Error::Refused(429)));
 }
