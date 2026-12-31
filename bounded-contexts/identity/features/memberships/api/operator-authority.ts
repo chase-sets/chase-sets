@@ -20,9 +20,7 @@ function denied(reason: Extract<OperatorAuthorityDecision, { kind: "denied" }>["
  * whose aggregate belongs to an active user and account. The actor's own
  * `roleKey` comes from a projection and is never consulted.
  */
-export function createIdentityOperatorAuthority(
-  services: OperatorAuthorityStateReaders,
-): IdentityOperatorAuthority {
+export function createIdentityOperatorAuthority(services: OperatorAuthorityStateReaders): IdentityOperatorAuthority {
   const forGrantCreator = async ({
     userId,
     membershipId,
