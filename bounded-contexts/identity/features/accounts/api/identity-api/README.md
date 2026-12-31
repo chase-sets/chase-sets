@@ -145,6 +145,18 @@ account. The ten others are for who operates the platform, which the host asks o
 what the route tells `platform-admin`. There an agent of an administrator is let in as well, with the scopes for it
 ([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
 
+They change some of it there as well (`agents/changes.rs`), again only for who operates the platform. Twenty-one tools
+each end in the command of a route without a key: an account that is named, suspended, given back or closed, or has a
+badge given or taken away; a person who is named, reached, suspended or given back, and their ways to sign in; an
+invitation that is made, sent again, cancelled or declined; a member's role, end and return; and a key that ends. What a
+tool refuses before its command, it refuses in the order and the words of its `mcp.ts`. The host keeps the key an agent
+sends, so none of the receipts below is written.
+
+1. The two tools that also send an invitation to whoever is asked stay with the TypeScript API, because Auth sends it.
+2. A text with the character NUL is refused. In the TypeScript it fails when it is stored, and its caller is told that the
+   outcome is unknown.
+3. When an invitation ends has to be a time with a zone, as for [the route](#a-command).
+
 ## A change with a key
 
 A change is made with a key its caller makes, a random UUID in `Idempotency-Key`. Whoever lost the answer sends

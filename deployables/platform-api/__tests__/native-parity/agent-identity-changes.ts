@@ -1,5 +1,5 @@
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
-import { keysOf, sameKept } from "./agent-call-logs";
+import { keysOf, sameKept, throwAway } from "./agent-call-logs";
 import { call, expected, nobody, same, told, unavailable, wrong } from "./agent-calls";
 import { forget, sameKeys } from "./agent-kept-keys";
 import { during, minted, throughMemberships } from "./agent-operators";
@@ -364,6 +364,8 @@ export async function peopled(bench: Bench) {
 }
 
 export async function invited(bench: Bench) {
+  const { compare } = bench;
+  const headers = operator(bench);
   const made = await founded(bench, 420);
   const good = { accountId: made, email: ` ${email.toUpperCase()}\u00a0`, roleKey: "viewer" };
   const pending = (version: number): Done => ({ version, status: "pending" });
@@ -377,9 +379,16 @@ export async function invited(bench: Bench) {
   const [one, two, three] = waiting as [(side: Side) => Row, (side: Side) => Row, (side: Side) => Row];
   const until = (expiresAt: string) => (side: Side) => ({ ...one(side), expiresAt });
   const noTime = "expiresAt must be a valid timestamp.";
-  for (const odd of ["soon", "2027-06-30T12:00:00", "2027-02-30T00:00:00Z", "2027-06-30"])
+  for (const odd of ["soon", "2027", "2027-02-30T00:00:00Z"])
     await change(bench, `sent again until ${odd}`, inviteAgain, until(odd), noTime);
   await change(bench, "sent again until nothing", inviteAgain, until(" "), "expiresAt is required.");
+  // The TypeScript API takes these as in UTC, so only one side is asked.
+  await sameKept(bench, "what was kept of ends", 20);
+  for (const odd of ["2027-06-30T12:00:00", "2027-06-30"]) {
+    const native = await compare.alone(`${odd} for an end`, "native", asks(inviteAgain, until(odd), headers)("native"));
+    expected(bench, `${odd} for an end`, { native, typescript: native }, noTime);
+  }
+  await throwAway(bench);
   await change(bench, "sent again", inviteAgain, until(later), pending(2));
   await change(bench, "sent again in another zone", inviteAgain, until(" 2027-06-30T02:00:00+02:00 "), pending(3));
   await change(bench, "cancelled", cancel, one, { version: 4, status: "cancelled" });
@@ -400,7 +409,7 @@ export async function invited(bench: Bench) {
     await change(bench, `cancelled: ${name}`, cancel, { invitationId: invitation[name] }, "Invitation not found.");
   await change(bench, "cancelled: a row alone", cancel, { invitationId: invitation["a row alone"] }, null);
   await forget(bench);
-  await sameKept(bench, "what was kept of invitations", 50);
+  await sameKept(bench, "what was kept of invitations", 20);
 }
 
 export async function belonging(bench: Bench) {
