@@ -49,6 +49,8 @@ them and the job when `WORKER_NATIVE_JOBS` does. Staging and production list the
   is kept at once (`"awaits": "dispute-outcome"`), without the four tries and without the 15 seconds, and
   `payments.reconciliation` does not list it for an operator, because a bank can take months. What counts is
   the newest report of each dispute. One from before the outcome never opens a decided dispute again.
+- While the bank only asks about a payment, which is an inquiry, a refund of all that is left of it is made. One of
+  a part waits, and so does any refund beside another open one, because the bank can still take the whole payment.
 - When the dispute is won or withdrawn, the refund is made as if there had been none. When it is lost, the bank
   gave the buyer the money, so the effect ends as `skipped` and nothing is refunded. An operator is told in
   `payments_reconciliation_runs` (`refund-after-lost-dispute`) when the bank gave back less than what was
