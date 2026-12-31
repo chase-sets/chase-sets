@@ -1,4 +1,4 @@
-use crate::{Command, Decision, RECORDED};
+use crate::{Cancellation, Command, Decision, RECORDED};
 use chase_sets_inventory_order_reservation_runner::postgres::snapshot;
 use chase_sets_projection_runner::{
     js,
@@ -58,6 +58,11 @@ pub(crate) const COUNT: &str = "WITH imported AS (
      FROM inventory_items item WHERE item.account_id=$1 AND item.item_id=$2)
      SELECT floor(extract(epoch FROM counted_at)*1000)::bigint, floor(extract(epoch FROM corrected_at)*1000)::bigint FROM counted";
 
+/// The stock change a sale made, and the listing it names.
+pub(crate) const CHANGE: &str =
+    "SELECT global_position::text AS position,payload->'channelSale'->>'listingId' AS listing_id
+     FROM event_store_events WHERE event_id=$1";
+
 /// What became of a sale.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -106,7 +111,7 @@ pub struct Count {
 /// events, the end of the evidence and its journal row then commit together. After
 /// a failure the sale is looked for once more, never written again.
 pub async fn record(steps: &mut Steps<'_>, command: &Command) -> Result<Outcome, Stop> {
-    let context = acting(command);
+    let context = acting(command.account());
     let before = steps
         .on(INVENTORY, async |handler: &mut Handler<'_>| {
             refusal(begin(handler, &context, command).await)
@@ -134,13 +139,64 @@ pub async fn record(steps: &mut Steps<'_>, command: &Command) -> Result<Outcome,
     after.ok_or(stop)
 }
 
+/// Records once that the channel cancelled a sale, so that Marketplace gives its units
+/// back to the listing they came from. Nothing is written for a sale that was never
+/// recorded, took nothing out of stock or named no listing. It is safe to repeat.
+pub async fn cancel(steps: &mut Steps<'_>, cancellation: &Cancellation) -> Result<(), Stop> {
+    let done = steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            refusal(withdraw(handler, cancellation).await)
+        })
+        .await;
+    let failed = match ended(done) {
+        Err(Stop::Failed(Error::Database)) => Error::Database,
+        done => return done,
+    };
+    // Another try may have recorded it first, or this one without a confirmed end.
+    let there = steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            let history = handler.stored_stream(&cancellation.stream()).await?;
+            Ok(!history.is_empty())
+        })
+        .await?;
+    if there { Ok(()) } else { Err(failed.into()) }
+}
+
+async fn withdraw(handler: &mut Handler<'_>, cancellation: &Cancellation) -> Result<(), Stop> {
+    let unreadable = || Stop::Refused("sale-history-unavailable");
+    let history = match handler.stored_stream(&cancellation.sale()).await {
+        Err(Error::Handler) => return Err(unreadable()),
+        history => history?,
+    };
+    let taken = cancellation.taken(&history).map_err(|()| unreadable())?;
+    let Some((item, change)) = taken else {
+        return Ok(());
+    };
+    let changed = rows(handler, CHANGE, &[&change]).await?;
+    let Some(row) = changed.first() else {
+        return Ok(());
+    };
+    let (position, listing): (&str, Option<&str>) = (column(row, 0)?, column(row, 1)?);
+    let Some(listing) = listing.filter(|listing| !listing.is_empty()) else {
+        return Ok(());
+    };
+    let stream = cancellation.stream();
+    if !handler.stored_stream(&stream).await?.is_empty() {
+        return Ok(());
+    }
+    let event = decided(cancellation.event(&item, listing, (&change, position)));
+    let context = acting(&cancellation.account);
+    handler.append(&context, &stream, 0, &[event]).await?;
+    Ok(())
+}
+
 /// The context every event of a sale is stored with.
-pub(crate) fn acting(command: &Command) -> Context {
+pub(crate) fn acting(account: &str) -> Context {
     Context {
         audit: Audit {
             tenant_id: TENANT.into(),
             performed_by_user_id: ACTOR.into(),
-            for_account_id: command.account().into(),
+            for_account_id: account.into(),
         },
         trace_id: None,
         span_id: None,

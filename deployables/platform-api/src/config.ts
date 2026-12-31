@@ -268,7 +268,6 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
     realtime: PlatformApiRealtimeConfig;
     paymentProcessor: PlatformApiPaymentProcessorConfig;
     moneyMovement: PlatformApiMoneyMovementConfig;
-    stripeEffectiveMode: PlatformStripeEffectiveMode;
     mobileMessaging: PlatformApiMobileMessagingConfig;
     /** The SNS topic our email delivery events come from, or null while none is configured. */
     sesEventTopicArn: string | null;
@@ -905,7 +904,6 @@ export function loadConfig(): PlatformApiConfig {
     ucpSignatureCreatedFreshnessWindowMs,
     stagingPersonaMagicLinkVerifierSha256: loadStagingPersonaMagicLinkVerifierSha256(baseConfig.deploymentEnvironment),
     paymentProcessor: stripeProvider.paymentProcessor,
-    stripeEffectiveMode: stripeProvider.effectiveMode,
   };
 }
 
