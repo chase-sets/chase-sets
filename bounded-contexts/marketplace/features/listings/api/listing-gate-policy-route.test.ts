@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
