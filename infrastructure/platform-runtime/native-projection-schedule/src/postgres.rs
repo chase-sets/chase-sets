@@ -118,6 +118,31 @@ impl<'a> Pooled<'a> {
     }
 }
 
+/// A connection for what no turn waits for, such as what a status page shows. It is kept between uses
+/// and shares nothing with those that hold leases.
+pub struct Reader<'a> {
+    pooled: Pooled<'a>,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(address: Address<'a>) -> Self {
+        let pooled = Pooled::new(address);
+        Self { pooled }
+    }
+
+    pub async fn rows(&self, sql: &'static str) -> Result<Vec<Row>, Failure> {
+        let read = async |db: &Session<'_>| query(db, sql, &[]).await;
+        self.pooled.with(TICK_LIMIT, read).await
+    }
+
+    /// A write whose parameters are all texts. The rows it wrote.
+    pub async fn run(&self, sql: &'static str, of: &[&str]) -> Result<u64, Failure> {
+        let params: Vec<Param<'_>> = of.iter().map(|of| (of as _, Type::TEXT)).collect();
+        let write = async |db: &Session<'_>| db.alone(db.client.execute_typed(sql, &params)).await;
+        self.pooled.with(TICK_LIMIT, write).await
+    }
+}
+
 /// A database that cannot be reached may answer later. One that the bindings do not fit
 /// never does.
 fn cause(error: &ConnectionError) -> Cause {
