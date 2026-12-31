@@ -1,6 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
+import { sides } from "./databases";
 import { words } from "./pricing-words";
 import { ago, day, hour } from "./times";
 
@@ -63,12 +64,10 @@ export async function resolved(bench: Bench) {
   ]);
 
   // The seller's items are of the cards the shelf has them on, which the rows say.
-  const stock = await databases
-    .on("native", "pricing")
-    .query<{
-      item_id: string;
-      catalog_catalog_item_id: string;
-    }>("SELECT item_id, catalog_catalog_item_id FROM pricing_inventory_item_inputs WHERE seller_account_id = $1 ORDER BY 1", [accounts.recovery]);
+  const stock = await databases.on("native", "pricing").query<{
+    item_id: string;
+    catalog_catalog_item_id: string;
+  }>("SELECT item_id, catalog_catalog_item_id FROM pricing_inventory_item_inputs WHERE seller_account_id = $1 ORDER BY 1", [accounts.recovery]);
   const item = (n: number) => ({
     inventoryItemId: id("inv", n),
     catalogItemId: stock.rows.find((row) => row.item_id === id("inv", n))?.catalog_catalog_item_id,
@@ -146,4 +145,22 @@ export async function resolved(bench: Bench) {
     ["at the 61st second", 400, asking({ effectiveAt: "2026-12-01T10:00:61Z" })],
   ] as const satisfies readonly (readonly [string, number, unknown])[])
     await compare.same(`one ${name}`, status, ask(body));
+
+  // More than the host has room for goes to the TypeScript API, and nothing after it does.
+  const many = "ord_many_";
+  for (const side of sides)
+    await databases.on(side, "pricing").query(
+      `INSERT INTO pricing_market_trades (order_id, line_id, inventory_item_id, seller_account_id, buyer_account_id,
+         catalog_catalog_item_id, product_id, unit_price_amount, currency_code, quantity, sale_channel, order_created_at,
+         sold_at, updated_at)
+       SELECT $1::text || n, 'oln_1', $2, $3, $4, $5, 'near-mint', 4.99, 'USD', 1, 'listing', $6, $6, $6
+         FROM generate_series(1, 40000) AS n`,
+      [many, id("inv", known), accounts.recovery, accounts.stranger, item(known).catalogItemId, ago(7 * day)],
+    );
+  await compare.same("one of a seller with many sales", 200, ask(asking(item(known))), { relayed: true });
+  for (const side of sides)
+    await databases
+      .on(side, "pricing")
+      .query("DELETE FROM pricing_market_trades WHERE starts_with(order_id, $1)", [many]);
+  await told("one of a seller with as many as before", asking(item(known)));
 }

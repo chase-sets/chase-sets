@@ -11,7 +11,7 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
     Rule, Subscription, Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room};
 use http::Method;
 use std::sync::Arc;
 
@@ -333,6 +333,8 @@ impl Routes {
             DISMISS => requests::dismiss(db, maker, body).await,
             PUBLISH => requests::publish(db, maker, call.params.get("id"), body).await,
             RESOLVE => {
+                // It only reads.
+                room::changes_only_databases();
                 let terms = &self.terms;
                 let economics = Economics { db, terms };
                 resolving::resolve(economics, &self.channels, maker.account(), body).await

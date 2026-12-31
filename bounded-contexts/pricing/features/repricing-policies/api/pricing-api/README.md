@@ -260,7 +260,8 @@ It also reads four databases of other contexts:
     seller has no connection to is 404 `channel-connection-not-found`. What a channel charges nobody says, so
     the Economics of a sale there are `unavailable`.
 30. `economics/resolve` at a time that is no day of the calendar, or before there was a policy, or of rows that
-    cannot be read, is 500. The TypeScript answers 400 to some rows that cannot be read. When Commercial Terms
+    cannot be read, is 500. So is one with a connection's id of more than 128 characters, or with an id that has a
+    null character in it. A seller with too many sales for the host's room is left to the TypeScript API. The TypeScript answers 400 to some rows that cannot be read. When Commercial Terms
     cannot be read, or has no terms of the seller, the Economics are `unavailable`.
 
 ## What a change does

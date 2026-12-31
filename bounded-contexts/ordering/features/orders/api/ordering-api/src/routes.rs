@@ -12,7 +12,7 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
     Reaction, Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -309,6 +309,8 @@ impl Routes {
         let made = async {
             match rule.path {
                 CLEANUP => {
+                    // It only reads.
+                    room::changes_only_databases();
                     let asked = cleanup::Asked {
                         order: id,
                         buyer: &caller.account_id,
