@@ -74,7 +74,7 @@
 //! page draws those links on itself ([`rebase`]).
 use corten::{
     LiveResponse, Local,
-    http::{HeaderMap, Uri},
+    http::{HeaderMap, StatusCode, Uri},
     prelude::*,
 };
 use futures_util::stream;
