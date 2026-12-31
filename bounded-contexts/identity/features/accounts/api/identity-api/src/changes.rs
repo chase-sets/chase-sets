@@ -6,15 +6,23 @@
 
 use crate::{
     NAME,
+    address_checks::{self, Asked},
     api_key_changes::{self as keys, Secret},
-    attempts::{Action, Binding, Current, Key, MOST, Proof, RECEIPT, Receipt, Request, Unproved},
+    attempts::{
+        Action, Binding, Current, DECISION, IS_USUAL, Key, MOST, Proof, RECEIPT, Receipt, Request,
+        Unproved,
+    },
     closing, consents,
     fences::{self, Unsure},
     members::{self, Member},
     owners::{self, Asker, Kind, Needed, Owner, Refused},
-    uncached,
+    shapes, uncached,
 };
 use chase_sets_api_mounts::{Acting, Answer, Caller, Commits, coerce};
+use chase_sets_easypost::{
+    EasyPost,
+    choice::{Decision, Verdict},
+};
 use chase_sets_event_store::{
     AppendIdentified, Context, DbError, Expected, Identified, NewEvent, Pool, Recorded, Session,
     StoreError, Stored, Trace, Type, append_identified, create_id, read_stream, read_to_head,
@@ -47,6 +55,10 @@ pub enum Outcome {
     Missing(Needed),
     /// The name everybody sees may not be this one. Nothing was written.
     Unsafe(&'static str),
+    /// The address is better written another way, which this is. Nothing was written.
+    Suggested(Value),
+    /// Nothing can be delivered there. Nothing was written.
+    Undeliverable,
     Forbidden,
     /// It may have happened. The caller can ask with the same key.
     Unknown,
@@ -81,9 +93,12 @@ impl Outcome {
         let status = match &self {
             Self::Committed(_) => StatusCode::OK,
             Self::Conflict(..) => StatusCode::CONFLICT,
-            Self::NotRecorded | Self::Invalid | Self::Missing(_) | Self::Unsafe(_) => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::NotRecorded
+            | Self::Invalid
+            | Self::Missing(_)
+            | Self::Unsafe(_)
+            | Self::Suggested(_)
+            | Self::Undeliverable => StatusCode::BAD_REQUEST,
             Self::Unknown => StatusCode::SERVICE_UNAVAILABLE,
             Self::Forbidden => {
                 let told = json!({ "outcome": "not-recorded", "code": "authorization_forbidden" });
@@ -110,6 +125,14 @@ impl Outcome {
             Self::Invalid => json!({ "outcome": "not-recorded", "code": "validation-failed" }),
             Self::Missing(needed) => missing(needed),
             Self::Unsafe(why) => json!({ "error": { "code": why } }),
+            Self::Suggested(address) => json!({
+                "outcome": "not-recorded",
+                "code": "address-standardization-suggested",
+                "suggestedAddress": address,
+            }),
+            Self::Undeliverable => {
+                json!({ "outcome": "not-recorded", "code": "shipping-address-undeliverable" })
+            }
             Self::Unknown => json!({ "outcome": "indeterminate", "code": "INDETERMINATE" }),
         }
     }
@@ -194,6 +217,8 @@ impl From<Unproved> for Stop {
 pub struct Changes<'a> {
     db: &'a Pool,
     marketplace: &'a Pool,
+    /// Who knows whether mail can be delivered to an address. Only a change that says one needs it.
+    easypost: Option<&'a EasyPost>,
     caller: &'a Caller,
     role: &'a str,
     is_admin: bool,
@@ -211,10 +236,25 @@ struct Attempt<'a> {
     id: &'a str,
 }
 
+/// What one transaction is to do.
+#[derive(Clone, Copy)]
+struct Plan<'a> {
+    attempt: Attempt<'a>,
+    request: &'a Request,
+    /// The stream of what is changed, and how many events it had when it was looked at first.
+    owner: &'a str,
+    seen: usize,
+    /// What is held meanwhile.
+    scope: Option<&'a Value>,
+    /// The address of a change that says one.
+    place: Option<&'a Asked>,
+}
+
 impl<'a> Changes<'a> {
     pub fn by(
         db: &'a Pool,
         marketplace: &'a Pool,
+        easypost: Option<&'a EasyPost>,
         caller: &'a Caller,
         acting: Option<&'a Acting>,
         trace: Option<Trace>,
@@ -222,6 +262,7 @@ impl<'a> Changes<'a> {
         Self {
             db,
             marketplace,
+            easypost,
             caller,
             role: acting.map_or("", |acting| &acting.role_key),
             is_admin: acting.is_some_and(Acting::is_platform_admin),
@@ -361,7 +402,23 @@ impl<'a> Changes<'a> {
         let seen = read_stream(&mut self.db.session().await?, &owner, MOST).await;
         let seen = seen.map_err(|_| Stop::Unknown)?;
         let scope = self.scope(attempt.action, &seen)?;
-        let try_once = || self.try_once(attempt, request, &owner, seen.len(), scope.as_ref());
+        let place = if attempt.action.says_where() {
+            match self.placed(attempt, request, seen.len()).await? {
+                Ok(asked) => Some(asked),
+                Err(outcome) => return Ok(outcome),
+            }
+        } else {
+            None
+        };
+        let plan = Plan {
+            attempt,
+            request,
+            owner: &owner,
+            seen: seen.len(),
+            scope: scope.as_ref(),
+            place: place.as_ref(),
+        };
+        let try_once = || self.try_once(plan);
         let mut tried = try_once().await;
         if matches!(tried, Err(Stop::Closing)) {
             let key = closing::key(attempt.action.kind(), attempt.id);
@@ -378,23 +435,57 @@ impl<'a> Changes<'a> {
         Ok(outcome)
     }
 
-    /// One transaction, and what it stored. When others have to be asked first it leaves only that.
-    async fn try_once(
+    /// The address somebody wants kept and what the carrier says of it, or the answer there is already. The
+    /// carrier is asked before the transaction, and only for a change that could be made now.
+    async fn placed(
         &self,
         attempt: Attempt<'_>,
         request: &Request,
-        owner: &str,
         seen: usize,
-        scope: Option<&Value>,
-    ) -> Result<(Outcome, Vec<Vec<Stored>>), Stop> {
+    ) -> Result<Result<Asked, Outcome>, Stop> {
+        if let Some(told) = self.recorded(attempt).await? {
+            return Ok(Err(told.of_request(&request.hash)));
+        }
+        let current = self.current(attempt, request).await?;
+        if current.version != seen as i64 {
+            let conflict = Outcome::Conflict("owner-version-conflict", current);
+            return Ok(Err(conflict));
+        }
+        let address = address_checks::address(|name| match (name, request.text(name)) {
+            ("country", "") => "US".into(),
+            (_, text) => text.into(),
+        });
+        let address = address_checks::normal(&address).map_err(Stop::Missing)?;
+        let decision = Decision::named(request.text(DECISION));
+        let easypost = self.easypost.ok_or(Stop::Unknown)?;
+        Ok(
+            match address_checks::check(easypost, address, decision).await {
+                Verdict::Undeliverable => Err(Outcome::Undeliverable),
+                Verdict::Choice(suggested) => {
+                    let suggested = suggested.json();
+                    if !shapes::place(&suggested) {
+                        return Err(Stop::Unknown);
+                    }
+                    Err(Outcome::Suggested(suggested))
+                }
+                Verdict::Accepted(checked) => Ok(Asked {
+                    label: Some(request.text("label").to_owned()),
+                    checked,
+                    is_usual: request.fields.get(IS_USUAL) == Some(&Value::Bool(true)),
+                }),
+            },
+        )
+    }
+
+    /// One transaction, and what it stored. When others have to be asked first it leaves only that.
+    async fn try_once(&self, plan: Plan<'_>) -> Result<(Outcome, Vec<Vec<Stored>>), Stop> {
         let mut session = self.db.session().await?;
         begin(&mut session).await?;
-        let made = self.decide(&mut session, attempt, request, owner, seen, scope);
-        let made = made.await;
+        let made = self.decide(&mut session, plan).await;
         if !matches!(made, Err(Stop::Closing)) {
             return finish(&mut session, made).await;
         }
-        let begun = self.begin_closing(&mut session, attempt).await;
+        let begun = self.begin_closing(&mut session, plan.attempt).await;
         finish(&mut session, begun).await?;
         Err(Stop::Closing)
     }
@@ -408,12 +499,16 @@ impl<'a> Changes<'a> {
     async fn decide(
         &self,
         session: &mut Session,
-        attempt: Attempt<'_>,
-        request: &Request,
-        owner: &str,
-        seen: usize,
-        scope: Option<&Value>,
+        plan: Plan<'_>,
     ) -> Result<(Outcome, Vec<Vec<Stored>>), Stop> {
+        let Plan {
+            attempt,
+            request,
+            owner,
+            seen,
+            scope,
+            place,
+        } = plan;
         if let Some(scope) = scope {
             hold(session, scope).await?;
         }
@@ -450,9 +545,19 @@ impl<'a> Changes<'a> {
             role: self.role,
             now: now() as i64,
         };
-        let (change, secret) = match &found {
-            Owner::ApiKey(key) => key.changed(attempt.id, request, asker)?,
-            found => {
+        let (change, secret) = match (&found, place) {
+            (Owner::ApiKey(key), _) => key.changed(attempt.id, request, asker)?,
+            (Owner::Book(book), Some(place)) => {
+                let (account, id, now) = (asker.account, attempt.id, asker.now);
+                let change = if attempt.action == Action::CreateAddress {
+                    Some(book.added(account, id, place, now)?)
+                } else {
+                    let updated = book.updated(account, id, place, now)?;
+                    (!book.is_so(id, &updated)?).then_some(updated)
+                };
+                (change.into_iter().collect(), None)
+            }
+            (found, _) => {
                 let change = found.change(attempt.id, request, asker)?;
                 (change.into_iter().collect(), None)
             }
