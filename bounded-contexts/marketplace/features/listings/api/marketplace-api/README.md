@@ -228,9 +228,10 @@ in Inventory.
    A draft is checked before it is put in force (`evidence_steps.rs`): whether Marketplace knows every id it names, and
    of how many listings it asks something else than the policy in force, 500 at a time and each looked at. A draft that
    names an id nobody knows is answered 422 and stays as it is. The answer carries a hash of what it told, and only
-   who sends that hash puts the draft in force. That is one append: a new document, the end of the one it follows and
-   the end of the draft. It is stored only while the draft and every other document of the policy are as they were
-   read. The policy is compared with the listings there were when the draft was checked, and not again.
+   who sends that hash puts the draft in force. That is one append: a new document, the end of the one it follows,
+   unless that ends by then already, and the end of the draft. It is stored only while the draft and every other
+   document of the policy are as they were read. The policy is compared with the listings there were when the draft
+   was checked, and not again.
 7. What a seller sets, for the account or for one listing, carries its name in `idempotencyKey` or the header
    `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
