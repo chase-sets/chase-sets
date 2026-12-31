@@ -1,16 +1,29 @@
 //! A seller's channel connections: `connections/api/route.ts` over `connections/read-model/queries.ts`,
 //! and one of them as its events tell it, `loadOwned` of `runtime.ts`.
 
-use crate::{NAME, Row, cursor, refused, text, told};
+use crate::{
+    NAME, Row,
+    closing::{Fence, Stop, stream},
+    configuration::Which,
+    cursor, refused, safe, sent, text, told,
+};
 use chase_sets_api_mounts::{
-    Answer, Failed, Query,
+    Answer, Body, Commits, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_channels_connection_runner::{
     ACTIVATED, CONNECTED, Connected, DISCONNECTED, PAUSED, RESUMED, activated, connected,
     connection_only,
 };
-use chase_sets_event_store::{Pool, StoreError, read_stream};
+use chase_sets_event_store::{
+    Append, Context, Expected, NewEvent, Pool, StoreError, Stored, create_id, now, read_stream,
+    room::changes_only_databases,
+};
+use chase_sets_policy_documents::{
+    Definition,
+    reads::{Policy, Wrong, in_force},
+};
+use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -36,6 +49,19 @@ pub const ONE: &str =
     "SELECT connection_id, account_id, provider_key, environment, status, created_at, bindings
      FROM channel_connections
      WHERE account_id = $1 AND connection_id = $2";
+
+/// `tcgplayerSellerAccountClosed`
+pub const ENDED: &str = "SELECT 1 FROM channel_tcgplayer_seller_binding_accounts WHERE account_id=$1 AND closed_at IS NOT NULL";
+
+const TCGPLAYER: &str = "tcgplayer";
+const EBAY: &str = "ebay";
+
+const STAGED_IMPORT: Definition = Definition {
+    context: NAME,
+    key: "channels.tcgplayer-staged-import",
+    schema: "{ maxRowsPerBatch: safe integer 1-1000000 }",
+    source: NAME,
+};
 
 /// `cursorVersion`
 const VERSION: &str = "channels-connections/v1";
@@ -253,45 +279,88 @@ impl Untold {
     }
 }
 
-/// `loadOwned`, `evolveChannelConnection` and `toPublicChannelConnection`
-fn folded(events: &[(String, Value)], account: &str, id: &str) -> Result<Value, Untold> {
-    let mut known: Option<Connected<'_>> = None;
-    let mut status = "pending-setup";
-    let mut locations = Vec::new();
+/// `ChannelConnectionState`: a connection as its events left it.
+#[derive(Debug, PartialEq)]
+struct Past<'a> {
+    known: Connected<'a>,
+    status: &'static str,
+    /// Where its credential is kept.
+    reference: Option<&'a str>,
+    /// The places it sells from, and what the seller had of each when they chose it.
+    places: Vec<(&'a str, i64)>,
+}
+
+impl Past<'_> {
+    /// `toPublicChannelConnection`
+    fn told(&self) -> Value {
+        let ids = self.places.iter().map(|(id, _)| *id);
+        public(&self.known, self.status, ids.collect())
+    }
+}
+
+/// The bindings of an activated connection, which `activated` has looked at.
+fn places(bindings: &Value) -> Option<Vec<(&str, i64)>> {
+    let bindings = bindings.as_array()?.iter();
+    let places = bindings.map(|binding| {
+        let id = binding.get("storageLocationId")?.as_str()?;
+        Some((id, safe(binding.get("revision")?.as_f64()?)?))
+    });
+    places.collect()
+}
+
+/// `loadOwned` and `evolveChannelConnection`
+fn folded<'a>(events: &'a [(String, Value)], account: &str, id: &str) -> Result<Past<'a>, Untold> {
+    let mut past: Option<Past<'a>> = None;
     for (at, (kind, payload)) in events.iter().enumerate() {
         let data = payload.as_object().ok_or(Untold::Malformed)?;
-        let named = match kind.as_str() {
-            CONNECTED => {
-                let first = connected(data).ok_or(Untold::Malformed)?;
-                known = Some(first);
-                first.connection
+        if kind == CONNECTED {
+            let known = connected(data).ok_or(Untold::Malformed)?;
+            if at != 0 || known.connection != id {
+                return Err(Untold::Malformed);
             }
+            past = Some(Past {
+                known,
+                status: "pending-setup",
+                reference: None,
+                places: Vec::new(),
+            });
+            continue;
+        }
+        // Nothing comes before a connection is made, or after it has ended.
+        let past = past.as_mut().filter(|past| past.status != "disconnected");
+        let past = past.ok_or(Untold::Malformed)?;
+        let named = match kind.as_str() {
             ACTIVATED => {
                 let fact = activated(data).ok_or(Untold::Malformed)?;
-                let ids = fact.bindings.as_array().into_iter().flatten();
-                let ids = ids.filter_map(|binding| binding.get("storageLocationId")?.as_str());
-                (status, locations) = ("active", ids.collect());
+                past.status = "active";
+                past.reference = fact.reference;
+                past.places = places(fact.bindings).ok_or(Untold::Malformed)?;
                 fact.connection
             }
             PAUSED | RESUMED | DISCONNECTED => {
-                match kind.as_str() {
-                    PAUSED => status = "paused",
-                    RESUMED => status = "active",
-                    _ => (status, locations) = ("disconnected", Vec::new()),
+                past.status = match kind.as_str() {
+                    PAUSED => "paused",
+                    RESUMED => "active",
+                    _ => "disconnected",
+                };
+                if past.status == "disconnected" {
+                    (past.reference, past.places) = (None, Vec::new());
                 }
                 connection_only(data).ok_or(Untold::Malformed)?
             }
             _ => return Err(Untold::Malformed),
         };
-        let is_over = at + 1 < events.len() && status == "disconnected";
-        if named != id || (kind == CONNECTED) != (at == 0) || is_over {
+        if named != id {
             return Err(Untold::Malformed);
         }
     }
-    let known = known.filter(|known| known.account == account);
-    known
-        .map(|known| public(&known, status, locations))
+    past.filter(|past| past.known.account == account)
         .ok_or(Untold::Absent)
+}
+
+/// The same, as a caller is told it.
+fn told_now(events: &[(String, Value)], account: &str, id: &str) -> Answer {
+    folded(events, account, id).map_or_else(Untold::answer, |past| Answer::ok(past.told()))
 }
 
 /// `GET /connections/{id}`: what is committed, which a caller may ask for right after a change.
@@ -301,7 +370,7 @@ pub async fn committed(db: &Pool, account: &str, id: &str) -> Answer {
     }
     match events(db, id).await {
         Err(_) => failed(),
-        Ok(events) => folded(&events, account, id).map_or_else(Untold::answer, Answer::ok),
+        Ok((events, _)) => told_now(&events, account, id),
     }
 }
 
@@ -309,15 +378,277 @@ fn failed() -> Answer {
     refused(StatusCode::INTERNAL_SERVER_ERROR, "internal-error")
 }
 
-fn stream(id: &str) -> String {
-    format!("{NAME}.connection-{id}")
+fn conflict(code: &str) -> Answer {
+    refused(StatusCode::CONFLICT, code)
 }
 
-/// A connection's events.
-async fn events(db: &Pool, id: &str) -> Result<Vec<(String, Value)>, StoreError> {
+/// A connection's events, and the version of the last.
+async fn events(db: &Pool, id: &str) -> Result<(Vec<(String, Value)>, i64), StoreError> {
     let stored = read_stream(&mut db.session().await?, &stream(id), usize::MAX).await?;
+    let version = stored.last().map_or(0, |event| event.version);
     let told = stored.into_iter().map(|event| (event.kind, event.payload));
-    Ok(told.collect())
+    Ok((told.collect(), version))
+}
+
+/// `loadDeploymentEnvironment` and `mapDeploymentEnvironment`: which of a channel's two a new connection is
+/// to. None is a setting that names no environment, with which the TypeScript API does not start.
+pub fn environment(deployment: Option<&str>, node: Option<&str>) -> Option<&'static str> {
+    let deployment = deployment.map(js::trim).filter(|name| !name.is_empty());
+    match deployment.map(str::to_lowercase).as_deref() {
+        Some("production") => Some("production"),
+        Some("staging" | "preview" | "test" | "dev" | "local" | "remote-dev") => Some("sandbox"),
+        Some(_) => None,
+        None if node == Some("production") => Some("production"),
+        None => Some("sandbox"),
+    }
+}
+
+/// Who changes which connection, and where what it rests on is.
+pub struct Changing<'a> {
+    pub fence: Fence<'a>,
+    pub inventory: &'a Pool,
+    pub which: Which<'a>,
+    pub context: &'a Context,
+    pub commits: &'a Commits,
+}
+
+impl Changing<'_> {
+    /// `POST /connections`
+    pub async fn connect(&self, body: Body, environment: Option<&str>) -> Answer {
+        let sent = match sent(body).await {
+            Ok(sent) => sent,
+            Err(refused) => return refused,
+        };
+        let (db, account) = (self.fence.db, self.which.account);
+        let id = create_id("chn");
+        let provider = sent.as_ref().and_then(provider);
+        let payload = json!({
+            "connectionId": id,
+            "accountId": account,
+            "providerKey": provider,
+            "environment": environment.unwrap_or("sandbox"),
+            "createdAt": now(),
+        });
+        let is_known = payload.as_object().and_then(connected).is_some();
+        // An account at eBay is connected by signing in there.
+        if !is_known || provider == Some(EBAY) {
+            return refused(StatusCode::BAD_REQUEST, "invalid-request");
+        }
+        if environment.is_none() {
+            return failed();
+        }
+        match rows::all(db, ENDED, &[Bind::Text(account)]).await {
+            Err(_) => return failed(),
+            Ok(closed) if !closed.is_empty() => return conflict("invalid-transition"),
+            Ok(_) => {}
+        }
+        if provider != Some(TCGPLAYER) {
+            return conflict("provider-setup-not-registered");
+        }
+        let event = NewEvent {
+            kind: CONNECTED,
+            payload,
+            metadata: Value::Null,
+        };
+        let mut answer = ended(self.store(&id, Vec::new(), 0, event).await);
+        if answer.status == StatusCode::OK {
+            answer.status = StatusCode::CREATED;
+        }
+        answer
+    }
+
+    /// `POST /connections/{id}/pause`
+    pub async fn pause(&self, body: Body) -> Answer {
+        if let Err(refused) = self.says_nothing(body).await {
+            return refused;
+        }
+        // Whoever changed it between the look and the event may have paused or ended it.
+        ended(match self.paused().await {
+            Err(Stop::Conflict) => self.paused().await,
+            answered => answered,
+        })
+    }
+
+    /// `POST /connections/{id}/resume`
+    pub async fn resume(&self, body: Body) -> Answer {
+        if let Err(refused) = self.says_nothing(body).await {
+            return refused;
+        }
+        ended(match self.resumed().await {
+            Err(Stop::Conflict) => self.resumed().await,
+            answered => answered,
+        })
+    }
+
+    async fn says_nothing(&self, body: Body) -> Result<(), Answer> {
+        // A text is read without the mark that may stand at its start.
+        let is_empty = matches!(&body.read().await?[..], b"" | b"\xef\xbb\xbf");
+        if is_empty && is_opaque(self.which.account) && is_opaque(self.which.id) {
+            return Ok(());
+        }
+        Err(refused(StatusCode::BAD_REQUEST, "invalid-request"))
+    }
+
+    /// `decideChannelConnection` of a pause, stored unless the connection is paused already.
+    async fn paused(&self) -> Result<Answer, Stop> {
+        let Which { account, id } = self.which;
+        let (events, version) = events(self.fence.db, id).await?;
+        let past = match folded(&events, account, id) {
+            Ok(past) => past,
+            Err(untold) => return Ok(untold.answer()),
+        };
+        match past.status {
+            "active" => {}
+            "paused" => return Ok(Answer::ok(past.told())),
+            "disconnected" => return Ok(conflict("connection-disconnected")),
+            _ => return Ok(conflict("invalid-transition")),
+        }
+        self.store(id, events, version, only(PAUSED, id)).await
+    }
+
+    /// The same of one that sells again, once what it rests on is still as it was: `guardSetup`.
+    async fn resumed(&self) -> Result<Answer, Stop> {
+        let Which { account, id } = self.which;
+        let (events, version) = events(self.fence.db, id).await?;
+        let past = match folded(&events, account, id) {
+            Ok(past) => past,
+            Err(untold) => return Ok(untold.answer()),
+        };
+        match (past.status, past.known.provider) {
+            ("disconnected", _) => return Ok(conflict("connection-disconnected")),
+            ("paused", TCGPLAYER) => {}
+            // Whether eBay still takes the seller's credential is the TypeScript API's to find out.
+            ("paused", EBAY) => {
+                changes_only_databases();
+                return Ok(Answer::relayed());
+            }
+            ("paused", _) => return Ok(conflict("provider-setup-not-registered")),
+            _ => return Ok(conflict("invalid-transition")),
+        }
+        // Only eBay keeps one here.
+        if past.reference.is_some() {
+            return Ok(conflict("credential-not-current"));
+        }
+        // Whatever keeps it from being read, the seller is told the same.
+        let policy = in_force(self.fence.db, StagedImport).await;
+        if !matches!(policy, Ok(Ok(_))) {
+            return Ok(conflict("required-policy-incomplete"));
+        }
+        if past.places.is_empty() {
+            return Ok(conflict("binding-required"));
+        }
+        if !are_current(self.inventory, account, &past.places).await? {
+            return Ok(conflict("binding-not-current"));
+        }
+        self.store(id, events, version, only(RESUMED, id)).await
+    }
+
+    /// Stores what happened to a connection, and tells it as it is then.
+    async fn store(
+        &self,
+        id: &str,
+        mut events: Vec<(String, Value)>,
+        version: i64,
+        event: NewEvent,
+    ) -> Result<Answer, Stop> {
+        let appending = Append {
+            stream: &stream(id),
+            expected: Expected::Version(version),
+            context: self.context,
+            events: std::slice::from_ref(&event),
+        };
+        let stored = self.fence.append(id, appending).await?;
+        self.commits.record(NAME, &stored);
+        events.push((event.kind.to_owned(), event.payload));
+        Ok(told_now(&events, self.which.account, id))
+    }
+}
+
+fn only(kind: &'static str, id: &str) -> NewEvent {
+    NewEvent {
+        kind,
+        payload: json!({ "connectionId": id }),
+        metadata: Value::Null,
+    }
+}
+
+/// `routeError`
+fn ended(told: Result<Answer, Stop>) -> Answer {
+    match told {
+        Ok(answer) => answer,
+        Err(Stop::Pending) => conflict("connection-change-pending"),
+        Err(Stop::Conflict | Stop::Failed) => failed(),
+    }
+}
+
+/// The channel of a body that names nothing else.
+fn provider(sent: &Value) -> Option<&str> {
+    let sent = sent.as_object()?;
+    sent.get("providerKey")?
+        .as_str()
+        .filter(|_| sent.len() == 1)
+}
+
+/// `createStorageLocationAuthority`: whether the seller still has each place as it was when they chose it.
+async fn are_current(
+    inventory: &Pool,
+    account: &str,
+    places: &[(&str, i64)],
+) -> Result<bool, Stop> {
+    let mut session = inventory.session().await.map_err(StoreError::from)?;
+    for (id, revision) in places {
+        let stream = format!("inventory.storage-location-{id}");
+        let stored = match read_stream(&mut session, &stream, usize::MAX).await {
+            // A place nobody can read is none.
+            Err(StoreError::History) => return Ok(false),
+            stored => stored?,
+        };
+        let version = stored.last().map_or(0, |event| event.version);
+        if version != *revision || !is_open(&stored, account, id) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `evolveStorageLocation`: whether the events tell of this place of this account, still in use.
+fn is_open(events: &[Stored], account: &str, id: &str) -> bool {
+    let mut is_ours = false;
+    for event in events {
+        let says = |name: &str| event.payload.get(name).and_then(Value::as_str);
+        is_ours = match event.kind.as_str() {
+            "inventory.storage-location.created" => {
+                says("storageLocationId") == Some(id) && says("accountId") == Some(account)
+            }
+            "inventory.storage-location.updated" => is_ours,
+            "inventory.storage-location.archived" => false,
+            _ => return false,
+        };
+    }
+    is_ours
+}
+
+/// `tcgplayerStagedImportPolicy`, which has to be readable for a connection to TCGplayer to sell.
+#[derive(Clone, Copy)]
+struct StagedImport;
+
+impl Policy for StagedImport {
+    fn definition(self) -> Definition {
+        STAGED_IMPORT
+    }
+
+    fn launch(self) -> Value {
+        json!({ "maxRowsPerBatch": 500 })
+    }
+
+    fn decode(self, stored: Value) -> Result<Value, Wrong> {
+        let most = stored.as_object().filter(|value| value.len() == 1);
+        let most = most.and_then(|value| safe(value.get("maxRowsPerBatch")?.as_f64()?));
+        match most {
+            Some(1..=1_000_000) => Ok(stored),
+            _ => Err(Wrong::Unread),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -452,7 +783,8 @@ mod tests {
             (4, "active", json!(["loc_1"])),
             (5, "disconnected", json!([])),
         ] {
-            let told = folded(&history()[..events], "acc_1", "chn_1").unwrap();
+            let events = &history()[..events];
+            let told = folded(events, "acc_1", "chn_1").unwrap().told();
             assert_eq!(told["status"], status);
             assert_eq!(told["storageLocationIds"], locations, "{status}");
         }
@@ -485,5 +817,94 @@ mod tests {
         ]);
         malformed(vec![made, event(PAUSED, json!([]))]);
         assert_eq!(folded(&history(), "acc_1", "chn_2"), Err(Untold::Malformed));
+    }
+
+    #[test]
+    fn a_new_connection_is_to_the_channel_as_it_is_here() {
+        for (deployment, node, right) in [
+            (Some("production"), None, Some("production")),
+            (Some(" Production\u{a0}"), Some("test"), Some("production")),
+            (Some("staging"), Some("production"), Some("sandbox")),
+            (Some("remote-dev"), None, Some("sandbox")),
+            (Some("elsewhere"), Some("production"), None),
+            (Some("  "), Some("production"), Some("production")),
+            (None, Some("production"), Some("production")),
+            (None, Some("Production"), Some("sandbox")),
+            (None, None, Some("sandbox")),
+        ] {
+            assert_eq!(environment(deployment, node), right, "{deployment:?}");
+        }
+    }
+
+    #[test]
+    fn a_body_names_a_channel_and_nothing_else() {
+        assert_eq!(provider(&json!({ "providerKey": "ebay" })), Some("ebay"));
+        for body in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({ "providerKey": null }),
+            json!({ "providerKey": ["ebay"] }),
+            json!({ "providerKey": "ebay", "more": 1 }),
+        ] {
+            assert_eq!(provider(&body), None, "{body}");
+        }
+    }
+
+    fn place(kind: &str, payload: Value) -> Stored {
+        Stored {
+            kind: format!("inventory.storage-location.{kind}"),
+            payload,
+            id: String::new(),
+            version: 1,
+            position: 1,
+            metadata: Value::Null,
+            performed_by_user_id: String::new(),
+            for_account_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_place_is_the_sellers_until_it_is_put_away() {
+        let made = |id: &str, account: &str| {
+            place(
+                "created",
+                json!({ "storageLocationId": id, "accountId": account }),
+            )
+        };
+        let ours = |events: &[Stored]| is_open(events, "acc_1", "loc_1");
+        assert!(ours(&[made("loc_1", "acc_1")]));
+        assert!(ours(&[made("loc_1", "acc_1"), place("updated", json!({}))]));
+        assert!(!ours(&[]));
+        assert!(!ours(&[made("loc_2", "acc_1")]));
+        assert!(!ours(&[made("loc_1", "acc_2")]));
+        assert!(!ours(&[place("updated", json!({}))]));
+        assert!(!ours(&[made("loc_1", "acc_1"), place("moved", json!({}))]));
+        assert!(!ours(&[
+            made("loc_1", "acc_1"),
+            place("archived", json!({})),
+            place("updated", json!({})),
+        ]));
+    }
+
+    #[test]
+    fn a_policy_of_imports_says_how_many_rows_and_nothing_else() {
+        for good in [
+            json!({ "maxRowsPerBatch": 1 }),
+            json!({ "maxRowsPerBatch": 1e6 }),
+        ] {
+            assert!(StagedImport.decode(good).is_ok());
+        }
+        for bad in [
+            json!(500),
+            json!({}),
+            json!({ "maxRowsPerBatch": 0 }),
+            json!({ "maxRowsPerBatch": 1.5 }),
+            json!({ "maxRowsPerBatch": 1_000_001 }),
+            json!({ "maxRowsPerBatch": "500" }),
+            json!({ "maxRowsPerBatch": 500, "more": 1 }),
+        ] {
+            assert!(StagedImport.decode(bad.clone()).is_err(), "{bad}");
+        }
     }
 }
