@@ -113,7 +113,7 @@ pub async fn guest(db: &Pool, owner: Option<&str>) -> Result<Answer, Failed> {
     Ok(Answer::ok(json!({ "items": items, "count": count })))
 }
 
-async fn lines(db: &Pool, owner: &str) -> Result<(Vec<Row>, i64), Failed> {
+pub(crate) async fn lines(db: &Pool, owner: &str) -> Result<(Vec<Row>, i64), Failed> {
     let mut lines = all(db, LINES, &[Bind::Text(owner)]).await?;
     let mut count = 0;
     for line in &mut lines {
@@ -142,7 +142,7 @@ fn mapped(line: &mut Row) -> Result<(), Failed> {
 }
 
 /// `streamVersion` of a `BIGINT`, which a row holds as text.
-fn stream_version(stored: &Value) -> Result<Value, Failed> {
+pub(crate) fn stream_version(stored: &Value) -> Result<Value, Failed> {
     let Some(stored) = stored.as_str() else {
         return Ok(Value::Null);
     };
@@ -163,8 +163,12 @@ fn confirmation(mut row: Row) -> Row {
 
 /// Whether an account can be paid for what it sells, as far as Settlement has told.
 pub async fn payout_readiness(db: &Pool, account: &str) -> Result<Answer, Failed> {
+    payout(db, account).await.map(Answer::ok)
+}
+
+pub(crate) async fn payout(db: &Pool, account: &str) -> Result<Value, Failed> {
     let rows = all(db, READINESS, &[Bind::Text(account)]).await?;
-    let readiness = match rows.into_iter().next() {
+    Ok(match rows.into_iter().next() {
         Some(row) => Value::Object(readiness(row)?),
         None => json!({
             "account_id": account,
@@ -172,8 +176,7 @@ pub async fn payout_readiness(db: &Pool, account: &str) -> Result<Answer, Failed
             "missing_requirements": ["provider-onboarding", "seller-agreement"],
             "updated_at": null,
         }),
-    };
-    Ok(Answer::ok(readiness))
+    })
 }
 
 /// `mapPayoutReadiness`

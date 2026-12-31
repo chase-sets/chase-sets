@@ -145,6 +145,13 @@ async fn a_payout_is_sent_once_its_account_pays_out_only_when_asked() {
     let headers = [FORM, Some(PAYOUT), Some("acct_1")];
     assert_eq!(sent(&requests[1]), ("POST /v1/payouts", body, headers));
 
+    // What it says of the setting is not read once it took it.
+    for unread in [reply("200 OK", "<html></html>"), reply("200 OK", "")] {
+        let replies = [unread, ok(paid_out(json!({})))];
+        let sent_out = asking(&replies, send).await.0;
+        assert_eq!(sent_out, Ok(made("po_1", "pending")));
+    }
+
     // One call was answered, and no other came.
     let refused = [reply("403 Forbidden", "{}")];
     let later = Err(Error::Refused(403).into());

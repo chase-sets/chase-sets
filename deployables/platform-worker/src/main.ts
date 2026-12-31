@@ -181,6 +181,7 @@ import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
 import { readsFirst } from "./native-group-order";
 import { nativeHostParts } from "./native-host-parts";
+import { nativeHostTelemetry } from "./native-host-telemetry";
 import {
   composedNativeJobs,
   nativeJobRunsApart,
@@ -612,6 +613,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   ...(nativeJobs.length > 0 ? { jobs: nativeJobs } : {}),
   // What this worker's settings give that host.
   ...nativeHostParts(config, { ...supportEvidenceCleanupHostPort, ...taxQuoteHostPort }),
+  // Default off. When native, the host sends its own log lines to the collector this worker uses:
+  // why it ended, and what a pass that did not finish ran into.
+  ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
 });
 // Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with it
 // on; with it off this reads nothing. The worker does not wait for it: every step is safe to run

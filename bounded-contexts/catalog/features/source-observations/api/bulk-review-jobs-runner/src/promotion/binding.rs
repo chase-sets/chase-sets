@@ -235,6 +235,27 @@ pub fn bound(
     }
 }
 
+/// The event that takes a key from an Item.
+pub fn released(
+    key: &Key,
+    from: &str,
+    operation: &str,
+    generation: usize,
+    reason: &str,
+) -> Written {
+    Written {
+        kind: RELEASED.into(),
+        payload: json!({
+            "version": 2,
+            "key": key.value(),
+            "previousTargetId": from,
+            "operationId": operation,
+            "generation": generation,
+            "reason": reason,
+        }),
+    }
+}
+
 /// Whether two of the same plan are the same.
 pub fn same(left: &Execution, right: Option<&Execution>) -> bool {
     right.is_some_and(|right| alike(&left.told, &right.told))

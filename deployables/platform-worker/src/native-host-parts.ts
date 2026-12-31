@@ -15,7 +15,7 @@ import { nativeEmail, nativeEvidence } from "./native-jobs";
 
 type Parts = Omit<
   Parameters<typeof startDiscoveryCategoryNative>[0],
-  "startup" | "projectionGroups" | "control" | "pools" | "logger" | "shared" | "jobs" | "launch"
+  "startup" | "projectionGroups" | "control" | "pools" | "logger" | "shared" | "jobs" | "launch" | "telemetry"
 >;
 
 /**

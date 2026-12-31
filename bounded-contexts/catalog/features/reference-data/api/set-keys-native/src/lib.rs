@@ -157,6 +157,24 @@ const HOLDERS: &str = concat!(
      ORDER BY holder.first, holder.id"
 );
 
+/// The same of what the read models show alone: `projectedOnly`.
+const SHOWN: &str = concat!(
+    "SELECT to_jsonb(holder) FROM (
+         SELECT record.reference_record_id AS id, record.type_key AS \"typeKey\", record.key,
+                to_jsonb(record.name) AS name, record.attributes, record.relationships,
+                scope.product_domain AS domain
+         FROM catalog_reference_records AS record
+         LEFT JOIN catalog_scope_records AS scope
+           ON scope.reference_record_id = record.reference_record_id
+         WHERE record.type_key IN ('expansion', 'set')
+           AND ",
+    address!("record.key"),
+    " = $1
+     ) AS holder
+     WHERE holder.id <> $2
+     ORDER BY holder.id"
+);
+
 const DOMAIN: &str = "SELECT to_jsonb(product_domain)
      FROM catalog_scope_records
      WHERE reference_record_id = $1";
@@ -175,8 +193,28 @@ pub async fn holders<R: Reads>(
         return Ok(Vec::new());
     }
     reads.batch(FENCE).await?;
+    let rows = reads.rows(HOLDERS, &[&address, except]).await?;
+    told(reads, rows).await
+}
+
+/// The same for whoever writes nothing, so that no append waits: a set that the read models do not
+/// show yet is left out.
+pub async fn shown_holders<R: Reads>(
+    reads: &mut R,
+    key: &str,
+    except: &str,
+) -> Result<Vec<Holder>, R::Error> {
+    let address = search_address(key);
+    if address.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = reads.rows(SHOWN, &[&address, except]).await?;
+    told(reads, rows).await
+}
+
+async fn told<R: Reads>(reads: &mut R, rows: Vec<Value>) -> Result<Vec<Holder>, R::Error> {
     let mut holders = Vec::new();
-    for row in reads.rows(HOLDERS, &[&address, except]).await? {
+    for row in rows {
         let text = |member: &str| row[member].as_str().unwrap_or_default().to_owned();
         let domain = match explicit_domain(row["domain"].as_str()) {
             Some(domain) => Some(domain),

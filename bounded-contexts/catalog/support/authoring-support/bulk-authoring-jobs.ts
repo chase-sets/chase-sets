@@ -10,6 +10,7 @@ import {
 import {
   createPostgresDurableJobWorkUnitStore,
   isDurableJobWorkUnitTerminalAccepted,
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
   type DurableJobWorkUnitTerminalOutcome,
   type DurableJobWorkUnitRecord,
   type DurableJobWorkUnitSummary,
@@ -397,6 +398,7 @@ async function processNextCatalogAuthoringWorkUnit(input: {
 
   try {
     throwIfCatalogAuthoringBulkJobCancelled(input);
+    refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, "Catalog authoring bulk work unit failed.");
     const context = claim.job.eventContext;
     if (!context) {
       throw new Error("Catalog authoring bulk job is missing event context.");
