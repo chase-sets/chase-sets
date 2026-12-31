@@ -13284,7 +13284,7 @@ fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
             let token = if sent["promoteAsDraft"] == json!(true) { "tok_draft" } else { "tok_1" };
             Json(json!({ "previewToken": token, "matched": 1, "eligible": 1 })).into_response()
         }
-        "/bulk-promote/jobs" => {
+        "/bulk-promote/jobs" if sent["confirmation"].is_object() => {
             let draft = sent["promoteAsDraft"] == json!(true);
             match sent["previewToken"].as_str() {
                 Some("tok_1") if !draft => queued("job_p1"),
