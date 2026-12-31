@@ -20,10 +20,7 @@ use corten::{
     Answer, AnyAnswer, Params, Signal,
     answer::{AnyInputs, Format, NotAFeed},
     extract::bytes_up_to,
-    http::{
-        Body, Bytes, HeaderMap, HeaderValue, IntoResponse, Method, Request, Response, StatusCode,
-        header,
-    },
+    http::{Body, Bytes, HeaderValue, IntoResponse, Method, Request, Response, StatusCode},
 };
 use std::{
     collections::HashMap,
