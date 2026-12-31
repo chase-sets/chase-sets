@@ -91,6 +91,9 @@ const crates = {
  * TypeScript API, so giving it both is what turns its streams on.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
+/** The account that labels are bought with. Without its key the host leaves labels to the TypeScript API. */
+const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE"];
+const kept = [...streams, ...carrier];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -302,8 +305,8 @@ describe("the platform API's native host in its pod", () => {
       ]),
     );
     expect(shared).toEqual(expect.arrayContaining(streams));
-    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !streams.includes(name))));
-    expect(native.filter((name) => streams.includes(name))).toEqual([]);
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !kept.includes(name))));
+    expect(native.filter((name) => kept.includes(name))).toEqual([]);
   });
 
   it("refuses a setting its component does not have", () => {

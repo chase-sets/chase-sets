@@ -22,7 +22,13 @@ export type Carrier = Awaited<ReturnType<typeof startCarrier>>;
 
 type Parcel = Readonly<{ shipment?: Readonly<{ to_address?: Readonly<{ name?: string }> }>; insurance?: string }>;
 
-const service = (name: string, rate: string) => ({ id: `rate_${name}`, carrier: "USPS", service: name, rate, currency: "USD" });
+const service = (name: string, rate: string) => ({
+  id: `rate_${name}`,
+  carrier: "USPS",
+  service: name,
+  rate,
+  currency: "USD",
+});
 const services = [
   { ...service("GroundAdvantage", "0.01"), id: "rate_other", carrier: "UPS" },
   service("GroundAdvantage", "4.63"),

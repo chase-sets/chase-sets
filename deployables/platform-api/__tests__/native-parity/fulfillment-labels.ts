@@ -153,7 +153,10 @@ function askedFor(bench: Bench, name: string, acts: readonly string[], more: rea
   const list = (asked: readonly Asked[]) => JSON.stringify(asked.map(({ act }) => act));
   bench.compare.note(name, list(native) === JSON.stringify(acts) ? null : `native asked for ${list(native)}`);
   const other = [...acts, ...more];
-  bench.compare.note(name, list(typescript) === JSON.stringify(other) ? null : `TypeScript asked for ${list(typescript)}`);
+  bench.compare.note(
+    name,
+    list(typescript) === JSON.stringify(other) ? null : `TypeScript asked for ${list(typescript)}`,
+  );
   for (const [index, one] of native.entries())
     bench.compare.note(
       name,
@@ -222,13 +225,7 @@ export async function bought(bench: Bench) {
       200,
       all,
     ],
-    [
-      "insurance without an amount",
-      { plan: plan("parcel", { ...policy, insuranceRequired: true }) },
-      {},
-      400,
-      [],
-    ],
+    ["insurance without an amount", { plan: plan("parcel", { ...policy, insuranceRequired: true }) }, {}, 400, []],
     ["a letter that must be a parcel", { plan: plan("letter", { ...policy, parcelRequired: true }) }, {}, 400, []],
     [
       "letter mail for what must be a parcel",
@@ -292,7 +289,10 @@ export async function bodies(bench: Bench) {
     const request = buy(bench, await ready(bench), body);
     await compare.same(`a body with ${name}`, status, request);
     const { typescript, native } = looked(bench);
-    compare.note(`a body with ${name}`, JSON.stringify(typescript) === JSON.stringify(native) ? null : "asked otherwise");
+    compare.note(
+      `a body with ${name}`,
+      JSON.stringify(typescript) === JSON.stringify(native) ? null : "asked otherwise",
+    );
     // A name the store cannot keep takes a position on one side alone.
     await align(bench);
   }
@@ -376,9 +376,17 @@ export async function voided(bench: Bench) {
     await compare.same(`a void with ${name}`, 400, giveBack(bench, await sold(bench, {}, page)));
     askedFor(bench, `a void with ${name}`, []);
   }
-  await compare.same("a void of nobody's label", 200, giveBack(bench, await sold(bench, {}, { postage_provider_name: null })));
+  await compare.same(
+    "a void of nobody's label",
+    200,
+    giveBack(bench, await sold(bench, {}, { postage_provider_name: null })),
+  );
   await compare.same("a void of a shipment without a label", 400, giveBack(bench, await ready(bench)));
-  await compare.same("a void of a label of an unknown tenant", 400, giveBack(bench, await sold(bench, { tenant: null })));
+  await compare.same(
+    "a void of a label of an unknown tenant",
+    400,
+    giveBack(bench, await sold(bench, { tenant: null })),
+  );
   // Nobody looks at the body.
   const odd = { ...giveBack(bench, await sold(bench)), body: "{" };
   await compare.same("a void with a body", 200, odd);
@@ -402,7 +410,10 @@ const states: Readonly<Record<string, (n: number) => readonly Stored[]>> = {
   "being packed": () => [started],
   packed: () => packed,
   "with a label": labelled,
-  "whose label is given back": (n) => [...labelled(n), did("label-voided", { refundStatus: "submitted", voidedAt: ago(day) })],
+  "whose label is given back": (n) => [
+    ...labelled(n),
+    did("label-voided", { refundStatus: "submitted", voidedAt: ago(day) }),
+  ],
   "whose label is not taken back": (n) => [
     ...labelled(n),
     did("label-voided", { refundStatus: "rejected", voidedAt: ago(day) }),
@@ -442,10 +453,18 @@ export async function everyState(bench: Bench) {
     await compare.same(`a void for a shipment ${state}`, typescript.status, giveBack(bench, other));
     const isGiven = typescript.status === 200;
     compare.note(`a void for a shipment ${state}`, gives.has(state) && !isGiven ? "was refused" : null);
-    askedFor(bench, `a void for a shipment ${state}`, isGiven || state === "whose label is given back" ? ["refund"] : []);
+    askedFor(
+      bench,
+      `a void for a shipment ${state}`,
+      isGiven || state === "whose label is given back" ? ["refund"] : [],
+    );
     // A policy that does not allow the label is recorded only where one is waited for.
     const strict = plan("letter", { ...policy, parcelRequired: true });
-    await compare.same(`no letter for a shipment ${state}`, 400, buy(bench, await sold(bench, { events, plan: strict })));
+    await compare.same(
+      `no letter for a shipment ${state}`,
+      400,
+      buy(bench, await sold(bench, { events, plan: strict })),
+    );
   }
 }
 
@@ -466,7 +485,10 @@ export async function keys(bench: Bench) {
     ["a second purchase", buy(bench, n, {}, second)],
     ["the second again", buy(bench, n, {}, second)],
     ["the second for another service", buy(bench, n, { serviceLevel: "Priority" }, second)],
-    ["a step", at(`${sent(n)}/exception`, "owner", { method: "POST", body: {}, headers: { "idempotency-key": key(by) } })],
+    [
+      "a step",
+      at(`${sent(n)}/exception`, "owner", { method: "POST", body: {}, headers: { "idempotency-key": key(by) } }),
+    ],
   ] as const)
     await compare.same(`${name} with a key that was used`, name === "a step" ? 200 : 400, request);
   askedFor(bench, "keys that were used", []);
@@ -475,7 +497,11 @@ export async function keys(bench: Bench) {
   const stepped = await ready(bench, { events: [started] });
   const step = nextKey();
   const headers = { "idempotency-key": key(step) };
-  await compare.same("a shipment that is packed", 200, at(`${sent(stepped)}/pack`, "owner", { method: "POST", body: {}, headers }));
+  await compare.same(
+    "a shipment that is packed",
+    200,
+    at(`${sent(stepped)}/pack`, "owner", { method: "POST", body: {}, headers }),
+  );
   await compare.same("a purchase with the key of the step", 400, buy(bench, stepped, {}, step));
   askedFor(bench, "a purchase with the key of the step", []);
 
@@ -529,9 +555,13 @@ export async function unfinished(bench: Bench) {
         }
     askedFor(bench, `a ${what} that was asked for`, []);
     // Recorded with the shipment, and its own end was not.
-    await everywhere(bench, `UPDATE ${operations} SET status = 'provider-succeeded', closed_reason = NULL ${which}`, [own]);
+    await everywhere(bench, `UPDATE ${operations} SET status = 'provider-succeeded', closed_reason = NULL ${which}`, [
+      own,
+    ]);
     await again(bench, `a ${what} whose end is not stored`, 200, request);
-    await everywhere(bench, `UPDATE ${operations} SET status = 'effect-applied', tracking_identifier = NULL ${which}`, [own]);
+    await everywhere(bench, `UPDATE ${operations} SET status = 'effect-applied', tracking_identifier = NULL ${which}`, [
+      own,
+    ]);
     await again(bench, `a ${what} without a number`, what === "purchase" ? 400 : 200, request);
     await everywhere(
       bench,
@@ -547,7 +577,9 @@ export async function unfinished(bench: Bench) {
     ["void", givenUp],
   ] as const) {
     const breaks = async () => {
-      const drops = await Promise.all(sides.map((side) => trap(bench.databases.on(side, context), true, held.inserted(event))));
+      const drops = await Promise.all(
+        sides.map((side) => trap(bench.databases.on(side, context), true, held.inserted(event))),
+      );
       return () => Promise.all(drops.map((drop) => drop()));
     };
     const asks = async () => {
@@ -562,7 +594,8 @@ export async function unfinished(bench: Bench) {
     looked(bench);
     await again(bench, `a ${what} that is recorded later`, 200, one);
     // Meanwhile the shipment went another way.
-    const end = what === "purchase" ? did("cancelled", { cancelledAt: ago(day) }) : did("dispatched", { dispatchedAt: ago(day) });
+    const end =
+      what === "purchase" ? did("cancelled", { cancelledAt: ago(day) }) : did("dispatched", { dispatchedAt: ago(day) });
     for (const side of sides) await after(bench, side, gone, end);
     await again(bench, `a ${what} the shipment no longer takes`, 400, other);
   }
@@ -608,7 +641,7 @@ export async function withoutAccount(bench: Bench) {
     { EASYPOST_API_KEY: "" },
     { EASYPOST_MODE: "live" },
     { EASYPOST_API_BASE_URL: "http://carrier.example.test" },
-  ]) {
+  ] as readonly Readonly<Record<string, string>>[]) {
     await bench.restart(settings);
     const name = `a host with ${JSON.stringify(settings)}`;
     await compare.same(`${name} buys`, 200, buy(bench, await ready(bench)), { relayed: true });
@@ -646,7 +679,10 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   const { rows } = await on("native").query<{ status: string; count: string }>(
     `SELECT status, count(*)::text AS count FROM ${operations} WHERE operation_kind = 'orphan-label-void' GROUP BY 1`,
   );
-  compare.note("labels nobody uses", JSON.stringify(rows) === '[{"status":"reserved","count":"2"}]' ? null : JSON.stringify(rows));
+  compare.note(
+    "labels nobody uses",
+    JSON.stringify(rows) === '[{"status":"reserved","count":"2"}]' ? null : JSON.stringify(rows),
+  );
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/account/sales/shipments/{id}/label/purchase"],
@@ -665,9 +701,11 @@ const moved = (to: string): Caught => ({
 
 const ends = (bench: Bench) =>
   until("the end of the write", async () => {
-    const { rows } = await bench.databases.on("native", context).query<{ busy: boolean }>(
-      "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy",
-    );
+    const { rows } = await bench.databases
+      .on("native", context)
+      .query<{
+        busy: boolean;
+      }>("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy");
     return rows[0]?.busy === false;
   });
 
@@ -710,8 +748,12 @@ export async function cut(bench: Bench) {
       const now = await status();
       compare.note(name, now === left ? null : `is ${now}`);
       const before = carriers!.native.asked().map(({ act }) => act);
-      compare.note(name, JSON.stringify(before) === JSON.stringify(left === null ? [] : asks) ? null : `asked ${before}`);
-      for (const door of ["front", ...doors] as const) await compare.alone(`${name}, again`, "native", request, door, told);
+      compare.note(
+        name,
+        JSON.stringify(before) === JSON.stringify(left === null ? [] : asks) ? null : `asked ${before}`,
+      );
+      for (const door of ["front", ...doors] as const)
+        await compare.alone(`${name}, again`, "native", request, door, told);
       const later = carriers!.native.asked().map(({ act }) => act);
       compare.note(`${name}, again`, JSON.stringify(later) === JSON.stringify(more) ? null : `asked ${later}`);
     }
@@ -730,8 +772,12 @@ export async function cut(bench: Bench) {
     sells();
     carriers!.native.says();
     await bench.restart();
-    compare.note(`a ${what} cut while the carrier sells`, (await status()) === "invoking" ? null : `is ${await status()}`);
-    for (const door of doors) await compare.alone(`a ${what} cut while the carrier sells`, "native", request, door, 400);
+    compare.note(
+      `a ${what} cut while the carrier sells`,
+      (await status()) === "invoking" ? null : `is ${await status()}`,
+    );
+    for (const door of doors)
+      await compare.alone(`a ${what} cut while the carrier sells`, "native", request, door, 400);
     compare.note(`a ${what} cut while the carrier sells`, carriers!.native.asked().length ? "asked again" : null);
 
     // Its caller leaves, and it goes on to the end.
@@ -755,7 +801,13 @@ export async function away(bench: Bench) {
     const request = buy(bench, await ready(bench));
     carriers!.native.says(script);
     const drop = await trap(native, true, write);
-    const answer = compare.alone(`a label while ${name} cannot be stored`, "native", request, "front", script ? 400 : 200);
+    const answer = compare.alone(
+      `a label while ${name} cannot be stored`,
+      "native",
+      request,
+      "front",
+      script ? 400 : 200,
+    );
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await drop();
     const { text } = await answer;
@@ -765,7 +817,10 @@ export async function away(bench: Bench) {
     // A void's own words say more the second time.
     compare.note(`${name}, again`, !script && later !== text ? `${text} is ${later}` : null);
     const asks = carriers!.native.asked().map(({ act }) => act);
-    compare.note(name, JSON.stringify(asks) === JSON.stringify(name === "a refusal" ? ["rate"] : all) ? null : `asked ${asks}`);
+    compare.note(
+      name,
+      JSON.stringify(asks) === JSON.stringify(name === "a refusal" ? ["rate"] : all) ? null : `asked ${asks}`,
+    );
   }
   await align(bench);
 }
@@ -780,7 +835,8 @@ export async function atOnce(bench: Bench) {
       ["void", "refund"],
     ] as const) {
       const make = async () => (what === "purchase" ? ready(bench) : sold(bench));
-      const request = (n: number, by?: number) => (what === "purchase" ? buy(bench, n, {}, by) : giveBack(bench, n, by));
+      const request = (n: number, by?: number) =>
+        what === "purchase" ? buy(bench, n, {}, by) : giveBack(bench, n, by);
       const [once, often] = [await make(), await make()];
       const by = nextKey();
       for (const [name, asks] of [
