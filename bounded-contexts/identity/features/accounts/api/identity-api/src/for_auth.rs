@@ -17,6 +17,7 @@ use crate::{
 };
 pub use crate::{
     accepting::{Attempt, Authority, Person, fingerprint},
+    contact_proof::ContactProof,
     logins::{IN_DISPUTE, Login, Owner as LoginOwner},
     owners::Contact,
     registering::{Named, Registered},
@@ -24,7 +25,7 @@ pub use crate::{
     user_commands::Sort,
 };
 use chase_sets_api_mounts::{Answer, Commits, Failed};
-use chase_sets_event_store::{Context, Pool, Trace, read_stream};
+use chase_sets_event_store::{Context, Pool, Trace, read_recorded, read_stream};
 use chase_sets_projection_runner::time;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -229,13 +230,12 @@ impl<'a> ForAuth<'a> {
         given.await.map_err(undone)
     }
 
-    /// `GET /internal/auth/users/:id/contact-proof`: where they are reached, and which of that they have shown to
-    /// be theirs.
-    pub async fn contacts(&self, user: &str) -> Result<Vec<Contact>, Failed> {
-        let owner = self.read::<User>(user).await?;
-        Ok(User::of(&owner)
-            .map(|user| user.contacts.clone())
-            .unwrap_or_default())
+    /// `GET /internal/auth/users/:id/contact-proof`: where they are reached, which of that was confirmed, and whether
+    /// they have proved any of it. Who is not there is reached nowhere.
+    pub async fn contact_proof(&self, user: &str) -> Result<ContactProof, Failed> {
+        let mut session = self.commands.db.session().await?;
+        let history = read_recorded(&mut session, &User::KIND.stream(user), usize::MAX).await?;
+        ContactProof::of(user, &history).map_err(unread)
     }
 
     /// `verifyContactMethodForAuth`: that they have shown it to be theirs. Nothing is stored of one they do not have.
@@ -263,7 +263,6 @@ impl<'a> ForAuth<'a> {
     async fn read<T: Told>(&self, id: &str) -> Result<Owner, Failed> {
         let mut session = self.commands.db.session().await?;
         let history = read_stream(&mut session, &T::KIND.stream(id), usize::MAX).await?;
-        let unread = |_: owners::Invalid| Failed("an identity stream cannot be read".into());
         Owner::of(T::KIND, id, history.iter()).map_err(unread)
     }
 
@@ -286,6 +285,10 @@ impl<'a> ForAuth<'a> {
         });
         added.await.map(drop)
     }
+}
+
+fn unread(_: owners::Invalid) -> Failed {
+    Failed("an identity stream cannot be read".into())
 }
 
 fn now() -> Result<i64, Failed> {
