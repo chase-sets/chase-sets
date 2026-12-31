@@ -95,7 +95,6 @@ import type {
   CatalogPrimaryWorkbenchProfileLifecycleRestriction,
   CatalogPrimaryWorkbenchProfileLifecycleRestrictionCode,
   CatalogPrimaryWorkbenchProfileOption,
-  CatalogPrimaryWorkbenchProfileOptionQueryDetail,
   CatalogPrimaryWorkbenchProfileOverview,
   CatalogPrimaryWorkbenchProfileSectionField,
   CatalogPrimaryWorkbenchProfileSectionFieldControl,
@@ -1097,7 +1096,6 @@ describe("Catalog primary workbench admin contracts", () => {
                 options: [],
               },
             ],
-            optionQueries: [],
             diagnostics: [],
             semanticChangeCount: 0,
             readinessCheckCount: 0,
@@ -1754,7 +1752,7 @@ describe("Catalog primary workbench admin contracts", () => {
     ).toBe("");
     const reexports = facadeReexports(facadeSource);
     expect(reexports.filter((entry) => !entry.typeOnly).flatMap((entry) => entry.names)).toHaveLength(12);
-    expect(reexports.filter((entry) => entry.typeOnly).flatMap((entry) => entry.names)).toHaveLength(107);
+    expect(reexports.filter((entry) => entry.typeOnly).flatMap((entry) => entry.names)).toHaveLength(106);
     expect(
       reexports
         .flatMap(({ typeOnly, names, from }) => names.map((name) => `${typeOnly ? "type " : ""}${name} <- ${from}`))
@@ -1778,7 +1776,7 @@ describe("Catalog primary workbench admin contracts", () => {
       }
     }
     expect(thrownMessages).toEqual(baselineThrownMessages);
-    expect(Object.values(baselineThrownMessages).flat()).toHaveLength(169);
+    expect(Object.values(baselineThrownMessages).flat()).toHaveLength(165);
     expect(Object.values(baselineThrownMessages).filter((messages) => messages.length > 0)).toHaveLength(19);
 
     // The base composite omits only the optional promotion result, which the composer accepts.
@@ -3231,7 +3229,6 @@ const workbenchOwnerCensus: Readonly<Record<WorkbenchOwner, WorkbenchOwnerCensus
       "CatalogPrimaryWorkbenchProfileLifecycleRestriction",
       "CatalogPrimaryWorkbenchProfileLifecycleRestrictionCode",
       "CatalogPrimaryWorkbenchProfileOption",
-      "CatalogPrimaryWorkbenchProfileOptionQueryDetail",
       "CatalogPrimaryWorkbenchProfileOverview",
       "CatalogPrimaryWorkbenchProfileSectionField",
       "CatalogPrimaryWorkbenchProfileSectionFieldControl",
@@ -3412,10 +3409,6 @@ const baselineThrownMessages: Readonly<Record<string, readonly string[]>> = {
     "Primary workbench profile section ${workspace.sectionKey} submit link must stay in the rebuilt workbench.",
     "Primary workbench profile section ${workspace.sectionKey} must expose guided controls.",
     "Primary workbench profile section ${workspace.sectionKey} must not expose raw JSON controls.",
-    "Primary workbench profile section ${workspace.sectionKey} option-query details are required.",
-    "Primary workbench profile section ${workspace.sectionKey} option queries must expose canonical query metadata.",
-    "Primary workbench profile section ${workspace.sectionKey} option queries must expose output mappings.",
-    "Primary workbench profile section ${workspace.sectionKey} option-query cache state must be explainable.",
     "Primary workbench profile section ${workspace.sectionKey} stale state must be explicit.",
     "Primary workbench profile section ${workspace.sectionKey} save outcome must be explicit.",
   ],
