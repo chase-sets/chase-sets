@@ -1,8 +1,11 @@
 //! What `createStripePaymentProcessorGateway` asks Stripe about a payment and a saved
 //! payment method, and how it has Stripe end one. Nothing is asked twice: what came of a
 //! request whose answer did not come is the caller's to look up.
-use super::{Error, LIMIT, Stripe, creation::is_intent, refunds::request_id, trim, whole};
-use reqwest::{RequestBuilder, Url, header::CONTENT_TYPE};
+use super::{Error, LIMIT, Stripe, creation::is_intent, refunds::request_id, take, trim, whole};
+use reqwest::{
+    RequestBuilder, Url,
+    header::{CONTENT_LENGTH, CONTENT_TYPE},
+};
 use serde_json::Value;
 use std::{fmt, time::Instant};
 
@@ -172,7 +175,7 @@ impl Stripe {
             Kind::Session => &session[..],
             Kind::Intent => &intent[..],
         };
-        self.send(self.writing(path)?).await.map(drop)
+        self.send(self.commanding(path)?).await.map(drop)
     }
 
     /// Cancels the payment intent `reference` and says how it stands then
@@ -183,7 +186,7 @@ impl Stripe {
             return Err(Error::Unreadable);
         }
         let path = ["payment_intents", reference, "cancel"];
-        payment(&self.send(self.writing(&path)?).await?)?.ok_or(Error::Unreadable)
+        payment(&self.send(self.commanding(&path)?).await?)?.ok_or(Error::Unreadable)
     }
 
     /// `standing` of the payment intent created for `payment_id`, if Stripe's search finds
@@ -242,10 +245,17 @@ impl Stripe {
     }
 
     /// Takes the payment method `reference` from its customer
-    /// (`detachSavedPaymentMethod`). Whether it still belongs to one.
-    pub async fn detach(&self, reference: &str, idempotency_key: &str) -> Result<bool, Error> {
-        let detach = self.writing(&["payment_methods", reference, "detach"])?;
-        let detach = detach.header("Idempotency-Key", idempotency_key);
+    /// (`detachSavedPaymentMethod`). Whether it still belongs to one. Its owner's own removal has no key: it is
+    /// never sent again.
+    pub async fn detach(
+        &self,
+        reference: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<bool, Error> {
+        let mut detach = self.commanding(&["payment_methods", reference, "detach"])?;
+        if let Some(key) = idempotency_key {
+            detach = detach.header("Idempotency-Key", key);
+        }
         attached(&self.send(detach).await?)
     }
 
@@ -305,7 +315,7 @@ impl Stripe {
         }))
     }
 
-    async fn read(&self, path: &[&str]) -> Result<Value, Error> {
+    pub(crate) async fn read(&self, path: &[&str]) -> Result<Value, Error> {
         self.send(self.reading(path, &[])?).await
     }
 
@@ -333,7 +343,7 @@ impl Stripe {
             let evidence = request_id(reply.headers());
             let mut page = whole(reply).await?;
             let (Some(more), Value::Array(things)) =
-                (page["has_more"].as_bool(), page["data"].take())
+                (page["has_more"].as_bool(), take(&mut page, "data"))
             else {
                 return Err(Error::Unreadable);
             };
@@ -364,6 +374,11 @@ impl Stripe {
 
     pub(crate) fn writing(&self, path: &[&str]) -> Result<RequestBuilder, Error> {
         Ok(self.client.post(self.at(path)?).header(CONTENT_TYPE, FORM))
+    }
+
+    /// A write that says nothing but its path, and says so, as the incumbent's client does.
+    fn commanding(&self, path: &[&str]) -> Result<RequestBuilder, Error> {
+        Ok(self.writing(path)?.header(CONTENT_LENGTH, 0))
     }
 
     fn at(&self, path: &[&str]) -> Result<Url, Error> {
@@ -582,7 +597,7 @@ fn intent_in(session: &Value) -> Result<Option<&str>, Error> {
 }
 
 /// `threeDSecureRequestedFromMetadata`.
-fn three_d_secure(metadata: &Value) -> Result<Option<&'static str>, Error> {
+pub(crate) fn three_d_secure(metadata: &Value) -> Result<Option<&'static str>, Error> {
     Ok(match text(metadata, "three_d_secure_requested")? {
         Some("any") => Some("any"),
         Some("automatic") => Some("automatic"),
@@ -591,7 +606,10 @@ fn three_d_secure(metadata: &Value) -> Result<Option<&'static str>, Error> {
 }
 
 /// `liabilityShiftOutcomeFromCharge`. `asked` is what the payment asked of 3-D Secure.
-fn liability(charge: &Value, asked: Option<&'static str>) -> Result<Option<Liability>, Error> {
+pub(crate) fn liability(
+    charge: &Value,
+    asked: Option<&'static str>,
+) -> Result<Option<Liability>, Error> {
     if !charge.is_object() {
         return Err(Error::Unreadable);
     }
@@ -618,7 +636,7 @@ fn liability(charge: &Value, asked: Option<&'static str>) -> Result<Option<Liabi
 }
 
 /// `returnedMoneyFromCharge`.
-fn returned(charge: &Value) -> Option<Returned> {
+pub(crate) fn returned(charge: &Value) -> Option<Returned> {
     if charge["disputed"] == true {
         Some(Returned::Some)
     } else if charge["refunded"] == true {
@@ -630,7 +648,7 @@ fn returned(charge: &Value) -> Option<Returned> {
 }
 
 /// Whether a payment method belongs to a customer.
-fn attached(method: &Value) -> Result<bool, Error> {
+pub(crate) fn attached(method: &Value) -> Result<bool, Error> {
     text(method, "id")?.ok_or(Error::Unreadable)?;
     Ok(match &method["customer"] {
         Value::Null => false,
@@ -646,5 +664,13 @@ pub(crate) fn text<'a>(of: &'a Value, field: &str) -> Result<Option<&'a str>, Er
         Value::Null => Ok(None),
         Value::String(text) => Ok(Some(trim(text)).filter(|text| !text.is_empty())),
         _ => Err(Error::Unreadable),
+    }
+}
+
+/// `stripeObjectReference`: the name of another object, which may be there as a whole.
+pub(crate) fn reference<'a>(of: &'a Value, field: &str) -> Result<Option<&'a str>, Error> {
+    match &of[field] {
+        Value::String(_) => text(of, field),
+        whole => text(whole, "id"),
     }
 }

@@ -223,6 +223,14 @@ fn compose(alias: &str, native: &str) -> String {
     }
 }
 
+/// The native title with the item's alias in front, or as it is without one.
+fn titled(alias: Option<&Alias>, native: &str) -> String {
+    match alias {
+        Some(alias) => compose(&alias.text, native),
+        None => native.to_owned(),
+    }
+}
+
 /// `normalizeLanguageCode`. Lowercasing outside ASCII is not followed.
 fn language(code: Option<&str>) -> Result<String, Stop> {
     let code = js::trim(code.unwrap_or_default());
@@ -318,20 +326,21 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// `catalogItemOwnDisplayIdentity`: an item by its own title and subtitle. No
-/// template was looked for, so none is missing.
-pub fn own(item: &Item, collation: Collation) -> Result<Identity, Stop> {
+/// `catalogItemOwnDisplayIdentity`: an item by its own title and subtitle, with
+/// this alias in front of the title. No template was looked for, so none is
+/// missing.
+pub fn own(item: &Item, alias: Option<&Alias>, collation: Collation) -> Result<Identity, Stop> {
     let subtitle = item.subtitle.as_deref().map(js::trim);
     let mut identity = Identity {
         language: language(item.language.as_deref())?,
-        title: item.title.clone(),
+        title: titled(alias, &item.title),
         subtitle: subtitle.filter(|text| !text.is_empty()).map(str::to_owned),
         template: None,
         hash: String::new(),
         status: "degraded",
         missing: Vec::new(),
     };
-    identity.hash = hash(&snapshot(&identity, item, None, collation));
+    identity.hash = hash(&snapshot(&identity, item, alias, collation));
     Ok(identity)
 }
 
@@ -351,16 +360,13 @@ struct Context<'a> {
     fields: HashMap<&'a str, Option<&'a Value>>,
     graph: Graph<'a>,
     records: &'a HashMap<String, Record>,
-    /// Absent unless the item's language prefers an English alias.
-    reference_aliases: Option<&'a HashMap<String, Alias>>,
+    reference_aliases: &'a HashMap<String, Alias>,
 }
 
 impl Resolver<'_> {
     /// `resolveCatalogItemDisplayIdentityWithLoadedData`.
     pub fn identity(&self, item: &Item, alias: Option<&Alias>) -> Result<Identity, Stop> {
         let language = language(item.language.as_deref())?;
-        let english = is_english(&language);
-        let alias = alias.filter(|_| english);
         let mut fields = HashMap::new();
         for entry in &item.fields {
             fields.insert(entry.field.as_str(), entry.value.as_ref());
@@ -384,11 +390,7 @@ impl Resolver<'_> {
             fields,
             graph,
             records: self.records,
-            reference_aliases: english.then_some(self.reference_aliases),
-        };
-        let titled = |native: &str| match alias {
-            Some(alias) => compose(&alias.text, native),
-            None => native.to_owned(),
+            reference_aliases: self.reference_aliases,
         };
         let (template, title, subtitle, missing) = match self.select(&context)? {
             Ok(template) => {
@@ -402,11 +404,11 @@ impl Resolver<'_> {
                     Some(text) if !text.is_empty() => context.render(text)?,
                     _ => String::new(),
                 };
-                (Some(template), titled(native), subtitle, missing)
+                (Some(template), titled(alias, native), subtitle, missing)
             }
             Err(missing) => (
                 None,
-                titled(&item.title),
+                titled(alias, &item.title),
                 item.subtitle.clone().unwrap_or_default(),
                 if missing.is_empty() {
                     vec![NO_TEMPLATE.to_owned()]
@@ -601,10 +603,7 @@ impl<'a> Context<'a> {
 
     /// `referenceDisplayName`.
     fn reference_name(&self, record: &Record) -> String {
-        match self
-            .reference_aliases
-            .and_then(|aliases| aliases.get(&record.id))
-        {
+        match self.reference_aliases.get(&record.id) {
             Some(alias) => compose(&alias.text, &record.name),
             None => record.name.clone(),
         }

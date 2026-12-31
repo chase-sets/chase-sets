@@ -161,7 +161,7 @@ pub async fn standard(terms: &Terms, body: Body) -> Result<Answer, Failed> {
 }
 
 /// `quotePublicStandardMarketplaceTerms`
-fn published(standard: &Standard, at: &str) -> Value {
+pub fn published(standard: &Standard, at: &str) -> Value {
     json!({
         "account_type": "personal",
         "basis_amount": money::amount(standard.cost.amount),

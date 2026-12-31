@@ -274,6 +274,7 @@ describe("sharded DB observation", () => {
     createdAfter: "2026-10-05T00:00:00Z",
     workspaceNames: [api, workspaceName, extra, third],
   };
+  const fourth = "@chase-sets/fourth-db";
   const log = (...names) => `RUN_WORKSPACES_SUMMARY ${JSON.stringify(summary(names))}`;
 
   function shardedSource() {
@@ -328,7 +329,8 @@ describe("sharded DB observation", () => {
   // The platform API partitions run apart, and so do those of any other split workspace.
   const partitioned = {
     ...sharded,
-    topology: "two-api-three-other/v1",
+    topology: "two-api-four-other/v1",
+    workspaceNames: [...sharded.workspaceNames, fourth],
     workspacePartitions: new Map([
       [api, ["test:db:1", "test:db:2"]],
       [extra, ["test:db:1", "test:db:2"]],
@@ -342,7 +344,7 @@ describe("sharded DB observation", () => {
 
   function partitionedSource() {
     const data = splitSource();
-    const names = ["api-1", "api-2", "other-1", "other-2", "other-3"];
+    const names = ["api-1", "api-2", "other-1", "other-2", "other-3", "other-4"];
     data.jobs = names.map((name, index) => ({ ...data.jobs[0], id: index + 1, name: `DB Profile Tests (${name})` }));
     data.logs = [
       partLog([api, "test:db:1"]),
@@ -350,6 +352,7 @@ describe("sharded DB observation", () => {
       partLog([extra, "test:db:1"], [workspaceName]),
       partLog([extra, "test:db:2"]),
       partLog([third]),
+      partLog([fourth]),
     ];
     return data;
   }
@@ -361,8 +364,8 @@ describe("sharded DB observation", () => {
     expect(result.jobs[0].tasks).toBeUndefined();
     expect(result.jobs[0]).toMatchObject({
       topology: partitioned.topology,
-      sources: [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }, { jobId: 4 }, { jobId: 5 }],
-      workspaces: { [api]: 480000, [workspaceName]: 240000, [extra]: 480000, [third]: 240000 },
+      sources: [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }, { jobId: 4 }, { jobId: 5 }, { jobId: 6 }],
+      workspaces: { [api]: 480000, [workspaceName]: 240000, [extra]: 480000, [third]: 240000, [fourth]: 240000 },
     });
   });
 
@@ -381,6 +384,7 @@ describe("sharded DB observation", () => {
 
   it.each([
     ["only some DB jobs", (jobs) => jobs.slice(2, 4)],
+    ["every DB job there was before the fourth shard", (jobs) => jobs.slice(0, 5)],
     ["only the Discovery proof", (jobs) => [{ ...jobs[0], name: "DB Profile Tests (discovery-parity)" }]],
   ])("excludes a run that started %s without reading a log", async (_label, select) => {
     const data = partitionedSource();

@@ -9,7 +9,7 @@ fn wanted() -> NewRefund<'static> {
         intent: "pi_1",
         payment_id: "wfp_1",
         refund_id: "wfr_1",
-        order_ids: "",
+        order_ids: &[],
         amount: 550,
         reason: "Wallet Funding Refund",
         purpose: Some("wallet-funding"),
@@ -309,7 +309,7 @@ async fn an_order_s_refund_carries_its_orders_and_says_why_it_failed() {
     let wanted = NewRefund {
         payment_id: "pay_1",
         refund_id: "ref_1",
-        order_ids: "ord_1,ord_2",
+        order_ids: &["ord_1", "ord_2"],
         reason: "Refund",
         purpose: None,
         idempotency_key: "payments:refund:ref_1",
@@ -331,6 +331,22 @@ async fn an_order_s_refund_carries_its_orders_and_says_why_it_failed() {
         let end = "&metadata%5Border_ids%5D=ord_1%2Cord_2&metadata%5Brefund_reason%5D=Refund";
         assert!(requests[0].ends_with(end), "{}", requests[0]);
     }
+
+    // Stripe keeps a value of 500 characters at most. Orders whose ids do not fit are left out, and it is told so.
+    let ids: Vec<String> = (0..20).map(|at| format!("ord_{at:030}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let many = NewRefund {
+        order_ids: &ids,
+        ..wanted
+    };
+    let ask = async |s: &Stripe| s.refund(&many).await;
+    let (_, requests) = asking(&[answer("succeeded", json!(null))], ask).await;
+    let end = format!(
+        "&metadata%5Border_ids%5D={}&metadata%5Border_ids_truncated%5D=true\
+         &metadata%5Brefund_reason%5D=Refund",
+        ids[..14].join("%2C")
+    );
+    assert!(requests[0].ends_with(&end), "{}", requests[0]);
 }
 
 #[tokio::test]
@@ -477,4 +493,75 @@ async fn the_refund_stripe_holds_for_a_payment_is_one_that_moves_money() {
     }
     let failed = [reply("500 Error", "{}")];
     assert_eq!(asking(&failed, ask).await.0, Err(Error::Refused(500)));
+}
+
+#[tokio::test]
+async fn what_stripe_holds_of_a_payment_is_told_whole_or_not_at_all() {
+    let ask = |reference: &'static str| {
+        async move |s: &Stripe| s.refunds_held("pay_1", "rfd_1", reference).await
+    };
+    let page = |refunds: &[Value], more: bool| ok(json!({ "data": refunds, "has_more": more }));
+    let of = |payment: &str, refund: &str| json!({ "metadata": { "payment_id": payment, "refund_id": refund } });
+    let held = |reference: &str, refund: Option<&str>, currency: Option<&str>| Held {
+        reference: reference.into(),
+        refund_id: refund.map(str::to_owned),
+        amount: 550,
+        currency: currency.map(str::to_owned),
+    };
+    let own = refunded("re_1", of("pay_1", " rfd_1 "));
+    let failed = refunded(
+        "re_2",
+        json!({ "status": "failed", "metadata": { "refund_id": 5 } }),
+    );
+    let bare = refunded(
+        "re_3",
+        json!({ "metadata": null, "currency": "EUR", "status": "pending" }),
+    );
+    let other = refunded("re_4", of("pay_2", "rfd_2"));
+    let pages = [
+        page(&[own.clone(), failed], true),
+        page(&[bare, other], false),
+    ];
+    let (told, requests) = asking(&pages, ask("pi_1")).await;
+    let expected = vec![
+        held("re_1", Some("rfd_1"), Some("usd")),
+        held("re_3", None, None),
+        held("re_4", Some("rfd_2"), Some("usd")),
+    ];
+    assert_eq!(told, Ok(expected.clone()));
+    let list = "GET /v1/refunds?payment_intent=pi_1&limit=100";
+    assert_eq!(parts(&requests[0]), (list, None, ""));
+    let next = format!("{list}&starting_after=re_2");
+    assert_eq!(parts(&requests[1]), (&*next, None, ""));
+
+    // A payment that is known by its session has its intent looked up.
+    let session = |intent: Value| {
+        ok(json!({ "id": "cs_1", "object": "checkout.session", "payment_intent": intent }))
+    };
+    for intent in [json!("pi_1"), json!({ "id": "pi_1" })] {
+        let answers = [session(intent), page(std::slice::from_ref(&own), false)];
+        let (told, requests) = asking(&answers, ask("cs_1")).await;
+        assert_eq!(told.as_deref(), Ok(&expected[..1]));
+        assert_eq!(parts(&requests[0]).0, "GET /v1/checkout/sessions/cs_1");
+        assert_eq!(parts(&requests[1]).0, list);
+    }
+    let none = asking(&[session(json!(null))], ask("cs_1")).await.0;
+    assert_eq!(none, Err(Error::Unreadable));
+
+    for unread in [
+        refunded("re_1", of("pay_2", "rfd_1")),
+        refunded("re_1", json!({ "metadata": { "refund_id": 5 } })),
+        refunded("", json!({})),
+        refunded("re_1", json!({ "status": "" })),
+        refunded("re_1", json!({ "status": null })),
+        refunded("re_1", json!({ "status": "failed", "amount": 0 })),
+        refunded("re_1", json!({ "amount": 5.5 })),
+    ] {
+        let told = asking(&[page(std::slice::from_ref(&unread), false)], ask("pi_1"))
+            .await
+            .0;
+        assert_eq!(told, Err(Error::Unreadable), "{unread}");
+    }
+    let half = [page(&[own], true), reply("500 Internal Server Error", "{}")];
+    assert_eq!(asking(&half, ask("pi_1")).await.0, Err(Error::Refused(500)));
 }
