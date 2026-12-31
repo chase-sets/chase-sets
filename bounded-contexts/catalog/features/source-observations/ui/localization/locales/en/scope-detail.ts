@@ -30,6 +30,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancel": "Cancel job",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancelled":
     "Cancelled: {done} processed, {left} left. A new job continues with what is left.",
+  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failedCandidates": "Why candidates failed",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.title": "Job failed",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.unknown":
     "No error details were recorded.",
@@ -50,6 +51,8 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.ready": "Ready to promote",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.complete": "Complete",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.noCandidates": "No candidates yet",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.status.promotionQueued": "Promotion queued",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.status.promotionRunning": "Promoting",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.empty.title": "No coverage yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.empty.description":
     "This scope has no language editions recorded yet. Run a sync to observe its first coverage.",
@@ -82,6 +85,28 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.noCandidates.title": "Nothing imported yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.noCandidates.description":
     "This scope has no candidates to review or promote. Run an import to bring them in.",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.queued.title":
+    "This scope is waiting to be promoted",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.queued.ahead":
+    "Jobs that run before it: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.queued.next": "It runs next.",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.running.title": "This scope is being promoted",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.running.progress":
+    "Candidates done: {completed} of {total}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.running.failed":
+    "Candidates that failed so far: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.reload":
+    "Reload the page to see how far it is.",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.ofSomeoneElse":
+    "Someone else started this promotion, so only they can cancel it.",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.jobLink": "Show the job",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.lastFailures":
+    "Candidates that failed in the last promotion: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.lastFailures.link": "Show why they failed",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.lastCancelled":
+    "The last promotion was cancelled. Candidates done: {completed} of {total}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.lastStopped":
+    "The last promotion stopped early. Candidates done: {completed} of {total}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.editions": "Editions",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.linked": "Linked",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.pending": "Language links to review",
@@ -95,6 +120,9 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.jobs.label": "Live jobs",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.jobs.description":
     "Child jobs run during an active sync",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.jobs.description.queued": "Promotion queued",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.jobs.description.running":
+    "Promoting: {completed} of {total}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.label": "Candidate review",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.clear":
     "No pending candidates",

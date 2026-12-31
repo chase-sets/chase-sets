@@ -128,7 +128,7 @@ impl Projection for Stock {
         // The stock is the supply projection's, so the fact waits for it, as the
         // incumbent's dependency wait does.
         if !handler.target_projection_applied(SUPPLY_KEY).await? {
-            return Err(Error::Source);
+            return Err(Error::Waiting);
         }
         follow(handler, subject).await
     }
@@ -354,7 +354,8 @@ async fn tranche(
     let now = append::now()?;
     let terms = terms(handler, account, &now).await?;
     // The incumbent asks Identity for an account Commercial Terms does not have
-    // yet. The fact waits for it here.
+    // yet. The fact waits for it here. No projection of this database writes
+    // it, so the group backs off as after a failure.
     let seller = terms.account.as_ref().ok_or(Error::Source)?;
     let lock = terms.tranche(units, price, seller, &now);
     lock.map_err(|unquoted| stopped(unquoted.into()))

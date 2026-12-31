@@ -225,8 +225,7 @@ pub async fn change(
     body: Body,
 ) -> Result<Answer, Ended> {
     let (db, own) = (commands.db, acting.role_key.as_str());
-    let sql = MEMBERSHIPS.one("memberships.membership_id");
-    let row = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop();
+    let row = read(db, id).await?;
     let row = row.ok_or_else(|| crate::found(None, NOT_FOUND))?;
     let of = |name| crate::some(row.get(name)).unwrap_or_default();
     let is_theirs = acting.is_platform_admin() || of("account_id") == account;
@@ -242,10 +241,34 @@ pub async fn change(
         Action::Reinstate => OWNER,
         _ => "",
     };
-    let is_owner = of("role_key") == OWNER && of("status") == "active";
-    if is_owner && wanted != OWNER && !keeps_an_owner(db, of("account_id")).await? {
+    if takes_the_last_owner(db, &row, wanted).await? {
         return Err(Answer::error(StatusCode::CONFLICT, "conflict", LAST_OWNER).into());
     }
+    apply(commands, id, own, action, wanted).await
+}
+
+/// `getMembership`
+pub async fn read(db: &Pool, id: &str) -> Result<Option<Row>, Failed> {
+    let sql = MEMBERSHIPS.one("memberships.membership_id");
+    Ok(rows::all(db, &sql, &[Bind::Text(id)]).await?.pop())
+}
+
+/// Whether an account would be without an owner once the member of this row has the role that is wanted, as far
+/// as the rows say.
+pub async fn takes_the_last_owner(db: &Pool, row: &Row, wanted: &str) -> Result<bool, Failed> {
+    let of = |name| crate::some(row.get(name)).unwrap_or_default();
+    let is_owner = of("role_key") == OWNER && of("status") == "active";
+    Ok(is_owner && wanted != OWNER && !keeps_an_owner(db, of("account_id")).await?)
+}
+
+/// What becomes of a membership, by somebody whose role is `own`: `decideMembership`.
+pub async fn apply(
+    commands: &Commands<'_>,
+    id: &str,
+    own: &str,
+    action: Action,
+    wanted: &str,
+) -> Result<Answer, Ended> {
     let done = commands.carry_out(id, |member: &Member| {
         if member.account().is_none() {
             return Err(refused("Membership must be granted first."));

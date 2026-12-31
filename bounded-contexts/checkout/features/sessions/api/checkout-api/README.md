@@ -5,7 +5,8 @@ begins, is changed and is cancelled, what goes into a Sell List and out of it, w
 comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
-write the same tables, so requests may be split between them. Nothing here asks the payment provider.
+write the same tables, so requests may be split between them. EasyPost is asked about the address a checkout is sent
+to. Nothing here asks the payment provider.
 
 | Route | Handler |
 | --- | --- |
@@ -28,6 +29,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
 | `POST /account/checkout-sessions` | `session_entry.rs`, `session_start.rs` |
 | `POST /account/checkout-sessions/{sessionId}/shipping-option` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/shipping-address` | `session_address.rs` |
 | `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/fulfillment-preview` | `session_preview.rs` |
@@ -43,7 +45,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-where a checkout is sent and its confirmation, and whether a Sell List can be confirmed, its confirmation and
+the confirmation of a checkout, where one is sent if the host has no `EASYPOST_API_KEY`, and whether a Sell List can be confirmed, its confirmation and
 how a guest's becomes that of an account.
 
 ## Who may read what
@@ -103,14 +105,15 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
 2. A change is an attempt like any other of the cart (rules 2 to 6 below). Its key is the attempt's, and what is hashed
    are all the arguments but the key and the sentence that confirms them. An attempt with other details, a
    cart that kept changing and a line that is refused are told in words, not by a status.
-3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, the caller is told why,
-   and the other goes on (rule 1 below). The events carry no trace, as in the TypeScript.
+3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, neither
+   is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
 4. `dryRun` is refused, as in the TypeScript.
 
 ## What a change stores
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
-   carries one command, or up to 250. Those that are refused store nothing, and the others go on.
+   carries one command, or up to 250. Those that are refused store nothing, and the others go on. The quantity
+   and the choice of one line are one change: where a part of it is refused, the rest of it is too.
 2. Every request but `merge-to-account` names an `attemptId`. What became of it is one event of a stream of
    its own, `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
    Sent again, to either host, it is answered from that event. With other details it is 409.
@@ -157,6 +160,11 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
     of its own, and is stored as cancelled after that. Where it is not known whether a hold is gone, it is
     400 and still open, and to cancel again goes on from there. A checkout that is cancelled already is told as
     it is. One that has an order, a payment or an Offer is 409 `checkout_session_not_cancellable`.
+16. EasyPost is asked about an address before anything else is looked at, and it is stored with what was said of
+    it. Where EasyPost would write it another way the buyer chooses first: 409
+    `address_standardization_suggested`, with both. One that nothing can be delivered to is 400. Where EasyPost
+    fails, says nothing or cannot be understood, the address is taken as it is and is stored as unchecked. Nothing
+    is sent out of the states or to a post office box.
 
 ## Settings
 
@@ -171,6 +179,10 @@ and the caller's role. A cart is still told, without what it costs delivered.
 `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` and `DEPLOYMENT_ENVIRONMENT`: what
 [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings) reads for a preview.
 Neither has to be there.
+
+`EASYPOST_API_KEY`, `EASYPOST_MODE` and `EASYPOST_API_BASE_URL`: the account that addresses are checked with, as the
+TypeScript API reads them. None has to be there. Without the key the TypeScript API is left to say where a checkout is
+sent. The key is in no answer and no log, and neither is an address.
 
 ## Database access
 
@@ -265,12 +277,15 @@ access their READMEs list, even where the environment does not name them:
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
     The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
     then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
+20. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
+21. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
 
 ## Proof
 
 `native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
 `native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts`,
-`native-checkout-session-parity.test.ts` and `native-checkout-entry-parity.test.ts`, and for what a Sell List
+`native-checkout-session-parity.test.ts`, `native-checkout-address-parity.test.ts` and
+`native-checkout-entry-parity.test.ts`, and for what a Sell List
 comes to `native-checkout-review-parity.test.ts`, in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of

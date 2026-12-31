@@ -8,6 +8,7 @@ mod accepting;
 mod account_commands;
 mod accounts;
 mod activation;
+mod address_checks;
 mod addresses;
 pub mod agents;
 mod api_key_changes;

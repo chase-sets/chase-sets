@@ -128,8 +128,7 @@ impl<'a> ForAuth<'a> {
                 commits.record(NAME, &stored);
                 Ok(Ok(()))
             }
-            Err(Ended::Told(answer)) => Ok(Err(answer)),
-            Err(Ended::Failed(failed)) => Err(failed),
+            Err(ended) => ended.answer().map(Err),
         }
     }
 
@@ -206,8 +205,7 @@ impl<'a> ForAuth<'a> {
     ) -> Result<Result<Registered, Answer>, Failed> {
         match registering::register(&self.commands, contact, named, founding, user).await {
             Ok(registered) => Ok(Ok(registered)),
-            Err(Ended::Told(answer)) => Ok(Err(answer)),
-            Err(Ended::Failed(failed)) => Err(failed),
+            Err(ended) => ended.answer().map(Err),
         }
     }
 
@@ -296,9 +294,9 @@ fn now() -> Result<i64, Failed> {
 
 /// Auth has no answer of its own for a change that Identity did not make.
 fn undone(ended: Ended) -> Failed {
-    match ended {
-        Ended::Failed(failed) => failed,
-        Ended::Told(answer) => Failed(format!("Identity answered a change with {}", answer.status)),
+    match ended.answer() {
+        Err(failed) => failed,
+        Ok(answer) => Failed(format!("Identity answered a change with {}", answer.status)),
     }
 }
 

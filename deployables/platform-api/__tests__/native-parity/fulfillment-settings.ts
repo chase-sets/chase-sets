@@ -90,7 +90,7 @@ export async function recoveries(bench: Bench) {
   }
 }
 
-const policy = (n: number, change: Told = {}, own: Told = {}) => ({
+export const policy = (n: number, change: Told = {}, own: Told = {}) => ({
   policy_id: `opp_${n}`,
   label: `Policy ${n}`,
   status: "active",

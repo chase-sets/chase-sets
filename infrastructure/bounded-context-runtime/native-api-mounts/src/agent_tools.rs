@@ -66,7 +66,8 @@ impl ToolCall {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
-    /// The id its caller made up for a change, so that it is made once: a UUID, as the host has seen.
+    /// The id its caller made up for a change, so that it is made once: a UUID, as the host has seen, where the
+    /// context keeps the keys.
     pub fn key(&self) -> &str {
         let key = self.arguments.get(KEY).and_then(Value::as_str);
         key.unwrap_or_default()
@@ -176,13 +177,21 @@ impl From<Failed> for Stopped {
 }
 
 pub type Running = Pin<Box<dyn Future<Output = Result<Value, Stopped>> + Send>>;
+pub type Admitting<'a> = Pin<Box<dyn Future<Output = Result<(), Stopped>> + Send + 'a>>;
 
 /// Runs a context's tools. Once a tool has begun, no other server is asked, unless it found no room here and
 /// has sent nothing that may be stored. The databases know what was sent to them. A tool that asks anybody
 /// else for something calls `chase_sets_event_store::room::sends` first.
 ///
-/// The host has seen that a change has a key, but the context is the one that makes it once under that key.
+/// The host has seen that a change has a key. Where the catalog names the context as the authority of keys, it
+/// is the one that makes the change once under that key. For every other change the host keeps the key, and
+/// calls this once.
 pub trait Runs: Send + Sync {
+    /// Refuses a call before its key counts as used. It stores nothing and asks nobody but the databases.
+    fn admit<'a>(&'a self, _call: &'a ToolCall) -> Admitting<'a> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
     fn run(self: Arc<Self>, call: ToolCall) -> Running;
 }
 

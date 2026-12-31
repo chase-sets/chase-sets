@@ -36,13 +36,23 @@ pub struct Offer {
     /// Null for a resource.
     pub schema: Value,
     pub kind: Kind,
-    /// Whether it is asked for under a key, by which its context makes the change once.
-    pub has_key: bool,
+    /// Who sees to it that a change is made once under the key it is asked for with. None for a read, which
+    /// has no key.
+    pub keeper: Option<Keeper>,
     pub confirmation: Option<Confirmation>,
     /// The names it is kept under.
     pub event: String,
     pub target: String,
     pub widget: Option<Widget>,
+}
+
+/// `idempotencyAuthority`
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Keeper {
+    /// The context that makes the change.
+    Owner,
+    /// The host, for all contexts: [`super::kept`].
+    Platform,
 }
 
 /// A page that shows a tool's answer in a chat.
@@ -160,7 +170,7 @@ fn text(of: &Value) -> String {
 
 impl Offer {
     /// None for a tool whose rules are not all in [`super::calls::Calls`]: one that asks a provider, or that
-    /// changes something and leaves it to the platform to keep what became of a key.
+    /// changes something without a key.
     fn of_tool(tool: &Value, is_provider: bool) -> Option<Self> {
         // `mcpToolLimitKind`
         let kind = match (is_provider, is_read(tool)) {
@@ -173,7 +183,7 @@ impl Offer {
         let is_owners = guard["idempotencyAuthority"] == "owner";
         let is_known = match kind {
             Kind::Read => !is_asked && !is_owners && guard["confirmation"]["required"] == false,
-            Kind::Write => is_asked && is_owners,
+            Kind::Write => is_asked,
             Kind::Provider => false,
         };
         let is_let_in = is_known && tool["availability"] == AVAILABLE;
@@ -182,7 +192,11 @@ impl Offer {
             boundary: Boundary::of(tool, kind == Kind::Read),
             schema: tool["inputSchema"].clone(),
             kind,
-            has_key: is_asked,
+            keeper: is_asked.then_some(if is_owners {
+                Keeper::Owner
+            } else {
+                Keeper::Platform
+            }),
             confirmation: Confirmation::of(tool),
             event: text(&tool["audit"]["eventName"]),
             target: text(&tool["audit"]["targetType"]),
@@ -196,7 +210,7 @@ impl Offer {
             boundary: Boundary::of(resource, true),
             schema: Value::Null,
             kind: Kind::Read,
-            has_key: false,
+            keeper: None,
             confirmation: None,
             event: format!("mcp.{}.resources.read", text(&resource["serviceId"])),
             target: text(&resource["title"]),
