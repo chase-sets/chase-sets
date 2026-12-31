@@ -86,11 +86,7 @@ impl World for Fake {
         Ok(due.iter().filter_map(place).collect())
     }
 
-    async fn finds(
-        &self,
-        question: &'static Question,
-        compared: Option<&str>,
-    ) -> Result<bool, Failure> {
+    async fn finds(&self, question: Question, compared: Option<&str>) -> Result<bool, Failure> {
         assert_eq!(question.context, "marketplace");
         self.compared.borrow_mut().push(compared.map(Into::into));
         self.finds.get().ok_or_else(|| Cause::Connect.into())

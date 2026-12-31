@@ -18,11 +18,9 @@ use chase_sets_platform_runtime::{
     run_worker_lease_session,
 };
 use chase_sets_projection_schedule::{Cause, Failure, postgres::Databases};
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     future::{Future, pending},
     path::Path,
     pin::{Pin, pin},
@@ -52,17 +50,22 @@ const UNANSWERED: &str = "Projection host unavailable or invalid reply.";
 
 /// What a job that is due every second waits for, and in which context: what the worker asks
 /// with, written to a file by `deployables/platform-worker/__tests__/native-jobs.test.ts`.
-#[derive(Deserialize)]
+#[derive(Clone, Copy)]
 struct Question {
-    context: String,
-    sql: String,
+    context: &'static str,
+    sql: &'static str,
 }
 
-fn question(job: &str) -> Option<&'static Question> {
-    static ASKED: LazyLock<HashMap<String, Question>> = LazyLock::new(|| {
+fn question(job: &str) -> Option<Question> {
+    static ASKED: LazyLock<Value> = LazyLock::new(|| {
         serde_json::from_str(include_str!("job_questions.json")).expect("the questions")
     });
-    ASKED.get(job)
+    let asked = ASKED.get(job)?;
+    let text = |name| asked[name].as_str().expect("a question's text");
+    Some(Question {
+        context: text("context"),
+        sql: text("sql"),
+    })
 }
 
 /// A hosted job and the socket that runs it.
@@ -74,7 +77,7 @@ pub struct ScheduledJob<'a> {
     /// The lease by which one worker at a time asks for it. The job has another of its own.
     lease: String,
     uses: Vec<&'static str>,
-    question: Option<&'static Question>,
+    question: Option<Question>,
     /// What the question compares the rows with.
     compared: Option<String>,
     /// A long one, which is looked at again as soon as it has done something: a pass is one
@@ -114,11 +117,7 @@ trait World {
     type Leases: WorkerLeaseStore<Error = Failure>;
     fn leases(&self) -> &Self::Leases;
     async fn due(&self, owner: &str, jobs: &[(&str, &str)]) -> Result<Vec<usize>, Failure>;
-    async fn finds(
-        &self,
-        question: &'static Question,
-        compared: Option<&str>,
-    ) -> Result<bool, Failure>;
+    async fn finds(&self, question: Question, compared: Option<&str>) -> Result<bool, Failure>;
     async fn record(
         &self,
         sql: &'static str,
@@ -138,12 +137,8 @@ impl<'a> World for Databases<'a> {
         self.control.due(owner, jobs).await
     }
 
-    async fn finds(
-        &self,
-        question: &'static Question,
-        compared: Option<&str>,
-    ) -> Result<bool, Failure> {
-        Databases::finds(self, &question.context, &question.sql, compared).await
+    async fn finds(&self, question: Question, compared: Option<&str>) -> Result<bool, Failure> {
+        Databases::finds(self, question.context, question.sql, compared).await
     }
 
     async fn record(
