@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   nativeCrateInputs,
+  nativeCratesOfPart,
   nativeCrateTestsResultProblem,
   rustSourceInputs,
   selectNativeCrates,
@@ -262,7 +264,69 @@ describe("native crate test scope", () => {
     for (const stage of stages) expect(stage).not.toContain("cargo test");
     const tested = (await nativeCrateInputs(repoRoot)).map((entry) => entry.crate);
     for (const host of hosts) expect(tested).toContain(host);
+    const [first, second] = ["1/2", "2/2"].map((part) => nativeCratesOfPart(tested, part));
+    expect([...first, ...second]).toEqual(tested);
+    // Both hosts are slow and last in the list, so the second job has fewer crates.
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.length).toBeLessThan(first.length * 2);
   }, 60_000);
+
+  const crates = Array.from({ length: 101 }, (_, index) => "crates/c" + String(index).padStart(3, "0"));
+  const { "native-crate-tests": testJob } = parseYaml(
+    readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"),
+  ).jobs;
+  // The parts GitHub starts a job for, read from the matrix expression.
+  const partsOf = (selected) => {
+    const [, index, many, few] = testJob.strategy.matrix.part.match(
+      /^\$\{\{ fromJSON\(fromJSON\(needs\['change-scope'\]\.outputs\.native_crates_json\)\[(\d+)\] && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}$/,
+    );
+    return JSON.parse(selected[index] ? many : few);
+  };
+  // Runs the job's own step with a cargo that names the crate it was asked to test and fails for the given ones.
+  const runPart = (selected, part, failing = []) => {
+    const bash =
+      process.platform === "win32"
+        ? path.resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+        : "bash";
+    const { run } = testJob.steps.find((step) => step.name === "Test the selected native crates");
+    const cargo = 'cargo() { echo "tested $3"; case " $FAILING " in *" $3 "*) return 101 ;; esac; }\n';
+    const { status, stdout, stderr } = spawnSync(bash, ["-c", cargo + run], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        RUNNER_TEMP: "unused",
+        NATIVE_CRATES_JSON: JSON.stringify(selected),
+        NATIVE_CRATE_PART: part,
+        FAILING: failing.map((crate) => crate + "/Cargo.toml").join(" "),
+      },
+    });
+    return { status, stderr, tested: [...stdout.matchAll(/^tested (.*)\/Cargo\.toml$/gm)].map(([, crate]) => crate) };
+  };
+
+  it.each([
+    [1, ["1/1"]],
+    [100, ["1/1"]],
+    [101, ["1/2", "2/2"]],
+  ])("tests each of %i selected crates in exactly one job", (count, parts) => {
+    const selected = crates.slice(0, count);
+    expect(partsOf(selected)).toEqual(parts);
+    const runs = parts.map((part) => runPart(selected, part));
+    expect(runs.map(({ status }) => status)).toEqual(parts.map(() => 0));
+    expect(runs.flatMap(({ tested }) => tested)).toEqual(selected);
+    for (const { tested } of runs) expect(tested.length).toBeGreaterThanOrEqual(Math.floor(count / parts.length));
+  });
+
+  it("fails the job that holds a failing crate, after testing the rest, and a job without a known part", () => {
+    const [first, second] = ["1/2", "2/2"].map((part) => runPart(crates, part, [crates[0], crates[2]]));
+    expect(first.status).toBe(1);
+    expect(first.stderr).toBe(
+      "Native crate tests failed in " + crates[0] + "\nNative crate tests failed in " + crates[2] + "\n",
+    );
+    expect([...first.tested, ...second.tested]).toEqual(crates);
+    expect(second.status).toBe(0);
+    for (const unknown of ["", "3/2"]) expect(runPart(crates, unknown)).toMatchObject({ status: 1, tested: [] });
+  });
 
   it("lets PR Required skip Native Crate Tests only for an empty selection", () => {
     expect(nativeCrateTestsResultProblem('["a"]', "success")).toBeUndefined();
@@ -270,6 +334,7 @@ describe("native crate test scope", () => {
     expect(nativeCrateTestsResultProblem("[]", "success")).toBeUndefined();
     expect(nativeCrateTestsResultProblem('["a"]', "skipped")).toMatch("required for 1 crate(s)");
     expect(nativeCrateTestsResultProblem('["a"]', "failure")).toMatch("required for 1 crate(s)");
+    expect(nativeCrateTestsResultProblem('["a"]', "cancelled")).toMatch("required for 1 crate(s)");
     expect(nativeCrateTestsResultProblem("[]", "failure")).toMatch("not required");
     for (const unknown of ["", "nope", "{}", '[""]', "[1]", undefined]) {
       expect(nativeCrateTestsResultProblem(unknown, "skipped")).toMatch("unknown or missing");
@@ -284,7 +349,9 @@ describe("native crate test scope", () => {
     expect(select.env).toEqual({ CHANGED_FILES_JSON: "${{ steps.scope.outputs.changed_files_json }}" });
     expect(select.run).toContain("node ./scripts/lib/native-crate-test-scope.mjs select");
     const job = workflow.jobs["native-crate-tests"];
-    expect(job.name).toBe("Native Crate Tests");
+    expect(job.name).toBe("Native Crate Tests (${{ matrix.part }})");
+    // A failure in one half must not cancel the other, whose failures would stay unseen.
+    expect(job.strategy["fail-fast"]).toBe(false);
     expect(job.needs).toBe("change-scope");
     expect(job.if).toBe(
       "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.native_crates_json != '[]'",
@@ -292,6 +359,7 @@ describe("native crate test scope", () => {
     expect(job.steps[0].with.ref).toBe("${{ github.sha }}");
     const test = job.steps.find((step) => step.name === "Test the selected native crates");
     expect(test.env.NATIVE_CRATES_JSON).toBe("${{ needs['change-scope'].outputs.native_crates_json }}");
+    expect(test.env.NATIVE_CRATE_PART).toBe("${{ matrix.part }}");
     expect(test.env.CARGO_HTTP_TIMEOUT).toBe("30");
     expect(test.env.CARGO_NET_RETRY).toBe("2");
     expect(test.run).toContain(

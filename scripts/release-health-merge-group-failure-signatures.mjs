@@ -29,7 +29,9 @@ export const DEPLOY_STAGE_LIMIT_MINUTES = Object.freeze({
 });
 export const DEFAULT_MAX_JOBS = 100;
 export const DEFAULT_MAX_LOG_BYTES = 128 * 1024;
+// Many crates are tested in two jobs, "(1/2)" and "(2/2)". Both report under the one name.
 const NATIVE_CRATE_JOB = "Native Crate Tests";
+const isNativeCrateJob = (name) => String(name).replace(/ \(\d\/\d\)$/, "") === NATIVE_CRATE_JOB;
 // One step tests every selected crate, so its log is far larger than other steps' logs.
 const NATIVE_CRATE_MAX_LOG_BYTES = 4 * 1024 * 1024;
 // Tests that compare a native copy with its TypeScript are usually named after it. The name is a hint, not proof.
@@ -146,9 +148,11 @@ export function extractFailureSignatures(log, context = {}) {
       ...evidence,
     };
   };
-  const native = context.jobName === NATIVE_CRATE_JOB ? nativeCrateFailures(failedStepOutput) : [];
+  const native = isNativeCrateJob(context.jobName) ? nativeCrateFailures(failedStepOutput) : [];
   if (native.length > 0) {
-    return native.map(({ detail, ...identity }) => signature(identity, { failureClass: "test", detail }));
+    return native.map(({ detail, ...identity }) =>
+      signature({ job: NATIVE_CRATE_JOB, ...identity }, { failureClass: "test", detail }),
+    );
   }
   const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
@@ -876,7 +880,7 @@ async function fetchFailedStepLog(options, job, failedStep) {
     failedStepCompletedAt: failedStep?.completed_at,
   });
   if (!window) return "";
-  const maxBytes = job.name === NATIVE_CRATE_JOB ? NATIVE_CRATE_MAX_LOG_BYTES : DEFAULT_MAX_LOG_BYTES;
+  const maxBytes = isNativeCrateJob(job.name) ? NATIVE_CRATE_MAX_LOG_BYTES : DEFAULT_MAX_LOG_BYTES;
   return requestJobLog(options, job.id, {}, (response) =>
     readTimestampWindow(response, window, options.maxLogBytes ?? maxBytes),
   );

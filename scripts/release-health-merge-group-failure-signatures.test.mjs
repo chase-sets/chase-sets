@@ -1466,7 +1466,7 @@ describe("GitHub event evaluation", () => {
     });
     const native = {
       id: 1,
-      name: "Native Crate Tests",
+      name: "Native Crate Tests (2/2)",
       conclusion: "failure",
       steps: [step("Test the selected native crates")],
     };
