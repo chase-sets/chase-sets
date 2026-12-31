@@ -518,7 +518,7 @@ export async function updatePasskeySignCount(
 ) {
   await db.query(
     `UPDATE identity_passkey_credentials
-     SET sign_count = $2,
+     SET sign_count = GREATEST(sign_count, $2),
          credential_device_type = $3,
          credential_backed_up = $4,
          updated_at = now()
