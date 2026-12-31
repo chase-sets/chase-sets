@@ -11,8 +11,8 @@ struct Memory {
     rollbacks: usize,
     stale: bool,
     lose_checkpoint: bool,
-    asks: bool,
-    interrupted: bool,
+    transactions: Option<Transactions>,
+    interrupted: Option<Error>,
     independent: bool,
     /// The position of an event that waits for another projection.
     waits_at: Option<i64>,
@@ -36,7 +36,13 @@ impl Memory {
             fencing_token: 7,
         };
         replay(
-            (config, &[], &[], self.asks, self.independent),
+            (
+                config,
+                &[],
+                &[],
+                self.transactions.unwrap_or(Transactions::Page),
+                self.independent,
+            ),
             self,
             lease,
             &|| true,
@@ -88,8 +94,8 @@ impl SubscriptionApplicationTransaction<Fact> for Memory {
     }
     async fn apply(&mut self, row: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
         self.asked += 1;
-        if self.interrupted {
-            return Err(Error::Database);
+        if let Some(error) = self.interrupted {
+            return Err(error);
         }
         if self.waits_at == Some(row.position) {
             return Err(Error::Waiting);
@@ -267,10 +273,15 @@ async fn an_event_that_waits_ends_the_pass_and_what_came_before_it_stands() {
         checkpoint,
         processed,
     };
-    for (asks, checkpoint) in [(false, None), (false, Some(0)), (true, None)] {
+    for (transactions, checkpoint) in [
+        (Transactions::Page, None),
+        (Transactions::Page, Some(0)),
+        (Transactions::Event, None),
+        (Transactions::Output, None),
+    ] {
         let mut db = Memory {
             checkpoint,
-            asks,
+            transactions: Some(transactions),
             independent: true,
             // No event is the first, whose cascade would take a pass of its own.
             committed: vec![0],
@@ -288,9 +299,9 @@ async fn an_event_that_waits_ends_the_pass_and_what_came_before_it_stands() {
             (db.checkpoint, &db.committed[..]),
             (Some(2), &[0, 1, 2][..])
         );
-        // Of a source that is not independent it fails the pass, as before.
+        // Of a source that is not independent it fails the pass, which says that it waits.
         db.independent = false;
-        assert_eq!(db.pass(5).await, Err(Error::Database));
+        assert_eq!(db.pass(5).await, Err(Error::Waiting));
         assert_eq!(db.checkpoint, Some(2));
         db.waits_at = None;
         assert_eq!(db.pass(5).await, Ok((applied(5, 3), Left::Moved)));
@@ -320,14 +331,23 @@ async fn a_first_event_that_waits_leaves_no_checkpoint() {
 }
 
 #[tokio::test]
-async fn a_projection_that_asks_does_it_once_in_an_interrupted_pass() {
-    for (asks, size, asked) in [(true, 1, 1), (true, 2, 1), (false, 1, 2)] {
+async fn an_interrupted_event_is_tried_again_in_its_pass_unless_it_asks_or_waits() {
+    use Transactions::{Event, Output, Page};
+    for (transactions, error, size, asked) in [
+        (Event, Error::Database, 1, 1),
+        (Event, Error::Database, 2, 1),
+        (Page, Error::Waiting, 1, 2),
+        (Page, Error::Database, 1, 2),
+        (Output, Error::Waiting, 1, 1),
+        (Output, Error::Waiting, 2, 1),
+        (Output, Error::Database, 1, 2),
+    ] {
         let mut db = Memory {
-            asks,
-            interrupted: true,
+            transactions: Some(transactions),
+            interrupted: Some(error),
             ..Memory::default()
         };
-        assert_eq!(db.run(size).await, Err(Error::Database));
+        assert_eq!(db.run(size).await, Err(error));
         assert_eq!((db.asked, db.checkpoint), (asked, None));
         assert!(db.committed.is_empty());
     }
@@ -378,13 +398,16 @@ async fn stale_reclaim_cannot_resume_the_first_chunk() {
 
 #[test]
 fn an_event_the_pass_had_no_time_for_has_not_failed() {
-    use SubscriptionHandlerFailureKind::{OutOfTime, TransactionBudgetExceeded, Transient};
+    use SubscriptionHandlerFailureKind::{
+        OutOfTime, TransactionBudgetExceeded, Transient, Waiting,
+    };
     // The other two are recorded, and the budget's ends in quarantine.
     for (error, kind) in [
         (Error::Overrun, OutOfTime),
         (Error::TransactionBudget, TransactionBudgetExceeded),
         (Error::Database, Transient),
-        (Error::Waiting, Transient),
+        (Error::Source, Transient),
+        (Error::Waiting, Waiting),
     ] {
         assert_eq!(classify(&fixture(), &error).kind, kind);
     }

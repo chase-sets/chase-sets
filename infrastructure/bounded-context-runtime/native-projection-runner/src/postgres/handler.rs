@@ -190,6 +190,8 @@ pub struct Handler<'a> {
     pub(super) wakes: Option<bool>,
     /// The id and position of each event a request appended.
     told: Option<Vec<(String, i64)>>,
+    /// Whether it writes nothing but what it appends (`Projection::ONLY_READS`).
+    pub(super) only_reads: bool,
     on_rejection: Option<OnRejection>,
     /// The owner keys a write could not close.
     unsettled: Vec<String>,
@@ -276,6 +278,7 @@ impl<'a> Handler<'a> {
             signals: false,
             wakes: None,
             told: None,
+            only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
@@ -306,6 +309,7 @@ impl<'a> Handler<'a> {
             signals: true,
             wakes: None,
             told: None,
+            only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
@@ -375,6 +379,19 @@ impl<'a> Handler<'a> {
     pub(super) fn signalling(mut self, signals: bool) -> Self {
         self.signals = signals;
         self
+    }
+
+    pub(super) fn only_reading(mut self, only_reads: bool) -> Self {
+        self.only_reads = only_reads;
+        self
+    }
+
+    /// Whether the handler may write rows of its own.
+    fn writes(&self) -> Result<(), Error> {
+        if self.only_reads {
+            return Err(Error::State);
+        }
+        Ok(())
     }
 
     pub(super) fn may_append(&self) -> bool {
@@ -452,6 +469,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
+        self.writes()?;
         self.ready().await?;
         self.db
             .client()?
@@ -471,6 +489,7 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
         retry: (&str, &str),
     ) -> Result<u64, Error> {
+        self.writes()?;
         self.ready().await?;
         self.db
             .client()?

@@ -442,9 +442,13 @@ impl Handler<'_> {
         if rendered.is_empty() {
             return Ok(());
         }
+        // What is written here is the append's.
+        let only_reads = std::mem::take(&mut self.only_reads);
         let keys = self.owner_keys(&writes).await?;
         self.enrol(&keys).await?;
-        self.write(context, &rendered).await
+        self.write(context, &rendered).await?;
+        self.only_reads = only_reads;
+        Ok(())
     }
 
     /// The events of all these streams, each at the version its command loaded. Every other
