@@ -1,17 +1,20 @@
 # Public Presence API
 
-Eight reads and seven changes: what visitors see of the waitlist and the promo bar, what the staff who look
-after both see, the messages they put up, what a seller on the waitlist says they have, and the waves that are
-let in. They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The
-TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read
-and write the same tables, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single
-routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
+Nine reads, nine changes and what a visitor did: what visitors see of the waitlist, the promo bar and the
+policies the help pages cite, what the staff who look after the first two see, the messages they put up, who
+signs up, what a seller on the waitlist says they have, the waves that are let in, and the links creators bring
+others with.
+They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read and write the
+same tables, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single routes back, such
+as `PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
 
 | Route below `/api/public-presence` | Needs | Handler |
 | --- | --- | --- |
 | `GET /waitlist/count` | nothing | `waitlist.rs` |
 | `GET /waitlist/{signupId}/referral-summary` | nothing | `standing.rs` |
 | `GET /promo-bar-messages` | nothing | `promo.rs` |
+| `GET /policy-values` | nothing | `policy_values.rs`, with [`native-policy-values`](../../../features/help/api/native-policy-values) |
 | `GET /admin/waitlist` and `/admin/waitlist/metrics` | `public-presence.view` | `waitlist.rs` |
 | `GET /admin/waitlist/export` | `public-presence.view` | `waitlist.rs` |
 | `GET /admin/waitlist/campaign-analytics` | `public-presence.view` | `campaign.rs` |
@@ -19,19 +22,18 @@ routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{message
 | `POST /admin/promo-bar-messages` | `public-presence.view` | `promo.rs`, with `message.rs` |
 | `PUT` and `DELETE /admin/promo-bar-messages/{messageId}` | `public-presence.view` | `promo.rs`, with `message.rs` |
 | `POST /admin/promo-bar-messages/{messageId}/activate` and `/deactivate` | `public-presence.view` | `promo.rs` |
+| `POST /analytics/waitlist` | nothing | `analytics.rs` |
+| `POST /waitlist` | nothing | `joining.rs`, with `signup.rs` |
 | `POST /waitlist/{signupId}/cohort-quality` | nothing | `cohort.rs`, with `signup.rs` |
 | `POST /admin/waitlist/waves/{waveNumber}/admit` | `public-presence.manage` | `admission.rs`, with `signup.rs` |
+| `POST /admin/waitlist/referral-link/provision` | `public-presence.view` | `referral.rs`, with `signup.rs` |
 
 `waves.rs` reads the policy of the waves, and `addresses.rs` counts who asks for a `/referral-summary` and who
 tells a `/cohort-quality`.
 
 ## What the host relays
 
-1. `GET /policy-values`, which is put together from the policies of other contexts and names its own
-   `Cache-Control`.
-2. A signup, a referral link and what a visitor did on the page.
-
-A test fails when the context has a route that is neither served nor in this list.
+Nothing. A test fails when the context has a route that is not served.
 
 ## Database access
 
@@ -43,8 +45,11 @@ The host reads `DATABASE_URL_PUBLIC_PRESENCE`. Its login needs `SELECT` on:
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
+It also reads `platform_policy_documents` at `DATABASE_URL_COMMERCIAL_TERMS`, `DATABASE_URL_SETTLEMENT` and
+`DATABASE_URL_PLATFORM_OPERATIONS`, whose policies the help pages tell, and does not start without these.
+
 For the changes of messages it needs `INSERT`, `UPDATE` and `DELETE` on `public_presence_promo_bar_messages`
-besides, and for the other two:
+besides, and for the other four:
 
 1. `INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 2. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
@@ -91,6 +96,17 @@ looks into Identity's `event_store_events`.
 15. `/admin/waitlist/export` is a file of the first 500 signups that `/admin/waitlist` would list. It takes the
     same `role`, `interest`, `search` and `sort`, and passes over a page.
 
+Of `/policy-values`:
+
+1. What may be told is listed in `public-policy-value-whitelist.mjs`. After a change of it
+   `node generate-permissions.mjs` in `native-policy-values` writes the list this host reads. A test fails until both
+   are done.
+2. Every policy is read as of one moment, twice for each request: for what holds, and for what comes next. Nothing is
+   kept, and no part of a request chooses a policy or a time.
+3. A document that is no such policy is 400 `validation_failed` in its owner's words, as in the TypeScript. One with
+   a value no number can be made of, one without a value the pages tell, and a database that cannot be read are 500.
+   Of several at once, either may be told.
+
 Of a change of a message:
 
 1. Each is one statement on one row, and no event. It waits for nothing, and of two at once the later one
@@ -111,6 +127,29 @@ Of a change of a message:
 7. A null character is refused before the database sees it, and so are a number that does not fit and a `title`
    or `displayOrder` with a `toString` of its own, in the words of the TypeScript.
 8. What the database fails at is 500, in the general words of the host.
+
+Of `POST /waitlist`:
+
+1. One address has one signup. The first event of the stream that the digest of the address names says which. It is
+   stored together with the signup, its code and the reservation of that code, or none of them is. Many who ask at
+   once with one address make one signup, at either host: whoever comes second reads again, up to eight times in all.
+2. The first answer is 201 `joined`, with the `answersKey` that changes the answers. Only its digest is stored, and
+   nothing tells it again. Whoever lost that answer joins again, is told 200 `already-joined`, and has no key.
+3. Joining again changes nothing of the signup, and nothing else it says is looked at, but that `marketingConsent`
+   which is not true turns the news off. Nothing here turns them on. When somebody else changed the signup meanwhile, that is
+   409 `conflict`.
+4. A signup from before these streams is found by the id its address has by rule. Where another address has that id,
+   the new signup gets one of chance.
+5. The email, the role and the interests are looked at in this order, and the first that is none is 400
+   `validation_failed` in the words of the TypeScript. A `website`, which only a machine fills in, is 400
+   `spam_rejected` before them. What a buyer sells is not kept, and nobody is brought by themselves.
+6. An address may ask 20 times in 10 minutes, unless the policy `platform-operations.rate-limits` says otherwise for
+   `public-presence.waitlist.submit`. It is counted before the body is read, and each host counts for itself. One
+   more is 429 `rate_limited`.
+7. It is stored under the context's own ids, whoever is signed in, as in the TypeScript.
+8. A value that no text can be made of and a text with a null character are 400 `validation_failed`, where the
+   TypeScript answers 500. A body with half of a surrogate pair or a number no double holds is 400 too, wherever in
+   it that stands.
 
 Of `/cohort-quality` and `/admit`:
 
@@ -137,6 +176,35 @@ Of `/cohort-quality` and `/admit`:
 9. The policy is read again for every request. A document that holds no such waves is 409
    `wave_admission_blocked`, and one with a day that only JavaScript reads is 500, where the TypeScript compares it.
 10. A history of more than 100,000 events is 500.
+
+Of `/referral-link/provision`:
+
+1. The caller shows `X-Chase-Sets-CSRF: 1`, or is told 403 `csrf_required` before the body is read. Every answer,
+   a refusal too, has `Cache-Control: no-store` and `Pragma: no-cache`.
+2. A link is made with the code the signup was given when it was made, for one tuple of `utm_` words, and one event
+   keeps their digests. The same tuple again is answered with the first receipt, whoever asks and at either
+   host, so whoever lost an answer may ask again.
+3. When somebody else changes the signup meanwhile, it is read and decided again, up to eight times in all.
+4. Everything else is 400 `referral_link_provisioning_failed` in the same words, a database that fails too. The log
+   then has the kind of the failure as `public-presence.referral-link.failed`, and never whom the link is for. Only
+   a body over 1 MiB is 413.
+
+Of `/analytics/waitlist`:
+
+1. What a visitor did is counted as `chase_sets_public_presence_waitlist_events_total` and logged as
+   `public_presence.waitlist.analytics_event`. Nothing is stored, and no database is asked. The answer is 204
+   without a body. Whoever sends it twice is counted twice.
+2. The event is one of 16. A label has up to 80 letters, digits, `_`, `.` and `-`, a `utm_` word up to 120 and a
+   `page_path` up to 160 characters. One part that is anything else refuses all of it: 400 with a line of plain text.
+   A `checked` that is no truth value counts as absent.
+3. A label is told as the pages say it, and any other as `other`: `waitlistAnalyticsLabels`, which a test compares.
+   The counter has the event and its labels, `none` where one is absent. Only the log has the `page_path`, the `utm_`
+   words and `checked`, and it leaves out what is absent where the TypeScript writes null.
+4. A body with half of a surrogate pair or a number no double holds is 400, wherever in it that stands, and one over
+   1 MiB is 413.
+5. An address may tell 300 in 10 minutes, counted before the body is read, and more is 429 `rate_limited`. Each host
+   counts for itself, and no policy changes the limit.
+6. Any method but `POST` is left to the TypeScript API, which answers 405.
 
 ## Proof
 

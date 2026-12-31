@@ -164,10 +164,10 @@ describe("staging aggregate direct backend envelope", () => {
       bootstrap: 22,
       seed: 26,
       // The widest host pass, and the pass of a long job that runs beside it.
-      categoryHost: 16,
+      categoryHost: 18,
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host passes.
-      drains: { advisory: 25, bootstrap: 25 },
+      drains: { advisory: 27, bootstrap: 27 },
       productionDrains: { bootstrap: 12 },
       trigger: 315,
       limit: 394,
@@ -177,10 +177,10 @@ describe("staging aggregate direct backend envelope", () => {
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
       // One admitted holder, the widest host pass's sessions or one starting worker's, the long job's and the
       // dispatcher's.
-      nonLockPhases: { steady: 83, rolling: 110, representative: 109, advisory: 105, bootstrap: 105 },
-      phases: { steady: 87, rolling: 118, representative: 113, advisory: 109, bootstrap: 109 },
-      headroom: { steady: 307, rolling: 276, representative: 281, advisory: 285, bootstrap: 285 },
-      rollingTriggerHeadroom: 197,
+      nonLockPhases: { steady: 85, rolling: 112, representative: 111, advisory: 107, bootstrap: 107 },
+      phases: { steady: 89, rolling: 120, representative: 115, advisory: 111, bootstrap: 111 },
+      headroom: { steady: 305, rolling: 274, representative: 279, advisory: 283, bootstrap: 283 },
+      rollingTriggerHeadroom: 195,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       // Production relays only public-presence, and its one worker holds one dispatcher.
       productionRelays: 1,
@@ -336,7 +336,7 @@ describe("staging aggregate direct backend envelope", () => {
     // KEDA's maximum is the pod bound, so a third worker adds one more listener.
     expect(enforceStagingConnectionEnvelope({ ...input, workerPods: 3 })).toMatchObject({
       dispatchers: { steady: 3, rolling: 6 },
-      phases: { steady: 88, rolling: 120 },
+      phases: { steady: 90, rolling: 122 },
     });
     for (const [key, value] of [
       ["workerPods", 0],
@@ -486,8 +486,8 @@ describe("staging aggregate direct backend envelope", () => {
     ).toThrow("one fleet-wide admission");
     // A starting worker's admitted Settlement bootstrap pool can be the larger holder.
     expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 9 })).toMatchObject({
-      categoryHost: 17,
-      phases: { rolling: 119 },
+      categoryHost: 19,
+      phases: { rolling: 121 },
     });
     // 75 non-lock + 8 locks = 83 exceeds the historical allowance's 82 rolling total.
     expect(() => enforceStagingConnectionEnvelope({ ...fourGiB(), workerSettlementBootstrapPoolMax: 9 })).toThrow(
@@ -495,8 +495,8 @@ describe("staging aggregate direct backend envelope", () => {
     );
     // Starting workers wait for the same admission, so more of them add no direct sessions.
     expect(enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toMatchObject({
-      nonLockPhases: { rolling: 110 },
-      phases: { rolling: 118 },
+      nonLockPhases: { rolling: 112 },
+      phases: { rolling: 120 },
     });
   });
 
@@ -504,13 +504,15 @@ describe("staging aggregate direct backend envelope", () => {
     const input = loadStagingConnectionEnvelopeInputs();
     // Read from the rendered worker values. The widest groups both workers list are market and market-trades: six
     // sources, the target and control.
-    // Staging lists production's groups, one of its own among them and eight after them.
+    // Staging lists production's groups, one of its own among them and eighteen after them.
     const shared = input.nativeProjectionGroups.replace(",collision-case,", ",");
     expect(shared).toBe(
       [
         input.productionNativeProjectionGroups,
         "inventory-supply,repricing-signal",
         "card-variant,listing-stock,observe-retry,order-webhook,account-closure,magic-link-email",
+        "refund-basis,cancel-refund,support-refund,hold-release,payment-source,funding-source",
+        "coverage-reserve,coverage-recover,sold-quantity,quantity-claims",
       ].join(","),
     );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
@@ -586,17 +588,22 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
-    // Staging hands the host nine long jobs and the ten dispatchers, which alone wait on another service, and
-    // production one long job.
-    expect(input.productionNativeJobs).not.toMatch(/notification-dispatcher/u);
-    expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
+    // Staging hands the host fifteen long jobs and the ten dispatchers, which alone wait on another service, and
+    // production eight long jobs.
+    expect(input.productionNativeJobs).not.toMatch(
+      /notification-dispatcher|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|authoring-bulk|unlisted-stock/u,
     );
-    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(19);
-    // The long ones pass one at a time, the widest being the lane that previews repricing policies, and a
+    expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
+      /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
+    );
+    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(25);
+    // The long ones pass one at a time, the widest being the job that prices and lists unlisted stock, and a
     // dispatcher beside them.
-    expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(8);
-    // Production's works in Pricing alone.
+    expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(10);
+    // Production's open its own context's and control's, one job at a time.
+    expect(
+      input.productionNativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0),
+    ).toHaveLength(8);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps,settlement.liability-reconciliation", true)).toBe(0);
@@ -651,8 +658,11 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:channels.outbound-operations.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-checks.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-labels.lane-1", true)).toBe(3);
+    // Channels, control and Marketplace.
+    expect(nativeDispatchPassSessions("job:channels.ebay-listing-photos.lane-1", true)).toBe(3);
     // Channels and control.
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-stock.lane-1", true)).toBe(2);
+    expect(nativeDispatchPassSessions("channels.ebay-listing-comparison", true)).toBe(2);
     // The recovery shares the projections' admission, and keeps fewer sessions there than the widest group.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     expect(nativeHostPassSessions("", true, "auth.agent-grant-revocation-recovery")).toBe(5);
@@ -694,7 +704,7 @@ describe("staging aggregate direct backend envelope", () => {
       productionPhases: { bootstrap: 65 },
     });
     expect(enforceStagingConnectionEnvelope({ ...input, scenarioQuiesceTimeoutSeconds: 194 })).toMatchObject({
-      drains: { advisory: 25, bootstrap: 25 },
+      drains: { advisory: 27, bootstrap: 27 },
     });
     // The incumbent production worker's default 30 s grace ends inside the 45 s
     // quiesce, but a longer one does not.

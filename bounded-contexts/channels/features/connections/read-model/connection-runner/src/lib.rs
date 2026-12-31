@@ -161,7 +161,7 @@ pub fn connected(data: &Map<String, Value>) -> Option<Connected<'_>> {
             .get("environment")?
             .as_str()
             .filter(|v| matches!(*v, "sandbox" | "production"))?,
-        created_at: data.get("createdAt")?.as_str().filter(|v| instant(v))?,
+        created_at: data.get("createdAt")?.as_str().filter(|v| is_instant(v))?,
     })
 }
 
@@ -322,7 +322,7 @@ fn bindings_shape(bindings: &[Value]) -> Option<()> {
 
 /// `assertRfc3339Instant`: the pattern, then V8's `Date.parse`. V8 takes any
 /// day from 1 to 31 whatever the month, and hour 24 only at exactly midnight.
-fn instant(text: &str) -> bool {
+pub fn is_instant(text: &str) -> bool {
     parse_instant(text).unwrap_or(false)
 }
 

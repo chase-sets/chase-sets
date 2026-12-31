@@ -1,9 +1,9 @@
 # Platform Operations API
 
 Twenty-three reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Twenty-four changes: what people say of the site, what staff
+for the buyer and the seller of a support request. Thirty-seven changes: what people say of the site, what staff
 make of it, what they do about something that was reported, the help pages they looked at again, the limits
-themselves, and what a support request becomes that needs no amount worked out. They are for the
+themselves, and what becomes of a support request, down to its decision and the remedy that pays it. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands
@@ -32,8 +32,18 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `GET /api/marketplace/support-requests/purchases`, `/sales` and `/{id}` | `support.view` | `parties.rs` |
 | `GET /api/marketplace/support-requests/flows` | `support.view` | `parties.rs` |
 | `POST /api/marketplace/support-requests/{id}/escalate`, `/cancel`, `/close`, `/return-condition-dispute` and `/offers/{offerId}/decline` | `support.manage` | `participants.rs` |
+| `POST /api/marketplace/support-requests/{id}/responses` and `/offers/{offerId}/accept` | `support.manage` | `participants.rs` |
+| `POST /api/marketplace/support-requests/{id}/resolve`, which refuses every party | `support.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/{id}/escalate`, `/cancel`, `/close` and `/return-delivery` | `support.platform.manage` | `operators.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/responses` and `/resolve` | `support.platform.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/escalate-overdue` | `support.platform.manage` | `operators.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/return-refund/release` | `support.platform.manage` | `remedies.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/remedy-proposals` and `/preview` | `support.remedies.propose` | `remedies.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/remedy-proposals/approve` | `support.remedies.approve` or `.approve-elevated` | `remedies.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/remedy-corrections` | `support.remedies.correct` | `remedies.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects` | `support.remedies.override-return` | `remedies.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/retry` | `support.remedies.retry` | `remedies.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/override` | `support.remedies.waive` | `remedies.rs` |
 
 `/prompt` tells a caller of their own account, `POST /platform-feedback` and `/dismiss` speak for it, and `/purchases`, `/sales` and `/{id}` of the support
 requests their account bought or sold. `/flows` tells everyone the same. The others tell staff of every
@@ -46,7 +56,10 @@ stored text of the two policies and hold what each was at launch.
 documents, and stores one that is made or changed. The responsibility a decision names is
 checked by the same code that
 [projects support requests](../../../features/support-requests/read-model/support-request-page-runner),
-which also tells from its events what a request is by now. `steps.rs` holds the rules of each step.
+which also tells from its events what a request is by now, and what a refund of its order can be at most.
+`steps.rs` holds the rules of each step, and `decisions.rs` those of the ones that name an amount or say who
+is responsible. Those of a remedy are in `remedy_rules.rs`, what it is made of in `remedy_terms.rs`, and its limits
+in `remedy_policy.rs`.
 Which action fits what was reported, and what an id looks like, comes from
 [`native-reported-content`](../../../../../infrastructure/event-core-postgres/native-reported-content),
 with which every consumer reads those events. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
@@ -61,8 +74,7 @@ with which every consumer reads those events. `flows.rs` holds the kinds of case
    also relays `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary` unless `platform-control` is on, which answers
    them (`features/projection-operations/api/platform-control-api`).
-3. The other `POST`s: what is done about an alert, and of a support request to open, answer and settle it:
-   evidence, responses, accepted offers, decisions, remedies and refunds.
+3. The other `POST`s: what is done about an alert, and of a support request to open it and to add evidence.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
@@ -79,7 +91,9 @@ these routes its login also needs `SELECT` on:
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
 3. `support_request_pages`, `support_return_label_sources`, `support_shipment_sources`,
-   `support_order_sources` and `support_payment_dispute_sources`.
+   `support_order_sources` and `support_payment_dispute_sources`, and for a refund
+   `support_order_refund_sources`, `support_order_refund_payments`,
+   `event_projection_group_generations` and `event_subscription_applications`.
 4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
    report, a help page or a support request.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
@@ -228,11 +242,57 @@ Of a change:
 27. `escalate-overdue` looks at the first 100 late requests without an end, or at `limit` of them, 1 to 250, and
     takes to support what is not there yet. One that ended or was changed after its page was read counts as
     skipped, and the rest go on. A `limit` that is no whole number is 500, as in the TypeScript.
-28. A body of support's that is no JSON is 500 for `/escalate` and `/cancel`, and says nothing for the others.
+28. A body of support's that is no JSON is 500 for `/escalate`, `/cancel`, `/responses` and `/resolve`, which holds
+    for a party's `/resolve` too, and says nothing for the others.
     With half of a surrogate pair it is 500 for `/return-delivery` too, where the TypeScript answers 400. A
     text with a null character is 400 in words of this host. A stored event nobody writes, and a connection or
     a commit that was lost, are 500 where the TypeScript answers 400.
-29. A help page is confirmed for the revision that its row names, so one the policy got meanwhile still
+29. An answer names one of nine types, and its flow has to allow it. Only the seller and support answer. A
+    return, a part of the money or a replacement is an offer, which waits for the buyer, and no other answer is
+    taken until the buyer has decided. The seller disputes a request once. A confirmed cancellation decides the
+    request in the same append, and so does an offer that is accepted. Payments and Ordering refund or cancel by
+    the events of a decision, and this host asks neither.
+30. A refund is at most what is left of what the buyer paid for the order. One of some lines, and one of a
+    return because the buyer changed their mind, is at most those lines and their sales tax. Where the order's
+    own events are too old to say what was paid, it is at most the sum of the lines, or the total of the order.
+    A full refund and a return give back all of that, and a partial one names its amount.
+31. While the rows with what was paid can miss an amount, nothing is decided that refunds something:
+    `order-refund-unknown` is 503 to a party that answers, and 409 to staff and on `/{id}/resolve`. What was sent
+    can be sent again.
+32. A return for a refund needs everything the buyer has to show, and from 250.00 on support has to agree to it.
+33. Support decides with a finding: who is responsible, by a reason that belongs to the flow, and what that
+    rests on. A request has one decision. The same one sent again is refused, because it would be of another
+    moment, and so is every decision of a party, with the first reason the rules have.
+34. A remedy pays a decision with an amount otherwise than the usual refund does: the platform can bear a part of
+    it, and the refund can wait for something. Each step stores its events in one append to the request, and
+    calls nobody. Settlement keeps the platform's part when it reads that this was asked for, and Payments
+    refunds when it reads that the refund was released. Payments makes one refund for a case. That of a full or
+    partial refund goes with the decision, and that of a return with its release, so no remedy is proposed or
+    approved after either.
+35. The policy in force says which reasons and triggers there are, how much each permission allows, and when a
+    second approval or a stronger one is needed. A proposal names who pays, the seller, the platform or both, and
+    is refused where its amounts say otherwise. It is held to the limit of the strongest permission of whoever
+    makes it, and an approval to the one it is given by. Such a policy that cannot be read is 400, and nothing is
+    proposed or approved meanwhile.
+36. A request has one proposal. Its approvals come from different people, whichever accounts they use, and where
+    two are needed neither is the one who proposed it. What was recorded without a person is told apart by its
+    account. What the platform bears has to be reserved first, and an approval that comes after the reserve ran
+    out is refused. The last approval starts the remedy, and releases the refund in the same append where nothing
+    is left to wait for.
+37. The refund is released once, by the approval, the release of support or the waiver that was missing, and
+    the event names which. When every effect is done the remedy ends in the same append.
+38. Every step but the preview and the release of a return has a key of up to 200 characters, or 512 to try an
+    effect again or to waive it. Sent again, to either host, it stores nothing and is answered from what the
+    request is by then. Only the first step of two at once is stored: the other is 400 with the text of the event
+    store, and can be sent again with its key.
+39. An effect that Settlement or Payments has to tell of (the reserve, the refund, the settlement) cannot be
+    waived. Support can only tell of its own release, at a time it may name.
+40. The refund of a return is released while the return waits for inspection or its condition is disputed, and not
+    beside a remedy or a proposal that can still become one.
+41. Two facts of one effect and one moment are put in order by the names of what they came from. Where such a
+    name has other letters than those of ASCII the answer is 500, and nothing is stored. The TypeScript stores
+    it, and the native projection of support requests then stops at this request.
+42. A help page is confirmed for the revision that its row names, so one the policy got meanwhile still
     waits. The body is not read. One that waits for nothing is 404. Until the page has it, one more
     confirmation is stored each time it is sent, as in the TypeScript.
 

@@ -12,7 +12,7 @@ which Support states a full refund:
 
 Both run under the lease
 `projection-group:platform-operations.support-order-refund-source-projection`. The worker's native
-host knows the group as `refund-basis`. No environment lists it.
+host knows the group as `refund-basis`. Staging lists it.
 
 An amount that is no non-negative text with up to two decimals is kept as null, and so is one an
 older fact lacks. A refund that names no amount for an order leaves what the order has.

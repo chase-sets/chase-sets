@@ -145,6 +145,7 @@ async fn an_offer_is_read_from_ebays_own_addresses_and_its_sku_is_kept_apart() {
         ended: false,
         // It says "LIKE_NEW", without a grader, a grade or a certificate.
         undescribed: true,
+        unknown_quantity: None,
         blockers: Vec::new(),
     };
     assert_eq!(offers, [known]);

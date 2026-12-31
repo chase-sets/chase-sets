@@ -934,7 +934,7 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with one of its own among them and eight after them.
+    // Staging lists production's groups in the same order, with one of its own among them and eighteen after them.
     const own = [
       "collision-case",
       "inventory-supply",
@@ -945,6 +945,16 @@ describe("render platform Helm values", () => {
       "order-webhook",
       "account-closure",
       "magic-link-email",
+      "refund-basis",
+      "cancel-refund",
+      "support-refund",
+      "hold-release",
+      "payment-source",
+      "funding-source",
+      "coverage-reserve",
+      "coverage-recover",
+      "sold-quantity",
+      "quantity-claims",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -1023,7 +1033,7 @@ describe("render platform Helm values", () => {
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
     // Staging and production hand the host scheduled jobs. Production's ask no provider and send nothing
-    // themselves; one queues review reminders for the notification dispatcher, which staging hands over too.
+    // themselves; two queue email for the notification dispatcher, which staging hands over too.
     expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
@@ -1035,10 +1045,6 @@ describe("render platform Helm values", () => {
       "settlement.seller-funds-release",
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
-    ]);
-    expect(doksStagingNativeJobs).toEqual([
-      ...doksProductionNativeJobs,
-      "job:pricing.repricing-dry-run-jobs.lane-1",
       "marketplace.managed-offer-work",
       "marketplace.managed-offer-recovery",
       "payments.refund-decisions",
@@ -1059,6 +1065,13 @@ describe("render platform Helm values", () => {
       "pricing.evaluated-decision-recovery",
       "durable-jobs.retention",
       "work-signals.cleanup",
+    ]);
+    expect(new Set(doksProductionNativeJobs).size).toBe(30);
+    // Staging's own lane keeps its place, after the ten that production took first.
+    expect(doksStagingNativeJobs).toEqual([
+      ...doksProductionNativeJobs.slice(0, 10),
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      ...doksProductionNativeJobs.slice(10),
       "auth.notification-dispatcher",
       "discovery.notification-dispatcher",
       "fulfillment.notification-dispatcher",
@@ -1069,8 +1082,14 @@ describe("render platform Helm values", () => {
       "platform-operations.notification-dispatcher",
       "public-presence.notification-dispatcher",
       "settlement.notification-dispatcher",
+      "job:pricing.recommendation-jobs.lane-1",
+      "job:pricing.repricing-evaluation-jobs.lane-1",
+      "job:pricing.bulk-reprice-jobs.lane-1",
+      "job:catalog.authoring-bulk-jobs.lane-1",
+      "marketplace.unlisted-stock-work",
+      "channels-drift-reconciliation",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(41);
+    expect(new Set(doksStagingNativeJobs).size).toBe(47);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);

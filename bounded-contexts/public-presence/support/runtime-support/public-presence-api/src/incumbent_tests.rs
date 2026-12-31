@@ -3,7 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, admission, campaign, cohort, message, promo, routes, signup, standing, waitlist, waves,
+    CONTEXT, addresses, admission, analytics, campaign, cohort, joining, message, promo, referral,
+    routes, signup, standing, waitlist, waves,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -22,13 +23,18 @@ const ERRORS: &str =
 const LISTS: &str =
     include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
 
+const METRICS: &str = include_str!("../../../../../../infrastructure/observability/index.ts");
+const HOST: &str = include_str!("../../../../../../deployables/platform-api/src/main.ts");
+
 macro_rules! feature {
     ($path:literal) => {
         include_str!(concat!("../../../../features/", $path))
     };
 }
 const ARTICLES: &str = feature!("help/api/public-policy-values.ts");
+const PUBLIC: &str = feature!("help/domain/public-policy-value-whitelist.mjs");
 const ANALYTICS: &str = feature!("waitlist/api/analytics.ts");
+const EVENTS: &str = feature!("waitlist/ui/analytics.ts");
 const RUNTIME: &str = feature!("waitlist/api/runtime.ts");
 const COMMON: &str = feature!("waitlist/domain/common.ts");
 const SIGNUP: &str = feature!("waitlist/domain/domain.ts");
@@ -144,6 +150,138 @@ fn the_typescript_is_the_one_this_follows() {
             "app.post(\"/waitlist/waves/:waveNumber/admit\", async (c) => {",
             ROUTE,
             0x61b1_0601_f1f9_d209,
+        ),
+        (
+            API,
+            "app.post(\"/waitlist/referral-link/provision\", async (c) => {",
+            ROUTE,
+            0xf931_e859_e231_9cdb,
+        ),
+        (
+            RUNTIME,
+            "    async provisionReferralLink(params, context) {",
+            "\n    },\n",
+            0x19b3_d81c_1838_f06a,
+        ),
+        (
+            CODES,
+            "const publicReferralCodePattern =",
+            "\nexport type",
+            0xb147_7fb4_187b_5472,
+        ),
+        (
+            CODES,
+            "export function generateReferralLinkProvisioningId(",
+            FUNCTION,
+            0x4182_d5dc_c1d4_9110,
+        ),
+        (
+            CODES,
+            "export function normalizeReferralLinkProvisioningRequest(",
+            FUNCTION,
+            0x1805_193e_bcf5_2992,
+        ),
+        (
+            CODES,
+            "export function buildReferralLink(",
+            FUNCTION,
+            0xd79e_e88b_b433_17c6,
+        ),
+        (
+            CODES,
+            "export function createReferralLinkProvisioningReceipt(",
+            FUNCTION,
+            0x7ccf_d536_20e0_eb45,
+        ),
+        (
+            CODES,
+            "export function sha256Jcs(",
+            "",
+            0xdc0b_096a_d8f1_f073,
+        ),
+        (
+            API,
+            "app.post(\"/waitlist\", async (c) => {",
+            ROUTE,
+            0x9723_a4b2_973f_26d5,
+        ),
+        (
+            API,
+            "  const waitlistSignupRateLimiter =",
+            ");\n",
+            0x2321_fc5c_f369_8711,
+        ),
+        (
+            RUNTIME,
+            "  async function findSignup(",
+            "\n  }\n",
+            0x6033_e65e_043a_c43e,
+        ),
+        (
+            RUNTIME,
+            "    async submitWaitlistSignup(params, context) {",
+            "\n    },\n",
+            0xba41_fdad_14df_01c5,
+        ),
+        (
+            SIGNUP,
+            "function normalizeCohortQuality(",
+            FUNCTION,
+            0xd9b9_f897_0353_96c5,
+        ),
+        (
+            SIGNUP,
+            "    case \"RecordWaitlistSignup\": {",
+            "\n    case \"ProvideWaitlistCohortQuality\": {",
+            0x05c8_3ed8_ffab_46df,
+        ),
+        (
+            COMMON,
+            "export function normalizeWaitlistCommerceIntent(",
+            "\nexport function ensureIsoTimestamp(",
+            0x7509_5395_47bd_6df8,
+        ),
+        (
+            COMMON,
+            "export function normalizeSource(",
+            "\n/**",
+            0x5f7e_7f8a_39ae_a9b8,
+        ),
+        (
+            COMMON,
+            "export function normalizeReferralCode(",
+            FUNCTION,
+            0xb0e4_507b_81d9_c8bd,
+        ),
+        (
+            ADDRESS,
+            "const SIGNUP_ID_BYTES =",
+            "\nexport type",
+            0xe140_baf5_6a92_2205,
+        ),
+        (
+            ADDRESS,
+            "export function generateWaitlistSignupId(",
+            FUNCTION,
+            0x4b38_b41f_caa1_a2b1,
+        ),
+        (
+            ADDRESS,
+            "export function generateWaitlistAnswersKey(",
+            FUNCTION,
+            0x0a53_71e3_d7f7_92e7,
+        ),
+        (
+            CODES,
+            "export function generatePublicReferralCode(",
+            FUNCTION,
+            0x6073_8d29_ca50_e0d5,
+        ),
+        (
+            CODES,
+            "export function publicReferralCodeReservationStreamId(",
+            FUNCTION,
+            0x7e70_49f7_6ca6_ade2,
         ),
         (
             API,
@@ -422,6 +560,60 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0xb3fb_1f97_1f82_6e34,
         ),
+        (
+            ARTICLES,
+            "export const PUBLIC_POLICY_PROPAGATION_SECONDS =",
+            "",
+            0x4886_2b22_f871_1745,
+        ),
+        (
+            PUBLIC,
+            "export const publicPolicyValueWhitelist = [",
+            "",
+            0x6553_5b55_a758_b103,
+        ),
+        (
+            RESOLVER,
+            "export function createFreshPolicyWindowSource<",
+            FUNCTION,
+            0x320d_f092_d936_25b6,
+        ),
+        (
+            ANALYTICS,
+            "export type WaitlistAnalyticsPayload =",
+            "}>;\n",
+            0x0328_d3b3_9949_9010,
+        ),
+        (
+            ANALYTICS,
+            "app.post(\"/analytics/waitlist\", async (c) => {",
+            ROUTE,
+            0x726b_712d_fdc1_cdee,
+        ),
+        (
+            ANALYTICS,
+            "export function parseWaitlistAnalyticsPayload(",
+            "",
+            0x3dc2_fe3e_4749_e2d4,
+        ),
+        (
+            METRICS,
+            "export function publicPresenceWaitlistAnalyticsAttributes(",
+            FUNCTION,
+            0xe144_a97a_bcc1_a318,
+        ),
+        (
+            METRICS,
+            "function boundedMetricLabel(",
+            FUNCTION,
+            0x52df_9c09_27c4_b53c,
+        ),
+        (
+            HOST,
+            "const waitlistAnalyticsRecorder = {",
+            "\n  };\n",
+            0x8018_9679_3b7d_9f0f,
+        ),
         (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
         (
             LISTS,
@@ -487,12 +679,7 @@ const PARTS: [(&str, &str, &str); 6] = [
 ];
 
 /// What is left to the TypeScript. The README says why.
-const LEFT: [&str; 4] = [
-    "GET /api/public-presence/policy-values",
-    "POST /api/public-presence/admin/waitlist/referral-link/provision",
-    "POST /api/public-presence/analytics/waitlist",
-    "POST /api/public-presence/waitlist",
-];
+const LEFT: [&str; 0] = [];
 
 /// What a function registers below `base`, each with its method, and with its parameters as a rule writes
 /// them.
@@ -628,6 +815,8 @@ fn a_read_waits_for_what_the_context_names() {
             "/api/public-presence/admin/waitlist/waves/{waveNumber}/admit" => {
                 Access::Permission("public-presence.manage")
             }
+            // Its handler asks for the permission, and says of a refusal too that nobody keeps it.
+            "/api/public-presence/admin/waitlist/referral-link/provision" => Access::Optional,
             _ if is_for_staff => Access::Permission("public-presence.view"),
             _ => Access::Open,
         };
@@ -701,6 +890,7 @@ fn a_signup_is_refused_with_the_same_words() {
         "\n    },\n",
     );
     let route = part(API, "app.post(\"/waitlist/waves/", ROUTE);
+    let makes = part(API, "app.post(\"/waitlist/referral-link/", ROUTE);
     let store = include_str!("../../../../../../infrastructure/event-core-postgres/event-store.ts");
     for (source, words) in [
         (&*tells, cohort::UNMATCHED),
@@ -708,14 +898,65 @@ fn a_signup_is_refused_with_the_same_words() {
         (&*decided, admission::NOBODY),
         (&*decided, admission::CHECK),
         (&*decided, admission::ELSEWHERE),
+        (COMMON, joining::NO_EMAIL),
+        (COMMON, joining::NO_ROLE),
+        (COMMON, joining::NO_INTEREST),
+        (&*decided, joining::NOT_JOINED),
+        (&*decided, joining::RECORDED),
+        (&*decided, joining::UPDATED),
+        (RUNTIME, joining::CODE_RESERVED),
+        (RUNTIME, joining::CODE_ISSUED),
         (&*decided, signup::PROVIDED),
         (&*decided, signup::ADMITTED),
         (&*admits, admission::TOO_FEW),
         (&*admits, admission::NOT_READY),
         (&*route, admission::NO_WAVE),
+        (&*makes, referral::NO_PROOF),
+        (&*makes, referral::NOT_MADE),
+        (RUNTIME, referral::PROVISIONED),
+        (CODES, referral::VERSION),
         (store, signup::BEHIND),
     ] {
         assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
+/// What a visitor can have done, and how it is counted and logged.
+#[test]
+fn what_a_visitor_did_is_told_in_the_same_words() {
+    let events = part(EVENTS, "export const waitlistAnalyticsEventNames =", "];");
+    assert!(quoted(&events).eq(analytics::EVENTS));
+    let counted = part(
+        METRICS,
+        "export function publicPresenceWaitlistAnalyticsAttributes(",
+        FUNCTION,
+    );
+    let named = counted.split("event.").skip(1);
+    let named = named.map(|rest| rest.split(')').next().unwrap());
+    let labels = analytics::LABELS;
+    assert!(named.eq(["event"].into_iter().chain(labels.map(|(name, _)| name))));
+    let told = part(
+        EVENTS,
+        "export const waitlistAnalyticsLabels = {",
+        "} as const",
+    );
+    assert_eq!(told.matches(": [").count(), labels.len());
+    for (name, known) in labels {
+        let said = part(&told, &format!("  {name}: ["), "],\n");
+        assert!(quoted(&said).eq(known.iter().copied()), "{name}");
+    }
+    let told = part(HOST, "const waitlistAnalyticsRecorder = {", "\n  };\n");
+    for (source, words) in [
+        (ANALYTICS, analytics::REFUSED),
+        (ANALYTICS, analytics::OTHER),
+        (METRICS, analytics::COUNTED),
+        (&*told, analytics::LOGGED),
+        (&*told, analytics::SAID),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+    for name in analytics::SOURCES {
+        assert!(told.contains(&format!("{name}: event.{name},")), "{name}");
     }
 }
 
@@ -728,9 +969,26 @@ fn the_numbers_are_those_of_the_typescript() {
     assert_eq!(names("WAITLIST_GAMES"), campaign::GAMES);
     assert_eq!(names("WAITLIST_INVENTORY_SIZES"), campaign::SIZES);
     assert_eq!(given(COMMON, "WAITLIST_REFERRAL_GOAL ="), standing::GOAL);
+    let limit = "ANALYTICS_RATE_LIMIT_MAX =";
+    assert_eq!(given(ANALYTICS, limit), i64::from(addresses::DONE));
+    assert!(ANALYTICS.contains("ANALYTICS_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;"));
+    assert_eq!(addresses::WINDOW_MS, 10 * 60 * 1000);
     let bucket = given(COMMON, "export const WAITLIST_COUNTER_DISPLAY_BUCKET =");
     assert_eq!(bucket, waitlist::BUCKET);
     assert_eq!(given(RUNTIME, "WAITLIST_COUNTER_CACHE_TTL_MS ="), 60_000);
+    let tries = given(RUNTIME, "const REFERRAL_WRITE_ATTEMPT_LIMIT =");
+    assert_eq!(usize::try_from(tries), Ok(referral::TRIES));
+    let allowed = part(COMMON, "const allowedInterests =", "]);");
+    let mut interests: Vec<&str> = quoted(&allowed).collect();
+    interests.sort_unstable();
+    assert_eq!(interests, joining::INTERESTS);
+    let (surface, limit) = routes::JOINING;
+    assert!(API.contains(&format!(
+        "WAITLIST_SIGNUP_RATE_LIMIT_SURFACE = \"{surface}\";"
+    )));
+    assert_eq!(given(API, "const RATE_LIMIT_MAX ="), i64::from(limit.max));
+    assert!(API.contains("const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;"));
+    assert_eq!(limit.window_ms, 10 * 60 * 1000);
     let bar = part(BAR, "export const WAVE_ONE_ADMISSION_BAR:", "});");
     for (name, wanted) in [
         ("minQualifiedSellers:", campaign::QUALIFIED_SELLERS),

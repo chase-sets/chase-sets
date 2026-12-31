@@ -16,6 +16,7 @@ const listing = "/account/listings/preview";
 const readiness = "/account/listings/evidence-readiness/preview";
 const standard = "/terms/public-standard/listing-preview";
 const noPrice = "listing_command_rejected";
+const belowFee = "listing_price_below_fee";
 
 /** Each question of the standard terms comes from an address of its own, but for those that are counted. */
 let asked = 0;
@@ -109,9 +110,9 @@ export async function quotes(bench: Bench) {
     await held(bench, [schedule(1)]);
     for (const [price, is] of prices) {
       const [name, question] = [`a listing at ${JSON.stringify(price)}`, ask(bench, listing, priced(price))];
+      if (is) await compare.same(name, 200, question);
       // The least the terms cost is more than a cent.
-      if (is || price === "0.05") await compare.same(name, is ? 200 : 500, question);
-      else await refused(bench, name, noPrice, question);
+      else await refused(bench, name, price === "0.05" ? belowFee : noPrice, question);
     }
     for (const [n, body] of silent.entries())
       await refused(bench, `a listing at nothing ${n}`, whyNot(body, noPrice), ask(bench, listing, body));
@@ -178,7 +179,6 @@ export async function withoutTerms(bench: Bench) {
     ["a founder without an agreement", [schedule(1)], known(window)],
     ["a founder whose agreement costs", [schedule(1), agreement(1, accounts.owner)], known(window)],
     ["a share over the whole", [schedule(1, { marketplaceSalesFeePercentageBps: 10_001 })], accountRows],
-    ["a fee over the price", [schedule(1, { marketplaceSalesFeeFixedAmount: "11.00" })], accountRows],
     ["a fee that is none", [schedule(1, { marketplaceSalesFeeFixedAmount: "free" })], accountRows],
     ["a share that is none", [schedule(1, { marketplaceSalesFeePercentageBps: "half" })], accountRows],
     ["a seller nobody knows", [schedule(1)], []],
@@ -187,6 +187,21 @@ export async function withoutTerms(bench: Bench) {
     await compare.same(name, 500, ask(bench, listing, priced("10.00")));
     await refused(bench, `${name}, at no price`, noPrice, ask(bench, listing, priced("ten")));
   }
+  // A fee may take all of a price, but no more than that. Whoever may not sell is not told of a fee.
+  const costly = schedule(1, { marketplaceSalesFeePercentageBps: 0, marketplaceSalesFeeFixedAmount: "10.00" });
+  await held(bench, [costly]);
+  for (const [door, question] of [
+    ["a listing", (price: string) => ask(bench, listing, priced(price))],
+    ["the standard terms", (price: string) => anyone(bench, priced(price))],
+  ] as const) {
+    const name = `${door} that leaves nothing`;
+    says(bench, name, await compare.same(name, 200, question("10.00")), { seller_net_unit_amount: "0.00" });
+    await refused(bench, `${door} below its fee`, belowFee, question("9.99"));
+  }
+  await held(bench, [costly, agreement(1, accounts.owner, { marketplaceSalesFeeFixedAmount: "11.00" })]);
+  await refused(bench, "a listing below the fee of an agreement", belowFee, ask(bench, listing, priced("10.00")));
+  await held(bench, [costly], known({ status: "suspended" }));
+  await compare.same("a suspended seller below the fee", 500, ask(bench, listing, priced("9.99")));
 }
 
 /** Sellers Commercial Terms has not heard of yet, by their own events. */
@@ -240,8 +255,8 @@ export async function standardTerms(bench: Bench) {
   await held(bench, [schedule(1), agreement(1, accounts.owner)], []);
   for (const [price, is] of prices) {
     const [name, question] = [`the standard terms at ${JSON.stringify(price)}`, anyone(bench, priced(price))];
-    if (is || price === "0.05") await compare.same(name, is ? 200 : 500, question);
-    else await refused(bench, name, noPrice, question);
+    if (is) await compare.same(name, 200, question);
+    else await refused(bench, name, price === "0.05" ? belowFee : noPrice, question);
   }
   for (const [n, body] of silent.entries())
     await refused(bench, `the standard terms at nothing ${n}`, whyNot(body, noPrice), anyone(bench, body));

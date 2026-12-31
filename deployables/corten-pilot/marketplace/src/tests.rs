@@ -64,6 +64,8 @@ struct Stand {
     /// intent that prepared it.
     batches: Arc<Mutex<HashMap<String, (String, Value)>>>,
     printings: Printings,
+    /// How many more reads of a new item's supply find Marketplace behind it.
+    supply_behind: Arc<Mutex<usize>>,
 }
 
 /// What Discovery answers a page that asks which printings its items are.
@@ -1736,9 +1738,10 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 /// started with other details.
 ///
 /// Pay now with a card the page took (a `confirmationTokenId`): `chk_3ds`'s issuer asks for 3-D
-/// Secure, `chk_declined`'s card is declined, and `chk_startlost`'s Payments cannot tell whether
-/// it started (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a
-/// session's payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
+/// Secure, `chk_declined`'s card is declined, `chk_notsent`'s payment is refused without a reason
+/// (`payment_creation_rejected`), and `chk_startlost`'s Payments cannot tell whether it started
+/// (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a session's
+/// payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
 /// Pay now went and `chk_ordered_paid`; `chk_ordered_unsure` cannot tell; any other has none.
 ///
 /// `chk_cart_2x1` was started from a cart of two and one (`cart_version`): once the cart holds
@@ -2019,6 +2022,9 @@ fn checkout_sessions(
             json!({ "payment_id": "pay_1", "payment_authentication_url": "https://hooks.stripe.com/3d_secure_2/authenticate/pay_1" }),
         ),
         "confirm" if id == "chk_declined" => refusal(StatusCode::BAD_REQUEST, "payment_declined", "Your card was declined."),
+        "confirm" if id == "chk_notsent" => {
+            refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected.")
+        }
         "confirm" if id == "chk_startlost" => refusal(StatusCode::CONFLICT, "payment_start_ambiguous", "Payment is in progress."),
         // Confirm made the order, but Payments could not see it yet (Checkout's 409 with the
         // metadata of the writes it made, `paymentStartPendingFromMissingOrder`).
@@ -2336,6 +2342,21 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         "pay_bank" | "pay_bank_new" => {
             payment["payment_method_category"] = json!("bank-account");
             payment["order_ids"] = json!([if id == "pay_bank" { "ord_bank" } else { "ord_pay" }]);
+        }
+        // Paid from a bank account the buyer typed in, which waits for its small deposits: two told by
+        // their amounts, or one told by its code, with no day named. `pay_deposits_bad` names no page
+        // a browser may open.
+        "pay_deposits" | "pay_deposit_code" | "pay_deposits_bad" => {
+            payment["payment_method_category"] = json!("bank-account");
+            payment["order_ids"] = json!(["ord_bank"]);
+            payment["processor_status"] = json!("requires_action");
+            let code = id == "pay_deposit_code";
+            payment["buyer_action"] = json!({
+                "kind": "confirm-bank-deposits",
+                "deposit_type": if code { "descriptor-code" } else { "amounts" },
+                "arrives_at": if code { json!(null) } else { json!("2026-11-02T12:00:00.000Z") },
+                "url": if id == "pay_deposits_bad" { "javascript:alert(1)" } else { "https://payments.stripe.com/microdeposit/pi_1" },
+            });
         }
         // By card for orders whose deadlines differ, one of them unreadable, retried before Ordering
         // heard of it, cancelled, or with its time to pay over.
@@ -17422,6 +17443,14 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
     let query = uri.query().unwrap_or_default();
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     match (method.as_str(), path) {
+        ("GET", SUPPLY) if waits_for(headers).is_some() && *stand.supply_behind.lock().unwrap() > 0 => {
+            *stand.supply_behind.lock().unwrap() -= 1;
+            Some(refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "projection_freshness_timeout",
+                "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
+            ))
+        }
         ("GET", SUPPLY) => {
             let items = match query.split('&').find_map(|p| p.strip_prefix("inventoryItemId=")) {
                 Some(id @ ("inv_late" | "inv_missing")) => vec![supply_item(id, "Late box", true)],
@@ -21335,7 +21364,7 @@ fn policy_preview(terms: &Value) -> Value {
 /// `bop_ended` stopped, for the addresses that open them; `bop_far` is active over it and `off_far`,
 /// which no list reaches. The lists are read with `off_open` at version 3, except `offers_dark`'s,
 /// which fail (503). A new policy's create answers its draft at 1 and its preview (`policy_preview`),
-/// unless the adjustment is -25% (`stale_preview`); `bop_new1` reads as that draft at 2, over
+/// unless the adjustment is -25% (`stale_preview`) or -24% (more offers than fit); `bop_new1` reads as that draft at 2, over
 /// `off_open` at -2% capped at 18.00. Authorize makes it active at 3, and Pause on `bop_live`
 /// answers it paused at 4. Stop on `bop_lost` and `bop_dark` has no answer (502): `bop_lost`'s
 /// attempt is found committed at 9, where the policy reads stopped, and `bop_dark`'s is not found.
@@ -21407,6 +21436,9 @@ fn offer_policies(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 "CreateBuyerOfferPolicy" => Json(offer_policy(id, "draft", 1, None, None)).into_response(),
                 "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2500 => {
                     refusal(StatusCode::CONFLICT, "stale_preview", "The preview is stale.")
+                }
+                "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2400 => {
+                    refusal(StatusCode::BAD_REQUEST, "validation_failed", "Too many offers.")
                 }
                 "PreviewBuyerOfferPolicy" => {
                     Json(offer_policy(id, "draft", 2, None, Some(policy_preview(&sent["terms"])))).into_response()
@@ -21578,6 +21610,11 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("The offer or its Market Price changed while you were looking."), "{html}");
     assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="25""#), "{html}");
+    // More offers than fit one policy: said so, and the choice kept to be made smaller.
+    let (status, _, html) = pilot.send(post(here, "trader", &preview("24"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("too many offers for one automatic price, so nothing was changed."), "{html}");
+    assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="24""#), "{html}");
     // More than 25% below is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
     let (status, _, html) = pilot.send(post(here, "trader", &preview("30"), false)).await;
@@ -26354,6 +26391,15 @@ async fn pay_now_with_a_new_card_goes_to_the_issuers_check_or_says_it_was_declin
     let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_declined", "payer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Your card was declined."), "{html}");
+
+    // Payments refused to make the payment and gave no reason a buyer can use: the page says what
+    // that means for them, and takes a card again.
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_notsent", "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Your payment didn’t go through and nothing was charged."), "{html}");
+    assert!(!words.contains("Payment creation was rejected"), "{html}");
+    assert!(html.contains("card-entry-part"), "{html}");
 }
 
 #[tokio::test]
@@ -26453,6 +26499,33 @@ async fn a_payments_deadline_is_the_one_its_orders_are_cancelled_at() {
     let pilot = Pilot::new().await;
     pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.starts_with(PURCHASES_API)));
+}
+
+#[tokio::test]
+async fn a_payment_from_a_typed_in_bank_account_asks_for_its_deposits_and_not_for_the_payment_again() {
+    let pilot = Pilot::new().await;
+    for (payment, how, day) in [
+        ("pay_deposits", "enter their amounts on Stripe’s page", Some("Expected by Nov 2, 2026.")),
+        ("pay_deposit_code", "enter the code from its description", None),
+    ] {
+        let account = pilot.send(get(&format!("/account/payments/{payment}"), Some("payer"))).await;
+        let guest = pilot.send(as_guest(Method::GET, &format!("/checkout/payments/{payment}"), "")).await;
+        for (status, _, html) in [account, guest] {
+            assert_eq!(status, StatusCode::OK, "{payment}: {html}");
+            let page = text(&html);
+            assert!(page.contains("Confirm your bank account") && page.contains(how), "{payment}: {page}");
+            assert!(page.contains("Waiting for you to confirm your bank account"), "{payment}: {page}");
+            assert!(html.contains(r#"href="https://payments.stripe.com/microdeposit/pi_1""#), "{payment}: {html}");
+            assert!(!html.contains("data-payment-entry"), "{payment} is already made: {html}");
+            match day {
+                Some(day) => assert!(page.contains(day), "{payment}: {page}"),
+                None => assert!(!page.contains("Expected by"), "{payment}: {page}"),
+            }
+        }
+    }
+    // An address that is not a web page is never a link.
+    let (_, _, html) = pilot.send(get("/account/payments/pay_deposits_bad", Some("payer"))).await;
+    assert!(!html.contains("javascript:alert"), "{html}");
 }
 
 /// A GET of a payment's status part as the runtime sends it (`corten: action`), for `session`.
@@ -35887,7 +35960,11 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(
             Json(json!({
                 "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
-                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows,
+                "legacy":{"census":"complete","adoptable":0,"rows":[
+                    {"title":"Unmoved two","quantity":2,"priceUsd":"8.00","certificate":"888","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null},
+                    {"title":"Unmoved unsaid","quantity":null,"priceUsd":"8.00","certificate":"889","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null}
+                ]}
             }))
             .into_response(),
         );
@@ -38369,7 +38446,7 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
 }
 
 /// Why Channels says that a listing it read can't be managed, and what the seller reads for it.
-const UNMANAGED: [(&str, &str); 16] = [
+const UNMANAGED: [(&str, &str); 17] = [
     ("format", "Chase Sets can only manage fixed-price listings."),
     ("marketplace", "Listed on another eBay site."),
     ("on-hold", "eBay is reviewing this listing."),
@@ -38377,7 +38454,8 @@ const UNMANAGED: [(&str, &str); 16] = [
     ("ended", "This listing isn’t active on eBay."),
     ("inactive", "This listing isn’t active on eBay."),
     ("price", "Give it a fixed price in US dollars"),
-    ("quantity", "Set the quantity available in Seller Hub"),
+    ("quantity", "eBay hasn’t told us how many are left. Check again in a few minutes. If this stays, contact support."),
+    ("quantity-missing", "eBay hasn’t told us how many are left."),
     ("copies", "Set the quantity available in Seller Hub"),
     ("sold-out", "Set the quantity available in Seller Hub"),
     ("grader", "Add the grader, grade and certificate number"),
@@ -38403,6 +38481,11 @@ async fn an_ebay_listing_that_cannot_be_managed_says_why() {
         assert!(words[from..at].contains(said), "{why}: {}", &words[from..at]);
         from = at + title.len();
     }
+    // One still outside the Inventory API can be corrected in Seller Hub, unless eBay gives no number for it either.
+    let (two, unsaid) = words[from..].split_once("Unmoved unsaid").unwrap_or_else(|| panic!("{words}"));
+    let (_, two) = two.split_once("Unmoved two").unwrap_or_else(|| panic!("{words}"));
+    assert!(two.contains("Set the quantity available in Seller Hub"), "{two}");
+    assert!(unsaid.contains("eBay hasn’t told us how many are left.") && !unsaid.contains("Set the quantity"), "{unsaid}");
 }
 
 #[tokio::test]
@@ -39128,8 +39211,51 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     }
     let (status, headers, _) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), "1"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], "/account/listings/new?inventoryItemId=inv_new&priceAmount=1.00");
+    assert_eq!(headers[header::LOCATION], "/account/listings/new?inventoryItemId=inv_new&priceAmount=1.00&quantityCap=1");
     assert_eq!((pilot.writes().len(), pilot.stand.listings.lock().unwrap().len()), (writes + 3, 1));
+}
+
+/// Adds a slab from its eBay listing while Marketplace is behind for `behind` reads of the new item: where
+/// the seller lands, how often the item was read, and the drafts sent.
+async fn add_slab_while_marketplace_is_behind(pilot: &Pilot, behind: usize) -> (String, usize, usize) {
+    *pilot.stand.supply_behind.lock().unwrap() = behind;
+    let check = "/account/channels/ebay/ebay_slabs/listings";
+    let (_, _, html) = pilot.send(get(check, Some("slab_lister"))).await;
+    let links = slab_links(&html);
+    let form = format!(
+        "inventoryMutationAttemptId={}&{}&catalogItemId=cat_slab&option.dim_form=slab&option.dim_company=psa\
+         &option.dim_grade=mint&storageLocationId=loc_main",
+        new_attempt(),
+        links[0].split_once('?').unwrap().1,
+    );
+    let (status, headers, html) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let read = format!("{SUPPLY}?inventoryItemId=inv_new&limit=1&offset=0");
+    let reads = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == read).count();
+    (headers[header::LOCATION].to_str().unwrap().to_owned(), reads, create_calls(pilot))
+}
+
+#[tokio::test]
+async fn a_slab_gets_its_draft_once_marketplace_has_caught_up_with_it() {
+    let pilot = Pilot::new().await;
+    let (to, reads, drafts) = add_slab_while_marketplace_is_behind(&pilot, 2).await;
+    assert!(to.contains("/account/channels/ebay/ebay_slabs/listings?added=14800123&afterWrite="), "{to}");
+    assert_eq!((reads, drafts), (3, 1), "asked again until it has the item, then one draft");
+    assert_eq!(pilot.stand.listings.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_slab_marketplace_never_catches_up_with_goes_to_create_listing_with_what_is_known() {
+    let pilot = Pilot::new().await;
+    let (to, reads, drafts) = add_slab_while_marketplace_is_behind(&pilot, usize::MAX).await;
+    assert_eq!(to, "/account/listings/new?inventoryItemId=inv_new&priceAmount=45.00&quantityCap=1");
+    assert_eq!((reads, drafts), (4, 0), "it gives up, and no draft was sent");
+    // The page it lands on keeps the price and the quantity.
+    *pilot.stand.supply_behind.lock().unwrap() = 0;
+    let (status, _, html) = pilot.send(get(&to, Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(control(&html, "quantityCap").contains(r#" value="1""#), "{html}");
+    assert!(control(&html, "priceAmount").contains(r#" value="45.00""#), "{html}");
 }
 
 #[tokio::test]

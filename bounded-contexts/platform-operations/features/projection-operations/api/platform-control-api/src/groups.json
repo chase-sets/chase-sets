@@ -1572,7 +1572,7 @@
     "isTruncated": false,
     "isRequired": false,
     "sources": ["pricing"],
-    "tables": [],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
     "subscriptions": [
       {
         "key": "platform-policy-document-projection:pricing:v1",
