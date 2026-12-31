@@ -356,6 +356,23 @@ impl Reapplied<'_> {
     }
 }
 
+/// `enqueueIntegrationJob` of an import that no sync asked for. The worker finds out what there is.
+pub async fn import(of: &Asked<'_>, scope: &Value, snapshot: &Value) -> Result<Value, Stop> {
+    let queued = Queued {
+        kind: "import",
+        payload: json!({
+            "action": "import",
+            "scope": scope,
+            "syncRunId": null,
+            "profileSnapshot": snapshot,
+            "reapplyProfileMode": null,
+        }),
+        total: 0,
+        units: vec![],
+    };
+    IMPORTS.add(of.db, of.caller, of.trace, &queued).await
+}
+
 /// What becomes of every candidate of a scope that still needs it.
 #[derive(Debug, PartialEq)]
 struct Scoped {
