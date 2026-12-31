@@ -94,7 +94,6 @@ describe("cleanup-authority-inventory-host-capability", () => {
       }
       // A real function, not a placeholder object.
       expect(typeof ordering.orders.cleanupAuthority.observeBuyerOrderCleanupAuthority).toBe("function");
-      expect(typeof ordering.orders.cleanupAuthority.observeEvidenceWindowSourceCleanupAuthority).toBe("function");
       expect(runtime.mountedContexts.map((entry) => entry.contextName)).toContain("inventory");
     } finally {
       await closePlatformApiPools(pools);

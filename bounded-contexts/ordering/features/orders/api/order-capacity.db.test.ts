@@ -27,7 +27,6 @@ import { buildOrderingFulfillmentCancellationProjectionHandlers } from "../integ
 import { createAccountSaleOrderRoutes } from "./route";
 import { orderingOrderSchemaMigrations } from "../read-model/schema";
 import { claimOrderSource, compensatePendingOrderSourceClaim, getOrderSourceClaim } from "./order-source-claims";
-import { bindEvidenceWindowSource } from "./evidence-window-source-release";
 import {
   context,
   createCheckpointStore,
@@ -605,8 +604,8 @@ describeDb("ordering seller order capacity db", () => {
     await expect(runtime(failing).createOrdersFromCheckout(checkout(), context)).rejects.toThrow("signal failed");
     expect(await snapshot()).toEqual(beforeRetry);
     await Promise.all([
-      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcileCompensatedSeller),
-      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcileCompensatedSeller),
+      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller),
+      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller),
       runtime().createOrdersFromCheckout(
         { ...checkout("chk_other"), buyerAccountId: "acc_other" as AccountId },
         context,
@@ -622,13 +621,7 @@ describeDb("ordering seller order capacity db", () => {
       { source_reference_id: "chk_other", buyer_account_id: "acc_other", status: "claimed" },
     ]);
     expect((await signalTypes(store)).at(-1)).toBe("ordering.seller-capacity.reached");
-    await compensatePendingOrderSourceClaim(
-      pools.ordering,
-      claim,
-      async () => false,
-      false,
-      reconcileCompensatedSeller,
-    );
+    await compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller);
     expect(await snapshot()).toEqual(after);
   });
 
@@ -848,55 +841,9 @@ describeDb("ordering seller order capacity db", () => {
     expect(after.sources).toEqual([expect.objectContaining({ status: "pending" })]);
     expect(after.usage).toEqual([expect.objectContaining({ day_quantity: 1, customer_account_quantity: 1 })]);
     const claim = (await getOrderSourceClaim(pools.ordering, "cart-checkout", "chk_failed"))!;
-    await compensatePendingOrderSourceClaim(
-      pools.ordering,
-      claim,
-      async () => false,
-      false,
-      reconcileCompensatedSeller,
-    );
+    await compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller);
     expect(await openClaimCount(pools.ordering, "acc_lst_a")).toBe(0);
     expect((await snapshot()).sources).toEqual([]);
-  });
-
-  it("AC2 refuses ordinary compensation for governed sources without changing their observed facts", async () => {
-    const source = {
-      sourceType: "cart-checkout" as const,
-      sourceReferenceId: "chk_governed",
-      buyerAccountId: context.audit.forAccountId,
-      orderIds: ["ord_governed" as OrderId],
-    };
-    await bindEvidenceWindowSource(pools.ordering, {
-      sourceIdentity: source,
-      windowId: "abcdef0123456789abcdef0123456789",
-      subInvocation: "2a",
-      windowOpenedAt: new Date().toISOString(),
-    });
-    await claimOrderSource(pools.ordering, source, true, true);
-    await claimSellerOrderCapacity(
-      pools.ordering,
-      [{ sellerAccountId: "acc_seller", orderIds: source.orderIds }],
-      undefined,
-      source,
-    );
-    const before = await snapshot();
-    const observedBefore = await runtime().evidenceWindowSources.observe(source);
-    expect(observedBefore).toMatchObject({
-      outcome: "owed",
-      surfaces: { sourceClaim: "owed", capacityAndSellerSignals: "owed" },
-    });
-    await compensatePendingOrderSourceClaim(
-      pools.ordering,
-      source,
-      async () => false,
-      true,
-      async () => {
-        throw new Error("must not signal");
-      },
-    );
-    expect(await snapshot()).toEqual(before);
-    expect(await runtime().evidenceWindowSources.observe(source)).toEqual(observedBefore);
-    expect(await openClaimCount(pools.ordering, "acc_seller")).toBe(1);
   });
 
   it("migrates pending and created sources and reapplies the compensating status constraint", async () => {

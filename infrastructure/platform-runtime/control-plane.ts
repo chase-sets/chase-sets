@@ -1,7 +1,6 @@
 import { SCHEMA_MIGRATIONS_TABLE } from "@chase-sets/bounded-context-runtime";
 import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
-import { EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN } from "./evidence-window-journal-principal";
 import { platformUcpRuntimeSchemaSql } from "./ucp";
 import { platformWorkSignalStoreSchemaSql } from "./work-signal-store";
 import { evidenceWindowProviderWriteSchemaSql } from "./evidence-window-provider-write";
@@ -20,11 +19,9 @@ export {
   createEvidenceWindowCorrelation,
   createNullEvidenceWindowCorrelation,
   createPostgresEvidenceWindowRegistration,
-  createPostgresEvidenceWindowById,
   EvidenceWindowRegistrationError,
   type EvidenceWindowCorrelation,
   type EvidenceWindowCurrent,
-  type EvidenceWindowById,
   type EvidenceWindowRegistration,
   type EvidenceWindowRegistrationErrorCode,
 } from "./evidence-window-registration";
@@ -595,7 +592,7 @@ export const platformControlPlaneSchemaMigrations: readonly PlatformControlPlane
       `CREATE OR REPLACE FUNCTION evidence_window_refuse_journal_principal_write() RETURNS trigger
 LANGUAGE plpgsql AS $function$
 BEGIN
-  IF current_user ~ '${EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN}' THEN
+  IF current_user ~ '^evidence_window_journal_[1-9][0-9]{0,19}_[1-9][0-9]{0,5}$' THEN
     RAISE EXCEPTION 'evidence-window-journal-principal-write-refused' USING ERRCODE = '42501';
   END IF;
   RETURN NULL;
