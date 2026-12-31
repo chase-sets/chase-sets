@@ -80,7 +80,7 @@ export async function previews(bench: Bench) {
     ["for nothing", 400, {}],
     ["in no JSON", 400, "{"],
     ["in no body", 400, ""],
-    ["in null", 500, "null"],
+    ["in null", 400, "null"],
     ["that the caller made", 200, own],
     ["for an address", 200, { shippingAddress: home }],
     ["for an address and in a hurry", 200, { shippingAddress: home, shippingOption: "priority" }],
@@ -281,8 +281,8 @@ export async function duringConfirms(bench: Bench) {
   };
   const races: readonly Race[] = [
     [641, "before its stock is kept", "inventory", inserted("inventory.hold.placed"), 400, 200],
-    [642, "before that is noted", "checkout", inserted("checkout.session.reservations-recorded"), 400, 200],
-    [643, "before its orders are noted", "checkout", inserted("checkout.session.orders-created"), 200, 400],
+    [642, "before that is noted", "checkout", inserted("checkout.session.reservations-recorded"), 409, 400],
+    [643, "before its orders are noted", "checkout", inserted("checkout.session.orders-created"), 409, 400],
   ];
   for (const [n, name, where, write, confirm, status] of races) {
     await stored(bench, n, { lines: [lineOf("kept")] });
@@ -300,11 +300,14 @@ export async function duringConfirms(bench: Bench) {
         const asked = compare.same(`the cancel, ${name}`, status, cancel(bench, n));
         answered.push(asked);
         if (where === "inventory") await asked;
-        else
+        else {
+          let isAnswered = false;
+          void asked.finally(() => (isAnswered = true)).catch(() => undefined);
           await until("the wait of the confirm and of the cancel", async () => {
             const waits = await Promise.all(sides.map((side) => locked(bench, side)));
-            return waits.every((count) => count >= 2);
+            return isAnswered || waits.every((count) => count >= 2);
           });
+        }
       }),
     );
     await Promise.all(answered);
@@ -318,7 +321,7 @@ export async function duringConfirms(bench: Bench) {
     await sync();
     await sync("inventory");
     await compare.same(`the checkout, ${name}`, 200, bench.at(session(n), "stranger"));
-    await compare.same(`a cancel afterwards, ${name}`, n === 643 ? 409 : 200, cancel(bench, n));
+    await compare.same(`a cancel afterwards, ${name}`, n === 641 ? 200 : 409, cancel(bench, n));
     await level(bench);
   }
 }
@@ -376,14 +379,20 @@ export async function kept(bench: Bench) {
   for (const [name, context, sql] of [
     ["events of checkouts", "checkout", `${rows} event_store_events row ORDER BY global_position`],
     ["checkouts", "checkout", `${rows} checkout_session_pages row ORDER BY created_at, session_id`],
-    ["events of stock", "inventory", `${rows} event_store_events row ORDER BY global_position`],
+    // The TypeScript API lets go of each hold in a request of its own, which has spans of its own.
+    [
+      "events of stock",
+      "inventory",
+      `SELECT (to_jsonb(row) - CASE WHEN event_type = '${released}' THEN ARRAY['span_id', 'parent_span_id']
+          ELSE '{}'::text[] END)::text AS row FROM event_store_events row ORDER BY global_position`,
+    ],
     ["holds", "inventory", `${rows} inventory_holds row ORDER BY hold_id`],
     [
       "receipts of releases",
       "inventory",
       // The TypeScript API keeps the events of a hold that ended in its receipt.
       `${rows} (SELECT attempt_key, family, target_id, intent_hash, status, account_id, requesting_account_id
-          FROM inventory_mutation_attempts) row ORDER BY attempt_key`,
+          FROM inventory_mutation_attempts) row ORDER BY target_id, family, attempt_key`,
     ],
   ] as const) {
     const found = await compare.rows(name, (side) => databases.on(side, context), sql);

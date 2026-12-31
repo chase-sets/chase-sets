@@ -36,7 +36,8 @@ export async function told(
 ): Promise<Answers> {
   const answers = await bench.compare.same(name, status, ask, { door });
   const { text } = answers.typescript;
-  bench.compare.note(name, text.includes(word) ? null : `does not say ${word}: ${text.slice(0, 300)}`);
+  const near = Math.max(text.indexOf(`"deliveredQuote"`), 0);
+  bench.compare.note(name, text.includes(word) ? null : `does not say ${word}: ${text.slice(near, near + 900)}`);
   return answers;
 }
 const idOf = (answers: Answers) => answers.typescript.json<Begun>().session_id;
@@ -169,7 +170,7 @@ export async function ofCarts(bench: Bench) {
   for (const [name, body, word] of [
     ["that was judged otherwise", { source: { ...source, readinessSnapshotId: "x" } }, "readiness_snapshot_stale"],
     ["of another revision", { source: { ...source, readinessSourceRevision: "x" } }, "readiness_snapshot_stale"],
-    ["that is sent as nobody offers", { source, shippingOption: "drone" }, "invalid"],
+    ["that is sent as nobody offers", { source, shippingOption: "drone" }, "shipping_option_unavailable"],
   ] as const)
     await told(bench, `a cart ${name}`, 400, begin(bench, body), word);
   await told(
