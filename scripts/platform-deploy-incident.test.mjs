@@ -335,6 +335,8 @@ describe("deployment root-cause taxonomy", () => {
   it("preserves the established diagnostic redaction outputs", () => {
     const cases = [
       ["FOO=DB_PASSWORD_MAIN=secret", "FOO=DB_PASSWORD_MAIN=[REDACTED]"],
+      ["PWD_=A_PWD = secret", "PWD_=A_PWD = [REDACTED]"],
+      ["PASSWORD=, SAFE=kept", "PASSWORD=, SAFE=kept"],
       ['DATABASE_URL = "quoted value"', 'DATABASE_URL = [REDACTED] value"'],
       ["PASSWORD = spaced-secret", "PASSWORD = [REDACTED]"],
       ["A_TOKEN=one B_SAFE=two C_SECRET=three", "A_TOKEN=[REDACTED] B_SAFE=two C_SECRET=[REDACTED]"],

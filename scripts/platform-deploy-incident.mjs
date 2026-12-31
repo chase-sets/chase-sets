@@ -146,31 +146,27 @@ const SENSITIVE_ENV_NAMES = [
   "CONNECTION_STRING",
 ];
 
+/** Whether the name is a sensitive word, alone or between underscores. A single trailing underscore does not count. */
 function isSensitiveEnvName(name) {
-  return SENSITIVE_ENV_NAMES.some(
-    (sensitive) =>
-      name === sensitive ||
-      name.startsWith(`${sensitive}_`) ||
-      name.endsWith(`_${sensitive}`) ||
-      name.includes(`_${sensitive}_`),
-  );
+  const words = `_${name}`;
+  return SENSITIVE_ENV_NAMES.some((sensitive) => {
+    const at = words.indexOf(`_${sensitive}_`);
+    return words.endsWith(`_${sensitive}`) || (at !== -1 && at + sensitive.length + 2 < words.length);
+  });
 }
 
 function redactEnvironmentAssignments(value) {
   const assignment = /\b([A-Z][A-Z0-9_]*)\s*=\s*/g;
+  const secret = /[^\s,;]+/y;
   let cursor = 0;
   let output = "";
-  let match;
-  while ((match = assignment.exec(value)) !== null) {
-    output += value.slice(cursor, match.index) + match[0];
-    cursor = assignment.lastIndex;
-    if (isSensitiveEnvName(match[1])) {
-      while (assignment.lastIndex < value.length && !/[\s,;]/.test(value[assignment.lastIndex])) {
-        assignment.lastIndex += 1;
-      }
-      output += "[REDACTED]";
-      cursor = assignment.lastIndex;
-    }
+  for (let match = assignment.exec(value); match !== null; match = assignment.exec(value)) {
+    if (!isSensitiveEnvName(match[1])) continue;
+    secret.lastIndex = assignment.lastIndex;
+    if (!secret.test(value)) continue;
+    output += `${value.slice(cursor, assignment.lastIndex)}[REDACTED]`;
+    cursor = secret.lastIndex;
+    assignment.lastIndex = cursor;
   }
   return output + value.slice(cursor);
 }
