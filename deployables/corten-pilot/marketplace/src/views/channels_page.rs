@@ -2582,7 +2582,7 @@ fn EbayStockCards<'a>(p: Pilot, id: &'a str, entry: &'a ebay_stock::Entry, one: 
                         <span class={OfferWords}>
                             <span>{&item.title}</span>
                             <span class={Muted}>
-                                {item.subtitle.as_deref().unwrap_or_default()}
+                                {crate::listing_new::set_line(p, item).unwrap_or_default()}
                                 if let Some(variant) = &item.card_variant { " · " {variant} }
                             </span>
                         </span>

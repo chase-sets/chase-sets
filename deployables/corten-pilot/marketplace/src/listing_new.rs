@@ -36,12 +36,12 @@ use platform::post_write::Surface;
 
 use crate::{
     api::{
-        ApiError, CatalogItem, ClaimedDraft, CreatedListing, Dimension, EvidenceReadiness, ListingCreate as _, Listings as _,
-        Photo, Schema, Selected, Suggestion, SupplyItem, TermsPreview,
+        ApiError, CardSets, CatalogItem, ClaimedDraft, CreatedListing, Dimension, EvidenceReadiness, ListingCreate as _,
+        Listings as _, Photo, Schema, Selected, Suggestion, SupplyItem, TermsPreview,
     },
     app::{LISTINGS_VIEW, Shared, read_failed, sign_in},
     auth::{ListingSeller, Viewer},
-    card_title::Card,
+    card_title::{Card, Match},
     items::{self, Picks, Raw},
     listing::{ANONYMOUS_LISTING_DRAFT_COOKIE, listing_id},
     recovery::valid_attempt,
@@ -64,6 +64,9 @@ pub const DEADLINE: Duration = Duration::from_secs(150);
 /// Marketplace to catch up before it refuses, so this is about 11 s of the page's 30.
 const SUPPLY_READS: u32 = 4;
 const SUPPLY_PAUSE: Duration = Duration::from_millis(500);
+/// How long a search waits for the sets of the cards it found, of which the API takes 50 at once.
+const CARD_SETS_WAIT: Duration = Duration::from_secs(2);
+const CARD_SETS_AT_ONCE: usize = 50;
 
 /// The form's fields, for their names: marketplace's, so its links and the form agree.
 #[derive(Fields)]
@@ -486,6 +489,7 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
                 subtitle: item.subtitle,
                 category: None,
                 slug: None,
+                language: None,
             }]),
             Ok(_) => Catalog::NoMatch,
             Err(_) => Catalog::Failed,
@@ -497,22 +501,14 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
     let found = async {
         let found = caller.suggest(words).await?;
         // A listing's title says more than the catalog's names do, so one that finds nothing is searched
-        // again by the card's number and the words near it, for the cards it can name. One it nearly names is
-        // offered only when none of these searches finds one with its whole name.
-        let Some(card) = Card::read(words).filter(|_| found.is_empty()) else { return Ok(found) };
-        let mut near = Vec::new();
-        for search in card.searches() {
-            let (whole, mut rest): (Vec<_>, Vec<_>) =
-                caller.suggest(&search).await?.into_iter().partition(|result| card.may_be(result));
-            if !whole.is_empty() {
-                return Ok(whole);
-            }
-            if near.is_empty() {
-                rest.retain(|result| card.nearly(result));
-                near = rest;
+        // again by the card's number and the words near it.
+        match Card::read(words).filter(|_| found.is_empty()) {
+            Some(card) => titled(caller, words, &card).await,
+            None => {
+                let sets = card_sets(caller, &found, "").await.unwrap_or_default();
+                Ok(found.into_iter().map(|result| in_language(result, &sets)).collect())
             }
         }
-        Ok::<_, ApiError>(near)
     };
     match found.await {
         Ok(found) if found.is_empty() => Catalog::NoMatch,
@@ -524,6 +520,85 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
     }
 }
 
+/// The cards a listing's title can mean, those of the set it says first. One it names only in part is offered when
+/// no search finds one with its whole name.
+async fn titled(caller: &crate::api::Caller<'_>, title: &str, card: &Card) -> Result<Vec<Suggestion>, ApiError> {
+    let (mut whole, mut near) = (Vec::<Suggestion>::new(), Vec::new());
+    // A read of the sets that failed once is not worth waiting for with every search.
+    let mut readable = true;
+    for search in card.searches() {
+        // With a card in hand, only its set's code can still find a surer one.
+        if !whole.is_empty() && !search.by_code {
+            continue;
+        }
+        let found = match caller.suggest(&search.words).await {
+            Err(error) if !whole.is_empty() => {
+                tracing::warn!("the search by a set's code failed: {error}");
+                continue;
+            }
+            found => found?,
+        };
+        let read = if readable { card_sets(caller, &found, title).await } else { None };
+        readable = read.is_some();
+        let sets = read.unwrap_or_default();
+        let (mut sure, mut parts) = (Vec::new(), Vec::new());
+        for result in found.into_iter().map(|result| in_language(result, &sets)) {
+            match card.is(&result, &sets) {
+                Match::Sure => sure.push(result),
+                Match::Whole => whole.push(result),
+                Match::Near => parts.push(result),
+                Match::No => {}
+            }
+        }
+        if !sure.is_empty() {
+            whole.retain(|other| sure.iter().all(|one| one.catalog_item_id != other.catalog_item_id));
+            sure.extend(whole);
+            return Ok(sure);
+        }
+        if near.is_empty() {
+            near = parts;
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    whole.retain(|result| seen.insert(result.catalog_item_id.clone()));
+    Ok(if whole.is_empty() { near } else { whole })
+}
+
+/// What the catalog knows of the sets of `found`, and which sets `title` names. None when it cannot be read in
+/// time: a card is then offered by its name and number alone.
+async fn card_sets(caller: &crate::api::Caller<'_>, found: &[Suggestion], title: &str) -> Option<CardSets> {
+    if found.is_empty() {
+        return Some(CardSets::default());
+    }
+    let ids: Vec<&str> = found.iter().take(CARD_SETS_AT_ONCE).map(|result| result.catalog_item_id.as_str()).collect();
+    match tokio::time::timeout(CARD_SETS_WAIT, caller.card_sets(&ids, title)).await {
+        Ok(Ok(sets)) => Some(sets),
+        Ok(Err(error)) => {
+            tracing::warn!("the sets of the suggested cards could not be read: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("the sets of the suggested cards took too long to read");
+            None
+        }
+    }
+}
+
+/// A result with the language its card is in.
+fn in_language(result: Suggestion, sets: &CardSets) -> Suggestion {
+    let language = sets.of(&result.catalog_item_id).map(|set| set.language_code.clone());
+    Suggestion { language, ..result }
+}
+
+/// The line under a search result's title: its set and number, and its language when that is not English.
+pub fn set_line(p: Pilot, item: &Suggestion) -> Option<String> {
+    let subtitle = item.subtitle.as_deref().map(str::trim).filter(|subtitle| !subtitle.is_empty());
+    // Traditional and Simplified Chinese have codes of their own, as zh-TW and zhs.
+    let code = item.language.as_deref().map(|code| if code.starts_with("zh") { "zh" } else { code });
+    let language = code.filter(|code| *code != "en").and_then(|code| crate::ledger::language(p, code));
+    let line = subtitle.into_iter().chain(language).collect::<Vec<_>>().join(" · ");
+    (!line.is_empty()).then_some(line)
+}
 /// A draft listing of all of a new inventory item, by the attempt that made the item, so the same
 /// form sent again is the same listing. `caller` reads after the item's receipt: Marketplace lists
 /// only what its own read of the inventory has reached, so while that is behind it is asked again. The

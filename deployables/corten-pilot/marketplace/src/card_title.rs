@@ -2,7 +2,7 @@
 //! know it by, which of their results it can be, and a slab's grading company and grade. A title is the
 //! seller's own words, so what it gives is a start for the seller to check, never a decision.
 use crate::{
-    api::{CatalogItem, Suggestion},
+    api::{CardSet, CardSets, CatalogItem, Suggestion},
     items::{self, Picks},
 };
 
@@ -48,7 +48,6 @@ fn is_grade(word: &str) -> bool {
 fn number(word: &str) -> Option<(u8, &str)> {
     let marked = word.starts_with('#');
     let word = word.trim_start_matches('#');
-    let has_digit = |text: &str| text.bytes().any(|b| b.is_ascii_digit());
     if let Some((left, right)) = word.split_once('/') {
         return (has_digit(left) && !right.is_empty() && !year(left)).then_some((0, left));
     }
@@ -89,6 +88,68 @@ fn plain(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
 }
 
+fn has_digit(text: &str) -> bool {
+    text.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// A set's code without its hyphen, as SV-P: a title's is not always the catalog's.
+fn bare(code: &str) -> String {
+    code.replace('-', "")
+}
+
+/// Whether a word that is not the card's number is a set's code by its looks, as s12a and SV09.
+fn is_code(word: &str) -> bool {
+    (2..=6).contains(&word.len())
+        && word.bytes().all(|b| b.is_ascii_alphanumeric())
+        && word.starts_with(|c: char| c.is_ascii_alphabetic())
+        && has_digit(word)
+        && !GRADERS.iter().any(|name| word.get(..name.len()).is_some_and(|start| start.eq_ignore_ascii_case(name)))
+}
+
+/// The language a title says its card is in, by its code; none when it says two.
+fn language(all: &[&str]) -> Option<&'static str> {
+    let mut said = all.iter().filter_map(|word| match (*word, word.to_lowercase().as_str()) {
+        // Only in capitals: "en" and "jp" may be part of other words.
+        ("JP", _) | (_, "japanese" | "japan" | "jpn") => Some("ja"),
+        ("EN", _) | (_, "english" | "eng") => Some("en"),
+        (_, "korean") => Some("ko"),
+        (_, "chinese" | "chn") => Some("zh"),
+        _ => None,
+    });
+    let first = said.next()?;
+    said.all(|other| other == first).then_some(first)
+}
+
+/// Whether `words` have all of a name's.
+fn has_all(words: &[String], name: &[String]) -> bool {
+    !name.is_empty() && name.iter().all(|word| words.contains(word))
+}
+
+fn promo(words: &[String]) -> bool {
+    words.iter().any(|word| word == "promo" || word == "promos")
+}
+
+/// One of the searches a title is worth.
+#[derive(Debug, PartialEq)]
+pub struct Search {
+    pub words: String,
+    /// By the code of the card's set, which finds it whatever language its name is in.
+    pub by_code: bool,
+}
+
+/// How surely a result is the card a title names.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Match {
+    /// Another card: another name or number, or a set, set size or language the title contradicts.
+    No,
+    /// Only part of the name, with the same lettered number.
+    Near,
+    /// The whole name and number, in a set the title says nothing of.
+    Whole,
+    /// The whole name and number, in the set the title says.
+    Sure,
+}
+
 /// The card a title names, as far as a search can use it.
 pub struct Card {
     /// Every word of the title.
@@ -97,6 +158,15 @@ pub struct Card {
     names: Vec<String>,
     /// Its number, as catalogs may print it.
     numbers: Vec<String>,
+    /// The count after its number, as 102 in 60/102.
+    size: Option<u32>,
+    /// The words that may be its set's code.
+    codes: Vec<String>,
+    /// The one of them that looks like a code, in lower case.
+    code: Option<String>,
+    language: Option<&'static str>,
+    /// The year the title begins with.
+    year: Option<u16>,
 }
 
 impl Card {
@@ -121,11 +191,35 @@ impl Card {
                 }
             }
         }
-        Some(Card { said: plain(title), names, numbers: printed(card) })
+        // 124/198 has its set's count, and 197/SV-P its code.
+        let after = all[at].split_once('/').map(|(_, after)| after);
+        let size = after.filter(|after| digits(after)).and_then(|after| after.parse().ok());
+        let by_number = after.filter(|after| after.len() >= 2 && after.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-'));
+        let others: Vec<&str> = (0..all.len()).filter(|i| *i != at && !graded[*i]).map(|i| all[i]).collect();
+        Some(Card {
+            said: plain(title),
+            names,
+            numbers: printed(card),
+            size,
+            code: by_number.or_else(|| others.iter().copied().find(|word| is_code(word))).map(str::to_lowercase),
+            codes: by_number.into_iter().chain(others).map(bare).collect(),
+            language: language(&all),
+            year: all.first().filter(|word| year(word)).and_then(|word| word.parse().ok()),
+        })
     }
 
     /// The searches worth trying when the catalog knows nothing by all of the title, best first.
-    pub fn searches(&self) -> Vec<String> {
+    pub fn searches(&self) -> Vec<Search> {
+        let mut searches: Vec<Search> = self.by_name().into_iter().map(|words| Search { words, by_code: false }).collect();
+        if let Some(code) = &self.code {
+            let words = format!("{code} {}", self.numbers[0]);
+            searches.retain(|search| search.words != words);
+            searches.insert(searches.len().min(1), Search { words, by_code: true });
+        }
+        searches
+    }
+
+    fn by_name(&self) -> Vec<String> {
         let forms = self.numbers.iter().flat_map(|number| self.names.iter().map(move |name| format!("{name} {number}")));
         let mut searches: Vec<String> = forms.collect();
         // The likeliest name in the number's other form comes before a sixth name.
@@ -136,26 +230,104 @@ impl Card {
         searches
     }
 
-    /// Whether a result can be this card: the title has all of its name, and its number when it states one.
-    pub fn may_be(&self, found: &Suggestion) -> bool {
-        let named = plain(&found.title);
-        !named.is_empty()
-            && named.iter().all(|word| self.said.contains(word))
-            && stated(found).is_none_or(|number| {
-                printed(number).iter().any(|form| self.numbers.iter().any(|own| own.eq_ignore_ascii_case(form)))
-            })
+    /// How surely a result is this card, by its name and number and by what `sets` knows of its set. Where that is
+    /// nothing, only the name and number count.
+    pub fn is(&self, found: &Suggestion, sets: &CardSets) -> Match {
+        let set = sets.of(&found.catalog_item_id);
+        if set.is_some_and(|set| self.contradicts(found, set, sets)) {
+            return Match::No;
+        }
+        let sure = set.is_some_and(|set| self.says_set(found, set, sets) || (self.size.is_some() && self.size == set.set_size));
+        match (self.may_be(found) || set.is_some_and(|set| self.has_code_of(found, set)), sure) {
+            (true, true) => Match::Sure,
+            (true, false) => Match::Whole,
+            (false, _) if self.nearly(found) => Match::Near,
+            (false, _) => Match::No,
+        }
+    }
+
+    /// Whether the title has all of a result's name, and its number when the result states one.
+    fn may_be(&self, found: &Suggestion) -> bool {
+        has_all(&self.said, &plain(&found.title)) && stated(found).is_none_or(|number| self.has_number(number))
     }
 
     /// Whether a result may be this card although the title leaves out part of its name: few cards share a number
     /// with letters, as GG67. Sets do repeat them, so this is only for a title that no whole name matches.
-    pub fn nearly(&self, found: &Suggestion) -> bool {
+    fn nearly(&self, found: &Suggestion) -> bool {
         stated(found).is_some_and(|number| {
             number.starts_with(|c: char| c.is_ascii_alphabetic())
                 && self.numbers.iter().any(|own| own.eq_ignore_ascii_case(number))
         }) && plain(&found.title).iter().any(|word| self.names.contains(word))
     }
+
+    /// Whether a result is this card by its set's code and its number. An English name has to be in the title as
+    /// well; a card in another language has a name the title gives in English, which cannot be compared.
+    fn has_code_of(&self, found: &Suggestion, set: &CardSet) -> bool {
+        !set.language_code.starts_with("en")
+            && self.says_code(found, set)
+            && stated(found).is_some_and(|number| self.has_number(number))
+    }
+
+    fn has_number(&self, number: &str) -> bool {
+        printed(number).iter().any(|form| self.numbers.iter().any(|own| own.eq_ignore_ascii_case(form)))
+    }
+
+    /// Whether the title has a code of a result's set. One of letters alone is a word too: it has to be in capitals,
+    /// and is not told apart from the card's own name, as MEW.
+    fn says_code(&self, found: &Suggestion, set: &CardSet) -> bool {
+        let named = plain(&found.title);
+        set.set_codes.iter().map(|known| bare(known)).filter(|known| !named.contains(known)).any(|known| {
+            self.codes
+                .iter()
+                .filter(|said| said.eq_ignore_ascii_case(&known))
+                .any(|said| has_digit(said) || (said.len() >= 3 && said.bytes().all(|b| b.is_ascii_uppercase())))
+        })
+    }
+
+    /// Whether the title says a result's set: by its name or its code, as one of the promos, or by a number that has
+    /// the set in it, as SWSH284.
+    fn says_set(&self, found: &Suggestion, set: &CardSet, sets: &CardSets) -> bool {
+        let name = plain(set.set_name.as_deref().unwrap_or_default());
+        let numbered = stated(found).is_some_and(|number| {
+            let letters: String = number.chars().take_while(char::is_ascii_alphabetic).collect();
+            letters.len() >= 2 && name.contains(&letters.to_lowercase())
+        });
+        sets.title_sets.iter().any(|said| same_line(&said.product_line_id, set) && plain(&said.name) == name)
+            || self.says_code(found, set)
+            || (promo(&self.said) && promo(&name))
+            || numbered
+    }
+
+    /// Whether the title says something a result's set is not. A title that says that set as well may have another
+    /// beside it, or a year of its own: a promo in a box of Crown Zenith.
+    fn contradicts(&self, found: &Suggestion, set: &CardSet, sets: &CardSets) -> bool {
+        // Catalog tells Traditional from Simplified Chinese, and a title seldom does.
+        let language = self.language.is_some_and(|said| !set.language_code.starts_with(said));
+        let size = self.size.zip(set.set_size).is_some_and(|(said, known)| said != known);
+        if language || size || self.says_set(found, set, sets) {
+            return language || size;
+        }
+        let (title, name) = (plain(&found.title), plain(set.set_name.as_deref().unwrap_or_default()));
+        // Team Rocket is a set and, in Team Rocket's Mewtwo, a name; and Lost Origin Trainer Gallery is of Lost Origin.
+        let another = sets.title_sets.iter().any(|said| {
+            let words = plain(&said.name);
+            said.product_line_id.is_some()
+                && same_line(&said.product_line_id, set)
+                && !name.starts_with(&words)
+                && !has_all(&title, &words)
+        });
+        // A promo set goes on for years, so its cards are often newer than it is.
+        let promos = promo(&name);
+        let star = !promos && self.said.windows(3).any(|words| words[0] == "black" && words[1] == "star" && promo(&words[2..]));
+        let year = !promos && self.year.zip(set.release_year).is_some_and(|(said, known)| said.abs_diff(known) > 1);
+        !name.is_empty() && (another || star || year)
+    }
 }
 
+/// Whether a set a title names is of a result's game: Legends is a word of many titles, and a set of one game.
+fn same_line(said: &Option<String>, set: &CardSet) -> bool {
+    said.is_none() || *said == set.product_line_id
+}
 /// The number a result states, after its set.
 fn stated(found: &Suggestion) -> Option<&str> {
     Some(found.subtitle.as_deref()?.rsplit_once('#')?.1.trim())
@@ -216,10 +388,11 @@ pub fn slab_options(item: &CatalogItem, title: &str) -> Picks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Clause, Dimension, DimensionOption, DimensionRef, Schema, Selected};
+    use crate::api::{Clause, Dimension, DimensionOption, DimensionRef, Schema, Selected, TitleSet};
 
     fn searches(title: &str) -> Vec<String> {
-        Card::read(title).map(|card| card.searches()).unwrap_or_default()
+        let searches = Card::read(title).map(|card| card.searches()).unwrap_or_default();
+        searches.into_iter().map(|search| search.words).collect()
     }
 
     fn result(name: &str, subtitle: Option<&str>) -> Suggestion {
@@ -230,6 +403,7 @@ mod tests {
             category: None,
             card_variant: None,
             slug: None,
+            language: None,
         }
     }
 
@@ -286,6 +460,138 @@ mod tests {
         let shiny = "2019 Pokemon Hidden Fates Shiny Vault Rowlet SV25/SV94 PSA 10";
         assert!(searches(shiny).contains(&"rowlet SV25".to_owned()));
         assert!(nearly(shiny, "Alolan Rowlet", "Hidden Fates: Shiny Vault #SV25"));
+    }
+
+    const POKEMON: Option<&str> = Some("ref_pokemon");
+
+    /// A set as the catalog knows it: its language, name, codes, size and year.
+    type Known<'a> = (&'a str, &'a str, &'a [&'a str], Option<u32>, Option<u16>);
+    /// Sets as the production and staging catalogs have them.
+    const LOST_ORIGIN: Known = ("en", "Lost Origin", &["lor", "swsh11"], Some(196), Some(2022));
+    const LOST_GALLERY: Known = ("en", "Lost Origin Trainer Gallery", &["swsh11tg"], Some(30), Some(2022));
+    const PARADOX_RIFT: Known = ("en", "Paradox Rift", &["par", "sv04"], Some(182), Some(2023));
+    const PRISMATIC: Known = ("en", "Prismatic Evolutions", &["pre", "sv08.5"], None, Some(2025));
+    const PHANTASMAL: Known = ("en", "Phantasmal Flames", &["pfl", "me02"], Some(94), Some(2025));
+    const DIAMOND: Known = ("en", "Diamond & Pearl", &["dp", "dp1"], Some(130), Some(2007));
+    const THIRTIETH: Known = ("en", "30th Celebration", &["cel"], Some(128), Some(2026));
+    const SCARLET: Known = ("en", "Scarlet & Violet", &["svi", "sv01"], Some(198), Some(2023));
+    const FIFTY_ONE: Known = ("en", "151", &["mew", "sv03.5"], None, Some(2023));
+    const SVP: Known = ("en", "SVP Black Star Promos", &["svp"], None, Some(2023));
+    const SWSH: Known = ("en", "SWSH Black Star Promos", &["pr-sw", "swshp"], None, Some(2019));
+    const BATTLE_PARTNERS: Known = ("ja", "バトルパートナーズ", &["sv9"], Some(100), Some(2025));
+    const VSTAR_UNIVERSE: Known = ("ja", "VSTARユニバース", &["s12a"], None, Some(2022));
+
+    /// How surely a title means `name` with `number` in a set, when the title names the sets `says` whole.
+    fn means(title: &str, name: &str, number: &str, set: Known, says: &[&str]) -> Match {
+        let (language, set_name, codes, size, year) = set;
+        let sets = CardSets {
+            items: vec![CardSet {
+                catalog_item_id: "cat".into(),
+                language_code: language.into(),
+                set_name: Some(set_name.into()),
+                set_codes: codes.iter().map(|code| (*code).into()).collect(),
+                set_size: size,
+                release_year: year,
+                product_line_id: POKEMON.map(str::to_owned),
+            }],
+            title_sets: says
+                .iter()
+                .map(|name| TitleSet { name: (*name).into(), product_line_id: POKEMON.map(str::to_owned) })
+                .collect(),
+        };
+        Card::read(title).unwrap().is(&result(name, Some(&format!("{set_name} #{number}"))), &sets)
+    }
+
+    #[test]
+    fn one_name_and_number_in_two_sets_is_the_card_of_the_set_the_title_names() {
+        let buneary = "2025 Pokémon Prismatic Evolutions Buneary #083 Master Ball Reverse Holo PSA 10";
+        assert_eq!(means(buneary, "Buneary", "83", PRISMATIC, &["Prismatic Evolutions"]), Match::Sure);
+        assert_eq!(means(buneary, "Buneary", "83", PHANTASMAL, &["Prismatic Evolutions"]), Match::No);
+        let goodra = "Hisuian Goodra VSTAR Lost Origin 136/196 CGC 10 Gem Mint Ultra Rare Pokemon TCG";
+        assert_eq!(means(goodra, "Hisuian Goodra VSTAR", "136", LOST_ORIGIN, &["Lost Origin"]), Match::Sure);
+        // A part of the set the title names, which it need not say.
+        let rowlet = "2022 Pokémon Hisuian Rowlet TG05 Lost Origin CGC 10 Gem Mint";
+        assert_eq!(means(rowlet, "Hisuian Rowlet", "TG05", LOST_GALLERY, &["Lost Origin"]), Match::Whole);
+        // A set's name that the card has in its own, and a set of another game.
+        let mewtwo = "Team Rocket's Mewtwo ex 231 PSA 10";
+        assert_eq!(means(mewtwo, "Team Rocket's Mewtwo ex", "231", PRISMATIC, &["Team Rocket"]), Match::Whole);
+    }
+
+    #[test]
+    fn a_set_of_another_size_or_year_is_not_the_titles() {
+        let weavile = "2007 Pokemon Secret Wonders Weavile 40/132 Countdown Calendar Promo PSA 8 POP 6";
+        assert_eq!(means(weavile, "Weavile", "40", DIAMOND, &[]), Match::No);
+        // A series' name says no one set of it, and its size does.
+        let alakazam = "2023 Pokemon Scarlet & Violet 151 Alakazam ex 201/165 SIR CGC Gem Mint 10";
+        assert_eq!(means(alakazam, "Alakazam ex", "201", SCARLET, &[]), Match::No);
+        assert_eq!(means(alakazam, "Alakazam ex", "201", FIFTY_ONE, &[]), Match::Whole);
+        let koraidon = "2023 Pokemon SVI Koraidon Reverse Holo 124/198 PSA 9 MINT Scarlet & Violet";
+        assert_eq!(means(koraidon, "Koraidon", "124", SCARLET, &[]), Match::Sure);
+        // A lettered count is a gallery's, and not compared.
+        let palkia = "2023 Pokemon Crown Zenith Palkia VSTAR GG67/GG70 Secret PSA 9";
+        assert_eq!(means(palkia, "Origin Forme Palkia VSTAR", "GG67", LOST_GALLERY, &[]), Match::Near);
+        let haunter = "2025 Pokemon Haunter 027 Mega Gengar ex Mega Battle Deck PSA 9";
+        assert_eq!(means(haunter, "Haunter", "27", DIAMOND, &[]), Match::No);
+        assert_eq!(means(haunter, "Haunter", "27", PHANTASMAL, &[]), Match::Whole);
+        let espathra = "2023 Pokemon Paradox Rift Espathra 081 Two Pack Blister PSA 8";
+        assert_eq!(means(espathra, "Espathra", "81", PARADOX_RIFT, &["Paradox Rift"]), Match::Sure);
+    }
+
+    #[test]
+    fn a_black_star_promo_is_in_a_promo_set_whatever_box_it_came_in() {
+        let morpeko = "2025 Pokémon Marnie’s Morpeko SVP #206 PSA 9 Black Star Promo (Rival Battle Deck";
+        assert_eq!(means(morpeko, "Morpeko", "206", PARADOX_RIFT, &[]), Match::No);
+        assert_eq!(means(morpeko, "Marnie's Morpeko", "206", SVP, &[]), Match::Sure);
+        let moltres = "Galarian Moltres SWSH284 CGC 10 GEM MINT – Crown Zenith Tin Black Star Promo";
+        assert_eq!(means(moltres, "Galarian Moltres", "SWSH284", SWSH, &["Crown Zenith"]), Match::Sure);
+        // By the set in its number, and years after the set began.
+        let crobat = "2024 Pokemon Crobat VMAX SWSH099 Shining Fates Full Art CGC 10 Gem Mint";
+        assert_eq!(means(crobat, "Crobat VMAX", "SWSH099", SWSH, &["Shining Fates"]), Match::Sure);
+        let mimikyu = "2024 Pokemon SVP Mimikyu 075 Paldean Fates PC ETB PSA 9";
+        assert_eq!(means(mimikyu, "Mimikyu", "75", SVP, &["Paldean Fates"]), Match::Sure);
+    }
+
+    #[test]
+    fn a_card_in_another_language_than_the_title_says_is_not_the_titles() {
+        let pikachu = "CGC 10 Gem Mint Flying Pikachu VMAX 024/028 Japanese 25th Anniversary Holo";
+        assert_eq!(means(pikachu, "Pikachu VMAX", "24", THIRTIETH, &[]), Match::No);
+        assert_eq!(means("2021 Pikachu 24 JP PSA 9", "Pikachu", "24", THIRTIETH, &[]), Match::No);
+        let english = "Dudunsparce ex 120/100 SV9 PSA 9 English";
+        assert_eq!(means(english, "ノココッチex", "120", BATTLE_PARTNERS, &[]), Match::No);
+        assert_eq!(means("Pikachu 24 Japanese and English PSA 9", "Pikachu", "24", THIRTIETH, &[]), Match::Whole);
+        assert_eq!(means("Pikachu 24 en jp PSA 9", "Pikachu", "24", THIRTIETH, &[]), Match::Whole, "not in capitals");
+    }
+
+    #[test]
+    fn a_sets_code_and_number_find_a_card_whose_name_is_in_another_language() {
+        let dudunsparce = "2025 Pokémon JP Dudunsparce ex 120/100 SR SV9 Battle Partners – CGC 10";
+        let card = Card::read(dudunsparce).unwrap();
+        assert_eq!(card.searches()[1], Search { words: "sv9 120".into(), by_code: true });
+        assert_eq!(means(dudunsparce, "ノココッチex", "120", BATTLE_PARTNERS, &[]), Match::Sure);
+        assert_eq!(means(dudunsparce, "ノココッチex", "12", BATTLE_PARTNERS, &[]), Match::No, "another number");
+        assert_eq!(means(dudunsparce, "ルナトーン", "120", VSTAR_UNIVERSE, &[]), Match::No, "another set");
+        // The title need not say the language.
+        assert_eq!(means("Lunatone 184/172 s12a", "ルナトーン", "184", VSTAR_UNIVERSE, &[]), Match::Sure);
+        // An English name is compared: MEW is a set's code, and here the card's name.
+        assert_eq!(means("MEW 201 PSA 10", "Alakazam ex", "201", FIFTY_ONE, &[]), Match::No);
+        assert_eq!(searches("2024 JP Pikachu 197/SV-P Gym Participation Promo CGC Pristine 10")[1], "sv-p 197");
+        assert_eq!(searches("Lunatone 184/172 - CGC 10 GEM MINT - s12a VSTAR Universe AR - Japanese")[1], "s12a 184");
+        // A grade is no set's code, and nor is the card's own number.
+        assert_eq!(searches("Pikachu 58/102 PSA10"), ["pikachu 58"]);
+        assert!(!searches("Galarian Moltres SWSH284 CGC 10").contains(&"swsh284 SWSH284".to_owned()));
+    }
+
+    #[test]
+    fn a_title_or_a_catalog_that_says_nothing_of_the_set_leaves_the_name_and_number() {
+        assert_eq!(means("Pikachu 24 PSA 9", "Pikachu", "24", THIRTIETH, &[]), Match::Whole);
+        assert_eq!(means("Pikachu 24 PSA 9", "Pikachu", "25", THIRTIETH, &[]), Match::No);
+        let nothing = CardSets::default();
+        let weavile = Card::read("2007 Pokemon Secret Wonders Weavile 40/132 PSA 8").unwrap();
+        assert_eq!(weavile.is(&result("Weavile", Some("Diamond & Pearl #40")), &nothing), Match::Whole);
+        // A sealed product has no set at all.
+        let mut bare = nothing;
+        bare.items.push(CardSet { catalog_item_id: "cat".into(), language_code: "en".into(), ..CardSet::default() });
+        assert_eq!(weavile.is(&result("Weavile", None), &bare), Match::Whole);
     }
 
     fn card() -> CatalogItem {

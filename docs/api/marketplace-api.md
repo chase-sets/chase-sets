@@ -107,6 +107,8 @@ Browse to Buy Cart:
 
 The cart, checkout, Sell List, offer and seller listing reads return an item's title and subtitle without its printing. `GET /api/marketplace/items/card-variants?catalogItemIds={id},{id}` returns the `card_variant` of 1 to 250 items; an item that is not a card, or that Discovery does not show, is left out. It is the printing Catalog has now, so do not use it to say what an order was placed for.
 
+`GET /api/marketplace/items/cards/sets?catalogItemIds={id},{id}&title={title}` tells which of the cards a search found is the one a listing's title means. `items` has the language, set name, set codes, size and release year of 1 to 50 public items, with what Catalog does not know left as null; the size is the count printed after a card's number. `title_sets` has the sets whose whole name the title has. The title may be left out.
+
 Buy Cart to checkout:
 
 1. `GET /api/marketplace/account/cart`
