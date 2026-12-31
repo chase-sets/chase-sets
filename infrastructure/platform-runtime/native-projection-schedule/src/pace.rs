@@ -15,9 +15,14 @@ pub enum Ended {
         recovering: bool,
     },
     Failed,
+    /// An event waits for another projection, and nothing else was left to apply.
+    Waits,
 }
 
 const LONGEST_MS: u64 = 60_000;
+/// The longest between two turns of a group with an event that waits, in polls. Its other
+/// sources go on only with its turns, and what it waits for may be done at any moment.
+const LONGEST_WAIT_POLLS: u64 = 5;
 
 /// How long until the group's next turn. A failing group waits twice as long each time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +49,11 @@ impl Pace {
                 return (poll_ms as f64 * (2.0 + 4.0 * random())) as u64;
             }
             Ended::Failed => self.failures = self.failures.saturating_add(1),
+            Ended::Waits => {
+                self.failures = self.failures.saturating_add(1).min(4);
+                let longest = poll_ms.saturating_mul(LONGEST_WAIT_POLLS);
+                return longest.min(poll_ms << (self.failures - 1));
+            }
         }
         match self.failures {
             0 => poll_ms,
@@ -93,6 +103,21 @@ mod tests {
         );
         assert_eq!(after(&mut pace, Ended::Quiet), 1_000);
         assert_eq!(after(&mut pace, Ended::Failed), 1_000);
+    }
+
+    #[test]
+    fn a_group_that_waits_for_another_is_never_away_for_long() {
+        let mut pace = Pace::default();
+        let waits: Vec<_> = (0..6).map(|_| after(&mut pace, Ended::Waits)).collect();
+        assert_eq!(waits, [1_000, 2_000, 4_000, 5_000, 5_000, 5_000]);
+        // Nor after failures of its own, which count on from what it has.
+        for _ in 0..9 {
+            after(&mut pace, Ended::Failed);
+        }
+        assert_eq!(after(&mut pace, Ended::Waits), 5_000);
+        assert_eq!(after(&mut pace, Ended::Failed), 16_000);
+        assert_eq!(after(&mut pace, Ended::Moved), 0);
+        assert_eq!(after(&mut pace, Ended::Waits), 1_000);
     }
 
     #[test]
