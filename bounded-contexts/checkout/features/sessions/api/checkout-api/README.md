@@ -94,6 +94,19 @@ route, knows which agent asks and has Ordering's part of the answer
 5. Photos, refunds and support cases of its orders are not read. The TypeScript reads them on the way, so a checkout
    whose order has photos nobody can read is an error there and is told here.
 
+An agent begins, changes, completes and cancels a checkout at `/ucp/v1/checkout-sessions` (`agents/changes.rs`). The host has
+settled who asks, that their platform signed it, and that its key was not used
+([How agents that shop change a checkout](../../../../../../deployables/platform-api/native/README.md#how-agents-that-shop-change-a-checkout)).
+
+1. All four take `orders.manage`, or `guest-checkout.manage`. While `CHASE_SETS_CHECKOUT_CLOSED` closes, only a cancel goes
+   through.
+2. A checkout begins with one Listing and a whole number of it, if Discovery still has as many. It is an entry like any
+   other (rules below) whose attempt is named after the key, so the same key finds the same checkout, and another
+   Listing under it is refused. Its buyer has six hours to go on with it.
+3. Lines cannot be changed, and `complete` changes nothing: its buyer pays at the page the answer names.
+4. A cancel lets go of the holds and then ends the checkout, as its buyer's own does. A checkout that is over or cancelled
+   can still be cancelled.
+5. A failure on the way is no refusal. The host is told, because something may have been stored.
 An agent also reads and changes a cart at `/mcp`. The four tools and the address of the cart are in `agents/tools.rs`,
 after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they are sure
 ([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
