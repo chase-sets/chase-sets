@@ -1,4 +1,6 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 import {
   evaluatePublicPolicyPublicationReadiness,
   isConsentActivatable,
@@ -8,6 +10,8 @@ import {
 import { paymentsTermsPolicyArtifact, requiredPaymentsTermsSubjectIds } from "./payments-terms";
 import { publicPolicyRegistry } from "./policy-registry";
 import { canonicalClaimRegistry } from "./canonical-claims";
+
+const repositoryRoot = path.resolve(import.meta.dirname, "../../../../..");
 
 function approvedPaymentsTermsArtifact(): PublicPolicyArtifact {
   return {
@@ -242,9 +246,18 @@ describe("payments terms artifact", () => {
     expect(allClaims).not.toMatch(
       /charges your selected payment method when you complete|immediately confirming|before the purchase is recorded|no repository evidence shows|statement will carry|Chase Sets does not control/i,
     );
-    expect(section.reviewManifest.productTruthRefs).toContain(
-      "bounded-contexts/checkout/features/sessions/api/route.ts#checkout-shipping-address-result",
-    );
+    const ordersBeforePaymentRef =
+      "bounded-contexts/checkout/features/sessions/api/route.ts#orders-created-before-payment-request";
+    expect(section.reviewManifest.productTruthRefs).toContain(ordersBeforePaymentRef);
+    const confirmSteps = readCitedSourceSlice(repositoryRoot, ordersBeforePaymentRef).text ?? "";
+    const stepOffsets = [
+      "createCheckoutOrdersThroughOrdering(",
+      "await recordOrders(checkoutOrders);",
+      "createCheckoutPaymentThroughPayments(",
+      "services.recordPaymentStarted(",
+    ].map((step) => confirmSteps.indexOf(step));
+    expect(stepOffsets.every((offset) => offset >= 0)).toBe(true);
+    expect(stepOffsets).toEqual([...stepOffsets].sort((left, right) => left - right));
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/statement.*display/i);
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/network.*control/i);
     expect(section.reviewStatus).toBe("counsel-required");

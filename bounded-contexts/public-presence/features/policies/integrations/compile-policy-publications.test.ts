@@ -615,9 +615,10 @@ describe("public policy corpus compiler", () => {
     // Re-derived for citing the Stripe charge, the transfer and the seller's fees by name instead of by line.
     // Re-derived for citing the rest of the Terms' evidence by name instead of by line. The baseline still reverts
     // the developer-manifest citation, now from its two names, to the stale lines 15 and 25-29.
+    // Re-derived for citing the Market-Following Offer Target entry by name inside its open question.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:176fc10e9c81c7639db19943c9dbbdd5a98c5702675fb0c3d22ea8a9aa2721b0");
+    ).toBe("sha256:2676fc0ca5456260d712b02b6fc09603f672a688ba46d98b82f1f04a096e69cc");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

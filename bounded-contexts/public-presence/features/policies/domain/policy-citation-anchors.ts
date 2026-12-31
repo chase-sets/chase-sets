@@ -274,10 +274,9 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 45,
   },
   {
-    ref: "bounded-contexts/checkout/features/sessions/api/route.ts#checkout-shipping-address-result",
-    token: "writeSources.push(shippingAddressResult);",
-    before: 7,
-    after: 82,
+    ref: "bounded-contexts/checkout/features/sessions/api/route.ts#orders-created-before-payment-request",
+    token: "const checkoutOrders = await createCheckoutOrdersThroughOrdering(c.req.raw, readySession, preview, {",
+    after: 51,
   },
   { ref: "bounded-contexts/settlement/GLOSSARY.md#payout-release-hold", token: "## Payout Release Hold", after: 8 },
   {
@@ -628,6 +627,11 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 23,
   },
   { ref: "bounded-contexts/platform-operations/GLOSSARY.md#moderation-queue", token: "## Moderation Queue", after: 2 },
+  {
+    ref: "bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target",
+    token: "## Market-Following Offer Target",
+    after: 2,
+  },
   {
     ref: "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#where-to-send-a-notice",
     token: "## Where to send a notice",
