@@ -35,8 +35,10 @@ const name = "channel_publication_facts_runner_parity";
 const groups = {
   catalog: {
     projection: "channel-catalog-publication-facts",
-    version: 1,
+    version: 2,
     eventTypes: [
+      "catalog.category.created",
+      "catalog.category.revised",
       "catalog.catalog-item.category-assigned",
       "catalog.catalog-item.category-removed",
       "catalog.catalog-item.external-product-reference-linked",

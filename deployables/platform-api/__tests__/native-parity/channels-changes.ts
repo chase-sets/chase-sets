@@ -387,7 +387,7 @@ export async function scans(bench: Bench) {
 /** What follows each source, in the order a read names those that are behind. */
 const follows = {
   catalog: [
-    ["channel-catalog-publication-facts", 1],
+    ["channel-catalog-publication-facts", 2],
     ["channel-listing-desired-state-reaction", 1],
   ],
   identity: [

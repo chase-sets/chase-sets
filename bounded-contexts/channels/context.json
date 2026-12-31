@@ -537,7 +537,7 @@
     {
       "sourceContextName": "catalog",
       "reactionName": "channel-listing-desired-state-reaction",
-      "subscriptionVersion": 2,
+      "subscriptionVersion": 1,
       "filterToEventTypes": true,
       "eventTypes": [
         "catalog.category.created",
