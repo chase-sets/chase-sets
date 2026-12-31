@@ -1,11 +1,12 @@
 # Settlement API
 
-Twenty-five reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
-behind them with four changes, the five requests that adjust a wallet, and six more things operators
-do about wallets and payouts, for the
+Twenty-eight reads of wallets, payouts and payout setup under `/api/settlement`, what a payout would
+cost, the two policies behind them with four changes, the five requests that adjust a wallet, six more
+things operators do about wallets and payouts, and what Stripe reports by itself, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
-tables and write the same events, so requests may be split between them. Nothing here asks Stripe.
+tables and write the same events, so requests may be split between them. The [routes that ask
+Stripe](#what-asks-stripe) stay with TypeScript until the host has a key for it.
 `settlement:writes` in `PLATFORM_API_NATIVE_EXCEPT` hands every change back.
 
 | Route                                                      | Handler             |
@@ -26,12 +27,17 @@ tables and write the same events, so requests may be split between them. Nothing
 | `GET /payouts/{id}`                                        | `payouts.rs`        |
 | `GET /payouts/{id}/timeline`                               | `payouts.rs`        |
 | `GET /payouts/quick-amounts`                               | `payouts.rs`        |
+| `POST /payouts/preview`                                    | `preview.rs`        |
 | `GET /payouts/reconciliation`                              | `operations.rs`     |
 | `GET /payouts/reconciliation/runs`                         | `operations.rs`     |
 | `POST /payouts/reconciliation/run`                         | `jobs.rs`           |
 | `GET /payouts/reconciliation/jobs/{jobId}`                 | `operations.rs`     |
 | `GET /payouts/reconciliation/jobs/{jobId}/events`          | `operations.rs`     |
 | `GET /payouts/provider-idempotency`                        | `operations.rs`     |
+| `GET /payouts/platform-balance-forecast`                   | `health.rs`         |
+| `GET /money-health`                                        | `health.rs`         |
+| `GET /provider-health`                                     | `health.rs`         |
+| `POST /provider/money-movement/webhooks`                   | `webhook.rs`        |
 | `GET /accounts/{accountId}/payout-review-hold`             | `holds.rs`          |
 | `POST` and `DELETE /accounts/{accountId}/payout-review-hold` | `holds.rs`        |
 | `GET /wallet-adjustments`                                  | `adjustments.rs`    |
@@ -59,26 +65,32 @@ each was at launch.
 An adjustment is read from a body in `asking.rs`, decided in `adjustment.rs` and governed by the two
 policies in `rules.rs`. The wallet it moves money in is folded and decided by
 [`fulfillment-source-runner`](../../../wallets/integrations/fulfillment-source/fulfillment-source-runner).
-`signals.rs` counts and logs what was done, as the TypeScript does.
+`signals.rs` counts and logs what was done, as the TypeScript does. A seller's payout account is read from what
+Stripe says in `account.rs`, and looked at again in `setup.rs`. What Stripe reports is read in `webhook.rs` and
+taken in by `reported.rs`, with the rules of
+[`payout-reconciliation-runner`](../payout-reconciliation-runner), which asks Stripe about the same payouts.
+`notice.rs` tells a seller that their payouts go somewhere else.
 
 The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
-1. `/payouts/platform-balance-forecast` and `/money-health` ask Stripe for the platform's balance.
-2. `/provider-health` tells how the TypeScript API's own Stripe connection is set up.
-3. `/payouts/reconciliation/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
+1. The routes of [What asks Stripe](#what-asks-stripe), unless the host has a key for it, and
+   [what Stripe reports](#what-stripe-reports), unless it also knows how that is signed.
+2. `/payouts/reconciliation/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
-4. `/wallet/staging-proof-credits/{accountId}` is for staging only.
-5. `/wallet/prepaid/attention` also reads what waits for a person in Payments.
-6. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
+3. `/wallet/staging-proof-credits/{accountId}` is for staging only.
+4. `/wallet/prepaid/attention` also reads what waits for a person in Payments.
+5. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
    workbench and nothing else.
 
 ## Who may read what
 
 1. The first ten and the lots of added funds need `payouts.view` and read only what belongs to the
-   session's account. Another account's payout, adjustment or lot is not found.
-2. Unfinished payouts, runs and jobs need `payouts.reconcile` or `payouts.platform.view`, and
-   idempotency keys need `payouts.reconcile`. Without `payouts.platform.view` a caller sees the
-   payouts, jobs and keys of their own account. One account's added funds, kept facts and collections
+   session's account. Another account's payout, adjustment or lot is not found. What a payout would cost needs
+   `payouts.request`, and is told of the same account only.
+2. Unfinished payouts, runs, jobs, the platform's balance, the health of money and that of the provider
+   need `payouts.reconcile` or `payouts.platform.view`, and idempotency keys need
+   `payouts.reconcile`. Without `payouts.platform.view` a caller sees the payouts, jobs and keys of
+   their own account, and is told nothing of closed accounts. One account's added funds, kept facts and collections
    need `payouts.reconcile`, whichever account they are of. So does a run, which looks at the payouts of
    the account its operator is signed in to.
 3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
@@ -110,6 +122,9 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
+With a key for Stripe it also needs `SELECT` on `identity_accounts` in `DATABASE_URL_IDENTITY`, for the
+closed accounts of `/money-health`.
+
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
 `event_store_events_global_position_seq`. A run needs `INSERT` on
@@ -117,7 +132,11 @@ For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on tha
 `settlement_payout_reconciliation_job_events` and `settlement_payout_reconciliation_work_units`. Kept
 facts need `SELECT` and `UPDATE` on
 `settlement_wallet_funding_kept_facts`, `INSERT` on `settlement_wallet_funding_kept_fact_actions` and
-`USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`.
+`USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`. What Stripe reports
+needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations`,
+`settlement_provider_idempotency_keys` and `notification_outbox`, `SELECT` and `INSERT` on
+`settlement_money_movement_webhook_events`, `SELECT` on `settlement_work_claims`, and `USAGE` on the sequence
+`notification_outbox_outbox_id_seq`.
 
 ## What it refuses and what it keeps
 
@@ -151,6 +170,37 @@ facts need `SELECT` and `UPDATE` on
     page told: 409 `prepaid_funding_candidates_changed` when the wallet has moved on since, and 400
     `prepaid_funding_candidates_invalid` for a page nobody can turn to. One lot by its id is 404 until the
     wallet's page has its entry too.
+
+### What asks Stripe
+
+`ASKING_STRIPE` in `routes.rs` lists the routes. The host answers them only with a secret key for the
+platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one it leaves them to the TypeScript API, whatever
+`PLATFORM_API_NATIVE_CONTEXTS` names. The [host's README](../../../../../../deployables/platform-api/native/README.md)
+says which keys it takes.
+
+1. The balance is asked for once, with no database connection waiting for it. An answer that is a refusal, is
+   not whole within 10 seconds or cannot be read is 500, and nobody is told what Stripe said. Before a payout it
+   is 400, with the words for a payout that cannot be made at the moment.
+2. A balance without a list of what is available, and an entry without an amount, have nothing, as in the
+   TypeScript. An amount that is no whole number is 500, where the TypeScript works something out of it.
+3. `/money-health` shows 25 rows of each list, 10 runs, and how many owe money or were closed with some left.
+   When closed accounts cannot be read it says `unavailable` for them and tells the rest.
+
+Of what a payout would cost:
+
+1. The amount is what the body says, or the least or the most there may be with `amountSelection`. A body that is
+   no JSON is 500, as in the TypeScript, and an amount that is none is 400 `validation_failed`.
+2. The answer names the fee by the policy in force, with what the first payout of a month in UTC costs beside it,
+   what is left for the seller, and every reason why the payout cannot be asked for now. Nothing is reserved.
+3. A setup that is whole but was not looked at for 30 days is looked at first, unless something else about it is
+   in the way. Which account Stripe is asked for comes from the seller's own record alone. It has to be the one
+   on record and, where Stripe names an owner, the seller's; otherwise nothing is stored.
+4. What Stripe says of it is appended to the seller's own stream at the version that was read, and is what the
+   answer goes by. When Stripe cannot say it, or when another writer was first, the answer has the reason
+   `payout-setup-refresh-required`, and it is safe to ask again.
+5. Stored rows, a policy or a month that cannot be read are 500, where the TypeScript answers 400.
+6. Another bank account or card than before starts the day in which no payout may be asked for. No log holds the
+   id Stripe gave the account.
 
 Of a kept fact, which is a report from Payments that could not be applied to a wallet yet:
 
@@ -236,10 +286,46 @@ Of a change to a wallet:
    takes. A database that fails is 500, where the TypeScript answers 409 with the words of the error; only
    a zero in a text is 409 here as well.
 
+### What Stripe reports
+
+Stripe tells of a payout that arrived or failed, and that something about a payout account changed. The host
+takes that in only with a key for Stripe and with the secret of the endpoint, `STRIPE_CONNECT_WEBHOOK_SECRET`.
+Without either it leaves every report to the TypeScript API, which may know the secret by another name.
+
+1. A report counts only when it is signed with the secret, or with one of those before it, within 5 minutes of
+   now. Otherwise it is 400 `provider_webhook_signature_invalid` with the reason, and nothing is looked at.
+2. Stripe sends a report again until it is answered with 200. What will never be taken in, such as another kind of
+   event, is 200 with `ignored`. What cannot be done now is 400 `provider_webhook_handler_failure`, for a payout
+   nobody knows and a failing database alike, and for JSON this host cannot hold, such as half of a surrogate pair.
+   No answer and no log has Stripe's words.
+3. An event that was taken in is remembered by its id once all of it is stored. One that comes again before that
+   is taken in again. For a payout that adds only what is still missing.
+4. The payout is found by Stripe's name for it, on its page or in what was asked of Stripe, or by the name that
+   Chase Sets gave it. Its amount, currency and names have to be those on record. Where they are not, and where a
+   payout that failed here is reported paid, a person is asked to look at it, once for each reason, and no
+   money moves.
+5. A failure is stored with the month that counts the payout, in one transaction. Then the transfer comes back
+   to the platform, and only then does the wallet get back what the payout cost, once. Before the transfer comes
+   back it is known that the wallet would take the credit.
+6. The return is on record before Stripe is asked for it, under one key for good, so that an answer that was lost
+   does not return it twice. When Stripe does not return it, or while a worker may still be sending the payout,
+   the report is taken in and the wallet waits. The next report or the scheduled check finishes it.
+7. Of an account Stripe is asked how it is now, before anything else. That is stored for the seller who has the
+   account on record, and only when Stripe names nobody else as its owner. When it does, nothing is stored and
+   the report is not wanted again.
+8. Payouts that go somewhere else than before are stored in one transaction with a notice to the seller, by email
+   where there is an address and on the site.
+9. Every append names the version that was read. Whoever was overtaken reads and decides again, five times, but
+   for an account, where Stripe has to send the event again.
+
 ## Proof
 
 `deployables/platform-api/__tests__/native-settlement-parity.test.ts` sends the same requests to
 the TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+compares the status, headers and body of each answer. `native-settlement-stripe-parity.test.ts` does the same
+for what asks Stripe, with a stand-in for it on each side, and compares every request the two send: its order, method,
+path, body and headers, but for those in which a client tells of itself, of its connection and of its trace.
+`native-settlement-webhook-parity.test.ts` signs what Stripe would report, sends it to both, and compares
+everything that is stored as well. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

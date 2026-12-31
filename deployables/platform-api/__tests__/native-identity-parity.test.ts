@@ -12,6 +12,7 @@ const reports = () => import("./native-parity/identity-reports");
 const memberships = () => import("./native-parity/identity-memberships");
 const commands = () => import("./native-parity/identity-commands");
 const plain = () => import("./native-parity/identity-plain");
+const closure = () => import("./native-parity/identity-closure");
 
 describeParity(
   "the native host answers for Identity",
@@ -72,6 +73,7 @@ describeParity(
     "members that somebody holds up": async () => (await memberships()).stalled,
     "hosts that die with a member": async () => (await memberships()).lost,
     "an account that is made, suspended and given a badge": async () => (await commands()).housed,
+    "an account that is closed over what is in its wallet": async () => (await closure()).ended,
     "a person who is made, reached and suspended": async () => (await commands()).peopled,
     "a member who is let in and an invitation that is declined": async () => (await commands()).admitted,
     "every caller on commands": async () => (await commands()).commanders,

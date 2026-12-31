@@ -287,6 +287,24 @@ pub fn project_public_run(
     })))
 }
 
+/// An import by itself, as whoever asked for it is told of it. None for anyone else.
+pub fn project_public_job(
+    mut snapshot: ChildSnapshot,
+    owner: &RunOwner<'_>,
+) -> Result<Option<Value>, InvalidSnapshot> {
+    decode_json_field(&mut snapshot.record, "eventContext")?;
+    if !owned(&snapshot.record, owner) {
+        return Ok(None);
+    }
+    for key in ["payload", "progress", "result"] {
+        decode_json_field(&mut snapshot.record, key)?;
+    }
+    let id = snapshot.record.get("jobId").and_then(Value::as_str);
+    let id = id.ok_or(InvalidSnapshot)?.to_owned();
+    let (_, _, told) = project_child(&id, &snapshot, LinkState::Attached)?;
+    Ok(Some(told))
+}
+
 fn project_child(
     id: &str,
     snapshot: &ChildSnapshot,
