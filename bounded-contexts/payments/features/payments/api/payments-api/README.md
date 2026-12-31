@@ -79,10 +79,12 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
    are one transaction, and only then is Stripe asked. The reservation is given back only while no payment is on record.
 6. Stripe is asked once, under the key `payments:payment:<id>:create` and only while the claim holds. A saved method and
    a page of Stripe's are recorded with all that their request is made of, so the reconciliation can send the same one
-   again. A new card and what an agent was given to pay with are recorded nowhere, and nobody sends them a second time.
-   A new card is marked as sent before it is.
-7. A declined saved method, and a new card that was never sent or whose request Stripe calls invalid, make no payment:
-   409 `payment_creation_rejected`, and the orders are free. A declined new card is a payment that failed.
+   again. The request for a saved method names the types that method can have. A new card and what an agent was given to
+   pay with are recorded nowhere, and nobody sends them a second time. A new card is marked as sent before it is.
+7. A declined saved method, a new card that was never sent, and any request that Stripe calls invalid without naming a
+   payment, make no payment: 409 `payment_creation_rejected`, and the orders are free. A declined new card is a payment
+   that failed. Such a refusal counts only while the claim holds, because nothing else can have asked Stripe until then.
+   What an agent was given to pay with is not ended by it.
 8. When it is not known what Stripe made of it, the answer is 409 `payment_creation_in_progress`, or
    `payment_start_ambiguous` for a new card. The payment stays on record as it is, and its orders stay reserved.
 9. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).

@@ -59,6 +59,10 @@ const standings = [
   ["of another amount", { amount: 1, amount_received: 1 }, "captured"],
   ["in another currency", { currency: "eur" }, "captured"],
 ] as const satisfies readonly (readonly [string, Row, string | null])[];
+const namesOne = always({
+  ...invalid,
+  body: { error: { type: "invalid_request_error", payment_intent: { id: "pi_1" } } },
+});
 const late: Says = (path, body, side) => ({ ...makes()(path, body, side), after: 11_000 });
 
 /** The next saved method of the owner, as `method` has it but for what is said. */
@@ -76,7 +80,12 @@ export async function savedOnes(bench: Bench) {
     const { ask } = await paying(bench, await keeps(bench));
     const { native } = await does(bench, `a saved card ${name}`, 201, ask, { says: makes(change), times: 1 });
     if (status) tells(bench, `a saved card ${name}`, native, { status });
-    sent(bench, `a saved card ${name}`, { payment_method: `pm_parity_${last}`, confirm: "true" });
+    sent(bench, `a saved card ${name}`, {
+      payment_method: `pm_parity_${last}`,
+      "allowed_payment_method_types[0]": "card",
+      "allowed_payment_method_types[1]": "link",
+      confirm: "true",
+    });
     await both(bench, `a saved card ${name}, again`, 201, ask);
   }
   const byBank = { payment_method_category: "bank-account" };
@@ -92,6 +101,12 @@ export async function savedOnes(bench: Bench) {
   ] as const satisfies readonly (readonly [string, Row, string, Row])[]) {
     const { ask } = await paying(bench, { ...(await keeps(bench, change)), ...body }, { method });
     await does(bench, `a saved method ${name}`, 201, ask, { says: makes(), times: 1 });
+    const types = method === "card" ? ["card", "link"] : ["us_bank_account", null];
+    sent(
+      bench,
+      `a saved method ${name}`,
+      Object.fromEntries(types.map((type, at) => [`allowed_payment_method_types[${at}]`, type])),
+    );
   }
 
   for (const [name, change] of [
@@ -120,21 +135,23 @@ export async function savedOnes(bench: Bench) {
     await both(bench, `a saved method ${name}`, 409, ask, inProgress);
   }
 
-  for (const [name, change] of [
-    ["", {}],
-    [" for an odd reason", { code: "Not A Code" }],
-    [" without a reason", { code: null, message: null }],
-  ] as const satisfies readonly (readonly [string, Row])[]) {
-    const { ids, ask } = await paying(bench, await keeps(bench));
-    const [says, times] = [declines(change), 1] as const;
-    await does(bench, `a card declined${name}`, 409, ask, { says, times, code: rejected });
-    await both(bench, `a card declined${name}, again`, 409, ask, rejected);
+  // Stripe made no payment, so the orders can be paid another way.
+  for (const [name, says, change, method] of [
+    ["a card that is declined", declines(), {}, "card"],
+    ["a card that is declined for an odd reason", declines({ code: "Not A Code" }), {}, "card"],
+    ["a card that is declined without a reason", declines({ code: null, message: null }), {}, "card"],
+    ["a card that Stripe calls wrong", always(invalid), {}, "card"],
+    ["a bank account that Stripe calls wrong", always(invalid), byBank, "bank-account"],
+  ] as const satisfies readonly (readonly [string, Says, Row, string])[]) {
+    const { ids, ask } = await paying(bench, await keeps(bench, change), { method });
+    await does(bench, name, 409, ask, { says, times: 1, code: rejected });
+    await both(bench, `${name}, again`, 409, ask, rejected);
     const other = await paying(bench, await keeps(bench), { of: ids });
-    await does(bench, `a card declined${name}, then another`, 201, other.ask, { says: makes(), times: 1 });
+    await does(bench, `${name}, then another`, 201, other.ask, { says: makes(), times: 1 });
   }
   for (const [name, says] of [
     ...unclear,
-    ["a refusal", always(invalid)],
+    ["a wrong request that names a payment", namesOne],
     ["a declined card without a payment", declines({ payment_intent: null })],
     ["another failure of the card's", declines({ type: "api_error" })],
     ["an answer that is too late", late],
@@ -257,10 +274,7 @@ export async function newOnes(bench: Bench) {
   for (const [name, says] of [
     ...unclear,
     ["a declined card without a payment", declines({ payment_intent: null })],
-    [
-      "a wrong request that names a payment",
-      always({ ...invalid, body: { error: { type: "invalid_request_error", payment_intent: { id: "pi_1" } } } }),
-    ],
+    ["a wrong request that names a payment", namesOne],
     ["an answer that is too late", late],
   ] as readonly (readonly [string, Says])[]) {
     const one = await paying(bench, newCard());

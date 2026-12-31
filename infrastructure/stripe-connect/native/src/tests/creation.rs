@@ -37,6 +37,7 @@ fn a_saved_method_s_payment_is_the_incumbent_s_request() {
         reference: Some("pm_1"),
         customer: Some("cus_9"),
         confirmation: "off-session-token",
+        category: None,
     };
     let payment = NewPayment {
         three_d_secure: Some(("any", &["new-device", "high-value"])),
@@ -95,9 +96,33 @@ metadata[risk__score]=0.5
         }),
         ..new_payment()
     };
-    let fields = fields(&present.request());
-    assert!(fields.contains("\ncustomer=cus_1\n"));
-    assert!(fields.contains("\noff_session=false\n"));
+    let present = fields(&present.request());
+    assert!(present.contains("\ncustomer=cus_1\n"));
+    assert!(present.contains("\noff_session=false\n"));
+
+    // What may pay is what the method is, whatever the payment says of itself.
+    for (category, types) in [
+        (
+            "bank-account",
+            "allowed_payment_method_types[0]=us_bank_account\n",
+        ),
+        (
+            "card",
+            "allowed_payment_method_types[0]=card\nallowed_payment_method_types[1]=link\n",
+        ),
+    ] {
+        let named = NewPayment {
+            saved: Some(Saved {
+                category: Some(category),
+                ..saved
+            }),
+            ..payment
+        };
+        let named = fields(&named.request());
+        let without = fields(&request);
+        let (before, after) = without.split_once("confirm=true\n").unwrap();
+        assert_eq!(named, format!("{before}{types}confirm=true\n{after}"));
+    }
 }
 
 #[test]
@@ -169,6 +194,7 @@ metadata[tier]=false
             reference: None,
             customer: None,
             confirmation: "hosted",
+            category: Some("card"),
         }),
         ..new_payment()
     };
@@ -414,7 +440,9 @@ async fn only_a_declined_card_proves_that_no_payment_was_made() {
         let known = answered(status, &declined(json!({}))).await;
         assert_eq!(known, Err(error));
     }
-    let wrong = "400 Bad Request";
+    // A refusal of the request is told from any other, and proves nothing of one before it.
+    let bad = "400 Bad Request";
+    let not_taken = |invalid| Ok(Created::NotTaken { invalid });
     for (error, invalid) in [
         (json!({ "type": "invalid_request_error" }), true),
         (
@@ -425,15 +453,16 @@ async fn only_a_declined_card_proves_that_no_payment_was_made() {
             json!({ "type": "invalid_request_error", "payment_intent": { "id": "pi_1" } }),
             false,
         ),
-        // It is about an earlier request with this key.
         (json!({ "type": "idempotency_error" }), false),
-        (json!(null), false),
+        (json!({}), false),
+        (json!("invalid_request_error"), false),
     ] {
-        let known = answered(wrong, &json!({ "error": error }).to_string()).await;
-        assert_eq!(known, Ok(Created::NotTaken { invalid }), "{error}");
+        let known = answered(bad, &json!({ "error": error }).to_string()).await;
+        assert_eq!(known, not_taken(invalid), "{error}");
     }
-    let known = answered(wrong, "not JSON").await;
-    assert_eq!(known, Ok(Created::NotTaken { invalid: false }));
+    assert_eq!(answered(bad, "Bad Request").await, not_taken(false));
+    let known = answered(bad, &declined(json!({}))).await;
+    assert_eq!(known, not_taken(false));
     let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{".to_owned();
     assert_eq!(asking(&[cut], ask).await.0, Err(Error::Unreadable));
     assert_eq!(
@@ -446,7 +475,7 @@ async fn only_a_declined_card_proves_that_no_payment_was_made() {
     for (status, body) in [
         (refused, declined(json!({}))),
         (
-            wrong,
+            bad,
             json!({ "error": { "type": "invalid_request_error" } }).to_string(),
         ),
     ] {
@@ -523,7 +552,7 @@ fn the_creation_requests_are_the_incumbent_s() {
         "  function replayablePaymentRequest(",
         "  async function sendReplayablePayment(",
     );
-    assert_eq!(request, 0x9705_f728_b948_5593);
+    assert_eq!(request, 0x214f_c314_5ecf_6d8f);
     let metadata = written(
         "function boundedOrderIdsMetadataValue(",
         "function disputeEvidenceEntries(",

@@ -62,6 +62,7 @@ pub fn request(payment: &Payment) -> Option<Request> {
             reference: text(method, "providerReference"),
             customer: text(method, "providerCustomerReference"),
             confirmation: text(method, "confirmationExperience").unwrap_or_default(),
+            category: text(method, "paymentMethodCategory"),
         }),
         consent: consent.map(|consent| (consent, CONSENT)),
     };

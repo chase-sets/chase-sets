@@ -366,6 +366,7 @@ impl New<'_> {
                 "confirmationExperience": saved.confirmation,
                 "consentId": saved.consent,
                 "agentGrantId": saved.grant,
+                "paymentMethodCategory": self.asked.method,
             })
         });
         json!({

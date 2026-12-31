@@ -492,7 +492,6 @@ export async function replies(bench: Bench) {
     ...unclear,
     ["a page that is over", makes({ status: "expired" })],
     ["a name that is none", makes({ id: "parity" })],
-    ["a refusal", always(invalid)],
     ["an answer that is too late", (path, body, side) => ({ ...makes()(path, body, side), after: 11_000 })],
   ] as readonly (readonly [string, Says])[]) {
     const { ids, ask } = await paying(bench);
@@ -502,11 +501,17 @@ export async function replies(bench: Bench) {
     const other = await paying(bench, {}, { of: ids });
     await both(bench, `${name} to a payment, then another`, 400, other.ask, conflict);
   }
-  const { ids, ask } = await paying(bench);
-  await does(bench, "a page that was declined", 409, ask, { says: declines(), times: 1, code: rejected });
-  await both(bench, "a page that was declined, again", 409, ask, rejected);
-  const other = await paying(bench, {}, { of: ids });
-  await does(bench, "a page that was declined, then another", 201, other.ask, { says: makes(), times: 1 });
+  // Stripe made none, so the orders can be paid another way.
+  for (const [name, says] of [
+    ["that was declined", declines()],
+    ["that Stripe calls wrong", always(invalid)],
+  ] as const) {
+    const { ids, ask } = await paying(bench);
+    await does(bench, `a page ${name}`, 409, ask, { says, times: 1, code: rejected });
+    await both(bench, `a page ${name}, again`, 409, ask, rejected);
+    const other = await paying(bench, {}, { of: ids });
+    await does(bench, `a page ${name}, then another`, 201, other.ask, { says: makes(), times: 1 });
+  }
 
   // Nobody has a name at Stripe until it says so.
   await withoutCustomers(bench);

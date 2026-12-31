@@ -47,7 +47,7 @@ enum Proof<'a> {
     Declined(&'a str),
     /// The new card was never sent.
     NeverSent,
-    /// Stripe was sent the new card, once, and refused the request as invalid.
+    /// Stripe refused the request as invalid. It is the only one that was sent, for this request still holds the claim.
     Invalid,
 }
 
@@ -93,7 +93,14 @@ impl Claimed {
     fn is_proved_by(&self, proof: Proof<'_>) -> bool {
         match proof {
             Proof::NeverSent => self.is_inline() && !self.is_sent,
-            Proof::Invalid => self.is_inline() && self.is_sent,
+            Proof::Invalid => {
+                let payment = &self.held.payment;
+                payment.reference().is_none()
+                    && match payment.branch {
+                        Some(Branch::Inline) => self.is_sent,
+                        branch => branch.is_some_and(Branch::repeatable),
+                    }
+            }
             Proof::Declined(_) => self.held.payment.branch.is_some_and(Branch::repeatable),
         }
     }
@@ -245,7 +252,7 @@ impl Work<'_> {
         };
         Ok(Some(Claimed {
             held,
-            is_blocked: column(row, 3)?,
+            is_blocked: column::<Option<i64>>(row, 3)?.is_some(),
             until: column(row, 4)?,
             is_sent: column(row, 5)?,
         }))

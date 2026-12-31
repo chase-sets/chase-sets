@@ -1,5 +1,5 @@
 import { t } from "../ui/localization/translator";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { FulfillmentApiEnv } from "../../../api";
 import type { FulfillmentShipmentServices } from "./runtime";
@@ -11,6 +11,7 @@ import {
 } from "../domain/mutation-attempt";
 import {
   isFulfillmentRefusal,
+  PaymentDisputedError,
   ShipmentAdmissionBusyError,
   type PostageLabelStatus,
   type ShipmentStatus,
@@ -70,6 +71,13 @@ function requireShipmentAccess(
 
 /** The errors that, like a refusal, are worded here for the person asking. */
 const toldAsWritten = [FulfillmentMutationConflictError, ShipmentAdmissionBusyError, ShipmentHistoryPoisonedError];
+
+/** What a refused step answers. A disputed payment has its own code, so the page can say why and when to come back. */
+function refused(c: Context<FulfillmentApiEnv>, error: unknown, code: "validation_failed" | "label_purchase_failed") {
+  return error instanceof PaymentDisputedError
+    ? c.json({ error: { code: "payment_disputed", message: error.message } }, 409)
+    : c.json({ error: { code, message: errorMessage(error) } }, 400);
+}
 
 function errorMessage(error: unknown) {
   if (isFulfillmentRefusal(error) || toldAsWritten.some((kind) => error instanceof kind)) {
@@ -278,6 +286,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
         status: shipment.status as ShipmentStatus,
         labelStatus: shipment.label_status as PostageLabelStatus,
         conflicts: shipment.conflicts,
+        paymentHold: shipment.payment_hold,
       }),
     });
   });
@@ -367,7 +376,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
       );
       return c.json({ id: result.shipmentId, version: result.version, status: "packing" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 
@@ -446,7 +455,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
         ...(hasConfirmedQuantity ? { confirmedQuantity: Number(body.confirmedQuantity) } : { confirmed }),
       });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 
@@ -497,7 +506,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
       );
       return c.json({ id: result.shipmentId, version: result.version, status: "packed" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 
@@ -557,7 +566,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
         trackingIdentifier: result.trackingIdentifier,
       });
     } catch (error) {
-      return c.json({ error: { code: "label_purchase_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "label_purchase_failed");
     }
   });
 
@@ -653,7 +662,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
       );
       return c.json({ id: result.shipmentId, version: result.version, status: "cancelled" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 
@@ -701,7 +710,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
       );
       return c.json({ id: result.shipmentId, version: result.version, status: "dispatched" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 
@@ -749,7 +758,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
       );
       return c.json({ id: result.shipmentId, version: result.version, status: "delivered" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 
@@ -800,7 +809,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
       );
       return c.json({ id: result.shipmentId, version: result.version, status: "return-recorded" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 
@@ -852,7 +861,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
       );
       return c.json({ id: result.shipmentId, version: result.version, status: "exception-raised" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refused(c, error, "validation_failed");
     }
   });
 

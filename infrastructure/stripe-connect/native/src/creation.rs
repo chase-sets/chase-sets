@@ -68,6 +68,9 @@ pub struct Saved<'a> {
     pub reference: Option<&'a str>,
     pub customer: Option<&'a str>,
     pub confirmation: &'a str,
+    /// `card` or `bank-account`. None for a payment that was recorded before this was, whose
+    /// request names no types.
+    pub category: Option<&'a str>,
 }
 
 /// A request as it goes to Stripe.
@@ -368,6 +371,9 @@ impl NewPayment<'_> {
         form.set("currency", self.currency);
         form.given("customer", saved.customer.or(self.customer));
         form.set("payment_method", saved.reference.unwrap_or_default());
+        if let Some(category) = saved.category {
+            form.allow(category);
+        }
         form.set("confirm", "true");
         form.set("off_session", off_session);
         form.set("description", self.description);
@@ -388,19 +394,13 @@ impl NewPayment<'_> {
         const INNER: &str = "payment_intent_data[metadata]";
         let group = self.group();
         let back = self.return_url.map(str::trim).filter(|url| !url.is_empty());
-        let methods: &[&str] = match self.method {
-            "bank-account" => &["us_bank_account"],
-            _ => &["card", "link"],
-        };
         form.set("mode", "payment");
         form.set("ui_mode", "elements");
         form.set(
             "return_url",
             back.unwrap_or("http://localhost/account/payments"),
         );
-        for (at, method) in methods.iter().enumerate() {
-            form.set(format!("allowed_payment_method_types[{at}]"), *method);
-        }
+        form.allow(self.method);
         form.set("client_reference_id", self.payment_id);
         form.set("line_items[0][quantity]", "1");
         form.set("line_items[0][price_data][currency]", self.currency);
@@ -539,6 +539,17 @@ impl Form {
     fn given(&mut self, name: &str, value: Option<&str>) {
         if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
             self.set(name, value);
+        }
+    }
+
+    /// `allowedMethodTypes`: what an order can be paid with, by category.
+    fn allow(&mut self, category: &str) {
+        let types: &[&str] = match category {
+            "bank-account" => &["us_bank_account"],
+            _ => &["card", "link"],
+        };
+        for (at, kind) in types.iter().enumerate() {
+            self.set(format!("allowed_payment_method_types[{at}]"), *kind);
         }
     }
 

@@ -4,7 +4,7 @@
 /// `lockPaymentCreationClaim`.
 pub const HOLD: &str =
     "SELECT operation.provider_name, operation.operation_kind, operation.idempotency_key,
-       operation.creation_replay_blocked_at IS NOT NULL,
+       floor(extract(epoch FROM operation.creation_replay_blocked_at) * 1000)::bigint,
        floor(extract(epoch FROM claim.claim_expires_at) * 1000)::bigint,
        operation.inline_dispatched_at IS NOT NULL
      FROM payments_provider_operations AS operation

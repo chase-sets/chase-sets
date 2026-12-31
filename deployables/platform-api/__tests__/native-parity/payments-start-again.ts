@@ -353,8 +353,12 @@ export async function recoveries(bench: Bench) {
   await does(bench, "a try that is declined", 409, declined.ask, { says: declines(), times: 1, code: rejected });
   await does(bench, "a try after one that was declined", 201, declined.ask, made);
   await both(bench, "a try after one that was declined, again", 201, declined.ask);
+  const wrong = await paying(bench, {}, { path });
+  await does(bench, "a try that Stripe calls wrong", 409, wrong.ask, { says: () => invalid, times: 1, code: rejected });
+  await does(bench, "a try after one that Stripe called wrong", 201, wrong.ask, made);
   const lost = await paying(bench, {}, { path });
-  await does(bench, "a try that is refused", 409, lost.ask, { says: () => invalid, times: 1, code: inProgress });
+  const says = () => ({ status: 400, body: { error: { type: "idempotency_error" } } });
+  await does(bench, "a try that is refused", 409, lost.ask, { says, times: 1, code: inProgress });
   await both(bench, "a try after one that was refused", 409, lost.ask, inProgress);
 }
 const open: Stands = { page: { status: "open" } };

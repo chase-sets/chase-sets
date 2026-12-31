@@ -22,6 +22,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { providerWriteDigest } from "@chase-sets/evidence-window-provider-write/material";
 import {
   createEvidenceWindowCorrelation,
   createPostgresEvidenceWindowProviderWrite,
@@ -1438,6 +1439,84 @@ it.skipIf(!config)(
           ...foundIntent("oldcard", "succeeded"),
         });
         await recreate("e-looked-for");
+        await forget();
+
+        // The request for a saved method names what may pay, and is sent again as it was. One that was recorded before
+        // it did is sent again without that.
+        const account = await saved("account", { paymentMethodCategory: "bank-account" });
+        const bankAccount = { ...account, paymentMethodCategory: "bank-account" } as const;
+        const create = () => requested.find(({ about }) => about.startsWith("CREATE "))!.wire.split(" ");
+        const types = (body: string) =>
+          [...new URLSearchParams(body)].filter(([field]) => field.startsWith("allowed_")).map(([, type]) => type);
+        await begin("typedbank", bankAccount);
+        expect(types(create()[3]!)).toEqual(["us_bank_account"]);
+        await begin("typedcard", card);
+        expect(types(create()[3]!)).toEqual(["card", "link"]);
+        await begin("untyped", card);
+        const [, endpoint, , named] = create();
+        const bodyText = named!.replace(/&allowed_payment_method_types[^&]*/gu, "");
+        expect(types(bodyText)).toEqual([]);
+        await recorded(
+          "untyped",
+          "providerRequestDigest",
+          await providerWriteDigest({
+            accountScope: "platform",
+            apiVersion: STRIPE_API_VERSION,
+            bodyKind: "form",
+            bodyText,
+            connectedAccountReference: null,
+            endpoint: endpoint!,
+            method: "POST",
+            target: null,
+          }),
+        );
+        await inc.query(
+          "UPDATE event_store_events SET payload=payload #- '{recipe,savedInstrument,paymentMethodCategory}' WHERE stream_id=$1",
+          ["payments.payment-" + known("untyped").id],
+        );
+        stripe.says({
+          ...madeIntent("typedbank", "processing"),
+          ...madeIntent("typedcard", "succeeded"),
+          ...madeIntent("untyped", "processing"),
+        });
+        await recreate("e-types");
+        await forget();
+
+        // Stripe calls the request for a saved method invalid. That ends its payment once Stripe also has none, and not
+        // while the request that recorded it may still be on its way. A refusal without that reason ends it when
+        // Stripe's search has had time enough to find one.
+        await begin("refbank", { ...bankAccount, credit: "10.00" });
+        for (const id of ["refcard", "refmade", "refdown", "refplain", "refyoung"]) await begin(id, card);
+        await begin("refsession");
+        const twoMinutesAgo = new Date(Date.now() - 2 * 60_000).toISOString();
+        for (const id of ["refbank", "refcard", "refmade", "refdown", "refplain", "refsession"])
+          await recorded(id, "providerRequestedAt", twoMinutesAgo);
+        stripe.says({
+          ...unmade("refbank", invalid),
+          ...unmade("refcard", invalid),
+          "CREATE refmade": [invalid],
+          "FIND refmade": [found("refmade", "processing")],
+          "CREATE refdown": [invalid],
+          "FIND refdown": [refusal(503)],
+          ...unmade("refplain", refusal(400)),
+          ...unmade("refyoung", invalid),
+          "CREATE refsession": [invalid],
+        });
+        await recreate("e-refused");
+        const left = ["refdown", "refplain", "refyoung"];
+        const none = Object.fromEntries(left.map((of) => ["FIND " + of, [finds()]]));
+        stripe.says(none);
+        await recreate("e-refused-again");
+        const blockedFor = (minutes: number) =>
+          inc.query(
+            "UPDATE payments_provider_operations SET creation_replay_blocked_at=clock_timestamp()-make_interval(mins=>$1) WHERE creation_replay_blocked_at IS NOT NULL AND status='pending'",
+            [minutes],
+          );
+        await blockedFor(119);
+        await recreate("e-refused-long-ago");
+        await blockedFor(121);
+        stripe.says({ ...none, "FIND refdown": [refusal(503)] });
+        await recreate("e-refused-longer-ago");
         await forget();
 
         // The API hears of them from Stripe while the job asks.

@@ -1585,7 +1585,7 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             RUNTIME,
             "    async createAccountPayment(params, context) {",
             "\n    },\n",
-            0xf3fd_2abe_d995_2b6c,
+            0x1db7_5904_2504_80cc,
         ),
         (
             RUNTIME,
@@ -1597,7 +1597,7 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             RECOVERY,
             "export function createPaymentCreationRecovery(",
             "",
-            0xce95_fc39_b5bb_a5f2,
+            0xb277_8c75_4b4f_b32d,
         ),
         (
             RECOVERY,

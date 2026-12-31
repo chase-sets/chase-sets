@@ -51,6 +51,11 @@ const CREATION_REJECTED: &str = "payment_creation_rejected";
 /// How long after Stripe was first asked for a payment it may be asked again
 /// (`CREATE_REPLAY_MS`).
 pub const RESENDING_MS: i64 = 15 * 60 * 1000;
+/// How long after that the request that recorded the payment can still be on its way
+/// (`REQUEST_ON_ITS_WAY_MS`).
+pub(crate) const ON_ITS_WAY_MS: i64 = 75 * 1000;
+/// How long Stripe's search can miss a payment, and as long again (`SEARCH_BEHIND_MS`).
+pub(crate) const SEARCH_BEHIND_MS: i64 = 2 * 60 * 60 * 1000;
 /// What is recorded of a payment only before Stripe is asked for it
 /// (`PaymentCreationAttempt`).
 const ATTEMPT: [&str; 9] = [
@@ -726,7 +731,7 @@ impl Payment {
         self.end(proof, reference, at)
     }
 
-    /// The same for a new card that Stripe was sent once, and refused as an invalid request that made no payment.
+    /// The same for one that Stripe was sent, and refused as an invalid request that made no payment.
     pub fn reject_invalid(&mut self, at: &str) -> Result<(), Reason> {
         self.end("provider-rejection", None, at)
     }
