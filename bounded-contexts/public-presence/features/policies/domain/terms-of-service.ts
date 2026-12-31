@@ -250,8 +250,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Explain itemized Wallet history and notices, the support dispute method, response expectations, and review timing.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "deployables/corten-pilot/marketplace/src/money.rs#let-adjustment-async",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#event-store-context-import",
+          "deployables/corten-pilot/marketplace/src/money.rs#money-page-wallet-entries",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-request-vocabulary",
         ],
         openQuestions: [
           "Response-time practice is published operational copy in the Help Center rather than a contractual SLA; confirm the Help Center article this subject should point to before publication.",
@@ -259,7 +259,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         assumptions: [
           {
             assertion: "Account holders can view itemized Wallet ledger entries in the account money summary.",
-            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs#let-adjustment-async",
+            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs#money-page-wallet-entries",
           },
         ],
       },
@@ -275,7 +275,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the treatment of Wallet funds during account suspension or closure, dormancy, legal holds, and lawful release of remaining funds.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts#account-state-and-command-lifecycle",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts#account-state-and-command-lifecycle (AccountStatus and account enforcement commands/lifecycle)",
           "bounded-contexts/settlement/GLOSSARY.md#collections",
         ],
         openQuestions: [
@@ -285,7 +285,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "Identity Account status supports active/suspended/closed; there is no separate dormant-balance or legal-hold state machine today.",
-            evidenceRef: "bounded-contexts/identity/features/accounts/domain/domain.ts#account-enforcement-lifecycle",
+            evidenceRef:
+              "bounded-contexts/identity/features/accounts/domain/domain.ts#account-enforcement-lifecycle (Account enforcement latest/open state and lifecycle events)",
           },
         ],
       },
@@ -301,7 +302,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the effective date, material-change notice, version acceptance, and any counsel-approved continued-use semantics.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#consent-policy-version-value",
+          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#terms-of-service-active-version-policy",
           "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
         ],
         openQuestions: [],
@@ -378,7 +379,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "State the minimum-age and contracting-capacity requirement, and the account holder's registration-accuracy, contact-currency, and credential-security duties.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-surface",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-details; bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-form-and-identity-fields; bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-method-branches",
           "bounded-contexts/auth/support/api-support/registration-gates.ts#default-registration-admission-config; bounded-contexts/auth/support/api-support/registration-gates.ts#waitlist-failure",
           "bounded-contexts/identity/features/api-keys/domain/domain.ts",
         ],
@@ -390,7 +391,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion: "No age or date-of-birth field exists in the registration form or API today.",
             evidenceRef:
-              "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-surface; bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes",
+              "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-details; bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-form-and-identity-fields; bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-method-branches; bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes",
           },
           {
             assertion: "Registration may be gated by invitation, waitlist, or disposable-email screening.",
@@ -411,12 +412,12 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe Listings, Offers, when a binding sale contract forms, and that Chase Sets is not a party.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/marketplace/features/offers/domain/domain.ts#map-selection; bounded-contexts/marketplace/features/offers/domain/domain.ts#update-offer-price-command; bounded-contexts/marketplace/features/offers/domain/domain.ts#offer-price-updated-event",
+          "bounded-contexts/marketplace/features/offers/domain/domain.ts#offer-status; bounded-contexts/marketplace/features/offers/domain/domain.ts#offer-accepted-event; bounded-contexts/marketplace/features/offers/domain/domain.ts#only-submitted-offers-accepted",
           "bounded-contexts/ordering/features/orders/domain/domain.ts#mark-ready-for-fulfillment-command; bounded-contexts/ordering/features/orders/domain/domain.ts#order-pending-payment-recorded-event",
-          "bounded-contexts/ordering/README.md#ordering-commercial-commitment; bounded-contexts/ordering/README.md#checkout-orders-by-seller",
+          "bounded-contexts/ordering/README.md#ordering-commercial-commitment; bounded-contexts/ordering/README.md#inventory-holds-on-order-commit",
         ],
         openQuestions: [
-          "Pricing ships a Market-Following Offer Target (bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target): a proposed unit item amount for a buyer Offer, derived from the exact Product's fresh published Market Price and clamped to the buyer's maximum unit item amount. This subject's draft text does not describe it; whether these Terms must address Offers whose amount follows that target is a counsel question.",
+          "Pricing ships a Market-Following Offer Target (bounded-contexts/pricing/GLOSSARY.md:186-188): a proposed unit item amount for a buyer Offer, derived from the exact Product's fresh published Market Price and clamped to the buyer's maximum unit item amount. This subject's draft text does not describe it; whether these Terms must address Offers whose amount follows that target is a counsel question.",
         ],
         assumptions: [
           {
@@ -469,7 +470,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe user content, Chase Sets' license, and how reported or infringing content is handled.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/marketplace/GLOSSARY.md#channel-activation; bounded-contexts/marketplace/GLOSSARY.md#automatic-listing-removal",
+          "bounded-contexts/marketplace/GLOSSARY.md#listing-evidence; bounded-contexts/marketplace/GLOSSARY.md#review",
           "bounded-contexts/marketplace/features/reports/domain/domain.ts#marketplace-listing-report-reasons",
           "bounded-contexts/platform-operations/GLOSSARY.md#reported-content; bounded-contexts/platform-operations/GLOSSARY.md#moderation-queue",
           "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#where-to-send-a-notice",
@@ -481,13 +482,13 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         assumptions: [
           {
             assertion: "Listing photos are normalized into Chase Sets-owned WebP asset variants after upload.",
-            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md#channel-activation",
+            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md#listing-evidence",
           },
           {
             assertion:
               "Listing and review content may be reported; listings can auto-unlist at a distinct-reporter threshold, while review reports never auto-remove.",
             evidenceRef:
-              "bounded-contexts/marketplace/GLOSSARY.md#order-capacity; bounded-contexts/marketplace/GLOSSARY.md#away-window",
+              "bounded-contexts/marketplace/GLOSSARY.md#report; bounded-contexts/marketplace/GLOSSARY.md#listing-report-auto-unlist-policy",
           },
         ],
       },
@@ -535,9 +536,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe Chase Sets' target electronic-delivery consent flow per #5685's E-SIGN finding: the required disclosure set, affirmative access confirmation, and withdrawal path.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/identity/features/consents/domain/domain.ts#status-unrecorded",
+          "bounded-contexts/identity/features/consents/domain/domain.ts#consent-commands-and-events",
           "bounded-contexts/identity/features/consents/api/route.ts#consent-list-response",
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-surface; bounded-contexts/auth/features/registration/ui/register-page.tsx#handle-completed",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-form-and-identity-fields; bounded-contexts/auth/features/registration/ui/register-page.tsx#handle-completed; bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-method-branches",
         ],
         openQuestions: [
           "Gap confirmed by #5685: registration today captures identity/authentication consent but not the affirmative electronic-delivery disclosure set (paper-copy right, withdrawal, scope, hardware/software requirements, access confirmation) described in this subject. Per #5686's instruction, this subject drafts the target flow rather than only the shipped state; the implementation gap is tracked at #5900 and must land, with the disclosure copy and delivery point reviewed by counsel, before this subject can be marked counsel-approved and published.",
@@ -546,7 +547,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "Identity's consent machinery can record and withdraw an arbitrary named consent (policy key, version, subject, timestamp), but no registration-time E-SIGN-specific disclosure or access-confirmation capture exists yet.",
-            evidenceRef: "bounded-contexts/identity/features/consents/domain/domain.ts#status-unrecorded",
+            evidenceRef: "bounded-contexts/identity/features/consents/domain/domain.ts#consent-commands-and-events",
           },
         ],
       },
@@ -590,8 +591,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/platform-operations/GLOSSARY.md#support-request-definition",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#event-store-context-import",
-          "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#support-flow-type; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#item-satisfied-at-submitted-at; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolved-by-role-response-submitted-by-role; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#accept-support-offer",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-request-vocabulary",
+          "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#support-resolution-import; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolve-support-request; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#propose-support-remedy; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#approve-support-remedy",
         ],
         openQuestions: [
           "No self-service, user-initiated mutual release or negotiation mechanism exists in the product today; Support Request is operator-mediated. This subject describes submission to Support Request resolution, consistent with shipped behavior, rather than a private buyer-seller settlement feature.",
@@ -601,7 +602,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Support Request is the shipped, operator-mediated avenue for buyer-seller order issues; there is no separate private user-to-user dispute feature.",
             evidenceRef:
-              "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#event-store-context-import",
+              "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-request-vocabulary",
           },
         ],
       },
@@ -643,7 +644,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "State the contracting entity, governing law, forum, and mailing notice address per the ratified contracting decision and the legal-notice email per Todd's recorded selection.",
         decisionRefs: [5677, 5679, 8668, 10299],
         productTruthRefs: [
-          "deployables/corten-pilot/public/src/home.rs#home-page-render",
+          "deployables/corten-pilot/public/src/home.rs#organization-contact-point",
           "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
           "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
         ],
@@ -671,7 +672,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe the document-level versioning, material-change notice, and version-gated re-acceptance mechanism for the Terms of Service as a whole.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#consent-policy-version-value",
+          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#terms-of-service-active-version-policy",
           "bounded-contexts/identity/features/consents/api/terms-route.ts#policy-consent-activation",
           "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-version-match",
         ],

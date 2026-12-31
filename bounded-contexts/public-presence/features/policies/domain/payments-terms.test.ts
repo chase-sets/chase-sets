@@ -221,8 +221,8 @@ describe("payments terms artifact", () => {
       (candidate) => candidate.id === "charge-timing-and-statement-descriptor",
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
-    expect(refs).not.toContain("runtime.ts:508-526");
-    expect(refs).toContain("bounded-contexts/payments/features/payments/api/runtime.ts#if-replayable");
+    expect(refs).not.toContain("runtime.ts:498-516");
+    expect(refs).toContain("bounded-contexts/payments/features/payments/api/runtime.ts#payment-session-request");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {
@@ -378,7 +378,7 @@ describe("payments terms artifact", () => {
       "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#wallet-funding-port",
       "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#require-funding-open",
       "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#release-failed-operation",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#credited",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#credit-after-failed-refund",
       "bounded-contexts/settlement/features/wallets/domain/domain.ts#prepaid-refund-failure",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
@@ -429,7 +429,7 @@ describe("payments terms artifact", () => {
     expect(reviewManifest.productTruthRefs).toEqual(
       expect.arrayContaining([
         "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#release-failed-operation",
-        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#credited",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#credit-after-failed-refund",
         "bounded-contexts/settlement/features/wallets/domain/domain.ts#prepaid-refund-failure",
       ]),
     );
@@ -519,7 +519,9 @@ describe("payments terms artifact", () => {
         expect.stringContaining(
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee",
         ),
-        expect.stringContaining("bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts#"),
+        expect.stringMatching(
+          /^bounded-contexts\/settlement\/features\/payouts\/api\/payout-request-lifecycle\.ts#payout-and-fee-debits \(.*posting/,
+        ),
         expect.stringContaining("bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx"),
       ]),
     );

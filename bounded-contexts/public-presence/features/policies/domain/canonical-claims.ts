@@ -67,14 +67,14 @@ export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, Canonical
       "establish capture. The Stripe adapter distinguishes setup and authorization from capture outcomes, " +
       "and Payments records capture from mapped webhook or reconciliation results.",
     productTruthRefs: [
-      "bounded-contexts/payments/features/payments/api/runtime.ts#if-replayable",
+      "bounded-contexts/payments/features/payments/api/runtime.ts#payment-session-request",
       "infrastructure/stripe-payments/index.ts#replayable-payment-request",
       "infrastructure/stripe-payments/index.ts#payment-return-url",
       "infrastructure/stripe-payments/index.ts#capture-method-automatic",
       "bounded-contexts/payments/features/payments/domain/domain.ts#provider-session-attached",
       "infrastructure/stripe-payments/index.ts#checkout-session-completed",
       "infrastructure/stripe-payments/index.ts#payment-intent-processing",
-      "bounded-contexts/payments/features/payments/api/runtime.ts#if-own-reference",
+      "bounded-contexts/payments/features/payments/api/runtime.ts#webhook-capture-recording",
       "infrastructure/stripe-payments/index.ts#reconcile-payment-intent",
       "bounded-contexts/payments/features/payments/api/runtime.ts#reconcile-capture-command",
       "bounded-contexts/payments/features/payments/api/runtime.ts#reconcile-payment-recording",

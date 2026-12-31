@@ -299,7 +299,7 @@ function userContentNoticeErrors(draftText: string): readonly string[] {
 const listingsDraftFixture =
   "A seller creates a Listing describing an item for sale. A buyer may purchase a Listing directly at checkout or submit an Offer that the seller may accept, counter, or decline. A binding sale contract between buyer and seller forms when Chase Sets' Ordering service records the Order, following direct-purchase checkout or Offer acceptance, a distinct and earlier step from payment capture, and the sale remains subject to the applicable cancellation, payment, and fulfillment terms described in these Terms and Chase Sets' published Help Center, including the buyer's limited self-service cancellation window before shipment. Chase Sets is not a party to the resulting sale contract and does not guarantee that a Listing or Offer is available, accurate, or free of error; sellers are solely responsible for honoring accepted Offers and completed purchases.";
 
-const marketFollowingGlossaryRef = "bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target";
+const marketFollowingGlossaryRef = "bounded-contexts/pricing/GLOSSARY.md:186-188";
 
 function marketFollowingQuestionErrors(section: ReturnType<typeof termsSection>): readonly string[] {
   const errors: string[] = [];
@@ -309,10 +309,14 @@ function marketFollowingQuestionErrors(section: ReturnType<typeof termsSection>)
   );
   if (questions.length !== 1) return [...errors, `expected one Market-Following question, found ${questions.length}`];
   const question = questions[0]!;
-  const reference = question.match(/\(([^)]+#[\w-]+)\)/)?.[1];
+  const reference = question.match(/\((bounded-contexts\/pricing\/GLOSSARY\.md:[0-9-]+)\)/)?.[1];
   if (reference !== marketFollowingGlossaryRef) errors.push(`glossary ref drifted: ${reference ?? "missing"}`);
-  else if (reference !== marketFollowingGlossaryRef)
+  else if (
+    `${reference.split(":")[1]}` !==
+    markdownEntrySpan("bounded-contexts/pricing/GLOSSARY.md", "## Market-Following Offer Target")
+  ) {
     errors.push("glossary ref is not the Market-Following Offer Target entry");
+  }
   for (const fragment of [
     "Pricing ships a Market-Following Offer Target",
     "proposed unit item amount for a buyer Offer",
@@ -462,15 +466,12 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
       reviewManifest: {
         ...section.reviewManifest,
         openQuestions: section.reviewManifest.openQuestions.map((question) =>
-          question.replace(
-            marketFollowingGlossaryRef,
-            "bounded-contexts/ordering/GLOSSARY.md#self-service-purchase-cancellation",
-          ),
+          question.replace(marketFollowingGlossaryRef, "bounded-contexts/pricing/GLOSSARY.md:184-186"),
         ),
       },
     };
     expect(marketFollowingQuestionErrors(adjacentRef)).toEqual([
-      "glossary ref drifted: bounded-contexts/ordering/GLOSSARY.md#self-service-purchase-cancellation",
+      "glossary ref drifted: bounded-contexts/pricing/GLOSSARY.md:184-186",
     ]);
     const draftChanged = {
       ...section,
@@ -481,23 +482,11 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
 });
 
 function resolveIdentityCitation(reference: string) {
-  if (reference.includes("#")) {
-    const slice = readCitedSourceSlice(repositoryRoot, reference);
-    if (slice.error) throw new Error(`Invalid Identity account citation: ${reference}`);
-    return slice.text ?? "";
-  }
-  const match = reference.match(/^(bounded-contexts\/identity\/features\/accounts\/domain\/domain\.ts):([0-9,-]+)/);
-  if (!match) {
+  const slice = readCitedSourceSlice(repositoryRoot, reference.replace(/\s+\([^)]*\)$/, ""));
+  if (slice.error !== undefined || slice.text === undefined) {
     throw new Error(`Invalid Identity account citation: ${reference}`);
   }
-  const lines = readFileSync(path.join(repositoryRoot, match[1]!), "utf8").split(/\r?\n/);
-  return match[2]!
-    .split(",")
-    .flatMap((range) => {
-      const [startText, endText = startText] = range.split("-");
-      return lines.slice(Number(startText) - 1, Number(endText));
-    })
-    .join("\n");
+  return slice.text;
 }
 
 function termsIdentityCitations() {

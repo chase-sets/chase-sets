@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#if-replayable",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#payment-session-request",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#if-own-reference",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#webhook-capture-recording",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -572,7 +572,8 @@ function termsSectionOf(sectionId: string) {
 type SourceSpan = Readonly<{ start: number; end: number }>;
 
 const termsSourcePath = "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts";
-const claimGuardSourcePath = "bounded-contexts/public-presence/features/policies/domain/canonical-claim-guard.ts";
+const citationResolverSourcePath =
+  "bounded-contexts/public-presence/features/policies/integrations/privacy-product-truth-inventory.mjs";
 const termsAcceptanceSourcePath = "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts";
 
 function sourceLines(relativePath: string): readonly string[] {
@@ -661,10 +662,25 @@ type CitationAuthorityRow = Readonly<{
   spanOf: (identity: string) => SourceSpan;
 }>;
 
+// C1 and C2 are the Privacy children section's two citations of the Terms' minimum age, read from the document.
+const privacyChildrenManifest = publicPolicyRegistry
+  .find((entry) => entry.artifact.metadata.policyKey === "privacy-policy")!
+  .artifact.sections.find((section) => section.id === "children")!.reviewManifest;
+
+// C7 is the function that resolves every citation the guard reads. Its lines are found here by its first line and
+// the next line that closes a top-level block; the row derives the same function by counting braces.
+function citationResolverRef(): string {
+  const lines = sourceLines(citationResolverSourcePath);
+  const start = lines.findIndex((line) => line.startsWith("export function readCitedSourceSlice("));
+  const end = lines.findIndex((line, index) => index > start && line === "}");
+  if (start < 0 || end < 0) throw new Error(`Could not locate readCitedSourceSlice in ${citationResolverSourcePath}.`);
+  return `${citationResolverSourcePath}:${start + 1}-${end + 1}`;
+}
+
 const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   {
     id: "C1",
-    ref: `${termsSourcePath}:373`,
+    ref: privacyChildrenManifest.productTruthRefs[0]!,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -673,7 +689,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C2",
-    ref: `${termsSourcePath}:373`,
+    ref: privacyChildrenManifest.assumptions[0]!.evidenceRef.split(";")[0]!.trim(),
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -702,12 +718,12 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   ),
   {
     id: "C7",
-    ref: `${claimGuardSourcePath}:84-91`,
-    targetPath: claimGuardSourcePath,
-    identity: "readCitedText",
-    fragment: "function readCitedText",
-    neighbours: ["resolveEvidenceRef", "evaluateCanonicalClaimConsistency"],
-    spanOf: (identity) => topLevelFunctionSourceSpan(claimGuardSourcePath, identity),
+    ref: citationResolverRef(),
+    targetPath: citationResolverSourcePath,
+    identity: "readCitedSourceSlice",
+    fragment: "function readCitedSourceSlice",
+    neighbours: ["registerAnchor", "computePrivacyCitedSourceDigest"],
+    spanOf: (identity) => topLevelFunctionSourceSpan(citationResolverSourcePath, identity),
   },
   {
     id: "C8",
@@ -742,8 +758,11 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
 ];
 
 const registrationSourcePath = "bounded-contexts/auth/features/registration/ui/register-page.tsx";
-const registrationFieldsRef = `${registrationSourcePath}#registration-surface`;
-const registrationEsignRef = `${registrationSourcePath}#registration-surface; ${registrationSourcePath}#handle-completed`;
+const registrationDetailsRef = `${registrationSourcePath}#registration-details`;
+const registrationFormRef = `${registrationSourcePath}#registration-form-and-identity-fields`;
+const registrationBranchesRef = `${registrationSourcePath}#registration-method-branches`;
+const registrationFieldsRef = `${registrationDetailsRef}; ${registrationFormRef}; ${registrationBranchesRef}`;
+const registrationEsignRef = `${registrationFormRef}; ${registrationSourcePath}#handle-completed; ${registrationBranchesRef}`;
 const registrationFieldsLineRef = `${registrationSourcePath}:67-73,137-195,419-584`;
 const registrationFieldFragments = ['name="displayName"', 'name="email"', 'name="phone"', 'name="password"'];
 const registrationFieldNames = [
@@ -837,7 +856,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "privacy-policy",
       sectionId: "children",
       fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-      ref: `${termsSourcePath}:370; ${registrationFieldsLineRef}`,
+      ref: `${termsSourcePath}#minimum-age; ${registrationFieldsLineRef}`,
     },
     union: "fields",
     fragments: ["type RegistrationDetails", ...registrationFieldFragments],
@@ -1019,10 +1038,7 @@ function validateRegistrationCitationAuthority(
     });
   const range = ({ start, end }: SourceSpan) => `${start}-${end}`;
   const expected = source.unions[row.union].map(range);
-  const usesRegistrationSurface = lineKeyedCitationParts(ref).some((part) =>
-    part.endsWith(`${registrationSourcePath}#registration-surface`),
-  );
-  if (!usesRegistrationSurface && slices.map(range).join(",") !== expected.join(",")) {
+  if (slices.map(range).join(",") !== expected.join(",")) {
     reject(`expected whole-construct ranges ${expected.join(",")}`);
   }
   const covers = (span: SourceSpan) => slices.some(({ start, end }) => start <= span.start && end >= span.end);
@@ -1178,7 +1194,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // label go to the postage provider and that only a hash of the reviewed shipment is kept. Its new pilot-evidenced
   // ref moves the registration ref from productTruthRefs[35] to [36] with its citation unchanged. C1-C7
   // normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "d9602299a57f469032dd9b3fe47192b0e037b6ad12a3936dacebdf32f9b19e08",
+  // Repinned for citing the Terms' minimum age by name in the children section instead of by line.
+  [citationFencePaths.privacyPolicy]: "9a882755eca38c489ff5e06626824d2117845ef2e9db21a65a6744469306d88d",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1187,8 +1204,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
   [citationFencePaths.privacyPolicy]: [
-    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+("\s*,)/g,
-    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx:67-73,137-195,419-584")/g,
+    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#minimum-age)("\s*,)/g,
+    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#minimum-age)(; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx:67-73,137-195,419-584")/g,
   ],
   [citationFencePaths.authenticityTerms]: [
     /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#user-vs-user-dispute-release)("\s*,)/g,
@@ -2317,11 +2334,6 @@ describe("occurrence-scoped citation byte fence", () => {
   it("normalizes exactly the authorized occurrences and matches the reviewed source digests", () => {
     expect(Object.values(citationFenceOccurrences).flat()).toHaveLength(6);
     expect(checkCitationFence(citationFenceSources())).toEqual([]);
-  });
-
-  it("normalizes each exact named citation occurrence", () => {
-    const sources = citationFenceSources();
-    expect(checkCitationFence(sources)).toEqual([]);
   });
 
   it("negative control: every non-line-number mutant fails with only file and expected/actual SHA-256", () => {

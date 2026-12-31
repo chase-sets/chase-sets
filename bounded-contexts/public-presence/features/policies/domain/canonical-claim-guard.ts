@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 import {
   canonicalClaimRegistry,
@@ -67,27 +65,6 @@ function citationParts(ref: string): readonly string[] {
     .split(";")
     .map((part) => part.trim())
     .filter(Boolean);
-}
-
-// Kept as small source-level helpers for the citation authority tests and for
-// callers that still need to inspect a legacy line range directly. Runtime
-// claim validation below uses the named-anchor resolver so line movement does
-// not alter policy fingerprints.
-function resolveEvidenceRef(ref: string): Readonly<{ path: string; start: number; end: number }> | null {
-  const match = /^([\w./-]+):(\d+)(?:-(\d+))?$/.exec(ref.trim());
-  if (!match) return null;
-  const start = Number(match[2]);
-  const end = Number(match[3] ?? match[2]);
-  return end < start ? null : { path: match[1]!, start, end };
-}
-
-function readCitedText(repoRoot: string, path: string, start: number, end: number): string | null {
-  try {
-    const lines = readFileSync(resolve(repoRoot, path), "utf8").split(/\r?\n/);
-    return start < 1 || end > lines.length ? null : lines.slice(start - 1, end).join("\n");
-  } catch {
-    return null;
-  }
 }
 
 /**

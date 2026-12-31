@@ -257,15 +257,15 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 28,
   },
   {
-    ref: "infrastructure/stripe-connect/index.ts#configure-on-demand-payouts",
-    token: "async function configureOnDemandPayouts",
-    before: 1,
-    after: 87,
+    ref: "infrastructure/stripe-connect/index.ts#embedded-account-session",
+    token: "async function createEmbeddedAccountSession(",
+    after: 41,
   },
   {
-    ref: "infrastructure/stripe-connect/index.ts#reject-invalid-evidence-window-slot",
-    token: 'if (window && input.evidenceWindowSlot !== 3) throw new ProviderWriteRefused("invalid-identity");',
-    after: 31,
+    ref: "infrastructure/stripe-connect/index.ts#hosted-account-link-onboarding",
+    token: 'type: "account_onboarding",',
+    before: 14,
+    after: 17,
   },
   {
     ref: "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx#load-stripe-connect",
@@ -281,16 +281,9 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   },
   { ref: "bounded-contexts/settlement/GLOSSARY.md#payout-release-hold", token: "## Payout Release Hold", after: 8 },
   {
-    ref: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts#governed-session-slot",
-    token: "...(await governedSessionSlot(deps, 1)),",
-    before: 21,
-    after: 4,
-  },
-  {
-    ref: "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts#payout-debit-ledger-entry",
-    token: "ledgerEntryId: payoutDebitLedgerEntryId(payoutId),",
-    before: 4,
-    after: 29,
+    ref: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts#payout-readiness-status",
+    token: "function readinessStatus(readiness: ProviderPayoutReadiness): PayoutReadinessStatus {",
+    after: 18,
   },
   {
     ref: "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts#commit-payout-request",
@@ -352,7 +345,7 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 29,
   },
   {
-    ref: "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#credited",
+    ref: "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#credit-after-failed-refund",
     token: "const credited",
     before: 5,
     after: 12,
@@ -363,10 +356,10 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 69,
   },
   {
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#if-replayable",
-    token: "if (replayable) {",
-    before: 1,
-    after: 44,
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#payment-session-request",
+    token: "deps.processorGateway.createPaymentSession({ ...input, creationDispatch, confirmationTokenId })",
+    before: 28,
+    after: 3,
   },
   {
     ref: "infrastructure/stripe-payments/index.ts#replayable-payment-request",
@@ -401,10 +394,10 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 27,
   },
   {
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#if-own-reference",
-    token: "if (!ownReference) {",
-    before: 2,
-    after: 56,
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#webhook-capture-recording",
+    token: "capturedAt: webhookEvent.occurredAt,",
+    before: 48,
+    after: 3,
   },
   {
     ref: "infrastructure/stripe-payments/index.ts#reconcile-payment-intent",
@@ -511,21 +504,21 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 12,
   },
   {
-    ref: "deployables/corten-pilot/marketplace/src/money.rs#let-adjustment-async",
-    token: "let adjustment = async {",
-    before: 1,
-    after: 11,
+    ref: "deployables/corten-pilot/marketplace/src/money.rs#money-page-wallet-entries",
+    token: "caller.wallet_entries(),",
+    before: 9,
+    after: 3,
   },
   {
-    ref: "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#event-store-context-import",
-    token: 'import type { EventStoreContext } from "@chase-sets/event-core/storage";',
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-request-vocabulary",
+    token: "export type SupportRequestStatus =",
     after: 74,
   },
   {
-    ref: "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#consent-policy-version-value",
-    token: "export type ConsentPolicyVersionValue",
-    before: 7,
-    after: 24,
+    ref: "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#terms-of-service-active-version-policy",
+    token: "export const identityTermsOfServicePolicy",
+    before: 6,
+    after: 6,
   },
   {
     ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#required-detail-reason-code",
@@ -538,9 +531,19 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 2,
   },
   {
-    ref: "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-surface",
-    token: "function RegistrationFormCard",
-    after: 447,
+    ref: "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-details",
+    token: "type RegistrationDetails = Readonly<{",
+    after: 6,
+  },
+  {
+    ref: "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-form-and-identity-fields",
+    token: "function RegistrationFormCard({",
+    after: 58,
+  },
+  {
+    ref: "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-method-branches",
+    token: '{method === "passkey" ? (',
+    after: 165,
   },
   {
     ref: "bounded-contexts/auth/support/api-support/registration-gates.ts#default-registration-admission-config",
@@ -558,14 +561,13 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 22,
   },
   {
-    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#map-selection",
-    token: ".map((selection) => ({",
+    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#offer-status",
+    token: "export type OfferStatus =",
   },
   {
-    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#update-offer-price-command",
-    token: "export type UpdateOfferPriceCommand",
-    before: 8,
-    after: 26,
+    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#offer-accepted-event",
+    token: "export type OfferAcceptedEvent = DomainEvent<",
+    after: 39,
   },
   {
     ref: "bounded-contexts/ordering/features/orders/domain/domain.ts#mark-ready-for-fulfillment-command",
@@ -583,14 +585,8 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     token: "Ordering owns the commercial commitment",
   },
   {
-    ref: "bounded-contexts/ordering/README.md#checkout-orders-by-seller",
-    token: "4. A checkout session may produce one or more orders grouped by seller account.",
-  },
-  {
-    ref: "bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target",
-    token: "## Market-Following Offer Target",
-    before: 2,
-    after: 2,
+    ref: "bounded-contexts/ordering/README.md#inventory-holds-on-order-commit",
+    token: "5. Inventory holds are placed only when an order is committed",
   },
   {
     ref: "bounded-contexts/ordering/GLOSSARY.md#order-definition",
@@ -613,11 +609,17 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     token: "export const publicPolicyRegistry",
     after: 8,
   },
-  { ref: "bounded-contexts/marketplace/GLOSSARY.md#channel-activation", token: "## Channel Activation", after: 9 },
   {
-    ref: "bounded-contexts/marketplace/GLOSSARY.md#automatic-listing-removal",
-    token: "The automatic removal records the threshold it used",
-    after: 13,
+    ref: "bounded-contexts/marketplace/GLOSSARY.md#listing-evidence",
+    token: "**Listing Evidence** is the typed, policy-classified evidence collection attached to a Listing.",
+    before: 2,
+    after: 7,
+  },
+  {
+    ref: "bounded-contexts/marketplace/GLOSSARY.md#review",
+    token: "A **Review** is",
+    before: 2,
+    after: 11,
   },
   {
     ref: "bounded-contexts/marketplace/features/reports/domain/domain.ts#marketplace-listing-report-reasons",
@@ -631,12 +633,16 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     token: "## Where to send a notice",
     after: 4,
   },
-  { ref: "bounded-contexts/marketplace/GLOSSARY.md#order-capacity", token: "## Order Capacity", after: 11 },
   {
-    ref: "bounded-contexts/marketplace/GLOSSARY.md#away-window",
-    token: "An **Away Window** is a seller-scheduled future away period",
-    before: 1,
+    ref: "bounded-contexts/marketplace/GLOSSARY.md#report",
+    token: "A **Report** is",
+    before: 2,
     after: 9,
+  },
+  {
+    ref: "bounded-contexts/marketplace/GLOSSARY.md#listing-report-auto-unlist-policy",
+    token: "## Listing Report Auto-Unlist Policy",
+    after: 10,
   },
   {
     ref: "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#portal-url-base-url-developers",
@@ -648,9 +654,9 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 4,
   },
   {
-    ref: "bounded-contexts/identity/features/consents/domain/domain.ts#status-unrecorded",
-    token: 'status: "unrecorded",',
-    after: 44,
+    ref: "bounded-contexts/identity/features/consents/domain/domain.ts#consent-commands-and-events",
+    token: "export type RecordConsentCommand = Readonly<{",
+    after: 49,
   },
   {
     ref: "bounded-contexts/identity/features/consents/api/route.ts#consent-list-response",
@@ -669,16 +675,16 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     before: 2,
   },
   {
-    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#support-flow-type",
-    token: "type SupportFlowType",
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#support-resolution-import",
+    token: "type SupportResolution,",
   },
   {
-    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#item-satisfied-at-submitted-at",
-    token: "? { ...item, satisfiedAt: submittedAt }",
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolve-support-request",
+    token: 'case "ResolveSupportRequest": {',
   },
   {
-    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolved-by-role-response-submitted-by-role",
-    token: "resolvedByRole: response.submittedByRole,",
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#propose-support-remedy",
+    token: 'case "ProposeSupportRemedy": {',
   },
   {
     ref: "bounded-contexts/identity/features/consents/api/terms-route.ts#policy-consent-activation",
@@ -693,9 +699,8 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 12,
   },
   {
-    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#offer-price-updated-event",
-    token: "export type OfferPriceUpdatedEvent",
-    after: 10,
+    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#only-submitted-offers-accepted",
+    token: '"Only submitted offers can be accepted."',
   },
   {
     ref: "bounded-contexts/platform-operations/GLOSSARY.md#reported-content",
@@ -703,15 +708,16 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     after: 8,
   },
   {
-    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#accept-support-offer",
-    token: 'case "AcceptSupportOffer":',
-    after: 18,
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#approve-support-remedy",
+    token: 'case "ApproveSupportRemedy": {',
   },
   {
-    ref: "deployables/corten-pilot/public/src/home.rs#home-page-render",
-    token: "let screen = &screen;",
-    before: 2,
-    after: 10,
+    ref: "deployables/corten-pilot/public/src/home.rs#organization-contact-point",
+    token: '"contactPoint": { "@type": "ContactPoint", "email": "support@chasesets.com"',
+  },
+  {
+    ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#minimum-age",
+    token: "You must be at least 18 years old and able to form a binding contract to create a Chase Sets Account.",
   },
   {
     ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
@@ -721,7 +727,7 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   {
     ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#user-vs-user-dispute-release",
     token: 'id: "user-vs-user-dispute-release",',
-    after: 16,
+    after: 26,
   },
   {
     ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",

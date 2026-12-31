@@ -162,7 +162,9 @@ describe("Privacy Policy candidate", () => {
     );
     const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
     expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain("bounded-contexts/payments/features/payments/api/runtime.ts#if-replayable");
+    expect(capture.evidenceRef).toContain(
+      "bounded-contexts/payments/features/payments/api/runtime.ts#webhook-capture-recording",
+    );
     expect(capture.evidenceRef).toContain(
       "bounded-contexts/payments/features/payments/domain/domain.ts#record-payment-capture",
     );
