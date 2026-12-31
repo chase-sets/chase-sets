@@ -846,15 +846,22 @@ export async function cut(bench: Bench) {
   }
 }
 
-/** An order is held, or cannot be looked at, once its purchase is stored. The native host then asks no carrier. */
+/** A stored purchase that somebody goes on with. */
+const claimed: Caught = {
+  table: operations,
+  on: `BEFORE UPDATE ON ${operations}`,
+  when: "NEW.status = 'reserved' AND OLD.claim_token IS NULL AND NEW.claim_token IS NOT NULL",
+};
+
+/** An order is held, or cannot be looked at, once its purchase is stored. Then the carrier is not asked. */
 export async function overtaken(bench: Bench) {
   const { compare, databases, carriers } = bench;
-  const native = databases.on("native", context);
-  const asks = () => JSON.stringify(carriers!.native.asked().map(({ act }) => act));
-  for (const [name, begins, ends, status, reason, word, later] of [
+  // Only the native host ends a purchase whose order it could not look at.
+  for (const [what, on, begins, ends, status, reason, word, later] of [
     [
       "a dispute that came after the purchase was stored",
-      (n: number) => dispute(bench, n, "open", ["native"]),
+      sides,
+      (n: number, side: Side) => dispute(bench, n, "open", [side]),
       (n: number) => isWon(bench, n),
       409,
       "payment-disputed",
@@ -863,8 +870,9 @@ export async function overtaken(bench: Bench) {
     ],
     [
       "a dispute nobody could look for after the purchase was stored",
-      () => native.query(`ALTER TABLE ${holds} RENAME TO parity_away`),
-      () => native.query(`ALTER TABLE parity_away RENAME TO ${holds}`),
+      ["native"] as const,
+      (_: number, side: Side) => databases.on(side, context).query(`ALTER TABLE ${holds} RENAME TO parity_away`),
+      () => databases.on("native", context).query(`ALTER TABLE parity_away RENAME TO ${holds}`),
       400,
       null,
       "on our side",
@@ -874,39 +882,46 @@ export async function overtaken(bench: Bench) {
     const n = await ready(bench);
     const request = buy(bench, n);
     const own = digest(used, accounts.owner);
-    const drop = await trap(native, false, moved("invoking"));
-    let answer: Promise<Readonly<{ text: string }>> | undefined;
-    try {
-      await holding(native, async (caught) => {
-        answer = compare.alone(name, "native", request, "front", status);
-        await caught();
-        await begins(n);
-      });
-      const { text } = await answer!;
-      compare.note(name, text.includes(word) ? null : text);
-    } finally {
-      await drop();
-      await ends(n);
+    const next = buy(bench, n);
+    for (const side of on) {
+      const name = on.length > 1 ? `${what}, ${side}` : what;
+      const database = databases.on(side, context);
+      const asks = () => JSON.stringify(carriers![side].asked().map(({ act }) => act));
+      // The TypeScript API looks before it says that it asks the carrier, and the native host after that.
+      const drop = await trap(database, false, side === "native" ? moved("invoking") : claimed);
+      let answer: Promise<Readonly<{ text: string }>> | undefined;
+      try {
+        await holding(database, async (caught) => {
+          answer = compare.alone(name, side, request, "front", status);
+          await caught();
+          await begins(n, side);
+        });
+        const { text } = await answer!;
+        compare.note(name, text.includes(word) ? null : text);
+      } finally {
+        await drop();
+        await ends(n);
+      }
+      const { rows } = await database.query(
+        `SELECT status, closed_reason, provider_invoked, completed_at IS NOT NULL AS is_over,
+           (SELECT current_version::integer FROM event_store_streams WHERE stream_id = $2) AS version
+         FROM ${operations} WHERE key_digest = $1`,
+        [own, ofStream(n)],
+      );
+      const left = { status: "failed-safe", closed_reason: reason, provider_invoked: false, is_over: true };
+      const kept = JSON.stringify([{ ...left, version: packed.length + 1 }]);
+      compare.note(name, JSON.stringify(rows) === kept ? null : JSON.stringify(rows));
+      for (const door of doors) {
+        const { text } = await compare.alone(`${name}, again`, side, request, door, 400);
+        compare.note(`${name}, again`, text.includes(later) ? null : text);
+      }
+      const asked = asks();
+      compare.note(name, asked === "[]" ? null : `asked ${asked}`);
+      // The label is free for a new purchase.
+      await compare.alone(`${name}, and a new purchase`, side, next, "front", 200);
+      const now = asks();
+      compare.note(`${name}, and a new purchase`, now === JSON.stringify(all) ? null : `asked ${now}`);
     }
-    const { rows } = await native.query(
-      `SELECT status, closed_reason, provider_invoked, completed_at IS NOT NULL AS is_over,
-         (SELECT current_version::integer FROM event_store_streams WHERE stream_id = $2) AS version
-       FROM ${operations} WHERE key_digest = $1`,
-      [own, ofStream(n)],
-    );
-    const left = { status: "failed-safe", closed_reason: reason, provider_invoked: false, is_over: true };
-    const kept = JSON.stringify([{ ...left, version: packed.length + 1 }]);
-    compare.note(name, JSON.stringify(rows) === kept ? null : JSON.stringify(rows));
-    for (const door of doors) {
-      const { text } = await compare.alone(`${name}, again`, "native", request, door, 400);
-      compare.note(`${name}, again`, text.includes(later) ? null : text);
-    }
-    const asked = asks();
-    compare.note(name, asked === "[]" ? null : `asked ${asked}`);
-    // The label is free for a new purchase.
-    await compare.alone(`${name}, and a new purchase`, "native", buy(bench, n), "front", 200);
-    const now = asks();
-    compare.note(`${name}, and a new purchase`, now === JSON.stringify(all) ? null : `asked ${now}`);
   }
 }
 

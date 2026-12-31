@@ -975,6 +975,37 @@ impl Postage<'_> {
         }
     }
 
+    /// `confirmBatch`: reviews a confirmation once more, and records its batch so that its purchases can start.
+    /// Tells why not when it cannot be bought as it was shown.
+    async fn confirm_review(
+        &self,
+        carrier: &Carrier<'_>,
+        asked: &Asked,
+        [name, attempt, digest]: [&str; 3],
+    ) -> Result<Option<Answer>, Failed> {
+        // It buys at the prices of its review. Those that no longer stand are asked for again, and any change
+        // is shown before anything is bought.
+        let review = match self.review(carrier, asked, attempt).await {
+            Ok(review) => review,
+            Err(stop) => return stop.told().map(Some),
+        };
+        let told = &review.told;
+        if !told["quoting"].is_null() || told["digest"] != digest {
+            return Ok(Some(changed("rates_changed", review.told)));
+        }
+        if told["canBuy"] != true {
+            return Ok(Some(changed("cannot_buy", review.told)));
+        }
+        let is_another = review.another.is_some();
+        let events = confirmation(review, (name, attempt, digest), &asked.records);
+        let Some(events) = events else {
+            let (status, code) = (StatusCode::BAD_REQUEST, "too_many");
+            return Ok(Some(refused(status, code, TOO_MANY, SELECT_FEWER)));
+        };
+        self.confirm(name, &events, is_another).await?;
+        Ok(None)
+    }
+
     /// `buy`: confirms a review once, and buys what it can. The same confirmation sent again goes on with the
     /// same batch.
     async fn buy(
@@ -985,40 +1016,33 @@ impl Postage<'_> {
         digest: &str,
     ) -> Result<Answer, Failed> {
         let name = batch_id(self.seller(), attempt);
-        let is_it = |batch: &Batch| batch.is_confirmed_as(digest, &asked.records, asked.another);
-        let batch = match self.batch(attempt).await? {
-            Some(batch) if !is_it(&batch) => return Ok(stale()),
-            Some(batch) if self.asks_channel(&batch).await? => return Ok(Answer::relayed()),
-            Some(batch) => batch,
+        let mut found = self.batch(attempt).await?;
+        let mut is_new = false;
+        if found.is_none() {
             // It is not this seller's to go on with any more.
-            None if self.is_confirmed(&name).await? => return Ok(stale()),
-            None => {
-                // It buys at the prices of its review. Those that no longer stand are asked for again, and
-                // any change is shown before anything is bought.
-                let review = match self.review(carrier, asked, attempt).await {
-                    Ok(review) => review,
-                    Err(stop) => return stop.told(),
-                };
-                let told = &review.told;
-                if !told["quoting"].is_null() || told["digest"] != digest {
-                    return Ok(changed("rates_changed", review.told));
-                }
-                if told["canBuy"] != true {
-                    return Ok(changed("cannot_buy", review.told));
-                }
-                let is_another = review.another.is_some();
-                let events = confirmation(review, (&name, attempt, digest), &asked.records);
-                let Some(events) = events else {
-                    let (status, code) = (StatusCode::BAD_REQUEST, "too_many");
-                    return Ok(refused(status, code, TOO_MANY, SELECT_FEWER));
-                };
-                self.confirm(&name, &events, is_another).await?;
-                match self.batch(attempt).await?.filter(is_it) {
-                    Some(batch) => batch,
-                    None => return Ok(stale()),
-                }
+            if self.is_confirmed(&name).await? {
+                return Ok(stale());
             }
+            let of = [name.as_str(), attempt, digest];
+            let why_not = self.confirm_review(carrier, asked, of).await?;
+            if why_not.as_ref().is_some_and(Answer::is_relayed) {
+                return Ok(Answer::relayed());
+            }
+            // The same confirmation, sent twice at once, may have been recorded by the other request while this
+            // one reviewed it. Its orders are then being bought, which is what the review refused.
+            found = self.batch(attempt).await?;
+            if found.is_none() {
+                return Ok(why_not.unwrap_or_else(stale));
+            }
+            is_new = why_not.is_none();
+        }
+        let is_it = |batch: &Batch| batch.is_confirmed_as(digest, &asked.records, asked.another);
+        let Some(batch) = found.filter(is_it) else {
+            return Ok(stale());
         };
+        if !is_new && self.asks_channel(&batch).await? {
+            return Ok(Answer::relayed());
+        }
         self.work(carrier, &batch).await?;
         Ok(Answer::ok(self.told(&batch, None).await?))
     }

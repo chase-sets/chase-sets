@@ -250,7 +250,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    purchaseUspsLabel: async (params, context) => {",
             "\n    },\n",
-            0xfd7a_8c1a_79aa_e31d,
+            0x36e3_744f_1aaa_febf,
         ),
         (
             RUNTIME,
@@ -1434,6 +1434,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             BATCHES,
+            "  async function confirmBatch(",
+            "\n  }\n",
+            0x7d96_72fc_92f4_0056,
+        ),
+        (
+            BATCHES,
             "  async function leadOf(",
             "\n  /**\n   * The purchases that hold a label",
             0xa1fc_ac22_eedb_687c,
@@ -2228,7 +2234,7 @@ fn labels_are_bought_as_the_incumbent_does() {
             BATCHES,
             "    async buy(",
             "\n    },\n",
-            0x2e44_fa4d_37bb_77c9,
+            0x3d41_f76c_3ced_38b6,
         ),
         (
             CORRECTIONS,
@@ -2401,7 +2407,7 @@ fn labels_are_voided_as_the_incumbent_does() {
             BATCHES,
             "    async void(",
             "\n    },\n",
-            0x302b_8e52_8b3b_a5c0,
+            0x02e8_fed9_a9ba_4fb3,
         ),
         (
             LABEL_WORK,
@@ -2419,7 +2425,7 @@ fn labels_are_voided_as_the_incumbent_does() {
             LABEL_WORK,
             "export async function startChannelLabelVoid(",
             "\n}\n",
-            0x97cf_b424_6b0c_8000,
+            0xda1a_25ab_fe88_09d4,
         ),
         (
             LABEL_WORK,

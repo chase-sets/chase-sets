@@ -329,13 +329,18 @@ impl Postage<'_> {
             let of = (purchase.id.as_str(), shipment);
             let name = batch.named("batch")?;
             let asked = request(name, package, of, labels.context, without_refund);
-            let Some(void) = labels.start_void(&purchase, &asked).await? else {
-                return Ok(not_voidable());
-            };
-            // It is stored, so without an answer now the package says that it is asked for, and the
-            // reconciliation asks again.
-            if let Err(error) = labels.settle_void(carrier.easypost, &void).await {
-                tracing::warn!(operation = %void.id, %error, "A label's refund could not be asked for.");
+            if let Some(void) = labels.start_void(&purchase, &asked).await? {
+                // It is stored, so without an answer now the package says that it is asked for, and the
+                // reconciliation asks again.
+                if let Err(error) = labels.settle_void(carrier.easypost, &void).await {
+                    tracing::warn!(operation = %void.id, %error, "A label's refund could not be asked for.");
+                }
+            } else {
+                // Another request may have given this label up meanwhile. Then the package says how that stands.
+                let current = self.purchases(batch).await?.remove(record);
+                if current.and_then(|current| current.why).as_deref() != Some(VOIDED) {
+                    return Ok(not_voidable());
+                }
             }
         }
         Ok(Answer::ok(self.told(batch, None).await?))
