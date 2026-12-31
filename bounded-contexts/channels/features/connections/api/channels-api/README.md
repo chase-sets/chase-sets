@@ -314,7 +314,8 @@ names.
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
     none is true any more, the changes that still wait are not told.
 14. A file of a sync by hand is left to the TypeScript API where it is larger than 8 MiB or does not say how large
-    it is, has more than 1,000 columns, or has long headings over very many rows. So is a time that neither has the
+    it is, has more than 1,000 columns, has a row or a line of headings of more than 64 KiB, or has long headings
+    over very many rows. So is a time that neither has the
     form `2026-07-01T10:00:00Z` nor is plainly none.
 15. A run that somebody else ends between the look and the transaction is 409 `stale-fence`. The TypeScript answers
     that or 500, depending on how far the other was.

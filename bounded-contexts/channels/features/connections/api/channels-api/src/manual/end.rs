@@ -24,6 +24,12 @@ use std::time::Instant;
 /// What one row of a run comes to while the run ends, at most.
 const MEMBER: usize = 12 * 1024;
 
+/// Room for ending a run, before its transaction begins.
+async fn has_room_for(run: &Run) -> Result<(), Stop> {
+    room::makes(run.members().len().saturating_mul(MEMBER)).await?;
+    Ok(())
+}
+
 /// One run of a seller's, and who ends it.
 #[derive(Clone, Copy)]
 pub struct Theirs<'a> {
@@ -92,6 +98,7 @@ impl Theirs<'_> {
         if !run.is_null("upload_attempted_at")? {
             return Err(ACTION);
         }
+        has_room_for(&run).await?;
         session.begin().await?;
         let ends = Ends::of(&run, revision, "claimed", to)?;
         let run = self.end(session, run, ends).await?;
@@ -110,6 +117,7 @@ impl Theirs<'_> {
             true => "applied",
             false => "application-unknown",
         };
+        has_room_for(&run).await?;
         session.begin().await?;
         let ends = Ends {
             snapshot: Some((proof.snapshot, generation)),
@@ -135,7 +143,6 @@ impl Theirs<'_> {
 
     /// Ends the run in the session's transaction, and answers with it as it is then.
     async fn end(&self, session: Session, run: Run, ends: Ends) -> Result<Run, Stop> {
-        room::makes(run.members().len().saturating_mul(MEMBER)).await?;
         let (acting, wakes) = (acting(self.context), self.db.wakes().is_some());
         let work = async move |client: &Client, awaited: &dyn Fn() -> bool| {
             let mut handler = Handler::for_request(client, awaited, NAME, wakes);

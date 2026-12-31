@@ -441,7 +441,8 @@ impl Session {
     /// connection is closed when the work has ended.
     ///
     /// The transaction's commit is not the work's. What the work reads does not count towards what the
-    /// host's requests may hold, and no statement it prepares may outlive it.
+    /// host's requests may hold, and no statement it prepares may outlive it. Nor may it say it went well
+    /// after a statement of its own failed: the transaction is lost then, though its commit is no error.
     pub async fn lend<T, E, F>(mut self, work: F) -> Result<(Self, Result<T, E>), DbError>
     where
         T: Send + 'static,

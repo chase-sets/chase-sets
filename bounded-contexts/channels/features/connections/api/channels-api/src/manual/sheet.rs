@@ -11,9 +11,12 @@ use std::{borrow::Cow, collections::HashSet, fmt::Write};
 /// `manualSyncIngestContract.maxRecords`
 const MOST_RECORDS: usize = 100_000;
 /// No file of TCGplayer's has nearly as many columns, and none names them again for so much of it. What
-/// is beyond either is left to the TypeScript API.
+/// is beyond one of these is left to the TypeScript API.
 const MOST_COLUMNS: usize = 1_000;
 const MOST_NAMES: usize = 64 << 20;
+/// Nor is a row of TCGplayer's, or its line of headings, nearly as long. A statement takes whole rows, so
+/// this bounds one.
+const MOST_OF_A_ROW: usize = 64 << 10;
 
 const ID: &str = "TCGplayer Id";
 const TOTAL: &str = "Total Quantity";
@@ -227,10 +230,15 @@ impl Sheet {
         let mut fields = Vec::new();
         // What is wrong with the text comes before what is wrong with a row of it.
         let (mut records, mut width) = (Records::new(text), 0);
+        let mut from = 0;
         while let Some(count) = records.next(&mut fields, 0)? {
             if records.count == 1 {
                 width = count;
             }
+            if records.at - from > MOST_OF_A_ROW {
+                return Err(Why::Unusual);
+            }
+            from = records.at;
         }
         let count = records.count.saturating_sub(1);
         if count == 0 {
@@ -300,9 +308,9 @@ impl Sheet {
     }
 
     /// What reading and keeping a file of so many rows needs besides its text: what sets its rows apart, and one
-    /// [`Rows::some`] on its way.
+    /// [`Rows::some`] on its way: its text, which has room to grow, and the driver's copy.
     pub fn needs(rows: usize) -> usize {
-        rows * 40 + 4 * SOME
+        rows * 40 + 6 * SOME
     }
 }
 
@@ -574,8 +582,32 @@ mod tests {
         }
         let wide = format!("{}\n1", ",".repeat(1_000));
         assert_eq!(read(&wide), Err(Why::Unusual));
-        let long = format!("{}\n{}", "a".repeat(1 << 20), "1\n".repeat(65));
+        let long = format!("{}\n{}", "a".repeat(60 << 10), "1\n".repeat(1_100));
         assert_eq!(read(&long), Err(Why::Unusual));
+    }
+
+    #[test]
+    fn a_row_and_the_headings_are_only_so_long() {
+        let row = |length: usize| format!("1,0,0,,{}\n", "\u{1}".repeat(length - 8));
+        assert_eq!(staged(&row(MOST_OF_A_ROW)), Ok(1));
+        assert_eq!(staged(&row(MOST_OF_A_ROW + 1)), Err(Why::Unusual));
+        let headed = |length: usize| {
+            let more = "\u{1}".repeat(length - HEAD.len() - 2);
+            format!("{HEAD},{more}\n")
+        };
+        let file = |head: &str| format!("{head}1,0,0,,,");
+        assert!(read(&file(&headed(MOST_OF_A_ROW))).is_ok());
+        assert_eq!(read(&file(&headed(MOST_OF_A_ROW + 1))), Err(Why::Unusual));
+
+        // Stored, a byte of such a row can be twelve, and a statement ends behind the row that fills it.
+        let rows: String = (1..5)
+            .map(|id| row(MOST_OF_A_ROW).replacen('1', &id.to_string(), 1))
+            .collect();
+        let text = format!("{HEAD}\n{rows}");
+        let sheet = read(&text).unwrap();
+        let mut rows = sheet.rows(&text);
+        let parts: Vec<String> = std::iter::from_fn(|| rows.some()).collect();
+        assert!(parts.len() == 2 && parts.iter().all(|part| part.len() < 2 * SOME));
     }
 
     #[test]

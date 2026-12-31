@@ -12,7 +12,10 @@ use chase_sets_api_mounts::{
     form::{Entry, Form},
     text_of,
 };
-use chase_sets_event_store::{Pool, now, room};
+use chase_sets_event_store::{
+    Pool, now,
+    room::{self, changes_only_databases},
+};
 use chase_sets_projection_runner::js;
 use http::{HeaderMap, header};
 use serde_json::{Value, json};
@@ -65,6 +68,7 @@ pub async fn ingest(
     let Some(surface) = Surface::of(query.get("surface")) else {
         return INVALID.answer();
     };
+    changes_only_databases();
     let body = match body.read_up_to(LARGEST).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),

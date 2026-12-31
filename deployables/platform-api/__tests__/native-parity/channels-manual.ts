@@ -286,6 +286,18 @@ export async function files(bench: Bench) {
   await compare.same("a file of the end of a day", 200, midnight, relayed);
   const wide = file([...bare, ...Array.from({ length: 1_000 }, (_, n) => `Column ${n}`)], some(2));
   await compare.same("a file with a thousand columns more", 200, upload(bench, own.wide, wide, onStage), relayed);
+  // Shorter than many a file, but no row of TCGplayer's.
+  const row = (length: number) => file(live, [{ "Product Name": "a".repeat(length) }]);
+  await taken(bench, "a long row", upload(bench, own.live, row(60 << 10)), 1);
+  await compare.same("a row that is too long", 200, upload(bench, own.live, row(64 << 10)), relayed);
+  // Two of them need more than there is room for at once. Whichever has to give up is answered by the other host.
+  const large = file(
+    live,
+    some(1_500, (n) => ({ "Product Name": `Card ${n}`, Title: "a".repeat(1_000) })),
+  );
+  const both = await Promise.all([own.live, own.bare].map((one) => compare.ask(upload(bench, one, large))));
+  const statuses = both.flatMap((answers) => sides.map((side) => answers[side].status));
+  compare.note("two large files at once", statuses.every((status) => status === 200) ? null : `are ${statuses}`);
   const most = 8 << 20;
   await taken(bench, "as many bytes as this host reads", upload(bench, own.live, "a".repeat(most)), "empty-export");
   await compare.same("a byte more", 200, upload(bench, own.live, "a".repeat(most + 1)), relayed);
