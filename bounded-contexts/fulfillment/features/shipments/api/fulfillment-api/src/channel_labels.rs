@@ -141,7 +141,7 @@ impl Purchase {
 }
 
 /// `purchaseTarget`
-fn target(record: &str, mode: &str) -> String {
+pub fn target(record: &str, mode: &str) -> String {
     match mode {
         "production" => format!("purchase:{record}:initial"),
         _ => format!("purchase:{record}:test"),
@@ -312,12 +312,17 @@ impl Labels<'_> {
         Ok(found)
     }
 
-    /// `holding`: which of these orders have a label, or one that is being bought. It ends the fence of a
-    /// combined order whose package was bought, or was not.
-    pub async fn holding(&self, records: &[&str]) -> Result<HashSet<String>, Failed> {
+    /// `holding`: which of these orders have a label, or one that is being bought. One that has a label, and
+    /// none that is being bought, is true. It ends the fence of a combined order whose package was bought,
+    /// or was not.
+    pub async fn holding(&self, records: &[&str]) -> Result<HashMap<String, bool>, Failed> {
         let mut purchases = self.active(records).await?;
         purchases.retain(|purchase| purchase.holds(self.mode));
-        let mut held = HashSet::new();
+        let mut held: HashMap<String, bool> = HashMap::new();
+        let mut hold = |record: String, is_bought: bool| {
+            let known = held.entry(record).or_insert(true);
+            *known = *known && is_bought;
+        };
         let mut fences: HashMap<String, Vec<(String, Purchase)>> = HashMap::new();
         for purchase in purchases {
             let into = purchase
@@ -331,7 +336,8 @@ impl Labels<'_> {
                     own.push((key, purchase));
                 }
                 None => {
-                    held.insert(purchase.subject);
+                    let is_bought = purchase.is(APPLIED);
+                    hold(purchase.subject, is_bought);
                 }
             }
         }
@@ -343,8 +349,9 @@ impl Labels<'_> {
                 let lead = leads.iter().find(|lead| {
                     lead.key == key && fence.combined_into.as_ref() == Some(&lead.subject)
                 });
-                if self.follow(&fence, lead).await? != FAILED {
-                    held.insert(fence.subject);
+                let stands = self.follow(&fence, lead).await?;
+                if stands != FAILED {
+                    hold(fence.subject, stands == APPLIED);
                 }
             }
         }

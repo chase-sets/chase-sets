@@ -9,7 +9,7 @@ import { ago, day, hour, minute } from "./times";
 const seller = accounts.recovery;
 /** The tenant of the worker that accepted the orders, which no session has. */
 const worker = "tnt_channels_worker";
-const channels = {
+export const channels = {
   tcgplayer: { connection: id("con", 5), surface: "list", ready: "Ready to Ship" },
   ebay: { connection: id("con", 6), surface: "ebay", ready: "ready" },
 } as const;
@@ -56,7 +56,7 @@ type Line = Readonly<{
   title?: string;
   listing?: Data;
 }>;
-type Order = Readonly<{
+export type Order = Readonly<{
   on?: keyof typeof channels;
   lines: readonly Line[];
   /** What its record says otherwise. */
@@ -70,13 +70,13 @@ type Order = Readonly<{
   row?: Data;
 }>;
 
-const unlinked = (n: number, change: Line = {}): Line => ({
+export const unlinked = (n: number, change: Line = {}): Line => ({
   sku: String(700_000 + n),
   title: `Card ${n}`,
   listing: { condition: null, singleCard: true },
   ...change,
 });
-const did = (step: string): Stored => [`fulfillment.channel-fulfillment-record.${step}`, {}];
+export const did = (step: string): Stored => [`fulfillment.channel-fulfillment-record.${step}`, {}];
 const listed = (card: string, condition: string, singleCard = true): Line => ({
   title: `${card.split("/").slice(0, 2).join(" \u00b7 ")} \u00b7 ${card.split("/").slice(2).join("/")}`,
   listing: { condition, singleCard },
@@ -150,9 +150,9 @@ const orders: Readonly<Record<string, Order>> = {
 };
 
 const providerOf = ({ on = "tcgplayer" }: Order) => on;
-/** `channelFulfillmentRecordId` */
+/** `channelFulfillmentRecordId`. One that is not here was sold on TCGplayer. */
 export function recordOf(name: string) {
-  const provider = providerOf(orders[name]!);
+  const provider = providerOf(orders[name] ?? { lines: [] });
   const identity = JSON.stringify([channels[provider].connection, provider, name]);
   return `cfr_${createHash("sha256").update(identity).digest("hex")}`;
 }
@@ -233,7 +233,7 @@ function inParts(record: ReturnType<typeof recordedAs>): readonly Stored[] {
   ];
 }
 
-const streams = Object.entries(orders).map(([name, order]) => {
+const streamOf = (name: string, order: Order) => {
   const record = recordedAs(name, order);
   const began: readonly Stored[] = order.inParts
     ? inParts(record)
@@ -244,7 +244,8 @@ const streams = Object.entries(orders).map(([name, order]) => {
     tenant: worker,
     account: seller,
   };
-});
+};
+const streams = Object.entries(orders).map(([name, order]) => streamOf(name, order));
 /** How many events there are of what was accepted to be picked. */
 export const pickEvents = streams.reduce((sum, { events }) => sum + events.length, 0);
 
@@ -423,25 +424,9 @@ export async function seedPicks({ catalog, channels: channel, fulfillment, inven
       connection_stream_version: 1,
     });
   await seedStreams(fulfillment, streams);
-  for (const [n, [name, order]] of Object.entries(orders).entries()) {
-    const { connection, surface, ready } = channels[providerOf(order)];
+  for (const [n, [name, order]] of Object.entries(orders).entries())
     // Two at a time are of the same moment.
-    const accepted_at = ago(day - Math.floor(n / 2) * minute);
-    const shown = { surface, value: order.shown ?? ready };
-    await insert(channel, "channel_fulfillment_orders", shownAs(connection, name, accepted_at, shown));
-    const record = recordedAs(name, order);
-    await insert(fulfillment, "fulfillment_channel_fulfillment_record_tenant_resolutions", {
-      channel_fulfillment_record_id: recordOf(name),
-      tenant_id: worker,
-      seller_account_id: seller,
-      status: "resolved",
-      reason_code: "parity",
-      resolved_at: accepted_at,
-      pick_summary: summaryOf(record),
-      ...order.row,
-    });
-    for (const [at, line] of record.lines.entries()) await seedSale(channel, name, at, line, order.lines[at]!);
-  }
+    await accept({ channels: channel, fulfillment }, name, order, ago(day - Math.floor(n / 2) * minute));
   const { connection } = channels.ebay;
   for (const value of ["cancel-requested", "check-sale", "on-ebay"])
     await insert(
@@ -449,6 +434,33 @@ export async function seedPicks({ catalog, channels: channel, fulfillment, inven
       "channel_fulfillment_orders",
       shownAs(connection, `eBay ${value}`, ago(hour), { surface: "ebay", value }),
     );
+}
+
+type Accepting = Pick<Pools, "channels" | "fulfillment">;
+
+/** What both contexts keep of an order that was accepted, besides its events. */
+async function accept({ channels: channel, fulfillment }: Accepting, name: string, order: Order, accepted_at: string) {
+  const { connection, surface, ready } = channels[providerOf(order)];
+  const shown = { surface, value: order.shown ?? ready };
+  await insert(channel, "channel_fulfillment_orders", shownAs(connection, name, accepted_at, shown));
+  const record = recordedAs(name, order);
+  await insert(fulfillment, "fulfillment_channel_fulfillment_record_tenant_resolutions", {
+    channel_fulfillment_record_id: recordOf(name),
+    tenant_id: worker,
+    seller_account_id: seller,
+    status: "resolved",
+    reason_code: "parity",
+    resolved_at: accepted_at,
+    pick_summary: summaryOf(record),
+    ...order.row,
+  });
+  for (const [at, line] of record.lines.entries()) await seedSale(channel, name, at, line, order.lines[at]!);
+}
+
+/** One more order of the same seller, sold on TCGplayer. */
+export async function seedOrder(pools: Accepting, name: string, order: Order) {
+  await seedStreams(pools.fulfillment, [streamOf(name, order)]);
+  await accept(pools, name, order, ago(hour));
 }
 
 const shownAs = (connection_id: string, order_reference: string, accepted_at: string, shown: Data) => ({

@@ -69,7 +69,7 @@ const bought = (box: string) => ({
   postageAmountCents: 498,
   labelDocumentUrl: "https://example.test/label",
 });
-const target = (order: string, mode = "initial") => `purchase:${recordOf(order)}:${mode}`;
+export const target = (order: string, mode = "initial") => `purchase:${recordOf(order)}:${mode}`;
 
 /** A batch the seller confirmed, on both sides, with what became of each package. */
 async function confirmed({ databases }: Bench, name: string, { boxes, as, kind = "confirmed", age, events }: Batch) {
@@ -413,7 +413,7 @@ async function pays({ databases }: Bench, events: readonly Stored[]) {
   }
 }
 
-const doors = ["front", "back", "front"] as const;
+export const doors = ["front", "back", "front"] as const;
 /** Drops a label at either host, and looks at what the seller is told of it. */
 async function drops(bench: Bench, name: string, isDropped: boolean) {
   await told(bench, name);
@@ -566,7 +566,7 @@ async function chosenFrom(bench: Bench, name: string) {
   return { orders, unfinished };
 }
 /** Work on the label of an order that no batch here names, on these sides. */
-async function works({ databases }: Bench, name: string, order: string, key: string, change: Data, on = sides) {
+export async function works({ databases }: Bench, name: string, order: string, key: string, change: Data, on = sides) {
   const row = operation(name, recordOf(order), key, {
     seller_account_id: seller,
     target_key: target(order),
@@ -575,7 +575,7 @@ async function works({ databases }: Bench, name: string, order: string, key: str
   for (const side of on) await insert(databases.on(side, context), operations, row);
 }
 /** The purchase of an order that shares a package, whose label is bought for the package's first order. */
-async function fence(bench: Bench, name: string, order: string, lead: string, leadIs: Data | null, change: Data = {}) {
+export async function fence(bench: Bench, name: string, order: string, lead: string, leadIs: Data | null, change: Data = {}) {
   const batch = `package of ${name}`;
   if (leadIs)
     await works(bench, `lead of ${name}`, lead, keyOf(batch, recordOf(lead)), {

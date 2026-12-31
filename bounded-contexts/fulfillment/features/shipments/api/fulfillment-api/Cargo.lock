@@ -183,6 +183,7 @@ dependencies = [
  "http",
  "icu_collator",
  "icu_locale_core",
+ "icu_normalizer",
  "serde",
  "serde_json",
  "sha2",

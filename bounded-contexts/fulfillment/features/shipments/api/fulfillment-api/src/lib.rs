@@ -28,6 +28,7 @@ mod recovery;
 mod returns;
 mod routes;
 mod setup;
+mod ship_to;
 mod shipments;
 mod unshipped;
 

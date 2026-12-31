@@ -24,6 +24,8 @@ export const fulfillment: Subject = {
       "INSERT, UPDATE ON fulfillment_postage_label_operations",
       "INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
+      // For where a channel's order ships.
+      "SELECT, INSERT, UPDATE ON fulfillment_channel_ship_to_corrections",
     ],
     // For the postage policy in force.
     ordering: ["SELECT ON ordering_postage_policy_pages"],
@@ -35,9 +37,10 @@ export const fulfillment: Subject = {
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
-    // For what a seller still has to ship or to pick.
+    // For what a seller still has to ship or to pick, and where to.
     channels: [
       "SELECT ON channel_fulfillment_orders, channels_connection_facts, channel_order_lines, channels_ebay_order_lines",
+      "SELECT ON channel_connections, channel_fulfillment_observations, channel_connector_inbound_payloads",
     ],
     // For the cards a seller picks, and where they are.
     catalog: [

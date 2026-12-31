@@ -1,14 +1,15 @@
 # Fulfillment API
 
 Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and twenty-four changes: ten of a
-shipment, two of the lists a seller picks from, three of a seller's label batches, three of the packages of one,
-three of how one ships, what an operator lets a seller do, and two of what a facility took in, under
+comes back to a facility, and of what an operator asks about a seller, and twenty-six changes: ten of a
+shipment, two of the lists a seller picks from, three of a seller's label batches, two of where a channel's order
+ships, three of the packages of a batch, three of how a seller ships, what an operator lets a seller do, and two
+of what a facility took in, under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all twenty-four changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty-six changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Two changes ask EasyPost: a shipment's label is bought or voided. Nothing here sends a file, prices postage,
@@ -59,6 +60,8 @@ The other changes are these.
 | `POST /account/sales/channel-postage/ready` | The orders to choose from for labels, and the batches that are not finished. It ends a purchase that waited for its package | `postage.rs`, `pick_queue.rs`, `channel_labels.rs` |
 | `POST /account/sales/channel-postage/batch` | How a batch stands. It stores nothing | `postage.rs`, `label_words.rs` |
 | `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
+| `POST /account/sales/channel-postage/ship-to` | Where a channel's order ships, and whether the seller may correct it. It may keep a correction longer | `ship_to.rs`, `pick_sources.rs` |
+| `POST /account/sales/channel-postage/ship-to/correct` | The address of such an order is corrected, or the marketplace's is used again | `ship_to.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/pack` | A package with a label is packed: all of it, or its lines by `counts` | `packages.rs`, `package.rs` |
 | `POST` to `/ship` below `/account/sales/channel-postage/packages` | These packages left | `packages.rs`, `package.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry` | A channel that refused what it was told of a parcel is told again | `packages.rs`, `package.rs` |
@@ -195,6 +198,27 @@ stored it.
 6. A label that was confirmed more than 15 minutes ago and has no purchase is never bought. Dropping it stores
    nothing.
 
+## Where a channel's order ships
+
+1. Only the address of a TCGplayer order can be corrected here, and only before its label is bought. It is the one
+   the order's own record has, or that of the seller's latest accepted read of the order, which Channels keeps.
+   No channel is asked. Where the seller has no TCGplayer connection of that name, the TypeScript API asks
+   the channel, and gets the request whole. eBay keeps its addresses, so this only says so.
+2. A correction is one row beside the marketplace's address, which never changes. It names that address by a hash,
+   its `basis`. When the marketplace gives another address, neither is used until the seller chooses.
+3. A change names the revision and the basis its page showed. If either is another by now, it is 409
+   `address_stale` and nothing is saved. While a label is bought, being bought or not yet known it is 409
+   `address_locked`. Both have the address as it stands in `shipTo`. A change that is sent again with its
+   `attempt` is told as saved.
+4. The row and its event are stored in one transaction, which holds the same lock per order as a purchase of the
+   label. So a change is either seen by the purchase or refused because of it.
+5. A correction is deleted 90 days after the marketplace's address beside it was received. If that was a day ago or
+   longer and there is a later read of the same address, the correction is kept as long as that one. That is
+   the only thing `ship-to` stores. When a correction was deleted, its last event says so, and the
+   order ships nowhere until the seller chooses again.
+6. Names and addresses are in the answers and in the seller's own row. No event, error or log has one: the
+   event names only which parts changed.
+
 ## How a package is packed and sent
 
 1. A package is one label of a batch the seller confirmed, named by the `attempt` of that confirmation. Its
@@ -243,7 +267,8 @@ besides what every context needs. Its login needs `SELECT` in the databases of t
 1. Ordering: `ordering_postage_policy_pages`.
 2. Identity: `event_store_events`.
 3. Channels: `channel_fulfillment_orders`, `channels_connection_facts`, `channel_order_lines` and
-   `channels_ebay_order_lines`.
+   `channels_ebay_order_lines`. For where an order ships also `channel_connections`,
+   `channel_fulfillment_observations` and `channel_connector_inbound_payloads`, which holds buyers' addresses.
 4. Inventory: `inventory_channel_sku_links` and `inventory_storage_locations`.
 5. Catalog: `catalog_items`, `catalog_resolved_product_measures`, `catalog_dimensions`,
    `catalog_dimension_options`, `catalog_external_product_references`,
@@ -273,6 +298,7 @@ For the changes it needs besides:
 2. `INSERT` on `event_store_events`, and `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
 4. `INSERT` and `UPDATE` on `fulfillment_postage_label_operations`.
+5. `SELECT`, `INSERT` and `UPDATE` on `fulfillment_channel_ship_to_corrections`.
 
 ## What it refuses and what it keeps
 
@@ -381,6 +407,14 @@ Of the others:
    orders to pick. A confirmation that misses a part is 500, and is left out of `ready`.
 10. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
    come.
+11. A question about where an order ships that cannot be read is 400 `validation_failed`, and an address that no
+   label prints 400 `address_invalid`, with its wrong parts in `invalid`. A correction that only JavaScript
+   reads as JSON is left to the TypeScript API, because it may name such a part. An order that does not wait to be
+   shipped by this seller is 409 `selection_unavailable`. Where the marketplace's address or the correction
+   cannot be read, it is 503 `address_unavailable`.
+12. The marketplace's address and when it was received are read once for a correction. The TypeScript reads
+   them again before it saves, and refuses the change as stale if they are others by then. A read that arrives in
+   that moment is seen here by the next request, which tells the seller that the address changed.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
 host's README says. One that finds no connection is told what its handler makes of a database that fails.
@@ -390,7 +424,8 @@ host's README says. One that finds no connection is told what its handler makes 
 `deployables/platform-api/__tests__/native-fulfillment-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-fulfillment-labels-parity.test.ts` does it for a
-shipment's label, and `native-fulfillment-postage-parity.test.ts` for label batches, each side with a stand-in for
-EasyPost of its own. They are run like the one for
+shipment's label, and `native-fulfillment-postage-parity.test.ts` for label batches and
+`native-fulfillment-ship-to-parity.test.ts` for where an order ships, each side with a stand-in for EasyPost of
+its own. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

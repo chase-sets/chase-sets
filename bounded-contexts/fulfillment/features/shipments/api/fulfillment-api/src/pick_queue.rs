@@ -293,7 +293,7 @@ pub async fn read(
             let ids: Result<Vec<&str>, Failed> = rows.iter().map(|row| text(row, "id")).collect();
             labels.holding(&ids?).await?
         }
-        None => HashSet::new(),
+        None => HashMap::new(),
     };
     let mut requests = Vec::new();
     for row in &rows {
@@ -353,7 +353,7 @@ pub async fn read(
     for (row, picked) in rows.iter().zip(&picked) {
         let summary = &row["summary"];
         let id = text(row, "id")?;
-        if skipped.contains(id) {
+        if skipped.contains_key(id) {
             // A page that began after an order that is left out since still begins there.
             is_after = is_after || cursor == Some(cursors.after(id).as_str());
             continue;

@@ -98,6 +98,34 @@ WHERE ",
     ready!("$1")
 );
 
+/// `readKeptShipTo` of one order: its address, as the seller's own latest accepted read of it has it. No row
+/// says that the channel keeps the address itself.
+const ADDRESS: &str = concat!(
+    "\
+SELECT kept.ship_to, kept.received_at
+FROM channel_connections AS connection
+LEFT JOIN channel_fulfillment_orders AS orders
+  ON orders.connection_id = connection.connection_id
+  AND orders.order_reference = $3
+  AND ",
+    ready!("$1"),
+    "
+LEFT JOIN LATERAL (
+  SELECT payload.payload->'records'->0->'shipTo' AS ship_to, payload.received_at
+  FROM channel_fulfillment_observations AS observation
+  JOIN channel_connector_inbound_payloads AS payload USING (provider_event_id)
+  WHERE observation.connection_id = orders.connection_id
+    AND observation.order_reference = orders.order_reference
+    AND observation.state = 'accepted'
+    AND payload.payload->'records'->0->>'variant' = 'full'
+  ORDER BY observation.sequence DESC
+  LIMIT 1
+) AS kept ON true
+WHERE connection.connection_id = $2
+  AND connection.account_id = $1
+  AND connection.provider_key = 'tcgplayer'"
+);
+
 /// `readChannelSkuLabels`
 const LINKS: &str = "\
 SELECT sku_id, product_id, facts->>'printing' AS printing, facts->>'language' AS language
@@ -322,6 +350,41 @@ pub async fn held(channels: &Pool, seller: &str) -> Result<Vec<(String, String)>
         Ok((order.to_owned(), reason.to_owned()))
     });
     orders.collect()
+}
+
+/// What Channels has of where an order ships.
+pub enum Kept {
+    Here {
+        address: Value,
+        /// When its read was received.
+        received: String,
+    },
+    /// The order does not wait to be shipped, or its address takes no label here.
+    Missing,
+    /// Its channel keeps the address, and is asked for it each time.
+    Elsewhere,
+}
+
+/// Where a seller's order ships.
+pub async fn address(
+    channels: &Pool,
+    seller: &str,
+    connection: &str,
+    order: &str,
+) -> Result<Kept, Failed> {
+    let binds = [seller, connection, order].map(Bind::Text);
+    let found = all(channels, ADDRESS, &binds).await?;
+    let Some(row) = found.first() else {
+        return Ok(Kept::Elsewhere);
+    };
+    let address = row.get("ship_to").filter(|kept| kept["country"] == "US");
+    let kept = address.cloned().zip(maybe(row, "received_at"));
+    Ok(
+        kept.map_or(Kept::Missing, |(address, received)| Kept::Here {
+            address,
+            received,
+        }),
+    )
 }
 
 /// A line of an order, as its sale is looked for.

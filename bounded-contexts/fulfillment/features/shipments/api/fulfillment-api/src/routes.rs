@@ -12,6 +12,7 @@ use crate::{
     postage::{self, Postage},
     preferences, recovery, returns,
     setup::{self, Owner, acting_for},
+    ship_to::{self, ShipTo},
     shipments::{self, Side},
     unshipped,
 };
@@ -47,6 +48,8 @@ const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/previe
 const POSTAGE_READY: &str = "/api/marketplace/account/sales/channel-postage/ready";
 const POSTAGE_BATCH: &str = "/api/marketplace/account/sales/channel-postage/batch";
 const POSTAGE_DROP: &str = "/api/marketplace/account/sales/channel-postage/drop";
+const SHIP_TO: &str = "/api/marketplace/account/sales/channel-postage/ship-to";
+const CORRECT_SHIP_TO: &str = "/api/marketplace/account/sales/channel-postage/ship-to/correct";
 const PACK_PACKAGE: &str =
     "/api/marketplace/account/sales/channel-postage/packages/{packageId}/pack";
 const SHIP_PACKAGES: &str = "/api/marketplace/account/sales/channel-postage/packages/ship";
@@ -205,6 +208,8 @@ pub static CONTEXT: Context = Context {
             post(POSTAGE_READY),
             post(POSTAGE_BATCH),
             post(POSTAGE_DROP),
+            post(SHIP_TO),
+            post(CORRECT_SHIP_TO),
             post(PACK_PACKAGE),
             post(SHIP_PACKAGES),
             post(RETRY_TRACKING),
@@ -333,7 +338,7 @@ impl Routes {
                     preferences::private(answer)
                 });
             }
-            POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP => {
+            POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP | SHIP_TO | CORRECT_SHIP_TO => {
                 let answer = self.postage(rule, call, acting).await?;
                 return Ok(if answer.is_relayed() {
                     answer
@@ -453,27 +458,30 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let caller = call.caller.as_ref();
-        let step = match rule.path {
-            POSTAGE_READY => postage::Step::Ready,
-            POSTAGE_BATCH => postage::Step::Batch,
-            POSTAGE_DROP => postage::Step::Drop,
-            _ => return Err(unhandled()),
-        };
-        let is_change = matches!(step, postage::Step::Drop);
+        let is_change = matches!(rule.path, POSTAGE_DROP | CORRECT_SHIP_TO);
         let changes = || CHOOSES.refuse(caller).filter(|_| is_change);
         if let Some(refused) = PREFERS.refuse(caller).or_else(changes) {
             return Ok(refused);
         }
         let context = acting_for(call.signed_in()?, call.trace.clone());
-        let postage = self.easypost.as_ref().map(|easypost| {
-            let labels = Labels {
-                db: &self.db,
-                settlement: &self.settlement,
-                context: &context,
-                mode: easypost.mode().as_str(),
-            };
-            Postage::new(&self.sources, labels)
+        let sources = &self.sources;
+        let labels = self.easypost.as_ref().map(|easypost| Labels {
+            db: &self.db,
+            settlement: &self.settlement,
+            context: &context,
+            mode: easypost.mode().as_str(),
         });
+        let step = match rule.path {
+            POSTAGE_READY => postage::Step::Ready,
+            POSTAGE_BATCH => postage::Step::Batch,
+            POSTAGE_DROP => postage::Step::Drop,
+            SHIP_TO | CORRECT_SHIP_TO => {
+                let ship_to = labels.map(|labels| ShipTo { sources, labels });
+                return ship_to::make(ship_to.as_ref(), call.body, is_change).await;
+            }
+            _ => return Err(unhandled()),
+        };
+        let postage = labels.map(|labels| Postage::new(sources, labels));
         let session = acting.and_then(|acting| acting.session_id);
         postage::make(postage.as_ref(), call.body, session.as_deref(), step).await
     }
@@ -788,6 +796,10 @@ mod tests {
             (POSTAGE_BATCH, "", "{}", true),
             (POSTAGE_DROP, "", "{}", true),
             (POSTAGE_DROP, "not-a-key", "{}", false),
+            (SHIP_TO, "", "{}", true),
+            (SHIP_TO, "not-a-key", odd, false),
+            (CORRECT_SHIP_TO, "not-a-key", odd, true),
+            (CORRECT_SHIP_TO, "not-a-key", "{}", false),
             // A page is signed with the session of who asks, and this caller names none.
             (POSTAGE_READY, "not-a-key", "{}", true),
             (BUY_LABEL, "", "{}", true),
@@ -1058,6 +1070,22 @@ mod tests {
                 "{}",
                 forbidden,
             ),
+            (
+                &post,
+                SHIP_TO,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                (400, "validation_failed"),
+            ),
+            (
+                &post,
+                CORRECT_SHIP_TO,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                forbidden,
+            ),
             (&put, SETUP, "", signed_out(), "{}", (403, "forbidden")),
             (
                 &put,
@@ -1103,9 +1131,8 @@ mod tests {
                 "{method} {path} {body}"
             );
             let kept = match path {
-                PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP => {
-                    "private, no-store"
-                }
+                PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP
+                | SHIP_TO | CORRECT_SHIP_TO => "private, no-store",
                 _ => "no-store",
             };
             assert_eq!(answer.headers.len(), 1, "{method} {path}");

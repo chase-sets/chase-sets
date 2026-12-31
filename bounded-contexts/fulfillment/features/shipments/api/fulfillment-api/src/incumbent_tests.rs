@@ -7,7 +7,7 @@ use crate::{
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
-    shipments,
+    ship_to, shipments,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -61,6 +61,9 @@ const CHANNEL_RUNTIME: &str = include_str!("../../../../channel-fulfillment/api/
 const BATCHES: &str = include_str!("../../../../channel-fulfillment/api/postage.ts");
 const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/postage-contract.ts");
 const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
+const SHIP_TO: &str = include_str!("../../../../channel-fulfillment/domain/ship-to.ts");
+const CORRECTIONS: &str =
+    include_str!("../../../../channel-fulfillment/read-model/ship-to-corrections.ts");
 const PREFERENCES: &str =
     include_str!("../../../../channel-fulfillment/api/shipping-preferences-route.ts");
 const SAVED_PREFERENCES: &str =
@@ -84,6 +87,12 @@ const CHANNEL_ORDERS: &str = include_str!(
 );
 const CHANNEL_ORDER_TABLES: &str = include_str!(
     "../../../../../../channels/features/order-fulfillment-observations/read-model/schema.ts"
+);
+const KEPT_SHIP_TO: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/read-model/ship-to.ts"
+);
+const OBSERVATIONS: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/api/runtime.ts"
 );
 const OPERATORS: &str =
     include_str!("../../../../../../identity/features/memberships/api/operator-authority.ts");
@@ -1158,6 +1167,185 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             POSTAGE,
+            "  app.post(\"/ship-to\"",
+            "\n  });\n",
+            0xa61d_3b25_6107_a3e8,
+        ),
+        (
+            POSTAGE,
+            "  app.post(\"/ship-to/correct\"",
+            "\n  });\n",
+            0x59e9_68f2_d0c1_1f74,
+        ),
+        (
+            POSTAGE,
+            "const recordId =",
+            "\nconst digestValue",
+            0x0254_edb3_5b03_6f0b,
+        ),
+        (POSTAGE, "function body(", "\n}\n", 0x9923_540f_a21d_982b),
+        (
+            POSTAGE,
+            "    case \"address_invalid\":",
+            "    case \"not_voidable\":",
+            0xd194_9e45_2d9f_8417,
+        ),
+        (
+            BATCHES,
+            "const shipToBlockText:",
+            "\n};\n",
+            0x559f_459e_158d_c8e1,
+        ),
+        (BATCHES, "function words(", "\n}\n", 0x7efb_f1dd_850b_bf41),
+        (BATCHES, "function blocked(", "\n}\n", 0x6940_40d5_e71e_fd34),
+        (BATCHES, "function printed(", "\n}\n", 0xf853_88f0_2023_a024),
+        (
+            BATCHES,
+            "const shipToRenewAfterMs =",
+            "\n",
+            0x4d63_53f8_5876_bcc7,
+        ),
+        (
+            BATCHES,
+            "  async function holding(",
+            "\n  }\n",
+            0xa33d_3354_d193_f3b0,
+        ),
+        (
+            BATCHES,
+            "  async function follow(",
+            "\n  }\n",
+            0x78c2_4eed_e0ce_02ab,
+        ),
+        (
+            BATCHES,
+            "  async function addressed(",
+            "\n  }\n",
+            0x2f47_88c0_afbd_90df,
+        ),
+        (
+            BATCHES,
+            "  async function renew(",
+            "\n  }\n",
+            0x9ed9_2d0e_8c96_6277,
+        ),
+        (
+            BATCHES,
+            "  async function shipToOf(",
+            "\n  }\n",
+            0x72c1_58e0_fd16_c455,
+        ),
+        (
+            BATCHES,
+            "  async function received(",
+            "\n  }\n",
+            0xc242_8323_fecb_22db,
+        ),
+        (
+            BATCHES,
+            "    async shipTo(",
+            "\n    },\n",
+            0xc92d_3c03_5e8d_56c7,
+        ),
+        (
+            BATCHES,
+            "    async correctShipTo(",
+            "\n    },\n",
+            0x5ca3_5c61_e180_f4c1,
+        ),
+        (
+            BATCH_LIMITS,
+            "export type ChannelShipToView =",
+            "\n}>;\n",
+            0x17f1_15dd_7e93_0e8d,
+        ),
+        (
+            BATCH_RULES,
+            "export function normalized(",
+            "\n}\n",
+            0x4405_3717_e3a0_0d93,
+        ),
+        (
+            BATCH_RULES,
+            "export function addressKey(",
+            "\n}\n",
+            0x3186_c397_9f44_6d7f,
+        ),
+        (
+            SHIP_TO,
+            "export const shipToFields =",
+            "",
+            0xcfd4_296c_3413_53d6,
+        ),
+        (
+            CORRECTIONS,
+            "const correctionTableSql =",
+            "`;",
+            0x6d8d_e200_ca66_c69c,
+        ),
+        (
+            CORRECTIONS,
+            "export function shipToCorrectionStamp(",
+            "\n}\n",
+            0x50ba_4ccd_af97_0e87,
+        ),
+        (
+            CORRECTIONS,
+            "export const shipToCorrectionStream =",
+            "\n}\n",
+            0x29a4_19b4_d1eb_93e8,
+        ),
+        (CORRECTIONS, "const lockSql =", "\n", 0x462c_70f1_fca2_1be1),
+        (
+            CORRECTIONS,
+            "export async function readShipToCorrections(",
+            "\n}\n",
+            0x4957_a163_0449_5a4c,
+        ),
+        (
+            CORRECTIONS,
+            "export async function changeShipToCorrection(",
+            "\n}\n",
+            0xf77c_9d66_03b4_6c2e,
+        ),
+        (
+            CORRECTIONS,
+            "export async function readLapsedShipToCorrections(",
+            "\n}\n",
+            0xe20e_45ce_76ce_ecf0,
+        ),
+        (
+            CORRECTIONS,
+            "export async function renewShipToCorrection(",
+            "\n}\n",
+            0x3b6a_bc17_fc6e_467d,
+        ),
+        (
+            KEPT_SHIP_TO,
+            "export async function readKeptShipTo(",
+            "\n}\n",
+            0x6d7b_3a43_d446_a329,
+        ),
+        (
+            OBSERVATIONS,
+            "    async shippingAddresses(",
+            "\n    },\n",
+            0x5b6b_4598_0e37_4caa,
+        ),
+        (
+            OBSERVATIONS,
+            "    async keptShippingAddress(",
+            "\n    },\n",
+            0x3e37_8e09_6b14_2812,
+        ),
+        (
+            HOST,
+            "            channelShipToResolver:",
+            "          } satisfies ChannelPickPorts",
+            0x5459_c065_170c_b1a1,
+        ),
+        (
+            POSTAGE,
             "    default:\n",
             "\n    }\n",
             0x25cb_9eda_ae25_9d94,
@@ -1456,7 +1644,7 @@ fn what_can_happen_to_a_return_is_named() {
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 18] = [
+const LEFT: [&str; 16] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/buy",
     "POST /api/marketplace/account/sales/channel-postage/check",
@@ -1469,8 +1657,6 @@ const LEFT: [&str; 18] = [
     "POST /api/marketplace/account/sales/channel-postage/return-label/find",
     "POST /api/marketplace/account/sales/channel-postage/return-label/review",
     "POST /api/marketplace/account/sales/channel-postage/return-label/void",
-    "POST /api/marketplace/account/sales/channel-postage/ship-to",
-    "POST /api/marketplace/account/sales/channel-postage/ship-to/correct",
     "POST /api/marketplace/account/sales/channel-postage/void",
     "POST /api/marketplace/operations/return-intake/evidence",
     "POST /api/marketplace/operations/return-intake/unidentified",
@@ -1725,6 +1911,11 @@ fn a_caller_reads_the_same_words() {
     }
     for (key, told) in label_words::all() {
         let key = format!("fulfillment.features.channelFulfillment.postage.{key}");
+        let line = format!("\"{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    for (key, told) in ship_to::WORDS {
+        let key = format!("fulfillment.features.channelFulfillment.{key}");
         let line = format!("\"{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
