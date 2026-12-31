@@ -87,6 +87,14 @@ ended 5 seconds after its time, nobody knows whether its transaction committed: 
 
 Jobs and lanes keep their own limits, and one that overruns still ends as `Error::Drain`.
 
+## How much a page holds
+
+A pass reads at most 100 events, and none after the one with which the page's payloads
+come to 16 MiB (`PAGE_BYTES`). A page has at least one event, whatever its size. The
+database leaves the others out, so they never reach the host. Such a page is not the end
+of the source: the checkpoint stops at its last event, and the next pass goes on from
+there. TypeScript reads 100 events whatever they weigh; the two leave the same rows.
+
 ## Statements a page repeats
 
 `Handler::prepare` prepares a text once in each transaction and keeps the statement for the
