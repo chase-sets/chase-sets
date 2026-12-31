@@ -36,6 +36,7 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_identity_api::agents::changes::TOOLS,
     &chase_sets_inventory_api::agents::TOOLS,
     &chase_sets_marketplace_api::agents::TOOLS,
+    &chase_sets_marketplace_api::agents::changes::TOOLS,
     &chase_sets_ordering_api::agent_reads::TOOLS,
     &chase_sets_platform_control_api::agents::TOOLS,
     &chase_sets_platform_operations_api::agents::TOOLS,
@@ -791,7 +792,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 13] = [
+        const COMPARED: [&str; 14] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
@@ -802,6 +803,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
             include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-marketplace-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
