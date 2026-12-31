@@ -670,18 +670,18 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over one fact.
-        "a=applied 33 32",
+        "a=applied 41 40",
         "b-incumbent=1",
-        "b-native=applied 35 1",
+        "b-native=applied 43 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 35 0",
+        "f-after=applied 43 0",
         "g-steps=reset,completed",
-        "g-after=applied 35 0",
+        "g-after=applied 43 0",
         // Six throws and rejections, the fact q1 defers and ci_a's category.
-        "d=applied 43 8",
+        "d=applied 51 8",
         'd-blocked=[["catalog.category-q5",0],["catalog.cat-q1",1],["catalog.item-q2",0],["catalog.item-q3",0],["catalog.item-q4",0],["catalog.reference-record-q6",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
