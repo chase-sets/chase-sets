@@ -2,12 +2,11 @@
 // What the TypeScript worker makes of its environment variables, as cases that the Rust reader of the same variables
 // is held to: infrastructure/platform-runtime/native-worker-settings/cases.json.
 //
-//   node --import tsx ./scripts/native-worker-settings.mjs           report; exit 1 when the file is out of date
+//   node --import tsx ./scripts/native-worker-settings.mjs           report; exit 1 when something does not hold
 //   node --import tsx ./scripts/native-worker-settings.mjs --write   write the file
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { getPlatformWorkerContextsForRuntimeProfile, loadConfig } from "../deployables/platform-worker/src/config.ts";
 import { loadCatalogProviderSendWindowEnabled } from "../infrastructure/platform-runtime/config-schema.ts";
@@ -19,7 +18,7 @@ import {
   buildPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 
-export const casesPath = path.join(repoRoot, "infrastructure/platform-runtime/native-worker-settings/cases.json");
+const casesPath = path.join(repoRoot, "infrastructure/platform-runtime/native-worker-settings/cases.json");
 
 const lanes = "how many TypeScript lanes a durable job has, and what they claim at once";
 const loops = "how many runner loops the Node process has";
@@ -30,9 +29,10 @@ const queries = "embedding a search query, which only the API does";
 const received = "checking what Stripe sends, which only the API does";
 
 /** What only the TypeScript worker reads, and why the native one needs none of it. */
-export const nodeOnly = {
+const nodeOnly = {
   "DATABASE_URL_{CONTEXT}_WAITER": pools,
   DATABASE_POOL_CONNECTION_TIMEOUT_MS: pools,
+  DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: pools,
   DATABASE_POOL_IDLE_TIMEOUT_MS: pools,
   DATABASE_POOL_MAX: pools,
   WORKER_MAX_CONCURRENT_RUNNERS: loops,
@@ -75,13 +75,28 @@ export const nodeOnly = {
   DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS: queries,
 };
 
-/** What a deployed worker is given and neither of the two readers reads: who does reads it by itself. */
-export const elsewhere = [/^NOTHING_YET$/];
+/** What a deployed worker is given and neither reader reads. Each part of the worker that needs one reads it itself. */
+const elsewhere = [
+  /^ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS$/,
+  /^CATALOG_INTEGRATION_/,
+  /^CHASE_SETS_(CHECKOUT_CLOSED|MARKETPLACE_INDEXING|PUBLIC_INDEXING)$/,
+  /^EBAY_ACCOUNT_DELETION_/,
+  /^(FACEBOOK|GOOGLE)_SOCIAL_LOGIN_/,
+  /^MALLOC_ARENA_MAX$/,
+  /^OBSERVABILITY_ENABLED$/,
+  /^OTEL_/,
+  /^PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED$/,
+  /^PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS$/,
+  /^PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL$/,
+  /^REALTIME_/,
+  /^SCRYDEX_/,
+  /^SETTLEMENT_PREPAID_BALANCE_ENABLED$/,
+];
 
 const worker = (values) => values.components["platform-worker"];
 
 /** The worker's variables in each deployed environment, as the charts name them. */
-export function deployedEntries() {
+function deployedEntries() {
   const shared = worker(buildPlatformHelmValues());
   return Object.fromEntries(
     Object.entries({
@@ -102,7 +117,7 @@ const contextTokens = getPlatformWorkerContextsForRuntimeProfile("public").map((
 );
 
 /** A variable's name with {CONTEXT} for a context's. */
-export function general(name) {
+function general(name) {
   const [, before, token, after] = /^(.*DATABASE_URL_)(.+?)(_WAITER)?$/.exec(name) ?? [];
   return contextTokens.includes(token) ? `${before}{CONTEXT}${after ?? ""}` : name;
 }
@@ -627,7 +642,7 @@ function flat({ config, env }) {
 }
 
 /** What cases.json has to hold. */
-export function buildCases() {
+function buildCases() {
   const asked = new Set();
   const defaults = flat(run(dev));
   const tell = ([name, env]) => {
@@ -655,14 +670,44 @@ export function buildCases() {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { file } = buildCases();
-  const text = `${JSON.stringify(file, null, 2)}\n`;
-  if (process.argv.includes("--write")) {
-    writeFileSync(casesPath, text);
-    console.log(`${file.cases.length} cases, ${file.read.length} variables`);
-  } else if (!isDeepStrictEqual(JSON.parse(readFileSync(casesPath, "utf8")), JSON.parse(text))) {
-    console.error("cases.json is out of date. Write it with --write and run the crate's tests.");
-    process.exitCode = 1;
-  }
+/** What no longer holds, in a sentence each. */
+function problems({ file, asked }) {
+  const names = new Set(
+    Object.values(deployedEntries()).flatMap((entries) => entries.map(({ name }) => name)),
+  );
+  const isElsewhere = (name) => elsewhere.some((pattern) => pattern.test(name));
+  const all = (names, why) => names.map((name) => `${name} ${why}`);
+  return [
+    ...all(
+      Object.keys(nodeOnly).filter((name) => !asked.has(name)),
+      "is listed as one that only Node reads, and Node does not read it.",
+    ),
+    ...all(
+      [...names].filter((name) => !asked.has(general(name)) && !isElsewhere(name)),
+      "is given to a deployed worker, and nobody here knows it.",
+    ),
+    ...all(
+      [...names].filter((name) => asked.has(general(name)) && isElsewhere(name)),
+      "is listed as one that is read elsewhere, and the configuration reads it.",
+    ),
+    ...all(
+      elsewhere.filter((pattern) => ![...names].some((name) => pattern.test(name))),
+      "matches no variable of a deployed worker any more.",
+    ),
+    ...file.cases
+      .filter(({ name, refusal }) => name.startsWith("deployed: ") && refusal !== undefined)
+      .map(({ name, refusal }) => `${name}: ${refusal}`),
+  ];
 }
+
+const built = buildCases();
+const text = `${JSON.stringify(built.file, null, 2)}\n`;
+const found = problems(built);
+if (process.argv.includes("--write")) {
+  writeFileSync(casesPath, text);
+  console.log(`${built.file.cases.length} cases, ${built.file.read.length} variables`);
+} else if (!isDeepStrictEqual(JSON.parse(readFileSync(casesPath, "utf8")), JSON.parse(text))) {
+  found.push("cases.json is out of date. Write it with --write, then run the tests of its crate.");
+}
+for (const problem of found) console.error(problem);
+if (found.length > 0) process.exitCode = 1;
