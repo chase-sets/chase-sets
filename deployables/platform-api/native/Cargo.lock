@@ -1053,16 +1053,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-ordering-offer-acceptance-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-ordering-order-page-runner",
- "chase-sets-projection-runner",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "chase-sets-ordering-offer-order-admission"
 version = "0.1.0"
 dependencies = [
@@ -1070,14 +1060,6 @@ dependencies = [
  "chase-sets-ordering-offer-acceptance-runner",
  "serde_json",
  "sha2 0.11.3",
-]
-
-[[package]]
-name = "chase-sets-ordering-order-page-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
 ]
 
 [[package]]
