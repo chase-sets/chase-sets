@@ -15,10 +15,7 @@ describe("a job that says it has work", () => {
   let errors: string[];
   let elsewhere: Set<string>;
 
-  const start = (
-    hasWork?: () => Promise<boolean>,
-    run: (name: string) => number | Promise<number> = () => 0,
-  ) => {
+  const start = (hasWork?: () => Promise<boolean>, run: (name: string) => number | Promise<number> = () => 0) => {
     const begun = Date.now();
     loop = createWorkerRunnerLoop({
       workerId: "worker-a",
@@ -92,7 +89,11 @@ describe("a job that says it has work", () => {
     const early = names().indexOf("sender");
     expect(runs[early]!.at).toBeLessThanOrEqual(3_500);
     expect([3, 4]).toContain(early);
-    expect(names().filter((name) => name !== "sender").slice(0, 13)).toEqual(OTHERS.slice(0, 13));
+    expect(
+      names()
+        .filter((name) => name !== "sender")
+        .slice(0, 13),
+    ).toEqual(OTHERS.slice(0, 13));
   });
 
   it("waited a whole round for its turn without the question", async () => {
