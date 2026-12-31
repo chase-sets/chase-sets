@@ -2770,7 +2770,7 @@ function createOAuthOptions(overrides: Partial<Parameters<typeof createUcpOAuthR
   } as unknown as Parameters<typeof createUcpOAuthRoutes>[0];
 }
 
-function createAuthorizationCodeDb() {
+function createAuthorizationCodeDb(options: Readonly<{ rateLimitAttempts?: number }> = {}) {
   const codes = new Map<string, Record<string, unknown>>();
   const clients = new Map<string, Record<string, unknown>>();
   const consents = new Map<string, Record<string, unknown>>();
@@ -2788,6 +2788,18 @@ function createAuthorizationCodeDb() {
       consumeHook = hook;
     },
     async query<Row = Record<string, unknown>>(text: string, values: readonly unknown[] = []) {
+      if (text.includes("INSERT INTO auth_attempt_counts")) {
+        const keys = values[0] as readonly string[];
+        return {
+          rows: keys.map((limit_key) => ({
+            limit_key,
+            attempts: options.rateLimitAttempts ?? 1,
+            retry_after_seconds: 60,
+          })) as Row[],
+          rowCount: keys.length,
+        };
+      }
+      if (text.includes("DELETE FROM auth_attempt_counts")) return { rows: [] as Row[], rowCount: 0 };
       if (text.includes("clock_timestamp()")) {
         return { rows: [{ now: new Date().toISOString() }] as Row[], rowCount: 1 };
       }
@@ -3121,11 +3133,55 @@ async function consentFixture(redirectUri = "https://agent.example/callback") {
   };
 }
 
-function registerClient(app: Hono, metadata: Readonly<Record<string, unknown>>) {
+it("limits anonymous OAuth registrations by client address before storing a client", async () => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 11 });
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({ auth: { ...base.auth, db } });
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+  const response = await registerClient(
+    app,
+    { redirect_uris: ["https://agent.example/callback"], scope: "account:manage" },
+    { "X-Forwarded-For": "198.51.100.20" },
+  );
+
+  expect(response.status).toBe(429);
+  expect(db.clients.size).toBe(0);
+});
+
+it("limits OAuth authorization address resolution by client address", async () => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 61 });
+  const fetchClientIdMetadata = vi.fn(async () => ({}));
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({
+    auth: { ...base.auth, db },
+    fetchClientIdMetadata,
+  });
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+  const response = await app.request(
+    authorizeUrl({
+      clientId: "https://client.example/.well-known/oauth-client",
+      redirectUri: "https://agent.example/callback",
+      scope: "account:manage",
+      challenge: pkceChallenge("rate-limit-verifier"),
+    }),
+    { headers: { "X-Forwarded-For": "198.51.100.21" } },
+  );
+
+  expect(response.status).toBe(429);
+  expect(fetchClientIdMetadata).not.toHaveBeenCalled();
+});
+
+function registerClient(
+  app: Hono,
+  metadata: Readonly<Record<string, unknown>>,
+  extraHeaders: Record<string, string> = {},
+) {
   return app.request("/ucp/oauth/register", {
     method: "POST",
     body: JSON.stringify(metadata),
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 }
 

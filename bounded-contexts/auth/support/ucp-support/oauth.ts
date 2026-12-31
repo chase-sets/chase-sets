@@ -21,6 +21,7 @@ import {
   resolveRecentAuthenticationStatus,
   type AgentOAuthScope,
 } from "@chase-sets/auth-context";
+import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { RevokeAgentGrantPaymentInstruments } from "../../features/agent-grants/api/payment-instrument-revocation";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
@@ -36,6 +37,7 @@ import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import { DEFAULT_AUTH_SECURITY_LIFETIMES_MS } from "../../features/sessions/domain/auth-flow";
 import { evidenceOf, isEndedByFirstProof, readSignInClock } from "../auth-support/store";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
+import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { UcpOAuthAuthServices } from "./oauth-services";
 import {
@@ -78,6 +80,15 @@ export const authUcpOAuthConsentSchemaMigrations: readonly BcSchemaMigration[] =
     statements: consentSchemaStatements,
   },
 ];
+
+const ucpOAuthRegistrationIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.register.ip", {
+  max: 10,
+  windowMs: 60 * 60 * 1000,
+});
+const ucpOAuthAuthorizeIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.authorize.ip", {
+  max: 60,
+  windowMs: 60 * 1000,
+});
 
 export const authUcpOAuthSchemaSql = `
 CREATE TABLE IF NOT EXISTS identity_ucp_oauth_clients (
@@ -319,6 +330,11 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   }
 
   app.post("/register", async (c) => {
+    const rateLimitResponse = await ucpOAuthRegistrationIpRateLimiter.check(
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const contentType = c.req.raw.headers.get("content-type") ?? "";
     if (!contentType.includes("application/json")) {
       return c.json(
@@ -410,6 +426,11 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.get("/authorize", async (c) => {
+    const rateLimitResponse = await ucpOAuthAuthorizeIpRateLimiter.check(
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const url = new URL(c.req.url);
     const redirectUri = url.searchParams.get("redirect_uri")?.trim() ?? "";
     const clientId = url.searchParams.get("client_id")?.trim() ?? "";
