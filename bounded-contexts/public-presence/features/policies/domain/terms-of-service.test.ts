@@ -211,22 +211,36 @@ const walletAdjustmentControlPairs = [
     control: "two-operator",
     draftFragment:
       "approved by a different authorized operator, who may never approve a request they submitted themselves",
-    code: [{ path: walletAdjustmentDeciderPath, range: "495-514", marker: "cannot be approved by its requester" }],
+    code: [
+      {
+        path: walletAdjustmentDeciderPath,
+        name: "assert-may-approve-wallet-adjustment",
+        marker: "cannot be approved by its requester",
+      },
+    ],
   },
   {
     control: "elevated",
     draftFragment:
       "A high-value Wallet Adjustment, or one that would create or increase a Negative Balance, also requires a second, elevated approval from an operator distinct from both the requester and the first approver",
     code: [
-      { path: walletAdjustmentDeciderPath, range: "311-327", marker: 'reasons.push("high-value")' },
-      { path: walletAdjustmentDeciderPath, range: "311-327", marker: 'reasons.push("negative-balance")' },
+      { path: walletAdjustmentDeciderPath, name: "elevation-reasons-for", marker: 'reasons.push("high-value")' },
+      { path: walletAdjustmentDeciderPath, name: "elevation-reasons-for", marker: 'reasons.push("negative-balance")' },
       {
         path: walletAdjustmentDeciderPath,
-        range: "392-408",
+        name: "first-approved-by",
         marker: "if (approvedBy === firstApprovedBy) return [];",
       },
-      { path: walletAdjustmentControlsPolicyPath, range: "10-24", marker: "the two high-value dollar thresholds" },
-      { path: walletAdjustmentControlsPolicyPath, range: "38-45", marker: '"settlement.wallet-adjustment-controls"' },
+      {
+        path: walletAdjustmentControlsPolicyPath,
+        name: "approval-thresholds",
+        marker: "the two high-value dollar thresholds",
+      },
+      {
+        path: walletAdjustmentControlsPolicyPath,
+        name: "wallet-adjustment-controls-policy",
+        marker: '"settlement.wallet-adjustment-controls"',
+      },
     ],
   },
   {
@@ -235,37 +249,59 @@ const walletAdjustmentControlPairs = [
     code: [
       {
         path: walletAdjustmentDeciderPath,
-        range: "495-514",
+        name: "assert-may-approve-wallet-adjustment",
         marker: "A self-benefiting Wallet Adjustment is blocked outright and cannot be approved.",
       },
-      { path: walletAdjustmentControlsPolicyPath, range: "10-24", marker: "self-benefiting block are unconditional" },
+      {
+        path: walletAdjustmentControlsPolicyPath,
+        name: "approval-thresholds",
+        marker: "self-benefiting block are unconditional",
+      },
     ],
   },
   {
     control: "reason-code",
     draftFragment: "called a Wallet Adjustment, for reasons that include",
     code: [
-      { path: walletAdjustmentDeciderPath, range: "24-35", marker: '"goodwill-cash-credit"' },
-      { path: walletAdjustmentDeciderPath, range: "24-35", marker: '"other-with-required-detail"' },
-      { path: walletAdjustmentDeciderPath, range: "345-348", marker: "requires a free-text explanation" },
+      { path: walletAdjustmentDeciderPath, name: "wallet-adjustment-reason-codes", marker: '"goodwill-cash-credit"' },
+      {
+        path: walletAdjustmentDeciderPath,
+        name: "wallet-adjustment-reason-codes",
+        marker: '"other-with-required-detail"',
+      },
+      {
+        path: walletAdjustmentDeciderPath,
+        name: "detail-required-reason-code",
+        marker: "requires a free-text explanation",
+      },
     ],
   },
 ] as const;
 
-function adjustmentAuthorityErrors(section: ReturnType<typeof termsSection>): readonly string[] {
+type WalletAdjustmentControlPair = Readonly<{
+  control: string;
+  draftFragment: string;
+  code: readonly Readonly<{ path: string; name: string; marker: string }>[];
+}>;
+
+function adjustmentAuthorityErrors(
+  section: ReturnType<typeof termsSection>,
+  pairs: readonly WalletAdjustmentControlPair[] = walletAdjustmentControlPairs,
+): readonly string[] {
   const errors: string[] = [];
   const codeRefs = section.reviewManifest.productTruthRefs.filter((reference) =>
     reference.startsWith("bounded-contexts/settlement/features/wallets/"),
   );
   if (codeRefs.length !== 2) errors.push(`expected the two shipped code refs, found ${codeRefs.length}`);
-  for (const pair of walletAdjustmentControlPairs) {
+  for (const pair of pairs) {
     if (!section.draftText.includes(pair.draftFragment)) errors.push(`${pair.control}: draft control missing`);
-    for (const { path: codePath, range, marker } of pair.code) {
-      const reference = codeRefs.find((candidate) => candidate.startsWith(`${codePath}#`));
-      const cited =
-        reference === undefined ? undefined : citedRanges(reference).find((slice) => slice.text.includes(marker));
-      if (cited === undefined) errors.push(`${pair.control}: ${codePath}:${range} is not cited`);
-      else if (!cited.text.includes(marker)) errors.push(`${pair.control}: ${codePath}:${range} lacks '${marker}'`);
+    for (const { path: codePath, name, marker } of pair.code) {
+      const reference = `${codePath}#${name}`;
+      if (!codeRefs.some((candidate) => candidate.split("; ").includes(reference))) {
+        errors.push(`${pair.control}: ${reference} is not cited`);
+      } else if (!citedRanges(reference)[0]!.text.includes(marker)) {
+        errors.push(`${pair.control}: ${reference} lacks '${marker}'`);
+      }
     }
   }
   const questions = section.reviewManifest.openQuestions.join(" ");
@@ -426,6 +462,14 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
       },
     };
     expect(adjustmentAuthorityErrors(uncitedCode)).toContain("expected the two shipped code refs, found 1");
+    const [twoOperator] = walletAdjustmentControlPairs;
+    expect(
+      adjustmentAuthorityErrors(section, [
+        { ...twoOperator, code: [{ ...twoOperator.code[0], name: "elevation-reasons-for" }] },
+      ]),
+    ).toEqual([
+      `two-operator: ${walletAdjustmentDeciderPath}#elevation-reasons-for lacks 'cannot be approved by its requester'`,
+    ]);
     const overclaim = {
       ...section,
       draftText: `${section.draftText} The block also covers the approving operator's own account.`,

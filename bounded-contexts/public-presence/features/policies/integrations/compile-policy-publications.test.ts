@@ -616,9 +616,12 @@ describe("public policy corpus compiler", () => {
     // Re-derived for citing the rest of the Terms' evidence by name instead of by line. The baseline still reverts
     // the developer-manifest citation, now from its two names, to the stale lines 15 and 25-29.
     // Re-derived for citing the Market-Following Offer Target entry by name inside its open question.
+    // Re-derived for dropping the home page structured data from the contracting-entity evidence, which shows
+    // none of the legal name, mailing address or legal email, and for citing what a support resolution records
+    // in place of the line that imports its type.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:2676fc0ca5456260d712b02b6fc09603f672a688ba46d98b82f1f04a096e69cc");
+    ).toBe("sha256:069b9b36286a1d3ee8df127abe721340f91c57f58481629234295b2bbac1da21");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

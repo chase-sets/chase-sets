@@ -11,13 +11,6 @@ import { publicPolicyRegistry } from "./policy-registry";
 const repoRoot = path.resolve(import.meta.dirname, "../../../../..");
 const read = (_root: string, file: string) => readFileSync(path.join(repoRoot, file), "utf8");
 
-const documentRefs = publicPolicyRegistry.flatMap(({ artifact }) =>
-  artifact.sections.flatMap(({ reviewManifest }) => [
-    ...reviewManifest.productTruthRefs,
-    ...reviewManifest.assumptions.map(({ evidenceRef }) => evidenceRef),
-    ...(reviewManifest.canonicalClaims ?? []).flatMap(({ productTruthRefs }) => productTruthRefs),
-  ]),
-);
 const namedRefs = [
   ...new Set(JSON.stringify(publicPolicyRegistry).match(/[\w./-]+\.(?:ts|tsx|md|rs)#[\w-]+/g) ?? []),
 ].sort();

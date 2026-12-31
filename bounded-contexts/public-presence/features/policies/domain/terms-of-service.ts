@@ -591,8 +591,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/platform-operations/GLOSSARY.md#support-request-definition",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-request-vocabulary",
-          "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#support-resolution-import; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolve-support-request; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#propose-support-remedy; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#approve-support-remedy",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-request-vocabulary; bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-resolution",
+          "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolve-support-request; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#propose-support-remedy; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#approve-support-remedy",
         ],
         openQuestions: [
           "No self-service, user-initiated mutual release or negotiation mechanism exists in the product today; Support Request is operator-mediated. This subject describes submission to Support Request resolution, consistent with shipped behavior, rather than a private buyer-seller settlement feature.",
@@ -644,7 +644,6 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "State the contracting entity, governing law, forum, and mailing notice address per the ratified contracting decision and the legal-notice email per Todd's recorded selection.",
         decisionRefs: [5677, 5679, 8668, 10299],
         productTruthRefs: [
-          "deployables/corten-pilot/public/src/home.rs#organization-contact-point",
           "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
           "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
         ],

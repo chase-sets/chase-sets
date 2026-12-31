@@ -1,7 +1,7 @@
 import type { PrivacyPilotEvidence } from "./privacy-policy-product-truth";
 
-// Named evidence for the Seller Agreement and the Founders Offer Terms; other policies may cite
-// the same names. A reference reads
+// Named evidence for the Seller Agreement, the Founders Offer Terms, the Terms of Service and the
+// Payments Terms; other policies may cite the same names. A reference reads
 // `file#name`, so moving cited code never changes a document. The token must occur exactly once in
 // the file; `before` and `after` add its neighbouring lines. A renamed token fails instead of
 // pointing at other code.
@@ -679,16 +679,19 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     before: 2,
   },
   {
-    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#support-resolution-import",
-    token: "type SupportResolution,",
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-resolution",
+    token: "export type SupportResolution = Readonly<{",
+    after: 8,
   },
   {
     ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolve-support-request",
     token: 'case "ResolveSupportRequest": {',
+    after: 38,
   },
   {
     ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#propose-support-remedy",
     token: 'case "ProposeSupportRemedy": {',
+    after: 9,
   },
   {
     ref: "bounded-contexts/identity/features/consents/api/terms-route.ts#policy-consent-activation",
@@ -714,10 +717,7 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   {
     ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#approve-support-remedy",
     token: 'case "ApproveSupportRemedy": {',
-  },
-  {
-    ref: "deployables/corten-pilot/public/src/home.rs#organization-contact-point",
-    token: '"contactPoint": { "@type": "ContactPoint", "email": "support@chasesets.com"',
+    after: 6,
   },
   {
     ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#minimum-age",
