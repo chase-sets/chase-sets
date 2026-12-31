@@ -74,12 +74,8 @@ impl Here {
     }
 
     fn answers(&self, tool: &Tool) -> bool {
-        let is_here = |route| self.routes.contains(route);
-        is_here(&tool.same_as)
-            && tool
-                .reads_too
-                .iter()
-                .all(|path| is_here(&(Method::GET, path)))
+        let mut reads = tool.reads_too.iter().map(|path| (Method::GET, *path));
+        self.routes.contains(&tool.same_as) && reads.all(|route| self.routes.contains(&route))
     }
 }
 
