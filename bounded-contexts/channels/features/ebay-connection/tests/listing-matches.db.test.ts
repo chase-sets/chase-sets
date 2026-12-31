@@ -989,6 +989,60 @@ describe("committed existing offer links", () => {
       expect.objectContaining({ reservationId: expect.any(String) }),
     );
   });
+
+  it("keeps the last seller check for management, with independent sellers and a serialized slot", async () => {
+    const db = f.db();
+    const limits = {
+      cooldownSeconds: 0,
+      sellerChecksPerDay: 24,
+      appCallsPerDay: 100,
+      callsPerCheck: 1,
+      windowSeconds: 86400,
+    };
+    for (let n = 0; n < 23; n++) {
+      await db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+        ["seller-a"],
+      );
+      await db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+        ["seller-b"],
+      );
+    }
+
+    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits);
+    expect(ordinary).toMatchObject({
+      deferred: "seller-daily",
+      managementAvailable: true,
+      deferredAt: expect.any(String),
+    });
+    const management = await reserveListingCensus(db, "seller-a", "manage", limits);
+    expect(management).toMatchObject({ reservationId: expect.any(String) });
+    const otherSeller = await reserveListingCensus(db, "seller-b", "manage", limits);
+    expect(otherSeller).toMatchObject({ reservationId: expect.any(String) });
+
+    for (let n = 0; n < 23; n++) {
+      await db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         VALUES (gen_random_uuid(),'seller-c','scan',1,1)`,
+      );
+    }
+    const [firstAvailable, secondAvailable] = await Promise.all([
+      reserveListingCensus(db, "seller-c", "manage", limits),
+      reserveListingCensus(db, "seller-c", "manage", limits),
+    ]);
+    expect([firstAvailable, secondAvailable].filter((result) => "reservationId" in result)).toHaveLength(1);
+    expect([firstAvailable, secondAvailable].filter((result) => "deferred" in result)).toHaveLength(1);
+
+    const [first, second] = await Promise.all([
+      reserveListingCensus(db, "seller-a", "manage", limits),
+      reserveListingCensus(db, "seller-a", "manage", limits),
+    ]);
+    expect([first, second].filter((result) => "reservationId" in result)).toHaveLength(0);
+    expect([first, second].map((result) => result.deferred)).toEqual(["seller-daily", "seller-daily"]);
+  });
 });
 
 describe("a moved listing whose quantity only the listing search knows", () => {
