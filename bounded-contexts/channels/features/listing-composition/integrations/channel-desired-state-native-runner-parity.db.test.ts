@@ -1487,7 +1487,7 @@ it.skipIf(!config)(
           await catalog(item, "category-assigned");
           await both("w-passed-" + listing);
           await listed(listing, { account_id: "account-w", catalog_item_id: item, ...over });
-          await stocked("item-" + listing, 4, { account_id: "account-w" });
+          await stocked("item-" + listing, 4, { account_id: over.account_id ?? "account-w" });
           await marketplace(listing, "created", { listingId: listing });
           await creationWritten(listing);
         };
@@ -1507,8 +1507,8 @@ it.skipIf(!config)(
           note(tag, applied.join(",") + " | " + (await news()));
           await parity();
         };
-        const sold = async (tag: string, listing: string, left: number, look = meanwhile) => {
-          await stocked("item-" + listing, left, { account_id: "account-w" });
+        const sold = async (tag: string, listing: string, left: number, look = meanwhile, account = "account-w") => {
+          await stocked("item-" + listing, left, { account_id: account });
           await inventory("item.adjusted", { itemId: "item-" + listing });
           await look(tag);
         };
@@ -1585,6 +1585,26 @@ it.skipIf(!config)(
         await connected("w", { account_id: "account-w" });
         await catalogUpTo(everything);
         await both("w-unnamed-created");
+        // One on eBay goes out at the price and quantity its seller confirmed, and then only down.
+        await listedEarly("l-ebay", "catalog-ebay", { account_id: "account-3" });
+        const onEbay = deriveChannelListingId("e", "l-ebay");
+        await channels("channels.channel-listing-" + onEbay, "channel-listing.existing-managed", {
+          connectionId: "e",
+          bindingId: "binding-e",
+          channelListingId: onEbay,
+          listingId: "l-ebay",
+          inventoryItemId: "item-l-ebay",
+          externalListingId: "ebay-2",
+          externalOfferId: "offer-3",
+          variation: "b".repeat(64),
+        });
+        await sold("w-ebay", "l-ebay", 4, meanwhile, "account-3");
+        await sold("w-ebay-more", "l-ebay", 6, meanwhile, "account-3");
+        await sold("w-ebay-fewer", "l-ebay", 2, meanwhile, "account-3");
+        await sold("w-ebay-gone", "l-ebay", 0, meanwhile, "account-3");
+        await sold("w-ebay-back", "l-ebay", 1, meanwhile, "account-3");
+        await catalogUpTo(everything);
+        await both("w-ebay-created");
         console.info("w: a listing a channel has only goes down while its creation waits");
 
         // The facts have stopped on the card, so the new listing stops too until both are retried.
@@ -1846,6 +1866,13 @@ const RECEIPTS = [
   "w-unnamed=0,0,1,3 | run w/inventory-item:item-l-unnamed; update l-unnamed 2000x4; complete 1",
   "w-disconnected=0,0,1,2 | run w/inventory-item:item-l-unnamed; blocked l-unnamed connection-not-active; complete 1",
   "w-unnamed-created=1,0,0,1 | update l-unnamed 2000x4",
+  "w-passed-l-ebay=0,1,0,0 | ",
+  "w-ebay=0,0,1,3 | run e/inventory-item:item-l-ebay; update l-ebay 2200x4; complete 1",
+  "w-ebay-more=0,0,1,2 | run e/inventory-item:item-l-ebay; complete 1",
+  "w-ebay-fewer=0,0,1,3 | run e/inventory-item:item-l-ebay; update l-ebay 2200x2; complete 1",
+  "w-ebay-gone=0,0,1,3 | run e/inventory-item:item-l-ebay; delist l-ebay 2200x2 sold-out; complete 1",
+  "w-ebay-back=0,0,1,2 | run e/inventory-item:item-l-ebay; complete 1",
+  "w-ebay-created=1,0,0,1 | update l-ebay 2200x1",
   "w-passed-l-stopped=0,1,0,0 | ",
   "w-stopped=1,0,0,0 blocked 1,0,0,0 | ",
   "w-stopped-unlinked=0,0,1,2 blocked 1,0,0,0 | run w/inventory-item:item-l-stopped; complete 1",
