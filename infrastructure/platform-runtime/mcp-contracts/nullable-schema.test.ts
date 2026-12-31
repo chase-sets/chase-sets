@@ -69,11 +69,14 @@ describe("nullable MCP input schema vocabulary", () => {
     expect(nullablePaths.sort()).toEqual([
       "catalog.create-category.input.parentCategoryId",
       "catalog.create-item.input.subtitle",
+      "catalog.create-product-measure-profile.input.matchBlueprintId",
+      "catalog.preview-product-measure-profile.input.matchBlueprintId",
       "catalog.replace-product-contents.input.lines[].containedCatalogItemId",
       "catalog.replace-product-contents.input.lines[].inclusionPolicyId",
       "catalog.replace-product-contents.input.lines[].quantity",
       "catalog.revise-category.input.parentCategoryId",
       "catalog.revise-item-metadata.input.subtitle",
+      "catalog.revise-product-measure-profile.input.matchBlueprintId",
       "channels.get-sale-earnings.output.items[].cost",
       "channels.get-sale-earnings.output.items[].earned",
       "channels.get-sale-earnings.output.items[].fees",
@@ -131,6 +134,7 @@ describe("nullable MCP input schema vocabulary", () => {
       "settlement.list-payouts.output.availability.paused_until",
       "settlement.list-payouts.output.next_payout",
       "settlement.list-prepaid-attention.output.kept_funding_fact_actions[].by",
+      "settlement.list-support-holds.output.items[].resolution_type",
     ]);
   });
 });

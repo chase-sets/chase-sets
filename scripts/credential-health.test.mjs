@@ -40,7 +40,6 @@ import {
   validateCredentialInventory,
 } from "./credential-inventory.mjs";
 import { SUBCOMMANDS } from "./ops.mjs";
-import { releaseQualificationScopeRegistry } from "./release-qualification-scope.mjs";
 
 const DAY = 86_400_000;
 const NOW = new Date("2026-10-17T12:00:00Z");
@@ -1137,8 +1136,7 @@ describe("platform credential health workflow (AC4)", () => {
     expect(() => assertCredentialHealthWorkflow(mutant, repositoryInventory)).toThrow();
   });
 
-  it("is registered as a ci workflow and an ops subcommand", () => {
-    expect(releaseQualificationScopeRegistry.workflows["platform-credential-health.yml"]).toBe("ci");
+  it("is registered as an ops subcommand", () => {
     expect(SUBCOMMANDS["credential:health"].script).toBe("credential-health.mjs");
   });
 });

@@ -2147,12 +2147,6 @@ describe("fulfillment shipment runtime", () => {
       tracking_identifier: "940000000000000000",
     });
 
-    await expect(
-      services.reconcileStalePostageLabelPurchases({
-        staleBefore: "2026-04-02T00:20:00.000Z",
-      }),
-    ).resolves.toMatchObject({ checked: 1, attached: 1, failed: 0 });
-
     await services.purchaseUspsLabel(
       {
         shipmentId: "shp_1",
@@ -2167,173 +2161,6 @@ describe("fulfillment shipment runtime", () => {
     expect(
       store.readAllEvents().filter((event) => event.eventType === "fulfillment.shipment.label-attached"),
     ).toHaveLength(1);
-  });
-
-  it("marks stale pending label purchases failed when EasyPost has no purchased shipment to recover", async () => {
-    const { eventStore } = createInMemoryEventStore();
-    const postageLabelProvider: PostageLabelProvider = {
-      providerName: "sandbox-usps",
-      providerMode: "test" as const,
-      purchaseUspsLabel: vi.fn(async () => {
-        throw new Error("provider buy should not run during stale reconciliation");
-      }),
-      recoverPurchasedUspsLabel: vi.fn(async () => null),
-      voidLabel: vi.fn(),
-    };
-    const db = createPostageOperationDb();
-    const services = createFulfillmentShipmentRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      postageLabelProvider,
-    });
-    await seedPackedShipmentAggregate(services, {
-      tenantId: "tnt_test" as never,
-      audit: {
-        performedByUserId: "usr_test" as never,
-        forAccountId: "acc_seller" as never,
-      },
-    });
-    await recordFulfillmentPostageLabelOperationPending(db as never, {
-      operationKey: "shipment:shp_1:purchase-usps-label:initial",
-      operationKind: "purchase-usps-label",
-      subjectKind: "shipment",
-      subjectId: "shp_1",
-      providerName: "sandbox-usps",
-      providerMode: "test",
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      request: {},
-      createdAt: "2026-04-02T00:00:00.000Z",
-    });
-
-    await expect(
-      services.reconcileStalePostageLabelPurchases({
-        staleBefore: "2026-04-02T00:20:00.000Z",
-      }),
-    ).resolves.toMatchObject({ checked: 1, attached: 0, failed: 1 });
-
-    expect(db.readOperation()).toMatchObject({
-      status: "failed",
-      error_message: "No purchased provider label was found for the stale postage label purchase operation.",
-    });
-    expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
-  });
-
-  it("stale label recovery does not attach a label whose provider insurance contradicts the request", async () => {
-    const { eventStore } = createInMemoryEventStore();
-    const postageLabelProvider: PostageLabelProvider = {
-      providerName: "easypost",
-      providerMode: "test",
-      purchaseUspsLabel: vi.fn(),
-      recoverPurchasedUspsLabel: vi.fn(async () => {
-        throw new PostageLabelProviderError({
-          kind: "capability",
-          capability: "insurance",
-          message: "EasyPost did not confirm the requested insurance amount.",
-          providerName: "easypost",
-          providerMode: "test",
-        });
-      }),
-      voidLabel: vi.fn(),
-    };
-    const db = createPostageOperationDb();
-    const services = createFulfillmentShipmentRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      postageLabelProvider,
-    });
-    await seedPackedShipmentAggregate(services, {
-      tenantId: "tnt_test" as never,
-      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
-    });
-    await recordFulfillmentPostageLabelOperationPending(db as never, {
-      operationKey: "shipment:shp_1:purchase-usps-label:initial",
-      operationKind: "purchase-usps-label",
-      subjectKind: "shipment",
-      subjectId: "shp_1",
-      providerName: "easypost",
-      providerMode: "test",
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      request: { insuranceAmount: "600.00" },
-      createdAt: "2026-04-02T00:00:00.000Z",
-    });
-
-    await expect(
-      services.reconcileStalePostageLabelPurchases({ staleBefore: "2026-04-02T00:20:00.000Z" }),
-    ).resolves.toMatchObject({ checked: 1, attached: 0, failed: 1 });
-    expect(db.readOperation()).toMatchObject({
-      status: "failed",
-      error_message: "EasyPost did not confirm the requested insurance amount.",
-    });
-    expect(postageLabelProvider.recoverPurchasedUspsLabel).toHaveBeenCalledWith({
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      insuranceAmount: "600.00",
-    });
-  });
-
-  it.each([
-    [
-      "a provider HTTP error",
-      new PostageLabelProviderError({
-        kind: "provider",
-        message: "EasyPost request failed (synthetic 503).",
-        providerName: "easypost",
-        providerMode: "test",
-      }),
-    ],
-    [
-      "a different capability error",
-      new PostageLabelProviderError({
-        kind: "capability",
-        capability: "tracking",
-        message: "EasyPost tracking is unavailable (synthetic).",
-        providerName: "easypost",
-        providerMode: "test",
-      }),
-    ],
-  ] as const)("leaves a stale label purchase pending for %s", async (_description, providerError) => {
-    const { eventStore } = createInMemoryEventStore();
-    const postageLabelProvider: PostageLabelProvider = {
-      providerName: "easypost",
-      providerMode: "test",
-      purchaseUspsLabel: vi.fn(),
-      recoverPurchasedUspsLabel: vi.fn(async () => {
-        throw providerError;
-      }),
-      voidLabel: vi.fn(),
-    };
-    const db = createPostageOperationDb();
-    const services = createFulfillmentShipmentRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      postageLabelProvider,
-    });
-    await seedPackedShipmentAggregate(services, {
-      tenantId: "tnt_test" as never,
-      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
-    });
-    await recordFulfillmentPostageLabelOperationPending(db as never, {
-      operationKey: "shipment:shp_1:purchase-usps-label:initial",
-      operationKind: "purchase-usps-label",
-      subjectKind: "shipment",
-      subjectId: "shp_1",
-      providerName: "easypost",
-      providerMode: "test",
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      request: { insuranceAmount: "600.00" },
-      createdAt: "2026-04-02T00:00:00.000Z",
-    });
-
-    await expect(
-      services.reconcileStalePostageLabelPurchases({ staleBefore: "2026-04-02T00:20:00.000Z" }),
-    ).rejects.toBe(providerError);
-    expect(db.readOperation()).toMatchObject({ status: "pending", error_message: null });
-    expect(postageLabelProvider.recoverPurchasedUspsLabel).toHaveBeenCalledWith({
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      insuranceAmount: "600.00",
-    });
   });
 
   it("rejects parcel-required shipments when a label override attempts Letter Mail", async () => {
@@ -2520,15 +2347,6 @@ describe("fulfillment shipment runtime", () => {
     ).rejects.toThrow("Postage label purchase is already in progress");
 
     expect(postageLabelProvider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
-    await expect(
-      services.reconcileStalePostageLabelPurchases({
-        staleBefore: "2026-04-02T00:20:00.000Z",
-      }),
-    ).resolves.toMatchObject({ checked: 1, failed: 1 });
-    expect(db.readOperation()).toMatchObject({
-      status: "failed",
-      error_message: "No purchased provider label was found for the stale postage label purchase operation.",
-    });
   });
 
   it("records provider capability failures with a distinct label error code", async () => {

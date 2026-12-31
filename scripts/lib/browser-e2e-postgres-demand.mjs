@@ -404,10 +404,9 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
 
 // PostgreSQL 16 server defaults, in force for any setting the chart does not render.
 const postgresDefaultSettings = { max_connections: 100, superuser_reserved_connections: 3, reserved_connections: 0 };
-// Every DEPLOYMENT_ENVIRONMENT=preview release (PR, merge gate, ephemeral verification) shares this server shape.
+// Every DEPLOYMENT_ENVIRONMENT=preview release (PR, ephemeral verification) shares this server shape.
 const previewWorkflowPaths = [
   ".github/workflows/platform-pr.yml",
-  ".github/workflows/platform-merge-gate-verification.yml",
   ".github/workflows/platform-ephemeral-verification.yml",
 ];
 const previewProcesses = new Map([

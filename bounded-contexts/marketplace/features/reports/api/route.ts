@@ -8,6 +8,7 @@ import { Hono, type Context } from "hono";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { MarketplaceApiEnv } from "../../../api";
+import { readJsonFields } from "../../../support/request-support/json-body";
 import { marketplaceListingReportReasons, marketplaceReviewReportReasons } from "../domain/domain";
 import { DuplicateReportError, reportValidationError, type MarketplaceReportServices } from "./runtime";
 import { MarketplaceListingDomainError } from "../../listings/domain/listing-error";
@@ -69,6 +70,11 @@ function visitorReporterKey(c: { req: { header(name: string): string | undefined
   return value.startsWith("anon_") ? value : null;
 }
 
+/** The account a report counts for. A guest checkout's account is made without signing up, so it reports as a visitor. */
+function reportingAccount(actor: MarketplaceApiEnv["Variables"]["actor"]) {
+  return actor && actor.sessionProvenance !== "guest-checkout" ? actor : null;
+}
+
 function createVisitorReportContext(reporterKey: string): EventStoreContext {
   return {
     tenantId: MARKETPLACE_REPORT_SYSTEM_TENANT_ID,
@@ -83,8 +89,8 @@ export function createMarketplaceReportRoutes(services: MarketplaceReportService
   const app = new Hono<MarketplaceApiEnv>();
 
   app.post("/listings/:id/report", async (c) => {
-    const actor = c.get("actor");
-    const visitorKey = actor ? null : visitorReporterKey(c);
+    const actor = reportingAccount(c.get("actor"));
+    const visitorKey = actor ? null : (visitorReporterKey(c) ?? c.get("actor")?.accountId ?? null);
     if (!actor && !visitorKey) {
       return c.json(
         {
@@ -97,16 +103,16 @@ export function createMarketplaceReportRoutes(services: MarketplaceReportService
       );
     }
 
-    const rateLimitKey = actor
-      ? `account:${actor.accountId}`
-      : `visitor:${visitorKey ?? publicClientRequestKey(c.req.raw)}`;
+    // A visitor chooses its own reporter id, so visitors are limited by the address the request came from.
+    const rateLimitKey = actor ? `account:${actor.accountId}` : `visitor:${publicClientRequestKey(c.req.raw)}`;
     const rateLimit = reportListingSubmitRateLimiter.check(rateLimitKey);
     if (rateLimit.limited) {
       return rateLimitExceededJsonResponse("marketplace.report-listing.submit", rateLimit);
     }
 
-    const body = await c.req.json().catch(() => ({}));
-    const context = c.get("context") ?? createVisitorReportContext(visitorKey ?? actor!.accountId);
+    const body = await readJsonFields(c);
+    const accountContext = actor ? c.get("context") : null;
+    const context = accountContext ?? createVisitorReportContext(visitorKey ?? actor!.accountId);
 
     try {
       const { attemptId, ...report } = reportRequestFields(
@@ -171,7 +177,7 @@ export function createMarketplaceReportRoutes(services: MarketplaceReportService
       return rateLimitExceededJsonResponse("marketplace.report-listing.submit", rateLimit);
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonFields(c);
     const context = c.get("context");
     if (!context) {
       return c.json(

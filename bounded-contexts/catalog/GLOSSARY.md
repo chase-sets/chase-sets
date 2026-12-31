@@ -176,6 +176,7 @@ The current implementation also uses four supporting authoring concepts:
 - `Catalog Item Image Fallback` — the configured fallback image for a Catalog Item, including whether it is permanent item imagery or loading-only presentation imagery
 - `Product Measure Profile` — a reusable Catalog-owned physical measurement rule for Products that share size, weight, stack behavior, and physical flags
 - `Physical Flag` — a physical property of a Product declared on its Product Measure Profile and carried on its Resolved Product Measure: `rigid`, `bendable`, `metal`, `jumbo`, or `irregular`
+- `Profile move` — a change to one Product Measure Profile after which another profile sizes Products of an active item; refused unless the command accepts the other profile
 - `Resolved Product Measure` — the per-Product measurement snapshot published for downstream shipping quote and fulfillment use
 - `Product Measure Publication` — the complete resolved measure set for one Catalog Item, applied as one replacement
 - `Publication Part` — a contiguous, zero-based portion of a Product Measure Publication, staged until completion

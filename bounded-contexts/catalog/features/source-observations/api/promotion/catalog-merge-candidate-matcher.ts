@@ -495,18 +495,17 @@ function resolveScopeRecord(
     };
   }
 
-  const matches = acceptedScopeMappings.flatMap((mapping) => {
-    const matchedBy =
-      mapping.provider_key.toLowerCase() === row.provider_key.toLowerCase() &&
-      canonicalText(mapping.unit_key) === canonicalText(unitKey) &&
-      (mapping.review_status === "accepted" || mapping.review_status === "auto-accepted")
-        ? providerScopeMappingMatch(mapping, row)
-        : null;
-    return matchedBy ? [{ scopeRecordId: mapping.scope_record_id, matchedBy }] : [];
-  });
-  // A series or product line has every card of its sets, so the set decides when one matches.
-  const bySet = matches.filter((match) => match.matchedBy === "set");
-  const matchingScopeRecordIds = sortedUnique((bySet.length > 0 ? bySet : matches).map((match) => match.scopeRecordId));
+  const matchingScopeRecordIds = sortedUnique(
+    acceptedScopeMappings
+      .filter(
+        (mapping) =>
+          mapping.provider_key.toLowerCase() === row.provider_key.toLowerCase() &&
+          canonicalText(mapping.unit_key) === canonicalText(unitKey) &&
+          (mapping.review_status === "accepted" || mapping.review_status === "auto-accepted") &&
+          providerScopeMappingNamesSetOf(mapping, row),
+      )
+      .map((mapping) => mapping.scope_record_id),
+  );
 
   if (matchingScopeRecordIds.length === 1) {
     return { scopeRecordId: matchingScopeRecordIds[0]! };
@@ -539,11 +538,11 @@ export const providerSetOptionCoordinates: Readonly<Record<string, "setCode" | "
   ygojson: "setId",
 };
 
-/** Whether a mapping has the observation, by its set or only by its series or product line. */
-function providerScopeMappingMatch(
-  mapping: ProviderScopeMappingRow,
-  row: SourceObservationListRow,
-): "set" | "broader" | null {
+/**
+ * Whether a mapping names the observation's set. A series or product line has many sets, so it can
+ * rule a mapping out but never places an observation by itself.
+ */
+function providerScopeMappingNamesSetOf(mapping: ProviderScopeMappingRow, row: SourceObservationListRow): boolean {
   const normalized = row.normalized;
   const setIdCoordinates =
     row.provider_key.toLowerCase() === "scryfall"
@@ -584,22 +583,19 @@ function providerScopeMappingMatch(
     },
   ];
   const comparable = coordinateChecks.filter((check) => stringFact(check.expected) && check.observed.length > 0);
-  if (comparable.length === 0) {
-    return null;
+  if (!comparable.some((check) => check.namesSet)) {
+    return false;
   }
   if (
     comparable.some(
       (check) => !check.observed.some((observed) => canonicalText(observed) === canonicalText(check.expected)),
     )
   ) {
-    return null;
+    return false;
   }
 
   const mappingLanguageCode = languageCodeFromMapping(mapping.language_coordinates);
-  if (mappingLanguageCode && canonicalText(mappingLanguageCode) !== canonicalText(row.language_code)) {
-    return null;
-  }
-  return comparable.some((check) => check.namesSet) ? "set" : "broader";
+  return !mappingLanguageCode || canonicalText(mappingLanguageCode) === canonicalText(row.language_code);
 }
 
 /** A boxed product names its set only by the sets it boxes; more than one is no single set. */

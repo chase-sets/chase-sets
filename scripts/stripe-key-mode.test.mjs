@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { resolveMergeGateStripeKeyMode } from "./merge-gate-verification.mjs";
 import { assertStripeTestKey } from "./provider-webhook-lifecycle.mjs";
 import { validatesSecretValue } from "./staging-refresh-preflight.mjs";
 import {
@@ -36,8 +35,6 @@ const PLANNED_FOOTPRINT = Object.freeze(
     ".github/workflows/platform-pr.yml",
     ".github/workflows/platform-production.yml",
     "infrastructure/platform-runtime/config-schema.test.ts",
-    "scripts/merge-gate-verification.mjs",
-    "scripts/merge-gate-verification.test.mjs",
     "scripts/provider-webhook-lifecycle.mjs",
     "scripts/provider-webhook-lifecycle.test.mjs",
     "scripts/staging-refresh-preflight.mjs",
@@ -182,7 +179,6 @@ const MIGRATION_ANCHORS = Object.freeze([
   [9, ".github/workflows/platform-pr.yml", 1074],
   [9, ".github/workflows/platform-production.yml", 829],
   [10, ".github/workflows/platform-production.yml", 2600],
-  [11, "scripts/merge-gate-verification.mjs", 569],
 ]);
 
 function anchorsFrom(scan, anchors) {
@@ -245,9 +241,7 @@ function oldRowVerdict(row, secretKey, publishableKey) {
   if (row === 8) return String(secretKey ?? "").startsWith("sk_test_");
   if (row === 9)
     return String(secretKey ?? "").startsWith("sk_test") && String(publishableKey ?? "").startsWith("pk_test");
-  if (row === 10)
-    return String(secretKey ?? "").startsWith("sk_live") && String(publishableKey ?? "").startsWith("pk_live");
-  return /^(?:sk|rk)_test_/u.test(String(secretKey ?? ""));
+  return String(secretKey ?? "").startsWith("sk_live") && String(publishableKey ?? "").startsWith("pk_live");
 }
 
 function doesNotThrow(run) {
@@ -272,8 +266,7 @@ function newRowVerdict(row, secretKey, publishableKey) {
     );
   if (row === 8) return doesNotThrow(() => assertStripeTestKey({ stripeApiKey: secretKey }));
   if (row === 9) return evaluateUnrestrictedStripeKeyPair(secretKey, publishableKey, "test").admitted;
-  if (row === 10) return evaluateUnrestrictedStripeKeyPair(secretKey, publishableKey, "live").admitted;
-  return resolveMergeGateStripeKeyMode(secretKey) === "test";
+  return evaluateUnrestrictedStripeKeyPair(secretKey, publishableKey, "live").admitted;
 }
 
 function oracleForRow(row) {
@@ -396,9 +389,9 @@ describe("shared Stripe key-mode authority", () => {
   });
 });
 
-describe("eight O/W row differential oracle", () => {
-  it("pins all 35 cells per row, permits narrowing only, and keeps row 11 at zero divergence", () => {
-    const receipt = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [index + 4, oracleForRow(index + 4)]));
+describe("seven O/W row differential oracle", () => {
+  it("pins all 35 cells per row, and permits narrowing only", () => {
+    const receipt = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [index + 4, oracleForRow(index + 4)]));
     console.info("Stripe row differential oracle", receipt);
     for (const row of Object.values(receipt)) expect(row.widenings).toEqual([]);
     expect(receipt[4].divergences).toEqual([]);
@@ -412,22 +405,18 @@ describe("eight O/W row differential oracle", () => {
     expect(receipt[8].divergences).toEqual([]);
     expect(receipt[9].divergences).toEqual([]);
     expect(receipt[10].divergences).toEqual(receipt[6].divergences);
-    expect(receipt[11].divergences).toEqual([]);
   });
 
-  it("kills restricted-policy, row11-drop-underscore, and row11-refuse-rk-test mutants", () => {
+  it("kills restricted-policy and drop-underscore mutants", () => {
     expect(isStripeTestServerKey("rk_test_fixture")).toBe(false);
     expect(isUnrestrictedStripeSecretKeyForMode("rk_live_fixture", "live")).toBe(false);
-    expect(resolveMergeGateStripeKeyMode("rk_test_fixture")).toBe("test");
-    expect(resolveMergeGateStripeKeyMode("sk_testfixture")).toBe("not-test");
     expect(/^sk_test/u.test("sk_testfixture")).toBe(true);
     expect(/^sk_test_/u.test("rk_test_fixture")).toBe(false);
   });
 
-  it("retains rows 4-10 unrestricted policy and row 11 restricted-test admission", () => {
+  it("retains rows 4-10 unrestricted policy", () => {
     for (const row of [4, 5, 7, 8, 9]) expect(newRowVerdict(row, "rk_test_123", "pk_test_123")).toBe(false);
     for (const row of [4, 6, 7, 8, 10]) expect(newRowVerdict(row, "rk_live_123", "pk_live_123")).toBe(false);
-    expect(newRowVerdict(11, "rk_test_123", null)).toBe(true);
   });
 });
 
@@ -501,19 +490,6 @@ describe("workflow CLI and leakage controls", () => {
     );
     output.push(captureCli({ mode: "test", secretKey: secretMarker, publishableKey: publishableMarker }).stderr);
     output.push(captureCli({ mode: "live", secretKey: secretMarker, publishableKey: publishableMarker }).stderr);
-    const mergeGate = spawnSync(
-      process.execPath,
-      [
-        path.join(REPOSITORY_ROOT, "scripts/merge-gate-verification.mjs"),
-        "credentials",
-        "--require",
-        "STRIPE_SECRET_KEY",
-        "--stripe-test-mode-var",
-        "STRIPE_SECRET_KEY",
-      ],
-      { encoding: "utf8", env: { ...process.env, STRIPE_SECRET_KEY: secretMarker } },
-    );
-    output.push(mergeGate.stdout, mergeGate.stderr);
     const serialized = output.join("\n");
     expect(serialized).not.toContain("PLANTEDMARKER0123456789");
     expect(serialized).not.toContain("PLANTEDMARKER9876543210");
@@ -547,7 +523,7 @@ describe("seven-root tracked inventory and closed partition", () => {
     console.info("Stripe detector census", { baseline: baseline.census, candidate: candidate.census });
   });
 
-  it("binds all eleven O/W baseline anchors to rows 4-11 and their shared consumers", () => {
+  it("binds all ten O/W baseline anchors to rows 4-10 and their shared consumers", () => {
     expect(
       MIGRATION_ANCHORS.map(([row, file, line]) => {
         const found = baseline.candidates.find((entry) => entry.path === file && entry.line === line);
@@ -559,7 +535,6 @@ describe("seven-root tracked inventory and closed partition", () => {
       "scripts/stripe-money-smoke-test.mjs": "isUnrestrictedStripeKeyPair(secretKey, publishableKey",
       "scripts/staging-refresh-preflight.mjs": 'isUnrestrictedStripeSecretKeyForMode(value, "test")',
       "scripts/provider-webhook-lifecycle.mjs": "isStripeTestServerKey(input.stripeApiKey)",
-      "scripts/merge-gate-verification.mjs": "resolveMergeGateStripeKeyMode(value)",
       "scripts/deployment-configuration.mjs": "runStripeKeyModeCli(",
     };
     for (const [file, snippet] of Object.entries(consumers)) {
@@ -790,7 +765,7 @@ describe("workflow and footprint preservation", () => {
   });
 
   it("publishes the exact committed footprint declaration and kills an unplanned-file mutant", () => {
-    expect(PLANNED_FOOTPRINT).toHaveLength(16);
+    expect(PLANNED_FOOTPRINT).toHaveLength(14);
     expect(new Set(PLANNED_FOOTPRINT).size).toBe(PLANNED_FOOTPRINT.length);
     for (const file of PLANNED_FOOTPRINT) {
       expect(statSync(path.join(REPOSITORY_ROOT, ...file.split("/"))).isFile(), file).toBe(true);

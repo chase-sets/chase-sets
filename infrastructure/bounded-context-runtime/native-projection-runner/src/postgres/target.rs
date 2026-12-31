@@ -7,6 +7,7 @@ use super::{
     job::{Schedule, commit},
     member::Member,
     predicate,
+    recovery::may_have_lost_rows,
     source::Source,
     statements::{self, Statements},
     steps::Steps,
@@ -25,6 +26,18 @@ enum State {
     Open,
     Uncertain,
 }
+/// A fact that leaves work to the next, or takes it over, has no cascade of its own: the
+/// page's other facts would commit or roll back with its cursor. Refused as a transient
+/// error, so that each runs alone.
+fn plain(
+    done: (SubscriptionHandlerProgress, bool),
+) -> Result<(SubscriptionHandlerProgress, bool), Error> {
+    match done {
+        (SubscriptionHandlerProgress::Complete { .. }, false) => Ok(done),
+        _ => Err(Error::State),
+    }
+}
+
 pub(crate) struct Target<'a> {
     session: Session,
     member: Member<'a>,
@@ -269,18 +282,31 @@ impl<'a> Target<'a> {
         let done = client.execute(&statement, p).await;
         done.map_err(|_| Error::Database)
     }
+    /// The subscription's checkpoint and marker, refused when a crash emptied
+    /// rows it applied before its checkpoint first moved. A pass reads this
+    /// before its first event and every transaction as it opens, so the zero
+    /// marker is always written before an event is applied.
     pub async fn recovery(&self, s: &str, k: &str) -> Result<Option<CheckpointRecoveryRow>, Error> {
         let key: [&(dyn ToSql + Sync); 1] = [&k];
         let client = self.session.db.client();
-        self.read(client.query_opt(s, &key), Error::Recovery)
+        let row = self
+            .read(client.query_opt(s, &key), Error::Recovery)
             .await?
             .map(|r| {
-                Ok(CheckpointRecoveryRow {
+                Ok::<_, Error>(CheckpointRecoveryRow {
                     last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
                     recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
                 })
             })
-            .transpose()
+            .transpose()?;
+        if may_have_lost_rows(row) {
+            let lost = client.query_one(recovery::ZERO_CHECKPOINT_LOST, &key);
+            let lost = self.read(lost, Error::Recovery).await?.try_get(0);
+            if lost.map_err(|_| Error::Recovery)? {
+                return Err(Error::Recovery);
+            }
+        }
+        Ok(row)
     }
     async fn start(&mut self) -> Result<(), Error> {
         self.guard()?;
@@ -571,6 +597,8 @@ impl<'a> Target<'a> {
             self.deferred.ask(row);
         }
         let result = applied.and_then(|()| handler.finish());
+        let run = self.may_leave || !self.left.is_empty();
+        let result = result.and_then(|done| if run { plain(done) } else { Ok(done) });
         if std::mem::take(&mut self.may_leave) {
             self.left.push(row.clone());
         } else {
@@ -898,5 +926,21 @@ impl SubscriptionPageTarget<Fact> for Target<'_> {
             .await?
             .map(|row| row.try_get(0).map_err(|_| Error::Database))
             .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fact_with_a_cascade_shares_no_work_with_its_neighbours() {
+        let complete = || SubscriptionHandlerProgress::Complete {
+            output_global_positions: None,
+        };
+        let cut = SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 0 };
+        assert!(plain((complete(), false)).is_ok());
+        assert!(matches!(plain((complete(), true)), Err(Error::State)));
+        assert!(matches!(plain((cut, true)), Err(Error::State)));
     }
 }

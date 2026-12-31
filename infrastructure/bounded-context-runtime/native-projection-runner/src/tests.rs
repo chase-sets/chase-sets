@@ -196,6 +196,23 @@ fn recovery_resets_replays_or_refuses_like_the_incumbent() {
 }
 
 #[test]
+fn a_lost_zero_checkpoint_reads_the_ledger_as_the_incumbent_does() {
+    let incumbent = include_str!("../../subscription-store.ts");
+    let read = incumbent
+        .split_once("const subscriptionAppliedSql = (projectionKeySql: string) => `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .expect("the incumbent's applied read")
+        .0
+        .replace("${projectionKeySql}", "$1");
+    let read = read.split_whitespace().collect::<Vec<_>>().join(" ");
+    let read = read.replace("( ", "(").replace(" )", ")");
+    assert!(
+        recovery::ZERO_CHECKPOINT_LOST.contains(&read),
+        "the native read differs from: {read}"
+    );
+}
+
+#[test]
 fn rebuilding_generation_is_fenced_on_this_revision() {
     assert_eq!(
         fixture().rebuilding_generation_sql().unwrap(),

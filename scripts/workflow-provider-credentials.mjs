@@ -105,7 +105,7 @@ function stepEnvKeys(stepSource, indent = 6) {
   return keys;
 }
 
-// Dedicated Spaces evidence credentials (release qualification): any env name shaped
+// Dedicated Spaces evidence credentials: any env name shaped
 // like <PREFIX>_SPACES_ACCESS_ID / <PREFIX>_SPACES_SECRET_KEY is a bucket-scoped
 // Spaces credential pair. The guard selects its surface by code shape — a
 // workflow step whose run block invokes a node script (or references the

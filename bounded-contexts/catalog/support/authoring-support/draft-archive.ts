@@ -18,14 +18,14 @@ const publishedUses = {
      WHERE target_kind = 'category' AND target_id = $1 AND status = 'active'
      UNION ALL
      SELECT 'product measure profile', name FROM catalog_product_measure_profiles
-     WHERE match_category_ids ? $1 AND status = 'active'`,
+     WHERE match_category_ids ? $1 AND status <> 'archived'`,
   blueprint: `SELECT 'item' AS kind, title AS name FROM catalog_items WHERE blueprint_id = $1 AND status = 'active'
      UNION ALL
      SELECT 'display template', name FROM catalog_display_templates
      WHERE target_kind = 'blueprint' AND target_id = $1 AND status = 'active'
      UNION ALL
      SELECT 'product measure profile', name FROM catalog_product_measure_profiles
-     WHERE match_blueprint_id = $1 AND status = 'active'`,
+     WHERE match_blueprint_id = $1 AND status <> 'archived'`,
   item: `SELECT 'item' AS kind, title AS name FROM catalog_items
      WHERE status = 'active' AND catalog_item_id IN (
        SELECT container_catalog_item_id FROM catalog_resolved_product_contents WHERE contained_catalog_item_id = $1

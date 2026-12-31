@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
+import { PRODUCT_ASSET_VARIANT_SPECS } from "../../../../support/runtime-support/product-assets";
 import type { CatalogAssetStoragePutInput } from "./asset-storage";
 import {
   extractApprovedLorcanaImageEvidence,
@@ -75,6 +76,83 @@ describe("product asset normalization", () => {
         },
       }),
     ).rejects.toThrow("does not match");
+  });
+  describe("storing a picture", () => {
+    const store = async (
+      putObject: (input: CatalogAssetStoragePutInput) => Promise<{ key: string; publicUrl: string }>,
+    ) =>
+      normalizeProductAssetSet({
+        sourceBody: await flatPicture(630, 880, "#f4c700"),
+        shape: "pokemon-card",
+        sourceContentType: "image/webp",
+        storageBaseKey: "card",
+        generatedAt: "2026-12-30T00:00:00.000Z",
+        assetStorage: { putObject },
+      });
+    const stored = ({ key }: CatalogAssetStoragePutInput) => ({ key, publicUrl: `https://assets.test/${key}` });
+
+    it("uploads the source and every size at once, and lists the sizes in their own order", async () => {
+      const waiting: (() => void)[] = [];
+      const picture = store(
+        (input) =>
+          new Promise((resolve) => {
+            waiting.push(() => resolve(stored(input)));
+          }),
+      );
+      await vi.waitFor(() => expect(waiting).toHaveLength(7));
+      for (const finish of waiting.reverse()) finish();
+
+      const { source, variants } = await picture;
+      expect(source.storageKey).toMatch(/^card\/source-/);
+      expect(variants.map(({ role, density }) => `${role} ${density}x`)).toEqual(
+        PRODUCT_ASSET_VARIANT_SPECS.map(({ role, density }) => `${role} ${density}x`),
+      );
+      for (const variant of variants) {
+        expect(variant.storageKey).toContain(`/${variant.role}-`);
+        expect(variant.publicUrl).toBe(`https://assets.test/${variant.storageKey}`);
+      }
+    });
+
+    it("has no picture until the last upload is stored", async () => {
+      let finishLast = () => {};
+      let uploads = 0;
+      const settled = vi.fn();
+      const picture = store((input) => {
+        uploads += 1;
+        if (uploads < 7) return Promise.resolve(stored(input));
+        return new Promise((resolve) => {
+          finishLast = () => resolve(stored(input));
+        });
+      });
+      void picture.then(settled, settled);
+      await vi.waitFor(() => expect(uploads).toBe(7));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(settled).not.toHaveBeenCalled();
+      finishLast();
+      expect((await picture).variants).toHaveLength(6);
+    });
+
+    it.each([
+      ["the source", /\/source-/],
+      ["a size", /\/search-card-448w-/],
+      ["every upload", /./],
+    ])("fails the picture when %s is not stored, and leaves no failure unhandled", async (_, refused) => {
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        await expect(
+          store(async (input) => {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            if (refused.test(input.key)) throw new Error("not stored");
+            return stored(input);
+          }),
+        ).rejects.toThrow("not stored");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off("unhandledRejection", unhandled);
+      }
+    });
   });
   it("preserves the source asset and trims transparent display padding before generating variants", async () => {
     const sourceBody = await transparentPaddedCardImage();
@@ -540,6 +618,30 @@ describe("product asset normalization", () => {
     );
     expect(storedAssets).toHaveLength(7);
     expect(JSON.stringify(assetSet)).not.toContain("https://images.lorcanajson.org/cards/en/1/041.webp");
+  });
+
+  it("stops waiting for a Lorcana picture that does not arrive in time", async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const picture = normalizeLorcanaImageAsset({
+      shape: "pokemon-card",
+      providerKey: "lorcanajson",
+      imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],
+      observedAt: "2026-06-23T00:00:00.000Z",
+      storageBaseKey: "catalog/items/cat_lorcana/product-image",
+      fetcher: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) return reject(new Error("the request has no time limit"));
+          signal.addEventListener("abort", () => reject(signal.reason as Error));
+        }),
+      assetStorage: { putObject: async ({ key }) => ({ key, publicUrl: `https://synthetic.invalid/${key}` }) },
+    });
+    limit.abort(new DOMException("The operation timed out.", "TimeoutError"));
+
+    await expect(picture).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
+    timeout.mockRestore();
   });
 });
 

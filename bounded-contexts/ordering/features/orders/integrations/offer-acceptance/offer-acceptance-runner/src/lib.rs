@@ -44,6 +44,9 @@ pub const ENDED_CHECKPOINT: &str = "ordering-unfinished-offer-batch:checkout:v1"
 pub const ENDED_LEASE: &str = "projection-group:ordering.ordering-unfinished-offer-batch";
 pub const ENDED_EVENT_TYPES: [&str; 1] = [ended::CONFIRMED];
 pub const ENDED_OWNED_TABLES: &[&str] = &["ordering_ended_offer_batches"];
+/// `LISTING_QUANTITY_CLAIM_MINUTES`: how long an order's units stay claimed
+/// while Marketplace has not counted them.
+pub const UNITS_CLAIM_MINUTES: i32 = 15;
 /// The two events each order starts with.
 pub const CREATED: &str = order_page::CREATED;
 pub const AMOUNTS: &str = "ordering.order.line-item-amounts-published";
@@ -82,18 +85,11 @@ pub const ORDERED_SQL: &str = "SELECT accepted.offer_id
            AND line.listing_evidence_snapshot->>'createdAt' = accepted.listing_evidence_snapshot->>'createdAt'
        )";
 /// `explainUnavailableCommittedListing`: why the lookup of a committed listing
-/// found nothing to sell.
+/// did not find it.
 pub const EXPLAIN_SQL: &str = r#"SELECT
        item.item_id IS NOT NULL AS has_item,
        listing.terms_resolved_at IS NOT NULL AS has_terms,
-       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd,
-       listing.quantity_cap,
-       COALESCE(item.total_quantity, 0) - COALESCE((
-         SELECT SUM(hold.quantity)
-         FROM ordering_inventory_hold_inputs AS hold
-         WHERE hold.item_id = item.item_id
-           AND hold.status = 'active'
-       ), 0)::integer AS unheld_quantity
+       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd
      FROM ordering_market_listing_inputs AS listing
      LEFT JOIN ordering_inventory_item_inputs AS item
        ON item.item_id = listing.inventory_item_id
@@ -103,17 +99,13 @@ pub const NOT_AVAILABLE: &str = "is not available in Ordering";
 pub const NOT_ENOUGH: &str = "no longer has enough reservable supply";
 
 /// The reason `EXPLAIN_SQL`'s row gives, the first that holds.
-pub fn explain(item: bool, terms: bool, usd: bool, unheld: i32, cap: i32) -> &'static str {
+pub fn explain(item: bool, terms: bool, usd: bool) -> &'static str {
     if !item {
         NOT_AVAILABLE
     } else if !terms {
         "has no fee terms in Ordering"
     } else if !usd {
         "is not priced in US dollars"
-    } else if unheld <= 0 {
-        "has no stock left"
-    } else if cap <= 0 {
-        "has no quantity left to sell"
     } else {
         NOT_AVAILABLE
     }

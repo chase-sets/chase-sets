@@ -21,6 +21,11 @@ What a caller has to know:
    progress ends as `Lost`. A slow statement on a server that is up is not affected. Behind a pooler
    the probes reach the pooler only.
 
+6. Inside a `room::Room` the rows of `query` count towards what all requests may hold at once. A read
+   without room does not return from `query`: the room runs its handler again or gives it up. In a
+   write the statement ends as `Lost`, and its connection is closed. The room also knows
+   whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts.
+
 Not here, because no native API route needs it yet: a time of occurrence for one of several streams, owner
 predicates, configuration grants, request terminals, snapshots and projections applied inside the
 request.
@@ -56,7 +61,8 @@ A command that stores a receipt, which names the events stored with it, needs tw
    before anything is sent; `event-store.ts` stores one event where the two are the same.
 2. `read_to_head` reads a history with each event's tenant and times, and refuses one that is not as
    long as the stream's head says. When another writer commits between the two statements, it reads
-   the history once more, where `fences.ts` refuses it.
+   the history once more, where `fences.ts` refuses it. `read_recorded` reads the same without looking
+   at the head, for who only wants to know when something was stored.
 
 Inside an append, and while events are read, `event-store.ts` calls a lock that was not granted in
 time and a statement that was cut off a conflict, as it does another writer's version. `StoreError`

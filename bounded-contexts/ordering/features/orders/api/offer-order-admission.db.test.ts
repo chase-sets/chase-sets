@@ -63,8 +63,10 @@ describeDb("open order places reserved for Offers being accepted", () => {
   const offer = (sourceId: string, changed: Partial<OfferOrderAdmissionInput["offers"][number]> = {}) => ({
     sourceId,
     sourceType: sourceId.startsWith("off_") ? ("offer" as const) : ("batch" as const),
+    offerId: sourceId,
     buyerAccountId: "acc_buyer",
     listingId: "lst_one",
+    quantity: 1,
     shippingDestinationSnapshot: shippingAddress,
     ...changed,
   });

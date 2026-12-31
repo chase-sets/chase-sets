@@ -475,12 +475,12 @@ describe("realtime outbox", () => {
           return { rows: [] };
         }
 
-        if (sql.includes("pruned_through_outbox_id")) {
-          return { rows: [{ pruned_through_outbox_id: "10" }] };
-        }
-
         if (sql.includes("MAX(outbox_id)")) {
           return { rows: [{ head: "14" }] };
+        }
+
+        if (sql.includes("pruned_through_outbox_id")) {
+          return { rows: [{ pruned_through_outbox_id: "10" }] };
         }
 
         throw new Error(`Unexpected query: ${sql}`);

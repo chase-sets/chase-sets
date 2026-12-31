@@ -33,6 +33,7 @@ import {
   hasActivePromptSnooze,
   hasRecentPlatformFeedbackSubmission,
   listPlatformFeedback,
+  listPlatformFeedbackForExport,
 } from "../read-model/queries";
 
 type PlatformFeedbackRuntimeDeps = Readonly<{
@@ -113,6 +114,9 @@ export type PlatformFeedbackServices = Readonly<{
     items: readonly { feedbackId: string; version: number }[];
   }>;
   listPlatformFeedback: (params: Parameters<typeof listPlatformFeedback>[1]) => ReturnType<typeof listPlatformFeedback>;
+  listPlatformFeedbackForExport: (
+    params: Parameters<typeof listPlatformFeedbackForExport>[1],
+  ) => ReturnType<typeof listPlatformFeedbackForExport>;
   getPlatformFeedback: (feedbackId: string) => ReturnType<typeof getPlatformFeedback>;
   getPlatformFeedbackMetrics: () => ReturnType<typeof getPlatformFeedbackMetrics>;
   projectors: readonly ProjectionHandlerSet[];
@@ -404,6 +408,7 @@ export function createPlatformFeedbackRuntime(deps: PlatformFeedbackRuntimeDeps)
     bulkArchive: (feedbackIds, archivedByUserId, context) =>
       applyBulkAction(feedbackIds, "archived", archivedByUserId, context),
     listPlatformFeedback: (params) => listPlatformFeedback(deps.db, params),
+    listPlatformFeedbackForExport: (params) => listPlatformFeedbackForExport(deps.db, params),
     getPlatformFeedback: (feedbackId) => getPlatformFeedback(deps.db, feedbackId),
     getPlatformFeedbackMetrics: () => getPlatformFeedbackMetrics(deps.db),
     projectors: [

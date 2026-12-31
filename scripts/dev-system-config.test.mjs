@@ -14,7 +14,6 @@ import {
   browserE2ePlatformWorkerEnv,
   browserE2eProductionIngressEnv,
   browserE2eRateLimitEnv,
-  browserE2eReadConsistencyEnv,
   buildPlatformBootstrapEnvironment,
   buildPlatformChildEnvironment,
   buildRepresentativeSnapshotCommandEnvironment,
@@ -146,7 +145,7 @@ describe("dev system target env overrides", () => {
         PORT: "6182",
         ...browserE2eRateLimitEnv,
         ...browserE2ePlatformAdminEnv,
-        ...browserE2eReadConsistencyEnv,
+        READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
       },
     });
     expect(browserE2eProcesses[1]).toEqual({

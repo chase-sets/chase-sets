@@ -7,14 +7,14 @@ use super::{
     cutover::SHADOW,
     execute, failed, now_ms, progress, query,
     records::{Stored, held_links},
-    stock::{self, Unclear},
+    stock,
 };
 use crate::{
-    commit::{Adjustment, Draft, NewItem, Origin, Received, Refused, made},
+    commit::{Adjustment, Draft, EVIDENCE, NewItem, Origin, Received, Refused, made},
     gate::{Gate, skus},
     input::{Asked, Input, Terms},
     matching::Records,
-    plan::{self, ABOVE, Entry, MOST, Plan, Setting, Short, Target, insufficient, short},
+    plan::{self, ABOVE, Entry, MOST, Plan, Setting, Short, Target, Unclear, insufficient, short},
     selection::{product, read_choices},
     snapshot::Mode,
 };
@@ -53,9 +53,7 @@ const EXPORT: &str = "import_commit_refused_connector_shadow";
 pub(crate) fn words(code: Option<&str>) -> &'static str {
     match code {
         Some(NO_CONTEXT) => "Import commit context is unavailable.",
-        Some(EXPORT) => {
-            "This import was checked automatically from your TCGplayer listings to show how they match the Catalog. It is never applied."
-        }
+        Some(EXPORT) => EVIDENCE,
         _ => "Import row commit failed; reconciliation is required.",
     }
 }
@@ -72,6 +70,10 @@ const INPUT_ROWS: &str = "SELECT entry.value FROM inventory_import_commit_inputs
      CROSS JOIN LATERAL jsonb_array_elements(input.accepted_rows) WITH ORDINALITY AS entry(value, position)
      WHERE input.input_id = $1
      ORDER BY entry.position";
+/// Gives a job back the attempt of a look that only gave it its units, before it is
+/// queued again (`handOffClaim`).
+const REFUND: &str = "UPDATE inventory_import_batch_jobs
+     SET attempt_count = GREATEST(attempt_count - 1, 0) WHERE job_id = $1";
 /// The units of a commit's rows, as the incumbent enqueues them.
 const FILL: &str = "INSERT INTO inventory_import_batch_work_units
        (job_id, unit_id, unit_kind, state, payload, created_at, updated_at)
@@ -251,6 +253,7 @@ pub(super) async fn cut(claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
             let parent = proven(held, &job, &input, None).await?;
             return held.conclude(&parent).await;
         }
+        execute(held, REFUND, &[&job.id]).await?;
         held.requeue().await
     };
     claim.on(work).await
@@ -578,7 +581,7 @@ impl<'a> Row<'a> {
         if self.scope.begin(handler, &step).await?.is_some() {
             return Ok(());
         }
-        let records = self.records(handler);
+        let mut records = self.records(handler);
         if records.archived(item.location).await? != Some(false) {
             return Err(Refused.into());
         }

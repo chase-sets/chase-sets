@@ -23,6 +23,14 @@ sell then reconciles the item's listings, as `reconcileInventoryCapacity` does:
   beside those on sale. It must have a price and a shipping measure, its seller must not be
   away, and its photos and seller must satisfy the Listing Evidence Policy in
   force at that moment. Otherwise the listing records what it waits for, once.
+- A rule of that policy can ask for a Blueprint or a Category. While the item's
+  Catalog facts have not all arrived, a listing that only they keep such a rule
+  from matching waits as `publication-unavailable`. They have not while
+  Marketplace's copy of the Catalog is replayed or lost its rows, while the
+  item's own stream is blocked, and before its publication is there.
+- A location fact applies over a row of an earlier version. A row without a
+  version is from a release that wrote none, and takes a fact that is no older
+  than the row.
 - Units that ship leave the item's total in one fact and their hold in the next,
   which Inventory writes together. Only the second reconciles, because between
   the two the units count twice.
@@ -95,9 +103,9 @@ incumbent's does. It repeats no change, but it can still append: a listing that
 has come to fit, or that waits for something else, is written then instead of at
 its item's next fact.
 
-The three supply tables are unlogged. After a database crash or failover they
-are empty, and the replay reconciles each item at the supply it had after each
-fact, so listings can pause and return on the way to the supply they have now.
+The three supply tables are logged, so a database crash or failover leaves their
+rows. Only the recovery marker is lost then, and the replay that follows is one
+over rows that are still there. Never empty the tables before a rebuild.
 
 An item with no registry makes the group search `event_store_events` for the
 listings created for it, by type and payload. The incumbent runs the same

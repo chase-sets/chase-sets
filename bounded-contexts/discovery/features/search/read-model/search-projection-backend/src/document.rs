@@ -61,6 +61,7 @@ named_row! {
 
 named_row! {
     /// Supply active dimension options in the order returned by the blueprint rule join.
+    #[derive(Default)]
     pub struct Mirrors {
         pub blueprints: Vec<Blueprint>,
         pub categories: Vec<ActiveCategory>,

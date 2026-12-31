@@ -590,10 +590,11 @@
       "projectionName": "settlement-support-hold-release-projection",
       "sourceContextName": "settlement",
       "targetContextName": "settlement",
-      "subscriptionVersion": 1,
-      "checkpointKey": "settlement-support-hold-release-projection:settlement:v1",
+      "subscriptionVersion": 2,
+      "checkpointKey": "settlement-support-hold-release-projection:settlement:v2",
       "handlers": {
         "settlement.protection-coverage.settled.v1": "<function>",
+        "settlement.support-hold-operator-release.recorded": "<function>",
         "settlement.wallet.ledger-entry-posted": "<function>"
       },
       "inlineApply": false,
@@ -602,7 +603,11 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "eventTypes": [
+        "settlement.protection-coverage.settled.v1",
+        "settlement.support-hold-operator-release.recorded",
+        "settlement.wallet.ledger-entry-posted"
+      ],
       "streamPrefixes": "<undefined>",
       "order": 15
     },
@@ -1124,12 +1129,17 @@
       "handlerKind": "projection",
       "sourceContextName": "settlement",
       "projectionName": "settlement-support-hold-release-projection",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "handlers": {
         "settlement.protection-coverage.settled.v1": "<function>",
+        "settlement.support-hold-operator-release.recorded": "<function>",
         "settlement.wallet.ledger-entry-posted": "<function>"
       },
-      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "eventTypes": [
+        "settlement.protection-coverage.settled.v1",
+        "settlement.support-hold-operator-release.recorded",
+        "settlement.wallet.ledger-entry-posted"
+      ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",

@@ -220,7 +220,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     cases: [
       {
         name: "completes representative commerce seeds, projections, fan-outs and post-state",
-        identity: "119bb40d9a59a721",
+        identity: "461226b7d876abba",
       },
       {
         name: "completes admin-QA fixtures and retains their seeded identity post-state",
@@ -245,8 +245,12 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
         identity: "d4f92c858dc82bee",
       },
       {
+        name: "signs a person out through the composed host by their own session token, whether or not they can still act",
+        identity: "260b1ba6efd8693e",
+      },
+      {
         name: "records context schema migrations once during concurrent bootstrap",
-        identity: "faf29a23468b54f0",
+        identity: "d1a883ef1b9e0b75",
       },
     ],
   },

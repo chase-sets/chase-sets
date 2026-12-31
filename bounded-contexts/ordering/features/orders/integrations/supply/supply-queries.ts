@@ -211,11 +211,12 @@ export async function listOrderingSupplyCandidates(
 export async function getOrderingSupplyCandidateByListingId(
   db: PgQueryable,
   listingId: string,
-  options: Readonly<{ allowCommitted?: boolean; ownHoldIds?: readonly string[] }> = {},
+  options: Readonly<{ committedUnits?: number; ownHoldIds?: readonly string[] }> = {},
 ): Promise<MarketplaceSupplyCandidate | null> {
-  const currentEligibilitySql = options.allowCommitted
-    ? ""
-    : `AND listing.status = 'active'
+  const currentEligibilitySql =
+    options.committedUnits !== undefined
+      ? ""
+      : `AND listing.status = 'active'
        AND seller.status = 'active'
        AND listing.seller_listing_availability_status = 'available'
        -- Order Capacity enforcement (m127): see
@@ -296,7 +297,10 @@ export async function getOrderingSupplyCandidateByListingId(
   );
 
   const row = result.rows[0];
-  if (!row || row.available_quantity <= 0) {
+  // Units that are already sold: neither the quantity the Listing still offers nor the stock seen here undoes the
+  // sale. Inventory decides when the order asks it for them, and `itemStock` still tells what is free.
+  const availableQuantity = options.committedUnits ?? row?.available_quantity ?? 0;
+  if (!row || availableQuantity <= 0) {
     return null;
   }
 
@@ -337,8 +341,8 @@ export async function getOrderingSupplyCandidateByListingId(
     termsScheduleId: row.terms_schedule_id,
     termsAgreementId: row.terms_agreement_id,
     termsResolvedAt: row.terms_resolved_at,
-    feeLocks: availableFeeLocks(row, row.available_quantity),
-    availableQuantity: row.available_quantity,
+    feeLocks: availableFeeLocks(row, availableQuantity),
+    availableQuantity,
     itemStock: { unheldQuantity: row.unheld_quantity, ownHoldQuantities: row.own_hold_quantities ?? [] },
     maxUnitsPerOrder: row.max_units_per_order,
     maxUnitsPerDay: row.max_units_per_day,
@@ -573,20 +577,11 @@ export async function explainUnavailableCommittedListing(db: PgQueryable, listin
     has_item: boolean;
     has_terms: boolean;
     in_usd: boolean;
-    quantity_cap: number;
-    unheld_quantity: number;
   }>(
     `SELECT
        item.item_id IS NOT NULL AS has_item,
        listing.terms_resolved_at IS NOT NULL AS has_terms,
-       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd,
-       listing.quantity_cap,
-       COALESCE(item.total_quantity, 0) - COALESCE((
-         SELECT SUM(hold.quantity)
-         FROM ordering_inventory_hold_inputs AS hold
-         WHERE hold.item_id = item.item_id
-           AND hold.status = 'active'
-       ), 0)::integer AS unheld_quantity
+       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd
      FROM ordering_market_listing_inputs AS listing
      LEFT JOIN ordering_inventory_item_inputs AS item
        ON item.item_id = listing.inventory_item_id
@@ -596,7 +591,5 @@ export async function explainUnavailableCommittedListing(db: PgQueryable, listin
   const row = result.rows[0];
   if (row?.has_item && !row.has_terms) return "has no fee terms in Ordering";
   if (row?.has_item && !row.in_usd) return "is not priced in US dollars";
-  if (row?.has_item && row.unheld_quantity <= 0) return "has no stock left";
-  if (row?.has_item && row.quantity_cap <= 0) return "has no quantity left to sell";
   return "is not available in Ordering";
 }

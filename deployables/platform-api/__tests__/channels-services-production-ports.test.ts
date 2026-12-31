@@ -128,6 +128,12 @@ describe("channels-services-production-ports", () => {
         stockCount: expect.any(Function),
       },
       sellerListingPhotos: expect.any(Function),
+      draftListingPhotos: {
+        readDrafts: expect.any(Function),
+        readLimit: expect.any(Function),
+        addPhoto: expect.any(Function),
+        confirmPhotos: expect.any(Function),
+      },
       readInventoryCutoverHold: expect.any(Function),
       readSoldStockCosts: expect.any(Function),
       readOrderPostage: expect.any(Function),

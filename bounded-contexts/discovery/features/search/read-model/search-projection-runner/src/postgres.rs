@@ -1,7 +1,8 @@
 use crate::{REPLAY, envelope::plan};
 use chase_sets_discovery_search_projection::apply::{
-    self, BUDGET, Cursor, Reply, Transaction, rebuild::rebuild,
+    self, BUDGET, Cursor, Reply, Transaction, Turn, rebuild::rebuild,
 };
+use chase_sets_discovery_search_projection::run::ItemFact;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, Receipt, Recovered,
     Recovery, Request as RecoveryRequest, Retried, STREAM_ID_LIMIT, StillBlocked,
@@ -113,6 +114,9 @@ impl Transaction for Port {
     fn allowance(&mut self) -> Result<usize, Error> {
         Ok(self.1)
     }
+    fn in_slices(&self) -> bool {
+        true
+    }
     fn now(&mut self) -> Result<String, Error> {
         let now = DateTime::<Utc>::from(std::time::SystemTime::now());
         Ok(now.to_rfc3339_opts(SecondsFormat::Millis, true))
@@ -125,11 +129,12 @@ async fn load(handler: &mut Handler<'_>) -> Result<Cursor, Error> {
     if handler.remaining() != Some(BUDGET as u32) {
         return Err(Error::State);
     }
-    let cursor = handler.next_cursor().await?;
-    Ok(Cursor {
+    let site = handler.next_site().await?;
+    Ok(site.map_or_else(Cursor::default, |cursor| Cursor {
         cursor_id: cursor.id,
         completed: cursor.completed,
-    })
+        started: true,
+    }))
 }
 
 /// Runs the synchronous backend on a blocking thread and answers its statements
@@ -169,6 +174,14 @@ async fn drive<T: Send + 'static>(
     worker.await.map_err(|_| Error::State)?
 }
 
+fn item(row: &Fact) -> Option<ItemFact<'_>> {
+    ItemFact::read(&row.kind, &row.stream, &row.payload)
+}
+
+fn replaces(row: &Fact, earlier: &Fact) -> bool {
+    matches!((item(row), item(earlier)), (Some(row), Some(earlier)) if row.replaces(&earlier))
+}
+
 struct Search {
     aliases: bool,
 }
@@ -180,11 +193,25 @@ impl Projection for Search {
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let plan = plan(row).map_err(|_| Error::Handler)?;
         let aliases = self.aliases;
+        let left = handler.left();
+        let turn = Turn {
+            settles: left.iter().any(|earlier| replaces(row, earlier)),
+            leaves: handler.may_leave(),
+        };
         // Handler::finish derives the page outcome from the saved cursor.
-        drive(handler, move |port| {
-            apply::apply(port, &plan, aliases).map(drop)
+        let applied = drive(handler, move |port| {
+            apply::apply_in_run(port, &plan, aliases, turn).map(drop)
         })
-        .await
+        .await;
+        match applied {
+            // The item's refresh may have refused a value of a fact before this one. Each
+            // then runs alone, where a rejection is its own.
+            Err(Error::Handler) if !left.is_empty() => Err(Error::State),
+            applied => applied,
+        }
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        matches!((item(event), item(next)), (Some(event), Some(next)) if event.shares(&next))
     }
     async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
         // The rebuild takes the reader view lifecycle lock, locks any installed

@@ -35,6 +35,7 @@ describe("Catalog authoring workbench composition", () => {
       items: {} as never,
       productContents: {} as never,
       productMeasures: {} as never,
+      productMeasureProfiles: {} as never,
       scopeRegistry: {} as never,
       providerScopeMappings: {} as never,
       countCapture: null,

@@ -73,7 +73,7 @@ fn an_active_group_with_its_markers_serves() {
     let group = group(2);
     let mut stored = serving(vec![at(7, 3), at(9, 3)]);
     assert_eq!(stored.standing(&group), Standing::Serving { generation: 2 });
-    // Nothing was applied at 0, so nothing can be lost there.
+    // Nothing was applied yet, so nothing is lost.
     stored.members[1] = StoredMember {
         marker: None,
         ..at(0, 3)
@@ -93,6 +93,24 @@ fn a_new_a_crashed_and_an_older_group_recover() {
     for marker in [None, Some(6)] {
         let crashed = serving(vec![StoredMember { marker, ..at(7, 3) }]);
         assert_eq!(crashed.standing(&group), RECOVER);
+    }
+    // The crash came before the first checkpoint, or before it moved.
+    for position in [None, Some(0)] {
+        let emptied = StoredMember {
+            position,
+            marker: None,
+            emptied: true,
+            ..at(0, 3)
+        };
+        assert!(emptied.lost() && !emptied.zero_marker_missing());
+        for crashed in [
+            serving(vec![emptied.clone()]),
+            // Nothing its rebuild applied is left either, so it starts over.
+            rebuilding(vec![emptied.clone()]),
+        ] {
+            assert_eq!(crashed.standing(&group), RECOVER);
+            assert!(!crashed.settled(&group));
+        }
     }
     let older = Stored {
         revision: Some(3),

@@ -14,10 +14,16 @@ export function accountCapabilityRoutes(runtime: AccountCapabilityRuntime) {
           ? 401
           : code === "assignment_concurrency_conflict"
             ? 409
-            : code.endsWith("unavailable")
-              ? 503
-              : 403;
+            : code === "account_not_found"
+              ? 404
+              : code.endsWith("unavailable")
+                ? 503
+                : 403;
     return c.json({ error: { code } }, status);
+  });
+  app.get("/:accountId/:capabilityKey", async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(await runtime.readAccountCapability(c.var.actor, c.var.context, c.req.param()));
   });
   for (const action of ["grant", "revoke"] as const) {
     app.post(`/${action}`, async (c) => {

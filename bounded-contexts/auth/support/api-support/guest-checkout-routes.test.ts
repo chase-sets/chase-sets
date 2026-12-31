@@ -53,6 +53,9 @@ const {
   mockVerifyPasskeyRegistration: vi.fn(),
 }));
 
+vi.mock("../../features/sign-in/read-model/attempt-counts", async () => ({
+  ...(await import("../auth-support/test-support")).attemptCountsFake,
+}));
 vi.mock("../auth-support/store", async (original) => ({
   ...(await original<typeof import("../auth-support/store")>()),
   ...(await import("../auth-support/test-support")).signInEvidenceFake,
@@ -220,6 +223,21 @@ describe("guest checkout auth routes", () => {
       expect(insertParams?.[3]).toBeNull();
       vi.clearAllMocks();
     }
+  });
+
+  it("limits starts by the visitor's address", async () => {
+    mockCreateGuestAccount.mockResolvedValue({ accountId: "acc_guest" });
+    mockCreateIdentityAuthRequestClient.mockReturnValue({ createGuestAccount: mockCreateGuestAccount });
+    const app = buildApp(createServices({ existingUser: null }));
+    const from = (address: string) =>
+      app.request("/guest-checkout/start", { method: "POST", headers: { "x-forwarded-for": address }, body: "{}" });
+    for (let started = 0; started < 30; started += 1) expect((await from("203.0.113.41")).status).toBe(201);
+
+    const refused = await from("203.0.113.41");
+    expect(refused.status).toBe(429);
+    await expect(refused.json()).resolves.toMatchObject({ error: { code: "rate_limited" } });
+    expect(mockCreateGuestAccount).toHaveBeenCalledTimes(30);
+    expect((await from("198.51.100.41")).status).toBe(201);
   });
 
   it("starts contact-less when an existing User email is supplied", async () => {

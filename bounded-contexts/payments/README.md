@@ -66,6 +66,15 @@ A declined saved card ends the same way when the webhook or the scheduled check 
 handled. When the answer comes first, or the scheduled check gets it by asking again, the payment is recorded as
 rejected (`payments.payment.provider-rejected.v1`). A buyer still waiting for that answer has the request refused.
 
+### A New Card That Was Never Sent
+
+Payments records the payment, reads the card token from the processor and only then marks the payment as sent. If the
+token cannot be read, it is read once more. If that fails too, nothing was sent: the same request records the payment as
+rejected, releases the wallet credit and answers `payment_creation_rejected`. If the request stopped before that, the
+scheduled check rejects the payment as soon as the request's claim has run out, which is after one minute. A request
+that comes back later can no longer send. The buyer can press Pay again in the same checkout, and the next payment is
+named after the one that was not sent. A payment that was marked as sent stays uncertain, as described above.
+
 ### Card-Decline Admission
 
 `POST /api/marketplace/account/payments` and `POST /api/marketplace/account/checkout/recover`

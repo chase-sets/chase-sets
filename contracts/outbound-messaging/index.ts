@@ -342,6 +342,9 @@ export type MarkNotificationDeliverySentInput = Readonly<{
 
 export type MarkNotificationDeliveryFailedInput = Readonly<{
   deliveryId: string;
+  /** The claim the attempt was made under. Once another has replaced or ended it, nothing is recorded. */
+  claimOwnerId: string;
+  attemptCount: number;
   error: string;
   retryAt?: string | null;
   now?: string;

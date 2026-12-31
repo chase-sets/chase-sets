@@ -56,6 +56,7 @@ fn kind(o: Ops, kind: &str) -> &'static str {
 fn view_set(o: Ops, set: &str) -> &'static str {
     match set {
         "condition" => o.lep_view_condition(),
+        "front-back" => o.lep_view_front_back(),
         "slab-front-back" => o.lep_view_slab_front_back(),
         _ => o.lep_view_none(),
     }

@@ -275,13 +275,23 @@ Notes:
 
 ## Offer Order Admission
 
-**Offer Order Admission** is Ordering's answer to Marketplace, before an Offer is accepted, on whether the seller has room under their Order Capacity for the order that acceptance would create.
+**Offer Order Admission** is Ordering's answer to Marketplace, before an Offer is accepted, on whether the seller has room under their Order Capacity for the order that acceptance would create, and whether the Listing has the units left (see Listing Quantity Claim).
 
 Notes:
 
 - An admitted attempt holds one place for each future Order for 15 minutes. Offers with the same source, buyer, destination and ship-from address become one Order and share a place.
 - Carts count held places as taken. The at-capacity signal and the open order count sellers see do not.
 - Creating the Order uses the place. An accepted Offer gets its Order even when its place has expired.
+
+## Listing Quantity Claim
+
+A **Listing Quantity Claim** is the units of one Listing taken by an order in progress, or by an Offer being accepted, that Marketplace has not counted yet.
+
+Notes:
+
+- Other orders and Offers can only take what the Listing's quantity leaves beside all claims on it.
+- It lasts 15 minutes at most. That frees the units of a checkout or an acceptance that stopped half way, without anyone coming back for them.
+- An accepted Offer's order takes over the Offer's claim. It is created even when that claim has run out.
 
 ## Planned Counter Orders
 

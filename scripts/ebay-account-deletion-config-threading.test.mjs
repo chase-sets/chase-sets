@@ -20,12 +20,7 @@ const names = [
   "EBAY_APPLICATION_CLIENT_ID",
   "EBAY_APPLICATION_CLIENT_SECRET",
 ];
-const workflows = [
-  "platform-pr",
-  "platform-merge-gate-verification",
-  "platform-ephemeral-verification",
-  "platform-production",
-];
+const workflows = ["platform-pr", "platform-ephemeral-verification", "platform-production"];
 // Production reads the eBay application keys that GitHub already holds under their own names.
 const productionSecretNames = {
   EBAY_APPLICATION_CLIENT_ID: "EBAY_PRODUCTION_APP_ID",
@@ -61,7 +56,7 @@ describe("ebay-account-deletion-key-config", () => {
       "ebayAccountDeletionConfiguration: config.ebayAccountDeletionConfiguration",
     );
   });
-  it("keeps all five authority grants and withheld workflow values closed to the Secret-apply step", () => {
+  it("keeps all four authority grants and withheld workflow values closed to the Secret-apply step", () => {
     let sinks = 0;
     for (const workflow of workflows) {
       const parsed = parse(read(`.github/workflows/${workflow}.yml`));
@@ -83,7 +78,7 @@ describe("ebay-account-deletion-key-config", () => {
         }
       }
     }
-    expect(sinks).toBe(5);
+    expect(sinks).toBe(4);
   });
   it.each([
     ["a usable pair", "synthetic-app-PRD-1", "PRD-synthetic", true],

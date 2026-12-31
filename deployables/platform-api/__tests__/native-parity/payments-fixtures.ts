@@ -352,6 +352,47 @@ const reservations: readonly Row[] = [
   reservation(reserved.ofGuest, { buyer_account_id: guest }),
   reservation(reserved.broken),
 ];
+/** Sessions whose payment Stripe never had, by what became of the one that is named after it. */
+export const followed = {
+  recorded: 81,
+  begun: 83,
+  rejected: 85,
+  recordedThird: 87,
+  ofStranger: 90,
+  withPage: 92,
+  /** Stripe has something of this one, so none follows it. */
+  withIntent: streams.rejectedWithIntent,
+} as const;
+/** The payment named after `after`, in the checkout of `first`. */
+const following = (n: number, after: number, first: number, change: Row = {}) =>
+  reservation(n, { source_reference_id: `${session(first)}:after:${payment(after)}`, ...change });
+const followedReservations: readonly Row[] = [
+  ...[81, 83, 85, 87, 90, followed.withIntent].map((n) => reservation(n, { status: "failed" })),
+  following(82, 81, 81),
+  following(84, 83, 83),
+  following(86, 85, 85, { status: "failed" }),
+  following(88, 87, 87, { status: "failed" }),
+  following(89, 88, 87),
+  following(91, 90, 90, { buyer_account_id: accounts.stranger }),
+  following(94, followed.withIntent, followed.withIntent),
+];
+const followedPages: readonly Row[] = [
+  page(followed.withPage, {
+    status: "failed",
+    failure_code: "payment_creation_rejected",
+    processor_payment_reference: null,
+    processor_client_secret: null,
+    processor_redirect_url: null,
+  }),
+  page(93, { source_reference_id: `${session(92)}:after:${payment(92)}` }),
+];
+const followedHistories: readonly (readonly [n: number, events: readonly Event[]])[] = [
+  ...[81, 83, 85, 86, 87, 88, 90, 92].map((n) => [n, [recorded(n), rejected(n, null)]] as const),
+  ...[82, 89, 93, 94].map((n) => [n, [recorded(n), attached(n)]] as const),
+  [84, [recorded(84)]],
+  [91, [recorded(91, { buyerAccountId: accounts.stranger }), attached(91)]],
+];
+
 const recordedFirst = (n: number, protocol: string | null) => ({
   operation_key: `payment:${payment(n)}:create`,
   provider_name: "stripe",
@@ -466,7 +507,7 @@ const retryReservations: readonly Row[] = [
   reservation(broken.noRoot, again(broken.noRoot, retryOf([inputs.plain], "card", "7.00"))),
 ];
 
-const method = (n: number, change: Row = {}) => ({
+export const method = (n: number, change: Row = {}) => ({
   instrument_id: id("sci", n),
   account_id: accounts.owner,
   payment_method_category: "card",
@@ -574,6 +615,119 @@ const fundingRows: readonly Row[] = [
   funding(301, {}, accounts.stranger),
 ];
 
+/** Fundings that their own events tell of, by what is special about each. No page has them. */
+export const funded = {
+  quoted: 401,
+  captured: 402,
+  refunded: 403,
+  disputed: 404,
+  ofStranger: 405,
+  refundedTwice: 406,
+} as const;
+/** Histories that no funding has. */
+export const unfunded = { noQuote: 411, unknownEvent: 412, oddRefund: 413 } as const;
+const quoted = (n: number, account: string = accounts.owner): Event => [
+  "payments.wallet-funding-quoted",
+  {
+    fundingId: id("wfp", n),
+    accountId: account,
+    requestedAmount: "20.00",
+    feeAmount: "0.88",
+    grossAmount: "20.88",
+    currencyCode: "usd",
+    quoteFingerprint: "cd".repeat(32),
+    quotedAt: "2026-12-01T09:59:00.000Z",
+    savedInstrumentId: null,
+  },
+];
+const claimed: Event = ["payments.wallet-funding-submission-claimed", { at: "2026-12-01T09:59:30.000Z" }];
+const begun: Event = [
+  "payments.wallet-funding-created",
+  { processorPaymentReference: "pi_funding_events", processorRedirectUrl: null },
+];
+const paid: Event = ["payments.wallet-funding-captured", { occurredAt: "2026-12-01T10:00:00.000Z" }];
+const paidBack = (refundAmount: string): Event => [
+  "payments.wallet-funding-refunded",
+  { refundId: id("wfr", 9), refundAmount },
+];
+const operated = (n: number, change: Row): Event => [
+  "payments.wallet-funding-refund-operation-recorded",
+  {
+    refundId: id("wfr", n),
+    fundingId: id("wfp", funded.refundedTwice),
+    accountId: accounts.owner,
+    amount: "2.50",
+    currencyCode: "usd",
+    status: "submitted",
+    reservationId: "reservation_parity",
+    processorRefundReference: null,
+    providerIdempotencyKey: "refund_key_parity",
+    processorStatus: "unknown",
+    outcomeEvidenceId: null,
+    updatedAt: "2026-12-02T11:00:00.000Z",
+    exception: "provider-outcome-unknown",
+    ...change,
+  },
+];
+const fundingHistories: readonly (readonly [n: number, events: readonly Event[]])[] = [
+  [funded.quoted, [quoted(funded.quoted)]],
+  [funded.captured, [quoted(funded.captured), claimed, begun, paid]],
+  [
+    funded.refunded,
+    [
+      quoted(funded.refunded),
+      claimed,
+      begun,
+      paid,
+      [
+        "payments.wallet-funding-refund-attention-recorded",
+        {
+          reason: "reservation-after-refusal",
+          reservation: { refundId: id("wfr", 9), accountId: accounts.owner, amount: "5.00" },
+          at: "2026-12-02T11:00:00.000Z",
+        },
+      ],
+      paidBack("5.00"),
+      paidBack("2.50"),
+      ["payments.wallet-funding-refund-failed", { refundId: id("wfr", 9), refundAmount: "2.50" }],
+    ],
+  ],
+  [
+    funded.disputed,
+    [
+      quoted(funded.disputed),
+      begun,
+      paid,
+      ["payments.wallet-funding-dispute-recorded", { disputeId: "dp_1", lifecycle: "opened" }],
+      ["payments.wallet-funding-fraud-warning-recorded", { warningId: "issfr_1" }],
+    ],
+  ],
+  // The one that began first stays first, whatever its id and however often it is recorded.
+  [
+    funded.refundedTwice,
+    [
+      quoted(funded.refundedTwice),
+      claimed,
+      begun,
+      paid,
+      operated(8, {}),
+      operated(7, { status: "intent", exception: "authority-refused", amount: "1.25" }),
+      operated(8, {
+        status: "succeeded",
+        processorRefundReference: "re_parity",
+        processorStatus: "succeeded",
+        outcomeEvidenceId: "evidence_parity",
+        updatedAt: "2026-12-02T12:00:00.000Z",
+        exception: null,
+      }),
+    ],
+  ],
+  [funded.ofStranger, [quoted(funded.ofStranger, accounts.stranger), claimed]],
+  [unfunded.noQuote, [paid]],
+  [unfunded.unknownEvent, [quoted(unfunded.unknownEvent), ["payments.wallet-funding-parity-noted", {}]]],
+  [unfunded.oddRefund, [quoted(unfunded.oddRefund), paid, paidBack("much")]],
+];
+
 const contextOf = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
@@ -581,13 +735,14 @@ const contextOf = {
 
 async function seedTables(db: PgTransactionalPool) {
   const tables: readonly (readonly [string, readonly Row[]])[] = [
-    ["payments_payment_pages", [...pageRows, ...retryPages]],
+    ["payments_payment_pages", [...pageRows, ...followedPages, ...retryPages]],
     ["payments_provider_idempotency_keys", operations],
     ["payments_provider_webhook_events", providerEvents],
-    ["payments_payment_creation_reservations", [...reservations, ...retryReservations]],
+    ["payments_payment_creation_reservations", [...reservations, ...followedReservations, ...retryReservations]],
     [
       "payments_provider_operations",
       [
+        ...[81, 83, 85, 86, 87, 88, 90, followed.withIntent].map((n) => recordedFirst(n, "record-before-send")),
         recordedFirst(reserved.rejected, "record-before-send"),
         recordedFirst(reserved.failedAsRecorded, "record-before-send"),
         recordedFirst(reserved.failedBefore, null),
@@ -608,9 +763,13 @@ export async function seedPayments(urls: ContextUrls): Promise<Fixture> {
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(api.pools[source], source, noted[source]);
     const store = createPostgresEventStore({ pool: api.pools.payments });
-    for (const [n, events] of [...histories, ...retries])
+    const ofPayments = [...histories, ...followedHistories, ...retries].map(
+      ([n, all]) => [`payments.payment-${payment(n)}`, all] as const,
+    );
+    const ofFundings = fundingHistories.map(([n, all]) => [`payments.wallet-funding-${id("wfp", n)}`, all] as const);
+    for (const [streamId, events] of [...ofPayments, ...ofFundings])
       await store.appendToStream({
-        streamId: `payments.payment-${payment(n)}`,
+        streamId,
         expectedVersion: "no_stream",
         context: contextOf,
         events: events.map(([eventType, payload]) => ({

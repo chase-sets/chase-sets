@@ -299,6 +299,7 @@ describe("ordering order runtime: checkout supply and grouping", () => {
       discountAmount: "0.00",
       chargeAmount: "4.99",
     }));
+    const reads = vi.spyOn(db, "query");
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const services = createOrderingOrderRuntimeForTest({
       eventStore,
@@ -324,7 +325,7 @@ describe("ordering order runtime: checkout supply and grouping", () => {
         quantity,
       })),
     };
-    return { services, params, quote, readAllEvents };
+    return { services, params, quote, reads, readAllEvents };
   }
 
   it.each([
@@ -352,6 +353,19 @@ describe("ordering order runtime: checkout supply and grouping", () => {
       expect((created!.payload as { totalAmount: string }).totalAmount).toBe(preview.totals.totalAmount);
     },
   );
+
+  it("plans 250 products together and refuses more before it reads anything", async () => {
+    const most = wideMarket(250, 3, 1);
+    expect((await most.services.previewCheckoutFulfillment(most.params)).readyLineKeys).toHaveLength(250);
+    expect(most.quote.mock.calls.length).toBeLessThanOrEqual(maxAllocationsPriced);
+
+    const { services, params, reads, readAllEvents } = wideMarket(251, 3, 1);
+    const refusal = "A checkout is limited to 250 products.";
+    await expect(services.previewCheckoutFulfillment(params)).rejects.toThrow(refusal);
+    await expect(services.createOrdersFromCheckout(params, context)).rejects.toThrow(refusal);
+    expect(reads).not.toHaveBeenCalled();
+    expect(readAllEvents()).toEqual([]);
+  });
 
   it("changes checkout preview revision when the active postage policy requirements change", async () => {
     const { eventStore } = createInMemoryEventStore();

@@ -18,7 +18,6 @@ export const marketplaceWakeRegistryEntry = registryEntry({
   expectedEventVolume: "high",
   wakeStoreLoadEstimate: "high",
   affectedProjectionNames: [
-    "customer-feedback:customer-feedback-csat-outcome-fact-projection",
     "channels:channel-listing-desired-state-reaction",
     "channels:channel-marketplace-publication-facts",
     "checkout:checkout-marketplace-listing-options-projection",
@@ -44,6 +43,7 @@ export const marketplaceWakeRegistryEntry = registryEntry({
     "marketplace:marketplace.offer-payment-authorization-reconcile",
     "marketplace:platform-policy-document-projection",
     "notifications:notifications-source-facts-outbox-projection",
+    "ordering:ordering-listing-quantity-reaction",
     "ordering:ordering-marketplace-offer-acceptance",
     "ordering:ordering-marketplace-supply-input-projection",
     "ordering:ordering-order-review-opportunity-projection",

@@ -28,8 +28,8 @@ configured command.
 A service on the platform image can set `nativeHost.enabled`. Its pod then runs a
 second container, `<component>-native`, with that service's Rust host: today only
 [platform-api's](../../../deployables/platform-api/native/README.md), in every environment.
-In production it only relays: it has no `env` or `componentEnv`. The host takes the
-component's port and relays over loopback to the component's own container, which keeps
+With no context named in its `env` it only relays. The host takes the component's port
+and relays over loopback to the component's own container, which keeps
 its name and probes and moves to `nativeHost.upstreamPort`. The Service, the ingress and the callers do not change.
 On shutdown the host stops accepting after `drainDelaySeconds`, when the Service no
 longer lists the pod, and the component starts its own drain after
@@ -42,7 +42,8 @@ not set stops the render. With `componentEnv` the host also gets `HOSTS` (the co
 and every ingress host with a path to it) and the certificate authority of the database it reaches.
 
 `platform-api` runs with `MALLOC_ARENA_MAX=2`. The image library frees large buffers from several threads, and with
-glibc's usual number of arenas the process holds on to more of that memory after each photo.
+glibc's usual number of arenas the process holds on to more of that memory after each photo. Staging's
+`platform-worker` has the same setting, for the pictures of a promotion; production's worker does not.
 
 ## Ingress And TLS
 

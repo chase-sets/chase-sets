@@ -13,6 +13,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { module as discovery } from "../../../index";
 import { aliasSearchContributionEnabled } from "../domain/alias-rollout";
+import { liveMarketSignalSql } from "./market-signals";
 import { buildDiscoverySearchItemProjectionHandlers } from "./projection";
 import { nativeHostReferenceSubscription } from "../tests/native-host-reference-test-support";
 
@@ -106,7 +107,10 @@ export function replay(binary: string) {
     traces.set(event.id, trace);
     const handlers = buildDiscoverySearchItemProjectionHandlers({
       async query<Row>(sql: string, values: readonly unknown[] = []) {
-        trace.push({ sql, values });
+        // The market refresh takes the item's lock again. The transaction holds it by then, so
+        // the backend asks for it once.
+        const held = sql === liveMarketSignalSql.lock && trace.some((s) => s.sql === sql && s.values[0] === values[0]);
+        if (!held) trace.push({ sql, values });
         const reply = await db.query<Row>(sql, values);
         return { ...reply, rows: [...reply.rows] };
       },

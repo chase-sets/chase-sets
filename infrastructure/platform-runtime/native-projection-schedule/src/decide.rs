@@ -63,19 +63,23 @@ pub struct StoredMember {
     pub token: Option<i64>,
     pub blocked: i64,
     pub poison: i64,
+    /// Events were applied, although the first checkpoint has not moved and its marker is gone.
+    pub emptied: bool,
 }
 
 impl StoredMember {
-    /// A crash truncated the marker of a checkpoint that has moved.
+    /// A crash truncated the marker, and with it the rows of the events applied so far.
     pub fn lost(&self) -> bool {
-        self.position
-            .is_some_and(|at| at > 0 && self.marker.is_none_or(|marker| marker < at))
+        self.emptied
+            || self
+                .position
+                .is_some_and(|at| at > 0 && self.marker.is_none_or(|marker| marker < at))
     }
 
-    /// A checkpoint still at 0 without its marker. No event was applied, so nothing is
+    /// A checkpoint still at 0 without its marker. When no event was applied nothing is
     /// lost, but freshness reads join the marker and need it back.
     pub fn zero_marker_missing(&self) -> bool {
-        self.position == Some(0) && self.marker.is_none()
+        self.position == Some(0) && self.marker.is_none() && !self.emptied
     }
 
     /// Whether a crash or a blocked stream leaves nothing to see to before it moves on.

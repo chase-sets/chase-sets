@@ -878,8 +878,45 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.ui.walletWorkbenchPage.no.ledger.title": "No ledger activity",
   "settlement.features.wallets.ui.walletWorkbenchPage.no.ledger.description":
     "Ledger entries for this account appear here once posted.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.title": "Holds on sales",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.description":
+    "Each hold keeps one sale's funds in the wallet. A sale waits for every one of its holds.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.none": "Nothing holds this account's sales.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.more": "Showing the {shown} longest of {total} holds.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.unavailable":
+    "The holds could not be loaded right now. Try again shortly.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.order": "Order",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.since": "Held since",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.fraud.warning": "Fraud warning",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.dispute": "Payment dispute",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.review": "Payment review",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.support.request": "Support request",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.not.releasable":
+    "It has to finish before the hold can be released.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release": "Release hold",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.title": "Release this hold",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.description":
+    "This pays nothing out: the sale still waits for its other holds, its delivery and its clearance window. If the reason for the hold changes later, such as a dispute that reopens, the sale is held again. For a support request, first check that the seller's part of the refund was charged, or that none is due. A release can't be undone.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.reason": "Reason",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.reason.description":
+    "Kept on record with your user id.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.released.title": "Hold released",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.released.description":
+    "The sale's funds follow its other holds, its delivery and its clearance window.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.not.released.title": "Hold not released",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.could.not.be.released": "The hold could not be released.",
 
   "settlement.features.wallets.api.route.wallet.adjustment.not.found": "Wallet adjustment not found.",
+  "settlement.features.wallets.api.support.hold.changed": "This hold changed since you saw it. Read it again.",
+  "settlement.features.wallets.api.support.hold.ended": "This hold no longer holds the sale.",
+  "settlement.features.wallets.api.support.hold.in.progress":
+    "This hold follows a dispute, review or support request that has not finished, so it cannot be released.",
+  "settlement.features.wallets.api.support.hold.not.found": "This account has no such hold.",
+  "settlement.features.wallets.api.support.hold.own.sale":
+    "You cannot release a hold on a sale that one of your accounts is part of.",
+  "settlement.features.wallets.api.support.hold.accounts.unread":
+    "We could not check which accounts you belong to, so the hold stays. Try again in a few minutes.",
+  "settlement.features.wallets.api.support.hold.version.required": "The version of the hold you saw is required.",
 
   "settlement.features.wallets.integrations.transactionalNotifications.walletAdjustmentNotificationIntents.reason.transaction.correction":
     "General transaction correction",

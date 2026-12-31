@@ -272,6 +272,15 @@ pub(super) const UPDATE_LINES: &str = "UPDATE discovery_search_product_contents
 pub(super) const ITEM: &str =
     "SELECT * FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
 
+pub(super) const SLICE_ITEMS: &str =
+    "SELECT * FROM discovery_search_catalog_items WHERE catalog_item_id = ANY($1::text[])";
+
+/// Which items of a slice contain products. `CONTENTS` then reads each one's
+/// lines, whose order nothing states and the text vectors keep.
+pub(super) const SLICE_CONTAINERS: &str = "SELECT DISTINCT container_catalog_item_id
+     FROM discovery_search_product_contents
+     WHERE container_catalog_item_id = ANY($1::text[])";
+
 macro_rules! missing_terms {
     ($table:literal) => {
         concat!("DELETE FROM ", $table, " WHERE catalog_item_id = $1
@@ -302,9 +311,14 @@ pub(super) const REPAIR: &str = "UPDATE discovery_search_catalog_items
        WHERE catalog_item_id = $1
          AND updated_at = $3";
 
-macro_rules! upsert {
+// The written columns and what a conflict replaces, shared by the statement for
+// one row and the one for a slice. The document's 35 binds keep this order.
+macro_rules! insert_into {
     ($table:literal) => {
-        concat!("INSERT INTO ", $table, " (
+        concat!(
+            "INSERT INTO ",
+            $table,
+            " (
       catalog_item_id,
       slug,
       language_code,
@@ -334,18 +348,14 @@ macro_rules! upsert {
       search_text_simple,
       embedded_text_hash,
       updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-      setweight(to_tsvector('english', $26), 'A') ||
-        setweight(to_tsvector('english', $27), 'B') ||
-        setweight(to_tsvector('english', $28), 'C') ||
-        setweight(to_tsvector('english', $29), 'D'),
-      setweight(to_tsvector('simple', $30), 'A') ||
-        setweight(to_tsvector('simple', $31), 'B') ||
-        setweight(to_tsvector('simple', $32), 'C') ||
-        setweight(to_tsvector('simple', $33), 'D'),
-      $34,
-      $35)
-    ON CONFLICT (catalog_item_id) DO UPDATE SET
+    )"
+        )
+    };
+}
+macro_rules! replacing {
+    ($table:literal) => {
+        concat!(
+            "    ON CONFLICT (catalog_item_id) DO UPDATE SET
       slug = EXCLUDED.slug,
       language_code = EXCLUDED.language_code,
       title_i18n = EXCLUDED.title_i18n,
@@ -373,18 +383,30 @@ macro_rules! upsert {
       search_text = EXCLUDED.search_text,
       search_text_simple = EXCLUDED.search_text_simple,
       search_embedding = CASE
-        WHEN ", $table, ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
-          THEN ", $table, ".search_embedding
+        WHEN ",
+            $table,
+            ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
+          THEN ",
+            $table,
+            ".search_embedding
         ELSE NULL
       END,
       embedding_model = CASE
-        WHEN ", $table, ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
-          THEN ", $table, ".embedding_model
+        WHEN ",
+            $table,
+            ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
+          THEN ",
+            $table,
+            ".embedding_model
         ELSE NULL
       END,
       embedding_updated_at = CASE
-        WHEN ", $table, ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
-          THEN ", $table, ".embedding_updated_at
+        WHEN ",
+            $table,
+            ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
+          THEN ",
+            $table,
+            ".embedding_updated_at
         ELSE NULL
       END,
       embedded_text_hash = EXCLUDED.embedded_text_hash,
@@ -395,11 +417,87 @@ macro_rules! upsert {
       WHERE source_item.catalog_item_id = EXCLUDED.catalog_item_id
         AND date_trunc('milliseconds', source_item.updated_at)
           = date_trunc('milliseconds', EXCLUDED.updated_at)
-    )")
+    )"
+        )
+    };
+}
+macro_rules! upsert {
+    ($table:literal) => {
+        concat!(insert_into!($table), " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
+      setweight(to_tsvector('english', $26), 'A') ||
+        setweight(to_tsvector('english', $27), 'B') ||
+        setweight(to_tsvector('english', $28), 'C') ||
+        setweight(to_tsvector('english', $29), 'D'),
+      setweight(to_tsvector('simple', $30), 'A') ||
+        setweight(to_tsvector('simple', $31), 'B') ||
+        setweight(to_tsvector('simple', $32), 'C') ||
+        setweight(to_tsvector('simple', $33), 'D'),
+      $34,
+      $35)
+", replacing!($table))
     };
 }
 pub(super) const UPSERT: &str = upsert!("discovery_search_items");
 pub(super) const SHADOW_UPSERT: &str = upsert!("discovery_search_items_rebuild");
+
+/// A slice's documents, one array for each of `UPSERT`'s binds, written in the
+/// slice's order. Returns the rows the source guard let through.
+pub(super) const SLICE_UPSERT: &str = concat!(insert_into!("discovery_search_items"), "
+    SELECT
+      document.catalog_item_id,
+      document.slug,
+      document.language_code,
+      document.title_i18n::jsonb,
+      document.title,
+      document.subtitle_i18n::jsonb,
+      document.subtitle,
+      document.display_badges::jsonb,
+      document.description_i18n::jsonb,
+      document.description,
+      document.blueprint_id,
+      document.blueprint_name,
+      document.status,
+      document.category_names::jsonb,
+      document.category_slugs::jsonb,
+      document.tags::jsonb,
+      document.field_values_text,
+      document.field_filter_values::jsonb,
+      document.reference_filter_values::jsonb,
+      document.dimension_filter_values::jsonb,
+      document.image_urls::jsonb,
+      document.product_asset_sets::jsonb,
+      document.image_fallback::jsonb,
+      document.set_code,
+      document.card_number,
+      setweight(to_tsvector('english', document.english_a), 'A') ||
+        setweight(to_tsvector('english', document.english_b), 'B') ||
+        setweight(to_tsvector('english', document.english_c), 'C') ||
+        setweight(to_tsvector('english', document.english_d), 'D'),
+      setweight(to_tsvector('simple', document.simple_a), 'A') ||
+        setweight(to_tsvector('simple', document.simple_b), 'B') ||
+        setweight(to_tsvector('simple', document.simple_c), 'C') ||
+        setweight(to_tsvector('simple', document.simple_d), 'D'),
+      document.embedded_text_hash,
+      document.updated_at::timestamptz
+    FROM unnest(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+      $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[],
+      $15::text[], $16::text[], $17::text[], $18::text[], $19::text[], $20::text[], $21::text[],
+      $22::text[], $23::text[], $24::text[], $25::text[], $26::text[], $27::text[], $28::text[],
+      $29::text[], $30::text[], $31::text[], $32::text[], $33::text[], $34::text[], $35::text[]
+    ) WITH ORDINALITY AS document(
+      catalog_item_id, slug, language_code, title_i18n, title,
+      subtitle_i18n, subtitle, display_badges, description_i18n, description,
+      blueprint_id, blueprint_name, status, category_names, category_slugs,
+      tags, field_values_text, field_filter_values, reference_filter_values, dimension_filter_values,
+      image_urls, product_asset_sets, image_fallback, set_code, card_number,
+      english_a, english_b, english_c, english_d, simple_a,
+      simple_b, simple_c, simple_d, embedded_text_hash, updated_at,
+      place
+    )
+    ORDER BY document.place
+", replacing!("discovery_search_items"), "
+    RETURNING catalog_item_id");
 
 macro_rules! terms {
     ($table:literal) => {
@@ -420,6 +518,21 @@ macro_rules! terms {
 }
 pub(super) const TERMS: &str = terms!("discovery_search_item_identity_terms");
 pub(super) const SHADOW_TERMS: &str = terms!("discovery_search_item_identity_terms_rebuild");
+
+/// `TERMS` for the items in $1, whose terms are the pairs of $2 and $3.
+pub(super) const SLICE_TERMS: &str = "WITH wanted AS MATERIALIZED (
+         SELECT catalog_item_id, term FROM unnest($2::text[], $3::text[]) AS pair(catalog_item_id, term)
+       ), removed AS (
+         DELETE FROM discovery_search_item_identity_terms AS stored
+         WHERE stored.catalog_item_id = ANY($1::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM wanted
+             WHERE wanted.catalog_item_id = stored.catalog_item_id AND wanted.term = stored.term
+           )
+       )
+       INSERT INTO discovery_search_item_identity_terms (catalog_item_id, term)
+       SELECT catalog_item_id, term FROM wanted
+       ON CONFLICT (catalog_item_id, term) DO NOTHING";
 
 /// `lockSearchIndexMarketSignals`: the market and search projections both take
 /// it before writing a live item's market signals, the search projection before
@@ -467,6 +580,51 @@ pub(super) const MARKET: &str = "UPDATE discovery_search_items AS item
        AND (item.lowest_price_amount, item.lowest_price_currency_code, item.visible_quantity)
          IS DISTINCT FROM (market.lowest_price_amount, market.lowest_price_currency_code, market.visible_quantity)";
 
+/// `MARKET_LOCK` for each item of a slice, in the slice's order.
+pub(super) const SLICE_LOCKS: &str = "SELECT pg_advisory_xact_lock(hashtextextended('discovery-search-market-signals:' || item.id, 0))
+     FROM (SELECT id FROM unnest($1::text[]) WITH ORDINALITY AS listed(id, place) ORDER BY place) AS item";
+
+/// `MARKET` for each item of a slice.
+pub(super) const SLICE_MARKET: &str = "UPDATE discovery_search_items AS item
+     SET lowest_price_amount = market.lowest_price_amount,
+         lowest_price_currency_code = market.lowest_price_currency_code,
+         visible_quantity = market.visible_quantity
+     FROM unnest($1::text[]) AS target(catalog_item_id)
+     CROSS JOIN LATERAL (
+       SELECT
+         CASE WHEN COUNT(DISTINCT listing.price_currency_code) = 1
+           THEN MIN(listing.price_amount::numeric) ELSE NULL END AS lowest_price_amount,
+         CASE WHEN COUNT(DISTINCT listing.price_currency_code) = 1
+           THEN MIN(listing.price_currency_code) ELSE NULL END AS lowest_price_currency_code,
+         SUM(LEAST(
+           listing.quantity_cap,
+           GREATEST(
+             COALESCE(listing.supply_total_quantity, listing.quantity_cap) - COALESCE(listing.active_held_quantity, 0),
+             0
+           )
+         ))::integer AS visible_quantity
+       FROM discovery_market_listings AS listing
+       INNER JOIN discovery_market_accounts AS account
+         ON account.account_id = listing.account_id
+       WHERE listing.catalog_catalog_item_id = target.catalog_item_id
+         AND listing.status = 'active'
+           AND account.status = 'active'
+           AND listing.price_currency_code IS NOT NULL
+           AND listing.listing_stream_version > 0
+           AND account.seller_listing_availability_status = 'available'
+           AND listing.product_measure_snapshot IS NOT NULL
+           AND LEAST(
+           listing.quantity_cap,
+           GREATEST(
+             COALESCE(listing.supply_total_quantity, listing.quantity_cap) - COALESCE(listing.active_held_quantity, 0),
+             0
+           )
+         ) > 0
+     ) AS market
+     WHERE item.catalog_item_id = target.catalog_item_id
+       AND (item.lowest_price_amount, item.lowest_price_currency_code, item.visible_quantity)
+         IS DISTINCT FROM (market.lowest_price_amount, market.lowest_price_currency_code, market.visible_quantity)";
+
 pub(super) const ITEM_SLUG: &str =
     "SELECT slug FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
 
@@ -490,6 +648,11 @@ pub(super) const ALIASES: &str = "UPDATE discovery_search_catalog_items
        SET resolved_aliases = COALESCE(resolved_aliases, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
            updated_at = $4
        WHERE catalog_item_id = $1";
+
+/// What a Category's items show of it.
+pub(super) const CATEGORY_SHOWN: &str = "SELECT slug, name, status
+     FROM discovery_search_catalog_categories
+     WHERE category_id = $1";
 
 pub(super) const CATEGORY_SLUG: &str =
     "SELECT slug FROM discovery_search_catalog_categories WHERE category_id = $1";

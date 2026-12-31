@@ -349,6 +349,7 @@ const buyerPaymentFields = {
   disputed_at: true,
   processor_publishable_key: true,
   provider_events: true,
+  buyer_action: true,
 } satisfies Record<keyof BuyerPaymentRow, true>;
 
 function existingPaymentRow() {
@@ -513,6 +514,7 @@ function createOrderInputDb(
     savedCheckoutInstrumentRows?: readonly Record<string, unknown>[];
     accountRiskRows?: readonly Record<string, unknown>[];
     orderInputOverrides?: Readonly<Record<string, unknown>>;
+    orderIds?: readonly string[] | undefined;
   }> = {},
 ) {
   const reservations = new Map<string, Record<string, unknown>>();
@@ -910,32 +912,30 @@ function createOrderInputDb(
       }
 
       if (sql.includes("FROM payments_order_inputs")) {
-        expect(params).toEqual(["acc_buyer", ["ord_1"]]);
+        expect(params).toEqual(["acc_buyer", options.orderIds ?? ["ord_1"]]);
         return {
-          rows: [
-            {
-              order_id: "ord_1",
-              buyer_account_id: "acc_buyer",
-              buyer_email: "buyer@example.com",
-              seller_account_id: "acc_seller",
-              sales_tax_amount: "1.57",
-              total_amount: "24.99",
-              marketplace_sales_fee_amount: "1.00",
-              marketplace_checkout_fee_amount: "0.50",
-              seller_net_amount: "23.49",
-              seller_item_net_amount: "23.49",
-              shipping_allowance_amount: "1.00",
-              shipping_overage_amount: "3.99",
-              seller_shipping_payout_amount: "1.00",
-              seller_payout_amount: "24.49",
-              shipping_allowance_percentage_bps: 500,
-              terms_schedule_id: null,
-              terms_agreement_id: null,
-              terms_resolved_at: "2026-04-29T00:00:00.000Z",
-              status: "pending-payment",
-              ...options.orderInputOverrides,
-            },
-          ],
+          rows: (options.orderIds ?? ["ord_1"]).map((order_id) => ({
+            order_id,
+            buyer_account_id: "acc_buyer",
+            buyer_email: "buyer@example.com",
+            seller_account_id: "acc_seller",
+            sales_tax_amount: "1.57",
+            total_amount: "24.99",
+            marketplace_sales_fee_amount: "1.00",
+            marketplace_checkout_fee_amount: "0.50",
+            seller_net_amount: "23.49",
+            seller_item_net_amount: "23.49",
+            shipping_allowance_amount: "1.00",
+            shipping_overage_amount: "3.99",
+            seller_shipping_payout_amount: "1.00",
+            seller_payout_amount: "24.49",
+            shipping_allowance_percentage_bps: 500,
+            terms_schedule_id: null,
+            terms_agreement_id: null,
+            terms_resolved_at: "2026-04-29T00:00:00.000Z",
+            status: "pending-payment",
+            ...options.orderInputOverrides,
+          })),
         };
       }
 
@@ -953,6 +953,7 @@ function createReconciliationDb(options: {
   paymentById?: (paymentId: string) => Record<string, unknown> | null;
   activePaymentIdsForOrder?: () => readonly string[] | Promise<readonly string[]>;
   otherReservations?: () => readonly Record<string, unknown>[];
+  orderIds?: readonly string[];
 }) {
   const reconciliationSummaries: unknown[] = [];
   const succeededProviderOperations: readonly unknown[][] = [];
@@ -961,7 +962,7 @@ function createReconciliationDb(options: {
   const webhookEvents: unknown[][] = [];
   let pendingWebhook: unknown[] | null = null;
   const processedWebhookEventIds = new Set<string>();
-  const orderInputDb = createOrderInputDb();
+  const orderInputDb = createOrderInputDb({ orderIds: options.orderIds });
   const webhookOperationQuery = createWebhookOperationJournal();
 
   const db = {
@@ -977,7 +978,7 @@ function createReconciliationDb(options: {
       }
 
       if (sql.includes("order_ids ? $1")) {
-        expect(params?.slice(0, 2)).toEqual(["ord_1", "acc_buyer"]);
+        expect(params?.slice(0, 2)).toEqual([expect.toBeOneOf([...(options.orderIds ?? ["ord_1"])]), "acc_buyer"]);
         const paymentIds = (await options.activePaymentIdsForOrder?.()) ?? [];
         return { rows: paymentIds.map((payment_id) => ({ payment_id })) };
       }
@@ -1537,9 +1538,9 @@ describe("payment runtime", () => {
    * With `balance`, the payment applies that much wallet balance and the request is for the whole
    * payment, naming that balance as its wallet part.
    */
-  async function refundWebhookFixture(reserve: boolean, balance?: string) {
+  async function refundWebhookFixture(reserve: boolean, balance?: string, orderIds = ["ord_1" as OrderId]) {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
-    const { db } = createReconciliationDb({});
+    const { db } = createReconciliationDb({ orderIds });
     const parseWebhook = vi.fn<PaymentProcessorGateway["parseWebhook"]>();
     const writes = (table: string) =>
       db.query.mock.calls
@@ -1572,7 +1573,7 @@ describe("payment runtime", () => {
     });
     const input = {
       accountId: "acc_buyer" as AccountId,
-      orderIds: ["ord_1" as OrderId],
+      orderIds,
       paymentMethodCategory: "card" as const,
       ...(balance ? { requestedBalanceCreditAmount: balance } : {}),
     };
@@ -1722,6 +1723,24 @@ describe("payment runtime", () => {
     await deliver();
     await deliver();
     expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
+    expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
+  });
+
+  it("takes the orders of a refund from its request when the processor could hold only the first of them", async () => {
+    const orderIds = ["ord_1", "ord_2", "ord_3"] as OrderId[];
+    const { deliver, state, refundState, facts } = await refundWebhookFixture(true, undefined, orderIds);
+    const cut = { orderIds: orderIds.slice(0, 2), orderIdsTruncated: true };
+
+    await expect(deliver({ orderIds: cut.orderIds })).resolves.toMatchObject({ ignored: true });
+    await expect(deliver({ ...cut, orderIds: orderIds.slice(1) })).resolves.toMatchObject({ ignored: true });
+    await expect(deliver({ ...cut, refundId: null })).resolves.toMatchObject({ ignored: true });
+    expect(facts()).toEqual([]);
+
+    await expect(deliver(cut)).resolves.toMatchObject({ ignored: false });
+    expect(await refundState()).toMatchObject({ status: "issued", orderIds });
+    const refunded = await state();
+    expect(refunded).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
+    expect(refunded.issuedRefunds).toMatchObject([{ orderIds }]);
     expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
   });
 
@@ -2167,7 +2186,10 @@ describe("payment runtime", () => {
   it("possible send does not resend after an empty provider search and an explicit replay", async () => {
     const { eventStore } = createInMemoryEventStore();
     const processorGateway = createProcessorGateway();
-    processorGateway.createPaymentSession.mockRejectedValue(new Error("create response lost"));
+    processorGateway.createPaymentSession.mockImplementation(async (input) => {
+      await input.creationDispatch!.claim(input.idempotencyKey!, null);
+      throw new Error("create response lost");
+    });
     const services = createPaymentRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
@@ -2417,6 +2439,63 @@ describe("payment runtime", () => {
     });
     expect(retrievePaymentResult).toHaveBeenCalledExactlyOnceWith("pi_existing");
     expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "says what an open bank payment waits for", asked: true, told: true },
+    { name: "asks nothing without a status read", readStatus: false, asked: false, told: false },
+    { name: "asks nothing once the money is taken", row: { status: "captured" }, asked: false, told: false },
+    { name: "asks nothing for a card", row: { payment_method_category: "card" }, asked: false, told: false },
+    { name: "ignores the answer for another payment", found: "pay_other", asked: true, told: false },
+    { name: "still shows the payment when the processor is away", found: null, asked: true, told: false },
+  ])("bank deposits: $name", async ({ readStatus = true, row = {}, found = "pay_existing", asked, told }) => {
+    const recorded = {
+      ...existingPaymentRow(),
+      payment_method_category: "bank-account",
+      processor_payment_kind: "checkout-session",
+      processor_payment_reference: "cs_existing",
+      processor_client_secret: "cs_existing_secret",
+      processor_status: "open",
+      source_context: "checkout",
+      ...row,
+    };
+    const url = "https://payments.stripe.test/microdeposit/synthetic";
+    const retrievePaymentResult = vi.fn(async () => {
+      if (!found) throw new Error("synthetic outage");
+      return {
+        processorName: "stripe" as const,
+        processorPaymentKind: "checkout-session" as const,
+        processorPaymentReference: "cs_existing",
+        internalPaymentId: found as never,
+        processorStatus: "unpaid",
+        outcome: "authorized" as const,
+        occurredAt: "2026-11-20T00:00:00.000Z",
+        buyerAction: {
+          kind: "confirm-bank-deposits" as const,
+          depositType: "amounts" as const,
+          arrivesAt: "2026-11-23T08:00:00.000Z",
+          url,
+        },
+      };
+    });
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: vi.fn(async (sql: string) => ({ rows: sql.includes("payments_payment_pages") ? [recorded] : [] })),
+      } as never,
+      processorGateway: { ...createProcessorGateway(), retrievePaymentResult },
+    });
+
+    const payment = await services.getAccountPayment("pay_existing", "acc_buyer", readStatus);
+
+    expect(payment).toMatchObject({ payment_id: "pay_existing", processor_status: "open" });
+    expect(payment?.buyer_action).toEqual(
+      told
+        ? { kind: "confirm-bank-deposits", deposit_type: "amounts", arrives_at: "2026-11-23T08:00:00.000Z", url }
+        : undefined,
+    );
+    expect(retrievePaymentResult).toHaveBeenCalledTimes(asked ? 1 : 0);
   });
 
   it.each([false, true])("gives a buyer only the buyer's side of a Payment (status read: %s)", async (readStatus) => {
@@ -3885,6 +3964,51 @@ describe("payment runtime", () => {
       savedCheckoutInstrumentId: "sci_card_1",
     });
   });
+
+  it.each(["setup-required", "removed"])(
+    "refuses to pay for an order with a stored bank account that is %s",
+    async (readiness) => {
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      const processorGateway = createProcessorGateway();
+      const services = createPaymentRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: createOrderInputDb({
+          savedCheckoutInstrumentRows: [
+            {
+              instrument_id: "sci_bank_1",
+              account_id: "acc_buyer",
+              payment_method_category: "bank-account",
+              provider: "stripe",
+              provider_customer_reference: "cus_buyer",
+              provider_reference: "pm_bank_1",
+              confirmation_experience: "off-session-token",
+              readiness,
+            },
+          ],
+        }) as never,
+        processorGateway,
+      });
+      const input = {
+        accountId: "acc_buyer" as never,
+        orderIds: ["ord_1" as never],
+        paymentMethodCategory: "bank-account" as const,
+      };
+      const status = await services.getCheckoutStatus(input);
+      await expect(
+        services.createAccountPayment(
+          {
+            ...input,
+            marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint,
+            savedCheckoutInstrumentId: "sci_bank_1",
+          },
+          context,
+        ),
+      ).rejects.toThrow("Saved checkout instrument is not ready for checkout.");
+      expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
+      expect(readAllEvents()).toEqual([]);
+    },
+  );
 
   it.each(["lost-reply", "definite-rejection"])(
     "keeps the original saved-card Payment and key after %s",

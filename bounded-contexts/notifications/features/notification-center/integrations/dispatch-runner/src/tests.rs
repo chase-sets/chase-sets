@@ -523,8 +523,8 @@ fn the_incumbent_s_code_is_unchanged() {
                 "export function createNotificationOutboxDispatcher(",
                 end,
             ),
-            5797,
-            0xb15c_9b51_7fb1_ff1d,
+            5894,
+            0x151b_9b51_beb2_97a1,
         ),
         (
             "the feed",

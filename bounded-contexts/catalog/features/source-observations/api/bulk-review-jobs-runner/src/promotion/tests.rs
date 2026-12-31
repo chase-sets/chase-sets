@@ -411,3 +411,11 @@ impl Store for World {
         Ok(true)
     }
 }
+
+#[test]
+fn a_key_is_as_long_as_the_characters_it_has() {
+    let member = |count| Key::Member("\u{1f0cf}".repeat(count)).checked();
+    assert!(member(2048).is_ok());
+    assert!(member(2049).is_err());
+    assert!(member(0).is_err());
+}

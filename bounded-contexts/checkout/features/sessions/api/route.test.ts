@@ -3833,6 +3833,26 @@ describe("checkout session routes", () => {
     expect(mockCreateCheckoutPaymentThroughPayments).not.toHaveBeenCalled();
   });
 
+  it("passes on that the orders of a cart are too large for one checkout", async () => {
+    const error = {
+      code: "cart_too_large",
+      message: "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.",
+    };
+    mockCreateCheckoutOrdersThroughOrdering.mockRejectedValue(
+      Object.assign(new Error(error.message), { status: 400, body: { error } }),
+    );
+
+    const response = await buildApp(createServices()).request("/account/checkout-sessions/chk_1/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error });
+    expect(mockCreateCheckoutPaymentThroughPayments).not.toHaveBeenCalled();
+  });
+
   it("returns an existing checkout payment without re-running confirmation", async () => {
     const services = createServices({
       getSession: vi.fn(async () => createSession({ order_ids: ["ord_1"], payment_id: "pay_1" })),
@@ -5274,6 +5294,24 @@ describe("a session's first preview is computed for the buyer's saved address", 
       expect.objectContaining({ shippingAddress: savedAddress }),
     );
     expect(services.recordFulfillmentPreview).toHaveBeenCalled();
+  });
+
+  it("refuses a cart whose first preview is too large to keep, and starts one whose preview only failed", async () => {
+    const cart = { type: "cart", readinessSnapshotId: "cr_1", readinessSourceRevision: "rev_1" };
+    const words = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+    const failing = (error: Error) =>
+      createServices({
+        getSession: vi.fn(async () => createSession({ session_id: "chk_cart", shipping_address: null })),
+        recordFulfillmentPreview: vi.fn(async () => {
+          throw error;
+        }),
+      });
+
+    const refused = await start(failing(new CheckoutDomainError(words, "cart_too_large")), cart);
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({ error: { code: "cart_too_large", message: words } });
+
+    expect((await start(failing(new Error("The preview could not be saved.")), cart)).status).toBe(201);
   });
 
   it("keeps a cart session's own address for its first preview", async () => {

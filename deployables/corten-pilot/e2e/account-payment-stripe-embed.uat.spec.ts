@@ -194,11 +194,8 @@ test("confirms the embedded test card and waits for capture @stripe-embed-uat", 
       await card.locator('input[name="cvc"]').fill("123");
       const postalCode = card.locator('input[name="postalCode"]');
       if (await postalCode.isVisible()) await postalCode.fill("10001");
-      const linkOptIn = card.locator('input[name="linkOptIn"]');
-      if ((await linkOptIn.count()) && (await linkOptIn.isChecked())) {
-        await card.locator('label[for="payment-linkOptInInput"]').click();
-        await expect(linkOptIn).not.toBeChecked();
-      }
+      // Ticked, Stripe's own save option refuses to pay without a phone number.
+      await expect(card.locator('input[name="linkOptIn"]')).toHaveCount(0);
     });
 
     await leg(

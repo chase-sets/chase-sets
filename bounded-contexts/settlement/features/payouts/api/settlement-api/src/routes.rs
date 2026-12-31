@@ -3,16 +3,24 @@
 
 use crate::{
     NAME, Stop,
+    adjusting::Adjuster,
     adjustments::{self, Asked},
-    holds, milliseconds, operations, page, payouts, readiness, reconciliation, status, wallet,
+    asking, collections,
+    holds::{self, Decision},
+    jobs, kept, milliseconds, operations,
+    operator::Operator,
+    page, payouts,
+    policies::{self, Policy},
+    prepaid, readiness, reconciliation, status, wallet,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page, Projection,
-    Refusals, Relayed, Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
+    Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, now};
+use chase_sets_policy_documents::{self as documents, reads};
 use http::{Method, StatusCode};
-use serde_json::Value;
+use serde_json::json;
 use std::sync::Arc;
 
 const STATUS: &str = "/api/settlement/account-status";
@@ -27,7 +35,9 @@ const TIMELINE: &str = "/api/settlement/payouts/{id}/timeline";
 const QUICK_AMOUNTS: &str = "/api/settlement/payouts/quick-amounts";
 const UNFINISHED: &str = "/api/settlement/payouts/reconciliation";
 const RUNS: &str = "/api/settlement/payouts/reconciliation/runs";
+const RUN: &str = "/api/settlement/payouts/reconciliation/run";
 const JOB: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}";
+const JOB_EVENTS: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}/events";
 const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
 const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
@@ -36,24 +46,85 @@ const REPORT: &str = "/api/settlement/wallet-adjustments/reconciliation";
 const SUMMARY: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/summary";
 const OF_ACCOUNT: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/adjustments";
 const LEDGER: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/ledger";
+const FUNDINGS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
+const FUNDING: &str = "/api/settlement/wallet/prepaid-funding-candidates/{fundingId}";
+const PREPAID: &str = "/api/settlement/wallet/prepaid/accounts/{accountId}";
+const SET_ASIDE: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside";
+const PUT_BACK: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/return";
+const COLLECTIONS: &str = "/api/settlement/wallet/negative-balances/evaluate-collections";
+const PREVIEW: &str = "/api/settlement/wallet-adjustments/preview";
+const APPROVE: &str = "/api/settlement/wallet-adjustments/{adjustmentId}/approve";
+const REJECT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}/reject";
+const REVERSE: &str = "/api/settlement/wallet-adjustments/{adjustmentId}/reverse";
+const CLEARANCES: &str = "/api/settlement/clearance-policy";
+const CLEARANCE: &str = "/api/settlement/clearance-policy/{id}";
+const BOUNDS: &str = "/api/settlement/payout-bounds-policy";
+const BOUND: &str = "/api/settlement/payout-bounds-policy/{id}";
 
 /// Opens an operator's reads, and every account's payouts in them.
 const EVERY_ACCOUNT: &str = "payouts.platform.view";
+const RECONCILE: &str = "payouts.reconcile";
+const HOLDS: &str = "payout-review-holds.manage";
 
 const PAYOUT_PAGES: Waits = Waits::On(&["settlement-payout-projection"]);
 const READINESS_PAGES: Waits = Waits::On(&["settlement-payout-readiness-projection"]);
+
+const REFUSALS: Refusals = Refusals {
+    signed_out: Some("Authentication required."),
+    forbidden: Some("Forbidden."),
+};
+
+/// Of the routes that say no words.
+const UNSAID: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
 
 const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access,
-        refusals: Refusals {
-            signed_out: Some("Authentication required."),
-            forbidden: Some("Forbidden."),
-        },
+        refusals: REFUSALS,
         waits,
     }
+}
+
+const fn of_policy(path: &'static str) -> Rule {
+    read(path, Access::Permission(EVERY_ACCOUNT), Waits::All)
+}
+
+/// A change looks at what is there, and waits for nothing.
+const fn change(method: Method, path: &'static str, permission: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission(permission),
+        refusals: REFUSALS,
+        waits: Waits::None,
+    }
+}
+
+const fn set(method: Method, path: &'static str) -> Rule {
+    change(method, path, "payouts.manage")
+}
+
+const fn reconcile(path: &'static str) -> Rule {
+    change(Method::POST, path, RECONCILE)
+}
+
+const fn decide(method: Method) -> Rule {
+    Rule {
+        method,
+        path: HOLD,
+        access: Access::Permission(HOLDS),
+        refusals: UNSAID,
+        waits: Waits::None,
+    }
+}
+
+const fn adjust(path: &'static str, permission: &'static str) -> Rule {
+    change(Method::POST, path, permission)
 }
 
 const fn own(path: &'static str, waits: Waits) -> Rule {
@@ -71,8 +142,8 @@ const fn of_adjustments(path: &'static str) -> Rule {
 /// The routes [`EVERY_ACCOUNT`] opens as well as a permission of their own.
 fn own_permission(path: &str) -> Option<&'static str> {
     match path {
-        UNFINISHED | RUNS | JOB => Some("payouts.reconcile"),
-        HOLD => Some("payout-review-holds.manage"),
+        UNFINISHED | RUNS | JOB | JOB_EVENTS => Some(RECONCILE),
+        HOLD => Some(HOLDS),
         _ => None,
     }
 }
@@ -107,24 +178,44 @@ pub static CONTEXT: Context = Context {
             own(QUICK_AMOUNTS, PAYOUT_PAGES),
             read(UNFINISHED, Access::SignedIn, PAYOUT_PAGES),
             read(RUNS, Access::SignedIn, Waits::All),
+            reconcile(RUN),
             read(JOB, Access::SignedIn, Waits::All),
-            read(KEYS, Access::Permission("payouts.reconcile"), PAYOUT_PAGES),
+            read(JOB_EVENTS, Access::SignedIn, Waits::All),
+            read(KEYS, Access::Permission(RECONCILE), PAYOUT_PAGES),
             Rule {
                 method: Method::GET,
                 path: HOLD,
                 access: Access::SignedIn,
-                refusals: Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
+                refusals: UNSAID,
                 waits: Waits::All,
             },
+            decide(Method::POST),
+            decide(Method::DELETE),
             of_adjustments(ADJUSTMENTS),
             of_adjustments(ADJUSTMENT),
             of_adjustments(REPORT),
             of_adjustments(SUMMARY),
             of_adjustments(OF_ACCOUNT),
             of_adjustments(LEDGER),
+            own(FUNDINGS, Waits::All),
+            own(FUNDING, Waits::All),
+            read(PREPAID, Access::Permission(RECONCILE), Waits::All),
+            reconcile(SET_ASIDE),
+            reconcile(PUT_BACK),
+            reconcile(COLLECTIONS),
+            adjust(PREVIEW, "wallet-adjustments.create"),
+            adjust(ADJUSTMENTS, "wallet-adjustments.create"),
+            adjust(APPROVE, "wallet-adjustments.approve"),
+            adjust(REJECT, "wallet-adjustments.approve"),
+            adjust(REVERSE, "wallet-adjustments.reverse"),
+            of_policy(CLEARANCES),
+            of_policy(CLEARANCE),
+            set(Method::POST, CLEARANCES),
+            set(Method::PUT, CLEARANCE),
+            of_policy(BOUNDS),
+            of_policy(BOUND),
+            set(Method::POST, BOUNDS),
+            set(Method::PUT, BOUND),
         ],
         // It asks Stripe for the platform's balance.
         relayed: &[Relayed {
@@ -141,7 +232,7 @@ pub static CONTEXT: Context = Context {
             "platform-policy-document-projection": "settlement" "v1";
             "settlement-payment-input-projection": "payments" "v3";
             "settlement-support-hold-projection": "payments" "v1", "settlement" "v1", "platform-operations" "v1";
-            "settlement-support-hold-release-projection": "payments" "v1", "settlement" "v1", "platform-operations" "v1";
+            "settlement-support-hold-release-projection": "payments" "v1", "settlement" "v2", "platform-operations" "v1";
             "settlement-liability-allocation-reserve-projection": "platform-operations" "v1";
             "settlement-wallet-funding-source-projection": "payments" "v1";
             "settlement-account-risk-source-projection": "identity" "v1", "marketplace" "v3", "payments" "v1", "settlement" "v1";
@@ -167,7 +258,7 @@ impl Routes {
     }
 
     /// Everything a request says is looked at before a connection is taken.
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Value, Stop> {
+    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
         let caller = call.signed_in()?;
         let account = caller.account_id.as_str();
         let reads_every_account = caller.may(EVERY_ACCOUNT);
@@ -184,7 +275,19 @@ impl Routes {
         let may_request = caller.may("payouts.request");
         let (query, pool) = (&call.query, &self.settlement);
         let given = |name| call.params.get(name);
-        Ok(match rule.path {
+        if rule.path == JOB_EVENTS {
+            let id = given("jobId");
+            operations::job(&mut pool.session().await?, of, id).await?;
+            let key = format!("account:{account}");
+            // What let the caller in, which also says whose jobs they read.
+            let access = Access::Permission(match of {
+                Some(_) => "payouts.reconcile",
+                None => EVERY_ACCOUNT,
+            });
+            let feed = job_events::feed(&call, key, operations::watched(pool, of, id));
+            return Ok(Answer::feed(feed.while_may(access)));
+        }
+        Ok(Answer::ok(match rule.path {
             STATUS => status::read(&mut pool.session().await?, account, may_request).await?,
             WALLET => wallet::own(&mut pool.session().await?, account).await?,
             ENTRIES => {
@@ -249,8 +352,127 @@ impl Routes {
                 let page = page::strict(query)?;
                 wallet::entries(&mut pool.session().await?, id, page).await?
             }
+            FUNDINGS => {
+                let asked = prepaid::Asked::read(query)?;
+                prepaid::all(&mut pool.session().await?, account, &asked).await?
+            }
+            FUNDING => {
+                let funding = given("fundingId");
+                prepaid::single(&mut pool.session().await?, account, funding).await?
+            }
+            PREPAID => {
+                let id = page::id(given("accountId"), "acc", "accountId")?;
+                prepaid::of_account(&mut pool.session().await?, id).await?
+            }
             _ => return Err(unhandled().into()),
-        })
+        }))
+    }
+}
+
+impl Routes {
+    /// What a policy is, one document of it, or a change to either.
+    async fn policy(&self, policy: Policy, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let db = &self.settlement;
+        let id = rule.path.ends_with("/{id}").then(|| call.params.get("id"));
+        if rule.method == Method::GET {
+            return match id {
+                None => reads::current(db, policy).await,
+                Some(id) => reads::document(db, policy, id, policies::NOT_FOUND).await,
+            };
+        }
+        let maker =
+            documents::Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let body = match documents::body::read(call.body).await? {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        let made = policies::change(db, policy, id, &body, &maker).await;
+        made.or_else(documents::Stop::answer)
+    }
+}
+
+impl Routes {
+    /// What an operator does about payouts, about accounts that owe money, and about facts that wait to be
+    /// applied to a wallet.
+    async fn operate(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
+        let operator = Operator::of(&call, self.settlement.clone())?;
+        if matches!(rule.path, SET_ASIDE | PUT_BACK) {
+            let reason = kept::reason(call.body).await?;
+            let event = call.params.get("eventId");
+            return if rule.path == SET_ASIDE {
+                operator.set_aside(event, &reason).await
+            } else {
+                operator.put_back(event, &reason).await
+            };
+        }
+        let body = coerce::parse(&call.body.read().await?).unwrap_or_else(|| json!({}));
+        match rule.path {
+            HOLD => {
+                let decision = if rule.method == Method::DELETE {
+                    Decision::Release
+                } else {
+                    Decision::Place
+                };
+                let account = call.params.get("accountId");
+                operator.hold(account, decision, &body).await
+            }
+            RUN => {
+                let limit = jobs::limit(&body)
+                    .ok_or_else(|| Failed("a body is no request for a run".into()))?;
+                operator.run(limit).await
+            }
+            COLLECTIONS => {
+                let asked = collections::Asked::read(&body)
+                    .ok_or_else(|| Failed("a body is no request to evaluate collections".into()))?;
+                Ok(Answer::ok(operator.evaluate_collections(&asked).await?))
+            }
+            _ => Err(unhandled().into()),
+        }
+    }
+
+    /// What an operator does to wallet adjustments. Nothing is stored for the ones that move money, and no id is
+    /// looked at, before the operator has signed in lately.
+    async fn adjust(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Stop> {
+        let adjuster = Adjuster::of(&call, self.settlement.clone())?;
+        if matches!(rule.path, ADJUSTMENTS | APPROVE | REVERSE) {
+            adjuster.step_up(acting.as_ref()).await?;
+        }
+        let key = call.header("idempotency-key");
+        if matches!(rule.path, PREVIEW | ADJUSTMENTS) {
+            let body = asking::body(call.body).await?;
+            if rule.path == PREVIEW {
+                let told = adjuster.preview(&asking::Money::read(&body)?).await?;
+                return Ok(Answer::ok(told));
+            }
+            let asked = asking::Asked::read(&body, key.as_deref(), adjuster.user())?;
+            let adjuster = adjuster.for_account(asked.money.account.to_owned());
+            let made = adjuster.create(&asked).await?;
+            return Ok(Answer::new(StatusCode::CREATED, made));
+        }
+        let id = page::id(call.params.get("adjustmentId"), "wad", "adjustmentId")?;
+        let account = adjuster.account_of(id).await?;
+        let adjuster = adjuster.for_account(account);
+        let body = asking::body(call.body).await?;
+        match rule.path {
+            APPROVE => {
+                asking::approval(&body)?;
+                Ok(Answer::ok(adjuster.approve(id).await?))
+            }
+            REJECT => {
+                let rejected = adjuster.reject(id, asking::rejection(&body)?).await?;
+                Ok(Answer::ok(rejected))
+            }
+            REVERSE => {
+                let asked = adjuster.reverse(id, asking::reversal(&body)?).await?;
+                Ok(Answer::new(StatusCode::CREATED, asked))
+            }
+            _ => Err(unhandled().into()),
+        }
     }
 }
 
@@ -260,9 +482,33 @@ fn unhandled() -> Failed {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
         Box::pin(async move {
-            match self.handle(rule, call).await {
-                Ok(told) => Ok(Answer::ok(told)),
+            let policy = match rule.path {
+                CLEARANCES | CLEARANCE => Some(Policy::Clearance),
+                BOUNDS | BOUND => Some(Policy::Bounds),
+                _ => None,
+            };
+            if let Some(policy) = policy {
+                return self.policy(policy, rule, call).await;
+            }
+            let told = match (&rule.method, rule.path) {
+                (&Method::GET, _) => self.handle(rule, call).await,
+                (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {
+                    self.adjust(rule, call, acting).await
+                }
+                _ => self.operate(rule, call).await,
+            };
+            match told {
+                Ok(answer) => Ok(answer),
                 Err(Stop::Refused(refused)) => Ok(refused),
                 Err(Stop::Failed(failed)) => Err(failed),
             }
@@ -283,6 +529,17 @@ mod tests {
         path: &str,
         query: &str,
         permissions: &[&'static str],
+    ) -> Result<Answer, Failed> {
+        let body = r#"{"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
+        asked(rule, path, query, permissions, body).await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        path: &str,
+        query: &str,
+        permissions: &[&'static str],
+        body: &'static str,
     ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
@@ -306,7 +563,7 @@ mod tests {
             params: rule.params(path),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
@@ -325,6 +582,8 @@ mod tests {
             .replace("{adjustmentId}", "wad_1")
             .replace("{reference}", "WAD-1")
             .replace("{jobId}", "job_1")
+            .replace("{fundingId}", "wfp_1")
+            .replace("{eventId}", "evt_1")
             .replace("{id}", "pay_1")
     }
 
@@ -334,6 +593,24 @@ mod tests {
             let told = answered(rule, &filled(rule), "", &[EVERY_ACCOUNT]).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             assert!(told.is_err(), "{}", rule.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_policy_is_not_set_by_a_body_nobody_can_read() {
+        let changes = CONTEXT.mount.rules.iter();
+        for rule in changes.filter(|rule| rule.access == Access::Permission("payouts.manage")) {
+            let path = filled(rule);
+            assert!(asked(rule, &path, "", &[], "{").await.is_err());
+            let refused = asked(rule, &path, "", &[], "null").await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", rule.path);
+            // The proof has its own way to be changed, and nothing is asked of the database for it.
+            let proof = rule.path.replace("{id}", policies::PROOF);
+            let told = asked(rule, &proof, "", &[], r#"{"maximumAmount":"5"}"#).await;
+            if rule.method == Method::PUT {
+                let told = told.unwrap();
+                assert_eq!(told.body["error"]["message"], policies::OF_PROOF);
+            }
         }
     }
 
@@ -365,6 +642,7 @@ mod tests {
                 (UNFINISHED, "payouts.reconcile"),
                 (RUNS, "payouts.reconcile"),
                 (JOB, "payouts.reconcile"),
+                (JOB_EVENTS, "payouts.reconcile"),
                 (HOLD, "payout-review-holds.manage"),
             ]
         );

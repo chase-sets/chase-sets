@@ -730,7 +730,7 @@ describeDb("a checkout's own holds on Postgres", () => {
     const next = checkout([{ quantity: 5, locked: true }], { checkoutSessionId: "chk_next" });
     expect((await orders.createOrdersFromCheckout(next, context)).orderIds).toHaveLength(1);
   });
-  it("never credits a checkout's hold to an accepted offer", async () => {
+  it("orders an accepted offer without giving it a checkout's hold", async () => {
     await stock(1);
     await projected(own);
     const checkoutHoldReader = vi.fn(ownedBy(own));
@@ -774,8 +774,9 @@ describeDb("a checkout's own holds on Postgres", () => {
         },
         context,
       ),
-    ).rejects.toThrow();
+    ).resolves.toMatchObject({ orderIds: [expect.any(String)] });
     expect(checkoutHoldReader).not.toHaveBeenCalled();
-    expect(await reservationRequests()).toEqual([]);
+    // The offer asks Inventory for a unit of its own. The checkout's hold stays the checkout's.
+    expect(await reservationRequests()).toEqual([[{ quantity: 1, holdId: null }]]);
   });
 });

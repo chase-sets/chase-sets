@@ -1,6 +1,8 @@
 //! JavaScript's time arithmetic, as incumbent handlers apply it to timestamps:
 //! `Date.parse` over the forms they meet (an ISO fact time and PostgreSQL's
-//! `::text` rendering), `toISOString` and whole-day addition in UTC.
+//! `::text` rendering), `toISOString` and whole-day addition in UTC. Also how long a fact
+//! waits for what another projection writes.
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// `Date.parse` of a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,9 +156,53 @@ pub fn add_days(ms: i64, days: i64) -> i64 {
     ms + days * MS_PER_DAY
 }
 
+/// `projectionInputWaitMs`: 15 minutes.
+const INPUT_WAIT_MS: i64 = 15 * 60 * 1_000;
+
+/// `isProjectionInputWithinWaitWindow`: whether what a fact needs of another projection may
+/// still be on its way. It counts from when the fact was recorded, so a new pass or a restarted
+/// host does not begin the wait again. The handler ends a wait with `Error::Source`: the page
+/// rolls back, the group's next pass applies the fact again, and nothing is quarantined.
+pub fn input_may_follow(recorded_at: &str) -> bool {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+    now.and_then(|since| i64::try_from(since.as_millis()).ok())
+        .is_some_and(|now| within_wait(recorded_at, now))
+}
+
+fn within_wait(recorded_at: &str, now: i64) -> bool {
+    matches!(parse(recorded_at), Parsed::Ms(at) if now - at <= INPUT_WAIT_MS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The incumbent's rule, by the FNV-1a hash of its text. A change to it fails here: port
+    /// it, then pin its new hash.
+    #[test]
+    fn a_fact_waits_15_minutes_from_when_it_was_recorded() {
+        let rule = include_str!("../../../../contracts/primitives/projection-input-wait.ts");
+        let hash = rule
+            .replace('\r', "")
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        assert_eq!(hash, 0xf954_b25b_1737_0763, "{hash:#018x}");
+        let recorded = "2026-12-01T10:00:00.000Z";
+        let at = 1_796_119_200_000;
+        for (now, waits) in [
+            // Recorded by a clock ahead of this one.
+            (at - 60_000, true),
+            (at, true),
+            (at + 900_000, true),
+            (at + 900_001, false),
+        ] {
+            assert_eq!(within_wait(recorded, now), waits, "{now}");
+        }
+        assert!(!within_wait("infinity", at));
+        assert!(!input_may_follow("2020-01-01T00:00:00.000Z"));
+    }
 
     /// Each case's `Date.parse` from Node 24 (V8).
     #[test]

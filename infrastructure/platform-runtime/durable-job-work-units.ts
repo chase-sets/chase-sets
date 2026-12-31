@@ -364,11 +364,10 @@ export function createPostgresDurableJobWorkUnitStore<
                AND claimed_until > now()
              GROUP BY job_id
            ),
-           claimable AS (
-             SELECT unit.job_id, unit.unit_id
-             FROM ${jobsTable} AS job
-             -- Only a job's oldest open units, however many it has: more than are ever locked at once.
-             CROSS JOIN LATERAL (
+           -- Only each job's oldest open units, however many it has: more than are ever locked at once.
+           -- Materialized, so that no plan finds them more than once.
+           oldest AS MATERIALIZED (
+             SELECT job.job_id, ARRAY(
                SELECT open_unit.unit_id
                FROM ${workUnitsTable} AS open_unit
                WHERE open_unit.job_id = job.job_id
@@ -377,9 +376,19 @@ export function createPostgresDurableJobWorkUnitStore<
                  AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
                ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
                LIMIT 32
-             ) AS oldest
+             ) AS unit_ids
+             FROM ${jobsTable} AS job
+             WHERE job.status IN ('queued', 'running')
+               AND ($6::text[] IS NULL OR job.job_kind = ANY($6::text[]))
+               AND ($7::text IS NULL OR job.job_id = $7)
+           ),
+           claimable AS (
+             SELECT unit.job_id, unit.unit_id
+             FROM oldest
+             JOIN ${jobsTable} AS job
+               ON job.job_id = oldest.job_id
              JOIN ${workUnitsTable} AS unit
-               ON unit.job_id = job.job_id AND unit.unit_id = oldest.unit_id
+               ON unit.job_id = oldest.job_id AND unit.unit_id = ANY(oldest.unit_ids)
              LEFT JOIN active_by_job AS active_job
                ON active_job.job_id = unit.job_id
              CROSS JOIN workflow_budget
@@ -387,13 +396,12 @@ export function createPostgresDurableJobWorkUnitStore<
                AND ($6::text[] IS NULL OR job.job_kind = ANY($6::text[]))
                AND ($7::text IS NULL OR job.job_id = $7)
                AND ($8::text IS NULL OR unit.unit_id = $8)
-               AND (
-                 unit.state = 'queued'
-                 OR (
-                   unit.state = 'running'
-                   AND unit.claimed_until <= now()
-                 )
-               )
+               -- A CASE, so that no index of open units fits it: a plan never starts from every open unit.
+               AND CASE unit.state
+                 WHEN 'queued' THEN true
+                 WHEN 'running' THEN unit.claimed_until <= now()
+                 ELSE false
+               END
                AND workflow_budget.active_claims < $4
                AND coalesce(active_job.active_claims, 0) < $5
              ORDER BY coalesce(active_job.active_claims, 0) ASC, job.created_at ASC, unit.created_at ASC, unit.unit_id ASC

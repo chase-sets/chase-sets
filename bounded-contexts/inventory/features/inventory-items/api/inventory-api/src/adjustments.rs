@@ -17,9 +17,9 @@ use crate::{
     stock::{self, Stock},
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, coerce};
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::Pool;
 use chase_sets_inventory_order_reservation_runner::stock::whole;
-use chase_sets_projection_runner::{js, time};
+use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -339,6 +339,55 @@ pub async fn restock(
     make(work, &change, "/restock-stock").await.map(|_| ())
 }
 
+/// Adds what a listing asks for and an item has not, as a part of the change that puts it on sale.
+pub async fn fill(
+    work: &mut Work<'_>,
+    account: &str,
+    item: &str,
+    quantity: i64,
+) -> Result<(), Stop> {
+    let change = Change {
+        account: account.to_owned(),
+        item: item.to_owned(),
+        reason: "Automatic listing stock".to_owned(),
+        code: Some("intake".to_owned()),
+        note: None,
+        source: Value::Null,
+        what: What::More {
+            quantity,
+            cost: None,
+            acquired: Acquired::read(None)?,
+        },
+    };
+    make(work, &change, "/listing-adjustment").await.map(|_| ())
+}
+
+/// Adds copies that are counted in with others, as a part of the change that has the receipt.
+pub async fn count_in(
+    work: &mut Work<'_>,
+    account: &str,
+    item: &str,
+    quantity: i64,
+    cost: Option<&Cost>,
+) -> Result<(), Stop> {
+    let acquired = Acquired::read(None)?;
+    let change = Change {
+        account: account.to_owned(),
+        item: item.to_owned(),
+        reason: "Counted in".to_owned(),
+        code: Some("intake".to_owned()),
+        note: None,
+        source: Value::Null,
+        what: What::More {
+            quantity,
+            cost: cost.cloned(),
+            acquired: acquired.clone(),
+        },
+    };
+    let added = add(work, &change, quantity, cost, &acquired).await;
+    added.map(|_| ())
+}
+
 async fn make(work: &mut Work<'_>, change: &Change, path: &str) -> Result<Value, Stop> {
     let step = Step {
         path,
@@ -425,11 +474,8 @@ async fn add(
     if total.checked_add(quantity).is_none_or(|total| total > MOST) {
         return Err(Stop::refused(NOT_VALID));
     }
-    let time::Parsed::Ms(ms) = time::parse(&now()) else {
-        return Err(Failed("a clock that tells no time".into()).into());
-    };
     let mut payload = change.adjusted(quantity);
-    payload["acquisitionOccurrence"] = acquired.fact(ms)?;
+    payload["acquisitionOccurrence"] = acquired.fact(acquired::clock()?)?;
     payload["receipt"] = cost.unwrap_or(&Cost::Unknown).fact(quantity);
     // Only what a return puts back says where it is from.
     if change.source.is_null() {

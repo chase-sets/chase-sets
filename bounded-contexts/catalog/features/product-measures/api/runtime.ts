@@ -15,14 +15,9 @@ import {
   type ProjectorHandler,
 } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import {
-  productMeasurePublicationCompleted,
-  type ProductMeasureSnapshot,
-  type ProductPhysicalFlag,
-  type ProductMeasureStackBehavior,
-  type ProductMeasureConfidence,
-} from "@chase-sets/product-measures";
+import { productMeasurePublicationCompleted, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { activeByFieldStatus } from "../read-model/profile-rows";
 import {
   fieldValuesFromUnknown,
   listProductMeasureProfiles,
@@ -48,24 +43,6 @@ const measurePublicationCheckpointKey = createCheckpointKey(catalogProductMeasur
 const catalogItemStreamPrefix = "catalog.item-";
 const catalogItemProjectionName = "catalog-item-projection";
 const catalogItemProjectionCheckpointKey = localProjectionCheckpointKey("catalog", catalogItemProjectionName);
-
-type ProductMeasureProfileInput = Readonly<{
-  profileId: string;
-  key: string;
-  name: string;
-  matchBlueprintId?: string | null;
-  matchCategoryIds?: readonly string[];
-  matchSelectedOptions?: readonly { dimensionId: string; optionId: string }[];
-  matchFieldValues?: readonly { fieldId: string; value: string }[];
-  precedence?: number;
-  unitLengthInches: number;
-  unitWidthInches: number;
-  unitHeightInches: number;
-  unitWeightOunces: number;
-  physicalFlags: readonly ProductPhysicalFlag[];
-  stackBehavior: ProductMeasureStackBehavior;
-  confidence: ProductMeasureConfidence;
-}>;
 
 type CatalogProductRow = Readonly<{
   catalog_item_id: string;
@@ -98,8 +75,9 @@ type ProductSchema = Readonly<{
 
 type ProductDimension = NonNullable<ProductSchema["dimensions"]>[number];
 
+export { enumerateProducts, profileMatches, type CatalogProductRow };
+
 export type ProductMeasureServices = Readonly<{
-  upsertProfile: (profile: ProductMeasureProfileInput) => Promise<void>;
   resolveCatalogItemMeasures: (catalogItemId: string, context?: EventStoreContext) => Promise<void>;
   sweepProductMeasures: (
     context: EventStoreContext,
@@ -113,7 +91,6 @@ export type ProductMeasureServices = Readonly<{
 
 export function createProductMeasureRuntime(deps: CatalogRuntimeDeps): ProductMeasureServices {
   return {
-    upsertProfile: (profile) => upsertProfile(deps.db, profile),
     resolveCatalogItemMeasures: (catalogItemId, context) => resolveCatalogItemMeasures(deps, catalogItemId, context),
     sweepProductMeasures: (context, options) => sweepProductMeasures(deps, context, options),
     resolveMeasuresForCatalogItemEvent: (event, context) => resolveMeasuresForCatalogItemEvent(deps, event, context),
@@ -139,66 +116,6 @@ export function createProductMeasureRuntime(deps: CatalogRuntimeDeps): ProductMe
       }),
     ],
   };
-}
-
-/**
- * The status of a profile that matches Field values. Releases before that match existed ignore the values, and
- * would size every sealed product by such a profile's Blueprint; they skip every status but `active`. An older
- * worker reads these rows while a release replaces it and after a rollback.
- */
-const activeByFieldStatus = "active-by-field";
-
-async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInput) {
-  const measure: Omit<ProductMeasureSnapshot, "catalogItemId" | "productId" | "selectedOptions"> = {
-    measureVersion: `${profile.key}:v1`,
-    unitLengthInches: profile.unitLengthInches,
-    unitWidthInches: profile.unitWidthInches,
-    unitHeightInches: profile.unitHeightInches,
-    unitWeightOunces: profile.unitWeightOunces,
-    physicalFlags: [...profile.physicalFlags],
-    stackBehavior: profile.stackBehavior,
-    source: "profile",
-    confidence: profile.confidence,
-  };
-
-  await db.query(
-    `INSERT INTO catalog_product_measure_profiles (
-       profile_id,
-       key,
-       name,
-       status,
-       match_blueprint_id,
-       match_category_ids,
-       match_selected_options,
-       measure_snapshot,
-       precedence,
-       match_field_values,
-       updated_at
-     ) VALUES ($1, $2, $3, $10, $4, $5, $6, $7, $8, $9, now())
-     ON CONFLICT (profile_id) DO UPDATE SET
-       key = EXCLUDED.key,
-       name = EXCLUDED.name,
-       status = EXCLUDED.status,
-       match_blueprint_id = EXCLUDED.match_blueprint_id,
-       match_category_ids = EXCLUDED.match_category_ids,
-       match_selected_options = EXCLUDED.match_selected_options,
-       measure_snapshot = EXCLUDED.measure_snapshot,
-       precedence = EXCLUDED.precedence,
-       match_field_values = EXCLUDED.match_field_values,
-       updated_at = EXCLUDED.updated_at`,
-    [
-      profile.profileId,
-      profile.key,
-      profile.name,
-      profile.matchBlueprintId ?? null,
-      JSON.stringify(profile.matchCategoryIds ?? []),
-      JSON.stringify(profile.matchSelectedOptions ?? []),
-      JSON.stringify(measure),
-      profile.precedence ?? 100,
-      JSON.stringify(profile.matchFieldValues ?? []),
-      profile.matchFieldValues?.length ? activeByFieldStatus : "active",
-    ],
-  );
 }
 
 const sweepPageSize = 50;

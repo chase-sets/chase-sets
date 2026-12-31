@@ -9,7 +9,7 @@ import { inForce, postage } from "./ordering-reads";
 import { align, audit, context, count, everywhere, refused } from "./ordering-writes";
 import { tell } from "./ordering-writes-fixtures";
 import { expected } from "./payments-reads";
-import { strike } from "./pricing-writes";
+import { strike } from "./collections-failures";
 
 type Line = Readonly<Record<string, unknown>>;
 type Door = "front" | "back";
@@ -588,7 +588,7 @@ export async function crowds(bench: Bench) {
     ["as it is made", held.committing, true],
   ] as const) {
     const ask = (await make(bench, `one for a host that dies ${name}`, good)).act("retire", { retirementReason: name });
-    await strike(bench, name, ask("native"), kind("ordering.postage-policy.retired"), isStored, context);
+    await strike(bench, context, name, ask("native"), kind("ordering.postage-policy.retired"), isStored);
     if (isStored) await compare.alone(`the other side ${name}`, "typescript", ask("typescript"), "front", 200);
     await align(bench);
     if (!isStored) await version(bench, `asked for again ${name}`, 2, ask);

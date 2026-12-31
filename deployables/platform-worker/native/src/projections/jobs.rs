@@ -2,7 +2,7 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, which of its contexts' appends notify the wake relay, and the binding of
 //! every context it reads and writes.
-use crate::{dispatchers, durable_jobs, import_batches, retention, work_signals};
+use crate::{dispatchers, durable_jobs, import_batches, realtime_outbox, retention, work_signals};
 use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
 use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
 use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
@@ -58,6 +58,7 @@ use chase_sets_projection_runner::postgres::{
     sweeps::Done,
 };
 use chase_sets_settlement_liability_runner::postgres as liability;
+use chase_sets_settlement_payout_check_runner::postgres as payouts;
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -112,7 +113,8 @@ macro_rules! jobs {
     };
 }
 
-// The name is the runner's own schedule name, which the registry's test checks.
+// The name is the runner's own schedule name, which the registry's test checks. The realtime
+// outbox clean-ups have no incumbent in the worker: the platform API has their work on a timer.
 jobs! {
     "marketplace.seller-availability-restore-sweep" => seller_availability::run_restores, Restores;
     "marketplace.seller-away-window-start-sweep" => seller_availability::run_away_starts, AwayStarts;
@@ -127,6 +129,8 @@ jobs! {
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds, FURTHER;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
     "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
+    "settlement.payout-reconciliation" => payouts::run_payout_reconciliation, PayoutReconciliation, FURTHER;
+    "job:settlement.payout-reconciliation-jobs.lane-1" => payouts::run_requested_payouts, RequestedPayouts;
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
     "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
@@ -151,6 +155,7 @@ jobs! {
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, FURTHER;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
@@ -179,6 +184,11 @@ jobs! {
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
+    "catalog.realtime-outbox-cleanup" => realtime_outbox::run_catalog, Catalog;
+    "discovery.realtime-outbox-cleanup" => realtime_outbox::run_discovery, Discovery;
+    "marketplace.realtime-outbox-cleanup" => realtime_outbox::run_marketplace, Marketplace;
+    "platform-operations.realtime-outbox-cleanup" => realtime_outbox::run_platform_operations, PlatformOperations;
+    "pricing.realtime-outbox-cleanup" => realtime_outbox::run_pricing, Pricing;
     "auth.agent-grant-revocation-recovery" => revocations::run_revocation_recovery, RevocationRecovery, FURTHER;
     "auth.agent-webhook-dispatcher" => webhooks::run_webhook_dispatch, WebhookDispatch, FURTHER;
     "auth.notification-dispatcher" => dispatchers::run_auth, Auth, FURTHER;
@@ -202,6 +212,8 @@ pub use feedback::address_team;
 /// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.
 pub const PAID: &[&str] = &[
     "settlement.liability-reconciliation",
+    "settlement.payout-reconciliation",
+    "job:settlement.payout-reconciliation-jobs.lane-1",
     "ordering.payment-deadline-sweep",
     "payments.reconciliation",
     "payments.wallet-funding-reconciliation",
@@ -209,14 +221,17 @@ pub const PAID: &[&str] = &[
 pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
 pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 
-/// The job that settles wallet fundings, and the group that turns them into added
-/// funds. The worker says with either whether Settlement holds added funds
-/// (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
-pub const FUNDING: &str = "payments.wallet-funding-reconciliation";
+/// The job that settles wallet fundings, the group that turns them into added funds and
+/// the job that applies those the group kept. The worker says with any of them whether
+/// Settlement holds added funds (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
+pub const FUNDED: &[&str] = &[
+    "settlement.payout-reconciliation",
+    "payments.wallet-funding-reconciliation",
+];
 pub const PREPAID_BALANCE: &str = "NATIVE_PREPAID_BALANCE";
 pub const FUNDING_GROUP: &str = "funding-source";
 
-/// Says it to both, once. Whether this was the first time.
+/// Says it to both runners, once. Whether this was the first time.
 pub fn prepaid_balance(on: bool) -> bool {
     wallet_fundings::prepaid_balance(on)
         && chase_sets_settlement_wallet_funding_source_runner::postgres::prepaid_balance(on)
@@ -230,6 +245,7 @@ pub const POSTAL: &[&str] = &[
     "fulfillment.return-label-purchase-reconciliation",
     "fulfillment.support-return-labels",
     "fulfillment.postage-label-void-reconciliation",
+    "fulfillment.channel-label-purchase-reconciliation",
     "fulfillment.postage-operation-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";

@@ -49,6 +49,15 @@ const selectedOptions = [
   { dimensionId: "grading_company", optionId: "psa" },
 ];
 
+const recorded = {
+  catalogItemId: "cat_graded_card_host_port",
+  productId: "cat_graded_card_host_port::form:graded|grading_company:psa",
+  storageLocationId: "loc_graded_card_host_port",
+  totalQuantity: 1,
+  acquisitionCostAmount: null,
+  acquisitionCostCurrencyCode: null,
+};
+
 /** The `inventory.item.created` row Inventory's event store returns for the item's first stream version. */
 function createdRow(accountId: string) {
   return {
@@ -60,7 +69,7 @@ function createdRow(accountId: string) {
     stream_context_name: "inventory",
     stream_category: "item",
     event_type: "inventory.item.created",
-    payload: { itemId: "inv_graded_card_host_port", accountId, selectedOptions, gradedCard },
+    payload: { itemId: "inv_graded_card_host_port", accountId, ...recorded, selectedOptions, gradedCard },
     metadata: {},
     occurred_at: "2026-11-01T00:00:00.000Z",
     recorded_at: "2026-11-01T00:00:00.000Z",
@@ -76,7 +85,7 @@ function createdRow(accountId: string) {
 describe("marketplace-graded-card-inventory-host-port", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("passes Marketplace an authority that reads the item's details and selection from its first event in the Inventory pool", async () => {
+  it("passes Marketplace an authority that reads what an item's own stream records in the Inventory pool", async () => {
     const pools = createPools("public");
     try {
       const inventoryQuery = vi
@@ -106,7 +115,7 @@ describe("marketplace-graded-card-inventory-host-port", () => {
 
       await expect(
         authority.resolve({ accountId: "acc_owner", inventoryItemId: "inv_graded_card_host_port" }),
-      ).resolves.toEqual({ gradedCard, selectedOptions });
+      ).resolves.toEqual({ ...recorded, gradedCard, selectedOptions, streamVersion: 1 });
       await expect(
         authority.resolve({ accountId: "acc_other", inventoryItemId: "inv_graded_card_host_port" }),
       ).resolves.toBeNull();
@@ -114,7 +123,7 @@ describe("marketplace-graded-card-inventory-host-port", () => {
       expect(inventoryQuery).toHaveBeenCalledTimes(2);
       for (const [sql, values] of inventoryQuery.mock.calls) {
         expect(sql).toContain("FROM event_store_events");
-        expect(values).toEqual(["inventory.item-inv_graded_card_host_port", 1, 1]);
+        expect(values?.[0]).toBe("inventory.item-inv_graded_card_host_port");
       }
     } finally {
       await closePlatformApiPools(pools);

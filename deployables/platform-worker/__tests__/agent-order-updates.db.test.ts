@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { module as authModule } from "@chase-sets/auth";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
-import { bootstrapContextDatabase, createSubscriptionRunner } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -83,7 +87,8 @@ describeDb("order updates for agent platforms while Ordering's pages rebuild", (
     append("payments", `payments.payment-${refundId}`, ["payments.refund-issued", { refundId, orderIds }]);
 
   function runners(read: Pick<Pools, "ordering" | "fulfillment"> = pools) {
-    const services = authModule.createServices(pools.auth, {
+    // The worker host wraps each context pool before building its services, and hands its other ports the plain pool.
+    const services = authModule.createServices(createProjectionAwarePool(pools.auth), {
       agentWebhookOrderResolvers: createAgentWebhookOrderResolvers({
         ordering: createAgentWebhookOrderLookups(read),
         linkedAuthorizations: pools.identity,

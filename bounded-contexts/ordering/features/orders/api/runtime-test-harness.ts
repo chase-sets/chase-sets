@@ -227,6 +227,11 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
         return { rows: [] };
       }
 
+      // No Listing's quantity is counted here: listing-quantity-claims.db.test.ts covers that.
+      if (sql.includes("ordering_listing_quantit")) {
+        return { rows: [], rowCount: 0 };
+      }
+
       // Order Capacity enforcement (m127): the standalone capacity-cap and
       // open-claims-count lookups (order-capacity.ts) are unrelated to
       // supply-candidate resolution and must be checked before the supply

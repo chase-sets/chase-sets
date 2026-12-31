@@ -1,11 +1,28 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_projection_runner::postgres::append::commit_wakes;
+use chase_sets_projection_runner::postgres::{
+    append::commit_wakes,
+    contexts,
+    job::{JobPass, Schedule},
+    steps::{Steps, run_steps_fenced},
+};
 use chase_sets_settlement_wallet_funding_source_runner::postgres::*;
 use serde_json::Value;
-use std::io::{self, Read, Write};
+use std::{
+    io::{self, Read, Write},
+    num::NonZeroU32,
+    time::Duration,
+};
 use url::Url;
 
 const DB: &str = "settlement_wallet_funding_source_runner_parity";
+/// Stands in for the job of Settlement's that applies kept facts.
+const SCHEDULED: Schedule = Schedule {
+    name: "settlement.kept-funding-parity",
+    target: "settlement",
+    statement_seconds: NonZeroU32::new(10).unwrap(),
+    idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
+    pass_timeout: Duration::from_secs(50),
+};
 fn endpoint<'a>(
     v: &'a Value,
     key: &str,
@@ -29,6 +46,43 @@ fn endpoint<'a>(
         schema,
         database_comment: Some(comment),
     })
+}
+/// A pass of a scheduled job that does nothing else, and how many accounts came to what.
+async fn scheduled(endpoints: Endpoints<'_>, owner: &str) -> Option<String> {
+    if !contexts::keep([("payments", endpoints.source)]) {
+        return None;
+    }
+    let mut settled = Vec::new();
+    let work = async |steps: &mut Steps<'_>| {
+        settled = catch_up_kept(steps, "100", Duration::from_secs(40)).await?;
+        let (due, ran, acted) = (0, 0, 0);
+        Ok(JobPass::Ran { due, ran, acted }.into())
+    };
+    let pass = run_steps_fenced(
+        &SCHEDULED,
+        1,
+        endpoints.target,
+        endpoints.control,
+        owner,
+        work,
+    );
+    if !matches!(pass.await.ok()?.pass, JobPass::Ran { .. }) {
+        return Some("kept refused".into());
+    }
+    let of = |came| settled.iter().filter(|(_, c)| *c == came).count();
+    let mut receipt = "kept".to_owned();
+    for (count, word) in [
+        (of(CaughtUp::Applied(true)), "applied"),
+        (of(CaughtUp::Applied(false)), "idle"),
+        (of(CaughtUp::Held), "held"),
+        (of(CaughtUp::Waits), "waiting"),
+        (of(CaughtUp::Unavailable), "unavailable"),
+    ] {
+        if count > 0 {
+            receipt += &format!(" {count} {word}");
+        }
+    }
+    Some(receipt)
 }
 async fn probe(data: Value) -> Option<String> {
     let marker = data.get("marker")?.as_str()?;
@@ -86,6 +140,9 @@ async fn probe(data: Value) -> Option<String> {
             Err(_) => "retry refused",
         };
         return Some(receipt.into());
+    }
+    if data.get("step").and_then(Value::as_str) == Some("scheduled") {
+        return scheduled(endpoints()?, owner).await;
     }
     let request = match data.get("step").and_then(Value::as_str) {
         Some("recover") => Some(Request::Recover),

@@ -5,13 +5,14 @@
 use crate::{
     cases, endings, flows,
     list::{Row, counted, not_found},
-    policies::{self, Policy},
+    policies::Policy,
 };
 use chase_sets_api_mounts::{
     Answer, Failed, Page, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, now};
+use chase_sets_policy_documents::reads;
 use chase_sets_support_request_page_runner::{
     Stop,
     value::{Js, fields, is, list, member, truthy},
@@ -213,7 +214,7 @@ pub async fn requests(
 
 /// `GET /support-requests/flows`
 pub async fn kinds(db: &Pool) -> Result<Answer, Failed> {
-    Ok(match policies::in_force(db, Policy::Deadlines).await? {
+    Ok(match reads::in_force(db, Policy::Deadlines).await? {
         Ok(hours) => Answer::ok(json!({ "items": flows::all(&hours)? })),
         Err(refusal) => refusal,
     })
@@ -236,7 +237,7 @@ pub async fn detail(db: &Pool, id: &str, account: &str) -> Result<Answer, Failed
     let at = cases::millis(&now())?;
     let row = narrowed(cases::compatible(row, at)?, party);
     let mut request = whole(&row, party, at).map_err(unread)?;
-    let hours = match policies::in_force(db, Policy::Deadlines).await? {
+    let hours = match reads::in_force(db, Policy::Deadlines).await? {
         Ok(hours) => hours,
         Err(refusal) => return Ok(refusal),
     };

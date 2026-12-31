@@ -367,6 +367,31 @@ fn an_item_keeps_its_picture_when_the_next_one_is_refused() {
 }
 
 #[test]
+fn an_item_keeps_the_picture_an_operator_chose() {
+    let known = json!(["https://images.scrydex.com/1.png"]);
+    let mut world = naming(&known);
+    let made = |name: &str| Ok(Some(picture(name)));
+    told(run_with(&mut world, &[], &made("a"), 9));
+    let (stream, _) = made_of(&world);
+    for urls in [json!([ELSEWHERE]), json!([])] {
+        let shows = json!({ "imageUrls": ["https://a.test/1"] });
+        world.add(&stream, item::IMAGES_SET, shows);
+        world.add(&stream, item::IMAGES_SET, json!({ "imageUrls": urls }));
+        let before = shown(&world);
+        // Nobody is asked for one, so nothing can go wrong with it.
+        let none = Err("fetch failed".into());
+        let told = told(run_task(&mut world, &REAPPLY, &[], &none, 9));
+        assert_eq!(told.status, "reapplied", "{}", told.value);
+        assert_eq!(shown(&world), before);
+    }
+    // One that is given back a picture of its own gets the next one.
+    let shows = json!({ "imageUrls": ["https://a.test/1"] });
+    world.add(&stream, item::IMAGES_SET, shows);
+    told(run_task(&mut world, &REAPPLY, &[], &made("b"), 9));
+    assert_eq!(shown(&world)[1], json!([picture("b")]));
+}
+
+#[test]
 fn a_plan_goes_on_with_its_own_picture() {
     let mut whole = world();
     whole.streams.get_mut(RECORD).unwrap()[0].payload["normalized"] = facts(CARD);

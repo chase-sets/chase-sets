@@ -33,12 +33,6 @@ function canManageSession(actor: ResolvedActor, session: SessionRecord) {
   return actsAsPlatformAdmin(actor) || actor.sessionId === session.session_id || actor.userId === session.user_id;
 }
 
-function requireSessionAccess(actor: ResolvedActor, session: SessionRecord) {
-  if (!canManageSession(actor, session)) {
-    throw new Error("The authenticated actor cannot manage this session.");
-  }
-}
-
 function readRequiredString(args: Readonly<Record<string, unknown>>, key: string) {
   const value = readOptionalString(args, key);
   if (!value) {
@@ -50,10 +44,9 @@ function readRequiredString(args: Readonly<Record<string, unknown>>, key: string
 async function loadManagedSession(services: SessionServices, actor: ResolvedActor | null, sessionId: string) {
   const scopedActor = requirePermission(actor, "security.manage");
   const session = await services.getSession(sessionId);
-  if (!session) {
+  if (!session || !canManageSession(scopedActor, session)) {
     throw new Error("Session not found.");
   }
-  requireSessionAccess(scopedActor, session);
   return { actor: scopedActor, session };
 }
 
@@ -92,12 +85,15 @@ export function createAuthSessionMcpHandlers(services: SessionServices): AuthSes
 
   const switchSessionAccount: McpToolHandler = async ({ actor, arguments: args }) => {
     const sessionId = readRequiredString(args, "sessionId");
-    const accountId = readRequiredString(args, "accountId");
+    const accountId = parseTypedId(readRequiredString(args, "accountId"), "acc");
 
-    const { actor: scopedActor } = await loadManagedSession(services, actor, sessionId);
+    const { actor: scopedActor, session } = await loadManagedSession(services, actor, sessionId);
+    if (!(await services.isActiveMember(session.user_id, accountId))) {
+      throw new Error("Session cannot switch to an unavailable account.");
+    }
     const result = await services.commandHandler({
       streamId: toSessionStreamId(sessionId),
-      command: { type: "SwitchSessionAccount", accountId: parseTypedId(accountId, "acc") },
+      command: { type: "SwitchSessionAccount", accountId },
       context: createActorEventStoreContext(scopedActor),
     });
 

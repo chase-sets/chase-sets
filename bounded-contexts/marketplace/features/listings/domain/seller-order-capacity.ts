@@ -66,8 +66,12 @@ function normalizeAccountId(accountId: string) {
   return normalized;
 }
 
+/** The most open orders a seller can set: what the read models can store. */
+export const MAX_ORDER_CAPACITY = 2_147_483_647;
+
 function normalizeMaxOpenOrders(value: number) {
   assert(Number.isInteger(value) && value >= 1, "Order capacity must be a whole number of at least 1.");
+  assert(value <= MAX_ORDER_CAPACITY, `Order capacity must be at most ${MAX_ORDER_CAPACITY}.`);
   return value;
 }
 

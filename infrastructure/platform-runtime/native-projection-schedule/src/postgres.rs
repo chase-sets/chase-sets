@@ -22,7 +22,9 @@ use tokio::time::timeout;
 use tokio_postgres::types::{FromSql, ToSql, Type};
 use tokio_postgres::{Client, Row};
 
-/// What the read of a whole context may take, with the wait for its connection.
+/// What the read of a whole context may take, with the wait for its connection. The server
+/// gets the same limit for each statement: one whose caller has gone would otherwise run or
+/// wait on there, for as long as it takes, with every lock it has.
 const TICK_LIMIT: Duration = Duration::from_secs(5);
 /// The same for one step of a turn.
 const STEP_LIMIT: Duration = Duration::from_secs(10);
@@ -73,15 +75,16 @@ impl<'a> Pooled<'a> {
     async fn with<T>(
         &self,
         limit: Duration,
-        work: impl AsyncFnOnce(&Client) -> Result<T, Failure>,
+        work: impl AsyncFnOnce(&Session<'_>) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
         timeout(limit, async {
             let mut kept = self.kept.lock().await;
             let connection = match kept.take().filter(|kept| !kept.driver.is_finished()) {
                 Some(connection) => connection,
-                None => self.open().await?,
+                None => self.open(limit).await?,
             };
-            let done = work(connection.db.client()).await?;
+            let client = connection.db.client();
+            let done = work(&Session { client, limit }).await?;
             *kept = Some(connection);
             Ok(done)
         })
@@ -89,7 +92,7 @@ impl<'a> Pooled<'a> {
         .unwrap_or(Err(Cause::Deadline.into()))
     }
 
-    async fn open(&self) -> Result<Connection, Failure> {
+    async fn open(&self, limit: Duration) -> Result<Connection, Failure> {
         let opened = connect(self.address.url).await;
         let (db, driver) = opened.map_err(|error| Failure::from(cause(&error)))?;
         let connection = Connection {
@@ -98,8 +101,9 @@ impl<'a> Pooled<'a> {
                 let _ = driver.await;
             }),
         };
+        let client = connection.db.client();
         let here = query(
-            connection.db.client(),
+            &Session { client, limit },
             "SELECT current_database()::text = $1 AND current_user::text = $2",
             &[
                 (&self.address.database, Type::TEXT),
@@ -143,8 +147,46 @@ fn failure(error: tokio_postgres::Error) -> Failure {
     }
 }
 
-async fn query(client: &Client, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, Failure> {
-    client.query_typed(sql, params).await.map_err(failure)
+/// A connection, and how long the server may work on one statement of its present caller.
+struct Session<'c> {
+    client: &'c Client,
+    limit: Duration,
+}
+
+/// Opens a transaction in which the server ends what takes longer than this. A pooler gives
+/// the server connection to somebody else after it, so the limit must end with it.
+fn begin(limit: Duration) -> String {
+    let ms = limit.as_millis().max(1);
+    format!(
+        "BEGIN; SET LOCAL statement_timeout={ms}; SET LOCAL idle_in_transaction_session_timeout={ms}"
+    )
+}
+
+impl Session<'_> {
+    /// One statement in a transaction of its own. All three messages leave together, so this
+    /// costs no more round trips than the statement alone.
+    async fn alone<T>(
+        &self,
+        statement: impl Future<Output = Result<T, tokio_postgres::Error>>,
+    ) -> Result<T, Failure> {
+        let begin = begin(self.limit);
+        // In this order: each sends its message when it is first polled.
+        let (begun, done, ended) = tokio::join!(
+            biased;
+            self.client.batch_execute(&begin),
+            statement,
+            self.client.batch_execute("COMMIT"),
+        );
+        begun.map_err(failure)?;
+        let done = done.map_err(failure)?;
+        // After a statement that succeeded, PostgreSQL has no reason to answer ROLLBACK.
+        ended.map_err(failure)?;
+        Ok(done)
+    }
+}
+
+async fn query(db: &Session<'_>, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, Failure> {
+    db.alone(db.client.query_typed(sql, params)).await
 }
 
 fn cell<'r, T: FromSql<'r>>(row: &'r Row, i: usize) -> Result<T, Failure> {
@@ -185,6 +227,7 @@ impl<'a> Context<'a> {
             statement: rows_statement(schema),
             events: format!("\"{schema}\".event_store_events"),
             restore: RESTORE
+                .replace("{applied}", APPLIED)
                 .replace("INTO event_", &format!("INTO \"{schema}\".event_"))
                 .replace("FROM event_", &format!("FROM \"{schema}\".event_")),
             recent: format!(
@@ -215,9 +258,9 @@ impl<'a> Context<'a> {
             .collect();
         let rows = self
             .pooled
-            .with(limit, async |client| {
+            .with(limit, async |db| {
                 query(
-                    client,
+                    db,
                     &self.statement,
                     &[
                         (&self.name, Type::TEXT),
@@ -239,18 +282,18 @@ impl<'a> Context<'a> {
     /// may read up to. None when one of them takes longer than `patience`. Behind a pool of
     /// one that wait keeps every other client of the pool waiting, the API's too.
     pub async fn head(&self, patience: Duration) -> Result<Option<i64>, Failure> {
-        let fenced = async |client: &Client| self.fenced(client, patience).await;
+        let fenced = async |db: &Session<'_>| self.fenced(db, patience).await;
         self.pooled.with(patience + TICK_LIMIT, fenced).await
     }
 
-    async fn fenced(&self, client: &Client, patience: Duration) -> Result<Option<i64>, Failure> {
+    async fn fenced(&self, db: &Session<'_>, patience: Duration) -> Result<Option<i64>, Failure> {
         let patience = format!("{}ms", patience.as_millis());
         let params: [Param<'_>; 3] = [
             (&APPEND_FENCE, Type::TEXT),
             (&self.events, Type::TEXT),
             (&patience, Type::TEXT),
         ];
-        let rows = match query(client, HEAD, &params).await {
+        let rows = match query(db, HEAD, &params).await {
             Err(failure) if failure.code.as_deref() == Some(LOCK_NOT_AVAILABLE) => return Ok(None),
             rows => rows?,
         };
@@ -268,8 +311,8 @@ impl<'a> Context<'a> {
         let positions: [Param<'_>; 2] = [(&after, Type::INT8), (&through, Type::INT8)];
         let rows = self
             .pooled
-            .with(TICK_LIMIT, async |client| {
-                query(client, &self.recent, &positions).await
+            .with(TICK_LIMIT, async |db| {
+                query(db, &self.recent, &positions).await
             })
             .await?;
         let last = rows.iter().map(|row| Ok((cell(row, 0)?, cell(row, 1)?)));
@@ -314,8 +357,8 @@ impl<'a> Context<'a> {
             (&generation, Type::INT8),
             (&ADVANCE_PATIENCE, Type::TEXT),
         ];
-        let moved = self.pooled.with(STEP_LIMIT, async |client| {
-            match query(client, &self.advance, &params).await {
+        let moved = self.pooled.with(STEP_LIMIT, async |db| {
+            match query(db, &self.advance, &params).await {
                 Err(failure) if failure.code.as_deref() == Some(LOCK_NOT_AVAILABLE) => Ok(0),
                 rows => Ok(rows?.len()),
             }
@@ -326,8 +369,8 @@ impl<'a> Context<'a> {
     /// Writes back the marker a crash truncated from a checkpoint still at 0.
     pub async fn restore_zero_marker(&self, checkpoint: &str) -> Result<(), Failure> {
         self.pooled
-            .with(STEP_LIMIT, async |client| {
-                query(client, &self.restore, &[(&checkpoint, Type::TEXT)])
+            .with(STEP_LIMIT, async |db| {
+                query(db, &self.restore, &[(&checkpoint, Type::TEXT)])
                     .await
                     .map(drop)
             })
@@ -367,7 +410,7 @@ fn parsed(rows: &[Cells], groups: &[&Group]) -> Option<ContextRows> {
                 .members
                 .iter()
                 .map(|member| {
-                    let [position, marker, owner, token, blocked, poison] =
+                    let [position, marker, owner, token, blocked, poison, emptied] =
                         find("member", member.checkpoint)?
                     else {
                         return None;
@@ -379,6 +422,7 @@ fn parsed(rows: &[Cells], groups: &[&Group]) -> Option<ContextRows> {
                         token: number(token)?,
                         blocked: number(blocked)??,
                         poison: number(poison)??,
+                        emptied: emptied.as_deref()?.parse().ok()?,
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -400,6 +444,9 @@ fn parsed(rows: &[Cells], groups: &[&Group]) -> Option<ContextRows> {
 /// rebuild and a pass's receipt need besides. Every table is named with its schema, since
 /// the session has no search path of its own.
 fn rows_statement(schema: &str) -> String {
+    let applied = APPLIED
+        .replace("FROM event_", &format!("FROM \"{schema}\".event_"))
+        .replace("$1", "named.checkpoint");
     format!(
         "SELECT 'head' AS kind, '' AS name, ARRAY[COALESCE(pg_sequence_last_value(pg_get_serial_sequence('\"{schema}\".event_store_events', 'global_position')::regclass), 0)::text] AS cells \
          UNION ALL \
@@ -410,7 +457,8 @@ fn rows_statement(schema: &str) -> String {
          UNION ALL \
          SELECT 'member', named.checkpoint, ARRAY[checkpoint.last_global_position::text, recovery.last_global_position::text, checkpoint.lease_owner_id::text, checkpoint.lease_fencing_token::text, \
          (SELECT count(*) FROM \"{schema}\".event_projection_blocked_streams WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text, \
-         (SELECT count(*) FROM \"{schema}\".event_projection_poison_events WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text] \
+         (SELECT count(*) FROM \"{schema}\".event_projection_poison_events WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text, \
+         (CASE WHEN COALESCE(checkpoint.last_global_position, 0) = 0 AND recovery.last_global_position IS NULL THEN {applied} ELSE false END)::text] \
          FROM unnest($3) AS named(checkpoint) \
          LEFT JOIN \"{schema}\".event_subscription_checkpoints AS checkpoint ON checkpoint.checkpoint_key = named.checkpoint \
          LEFT JOIN \"{schema}\".event_projection_recovery_markers AS recovery ON recovery.projection_kind = 'subscription' AND recovery.projection_key = named.checkpoint"
@@ -419,7 +467,7 @@ fn rows_statement(schema: &str) -> String {
 
 const APPEND_FENCE: &str = "-8041932795057830931";
 const LOCK_NOT_AVAILABLE: &str = "55P03";
-/// The fence is held for the statement alone, and so is the limit of the wait for it.
+/// The fence is held for the statement's own transaction alone, and so is the limit of the wait for it.
 const HEAD: &str = "WITH patience AS MATERIALIZED (SELECT set_config('lock_timeout', $3, true)), append_fence AS MATERIALIZED (
        SELECT pg_advisory_xact_lock($1::bigint) FROM patience
      )
@@ -428,15 +476,28 @@ const HEAD: &str = "WITH patience AS MATERIALIZED (SELECT set_config('lock_timeo
               0
             )::text AS head
      FROM append_fence";
-/// It only ever inserts, and only at 0, so a caller without the group's lease cannot vouch
-/// for a checkpoint that has moved.
+/// Whether any event was applied: one entry of an index, where EXISTS can scan the ledger.
+const APPLIED: &str = "(
+      SELECT application.updated_at
+      FROM event_subscription_applications AS application
+      WHERE application.projection_key = $1 AND application.status = 'applied'
+      ORDER BY application.updated_at
+      LIMIT 1
+    ) IS NOT NULL";
+/// It only ever inserts, and never once the checkpoint has moved or an event was applied, so
+/// a caller without the group's lease cannot vouch for rows a crash emptied.
 const RESTORE: &str = "INSERT INTO event_projection_recovery_markers (
        projection_kind, projection_key, last_global_position, updated_at
      )
-     SELECT 'subscription', checkpoint_key, last_global_position, now()
-     FROM event_subscription_checkpoints
-     WHERE checkpoint_key = $1 AND last_global_position = 0
-     FOR UPDATE
+     WITH checkpoint AS MATERIALIZED (
+       SELECT last_global_position
+       FROM event_subscription_checkpoints
+       WHERE checkpoint_key = $1
+       FOR UPDATE
+     )
+     SELECT 'subscription', $1::text, 0, now()
+     WHERE NOT EXISTS (SELECT 1 FROM checkpoint WHERE last_global_position > 0)
+       AND NOT ({applied})
      ON CONFLICT (projection_kind, projection_key) DO NOTHING";
 
 /// All of the group's checkpoints and their markers, or none. The generation is locked first,
@@ -665,11 +726,8 @@ impl<'a> Control<'a> {
             position,
         };
         self.pooled
-            .with(STEP_LIMIT, async |client| {
-                let mut transaction = Transaction {
-                    client,
-                    open: false,
-                };
+            .with(STEP_LIMIT, async |db| {
+                let mut transaction = Transaction { db, open: false };
                 record_poll_checkpoint_ready(&mut transaction, checkpoint, now_ms, || true)
                     .await
                     .map(drop)
@@ -696,8 +754,8 @@ impl<'a> Control<'a> {
     /// Whether the statement returned a row.
     async fn any(&self, sql: &str, params: &[Param<'_>]) -> Result<bool, Failure> {
         self.pooled
-            .with(STEP_LIMIT, async |client| {
-                Ok(!query(client, sql, params).await?.is_empty())
+            .with(STEP_LIMIT, async |db| {
+                Ok(!query(db, sql, params).await?.is_empty())
             })
             .await
     }
@@ -718,9 +776,9 @@ impl<'a> Control<'a> {
         WorkerLease::acquire(request, async |sql, [name, owner, ttl], metadata| {
             let metadata = metadata.to_string();
             self.pooled
-                .with(STEP_LIMIT, async |client| {
+                .with(STEP_LIMIT, async |db| {
                     let rows = query(
-                        client,
+                        db,
                         sql,
                         &[
                             (&name, Type::TEXT),
@@ -767,19 +825,14 @@ impl Leases for Control<'_> {
     async fn renew(&self, held: &WorkerLease, ttl_ms: u64) -> Result<bool, Failure> {
         held.renew(ttl_ms, async |sql, [name, owner], token, ttl| {
             self.pooled
-                .with(STEP_LIMIT, async |client| {
-                    client
-                        .execute_typed(
-                            sql,
-                            &[
-                                (&name, Type::TEXT),
-                                (&owner, Type::TEXT),
-                                (&token, Type::INT8),
-                                (&ttl, Type::TEXT),
-                            ],
-                        )
-                        .await
-                        .map_err(failure)
+                .with(STEP_LIMIT, async |db| {
+                    let params: [Param<'_>; 4] = [
+                        (&name, Type::TEXT),
+                        (&owner, Type::TEXT),
+                        (&token, Type::INT8),
+                        (&ttl, Type::TEXT),
+                    ];
+                    db.alone(db.client.execute_typed(sql, &params)).await
                 })
                 .await
         })
@@ -813,8 +866,8 @@ impl Leases for Control<'_> {
             (&owner, Type::TEXT),
         ];
         self.pooled
-            .with(STEP_LIMIT, async |client| {
-                let rows = query(client, HELD_BY_OTHER, &params).await?;
+            .with(STEP_LIMIT, async |db| {
+                let rows = query(db, HELD_BY_OTHER, &params).await?;
                 rows.first().map_or(Ok(None), |row| cell(row, 0))
             })
             .await
@@ -913,7 +966,7 @@ fn now_ms() -> i64 {
 
 /// One readiness write. Any failure costs the connection, and with it the transaction.
 struct Transaction<'c> {
-    client: &'c Client,
+    db: &'c Session<'c>,
     open: bool,
 }
 
@@ -946,11 +999,13 @@ impl Transaction<'_> {
                 }
             })
             .collect();
-        query(self.client, sql, &params).await
+        let ran = self.db.client.query_typed(sql, &params).await;
+        ran.map_err(failure)
     }
 
     async fn end(&mut self, sql: &str) -> Result<(), Failure> {
-        self.client.batch_execute(sql).await.map_err(failure)?;
+        let ended = self.db.client.batch_execute(sql).await;
+        ended.map_err(failure)?;
         self.open = false;
         Ok(())
     }
@@ -965,7 +1020,8 @@ impl CheckpointReadyTransaction for Transaction<'_> {
 
     async fn begin(&mut self) -> Result<(), Failure> {
         self.open = true;
-        self.client.batch_execute("BEGIN").await.map_err(failure)
+        let begun = self.db.client.batch_execute(&begin(self.db.limit)).await;
+        begun.map_err(failure)
     }
 
     async fn upsert(

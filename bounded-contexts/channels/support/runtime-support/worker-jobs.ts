@@ -160,6 +160,23 @@ export function createChannelsEbayListingStockRunners({
   });
 }
 
+/** Runs where the setting is off too, because it also removes what no longer belongs to a connection. */
+export function createChannelsEbayListingPhotoRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled) return [];
+  const { ebayListingPhotos } = channels;
+  return createDurableJobLaneRunners({
+    workflowName: "channels.ebay-listing-photos",
+    laneCount: 1,
+    runLane: async () => ({
+      processed: await ebayListingPhotos.processListingPhotos(),
+      lastGlobalPosition: "0" as never,
+    }),
+  });
+}
+
 /** Notices what sellers changed on eBay itself. Off, no listing is looked at. */
 export function createChannelsEbayListingComparisonRunners({
   services,
@@ -173,6 +190,25 @@ export function createChannelsEbayListingComparisonRunners({
     createScheduledJobRunner("channels.ebay-listing-comparison", 60_000, controlPlane, () =>
       ebayOutsideChanges.compareListings(),
     ),
+  ];
+}
+
+/** Looks once a day whether every managed listing is as Chase Sets wants it. Off, none is looked at. */
+export function createChannelsListingRecheckRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services" | "controlPlane" | "logger">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.channelListingRecheck.enabled) return [];
+  const { channelListingRecheck } = channels;
+  return [
+    createScheduledJobRunner("channels.listing-recheck", 60_000, controlPlane, async () => {
+      const started = await channelListingRecheck.recheckNext();
+      if (!started) return 0;
+      logger.info("Channel listing check started.", { type: "channels.listing-recheck.started", ...started });
+      return 1;
+    }),
   ];
 }
 

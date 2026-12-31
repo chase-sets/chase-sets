@@ -47,12 +47,13 @@ impl Pair {
     }
 
     fn is_one(&self) -> bool {
-        is_one(&self.provider) && is_one(&self.external)
+        is_one(&self.provider, MOST) && is_one(&self.external, MOST)
     }
 }
 
-fn is_one(text: &str) -> bool {
-    (1..=MOST).contains(&js::length(text))
+/// Whether zod reads it as a text of at most so many characters, which it counts by code points.
+pub fn is_one(text: &str, most: usize) -> bool {
+    (1..=most).contains(&text.chars().count())
 }
 
 /// `PromotionTargetKey`
@@ -68,7 +69,7 @@ impl Key {
     /// `promotionTargetKeySchema`
     pub fn checked(self) -> Result<Self, Refusal> {
         let is_one = match &self {
-            Self::Member(id) => is_one(id),
+            Self::Member(id) => is_one(id, MOST),
             Self::Item(pair) | Self::Product(pair) => pair.is_one(),
         };
         is_one.then_some(self).ok_or(Refusal::plain(INVALID))

@@ -5,8 +5,7 @@ variable "digitalocean_token" {
 
 # Terraform-time Spaces credentials for creating/managing the bucket. These
 # are the existing broad Terraform automation credentials used by every
-# remote-state root; the RUNTIME record reader/writer never uses them — it
-# uses only the dedicated bucket-scoped RELEASE_EVIDENCE_SPACES_* key.
+# remote-state root, not the bucket's own RELEASE_EVIDENCE_SPACES_* key.
 variable "spaces_access_id" {
   type      = string
   sensitive = true

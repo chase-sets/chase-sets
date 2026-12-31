@@ -11,12 +11,14 @@ import {
   carryEbaySoldCounts,
   clearEbayStockCheck,
   readDueEbayStockChecks,
+  readEbayListingStock,
   readManagedEbayListing,
   readStoppedEbayListings,
   recordEbaySoldCount,
   type ManagedEbayListing,
 } from "../read-model/store";
 import { changeEbayOffer, EbayPublicationRefusal, endEbayOffer, readEbayOffer, type LiveEbayOffer } from "./provider";
+import { loggingEbayRefusals } from "./refusal-log";
 
 type Target = Readonly<{ connectionId: string; channelListingId: string }>;
 
@@ -32,7 +34,7 @@ export function createEbayPublicationRuntime(deps: {
   transport?: typeof fetch;
 }) {
   const { environment } = deps.ebayConnection;
-  const transport: typeof fetch = (...request) => (deps.transport ?? globalThis.fetch)(...request);
+  const ebay: typeof fetch = (...request) => (deps.transport ?? globalThis.fetch)(...request);
 
   /**
    * Every attempt reads the listing before changing it and sends only what differs, so any attempt
@@ -102,6 +104,7 @@ export function createEbayPublicationRuntime(deps: {
             publishListing: async () => ({ kind: "rejected", code: "validation" }),
             updatePriceQuantity: (input) =>
               change(input, async (listing, grant) => {
+                const transport = loggingEbayRefusals(ebay, input);
                 let seen = await readEbayOffer(transport, grant, listing.externalOfferId);
                 for (let round = 1; round <= maximumRounds; round += 1) {
                   const offer = seen;
@@ -128,6 +131,7 @@ export function createEbayPublicationRuntime(deps: {
               }),
             delistListing: (input) =>
               change(input, async (listing, grant) => {
+                const transport = loggingEbayRefusals(ebay, input);
                 const gone = (error: unknown) => {
                   if (error instanceof EbayPublicationRefusal && error.code === "not-found") return null;
                   throw error;
@@ -146,6 +150,12 @@ export function createEbayPublicationRuntime(deps: {
                   );
                 } catch (error) {
                   if (!(error instanceof EbayPublicationRefusal && error.code === "validation")) throw error;
+                  // Ending it costs the seller its number, watchers and history, so only a listing with nothing left
+                  // to sell is ended. Any other stays up, and the change is tried again later: soon while its stock is
+                  // not known, because it may be gone.
+                  const stock = await readEbayListingStock(deps.db, listing);
+                  if (stock === "unknown") throw new EbayPublicationRefusal("provider-unavailable");
+                  if (stock === "in-stock") throw error;
                   await endEbayOffer(transport, grant, listing.externalOfferId).catch(gone);
                 }
               }),

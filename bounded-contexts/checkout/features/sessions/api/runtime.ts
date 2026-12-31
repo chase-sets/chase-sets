@@ -50,7 +50,11 @@ import {
   type AddressVerificationDecision,
   type CheckoutAddressVerificationOutcome,
 } from "./address-verification";
-import { commitMetadataFromStoredEvents, createCheckoutSessionEntryServices } from "./session-entry";
+import {
+  commitMetadataFromStoredEvents,
+  createCheckoutSessionEntryServices,
+  refusingTooLargeCart,
+} from "./session-entry";
 import { lookupCheckoutEntryAttempt, type CheckoutEntryAttempt } from "../../command-attempts/api/entry-attempt";
 import type { CheckoutCommandAttemptResult } from "../../command-attempts/api/contracts";
 import { createCheckoutSessionCleanupService, OrderCartCleanupError } from "./session-cleanup";
@@ -356,17 +360,19 @@ export function createCheckoutSessionRuntime(deps: CheckoutSessionRuntimeDeps): 
         context,
       ),
     recordFulfillmentPreview: (params, context) =>
-      applySessionCommandForBuyer(
-        {
-          ...params,
-          command: {
-            type: "RecordFulfillmentPreview",
-            fulfillmentPreviewRevision: params.fulfillmentPreviewRevision,
-            fulfillmentPreviewSnapshot: params.fulfillmentPreviewSnapshot,
-            recordedAt: new Date().toISOString(),
+      refusingTooLargeCart(() =>
+        applySessionCommandForBuyer(
+          {
+            ...params,
+            command: {
+              type: "RecordFulfillmentPreview",
+              fulfillmentPreviewRevision: params.fulfillmentPreviewRevision,
+              fulfillmentPreviewSnapshot: params.fulfillmentPreviewSnapshot,
+              recordedAt: new Date().toISOString(),
+            },
           },
-        },
-        context,
+          context,
+        ),
       ),
     setShippingAddress: async (params, context) => {
       const verification = params.shippingAddress.verification

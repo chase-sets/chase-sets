@@ -84,6 +84,21 @@ deploys.
   with backoff.
 - Run the retention sweeper in each platform API process; advisory locks make
   duplicate sweepers safe.
+- The worker's native host can delete expired patches too, off unless
+  `WORKER_NATIVE_JOBS` names a context's `<context>.realtime-outbox-cleanup` (see
+  [Projection operations](./projection-operations.md)). Both may run at once: they
+  take the same advisory lock, and whoever does not get it deletes nothing. A native
+  pass deletes the oldest patches first, 2,000 to a transaction, until few are left or
+  10 seconds have passed. It waits for no projection: a patch that one holds, or whose
+  topic one is writing to, stays for the next pass. Its log counts transactions
+  (`ran`, and `acted` for those that deleted anything), not patches.
+- Before listing a job, count that context's patches whose `expires_at` has passed;
+  the first passes work through all of them.
+- `REALTIME_BACKGROUND_MAINTENANCE_ENABLED=false` stops the platform API's cleanup for
+  every context at once. Set it only while `/internal/workers/status` shows all five jobs
+  as `native`, and take it back before one of them is handed back.
+- `realtime_projection_outbox_partitions` lists days that nothing reads. The native
+  jobs leave it alone, and it goes with the TypeScript platform API.
 - Keep topic manifests and patch factories in the bounded context that owns the
   read model.
 

@@ -9,9 +9,10 @@ import { after } from "./freshness";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
 import { acted, item, odd, report, theirWords } from "./platform-operations-fixtures";
-import { align, crowd, deaths, dies, gaps, leaves, stored, times } from "./platform-operations-feedback";
+import { align, crowd, dies, gaps, leaves, stored } from "./platform-operations-feedback";
 import { operator, paths, type Line } from "./platform-operations-reads";
 import { ago, day, hour } from "./times";
+import { deaths, times } from "./writes";
 
 type Told = Readonly<{ id: string; recordedAt: string }>;
 type Kind = "listing" | "review" | "account-profile";
@@ -194,7 +195,7 @@ const wishes = {
 } as const satisfies Readonly<Record<Kind, readonly string[]>>;
 
 /** The position of the last event of the native side. */
-const last = async ({ databases }: Bench) => {
+export const last = async ({ databases }: Bench) => {
   const sql = "SELECT max(global_position)::text AS last FROM event_store_events";
   return Number((await databases.on("native", context).query<{ last: string }>(sql)).rows[0]!.last);
 };

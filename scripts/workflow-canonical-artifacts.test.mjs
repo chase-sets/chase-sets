@@ -80,23 +80,6 @@ node ./producer.mjs --out="\${GITHUB_WORKSPACE}/evidence/equals.json"`),
     ]);
   });
 
-  it("pairs the trusted-checkout merge qualification candidate with its exact fail-closed upload (#8026)", () => {
-    const file = ".github/workflows/platform-pr.yml";
-    const workflow = readFileSync(resolve(file), "utf8");
-    const outPath = "artifacts/merge-qualification-candidate/candidate.json";
-    const candidate = (source) =>
-      checkWorkflowCanonicalArtifacts(source, { workflowFile: file }).surfaces.filter(
-        (surface) => surface.outPath === outPath,
-      );
-
-    expect(candidate(workflow)).toEqual([
-      expect.objectContaining({ outPath, uploadPath: outPath, missingFileBehavior: "error" }),
-    ]);
-    const relativeOut = workflow.replace(`--out "$GITHUB_WORKSPACE/${outPath}"`, `--out "${outPath}"`);
-    expect(relativeOut).not.toBe(workflow);
-    expect(candidate(relativeOut)).toEqual([]);
-  });
-
   it("guards the historical registry path as one exact validated canonical payload", () => {
     const result = checkWorkflowCanonicalArtifacts(registryWorkflow, { workflowFile: registryWorkflowFile });
 
@@ -216,9 +199,6 @@ jobs:
       coverageRegressions: [],
       playwrightUploadFenceRegressions: [],
     });
-    expect(
-      current.findings.filter((finding) => /platform-merge-qualification(?:-observer)?\.yml/.test(finding.message)),
-    ).toEqual([]);
     const idleDraftRecord = {
       workflowFile: ".github/workflows/platform-preview-cleanup.yml",
       outPath: "artifacts/release-health/platform-preview-idle-drafts.json",
@@ -243,12 +223,6 @@ jobs:
         expect.objectContaining({
           workflowFile: ".github/workflows/platform-production.yml",
           outPath: "artifacts/release-health/production-kubernetes-deployment-transition.json",
-        }),
-        expect.objectContaining({
-          workflowFile: ".github/workflows/platform-pr.yml",
-          outPath: "artifacts/merge-qualification-candidate/candidate.json",
-          uploadPath: "artifacts/merge-qualification-candidate/candidate.json",
-          missingFileBehavior: "error",
         }),
         // Each environment's activation and in-run replay are validated before the status directory upload.
         ...["staging", "production"].flatMap((environment) =>

@@ -192,7 +192,8 @@ it.skipIf(!settings)(
           await native.query(`SELECT search_embedding=array_fill(0.25::real,ARRAY[1024])::halfvec(1024) AND embedding_model='fixture'
       AND embedding_updated_at='2025-01-01T00:00:00Z' AS retained,visible_quantity FROM discovery_search_items WHERE catalog_item_id='card'`)
         ).rows,
-      ).toEqual([{ retained: true, visible_quantity: 3 }]);
+        // The quantity is counted again from the item's listings, and it has none.
+      ).toEqual([{ retained: true, visible_quantity: null }]);
       expect(
         (await native.query("SELECT category_ids FROM discovery_search_catalog_items WHERE catalog_item_id='card'"))
           .rows,

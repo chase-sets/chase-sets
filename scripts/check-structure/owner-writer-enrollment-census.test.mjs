@@ -94,7 +94,11 @@ describe("owner writer enrollment census", () => {
     expect(manifest.keys).toContain("session/<sessionId>");
     const tokens = manifest.writers.filter((row) => row.sink === "session SQL");
     expect(tokens.map((row) => row.symbol)).toContain("upsertSessionToken");
-    expect(tokens.every((row) => row.disposition === "enrolled")).toBe(true);
+    // Moving an expiry earlier is the one token write outside the closure: the Session's own ending follows it.
+    const outside = tokens.filter((row) => row.disposition !== "enrolled");
+    expect(outside.map((row) => [row.symbol, row.disposition, Boolean(row.foldTest)])).toEqual([
+      ["stopOtherSignIns", "excluded", true],
+    ]);
     const projections = manifest.writers.filter(
       (row) => row.file === "bounded-contexts/auth/features/sessions/read-model/projection.ts",
     );

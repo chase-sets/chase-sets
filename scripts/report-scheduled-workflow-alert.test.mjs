@@ -161,7 +161,7 @@ describe("report scheduled workflow alert action", () => {
 
 const reporterAction = "./.github/actions/report-scheduled-workflow-alert";
 const callerCases = [
-  { file: "platform-ci-flake-digest.yml", producers: ["digest"], schedules: ["0 15 * * 1"] },
+  { file: "platform-ci-flake-digest.yml", producers: ["digest"], schedules: ["23 15 * * *"] },
   {
     file: "platform-coverage.yml",
     producers: ["coverage-fast", "coverage-db", "coverage-summary"],
@@ -182,9 +182,6 @@ const callerCases = [
       "destroy-stale-verification",
       "discover-stale-verification-webhooks",
       "delete-stale-verification-webhooks",
-      "discover-stale-gate",
-      "destroy-stale-gate",
-      "report-stale-gate-sweep",
       "retire-idle-draft-previews",
     ],
     schedules: ["17 10 * * *", "47 */3 * * *"],
@@ -314,7 +311,7 @@ const scheduled = (schedule, runAttempt = 1) => ({ event_name: "schedule", "even
 const manual = { event_name: "workflow_dispatch", runAttempt: 1 };
 const recoveryCases = [
   { file: "platform-db-duration-drift.yml", job: "digest", cron: "0 16 * * *" },
-  { file: "platform-ci-flake-digest.yml", job: "digest", cron: "0 15 * * 1" },
+  { file: "platform-ci-flake-digest.yml", job: "digest", cron: "23 15 * * *" },
   { file: "platform-merge-group-failure-signatures.yml", job: "evaluate", cron: "37 12 * * *" },
   { file: "platform-preview-cleanup.yml", job: "reporter", cron: "17 10 * * *" },
 ];
@@ -560,14 +557,12 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
   }
 
   if (entry.file === "platform-preview-cleanup.yml") {
-    it.each([
-      "destroy-preview",
-      "destroy-stale-verification",
-      "delete-stale-verification-webhooks",
-      "destroy-stale-gate",
-    ])("observes a failed %s matrix with a successful gate summary and keeps fail-fast disabled", (producer) => {
-      expect(workflow.jobs[producer].strategy["fail-fast"]).toBe(false);
-      assertFailureObserved(workflow, producer);
-    });
+    it.each(["destroy-preview", "destroy-stale-verification", "delete-stale-verification-webhooks"])(
+      "observes a failed %s matrix and keeps fail-fast disabled",
+      (producer) => {
+        expect(workflow.jobs[producer].strategy["fail-fast"]).toBe(false);
+        assertFailureObserved(workflow, producer);
+      },
+    );
   }
 });

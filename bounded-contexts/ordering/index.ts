@@ -32,6 +32,7 @@ import {
   buildOrderingInventorySupplyProjectionHandlers,
   buildOrderingMarketplaceSupplyProjectionHandlers,
 } from "./features/orders/integrations/supply/supply-projection";
+import { buildOrderingListingQuantityReactionHandlers } from "./features/orders/integrations/supply/listing-quantity-reaction";
 import { buildOrderingCatalogCardVariantProjectionHandlers } from "./features/orders/integrations/catalog/card-variant";
 import { buildOrderingFulfillmentCancellationProjectionHandlers } from "./features/orders/integrations/fulfillment/fulfillment-projection";
 import {
@@ -239,6 +240,7 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
       onSellerOrderCapacityChanged: ({ sellerAccountId, context }) =>
         services.orders.reconcileSellerOrderCapacitySignal(sellerAccountId, context),
     });
+    const listingQuantityHandlers = buildOrderingListingQuantityReactionHandlers(services.db);
     const reputationHandlers = buildOrderingReputationProjectionHandlers(services.db);
     const moneyTimelineHandlers = buildOrderingMoneyTimelineProjectionHandlers(services.db);
 
@@ -389,6 +391,8 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
             buildUnfinishedOfferBatchReactionHandlers(services.db, (db, batch, context) =>
               orderAcceptedOfferBatch(services.orders, db, batch, context),
             ),
+          "marketplace.ordering-listing-quantity-reaction": () => listingQuantityHandlers,
+          "ordering.ordering-listing-quantity-reaction": () => listingQuantityHandlers,
           "payments.ordering-payment-capture": () =>
             defineEventReactionHandlers<ChaseSetsEventPayloads>({
               "payments.payment-created": async (event) => {

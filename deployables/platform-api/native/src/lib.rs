@@ -2,15 +2,19 @@
 //! other request to the TypeScript API. README.md lists what a request passes and how a context
 //! moves here and back.
 
+mod agent_tools;
 pub mod caller;
 pub mod config;
 mod errors;
+mod files;
 #[cfg(test)]
 mod incumbent_tests;
 mod native;
 mod observe;
 pub mod ownership;
+mod realtime;
 pub mod relay;
+pub mod streams;
 pub mod wakes;
 
 use chase_sets_api_mounts::Context;
@@ -21,6 +25,8 @@ use relay::Relay;
 
 /// Every context this build can answer. Which of them it does answer is configuration.
 pub static CONTEXTS: &[&Context] = &[
+    &chase_sets_agent_documents_api::CONTEXT,
+    &agent_tools::CONTEXT,
     &chase_sets_auth_api::CONTEXT,
     &chase_sets_catalog_api::CONTEXT,
     &chase_sets_channels_api::CONTEXT,
@@ -36,17 +42,29 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_notifications_api::CONTEXT,
     &chase_sets_ordering_api::CONTEXT,
     &chase_sets_payments_api::CONTEXT,
+    &chase_sets_platform_control_api::CONTEXT,
+    &chase_sets_platform_control_api::health::CONTEXT,
     &chase_sets_platform_operations_api::CONTEXT,
     &chase_sets_pricing_api::CONTEXT,
     &chase_sets_public_presence_api::CONTEXT,
+    &realtime::CONTEXT,
     &chase_sets_settlement_api::CONTEXT,
 ];
 
 /// The app with the relay outside everything else it does.
 pub fn app(config: config::Config) -> App {
     let native = Native::new(&config);
-    App::new(Routes::new())
-        .api(|api| native::routes::api(api).errors(errors::shape))
+    let app = App::new(Routes::new());
+    let app = match native.streams() {
+        Some(streams) => app.task("streams", |signal| async move {
+            signal.aborted().await;
+            streams.stop().await;
+        }),
+        None => app,
+    };
+    app.api(|api| native::routes::api(api).errors(errors::shape))
+        .api(|api| native::well_known::api(api).errors(errors::shape))
+        .api(|api| native::agents::api(api).errors(errors::shape))
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native))

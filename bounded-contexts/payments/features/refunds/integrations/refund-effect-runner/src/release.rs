@@ -36,6 +36,14 @@ pub struct Release {
     policy: String,
 }
 
+/// What the request's effect row held when a release was read. Without a row, nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Held<'a> {
+    pub order: Option<&'a str>,
+    pub refund: Option<&'a str>,
+    pub status: Option<&'a str>,
+}
+
 /// `assertNonEmpty`: a value that is not text has no `trim`, so it throws too.
 fn told(value: Option<&Value>) -> Result<String, Stop> {
     let text = value.and_then(Value::as_str).map(js::trim);
@@ -123,6 +131,23 @@ impl Release {
             cause,
             policy,
         })
+    }
+
+    /// What an operator reads of its refund that was not made (`recordRemedyRefundNotMade`).
+    pub fn not_made(&self, held: Held<'_>, reason: &str) -> Result<Value, Stop> {
+        Ok(json!({
+            "support_request_id": self.request,
+            "order_id": held.order,
+            "remedy_id": self.remedy,
+            "coverage_id": self.coverage,
+            "refund_amount": money(self.cents)?,
+            "seller_funded_amount": money(self.seller)?,
+            "platform_funded_amount": money(self.platform)?,
+            "currency_code": self.currency,
+            "refund_id": held.refund,
+            "effect_status": held.status,
+            "reason": reason,
+        }))
     }
 
     /// The causation of its refund of `cents` in `currency`.

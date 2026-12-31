@@ -5,6 +5,10 @@
 //! member: reading needs `wallet-adjustments.view`, and each command its own permission (`create`,
 //! `approve` or `reverse`), which the API checks again with its recent sign-in rule.
 //!
+//! It also lists what holds the account's sales, to a viewer who may read holds, and releases one of
+//! them with a stated reason (`/api/settlement/accounts/{id}/support-holds`). A release names the
+//! version of the hold the operator saw; the API refuses it when the hold has changed since.
+//!
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /commerce/wallet-workbench/{id}?accountName&status&adjustmentsOffset&ledgerOffset` | the page |
@@ -44,12 +48,20 @@ pub const CREATE: &str = "wallet-adjustments.create";
 pub const APPROVE: &str = "wallet-adjustments.approve";
 pub const REVERSE: &str = "wallet-adjustments.reverse";
 
-/// The commands' intents (`WALLET_ADJUSTMENT_FORM_INTENTS`).
+/// Releasing a hold on a sale. It also reads the holds, as `payouts.platform.view` does.
+pub const RELEASE: &str = "payout-review-holds.manage";
+const VIEW_PAYOUTS: &str = "payouts.platform.view";
+
+/// The commands' intents (`WALLET_ADJUSTMENT_FORM_INTENTS`, and the release of a hold).
 pub const PREVIEW: &str = "preview-adjustment";
 pub const REQUEST: &str = "request-adjustment";
 pub const APPROVE_INTENT: &str = "approve-adjustment";
 pub const REJECT_INTENT: &str = "reject-adjustment";
 pub const REVERSE_INTENT: &str = "reverse-adjustment";
+pub const RELEASE_HOLD: &str = "release-support-hold";
+
+/// The most a release's reason may hold (`SUPPORT_HOLD_RELEASE_REASON_MAX_LENGTH`).
+pub const RELEASE_REASON_MAX: u32 = 500;
 
 /// The history's status filters, in admin-web's order (`all` is none).
 pub const STATUSES: [&str; 6] = ["all", "requested", "approved", "rejected", "posted", "reversed"];
@@ -214,6 +226,39 @@ pub struct Entry {
     pub posted_at: String,
 }
 
+/// A reason to hold one sale's funds (`AccountSupportHold`), as far as the page shows it.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct Hold {
+    pub support_request_id: String,
+    pub hold_version: i64,
+    pub order_id: String,
+    pub flow_type: String,
+    pub status: String,
+    #[serde(default)]
+    pub resolution_type: Option<String>,
+    pub opened_at: String,
+    pub releasable: bool,
+}
+
+/// What holds the account's sales: the longest holds first, and how many there are in all.
+#[derive(Debug, Default, Serialize, ToJson)]
+pub struct Holds {
+    pub items: Vec<Hold>,
+    pub total: u64,
+    /// That the holds could not be read; the rest of the page still stands.
+    pub unavailable: bool,
+}
+
+impl Holds {
+    /// Without the hold a release has just ended, which the list may still have.
+    fn without(mut self, released: &Released) -> Self {
+        let before = self.items.len();
+        self.items.retain(|h| (&h.support_request_id, h.hold_version) != (&released.support_request_id, released.hold_version));
+        self.total -= (before - self.items.len()) as u64;
+        self
+    }
+}
+
 /// What a credit or debit would do (`WalletAdjustmentPreview`), as far as the page shows it.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Preview {
@@ -248,6 +293,13 @@ struct Reversed {
     reversal: Adjustment,
 }
 
+/// A release's answer: the hold and the version of it that ended.
+#[derive(Deserialize)]
+struct Released {
+    support_request_id: String,
+    hold_version: i64,
+}
+
 /// Every command's fields (admin-web's form names). The related references are one comma-separated
 /// field, where admin-web's tag input sends one field each.
 #[derive(Clone, Debug, Serialize, Fields, ToJson)]
@@ -262,6 +314,9 @@ pub struct CommandForm {
     pub expected_balance_revision: String,
     pub adjustment_id: String,
     pub rejection_reason: String,
+    pub support_request_id: String,
+    pub hold_version: String,
+    pub release_reason: String,
 }
 
 impl Default for CommandForm {
@@ -277,6 +332,9 @@ impl Default for CommandForm {
             expected_balance_revision: String::new(),
             adjustment_id: String::new(),
             rejection_reason: String::new(),
+            support_request_id: String::new(),
+            hold_version: String::new(),
+            release_reason: String::new(),
         }
     }
 }
@@ -306,6 +364,11 @@ fn optional(text: &str) -> Value {
     }
 }
 
+/// Where the API keeps account `id`'s holds.
+fn holds_path(id: &str) -> String {
+    format!("/api/settlement/accounts/{}/support-holds", segment(id))
+}
+
 /// The body admin-web's action sends for `form` on account `id`: where it goes and what it carries.
 pub fn command(id: &str, form: &CommandForm) -> Option<(String, Value)> {
     let adjustment = || format!("{BASE}/{}", segment(form.adjustment_id.trim()));
@@ -331,6 +394,10 @@ pub fn command(id: &str, form: &CommandForm) -> Option<(String, Value)> {
         APPROVE_INTENT => (format!("{}/approve", adjustment()), json!({})),
         REJECT_INTENT => (format!("{}/reject", adjustment()), json!({ "rejectionReason": optional(&form.rejection_reason) })),
         REVERSE_INTENT => (format!("{}/reverse", adjustment()), json!({ "explanation": optional(&form.explanation) })),
+        RELEASE_HOLD => (
+            format!("{}/{}/release", holds_path(id), segment(form.support_request_id.trim())),
+            json!({ "holdVersion": form.hold_version.trim().parse::<i64>().ok()?, "reason": form.release_reason.trim() }),
+        ),
         _ => return None,
     })
 }
@@ -341,6 +408,7 @@ pub fn needs(intent: &str) -> Option<&'static str> {
         PREVIEW | REQUEST => Some(CREATE),
         APPROVE_INTENT | REJECT_INTENT => Some(APPROVE),
         REVERSE_INTENT => Some(REVERSE),
+        RELEASE_HOLD => Some(RELEASE),
         _ => None,
     }
 }
@@ -464,7 +532,9 @@ pub struct WalletScreen {
     pub adjustments_total: u64,
     pub ledger: Vec<Entry>,
     pub ledger_total: u64,
-    /// The request form, as sent when a preview or a request was refused or previewed, else new.
+    /// What holds the account's sales, or `None` to a viewer who may not read it.
+    pub holds: Option<Holds>,
+    /// The form as sent when a preview, a request or a release was refused or previewed, else new.
     pub form: CommandForm,
     pub preview: Option<Preview>,
     pub outcome: Option<Outcome>,
@@ -474,6 +544,7 @@ pub struct WalletScreen {
     pub can_create: bool,
     pub can_approve: bool,
     pub can_reverse: bool,
+    pub can_release: bool,
     pub user_id: String,
     pub marketplace: Option<String>,
 }
@@ -539,6 +610,22 @@ async fn read(
     Ok(Found { wallet, adjustments, ledger })
 }
 
+/// What holds the account's sales. A read that fails leaves the page standing and is said there.
+async fn read_holds(config: &Shared, headers: &HeaderMap, id: &str, receipt: Option<&Receipt>) -> Holds {
+    let path = holds_path(id);
+    let mut found = config.platform.caller(headers, config.proto, receipt).read::<List<Hold>>(&path, CONTEXT).await;
+    if receipt.is_some() && found.as_ref().is_err_and(ApiError::catching_up) {
+        found = config.platform.caller(headers, config.proto, None).read(&path, CONTEXT).await;
+    }
+    match found {
+        Ok(List { items, total }) => Holds { total: total.unwrap_or(items.len() as u64), items, unavailable: false },
+        Err(error) => {
+            tracing::warn!("the holds on an account's sales could not be read: {error}");
+            Holds { unavailable: true, ..Holds::default() }
+        }
+    }
+}
+
 /// The page when the wallet cannot be shown: not found, not allowed, or not answering.
 fn missing(req: &Req, viewer: &Viewer, id: &str, error: ApiError) -> HtmlResult {
     let t: Com = req.t();
@@ -574,6 +661,7 @@ struct Shown {
     preview: Option<Preview>,
     outcome: Option<Outcome>,
     snapshots: Vec<Adjustment>,
+    released: Option<Released>,
     receipt: Option<Receipt>,
 }
 
@@ -597,6 +685,15 @@ async fn draw(
         Err(error) => return missing(req, viewer, id, error),
     };
     let Found { wallet, adjustments, ledger } = found;
+    let holds = if viewer.can(RELEASE) || viewer.can(VIEW_PAYOUTS) {
+        let holds = read_holds(config, headers, id, shown.receipt.as_ref()).await;
+        Some(match &shown.released {
+            Some(released) => holds.without(released),
+            None => holds,
+        })
+    } else {
+        None
+    };
     let adjustments_total = adjustments.total.unwrap_or(adjustments.items.len() as u64);
     let ledger_total = ledger.total.unwrap_or(ledger.items.len() as u64);
     let (items, catching_up) = merge(adjustments.items, shown.snapshots);
@@ -617,6 +714,7 @@ async fn draw(
         adjustments_total,
         ledger: ledger.items,
         ledger_total,
+        holds,
         form: shown.form,
         preview: shown.preview,
         outcome: shown.outcome,
@@ -624,6 +722,7 @@ async fn draw(
         can_create: viewer.can(CREATE),
         can_approve: viewer.can(APPROVE),
         can_reverse: viewer.can(REVERSE),
+        can_release: viewer.can(RELEASE),
         user_id: viewer.user_id.clone(),
         marketplace: crate::app::marketplace_origin().map(str::to_owned),
     };
@@ -695,6 +794,7 @@ fn fallback(t: Com, intent: &str) -> &'static str {
         REQUEST => t.ww_adjustment_could_not_be_submitted(),
         APPROVE_INTENT => t.ww_approval_could_not_be_completed(),
         REJECT_INTENT => t.ww_rejection_could_not_be_completed(),
+        RELEASE_HOLD => t.ww_held_could_not_be_released(),
         _ => t.ww_reversal_could_not_be_completed(),
     }
 }
@@ -722,7 +822,8 @@ pub(crate) async fn act(
     let request = caller.request(Method::POST, &path, CONTEXT).json(&body);
     let intent = form.intent.clone();
     let fallback = fallback(t, &intent);
-    let adjustment_id = (!matches!(intent.as_str(), PREVIEW | REQUEST)).then(|| form.adjustment_id.trim().to_owned());
+    let adjustment_id =
+        (!matches!(intent.as_str(), PREVIEW | REQUEST | RELEASE_HOLD)).then(|| form.adjustment_id.trim().to_owned());
     let done = |snapshots: Vec<Adjustment>, receipt: Option<Receipt>, form: CommandForm| Shown {
         form,
         outcome: Some(Outcome { intent: intent.clone(), adjustment_id: adjustment_id.clone(), refusal: None }),
@@ -740,6 +841,18 @@ pub(crate) async fn act(
             Err(refusal) => {
                 let form = CommandForm { explanation: String::new(), ..CommandForm::default() };
                 return refuse(&req, viewer, &config, &headers, id, view, form, intent, adjustment_id, refusal).await;
+            }
+        },
+        RELEASE_HOLD => match send::<Released>(request, fallback).await {
+            Ok((released, receipt)) => Shown { released: Some(released), ..done(Vec::new(), receipt, CommandForm::default()) },
+            Err(refusal) => {
+                // The hold and the reason typed for it, so a hold that changed can be read and tried again.
+                let form = CommandForm {
+                    support_request_id: form.support_request_id,
+                    release_reason: form.release_reason,
+                    ..CommandForm::default()
+                };
+                return refuse(&req, viewer, &config, &headers, id, view, form, intent, None, refusal).await;
             }
         },
         _ => match send::<Adjustment>(request, fallback).await {
@@ -816,6 +929,22 @@ mod tests {
             (format!("{BASE}/wad_1/reverse"), json!({ "explanation": "Wrong account" }))
         );
         assert_eq!(command("acc_1", &CommandForm { intent: "teleport".into(), ..CommandForm::default() }), None);
+
+        let release = CommandForm {
+            intent: RELEASE_HOLD.into(),
+            support_request_id: "fraud/warning 1".into(),
+            hold_version: "7".into(),
+            release_reason: " The buyer confirmed it. ".into(),
+            ..CommandForm::default()
+        };
+        assert_eq!(
+            command("acc_1", &release).unwrap(),
+            (
+                "/api/settlement/accounts/acc_1/support-holds/fraud%2Fwarning%201/release".to_owned(),
+                json!({ "holdVersion": 7, "reason": "The buyer confirmed it." })
+            )
+        );
+        assert_eq!(command("acc_1", &CommandForm { hold_version: "latest".into(), ..release }), None);
     }
 
     #[test]

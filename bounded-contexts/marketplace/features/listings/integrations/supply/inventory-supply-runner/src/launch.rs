@@ -103,15 +103,8 @@ pub const POLICY: &str = r#"{
         }
       },
       "outcome": {
-        "minimumPhotoCount": 3,
+        "minimumPhotoCount": 2,
         "requiredSlots": [
-          {
-            "slotId": "slab",
-            "viewKind": "slab",
-            "minimumWidthPixels": null,
-            "minimumHeightPixels": null,
-            "maximumAgeHours": null
-          },
           {
             "slotId": "front",
             "viewKind": "front",
@@ -305,4 +298,4 @@ pub const POLICY: &str = r#"{
 }"#;
 
 /// `listingEvidencePolicyHash` of it.
-pub const HASH: &str = "sha256:6b3cf80d9b9071101ab2dca94365e0419a455e6c4c7d0ba0000f12da6d795077";
+pub const HASH: &str = "sha256:88a0ec07e468b3356bd64799c24d4d00ea4226d3d892b5f30e577d11a8d693f3";

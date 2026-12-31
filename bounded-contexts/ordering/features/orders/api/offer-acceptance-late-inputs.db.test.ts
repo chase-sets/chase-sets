@@ -495,7 +495,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     expect(await createdOrders()).toEqual([expect.objectContaining({ sourceReferenceId: offer.offerId })]);
   });
 
-  it("retries between the claim and hold pages and rejects when the hold exhausts stock", async () => {
+  it("retries between the claim and hold pages and leaves exhausted stock to Inventory", async () => {
     const fixture = fill("hold_page_split", { inventoryItemVersion: 2 });
     const { offer } = fixture;
     const holdId = "inh_page_split";
@@ -540,18 +540,10 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     expect(await holdInput()).toEqual([{ quantity: 1, status: "active" }]);
     expect(await restarted.reaction.runOnce()).toMatchObject({
       lastGlobalPosition: accepted.globalPosition,
-      state: "degraded",
-      blockedStreams: 1,
-      poisonEvents: 1,
+      blockedStreams: 0,
+      poisonEvents: 0,
     });
-    expect(
-      (
-        await pools.ordering.query("SELECT error_message FROM event_projection_poison_events WHERE event_id = $1", [
-          accepted.eventId,
-        ])
-      ).rows,
-    ).toEqual([{ error_message: `Committed Listing ${fixture.listing.listingId} has no stock left.` }]);
-    expect(await createdOrders()).toEqual([]);
+    expect(await createdOrders()).toEqual([expect.objectContaining({ sourceReferenceId: offer.offerId })]);
   });
 
   it("waits for a poisoned hold despite a newer item version and finds exhausted supply after retry", async () => {
@@ -598,16 +590,16 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     await expectWait(reaction);
 
     const loadCommittedCandidate = () =>
-      getOrderingSupplyCandidateByListingId(db, offer.listingId, { allowCommitted: true });
-    expect(await loadCommittedCandidate()).toMatchObject({ availableQuantity: 1 });
+      getOrderingSupplyCandidateByListingId(db, offer.listingId, { committedUnits: 1 });
+    expect(await loadCommittedCandidate()).toMatchObject({ itemStock: { unheldQuantity: 1 } });
     await db.query(`ALTER TABLE ordering_inventory_hold_inputs DROP CONSTRAINT synthetic_hold_projection_failure`);
     expect(await inventory.retryBlockedStream(hold.streamId)).toMatchObject({ state: "resolved", appliedEvents: 1 });
     expect(await itemInput()).toEqual([{ total_quantity: 1, last_stream_version: 3 }]);
     expect(await isReady()).toBe(true);
-    expect(await loadCommittedCandidate()).toBeNull();
+    expect(await loadCommittedCandidate()).toMatchObject({ itemStock: { unheldQuantity: 0 } });
   });
 
-  it("rejects fresh but exhausted supply without a transient retry", async () => {
+  it("orders at once when the stock is known to be gone, and leaves it to Inventory", async () => {
     const fixture = fill("exhausted", { inventoryItemVersion: 2 });
     const { reaction, listings, inventory } = mount();
     await createInventory(fixture.offer);
@@ -618,24 +610,11 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
 
     expect(await reaction.runOnce()).toMatchObject({
       lastGlobalPosition: accepted.globalPosition,
-      state: "degraded",
-      blockedStreams: 1,
-      poisonEvents: 1,
+      blockedStreams: 0,
+      poisonEvents: 0,
     });
-    expect(
-      (
-        await pools.ordering.query("SELECT error_message FROM event_projection_poison_events WHERE event_id = $1", [
-          accepted.eventId,
-        ])
-      ).rows,
-    ).toEqual([
-      {
-        error_message: `Committed Listing ${fixture.listing.listingId} has no stock left.`,
-      },
-    ]);
-    expect(await createdOrders()).toEqual([]);
     await reaction.runOnce();
-    expect(await createdOrders()).toEqual([]);
+    expect(await createdOrders()).toEqual([expect.objectContaining({ sourceReferenceId: fixture.offer.offerId })]);
   });
 
   it("blocks an expired missing input and creates exactly one Order on blocked-stream Retry", async () => {
@@ -970,7 +949,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
       pages: boolean,
       ...fixtures: ReturnType<typeof fill>[]
     ) {
-      for (const { offer } of fixtures) await createInventory(offer);
+      for (const { offer } of fixtures) await createInventory(offer, 3);
       await mounted.inventory.runOnce();
       for (const fixture of fixtures) {
         await commitFill(fixture);

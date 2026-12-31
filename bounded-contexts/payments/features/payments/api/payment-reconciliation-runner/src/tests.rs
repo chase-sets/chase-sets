@@ -687,17 +687,23 @@ fn a_payment_by_credit_alone_is_captured_as_it_is_made() {
 }
 
 #[test]
-fn a_declined_card_leaves_no_payment() {
-    let mut payment = read([recorded("saved")]);
-    payment.reject("pi_1", AT).unwrap();
-    let rejected = json!({
-        "paymentId": "pay_1", "proof": "provider-rejection",
-        "processorPaymentReference": "pi_1", "rejectedAt": AT,
-    });
-    assert_eq!(decided(&mut payment), [(REJECTED, rejected)]);
-    assert!(payment.rejected());
-    let again = payment.reject("pi_1", AT).unwrap_err();
-    assert_eq!(again.code, "creation-not-pending");
+fn what_was_declined_or_never_sent_leaves_no_payment() {
+    for (branch, reference, proof) in [
+        ("saved", Some("pi_1"), "provider-rejection"),
+        ("buyer-inline", None, "local-preflight"),
+    ] {
+        let mut payment = read([recorded(branch)]);
+        payment.reject(reference, AT).unwrap();
+        let rejected = json!({
+            "paymentId": "pay_1", "proof": proof,
+            "processorPaymentReference": reference, "rejectedAt": AT,
+        });
+        assert_eq!(decided(&mut payment), [(REJECTED, rejected)]);
+        assert!(payment.rejected());
+        assert_eq!(payment.credit(), Ok(Credit::Release));
+        let again = payment.reject(reference, AT).unwrap_err();
+        assert_eq!(again.code, "creation-not-pending");
+    }
     // One that Stripe made and declined later was a payment.
     assert!(!read([created(), then(FAILED)]).rejected());
 }
@@ -774,7 +780,7 @@ fn a_request_may_be_repeated_for_a_quarter_of_an_hour_and_only_as_it_was() {
         assert_eq!(until("saved", more.clone(), digest), may, "{more}");
     }
     let mut over = read([recorded("saved")]);
-    over.reject("pi_1", AT).unwrap();
+    over.reject(Some("pi_1"), AT).unwrap();
     assert_eq!(over.repeatable_until("digest"), None);
     assert_eq!(over.asked_ms(), Some(asked));
 }
@@ -1162,7 +1168,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "export async function listPaymentIdsForOrderDeadline(",
             "export async function getCapturedPaymentByOrderId(",
-            0x0d53_afd9_16f1_613c,
+            0x782f_728c_10aa_dc8d,
         ),
         (
             "export async function markPaymentCreationReservationInactive(",
@@ -1216,7 +1222,7 @@ fn what_this_was_written_from_has_not_changed() {
             "export const evolvePayment",
             0xaf5e_2159_8e87_f3c8,
         ),
-        ("export const evolvePayment", to_end, 0xafec_fceb_6eee_e18a),
+        ("export const evolvePayment", to_end, 0xa4e2_84f9_cbe8_8cdc),
     ];
     let runtime: &[(&str, &str, u64)] = &[
         (
@@ -1300,7 +1306,7 @@ fn what_this_was_written_from_has_not_changed() {
     let waits = (
         "export async function listOverdueWaitingRefundEffects(",
         to_end,
-        0x271b_734e_7b0e_1c00,
+        0x78ab_2d63_a669_3972,
     );
     let effect = (
         "export async function submitWebhookProviderOperation(",
@@ -1313,7 +1319,7 @@ fn what_this_was_written_from_has_not_changed() {
         (include_str!("../../runtime.ts"), runtime),
         (
             include_str!("../../creation-recovery.ts"),
-            &[(from_start, to_end, 0x65fe_ab5e_6f80_2760)],
+            &[(from_start, to_end, 0xa86b_838f_5662_47d7)],
         ),
         (
             include_str!("../../reservation-sweep.ts"),

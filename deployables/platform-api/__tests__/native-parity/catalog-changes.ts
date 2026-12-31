@@ -490,6 +490,7 @@ export async function readAfterWrite(bench: Bench) {
     "/provider-scope-discovery/canonical-scope-record-proposals?limit=1",
     "/bulk-authoring-jobs/active",
     `/bulk-authoring-jobs/${job.open}`,
+    `/bulk-authoring-jobs/${job.done}/events`,
   ];
   const lines = ["catalog-product-contents-projection"];
   const some: readonly (readonly [path: string, needed: readonly string[]])[] = [
@@ -560,7 +561,6 @@ export async function relayed(bench: Bench) {
       400,
       at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
     ],
-    ["the events of a job that is not there", 404, at("/bulk-authoring-jobs/nothing/events", admin)],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
     ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
     ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
@@ -630,6 +630,7 @@ const tables = {
     "SELECT to_jsonb(row)::text AS row FROM catalog_reference_record_aliases row ORDER BY alias_hash",
   "what providers call sets":
     "SELECT to_jsonb(row)::text AS row FROM catalog_provider_scope_mappings row ORDER BY mapping_id",
+  "proposed sets": "SELECT to_jsonb(row)::text AS row FROM catalog_scope_record_proposals row ORDER BY proposal_id",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
 

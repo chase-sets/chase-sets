@@ -338,7 +338,7 @@ fn read(json: &str) -> Option<Profile> {
 
 /// `parseCatalogIntegrationUnitKey`, as far as the product domain. None for one with no
 /// scope records.
-fn domain(unit_key: &str) -> Result<Option<Domain>, String> {
+pub fn domain(unit_key: &str) -> Result<Option<Domain>, String> {
     let segments: Vec<_> = unit_key.split(':').collect();
     let (3 | 4) = segments.len() else {
         return Err(format!(

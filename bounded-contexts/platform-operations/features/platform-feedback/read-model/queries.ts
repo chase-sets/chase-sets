@@ -45,6 +45,44 @@ export type PlatformFeedbackMetricsRow = Readonly<{
   by_workflow: readonly { workflow: string; count: number; averageRating: string | null }[];
 }>;
 
+/** What the export writes of each feedback, in the order of its columns. */
+export const platformFeedbackExportColumns = [
+  "feedback_id",
+  "rating",
+  "topic",
+  "workflow",
+  "status",
+  "follow_up_consent",
+  "submitted_at",
+] as const;
+
+/** One export is one answer kept in memory, so it holds at most this many. */
+export const PLATFORM_FEEDBACK_EXPORT_LIMIT = 50_000;
+
+/** The newest feedback the filters name, and whether more of it exists than one export holds. */
+export async function listPlatformFeedbackForExport(
+  db: PgQueryable,
+  params: Parameters<typeof feedbackFilters>[0],
+  limit = PLATFORM_FEEDBACK_EXPORT_LIMIT,
+): Promise<{
+  items: readonly Pick<PlatformFeedbackRow, (typeof platformFeedbackExportColumns)[number]>[];
+  hasMore: boolean;
+}> {
+  const filters = feedbackFilters(params);
+  const columns = platformFeedbackExportColumns.map((column) =>
+    column === "submitted_at" ? "submitted_at::text AS submitted_at" : column,
+  );
+  const { rows } = await db.query<PlatformFeedbackRow>(
+    `SELECT ${columns.join(", ")}
+     FROM experience_platform_feedback_pages
+     ${filters.where}
+     ORDER BY experience_platform_feedback_pages.submitted_at DESC, feedback_id DESC
+     LIMIT $${filters.values.length + 1}`,
+    [...filters.values, limit + 1],
+  );
+  return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+}
+
 function normalizePageParams(params: Readonly<{ limit?: number; offset?: number }>) {
   return {
     limit: Math.max(1, Math.min(params.limit ?? 50, 250)),
@@ -79,6 +117,27 @@ function feedbackFilters(
   };
 }
 
+const feedbackColumns = `
+       feedback_id,
+       user_id,
+       account_id,
+       rating,
+       topic,
+       comment,
+       follow_up_consent,
+       workflow,
+       source_route_path,
+       related_entities,
+       related_entity_key,
+       status,
+       submitted_at::text AS submitted_at,
+       updated_at::text AS updated_at,
+       reviewed_by_user_id,
+       reviewed_at::text AS reviewed_at,
+       archived_by_user_id,
+       archived_at::text AS archived_at,
+       operator_notes`;
+
 export async function listPlatformFeedback(
   db: PgQueryable,
   params: Readonly<{
@@ -98,26 +157,7 @@ export async function listPlatformFeedback(
     filters.values,
   );
   const itemsResult = await db.query<PlatformFeedbackRow>(
-    `SELECT
-       feedback_id,
-       user_id,
-       account_id,
-       rating,
-       topic,
-       comment,
-       follow_up_consent,
-       workflow,
-       source_route_path,
-       related_entities,
-       related_entity_key,
-       status,
-       submitted_at::text AS submitted_at,
-       updated_at::text AS updated_at,
-       reviewed_by_user_id,
-       reviewed_at::text AS reviewed_at,
-       archived_by_user_id,
-       archived_at::text AS archived_at,
-       operator_notes
+    `SELECT ${feedbackColumns}
      FROM experience_platform_feedback_pages
      ${filters.where}
      ORDER BY submitted_at DESC, feedback_id DESC
@@ -133,26 +173,7 @@ export async function listPlatformFeedback(
 
 export async function getPlatformFeedback(db: PgQueryable, feedbackId: string): Promise<PlatformFeedbackRow | null> {
   const result = await db.query<PlatformFeedbackRow>(
-    `SELECT
-       feedback_id,
-       user_id,
-       account_id,
-       rating,
-       topic,
-       comment,
-       follow_up_consent,
-       workflow,
-       source_route_path,
-       related_entities,
-       related_entity_key,
-       status,
-       submitted_at::text AS submitted_at,
-       updated_at::text AS updated_at,
-       reviewed_by_user_id,
-       reviewed_at::text AS reviewed_at,
-       archived_by_user_id,
-       archived_at::text AS archived_at,
-       operator_notes
+    `SELECT ${feedbackColumns}
      FROM experience_platform_feedback_pages
      WHERE feedback_id = $1`,
     [feedbackId],

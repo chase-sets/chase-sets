@@ -665,11 +665,12 @@
         },
         {
           "id": "channel-ebay-listings",
-          "task": "Match your existing eBay listings to your stock, add the graded cards you don't have here yet, give those without a custom label one, and put new ones there.",
+          "task": "Match your existing eBay listings to your stock, add the graded cards you don't have here yet with their eBay photos, give those without a custom label one, and put new ones there.",
           "pages": [
             "marketplace:/account/channels/ebay/{id}/listings",
             "marketplace:/account/channels/ebay/{id}/labels",
             "marketplace:/account/channels/ebay/{id}/stock",
+            "marketplace:/account/channels/ebay/{id}/photos",
             "marketplace:/account/channels/ebay/{id}/new-listings"
           ]
         },

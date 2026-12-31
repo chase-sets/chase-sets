@@ -54,6 +54,7 @@ use crate::{
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
     email_verification::{self, Purpose},
+    payment_start::terms_reason,
     printing::{Printings, named},
     text::{CheckoutMsg, Pilot},
     views::{self, Layout},
@@ -673,6 +674,13 @@ fn contact_defaults((email, name): (&str, &str)) -> crate::payment::Defaults {
     Defaults { billing_details: Some(BillingDetails { email: email.to_owned(), name: Some(name.to_owned()), address: None }) }
 }
 
+/// Whether the balance Payments applies leaves nothing to pay another way.
+fn balance_covers(quote: &PaymentPreview) -> bool {
+    let credit = &quote.wallet_credit;
+    let cents = |amount: &str| platform::money::cents(amount);
+    cents(&credit.applied_amount).is_some_and(|c| c > 0) && cents(&credit.external_amount) == Some(0)
+}
+
 /// What the reads found, before the page is worked out.
 pub struct Reads {
     pub session: CheckoutSession,
@@ -815,10 +823,13 @@ impl Screen {
         let has_payment = session.payment_id.is_some();
         let payment = if wallet_unavailable || has_payment { None } else { payment };
 
-        // The methods Payments quoted, else card and bank account; the one asked for when quoted.
+        // The methods Payments quoted, else card and bank account; the one asked for when quoted. The
+        // balance alone only when it pays all of the order: Payments refuses it for less.
+        let covered = payment.as_ref().is_some_and(balance_covers);
         let mut methods: Vec<String> = Vec::new();
         for quote in payment.iter().flat_map(|p| &p.payment_method_quotes) {
-            if !methods.contains(&quote.payment_method_category) {
+            let offered = covered || quote.payment_method_category != "platform-credit";
+            if offered && !methods.contains(&quote.payment_method_category) {
                 methods.push(quote.payment_method_category.clone());
             }
         }
@@ -1059,6 +1070,13 @@ impl Screen {
             packages: groups.iter().map(|g| g.delivery_estimate.package_count).sum(),
             signature: groups.iter().any(|g| g.postage_requirements.signature_required),
         })
+    }
+
+    /// Whether the buyer has a balance that Payments keeps out of this payment until they accept the
+    /// current terms. The published ones cannot be accepted yet, so the page only says that the
+    /// balance does not pay.
+    pub fn balance_withheld(&self) -> bool {
+        self.payment.as_ref().is_some_and(|quote| terms_reason(quote).is_some())
     }
 
     /// Only Payments quotes the payable total. Fulfillment's preview excludes the checkout fee.
@@ -1302,11 +1320,13 @@ async fn render(
                 _ => ("usd", "0.00"),
             };
             let method = asked_method(&place, &instruments);
-            caller
-                .payment_preview(total, currency, credit, &method)
-                .await
-                .map_err(|error| tracing::warn!("the payment quote could not be read: {error}"))
-                .ok()
+            let mut read = caller.payment_preview(total, currency, credit, &method).await;
+            // A balance that does not cover the order is not offered alone, so the page shows a card's
+            // fee, not the balance's.
+            if method == "platform-credit" && read.as_ref().is_ok_and(|quote| !balance_covers(quote)) {
+                read = caller.payment_preview(total, currency, credit, "card").await;
+            }
+            read.map_err(|error| tracing::warn!("the payment quote could not be read: {error}")).ok()
         }
     };
     let can_save_payment = !offer && !guest && actor.can(ORDERS_MANAGE);

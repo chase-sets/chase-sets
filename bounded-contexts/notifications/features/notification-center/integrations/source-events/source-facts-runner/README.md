@@ -13,7 +13,7 @@ in the manifest's order:
 4. Settlement (50): a payout account that became restricted
 5. Marketplace (60): listing availability restored on schedule
 6. Customer Feedback (70): attention, follow-up and digest requests
-7. Platform Operations (80): the ten facts of a support case
+7. Platform Operations (80): the eleven facts of a support case
 8. Pricing (90): the daily repricing digest
 
 A member with a blocked stream stops the members after it, as the incumbent's

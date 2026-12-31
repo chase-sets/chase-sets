@@ -96,11 +96,14 @@ fn history(clock: Clock, t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static
         step.as_ref().and_then(|(kind, _)| payment.provider_events.iter().rposition(|e| e.event_kind == *kind))
     };
     let told = [reported(&settled), reported(&later[0]), reported(&later[1])];
+    // Stripe reports one capture for the charge and one for its checkout: the last stands for both.
+    let captured = payment.provider_events.iter().rposition(|e| e.event_kind == "payment-captured");
     let (mut after, before): (Vec<_>, Vec<_>) = payment
         .provider_events
         .iter()
         .enumerate()
         .filter(|(n, _)| !told.contains(&Some(*n)))
+        .filter(|(n, event)| event.event_kind != "payment-captured" || captured == Some(*n))
         .map(|(_, event)| (event.event_kind.as_str(), event.received_at.clone()))
         .partition(|(kind, _)| matches!(*kind, "payment-refunded" | "payment-disputed"));
     after.extend(later.into_iter().flatten());

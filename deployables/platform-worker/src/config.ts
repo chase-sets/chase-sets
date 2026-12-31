@@ -60,7 +60,9 @@ export type PlatformWorkerConfig = Readonly<{
   ebayOAuthConfiguration: EbayOAuthConfiguration | null;
   ebayListingLabelsEnabled: boolean;
   ebayListingStockEnabled: boolean;
+  ebayListingPhotosEnabled: boolean;
   ebayListingComparisonEnabled: boolean;
+  channelListingRecheckEnabled: boolean;
   runtimeProfile: PlatformWorkerRuntimeProfile;
   deploymentEnvironment: DeploymentEnvironment;
   taxProviderBackedQuotesRequired: boolean;
@@ -75,7 +77,6 @@ export type PlatformWorkerConfig = Readonly<{
   supportEvidenceStorage: PlatformCatalogAssetStorageConfig;
   supportEvidenceCleanupBinding: SupportEvidenceCleanupBinding;
   port: number;
-  evidenceWindowAdmissionSecret?: string;
   stripeEffectiveMode: PlatformStripeEffectiveMode;
   workerId: string;
   maxConcurrentRunners: number;
@@ -419,7 +420,6 @@ export function loadConfig(): PlatformWorkerConfig {
       },
     ),
     port,
-    evidenceWindowAdmissionSecret: getOptionalEnv("EVIDENCE_WINDOW_ADMISSION_SECRET") ?? undefined,
     workerId: getOptionalEnv("WORKER_ID") ?? `platform-worker-${process.pid}-${Date.now().toString(36)}`,
     maxConcurrentRunners,
     projectionMaxConcurrentRunners: getPositiveNumberEnv(
@@ -718,7 +718,9 @@ export function loadConfig(): PlatformWorkerConfig {
     ),
     ebayListingLabelsEnabled: getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false),
     ebayListingStockEnabled: getBooleanEnv("EBAY_LISTING_STOCK_ENABLED", false),
+    ebayListingPhotosEnabled: getBooleanEnv("EBAY_LISTING_PHOTOS_ENABLED", false),
     ebayListingComparisonEnabled: getBooleanEnv("EBAY_LISTING_COMPARISON_ENABLED", false),
+    channelListingRecheckEnabled: getBooleanEnv("CHANNEL_LISTING_RECHECK_ENABLED", false),
     googleMerchant: loadGoogleMerchantConfig({
       syncEnabled: googleMerchantSyncEnabled,
       dryRun: googleMerchantDryRun,

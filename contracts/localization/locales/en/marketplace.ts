@@ -129,8 +129,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.availabilityReasonInvalid": "Choose a valid availability reason.",
   "marketplace.features.listings.api.route.error.awayWindowReasonRequired": "Choose a reason for the away window.",
   "marketplace.features.listings.api.route.error.awayWindowInstantRequired": "Choose a start time for the away window.",
-  "marketplace.features.listings.api.route.error.orderCapacityInvalid":
-    "Enter a whole-number order capacity of at least 1.",
+  "marketplace.features.listings.api.route.error.orderCapacityInvalid": "Enter a whole number from 1 to 2,147,483,647.",
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.idInvalid": "Check the ID and try again.",
@@ -142,12 +141,16 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.inventoryItemNotFound": "Inventory item not found.",
   "marketplace.features.listings.api.route.error.shippingMeasureMissing":
     "We don't have a shipping size for this product yet, so it can't be listed. Contact support so we can add it.",
+  "marketplace.features.listings.api.route.error.shipFromAddressMissing":
+    "This item's storage location has no complete address, so it can't be listed. Complete the address on your storage locations page, then try again.",
   "marketplace.features.listings.api.route.error.certificationNumberRequired":
     "Add a certification number before publishing this Listing.",
   "marketplace.features.listings.api.route.error.certificationNumberInvalid":
     "Enter a certification number in the format Chase Sets accepts for this grading company.",
   "marketplace.features.listings.api.route.error.quantityExceedsStock":
     "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
+  "marketplace.features.listings.api.route.error.itemDetailsLoading":
+    "We're still loading this item's details. Nothing was changed. Try again in a few minutes.",
   "marketplace.features.listings.api.route.error.quantitySold":
     "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
   "marketplace.features.listings.api.route.error.commandRejected":
@@ -760,6 +763,8 @@ export const marketplaceEnglishTranslations = {
     "Offer product id does not match the selected options.",
   "marketplace.features.offers.api.runtime.offers.may.only.reference.active.catalog":
     "Offers may only reference active catalog items.",
+  "marketplace.features.offers.api.runtime.listing.quantity.reached":
+    "This listing has {left} left to sell, counting sales still in progress, and you're accepting {needed}. Raise the listing's quantity, then try again.",
   "marketplace.features.offers.api.runtime.offer.order.admission.unavailable":
     "We can't accept offers right now. Try again in a few minutes.",
   "marketplace.features.offers.api.runtime.seller.order.capacity.reached":
@@ -1157,6 +1162,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listingEvidencePolicy.ui.view.set": "Named evidence slots",
   "marketplace.features.listingEvidencePolicy.ui.view.none": "No named slots",
   "marketplace.features.listingEvidencePolicy.ui.view.condition": "Condition view",
+  "marketplace.features.listingEvidencePolicy.ui.view.front.back": "Front and back",
   "marketplace.features.listingEvidencePolicy.ui.view.slab.front.back": "Slab, front, and back",
   "marketplace.features.listingEvidencePolicy.ui.minimum.width": "Minimum width in pixels",
   "marketplace.features.listingEvidencePolicy.ui.minimum.height": "Minimum height in pixels",

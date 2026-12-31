@@ -68,13 +68,11 @@ pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fai
     };
     let item = query.get("inventoryItemId").map(js::trim);
     if let Some(item) = item.filter(|item| !item.is_empty()) {
-        let sql = items("item.item_id = $1 AND item.account_id = $2");
-        let found = rows::all(db, &sql, &[Bind::Text(item), Bind::Text(account)]).await?;
         let mut left = Vec::new();
-        for row in found.into_iter().take(1) {
-            if counted(Some(&row), "available_quantity")? > 0 {
-                left.push(told(row)?);
-            }
+        if let Some(row) = single(db, account, item).await?
+            && counted(Some(&row), "available_quantity")? > 0
+        {
+            left.push(row);
         }
         let total = left.len() as i64;
         return Ok(Answer::ok(crate::page(left, total)));
@@ -100,6 +98,13 @@ pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fai
     let found = rows::all(db, &sql, &binds).await?.into_iter();
     let found = found.map(told).collect::<Result<Vec<_>, _>>()?;
     Ok(Answer::ok(crate::page(found, total)))
+}
+
+/// One item of a seller's, whether or not there is something left of it: `getInventoryItemSupply`.
+pub async fn single(db: &Pool, account: &str, item: &str) -> Result<Option<Row>, Failed> {
+    let sql = items("item.item_id = $1 AND item.account_id = $2");
+    let found = rows::all(db, &sql, &[Bind::Text(item), Bind::Text(account)]).await?;
+    found.into_iter().next().map(told).transpose()
 }
 
 fn told(mut row: Row) -> Result<Row, Failed> {

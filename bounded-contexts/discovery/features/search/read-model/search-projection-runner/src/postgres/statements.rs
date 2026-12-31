@@ -50,9 +50,12 @@ fn bind<'a>(value: &'a Value, ty: &Type) -> Result<Param<'a>, Error> {
         (&Type::TEXT_ARRAY, Value::Array(items)) => Box::new(
             items
                 .iter()
-                .map(Value::as_str)
-                .collect::<Option<Vec<_>>>()
-                .ok_or(Error::State)?,
+                .map(|item| match item {
+                    Value::String(s) => Ok(Some(s.as_str())),
+                    Value::Null => Ok(None),
+                    _ => Err(Error::State),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
         ),
         _ => return Err(Error::State),
     })

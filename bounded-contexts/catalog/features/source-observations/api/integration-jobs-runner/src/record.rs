@@ -39,14 +39,16 @@ pub type Event = (&'static str, Value);
 #[derive(Debug, Clone, PartialEq)]
 pub struct State {
     id: Option<String>,
+    pub external: String,
+    pub language: String,
     pub run: Option<String>,
     pub observed_at: Option<String>,
-    hash: String,
+    pub hash: String,
     updated_at: Option<String>,
     profile: String,
     version: String,
     fingerprint: String,
-    normalized: Value,
+    pub normalized: Value,
     kept: Map<String, Value>,
     payload_parts: Option<Parts>,
     facts_parts: Option<Parts>,
@@ -68,6 +70,8 @@ impl Default for State {
         kept["status"] = "observed".into();
         Self {
             id: None,
+            external: String::new(),
+            language: String::new(),
             run: None,
             observed_at: None,
             hash: String::new(),
@@ -180,6 +184,8 @@ impl State {
         self.version = own("sourceProfileVersion", "profile version")?;
         self.fingerprint = own("sourceMappingFingerprint", "mapping fingerprint")?;
         self.id = said("observationId");
+        self.external = said("externalKey").unwrap_or_default();
+        self.language = said("languageCode").unwrap_or_default();
         self.run = said("syncRunId");
         self.observed_at = said("observedAt");
         self.hash = said("sourceRecordHash").unwrap_or_default();
@@ -207,17 +213,23 @@ impl State {
         self.is_revision(contract, of) && alike(&self.normalized, &of.normalized)
     }
 
-    /// Whether an import of this sync run recorded it, or without one the job that `started` then.
-    pub fn is_of(&self, run: Option<&str>, started: &str) -> bool {
+    /// Whether an import of this sync run recorded it with this version of the profile, or without
+    /// a run the job that `started` then.
+    pub fn is_of(&self, contract: &Contract, run: Option<&str>, started: &str) -> bool {
         let is_of_job =
             run.is_some() || self.observed_at.as_deref().is_some_and(|at| at >= started);
-        self.id.is_some() && is_of_job && self.run.as_deref() == run
+        self.id.is_some() && is_of_job && self.run.as_deref() == run && self.is_made_with(contract)
     }
 
     fn is_revision(&self, contract: &Contract, of: &Observation) -> bool {
         self.id.is_some()
             && (&self.hash, &self.updated_at) == (&of.hash, &of.updated_at)
-            && self.profile == small(&contract.profile)
+            && self.is_made_with(contract)
+    }
+
+    /// Whether its facts were made with this version of the profile.
+    fn is_made_with(&self, contract: &Contract) -> bool {
+        self.profile == small(&contract.profile)
             && self.version == js::trim(&contract.version)
             && self.fingerprint == contract.fingerprint
     }

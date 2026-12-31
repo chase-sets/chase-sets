@@ -60,8 +60,7 @@ Session/token security lifetimes -- values, env vars, bounds, and the env-tier-b
 
 ## Outgoing Integration Events
 
-- `auth.session.started` is consumed by Customer Feedback's `customer-feedback-csat-outcome-fact-projection`. This is an outgoing fact, not an Auth dependency on Customer Feedback. Its envelope `recordedAt` is the authentication time.
-- `auth.session.started`, `auth.session.account-switched`, `auth.session.revoked`, and `auth.session.expired` are also consumed by Auth's own session projection.
+- `auth.session.started`, `auth.session.account-switched`, `auth.session.revoked`, and `auth.session.expired` are consumed by Auth's own session projection. The envelope's `recordedAt` of `auth.session.started` is the authentication time.
 
 ## Invariants
 

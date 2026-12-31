@@ -286,7 +286,7 @@ fn the_rules_are_the_incumbent_text() {
             CHECKPOINTS,
             "export function subscriptionCheckpointsRequireRecoverySql(",
             "\n}\n",
-            0x4186_4ba2_c69c_141d,
+            0xb54f_01fe_3510_31b5,
         ),
         (
             RULES,

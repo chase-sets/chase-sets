@@ -28,6 +28,7 @@ import { inspectCatalogSeedState } from "./support/seed-support/catalog-integrat
 import { createCatalogItemMcpHandlers } from "./features/catalog-items/api/mcp";
 import { createFieldMcpHandlers } from "./features/fields/api/mcp";
 import { createProductContentsMcpHandlers } from "./features/product-contents/api/mcp";
+import { createProductMeasureProfileMcpHandlers } from "./features/product-measures/api/mcp";
 import { operatorSessionPublicRoutes } from "./features/operator-session/api/route";
 import { createProviderScopeDiscoveryMcpHandlers } from "./features/provider-scope-discovery/api/mcp";
 import { createProviderScopeMappingMcpHandlers } from "./features/provider-scope-mapping/api/mcp";
@@ -60,6 +61,7 @@ const baseModule = defineBoundedContextModule<CatalogServices, PgTransactionalPo
     const items = createCatalogItemMcpHandlers(services.items, services.authoringBulkJobs);
     const fields = createFieldMcpHandlers(services.fields);
     const contents = createProductContentsMcpHandlers(services.productContents);
+    const measures = createProductMeasureProfileMcpHandlers(services.productMeasureProfiles);
     const discovery = createProviderScopeDiscoveryMcpHandlers(services.providerScopeDiscovery);
     const mappings = createProviderScopeMappingMcpHandlers(services.providerScopeMappings);
     const references = createReferenceDataMcpHandlers(services.referenceData);
@@ -73,6 +75,7 @@ const baseModule = defineBoundedContextModule<CatalogServices, PgTransactionalPo
         ...items.toolHandlers,
         ...fields.toolHandlers,
         ...contents.toolHandlers,
+        ...measures.toolHandlers,
         ...discovery.toolHandlers,
         ...mappings.toolHandlers,
         ...references.toolHandlers,

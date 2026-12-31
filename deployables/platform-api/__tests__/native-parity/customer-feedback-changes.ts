@@ -107,7 +107,6 @@ export async function unread(bench: Bench) {
   await compare.same("the dashboard as it was", 200, board(bench));
 }
 
-const outcome = [["customer-feedback-csat-outcome-fact-projection", 1]] as const;
 /** What follows each source. */
 const follows: Readonly<Record<string, readonly Subscribed[]>> = {
   "customer-feedback": [
@@ -119,28 +118,12 @@ const follows: Readonly<Record<string, readonly Subscribed[]>> = {
     ["customer-feedback-feedback-case-opening", 1],
   ],
   notifications: [["customer-feedback-notification-delivery-recording", 1]],
-  ...Object.fromEntries(
-    [
-      "auth",
-      "identity",
-      "discovery",
-      "fulfillment",
-      "payments",
-      "settlement",
-      "platform-operations",
-      "marketplace",
-      "inventory",
-    ].map((source) => [source, outcome]),
-  ),
 };
 
 /** A read that names what was just stored waits for everything Customer Feedback projects. */
 export async function readAfterWrite(bench: Bench) {
-  const { databases, compare } = bench;
-  const { rows } = await databases
-    .on("native", "auth")
-    .query<{ last: string }>("SELECT max(global_position)::text AS last FROM event_store_events");
-  const all: Readonly<Record<string, number>> = { ...noted, auth: Number(rows[0]!.last) };
+  const { compare } = bench;
+  const all: Readonly<Record<string, number>> = noted;
   const step = async (when: string, sources: Readonly<Record<string, number>>, status: 200 | 503) => {
     const { path } = board(bench);
     const [dashboard, items] = [
@@ -165,7 +148,7 @@ export async function readAfterWrite(bench: Bench) {
   const newer = { "customer-feedback": all["customer-feedback"]! + 1 };
   await step("behind something newer", newer, 503);
   // It follows none of these.
-  await step("beside others", { catalog: 99, ordering: 99 }, 200);
+  await step("beside others", { auth: 99, catalog: 99, ordering: 99, payments: 99 }, 200);
   // Who may not read is told so without waiting. The TypeScript API waits first.
   for (const [path, caller, status] of [
     ["", "owner", 403],
@@ -231,13 +214,14 @@ export async function relayed(bench: Bench) {
     ["a file of cases without a reason", 400, at("/attention/export", operator)],
     ["a file of cases without a caller", 401, at("/attention/export?reason=parity-check", "nobody")],
     ["a file nobody made", 404, at("/export/cse_1", operator)],
-    ["what one customer answered", 403, at(`/privacy/responses/${invitation(1)}`, operator)],
-    ["what was done to answers", 403, at("/privacy/audit?limit=ten", operator)],
+    ["what one customer answered", 200, at(`/privacy/responses/${invitation(1)}`, operator)],
+    ["what one customer answered, for a seller", 403, at(`/privacy/responses/${invitation(1)}`, "owner")],
+    ["what was done to answers", 400, at("/privacy/audit?limit=ten", operator)],
     ["what was done to answers, without a caller", 401, at("/privacy/audit", "nobody")],
-    ["a redaction", 403, at(`/privacy/responses/${invitation(1)}/redactions`, operator, post)],
-    ["a hold", 403, at(`/privacy/responses/${invitation(1)}/holds`, operator, post)],
-    ["the end of a hold", 403, at(`/privacy/responses/${invitation(1)}/holds/one/release`, operator, post)],
-    ["a run of the retention", 403, at("/privacy/retention/runs", operator, post)],
+    ["a redaction", 400, at(`/privacy/responses/${invitation(1)}/redactions`, operator, post)],
+    ["a hold", 400, at(`/privacy/responses/${invitation(1)}/holds`, operator, post)],
+    ["the end of a hold", 400, at(`/privacy/responses/${invitation(1)}/holds/one/release`, operator, post)],
+    ["a run of the retention", 400, at("/privacy/retention/runs", operator, post)],
     ["a change of a case that nobody knows", 404, at(`/cases/${caseId(999)}/close`, operator, post)],
     ["a path with a slash at its end", 404, at(`${toWatch}/`, operator)],
     ["the dashboard with a slash at its end", 404, at("/", operator)],

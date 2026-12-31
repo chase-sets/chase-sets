@@ -30,6 +30,14 @@ CREATE UNLOGGED TABLE IF NOT EXISTS settlement_support_hold_releases (
   released_at timestamptz NOT NULL
 );
 
+CREATE UNLOGGED TABLE IF NOT EXISTS settlement_support_hold_operator_releases (
+  support_request_id text NOT NULL,
+  hold_stream_version integer NOT NULL,
+  release_reason text NOT NULL,
+  released_at timestamptz NOT NULL,
+  PRIMARY KEY (support_request_id, hold_stream_version)
+);
+
 CREATE UNLOGGED TABLE IF NOT EXISTS settlement_support_hold_release_waits (
   support_request_id text NOT NULL,
   order_id text NOT NULL,

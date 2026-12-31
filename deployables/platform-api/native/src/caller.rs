@@ -13,6 +13,27 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+/// How many bytes the system keeps of what one side of a connection has not taken yet, in either direction.
+/// Linux doubles it for its own use. Left alone it keeps up to some MiB, and they are of the container's
+/// memory. The caller is another pod of the cluster, so little is enough to keep it busy.
+const KEPT: usize = 16 * 1024;
+/// The longest segment, which several of have to fit into what is kept. A side that has sent one longer than
+/// that waits for a receipt the other side delays by 40 ms. Only a connection within one machine has such
+/// segments, of 64 KB: between pods they are shorter than this.
+#[cfg(target_os = "linux")]
+const SEGMENT: u32 = 4 * 1024;
+
+/// Bounds what the system keeps for each connection of a listener, which inherits it.
+#[cfg(unix)]
+pub fn bound(listener: &impl std::os::fd::AsFd) -> io::Result<()> {
+    let listener = socket2::SockRef::from(listener);
+    listener.set_send_buffer_size(KEPT)?;
+    listener.set_recv_buffer_size(KEPT)?;
+    #[cfg(target_os = "linux")]
+    listener.set_tcp_mss(SEGMENT)?;
+    Ok(())
+}
+
 pub struct Caller<Io>(Io);
 
 /// The step [`corten::serve_wrapped`] takes on each connection.

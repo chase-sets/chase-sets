@@ -163,6 +163,15 @@ fn recover<'a>(
     ))
 }
 
+/// Whether a crash may have emptied rows this subscription applied before its
+/// checkpoint first moved; `row` is its recovery row. `ZERO_CHECKPOINT_LOST` then
+/// says whether it did, or writes the zero marker of one that applied nothing yet,
+/// in the caller's transaction if one is open. A checkpoint that moved, or a marker
+/// beside one at 0, needs no second read.
+pub(super) fn may_have_lost_rows(row: Option<CheckpointRecoveryRow>) -> bool {
+    !row.is_some_and(|r| r.last_global_position != 0 || r.recovery_global_position.is_some())
+}
+
 /// Reads the locked generation row, revision and each subscription's recovery
 /// marker (`configs`, one per subscription of the group, the first naming the
 /// group), and performs a reset in the same transaction when one is due: any
@@ -238,9 +247,10 @@ pub(super) async fn prepare(
         let mut recovery_required = false;
         for member in configs {
             lease().await?;
+            let mut stored = None;
             recovery_required |=
                 load_checkpoint_recovery_state(member.checkpoint, async |sql, key| {
-                    client
+                    stored = client
                         .query_opt(sql, &[&key])
                         .await
                         .map_err(|_| Error::Recovery)?
@@ -252,11 +262,20 @@ pub(super) async fn prepare(
                                     .map_err(|_| Error::Recovery)?,
                             })
                         })
-                        .transpose()
+                        .transpose()?;
+                    Ok::<_, Error>(stored)
                 })
                 .await
                 .map_err(|_| Error::Recovery)?
                 .recovery_required;
+            if may_have_lost_rows(stored) {
+                lease().await?;
+                recovery_required |= client
+                    .query_one(recovery::ZERO_CHECKPOINT_LOST, &[&member.checkpoint])
+                    .await
+                    .and_then(|row| row.try_get::<_, bool>(0))
+                    .map_err(|_| Error::Recovery)?;
+            }
         }
         let started_at = generation.as_ref().and_then(|g| g.started_at.clone());
         // An operator's rebuild resets a group that is serving. One already

@@ -14,7 +14,7 @@ use super::{
 use chase_sets_projection_runner::js;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const ITEM: &str = "catalog-item";
 pub const RECORD: &str = "reference-record";
@@ -171,7 +171,7 @@ impl Alias {
     }
 
     /// `computeCatalogAliasHash` of it with this target.
-    fn hashed(&self, id: Option<&str>) -> String {
+    pub(crate) fn hashed(&self, id: Option<&str>) -> String {
         let identity = json!({
             "targetKind": self.kind,
             "targetKey": self.key,
@@ -443,6 +443,37 @@ async fn reconcile<S: Store>(
     }
     let before = alias.hashed(None);
     store.keep(&alias, &before, now).await
+}
+
+/// What `upsertSourceObservationAliasCandidates` comes to for names in the order they were found:
+/// each with its hash before it had a target. Of those one after another that are the same name
+/// without a target, the last is what stays. `targets` has what the name of an observation was
+/// found to be of before, by both the observation and that hash.
+pub fn kept(
+    aliases: Vec<Alias>,
+    targets: &HashMap<(String, String), String>,
+) -> Result<Vec<(Alias, String)>, Refusal> {
+    let mut kept: Vec<(Alias, String)> = Vec::new();
+    let mut last: HashMap<String, usize> = HashMap::new();
+    for mut alias in aliases {
+        let before = alias.hashed(None);
+        if let (None, Some(observation)) = (&alias.id, &alias.observation) {
+            let target = targets.get(&(observation.clone(), before.clone()));
+            if let Some(id) = target.cloned() {
+                alias.id = Some(id);
+                alias = alias.built()?;
+            }
+        }
+        let earlier = last.get(&before).and_then(|at| kept.get_mut(*at));
+        match earlier {
+            Some(earlier) if alias.id.is_none() && earlier.0.id.is_none() => earlier.0 = alias,
+            _ => {
+                last.insert(before.clone(), kept.len());
+                kept.push((alias, before));
+            }
+        }
+    }
+    Ok(kept)
 }
 
 async fn write<S: Store>(

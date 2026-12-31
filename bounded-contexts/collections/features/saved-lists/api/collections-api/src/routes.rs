@@ -14,7 +14,8 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Limit, Limiter,
     Limits, Mount, Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::{self as store, now};
+use chase_sets_event_store::{self as store, now, room::changes_only_databases};
+use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -155,7 +156,7 @@ struct Routes {
     recovery: Recovery,
     analytics: Analytics,
     limits: Arc<Limits>,
-    captures_by_guest: Limiter,
+    captures_by_address: Limiter,
     captures: Limiter,
 }
 
@@ -186,6 +187,24 @@ fn guest(call: &Call) -> Result<Guest, Stop<Answer>> {
             "This Saved List addition is no longer available. Save the Product again.",
         ))
     })
+}
+
+/// The address a request says it comes from: `publicClientRequestKey`. A guest's id is the
+/// browser's own to choose, so guests are counted by this.
+fn address(call: &Call) -> String {
+    let named = |name| {
+        let header = call.header(name)?;
+        let first = header.split(',').next().unwrap_or_default();
+        let whole = if name == "x-forwarded-for" {
+            first
+        } else {
+            &header
+        };
+        let address = js::trim(whole);
+        (!address.is_empty()).then(|| address.to_owned())
+    };
+    let mut names = ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"].into_iter();
+    names.find_map(named).unwrap_or_else(|| "local".into())
 }
 
 /// A body, or an empty object for one that is not JSON.
@@ -224,7 +243,7 @@ impl Routes {
             },
             analytics: Analytics::for_service(),
             limits: hosted.limits.clone(),
-            captures_by_guest: per_ten_minutes("collections.saved-list.anonymous-capture", 30),
+            captures_by_address: per_ten_minutes("collections.saved-list.anonymous-capture", 30),
             captures: per_ten_minutes("collections.saved-list.anonymous-capture-surface", 3_000),
         }
     }
@@ -248,7 +267,9 @@ impl Routes {
             ("GET", LISTS) => {
                 Ok(reads::page(&mut lists.session().await?, account, &call.query).await?)
             }
-            ("GET", LIST) => Ok(reads::detail(&mut lists.session().await?, list, account).await?),
+            ("GET", LIST) => {
+                Ok(reads::detail(&mut lists.session().await?, list, account, &call.query).await?)
+            }
             ("GET", VALUATION) => self.value(list, account).await,
             ("GET", RECENT) => {
                 let items = reads::recent(&mut lists.session().await?, account).await?;
@@ -257,6 +278,7 @@ impl Routes {
             ("POST", ADDITIONS) => {
                 let body = sent(call.body).await?;
                 let wanted = Wanted::given(&body).ok_or_else(invalid)?;
+                changes_only_databases();
                 let (added, signals) = discovery.add(wanted, &context, &call.commits).await?;
                 for signal in signals {
                     self.analytics.record(signal);
@@ -309,8 +331,8 @@ impl Routes {
     async fn keep(&self, call: Call) -> Result<Answer, Stop<Answer>> {
         let guest = guest(&call)?;
         let mut wait = self
-            .captures_by_guest
-            .limited(&self.limits, &guest.id)
+            .captures_by_address
+            .limited(&self.limits, &address(&call))
             .await;
         if wait.is_none() {
             wait = self.captures.limited(&self.limits, "all").await;
@@ -372,6 +394,7 @@ mod tests {
     use chase_sets_event_store::Pool;
     use http::{HeaderMap, HeaderValue};
     use std::{collections::HashMap, time::Duration};
+    use tokio::task::JoinSet;
 
     /// The routes over databases that never answer.
     fn routes() -> Arc<dyn Answers> {
@@ -430,28 +453,97 @@ mod tests {
         }
     }
 
-    /// The 31st request of a guest is turned away before its body is read, whichever body it has.
-    #[tokio::test]
-    async fn a_guest_is_named_and_then_counted_before_a_body_is_read() {
-        let routes = routes();
+    fn sent_with(headers: &[(&'static str, &str)]) -> HeaderMap {
+        let headers = headers
+            .iter()
+            .map(|&(name, value)| (name.parse().unwrap(), HeaderValue::from_str(value).unwrap()));
+        headers.collect()
+    }
+
+    /// Asks to keep something that is no JSON.
+    async fn code(routes: &Arc<dyn Answers>, headers: &[(&'static str, &str)]) -> (u16, Value) {
         let rule = &CONTEXT.mount.rules[0];
-        let mut headers = HeaderMap::new();
-        let code = async |headers: &HeaderMap| {
-            let call = call(rule, headers.clone(), "{");
-            let answer = routes.clone().answer(rule, call).await.unwrap();
-            (answer.status.as_u16(), answer.body["error"]["code"].clone())
-        };
+        let call = call(rule, sent_with(headers), "{");
+        let answer = routes.clone().answer(rule, call).await.unwrap();
+        (answer.status.as_u16(), answer.body["error"]["code"].clone())
+    }
+
+    /// The 31st request from an address is turned away before its body is read, whichever guest it
+    /// names. A request that names none is not counted.
+    #[tokio::test]
+    async fn a_guest_is_named_and_their_address_counted_before_a_body_is_read() {
+        let routes = routes();
+        let (here, there) = (
+            ("x-forwarded-for", "192.0.2.1, 10.0.0.1"),
+            ("x-forwarded-for", "192.0.2.2, 10.0.0.1"),
+        );
         let nameless = (400, json!("anonymous_saved_list_required"));
-        assert_eq!(code(&headers).await, nameless);
-        headers.insert(GUEST_ID, HeaderValue::from_static("usr_1"));
-        assert_eq!(code(&headers).await, nameless);
-        headers.insert(GUEST_ID, HeaderValue::from_static("anon_1"));
-        for _ in 0..30 {
-            assert_eq!(code(&headers).await, (400, json!("invalid-request")));
+        for _ in 0..31 {
+            assert_eq!(code(&routes, &[here]).await, nameless);
         }
-        assert_eq!(code(&headers).await, (429, json!("rate_limited")));
-        headers.insert(GUEST_ID, HeaderValue::from_static("anon_2"));
-        assert_eq!(code(&headers).await, (400, json!("invalid-request")));
+        assert_eq!(code(&routes, &[here, (GUEST_ID, "usr_1")]).await, nameless);
+        let (read, over) = (
+            (400, json!("invalid-request")),
+            (429, json!("rate_limited")),
+        );
+        for n in 0..30 {
+            let guest = format!("anon_{n}");
+            assert_eq!(code(&routes, &[here, (GUEST_ID, &guest)]).await, read);
+        }
+        assert_eq!(code(&routes, &[here, (GUEST_ID, "anon_0")]).await, over);
+        assert_eq!(code(&routes, &[here, (GUEST_ID, "anon_new")]).await, over);
+        assert_eq!(code(&routes, &[here]).await, nameless);
+        assert_eq!(code(&routes, &[there, (GUEST_ID, "anon_0")]).await, read);
+    }
+
+    /// 3,000 are read from all addresses together. What an address asks beyond its own limit does
+    /// not use them up.
+    #[tokio::test]
+    async fn an_address_over_its_limit_leaves_the_rest_to_the_others() {
+        let routes = routes();
+        let refused = async |addresses: Vec<String>| {
+            let mut asked = JoinSet::new();
+            for address in addresses {
+                let routes = routes.clone();
+                asked.spawn(async move {
+                    let headers = [("x-forwarded-for", &*address), (GUEST_ID, "anon_1")];
+                    code(&routes, &headers).await.0
+                });
+            }
+            let answered = asked.join_all().await;
+            answered.into_iter().filter(|status| *status == 429).count()
+        };
+        assert_eq!(refused(vec!["192.0.2.1".into(); 130]).await, 100);
+        let others = (0..2_970).map(|n| format!("2001:db8::{n:x}"));
+        assert_eq!(refused(others.collect()).await, 0);
+        assert_eq!(refused(vec!["192.0.2.2".into()]).await, 1);
+    }
+
+    #[test]
+    fn an_address_is_the_first_one_named() {
+        for (headers, expected) in [
+            (&[][..], "local"),
+            (&[("x-forwarded-for", " 192.0.2.1 , 10.0.0.1")], "192.0.2.1"),
+            (
+                &[
+                    ("x-forwarded-for", " , 10.0.0.1"),
+                    ("x-real-ip", "192.0.2.4"),
+                ],
+                "192.0.2.4",
+            ),
+            (
+                &[
+                    ("x-real-ip", "192.0.2.4"),
+                    ("cf-connecting-ip", " 192.0.2.3 "),
+                ],
+                "192.0.2.3",
+            ),
+            (&[("cf-connecting-ip", "a,b")], "a,b"),
+            (&[("x-real-ip", " ")], "local"),
+        ] {
+            let call = call(&CONTEXT.mount.rules[0], sent_with(headers), "");
+            assert_eq!(address(&call), expected);
+        }
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { CollectionsApiEnv } from "../../../api";
 import { buildCollectionsApi } from "../../../api";
-import { SavedListQueryError } from "../read-model/queries";
+import { SavedListChangedError, SavedListPageCursorError, SavedListQueryError } from "../read-model/queries";
 
 function appWithActor(
   readModels: Record<string, unknown>,
@@ -58,7 +58,46 @@ describe("Saved List query API", () => {
 
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: { code: "not_found" } });
-    expect(loadDetail).toHaveBeenCalledWith({ ownerAccountId: "acc_owner", listId: "svl_private" });
+    expect(loadDetail).toHaveBeenCalledWith({
+      ownerAccountId: "acc_owner",
+      listId: "svl_private",
+      cursor: undefined,
+      limit: undefined,
+    });
+  });
+
+  it("reads a page of a List's lines", async () => {
+    const loadDetail = vi.fn(async () => ({ listId: "svl_owned", lines: [], nextCursor: null }));
+    const app = appWithActor({ loadMyCollectionModule: vi.fn(), loadDetail });
+
+    const response = await app.request("/saved-lists/svl_owned?limit=20&cursor=next");
+
+    expect(response.status).toBe(200);
+    expect(loadDetail).toHaveBeenCalledWith({
+      ownerAccountId: "acc_owner",
+      listId: "svl_owned",
+      cursor: "next",
+      limit: 20,
+    });
+    for (const limit of ["0", "-1", "1.5", "x", ""]) {
+      const refused = await app.request(`/saved-lists/svl_owned?limit=${limit}`);
+      expect(refused.status, limit).toBe(400);
+      expect(await refused.json()).toEqual({ error: { code: "invalid_query" } });
+    }
+    expect(loadDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [new SavedListPageCursorError(), 400, "invalid_cursor"],
+    [new SavedListChangedError(), 409, "list_changed"],
+  ] as const)("says why a List's next page cannot be read: %s", async (error, status, code) => {
+    const loadDetail = vi.fn().mockRejectedValue(error);
+    const app = appWithActor({ loadMyCollectionModule: vi.fn(), loadDetail });
+
+    const response = await app.request("/saved-lists/svl_owned?cursor=next");
+
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: { code } });
   });
 
   it("rejects invalid filters and cursors with localized-client error codes", async () => {

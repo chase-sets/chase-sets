@@ -20,6 +20,7 @@ import { createPgPool, createPostgresEventStore, type PgTransactionalPool } from
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { module as catalogModule } from "../../../index";
+import { saveTestProfile } from "../read-model/profile-rows.test-support";
 import { createProductMeasureRuntime } from "./runtime";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -178,7 +179,7 @@ describeDb("the measures of items whose Blueprint's or Options' rows are rebuilt
       `INSERT INTO catalog_items (catalog_item_id, status, blueprint_id)
        VALUES ('plain_1', 'active', 'bp_plain'), ('slab_1', 'active', 'bp_slab'), ('slab_2', 'active', 'bp_slab')`,
     );
-    await services.productMeasures.upsertProfile({
+    await saveTestProfile(pool, {
       profileId: "p_slab",
       key: "slab",
       name: "Slab",

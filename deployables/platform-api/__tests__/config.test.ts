@@ -141,7 +141,6 @@ function resetConfigEnv() {
   delete process.env.STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS;
   delete process.env.STRIPE_CONNECT_ACCOUNTS_API;
   delete process.env.STRIPE_API_BASE_URL;
-  delete process.env.EVIDENCE_WINDOW_ADMISSION_SECRET;
   delete process.env.EASYPOST_API_KEY;
   delete process.env.EASYPOST_WEBHOOK_SECRET;
   delete process.env.EASYPOST_API_BASE_URL;
@@ -166,6 +165,7 @@ function resetConfigEnv() {
   delete process.env.MOBILE_MESSAGING_PROVIDER;
   delete process.env.TWILIO_AUTH_TOKEN;
   delete process.env.TWILIO_WEBHOOK_SIGNATURE_REQUIRED;
+  delete process.env.SES_EVENT_TOPIC_ARN;
   delete process.env.REALTIME_BATCH_SIZE;
   delete process.env.REALTIME_POLL_INTERVAL_MS;
   delete process.env.REALTIME_HEARTBEAT_INTERVAL_MS;
@@ -249,6 +249,7 @@ function resetConfigEnv() {
   delete process.env.CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED;
   delete process.env.EBAY_LISTING_LABELS_ENABLED;
   delete process.env.EBAY_LISTING_STOCK_ENABLED;
+  delete process.env.EBAY_LISTING_PHOTOS_ENABLED;
 }
 
 beforeEach(resetConfigEnv);
@@ -425,6 +426,12 @@ describe("platform api config", () => {
     expect(loadConfig().ebayListingStockEnabled).toBe(false);
     process.env.EBAY_LISTING_STOCK_ENABLED = "true";
     expect(loadConfig().ebayListingStockEnabled).toBe(true);
+  });
+  it("brings no photos from eBay listings unless that is turned on", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().ebayListingPhotosEnabled).toBe(false);
+    process.env.EBAY_LISTING_PHOTOS_ENABLED = "true";
+    expect(loadConfig().ebayListingPhotosEnabled).toBe(true);
   });
   it("loads the shared database url", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
@@ -716,7 +723,6 @@ describe("platform api config", () => {
     expect(loadConfig().paymentProcessor).toEqual({ kind: "fake" });
     expect(loadConfig().moneyMovement).toEqual({ kind: "fake" });
     expect(loadConfig().stripeEffectiveMode).toBe("unconfigured");
-    expect(loadConfig().evidenceWindowAdmissionSecret).toBeUndefined();
     expect(loadConfig().mobileMessaging).toEqual({ kind: "noop" });
     expect(loadConfig().catalogAssetStorage).toEqual({
       kind: "filesystem",
@@ -731,19 +737,12 @@ describe("platform api config", () => {
     expect(loadConfig().taxProviderBackedQuotesRequired).toBe(false);
   });
 
-  it("loads only the dedicated evidence-window secret and preserves the constructed-gateway mode authority", () => {
+  it("reads the Stripe mode from the constructed gateways", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
-    process.env[PLATFORM_INTERNAL_AUTH_SECRET_ENV] = "shared-internal-secret";
-
-    expect(loadConfig().evidenceWindowAdmissionSecret).toBeUndefined();
-
-    process.env.EVIDENCE_WINDOW_ADMISSION_SECRET = "  dedicated-window-secret  ";
     process.env.STRIPE_SECRET_KEY = "sk_test_asymmetric";
     process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_connect_asymmetric";
     const config = loadConfig();
 
-    expect(config.evidenceWindowAdmissionSecret).toBe("dedicated-window-secret");
-    expect(config.evidenceWindowAdmissionSecret).not.toBe(process.env[PLATFORM_INTERNAL_AUTH_SECRET_ENV]);
     expect(config.paymentProcessor).toEqual({ kind: "fake" });
     expect(config.moneyMovement).toMatchObject({ kind: "stripe" });
     expect(config.stripeEffectiveMode).toBe("test");
@@ -906,6 +905,19 @@ describe("platform api config", () => {
     );
   });
 
+  it("reads the topic email delivery events come from, and refuses one that is not a topic", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().sesEventTopicArn).toBeNull();
+
+    process.env.SES_EVENT_TOPIC_ARN = " ";
+    expect(loadConfig().sesEventTopicArn).toBeNull();
+
+    process.env.SES_EVENT_TOPIC_ARN = " arn:aws:sns:us-east-2:123456789012:ses-transactional ";
+    expect(loadConfig().sesEventTopicArn).toBe("arn:aws:sns:us-east-2:123456789012:ses-transactional");
+
+    process.env.SES_EVENT_TOPIC_ARN = "ses-transactional";
+    expect(() => loadConfig()).toThrow("SES_EVENT_TOPIC_ARN must be the full ARN of an Amazon SNS topic.");
+  });
   it("loads Stripe Connect money movement config from Stripe env vars", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
     process.env.STRIPE_SECRET_KEY = "sk_test_123";

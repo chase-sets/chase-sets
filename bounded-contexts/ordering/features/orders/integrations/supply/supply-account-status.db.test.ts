@@ -57,7 +57,7 @@ describeDb("Ordering supply account status on Postgres", () => {
     buyerAccountId: "acc_buyer",
   } as never;
 
-  it("excludes suspended sellers from normal candidates but allowCommitted resolves them", async () => {
+  it("excludes suspended sellers from normal candidates but committed units resolve them", async () => {
     expect(await listOrderingSupplyCandidates(pool, demand)).toEqual([]);
     expect(await getOrderingSupplyCandidateByListingId(pool, "lst_one")).toBeNull();
     await pool.query(`UPDATE ordering_account_pages SET status = 'active' WHERE account_id = 'acc_seller'`);
@@ -68,7 +68,7 @@ describeDb("Ordering supply account status on Postgres", () => {
     await pool.query(`UPDATE ordering_account_pages SET status = 'suspended' WHERE account_id = 'acc_seller'`);
     expect(await listOrderingSupplyCandidates(pool, demand)).toEqual([]);
     expect(await getOrderingSupplyCandidateByListingId(pool, "lst_one")).toBeNull();
-    expect(await getOrderingSupplyCandidateByListingId(pool, "lst_one", { allowCommitted: true })).toMatchObject({
+    expect(await getOrderingSupplyCandidateByListingId(pool, "lst_one", { committedUnits: 1 })).toMatchObject({
       listingId: "lst_one",
     });
   });
@@ -140,11 +140,11 @@ describeDb("Ordering supply account status on Postgres", () => {
     for (const name of ["free", "held", "capped", "sold_out", "over_held", "uncapped", "below", "at", "closed"]) {
       const listingId = `lst_${name}`;
       const expected = available[listingId as keyof typeof available] ?? null;
-      // A committed Listing is already sold, so its seller's open order limit no longer hides it.
-      const committed = name === "at" || name === "closed" ? 5 : expected;
+      // Committed units are already sold, so neither the seller's open order limit nor the stock hides the Listing.
+      const committed = 1;
       for (const [options, quantity] of [
         [{}, expected],
-        [{ allowCommitted: true }, committed],
+        [{ committedUnits: 1 }, committed],
       ] as const) {
         const candidate = await getOrderingSupplyCandidateByListingId(pool, listingId, options);
         expect([listingId, candidate?.availableQuantity ?? null]).toEqual([listingId, quantity]);
@@ -327,7 +327,7 @@ describeDb("Ordering supply account status on Postgres", () => {
       sellerNetUnitAmount: "100.00",
     });
     expect(await getOrderingSupplyCandidateByListingId(pool, payload.listingId)).toBeNull();
-    expect(await getOrderingSupplyCandidateByListingId(pool, payload.listingId, { allowCommitted: true })).toBeNull();
+    expect(await getOrderingSupplyCandidateByListingId(pool, payload.listingId, { committedUnits: 1 })).toBeNull();
     await store.appendToStream({
       streamId,
       expectedVersion: 1,
@@ -344,6 +344,6 @@ describeDb("Ordering supply account status on Postgres", () => {
     });
     await project();
     expect(await read()).toEqual({ ...absentFees, status: "withdrawn" });
-    expect(await getOrderingSupplyCandidateByListingId(pool, payload.listingId, { allowCommitted: true })).toBeNull();
+    expect(await getOrderingSupplyCandidateByListingId(pool, payload.listingId, { committedUnits: 1 })).toBeNull();
   });
 });

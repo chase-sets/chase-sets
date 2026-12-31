@@ -779,7 +779,9 @@ describe("payments support refund effect projection", () => {
     const db = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes("SELECT order_id, payment_id, status")) {
-          return { rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "processing" }] };
+          return {
+            rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "processing", refund_id: "rfd_01ABC" }],
+          };
         }
         return { rows: [], rowCount: 0 };
       }),
@@ -789,6 +791,7 @@ describe("payments support refund effect projection", () => {
     await handlers["support.support-request.refund-released.v1"]?.(platformCoverageReleasedFact() as never);
 
     expect(issueRefund).not.toHaveBeenCalled();
+    expect(db.query.mock.calls.some(([sql]) => /INSERT|UPDATE/.test(sql))).toBe(false);
   });
 
   it.each([
@@ -1107,10 +1110,12 @@ describe("payments support refund effect projection", () => {
 
     expect(failure).toBeNull();
     expect(issueRefund).not.toHaveBeenCalled();
-    expect(writes).toHaveLength(1);
+    // Only a remedy's release is also put in front of an operator: its amount and its split would be lost with it.
+    expect(writes).toHaveLength(kind === "refund-released.v1" ? 2 : 1);
     const [sql, values] = writes[0] as unknown as [string, readonly unknown[]];
     expect(`${sql} ${JSON.stringify(values)}`).toContain(status);
     expect(values).toContain(message);
+    if (writes[1]) expect(JSON.stringify(writes[1])).toContain("support-remedy-refund-not-made");
   });
 
   describe("a decision that waits on a read model", () => {

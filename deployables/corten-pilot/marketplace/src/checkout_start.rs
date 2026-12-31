@@ -27,6 +27,7 @@
 use std::collections::BTreeMap;
 
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode, Uri},
     prelude::*,
     security::cookie,
@@ -254,7 +255,11 @@ pub enum Recovery {
     /// was started.
     AttemptChanged,
     CartEmpty,
+    /// The cart does not fit in one checkout; it has to be split.
+    CartTooLarge,
     Closed,
+    /// Too many guest checkouts were started from the visitor's address.
+    TooMany,
     Preparing,
     GuestExpired,
     Validation,
@@ -276,9 +281,11 @@ impl Recovery {
             },
             404 => Recovery::NotFound,
             409 if code == "checkout_attempt_conflict" => Recovery::AttemptChanged,
+            429 => Recovery::TooMany,
             503 if code == "checkout_closed" => Recovery::Closed,
             503 if code == "projection_freshness_timeout" => Recovery::Preparing,
             400 if code == "cart_empty" => Recovery::CartEmpty,
+            400 if code == "cart_too_large" => Recovery::CartTooLarge,
             400 if matches!(
                 code,
                 "readiness_snapshot_stale" | "split_group_handoff_stale" | "unresolved_fulfillment" | "validation_failed"
@@ -294,8 +301,9 @@ impl Recovery {
     fn status(self) -> StatusCode {
         match self {
             Recovery::AccessRequired | Recovery::GuestExpired => StatusCode::UNAUTHORIZED,
-            Recovery::CartEmpty | Recovery::Validation => StatusCode::UNPROCESSABLE_ENTITY,
+            Recovery::CartEmpty | Recovery::CartTooLarge | Recovery::Validation => StatusCode::UNPROCESSABLE_ENTITY,
             Recovery::Closed => StatusCode::SERVICE_UNAVAILABLE,
+            Recovery::TooMany => StatusCode::TOO_MANY_REQUESTS,
             Recovery::Preparing => StatusCode::ACCEPTED,
             Recovery::NotFound => StatusCode::NOT_FOUND,
             Recovery::AttemptChanged => StatusCode::CONFLICT,
@@ -360,9 +368,9 @@ impl StartScreen {
         self.said == Some(Said::Recovery(Recovery::CartEmpty))
     }
 
-    /// No start can work for now: the cart is empty, or checkout is closed.
+    /// No start can work for now: the cart is empty or too large, or checkout is closed.
     fn stopped(&self) -> bool {
-        matches!(self.said, Some(Said::Recovery(Recovery::CartEmpty | Recovery::Closed)))
+        matches!(self.said, Some(Said::Recovery(Recovery::CartEmpty | Recovery::CartTooLarge | Recovery::Closed)))
     }
 
     /// An account's cart has something to fix before it can be checked out.
@@ -503,9 +511,15 @@ fn follow_to(at: &Uri) -> String {
 
 /// One new contact-less guest, and the browser sent the same form to `at` again as that guest
 /// (`startGuestCheckoutEntry`): a 307 with only the guest's token (`Req::resend_to`), and no
-/// Checkout write here.
-async fn new_guest_entry(req: &Req, config: &Shared, headers: &HeaderMap, at: &Uri) -> Result<HtmlResult, ApiError> {
-    let guest = config.platform.caller(headers, config.proto, None).start_guest_checkout().await?;
+/// Checkout write here. The start names the visitor's address (`client`).
+async fn new_guest_entry(
+    req: &Req,
+    config: &Shared,
+    headers: &HeaderMap,
+    client: Option<ClientIp>,
+    at: &Uri,
+) -> Result<HtmlResult, ApiError> {
+    let guest = config.platform.caller(headers, config.proto, None).client(client).start_guest_checkout().await?;
     let hop = || -> HtmlResult {
         let to = corten::Local::parse(&follow_to(at))
             .ok_or_else(|| corten::Error::new("the guest entry is not a path on this site"))?;
@@ -566,11 +580,12 @@ pub(crate) async fn start(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     uri: Uri,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
     let posted = form_pairs(&raw);
-    start_at(&req, session.as_deref(), &config, &headers, &uri, &uri, &posted, &Decisions::default()).await
+    start_at(&req, session.as_deref(), &config, &headers, client, &uri, &uri, &posted, &Decisions::default()).await
 }
 
 /// A guest's or a visitor's Buy on an item or a listing page: checkout start's Continue for the
@@ -583,13 +598,14 @@ pub(crate) async fn buy_as_guest(
     session: Option<&Session>,
     config: &Shared,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     at: &Uri,
     query: &str,
     entry: &str,
 ) -> HtmlResult {
     let uri: Uri = format!("{PATH}?{query}").parse().map_err(corten::Error::new)?;
     let posted = Pairs::from([("entryAttemptKey".to_owned(), entry.to_owned())]);
-    start_at(req, session, config, headers, &uri, at, &posted, &Decisions::default()).await
+    start_at(req, session, config, headers, client, &uri, at, &posted, &Decisions::default()).await
 }
 
 /// The cart page's Check out for a guest or a visitor, whose cart has no checkout of its own
@@ -601,10 +617,11 @@ pub(crate) async fn cart_as_guest(
     session: Option<&Session>,
     config: &Shared,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     at: &Uri,
     decisions: &Decisions,
 ) -> HtmlResult {
-    start_at(req, session, config, headers, &Uri::from_static(PATH), at, &Pairs::new(), decisions).await
+    start_at(req, session, config, headers, client, &Uri::from_static(PATH), at, &Pairs::new(), decisions).await
 }
 
 /// Starts the checkout the entry at `uri` (or else the posted form) names, for whoever is asking;
@@ -618,6 +635,7 @@ async fn start_at(
     session: Option<&Session>,
     config: &Shared,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     uri: &Uri,
     at: &Uri,
     posted: &Pairs,
@@ -659,7 +677,7 @@ async fn start_at(
             // A guest's access no longer matches: one fresh guest handed the same form. A followed
             // form never recovers again, so a refused new guest cannot loop.
             Err(error) if who == Who::Guest && !followed && forbidden(&error) && may_start_again(source.as_ref(), anonymous) => {
-                match new_guest_entry(req, config, headers, at).await {
+                match new_guest_entry(req, config, headers, client, at).await {
                     Ok(hop) => hop,
                     Err(again) => refuse(who, again).await,
                 }
@@ -687,7 +705,7 @@ async fn start_at(
         }
     }
     // A visitor starts as one new guest, handed the same form; nothing is written here.
-    match new_guest_entry(req, config, headers, at).await {
+    match new_guest_entry(req, config, headers, client, at).await {
         Ok(hop) => hop,
         Err(error) => refuse(who, error).await,
     }

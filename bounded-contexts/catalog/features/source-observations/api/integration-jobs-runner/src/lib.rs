@@ -9,8 +9,10 @@ pub mod normalize;
 pub mod postgres;
 pub mod profile;
 pub mod record;
+pub mod run;
 pub mod scryfall;
 pub mod sync;
 pub mod target;
+pub mod tcgdex;
 #[cfg(test)]
 mod tests;

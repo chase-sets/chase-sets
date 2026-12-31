@@ -14,7 +14,6 @@ export const inventoryWakeRegistryEntry = registryEntry({
   expectedEventVolume: "high",
   wakeStoreLoadEstimate: "high",
   affectedProjectionNames: [
-    "customer-feedback:customer-feedback-csat-outcome-fact-projection",
     "channels:channel-fulfillment-item-facts",
     "channels:channel-fulfillment-observation-retry",
     "channels:channel-inventory-publication-facts",
@@ -33,6 +32,7 @@ export const inventoryWakeRegistryEntry = registryEntry({
     "inventory:inventory-storage-location-projection",
     "notifications:notifications-source-facts-outbox-projection",
     "marketplace:marketplace-inventory-supply-projection",
+    "marketplace:marketplace-channel-sale-quantity-reaction",
     "marketplace:marketplace-listing-quantity-reaction",
     "marketplace:marketplace-listing-stock-reaction",
     "notifications:notifications-source-facts-outbox-projection",

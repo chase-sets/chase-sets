@@ -12,13 +12,18 @@ import { commands, noted, offers, paymentId, summaries } from "./checkout-fixtur
 import {
   addresses,
   attempt,
+  cart as cartPath,
   confirmation,
+  confirmedList,
+  guestCart,
   guestList,
   list,
   match,
   methods,
   readiness,
+  session,
   summary,
+  supported,
 } from "./checkout-reads";
 import * as reads from "./payments-reads";
 
@@ -83,6 +88,17 @@ const follows = {
 
 /** The reads that wait for some projections alone. Every other one waits for all of them. */
 const some: Readonly<Record<string, readonly string[]>> = {
+  ...Object.fromEntries(
+    [cartPath, guestCart].map((path) => [
+      path,
+      [
+        "checkout.cart-projection",
+        "checkout-marketplace-listing-options-projection",
+        "checkout-inventory-supply-projection",
+        "checkout-seller-accounts-projection",
+      ],
+    ]),
+  ),
   [list]: [
     "checkout.sell-list-projection",
     "checkout-marketplace-listing-options-projection",
@@ -90,6 +106,7 @@ const some: Readonly<Record<string, readonly string[]>> = {
     "checkout-seller-accounts-projection",
   ],
   [guestList]: ["checkout.sell-list-projection"],
+  [session(summaries.pending)]: ["checkout.session-projection"],
 };
 
 /** Several contexts share the prefix, and the apps name the one they read. */
@@ -111,22 +128,29 @@ export async function readAfterWrite(bench: Bench) {
     match(offers.plain),
     summary(summaries.pending),
     confirmation(summaries.pending),
+    session(summaries.pending),
     methods,
     attempt(commands.committed),
     guestList,
+    cartPath,
+    guestCart,
   ];
   // The answer names every projection that is behind, in one order.
   for (const path of all) await compare.same(`${path} before anything was applied`, 503, after(path, noted));
   const anonymousAttempt = attempt(commands.anonymousCart, "guest");
   await compare.same("a guest's attempt before anything was applied", 503, after(anonymousAttempt, noted));
+  const reference = after(supported("CS-NONE"), noted, "platform admin");
+  await compare.same("a reference before anything was applied", 503, reference);
 
   for (const [source, projections] of Object.entries(follows) as [keyof typeof noted, readonly Subscribed[]][]) {
     const named = { [source]: noted[source] };
     const step = async (when: string, behind: readonly Subscribed[]) => {
-      for (const path of [list, guestList, readiness]) {
+      for (const path of [list, guestList, cartPath, guestCart, readiness, session(summaries.pending)]) {
         const waits = behind.some(([projection]) => some[path]?.includes(projection) ?? true);
         await compare.same(`${path} ${when}`, waits ? 503 : 200, after(path, named));
       }
+      const waits = behind.some(([projection]) => projection === "checkout.sell-list-projection");
+      await compare.same(`a confirmation ${when}`, waits ? 503 : 404, after(confirmedList("slc_none"), named));
     };
     await step(`before ${source}`, projections);
     for (const [index, one] of projections.entries()) {
@@ -135,6 +159,7 @@ export async function readAfterWrite(bench: Bench) {
     }
   }
   for (const path of all) await compare.same(`${path} when all is there`, 200, after(path, noted));
+  await compare.same("a reference when all is there", 404, reference);
   // Checkout follows none of these.
   for (const source of ["fulfillment", "auth"])
     await compare.same(`readiness does not wait for ${source}`, 200, after(readiness, { [source]: 99 }));
@@ -143,7 +168,7 @@ export async function readAfterWrite(bench: Bench) {
 /** Some reads have limits of their own, whatever the hosts are told for the others. */
 export async function ownLimits(bench: Bench) {
   const { compare } = bench;
-  for (const path of [list, guestList]) {
+  for (const path of [list, guestList, cartPath, guestCart]) {
     const limit = CRITICAL_READ_CONSISTENCY_ROUTE_TUNING.find(({ routePath }) => routePath === path)?.timeoutMs;
     expect(limit, path).toBeGreaterThan(patience.timeoutMs);
     for (const side of sides) {
@@ -319,12 +344,9 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["a line that is added", 401, at(list, "nobody", post)],
     ["a list that is confirmed", 401, at(`${list}/confirm`, "nobody", post)],
     ["a session that is opened", 401, at("/account/checkout-sessions", "nobody", post)],
-    ["one session", 404, at("/account/checkout-sessions/nothing", "owner")],
-    ["a cart", 200, at("/account/cart", "owner")],
-    ["a cart without an account", 200, at("/guest/cart", "nobody")],
+    ["what a cart costs delivered", 401, at(`${cartPath}/delivered-quote`, "nobody")],
     ["a path with a slash at its end", 404, at(`${methods}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at("/account/checkout-payment-summaries/no%2Dpayment", "owner")],
@@ -332,6 +354,12 @@ export async function relayed(bench: Bench) {
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
+  // Whatever has a body is one of the writes here, also a question.
+  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "checkout:writes" });
+  await compare.same("a cart judged, handed back", 200, at(`${cartPath}/readiness`, "owner", post), relay);
+  await compare.same("a change of a cart, handed back", 400, at(cartPath, "owner", post), relay);
+  await compare.same("a change of a list, handed back", 400, at(list, "owner", post), relay);
+  await compare.same("a cart, not handed back", 200, at(cartPath, "owner"));
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sell-list" });
   await compare.same("handed back", 200, at(list, "owner"), relay);
   await compare.same("not handed back", 200, at(readiness, "owner"));
@@ -341,6 +369,9 @@ export async function relayed(bench: Bench) {
 /** Nothing has been written, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
+    ["checkout_cart_line_pages", "buyer_account_id, line_id"],
+    ["checkout_cart_claims", "source_owner_key"],
+    ["checkout_catalog_item_pictures", "catalog_item_id"],
     ["checkout_sell_list_line_pages", "line_id"],
     ["checkout_sell_list_confirmation_pages", "confirmation_id"],
     ["checkout_sell_payout_readiness_pages", "account_id"],
@@ -360,6 +391,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/account/checkout-payment-summaries/{paymentId}"],
+    ["what was counted", hosts.exported(), "chase_sets_checkout_observability_events_total"],
+    ["what was counted of a decision", hosts.exported(), "optimization-accepted"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     for (const secret of [...fixture.secrets, accounts.owner, paymentId(summaries.captured), id("sll", 1)])

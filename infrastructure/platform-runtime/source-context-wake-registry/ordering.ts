@@ -26,6 +26,7 @@ export const orderingWakeRegistryEntry = registryEntry({
     "fulfillment:fulfillment-order-group-admission-subscription",
     "inventory:inventory-order-reservation-workflow",
     "notifications:notifications-source-facts-outbox-projection",
+    "ordering:ordering-listing-quantity-reaction",
     "ordering:ordering-order-review-opportunity-projection",
     "ordering:ordering-order-projection",
     "ordering:ordering-postage-policy-projection",

@@ -655,6 +655,14 @@ each; the title only suggests it. Inventory then adds one item of one and asks M
 draft listing at eBay's price. The eBay listing stays the source, so adding it again finds the same item.
 Nothing changes on eBay, and matching the listing to the new item is still a separate step.
 
+## eBay Listing Photos
+
+**eBay Listing Photos** are the photos of a seller's own active eBay listing, brought into the draft
+listing of the graded card that was added from it. The seller asks for them, Channels reads the
+listing and fetches each photo from eBay's picture servers, and Marketplace stores it like an upload.
+A photo that is already in the draft is not added again. The seller then names which photo shows the
+front and which the back; nothing publishes by itself and nothing changes on eBay.
+
 ## eBay Listing Move
 
 An **eBay Listing Move** is the seller's confirmed, one-way request that eBay's

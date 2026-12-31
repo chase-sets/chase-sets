@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-import { releaseQualificationScopeRegistry } from "./release-qualification-scope.mjs";
 import { checkWorkflowSpacesEvidenceCredentials } from "./workflow-provider-credentials.mjs";
 
 const workflowFile = ".github/workflows/representative-catalog-snapshot.yml";
@@ -23,12 +22,11 @@ function stripPublishCredential(source, credential) {
 }
 
 describe("representative Catalog snapshot publish workflow", () => {
-  it("is manual-only, confirmation-guarded, and registered as release qualification", () => {
+  it("is manual-only and confirmation-guarded", () => {
     expect(workflow).toMatch(/^on:\r?\n  workflow_dispatch:/m);
     expect(workflow).not.toMatch(/^  (?:push|pull_request|schedule|workflow_run):/m);
     expect(workflow).toContain("inputs.confirm != 'publish representative snapshot'");
     expect(workflow).toContain('--confirm "publish representative snapshot"');
-    expect(releaseQualificationScopeRegistry.workflows["representative-catalog-snapshot.yml"]).toBe("release");
   });
 
   it("allows the four-hour replay inside a five-hour snapshot job without raising PR DB ceilings", () => {

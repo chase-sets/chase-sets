@@ -260,3 +260,7 @@ Notes:
 - A **Refund Exception** records a paid refund that matches no exact open Refund Reservation, or a failed refund that matches no exact committed one. Nothing is debited or credited for it.
 - A **Kept Wallet Funding Fact** is a fact from Payments that arrived while Prepaid Balance was turned off. It is applied to the Wallet, in arrival order, once the setting is on. A kept fact that is **held** is the exception: a paid refund of a funding that was never credited, with that funding's other facts. A held fact is never applied; an operator settles it.
 - A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
+
+## Support Hold Operator Release
+
+A **Support Hold Operator Release** is a platform operator's recorded decision, with a required reason, to end one hold on one sale's funds that no dispute, refund or support request will end. It names the version of the hold the operator saw, so a hold that changes afterwards holds the sale again. It moves no money and releases nothing else on the order.

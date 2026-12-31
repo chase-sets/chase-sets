@@ -3,6 +3,7 @@
 //! names and mappings with, and those they follow the Catalog's sets and bulk changes with, for the platform API's native host. README.md
 //! lists them and the database access they need.
 
+mod acceptance;
 mod aliases;
 mod authored;
 mod blueprints;
@@ -26,6 +27,7 @@ mod mappings;
 mod order;
 mod publishing;
 mod references;
+mod repointing;
 mod reviews;
 mod routes;
 mod scopes;

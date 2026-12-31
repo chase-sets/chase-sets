@@ -1,0 +1,249 @@
+import type { PrivacyPilotEvidence } from "./privacy-policy-product-truth";
+
+// Named evidence for the Seller Agreement and the Founders Offer Terms; other policies may cite
+// the same names. A reference reads
+// `file#name`, so moving cited code never changes a document. The token must occur exactly once in
+// the file; `before` and `after` add its neighbouring lines. A renamed token fails instead of
+// pointing at other code.
+const listings = "bounded-contexts/marketplace/features/listings";
+const policies = "bounded-contexts/public-presence/features/policies/domain";
+const payoutSetup = "bounded-contexts/settlement/features/payout-readiness/domain/setup-progress.ts";
+const payoutReadinessTests = "bounded-contexts/settlement/features/payout-readiness/domain/domain.test.ts";
+const payoutRequest = "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts";
+const payoutRequestTests = "bounded-contexts/settlement/features/payouts/api/runtime.test.ts";
+const accounts = "bounded-contexts/identity/features/accounts/domain/domain.ts";
+const identityApi = "bounded-contexts/identity/api.ts";
+const identityGlossary = "bounded-contexts/identity/GLOSSARY.md";
+const foundersCohort = "bounded-contexts/identity/features/founders-cohort/domain/domain.ts";
+const foundersClaim = "bounded-contexts/identity/features/founders-cohort/api/runtime.ts";
+const foundersClaimReaction =
+  "bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-claim-reaction.ts";
+const riskAlerts = "bounded-contexts/platform-operations/features/risk-alerts/read-model/projection.ts";
+const reportedContent = "bounded-contexts/platform-operations/features/reported-content/api/contracts.ts";
+const reportedContentProjection =
+  "bounded-contexts/platform-operations/features/reported-content/read-model/projection.ts";
+const listingEvidence = "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts";
+const sellerMetrics = "bounded-contexts/marketplace/features/seller-metrics/domain/behavioral-metrics-policy.ts";
+const reportTests = "bounded-contexts/marketplace/features/reports/api/runtime.test.ts";
+const listingDomain = `${listings}/domain/domain.ts`;
+const listingTests = `${listings}/domain/domain.test.ts`;
+const listingRuntime = `${listings}/api/runtime.ts`;
+const listingRuntimeTests = `${listings}/api/runtime.test.ts`;
+const feeLock = `${listings}/domain/fee-lock.ts`;
+const feeQuotes = "bounded-contexts/marketplace/support/runtime-support/fee-quotes.ts";
+const foundersAgreement =
+  "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts";
+const termsResolver = "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts";
+const salesFeePolicy = "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts";
+const termsSeed = "bounded-contexts/commercial-terms/support/runtime-support/seed.ts";
+const publicPolicyValuesTests = "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts";
+const sellerAgreement = `${policies}/seller-agreement.ts`;
+const termsOfService = `${policies}/terms-of-service.ts`;
+const policyCorpus = "contracts/public-docs/policy-corpus.ts";
+const offerEconomics = "docs/campaigns/offer-economics-claims-substantiation.md";
+const stripePayments = "infrastructure/stripe-payments/index.ts";
+const stripeConnect = "infrastructure/stripe-connect/index.ts";
+
+export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
+  { ref: `${payoutSetup}#requirement-group-ids`, token: "export type MissingRequirementGroupId =", after: 5 },
+  {
+    ref: `${payoutSetup}#identity-and-business-requirement`,
+    token: "function missingRequirementGroupId(requirement: string): MissingRequirementGroupId {",
+    after: 26,
+  },
+  { ref: `${payoutSetup}#identity-and-business-step`, token: 'id: "identity-and-business",', after: 1 },
+  {
+    ref: `${payoutReadinessTests}#tax-id-requirement`,
+    token: 'it("normalizes readiness requirements and provider references", () => {',
+    after: 25,
+  },
+  { ref: `${payoutRequest}#setup-required`, token: 'if (readiness.status !== "ready") {', after: 13 },
+  {
+    ref: `${payoutRequest}#payout-and-fee-debits`,
+    token: "ledgerEntryId: payoutDebitLedgerEntryId(payoutId),",
+    before: 4,
+    after: 29,
+  },
+  {
+    ref: `${payoutRequestTests}#setup-required`,
+    token: 'it("blocks payout requests until payout readiness is ready", async () => {',
+  },
+  { ref: `${accounts}#account-state`, token: "export type AccountState = Readonly<{", after: 12 },
+  { ref: `${accounts}#suspend-command`, token: "export type SuspendAccountCommand = Readonly<{", after: 3 },
+  { ref: `${accounts}#reactivate-command`, token: "export type ReactivateAccountCommand = Readonly<{", after: 3 },
+  { ref: `${accounts}#close-command`, token: "export type CloseAccountCommand = Readonly<{", after: 3 },
+  {
+    ref: `${accounts}#enforcement-events`,
+    token: 'export type AccountSuspendedEvent = DomainEvent<"identity.account.suspended", IdentityAcco',
+    after: 2,
+  },
+  { ref: `${accounts}#suspend-decision`, token: 'case "SuspendAccount": {', after: 10 },
+  { ref: `${accounts}#reactivate-decision`, token: 'case "ReactivateAccount": {', after: 14 },
+  { ref: `${accounts}#close-decision`, token: 'case "CloseAccount": {', after: 10 },
+  { ref: `${accounts}#enforcement-evolution`, token: 'case "identity.account.suspended":', after: 5 },
+  { ref: `${accounts}#enforcement-record`, token: "function evolveAccountEnforcement(", after: 38 },
+  { ref: `${identityApi}#founders-window-start`, token: "if (params.foundersBetaAccessStartedAt) {", after: 12 },
+  { ref: `${identityGlossary}#founders-window`, token: "### Founders Window", after: 8 },
+  { ref: `${foundersCohort}#claim-rules`, token: "export const FOUNDERS_COHORT_CAP = 500;", after: 54 },
+  { ref: `${foundersClaim}#claim-founder-number`, token: "async function claimFounderNumber(", after: 45 },
+  {
+    ref: `${foundersClaimReaction}#qualifying-acts`,
+    token: "export function buildFounderClaimReactionHandlers(claimFounderNumber: ClaimFounderNumber):",
+    after: 27,
+  },
+  { ref: `${riskAlerts}#alert-signals`, token: "async function refreshAccountAlerts(", after: 85 },
+  {
+    ref: `${riskAlerts}#alert-thresholds`,
+    token: "const chargeback30dCount = Number(row.chargeback_30d_count);",
+    after: 84,
+  },
+  {
+    ref: `${reportedContent}#action-status`,
+    token: "export const REPORTED_CONTENT_STATUS_BY_ACTION: Readonly<",
+    after: 12,
+  },
+  {
+    ref: `${reportedContentProjection}#action-recorded`,
+    token: '"platform-operations.reported-content.action-recorded": async (event) => {',
+    after: 58,
+  },
+  {
+    ref: `${listingEvidence}#launch-policy`,
+    token: "export const LISTING_EVIDENCE_LAUNCH_POLICY_VALUE: ListingEvidencePolicyValue = {",
+    after: 111,
+  },
+  { ref: `${sellerMetrics}#dispatch-window`, token: "dispatchWindowHours: number;", before: 1 },
+  { ref: `${sellerMetrics}#launch-dispatch-window`, token: "dispatchWindowHours: 48," },
+  {
+    ref: `${sellerMetrics}#dispatch-window-bounds`,
+    token: 'dispatchWindowHours: normalizeBoundedInteger(record.dispatchWindowHours, "Dispatch window',
+    after: 3,
+  },
+  {
+    ref: `${reportTests}#auto-unlist-threshold`,
+    token: 'it("auto-unlists an active listing only when the distinct reporter window threshold is rea',
+  },
+  { ref: `${listingDomain}#create-command`, token: "export type CreateListingCommand = Readonly<{", after: 27 },
+  { ref: `${listingDomain}#command-union`, token: "export type MarketplaceListingCommand =", after: 21 },
+  { ref: `${listingDomain}#created-event`, token: "export type ListingCreatedEvent = DomainEvent<", after: 41 },
+  { ref: `${listingDomain}#update-price`, token: 'case "UpdateListingPrice": {', after: 31 },
+  { ref: `${listingDomain}#update-quantity`, token: 'case "UpdateListingQuantityCap": {', after: 33 },
+  { ref: `${listingDomain}#update-purchase-limits`, token: 'case "UpdateListingPurchaseLimits": {', after: 10 },
+  { ref: `${listingDomain}#withdraw`, token: 'case "WithdrawListing":', after: 3 },
+  {
+    ref: `${listingDomain}#created-evolution`,
+    token: "export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState, Marketpla",
+    after: 42,
+  },
+  {
+    ref: `${listingDomain}#purchase-limits-evolution`,
+    token: 'case "marketplace.listing.purchase-limits-updated":',
+    after: 4,
+  },
+  {
+    ref: `${listingTests}#preserved-fee-locks`,
+    token: 'it("preserves fee locks across photos, publish, pause, automated unlisting, and resume", (',
+    after: 27,
+  },
+  {
+    ref: `${listingTests}#terminal-withdrawal`,
+    token: 'it("makes withdrawal terminal so relisting requires a new listing identity", () => {',
+    after: 32,
+  },
+  {
+    ref: `${listingRuntime}#current-quote`,
+    token: "async function quoteListingTerms(accountId: string, priceAmount: string) {",
+    after: 20,
+  },
+  { ref: `${listingRuntime}#supply-upsert`, token: "`INSERT INTO marketplace_supply_items (", before: 1, after: 38 },
+  {
+    ref: `${listingRuntime}#missing-supply`,
+    token: 'if (params.publicationScope !== "channel-only") assertListingShippingMeasure(',
+    before: 4,
+  },
+  {
+    ref: `${listingRuntime}#create-listing`,
+    token: 'if (params.publicationScope !== "channel-only") assertListingShippingMeasure(supply.produc',
+    after: 72,
+  },
+  { ref: `${listingRuntime}#drive-bulk-price-updates`, token: "async function driveBulkPriceUpdates(", after: 105 },
+  { ref: `${listingRuntime}#update-price`, token: "updateListingPrice: async (params, context) => {", after: 33 },
+  {
+    ref: `${listingRuntime}#bulk-price-updates`,
+    token: "applyBulkListingPriceUpdates: async (params, context) => {",
+    after: 75,
+  },
+  {
+    ref: `${listingRuntime}#update-quantity`,
+    token: "updateListingQuantityCap: async (params, context) => {",
+    after: 76,
+  },
+  {
+    ref: `${listingRuntimeTests}#changed-schedule`,
+    token: 'it("keeps existing listing fee locks when management changes future terms", async () => {',
+    after: 133,
+  },
+  {
+    ref: `${feeLock}#fee-lock-snapshot`,
+    token: "export type MarketplaceListingFeeTermsSnapshot = Readonly<{",
+    after: 16,
+  },
+  { ref: `${feeLock}#price-edit-tranches`, token: "export function sameMarketplaceListingFeeTerms(", after: 29 },
+  { ref: `${feeLock}#tranches-preserved`, token: "export function assertFeeLockTranchesPreserved(", after: 14 },
+  { ref: `${feeLock}#quantity-resize`, token: "export function resizeMarketplaceListingFeeLocks(", after: 44 },
+  { ref: `${feeQuotes}#quote-terms`, token: "export async function quoteMarketplaceTerms(", after: 25 },
+  { ref: `${feeQuotes}#lock-from-quote`, token: "export function feeLockFromMarketplaceTermsQuote(", after: 19 },
+  { ref: `${feeQuotes}#requote-lock`, token: "export function requoteMarketplaceListingFeeLock(", after: 22 },
+  { ref: `${foundersAgreement}#create-agreement`, token: "await agreements.createAgreement(", after: 13 },
+  { ref: `${termsResolver}#terms-basis`, token: "async function resolveListingTermsBasis(", after: 50 },
+  {
+    ref: `${termsResolver}#allowance-fallback`,
+    token: "agreement?.shipping_allowance_percentage_bps ??",
+    before: 1,
+    after: 2,
+  },
+  {
+    ref: `${salesFeePolicy}#launch-schedule`,
+    token: "export const MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE: MarketplaceSalesFeeSchedu",
+    after: 6,
+  },
+  {
+    ref: `${termsSeed}#seed-schedule-call`,
+    token: 'await seedMarketplaceSalesFeeScheduleIfMissing(services, context, "2026-07-03T00:00:00.000',
+  },
+  { ref: `${termsSeed}#seed-schedule`, token: "async function seedMarketplaceSalesFeeScheduleIfMissing(", after: 19 },
+  {
+    ref: `${publicPolicyValuesTests}#schedule-values`,
+    token: '"commercial-terms.marketplace-sales-fee-schedule": {',
+    after: 6,
+  },
+  {
+    ref: `${publicPolicyValuesTests}#published-rate`,
+    token: 'it("publishes only reviewed field-level permissions and derives processing fees", async ()',
+    after: 3,
+  },
+  { ref: `${sellerAgreement}#fees-and-deductions`, token: 'id: "fees-and-deductions",', after: 24 },
+  {
+    ref: `${termsOfService}#wallet-and-marketplace-credit`,
+    token: 'id: "cash-equivalent-and-marketplace-credit",',
+    after: 20,
+  },
+  { ref: `${policyCorpus}#policy-routes`, token: "export const publicPolicyHrefsByKey = {", after: 8 },
+  { ref: `${offerEconomics}#founders-fee-claim`, token: '## Claim 1a — "Founders lock 0% for 60 days"', after: 16 },
+  {
+    ref: `${offerEconomics}#founders-cohort-rules`,
+    token: "- **Activation, numbering, and the 500 cap:** `bounded-contexts/identity/features/founders",
+    after: 6,
+  },
+  {
+    ref: `${stripePayments}#platform-held-charge`,
+    token: "confirmation_token: input.confirmationTokenId,",
+    before: 9,
+    after: 11,
+  },
+  {
+    ref: `${stripeConnect}#connected-account-transfer`,
+    token: "async transferPlatformBalanceToConnectedAccount(input) {",
+    after: 28,
+  },
+];

@@ -41,6 +41,13 @@ const keys = [
   projection + ":inventory:v2",
   projection + ":channels:v1",
 ] as const;
+// The groups that write down what a listing is composed from, in the order of their sources.
+const factsKeys = [
+  "channel-marketplace-publication-facts:marketplace:v1",
+  "channel-catalog-publication-facts:catalog:v1",
+  "channel-inventory-publication-facts:inventory:v2",
+  "channel-owned-publication-state:channels:v1",
+] as const;
 const leaseName = "projection-group:channels." + projection;
 // Channels reads the events it appends, so its reader and the target's writer share a schema.
 const logins = [
@@ -554,7 +561,7 @@ it.skipIf(!config)(
           catalog_item_stream_version: 1,
         });
       /** What a publication reports of the listing's newest desired state. */
-      const reported = async (connectionId: string, listing: string, outcome?: JsonObject) => {
+      const report = async (connectionId: string, listing: string, outcome?: JsonObject) => {
         const channelListingId = deriveChannelListingId(connectionId, listing);
         const streamId = "channels.channel-listing-" + channelListingId;
         const [last] = await all(
@@ -563,17 +570,41 @@ it.skipIf(!config)(
           [streamId],
         );
         const desired = last!.payload as JsonObject;
-        await channels(streamId, "channel-listing.publication-recorded", {
-          connectionId,
-          channelListingId,
-          operationId: "cop_fixture",
-          reportedDesiredStateSequence: desired.desiredStateSequence!,
-          reportedListingRevision: desired.listingRevision!,
-          reportedDesiredStateHash: desired.desiredStateHash!,
-          outcome: outcome ?? { kind: "succeeded", externalListingId: "external-" + listing },
-          adoption: "identity-and-state-applied",
-        });
+        return {
+          streamId,
+          payload: {
+            connectionId,
+            channelListingId,
+            operationId: "cop_fixture",
+            reportedDesiredStateSequence: desired.desiredStateSequence!,
+            reportedListingRevision: desired.listingRevision!,
+            reportedDesiredStateHash: desired.desiredStateHash!,
+            outcome: outcome ?? { kind: "succeeded", externalListingId: "external-" + listing },
+            adoption: "identity-and-state-applied",
+          } as JsonObject,
+        };
       };
+      const reported = async (connectionId: string, listing: string, outcome?: JsonObject) => {
+        const { streamId, payload } = await report(connectionId, listing, outcome);
+        await channels(streamId, "channel-listing.publication-recorded", payload);
+      };
+
+      /** How far the group that writes a source's facts down has come. This spec writes them itself. */
+      const written = async (key: (typeof factsKeys)[number], position: number) => {
+        const [projectionName, source, version] = key.split(":");
+        await onBoth(
+          `INSERT INTO event_subscription_checkpoints (checkpoint_key,projection_name,source_context_name,subscription_version,last_global_position,updated_at)
+            VALUES ($1,$2,$3,$4,$5,now()) ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position=EXCLUDED.last_global_position`,
+          [key, projectionName, source, Number(version!.slice(1)), position],
+        );
+        await onBoth(
+          `INSERT INTO event_projection_recovery_markers (projection_kind,projection_key,last_global_position,updated_at)
+            VALUES ('subscription',$1,$2,now()) ON CONFLICT (projection_kind,projection_key) DO UPDATE SET last_global_position=EXCLUDED.last_global_position`,
+          [key, position],
+        );
+      };
+      const everything = 1_000_000_000;
+      for (const key of factsKeys) await written(key, everything);
 
       let seen = 0;
       /** What the reaction appended since the last look, in few words. */
@@ -1196,6 +1227,158 @@ it.skipIf(!config)(
         note("k-current", await probe({ step: "recover" }));
         console.info("k: a replay appends what the incumbent's does");
 
+        // A change waits for the group that writes it down, and records nothing meanwhile.
+        const head = async (stream: string) => {
+          for (const db of [sources.marketplace, sources.catalog, sources.inventory, native]) {
+            const [found] = await all(
+              db,
+              "SELECT max(global_position)::int AS position FROM event_store_events WHERE stream_id=$1",
+              [stream],
+            );
+            if (found!.position !== null) return Number(found!.position);
+          }
+          throw new Error("no fact on " + stream);
+        };
+        const waits = async (tag: string, key: (typeof factsKeys)[number], stream: string) => {
+          const position = await head(stream);
+          await written(key, position - 1);
+          note(tag, await probe());
+          await expect(ts()).rejects.toThrow(`${key.split(":")[0]} has not applied `);
+          await parity();
+          // At the change itself the group has applied it.
+          await written(key, position);
+          await both(tag + "-written");
+          await written(key, everything);
+        };
+        await listed("l-a", { price_amount: "32" });
+        await marketplace("l-a", "price-updated");
+        await waits("m-marketplace", factsKeys[0], "marketplace.listing-l-a");
+        await catalog("catalog-unknown", "category-assigned");
+        await waits("m-catalog", factsKeys[1], "catalog.item-catalog-unknown");
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await waits("m-inventory", factsKeys[2], "inventory.fixture-item.adjusted");
+        await configured("a2");
+        await waits("m-channels", factsKeys[3], "channels.channel-publication-configuration-a2");
+        // What the group appends itself, and an eBay listing fact, wait for nothing.
+        await written(factsKeys[3], 0);
+        await listed("l-a", { price_amount: "33" });
+        await marketplace("l-a", "price-updated");
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await channels("channels.ebay-listing-check-m", "ebay-listing-check.finished", { connectionId: "gone" });
+        await both("m-own");
+        await written(factsKeys[3], everything);
+        console.info("m: a change waits for the group that writes it down");
+
+        // One that has stopped on the change's stream does not catch up, so the stream stops here too.
+        const stoppedAt = (position: number, state = "blocked") =>
+          onBoth(
+            `INSERT INTO event_projection_blocked_streams (projection_key,stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,state,updated_at)
+              VALUES ($1,'marketplace.listing-l-a',$2,1,$2,$3,now())
+              ON CONFLICT (projection_key,stream_id) DO UPDATE SET first_blocked_global_position=EXCLUDED.first_blocked_global_position,state=EXCLUDED.state`,
+            [factsKeys[0], position, state],
+          );
+        await stoppedAt(everything);
+        await listed("l-a", { price_amount: "34" });
+        await marketplace("l-a", "price-updated");
+        await both("m-later");
+        await stoppedAt((await head("marketplace.listing-l-a")) + 1);
+        await listed("l-a", { price_amount: "35" });
+        await marketplace("l-a", "price-updated");
+        await listed("l-lane", { price_amount: "5" });
+        await marketplace("l-lane", "price-updated");
+        await both("m-stopped");
+        const ofListing = { retry: "marketplace.listing-l-a", checkpoint: keys[0] };
+        note("m-retry", await probe(ofListing));
+        note("m-retry-incumbent", await retryIncumbent(keys[0], ofListing.retry));
+        await parity();
+        await stoppedAt(0, "resolved");
+        note("m-resolved", await probe(ofListing));
+        note("m-resolved-incumbent", await retryIncumbent(keys[0], ofListing.retry));
+        note("m-composed", await news());
+        await parity();
+        // The stopped stream held back what the later subscriptions had to do.
+        await both("m-caught-up");
+        console.info("m: a stream its facts have stopped on stops here too, and the others go on");
+
+        // Another change to the same listing or run is recorded while the reaction decides:
+        // nothing of the fact is kept, no stream stops, and it is applied again. The native pass does
+        // that by itself, so its receipt already counts the fact; the incumbent's next pass does it.
+        const overtaken = async <T>(
+          db: PgTransactionalPool,
+          [streamId, eventType, payload]: readonly [string, string, JsonObject],
+          pass: () => Promise<T>,
+        ) => {
+          const other = await db.connect();
+          try {
+            await other.query("BEGIN");
+            await other.query("SELECT FROM event_store_streams WHERE stream_id=$1 FOR UPDATE", [streamId]);
+            const passed = pass();
+            passed.catch(() => undefined);
+            for (let waited = 0; ; waited++) {
+              const [waiting] = await all(
+                pools.admin,
+                "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+              );
+              if (waiting) break;
+              if (waited > 400) throw new Error("the pass never waited for " + streamId);
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            // Only now: the store's append fence keeps a real append's position from being passed over.
+            await other.query(
+              `WITH last AS (SELECT * FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version DESC LIMIT 1),
+                moved AS (UPDATE event_store_streams SET current_version=current_version+1,updated_at=now() WHERE stream_id=$1 RETURNING current_version)
+                INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
+                SELECT $4,$1,moved.current_version,last.tenant_id,last.stream_context_name,last.stream_category,$2,$3,now(),now(),'usr_channels','account-1' FROM last,moved`,
+              [
+                streamId,
+                "channels." + eventType,
+                JSON.stringify(payload),
+                "evt_0" + randomBytes(13).toString("hex").slice(1).toUpperCase(),
+              ],
+            );
+            await other.query("COMMIT");
+            return await passed;
+          } catch (error) {
+            await other.query("ROLLBACK");
+            throw error;
+          } finally {
+            other.release();
+          }
+        };
+        const overtakes = async (tag: string, reason: string, change: readonly [string, string, JsonObject]) => {
+          const receipt = await overtaken(native, change, () => probe());
+          note(tag, tally(receipt)?.join(" ") ?? receipt);
+          await expect(overtaken(inc, change, () => ts())).rejects.toThrow(reason);
+          expect(await quarantine(native)).toEqual(await quarantine(inc));
+          await both(tag + "-again");
+        };
+        await listed("l-a", { price_amount: "36" });
+        await marketplace("l-a", "price-updated");
+        const published = await report("a", "l-a");
+        await overtakes("o-listing", "was recorded first.", [
+          published.streamId,
+          "channel-listing.publication-recorded",
+          published.payload,
+        ]);
+        const [connection] = await all(
+          native,
+          "SELECT stream_id,max(stream_version)::int AS version FROM event_store_events WHERE stream_id=(SELECT stream_id FROM event_store_events WHERE payload->>'scope'='connection' AND payload->>'scopeKey'='a2' LIMIT 1) GROUP BY 1",
+        );
+        const run = String(connection!.stream_id);
+        const enqueued = (after: number) => ({
+          runId: `clr_${run.slice("channels.channel-listing-reconciliation-scope-".length)}_${Number(connection!.version) + after}`,
+          connectionId: "a2",
+          scope: "connection",
+          scopeKey: "a2",
+        });
+        await channels(run, "channel-listing-reconciliation.run-enqueued", enqueued(1));
+        await overtakes("o-run", "was asked for again during a page.", [
+          run,
+          "channel-listing-reconciliation.run-enqueued",
+          enqueued(2),
+        ]);
+        console.info("o: a listing or run another change got to first is decided again");
+
         // What the incumbent refuses quarantines the fact's stream until it is corrected.
         await listed("l-bad", { selected_option_key: "not:derived" });
         await stocked("item-l-bad", 1);
@@ -1355,6 +1538,27 @@ const RECEIPTS = [
   "k-incumbent=completed",
   "k-appended=110",
   "k-current=current",
+  "m-marketplace=page refused",
+  "m-marketplace-written=1,0,0,1 | update l-a 3200x4",
+  "m-catalog=page refused",
+  "m-catalog-written=0,1,0,0 | ",
+  "m-inventory=page refused",
+  "m-inventory-written=0,0,1,4 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; complete 1; complete 1",
+  "m-channels=page refused",
+  "m-channels-written=0,0,0,3 | run a2/connection:a2; complete 2",
+  "m-own=1,0,1,8 | update l-a 3300x4; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run gone/connection:gone; complete 1; complete 1; complete 0",
+  "m-later=1,0,0,1 | update l-a 3400x4",
+  "m-stopped=2 blocked 1 | publish l-lane 500x2; publish l-lane 500x2",
+  "m-retry=still blocked",
+  "m-retry-incumbent=still-blocked",
+  "m-resolved=resolved",
+  "m-resolved-incumbent=resolved",
+  "m-composed=update l-a 3500x4",
+  "m-caught-up=0,0,0,3 | ",
+  "o-listing=1,0 0,0 0,0 1,0",
+  "o-listing-again=0,0,0,0 | update l-a 3600x4",
+  "o-run=0,0 0,0 0,0 1,0",
+  "o-run-again=0,0,0,3 | run a2/connection:a2; run a2/connection:a2; restart; complete 2",
   "l=2 blocked 1 | ",
   "l-blocked=marketplace.listing-l-bad:blocked:1",
   "l-retry=still blocked",

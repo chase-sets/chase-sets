@@ -32,6 +32,7 @@ pub const CAPTURED: &str = "payments.payment-captured";
 pub const RESOLVED: &str = "support.support-request.resolved";
 pub const RETURN_DELIVERED: &str = "support.support-request.return-delivered";
 pub const RETURN_DISPUTED: &str = "support.support-request.return-condition-disputed";
+pub const RETURN_DECIDED: &str = "support.support-request.return-decided";
 pub const RETURN_RELEASED: &str = "support.support-request.return-refund-released";
 pub const REMEDY_RELEASED: &str = "support.support-request.refund-released.v1";
 pub const LABEL_REQUESTED: &str = "fulfillment.return-shipment.requested.v2";
@@ -107,6 +108,7 @@ pub const REQUESTS_REPLAY: Replay = replay(
         RESOLVED,
         RETURN_DELIVERED,
         RETURN_DISPUTED,
+        RETURN_DECIDED,
         RETURN_RELEASED,
         REMEDY_RELEASED,
     ],
@@ -129,6 +131,10 @@ pub type Event = (&'static str, Value);
 pub enum Refusal {
     /// `PaymentsDomainError`, in its words.
     Rule(String),
+    /// `PAYMENT_DISPUTE_OPEN`: the bank has not decided a dispute of the payment.
+    DisputeOpen,
+    /// `PAYMENT_DISPUTE_LOST`: the bank gave the money back in a dispute.
+    DisputeLost,
     /// Any other throw, or what this port does not read.
     Stop(Stop),
 }
@@ -213,6 +219,12 @@ pub fn support_refund(request: &str) -> Result<String, Stop> {
 pub fn remedy_refund(remedy: &str) -> Result<String, Stop> {
     let id = required(remedy)?;
     Ok(format!("rfd_{}", id.strip_prefix("rmd_").unwrap_or(id)))
+}
+
+/// The record of a remedy whose refund was not made (`recordRemedyRefundNotMade`).
+pub fn remedy_run(remedy: &str) -> String {
+    let id = remedy.strip_prefix("rmd_").unwrap_or(remedy);
+    format!("rec_remedy_{id}")
 }
 
 /// `createPaymentsSupportRefundEffectId`.

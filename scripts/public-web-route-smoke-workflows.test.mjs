@@ -20,7 +20,6 @@ import {
 const expectedCallerInventory = {
   ".github/workflows/platform-compose-boot-smoke.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-ephemeral-verification.yml": { healthy: 1, no5xx: 0 },
-  ".github/workflows/platform-merge-gate-verification.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-pr.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-staging-admin-smoke.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-staging-rollback-drill.yml": { healthy: 2, no5xx: 0 },
@@ -990,7 +989,6 @@ describe("public route smoke workflow composition", () => {
 const landingWebOptOutWorkflows = [
   ".github/workflows/platform-compose-boot-smoke.yml",
   ".github/workflows/platform-ephemeral-verification.yml",
-  ".github/workflows/platform-merge-gate-verification.yml",
   ".github/workflows/platform-pr.yml",
 ];
 

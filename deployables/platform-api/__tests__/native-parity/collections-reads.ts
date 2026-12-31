@@ -132,10 +132,11 @@ export async function reads(bench: Bench) {
     await compare.same(`search written ${search}`, 200, summaries(`?search=${search}`));
 
   await pages(bench);
+  await linePages(bench);
 
   for (const listId of [lists.binder, lists.shared, lists.archived, lists.empty, id("svl", lists.filler)]) {
     await compare.same(`list ${listId}`, 200, at(`/saved-lists/${listId}`, "owner"));
-    await compare.same(`list ${listId} with a query`, 200, at(`/saved-lists/${listId}?limit=0`, "viewer"));
+    await compare.same(`list ${listId} with a query`, 200, at(`/saved-lists/${listId}?limit=1000&x=1`, "viewer"));
     await compare.same(`valuation of ${listId}`, 200, at(`/saved-lists/${listId}/valuation`, "owner"));
   }
   // What a list shows others is no reason to answer them here.
@@ -221,4 +222,96 @@ async function pages({ compare, at }: Bench) {
     200,
     at(`/saved-lists?cursor=${cursorOf({ ...held, snapshotPosition: "0", total: 0 })}`, "owner"),
   );
+}
+
+type Detail = Readonly<{
+  savedList: Readonly<{
+    cover: Readonly<{ lineId: string }> | null;
+    lines: readonly Readonly<{ lineId: string; position: number }>[];
+    nextCursor: string | null;
+  }>;
+}>;
+
+/** A list's lines, page after page, each with the cursor the other side gave. */
+async function linePages({ compare, at, databases }: Bench) {
+  const listed = (listId: string, query = "") => at(`/saved-lists/${listId}${query}`, "owner");
+  const detail = (answer: Readonly<{ json: <Body>() => Body }>) => answer.json<Detail>().savedList;
+  const binder = detail((await compare.ask(listed(lists.binder))).native);
+  const count = binder.lines.length;
+  compare.note("the lines of the binder", count > 4 && binder.cover ? null : `it has ${count}`);
+  // The cover is its last line, so most pages show one of another page.
+  for (const limit of [1, 2, count - 1, count]) {
+    let from: string | null = null;
+    let seen = 0;
+    for (let page = 1; page <= count; page += 1) {
+      const query = `?limit=${limit}${from ? `&cursor=${from}` : ""}`;
+      const { native, typescript } = await compare.same(`lines ${page} by ${limit}`, 200, listed(lists.binder, query));
+      if (native.status !== 200 || typescript.status !== 200) break;
+      const [shown, theirs] = [detail(native), detail(typescript)];
+      compare.note(`cursor ${page} by ${limit}`, shown.nextCursor === theirs.nextCursor ? null : "the texts differ");
+      seen += shown.lines.length;
+      from = shown.nextCursor;
+      if (from === null) break;
+    }
+    compare.note(`lines by ${limit}`, from === null && seen === count ? null : `stopped after ${seen} of ${count}`);
+  }
+  const { native } = await compare.ask(listed(lists.binder, "?limit=2"));
+  const cursor = detail(native).nextCursor!;
+  const held = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Readonly<Record<string, unknown>>;
+  for (const [name, status, listId, query] of [
+    ["no limit", 400, lists.binder, "?limit="],
+    ["a limit of nothing", 400, lists.binder, "?limit=0"],
+    ["a limit that is no whole number", 400, lists.binder, "?limit=1.5"],
+    ["a wrong limit of no list", 400, nothing.list, "?limit=x"],
+    ["a wrong limit and cursor", 400, lists.binder, "?limit=0&cursor=x"],
+    ["an empty cursor", 200, lists.binder, "?limit=2&cursor="],
+    ["a cursor of another list", 400, lists.shared, `?cursor=${cursor}`],
+    ["a cursor of no list", 404, nothing.list, `?cursor=${cursorOf({ ...held, listId: nothing.list })}`],
+    ["a cursor of the lists", 400, lists.binder, `?cursor=${cursorOf({ v: 1, listId: lists.binder })}`],
+    ["a cursor that is no text", 400, lists.binder, "?cursor=%22"],
+    ["a cursor past the last line", 200, lists.binder, `?cursor=${cursorOf({ ...held, position: 2_147_483_647 })}`],
+    ["a cursor of an empty list", 409, lists.empty, `?cursor=${cursorOf({ ...held, listId: lists.empty })}`],
+  ] as const)
+    await compare.same(`lines by ${name}`, status, listed(listId, query));
+  await compare.same("another account's page", 404, at(`/saved-lists/${lists.binder}?cursor=${cursor}`, "stranger"));
+  for (const change of [
+    { v: 2 },
+    { listId: null },
+    { version: 0 },
+    { version: "1" },
+    { version: 2_147_483_648 },
+    { position: -1 },
+    { position: 0.5 },
+    { position: 2_147_483_648 },
+  ])
+    await compare.same(
+      `lines by a cursor with ${JSON.stringify(change)}`,
+      400,
+      listed(lists.binder, `?cursor=${cursorOf({ ...held, ...change })}`),
+    );
+
+  const both = (sql: string, values: readonly unknown[]) =>
+    Promise.all(sides.map((side) => databases.on(side, "collections").query(sql, [...values])));
+  const changed = `UPDATE collections_saved_list_summaries SET last_stream_version = last_stream_version + $2 WHERE list_id = $1`;
+  await both(changed, [lists.binder, 1]);
+  await compare.same("lines of a list that changed", 409, listed(lists.binder, `?limit=2&cursor=${cursor}`));
+  await compare.same("lines of a changed list from the start", 200, listed(lists.binder, "?limit=2"));
+  await both(changed, [lists.binder, -1]);
+
+  // More lines than one page may have.
+  await both(
+    `INSERT INTO collections_saved_list_lines
+     SELECT made.* FROM (SELECT * FROM collections_saved_list_lines WHERE list_id = $1 ORDER BY position LIMIT 1) line,
+       generate_series(0, 100) n, LATERAL jsonb_populate_record(line::collections_saved_list_lines, jsonb_build_object(
+         'line_id', 'many-' || n, 'list_id', $2::text, 'product_id', 'many-' || n, 'position', n)) made`,
+    [lists.binder, lists.empty],
+  );
+  for (const query of ["", "?limit=100", "?limit=101", "?limit=99"]) {
+    const { native } = await compare.same(`many lines${query}`, 200, listed(lists.empty, query));
+    const { lines, nextCursor } = detail(native);
+    const right = query === "?limit=99" ? 99 : 100;
+    compare.note(`many lines${query} shown`, lines.length === right && nextCursor ? null : `it has ${lines.length}`);
+    await compare.same(`many lines${query}, the rest`, 200, listed(lists.empty, `?cursor=${nextCursor}`));
+  }
+  await both("DELETE FROM collections_saved_list_lines WHERE list_id = $1", [lists.empty]);
 }

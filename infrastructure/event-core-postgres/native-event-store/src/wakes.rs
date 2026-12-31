@@ -3,6 +3,7 @@
 
 use crate::{
     pool::{DbError, Session},
+    room::Weight,
     store::{Context, Stored, now},
 };
 use chase_sets_projection_runner::event_store::{NOTIFY, WAKE_LIMIT, category, wake};
@@ -44,7 +45,10 @@ pub async fn announce(
         unsent("event_store_wake.payload_rejected", None, Some(&reason));
         return Ok(());
     };
-    match session.query(NOTIFY, &[(&notice, Type::TEXT)]).await {
+    match session
+        .query_weighing(NOTIFY, &[(&notice, Type::TEXT)], Weight::NOTHING)
+        .await
+    {
         Ok(_) => Ok(()),
         Err(error) => {
             unsent("event_store_wake.notification_failed", Some(&error), None);

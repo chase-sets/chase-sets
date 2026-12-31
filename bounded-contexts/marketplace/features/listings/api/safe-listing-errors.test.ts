@@ -11,7 +11,11 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { buildMarketplaceApi, type MarketplaceApiEnv } from "../../../api";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { initialMarketplaceListingState } from "../domain/domain";
-import { MarketplaceListingDomainError } from "../domain/listing-error";
+import {
+  ListingItemDetailsLoadingError,
+  ListingShipFromAddressError,
+  MarketplaceListingDomainError,
+} from "../domain/listing-error";
 import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-price-update-policy";
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
@@ -152,6 +156,14 @@ const table = [
     "shippingMeasureMissing",
   ],
   [
+    "ship-from-address-missing",
+    "/account/listings",
+    "createListing",
+    409,
+    "listing_ship_from_address_missing",
+    "shipFromAddressMissing",
+  ],
+  [
     "quantity-exceeds-stock",
     "/account/listings/lst_1/publish",
     "publishListing",
@@ -160,6 +172,14 @@ const table = [
     "quantityExceedsStock",
   ],
   ["quantity-sold", "/account/listings/lst_1/publish", "publishListing", 409, "listing_quantity_sold", "quantitySold"],
+  [
+    "item-details-loading",
+    "/account/listings/lst_1/publish",
+    "publishListing",
+    409,
+    "listing_item_details_loading",
+    "itemDetailsLoading",
+  ],
   [
     "command-rejected",
     "/account/listings/lst_1/pause",
@@ -214,6 +234,10 @@ function tableError(code: (typeof table)[number][0]): Error {
     case "quantity-sold":
     case "command-rejected":
       return new MarketplaceListingDomainError(code, "postgres password=secret");
+    case "ship-from-address-missing":
+      return new ListingShipFromAddressError("postgres password=secret");
+    case "item-details-loading":
+      return new ListingItemDetailsLoadingError();
     case "bulk-price-update-invalid":
       return new MarketplaceListingBulkPriceUpdatePolicyError("postgres password=secret");
     case "evidence-invalid":
@@ -274,6 +298,7 @@ describe("safe Listing errors", () => {
     ["/account/listing-availability/away-window", { startsAt: "2026-10-01T00:00:00Z" }, "away_window_reason_required"],
     ["/account/listing-availability/away-window", { reasonCategory: "travel" }, "away_window_instant_required"],
     ["/account/order-capacity", { maxOpenOrders: 0 }, "order_capacity_invalid"],
+    ["/account/order-capacity", { maxOpenOrders: 2_147_483_648 }, "order_capacity_invalid"],
     ["/account/listings/lst_1/photos", {}, "listing_photo_multipart_required"],
     ["/account/listings/lst_1/photos/lpho_1/replace", new FormData(), "listing_photo_replacement_required"],
   ] as const)(
@@ -601,6 +626,37 @@ describe("safe Listing errors", () => {
       expect(call).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["a space", "inv_a b"],
+    ["a slash", "inv_1/2"],
+    ["too many characters", `inv_${"a".repeat(1021)}`],
+  ])("refuses a new listing of an inventory item whose ID has %s", async (_case, inventoryItemId) => {
+    const call = vi.fn();
+    const response = await buildApp({ createListing: call }).request(
+      "/account/listings",
+      jsonRequest({ ...createBody, idempotencyKey: "listing_http_attempt_0001", inventoryItemId }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "listing_request_id_invalid",
+        message: t("marketplace.features.listings.api.route.error.idInvalid"),
+      },
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("refuses a batch that names a listing by an ID with a space", async () => {
+    const call = vi.fn();
+    const response = await buildApp({ applyListingBatch: call }).request(
+      "/account/listings/batch",
+      jsonRequest({ batchId: "listing_http_batch_00001", family: "listing.pause", listingIds: ["lst_1", "lst_a b"] }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "listing_request_id_invalid" } });
+    expect(call).not.toHaveBeenCalled();
+  });
 
   it("rejects malformed JPEG IDs before resolver or I/O and preserves the not_found body", async () => {
     const io = vi.fn(async () => null);

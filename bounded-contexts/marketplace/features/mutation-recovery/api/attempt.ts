@@ -131,8 +131,11 @@ export function createMarketplaceAttempt<T>(
   eventStore: EventStore,
   input: MarketplaceAttemptInput,
   resultSchema: z.ZodType<T>,
+  /** The request before its ids were trimmed: earlier releases recorded an attempt under that hash. */
+  requestAsSent: unknown = input.request,
 ) {
   const binding = marketplaceAttemptBinding(input);
+  const hashAsSent = hashMarketplaceRequest(marketplaceCanonicalRequest(input.mutationKind, requestAsSent));
   const streamId = marketplaceAttemptStream(binding);
   const completedSchema = completedMarketplaceAttemptSchema(resultSchema);
   async function read(): Promise<T | null> {
@@ -158,14 +161,14 @@ export function createMarketplaceAttempt<T>(
       prior.mutationKind !== binding.mutationKind ||
       prior.actorBinding.accountId !== binding.actorBinding.accountId ||
       canonicalMarketplaceRequest(prior.target) !== canonicalMarketplaceRequest(binding.target) ||
-      prior.canonicalRequestHash !== binding.canonicalRequestHash
+      (prior.canonicalRequestHash !== binding.canonicalRequestHash && prior.canonicalRequestHash !== hashAsSent)
     )
       throw new MarketplaceAttemptError(
         "attempt_conflict",
         "Marketplace attempt identity was already used for a different command.",
       );
     try {
-      await validateReviewReportOutcome(eventStore, prior, history.state.result);
+      await validateReviewReportOutcome(eventStore, prior, history.state.result, binding.canonicalRequestHash);
     } catch {
       throw new MarketplaceAttemptError("history_incomplete", "Marketplace business outcome could not be confirmed.");
     }

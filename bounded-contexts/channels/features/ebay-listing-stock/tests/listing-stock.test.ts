@@ -139,7 +139,8 @@ describe("what a seller can ask for", () => {
   it("reads a list, adds up to 25 listings and goes on with the rest", () => {
     expect(parseStockCommand({ intent: "read" })).toEqual({ intent: "read" });
     expect(parseStockCommand({ intent: "finish" })).toEqual({ intent: "finish" });
-    expect(parseStockCommand(add)).toEqual(add);
+    expect(parseStockCommand(add)).toEqual({ ...add, photos: false });
+    for (const photos of [true, false]) expect(parseStockCommand({ ...add, photos })).toEqual({ ...add, photos });
     expect(parseStockCommand({ ...add, listings: picks(25) })).toMatchObject({ intent: "add" });
   });
   it.each([
@@ -155,6 +156,7 @@ describe("what a seller can ask for", () => {
     [{ ...add, listings: [{ ...pick, catalogItemId: "" }] }],
     [{ ...add, listings: [{ ...pick, priceUsd: "1.00" }] }],
     [{ ...add, extra: true }],
+    [{ ...add, photos: "true" }],
   ])("refuses %j", (value) => {
     expect(() => parseStockCommand(value)).toThrow(expect.objectContaining({ code: "invalid-selection" }));
   });

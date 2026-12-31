@@ -147,7 +147,7 @@ When a doc, the glossary and the code disagree, settle on one term or fact and n
 - [Money Operations](./runbooks/money-operations.md): checkout, wallet, Stripe payments, Connect payouts, launch checks, and smoke tests.
 - [Stripe Connect Accounts v2 Migration](./runbooks/stripe-connect-accounts-v2-migration.md): Accounts v1 compatibility selector, v2 rollout, existing-account disposition, and cleanup handoff for #3203.
 - [Fraud Operations](./runbooks/fraud-operations.md): fraud-control operator policy, including negative-balance collections thresholds and recovery behavior.
-- [Rate Limit Operations](./runbooks/rate-limit-operations.md): auth, offer, payment, and card-decline limiter defaults, env overrides, kill switches, and storage seam.
+- [Rate Limit Operations](./runbooks/rate-limit-operations.md): auth, offer, payment, and card-decline limiter defaults, env overrides, kill switches, and where attempts are counted.
 - [Checkout Fresh-State Release](./runbooks/checkout-fresh-state-release.md): Shopify-simple checkout route activation, disablement, smoke validation, and release-note template.
 - [Checkout Support Operations](./runbooks/checkout-support-operations.md): support playbook for stuck checkout, payment dispute, downstream handoff, and refund request scenarios.
 - [Marketplace Production Promotion](./runbooks/marketplace-production-promotion.md): public promotion gates, proof mode, owner approval variables, and final readiness preflight.
@@ -158,10 +158,8 @@ When a doc, the glossary and the code disagree, settle on one term or fact and n
 - [Catalog Integration Operations](./runbooks/catalog-integration-operations.md): provider adapter, option query, job, promotion/reapply, and read-model lag incident workflows.
 - [Catalog Game Provider Sync Operations](./runbooks/catalog-game-provider-sync-operations.md): Magic, One Piece, and Lorcana provider credential posture, production defaults, bulk-first imports, rotation, UI-only UAT, and emergency disablement.
 - [Release Process Evolution](./runbooks/release-process-evolution.md): release queue, production locks, post-deploy production verification, rollout controls, health metrics, and gate categories.
-- [Release Qualification Evidence](./runbooks/release-qualification-evidence.md): durable merge-queue qualification records in the dedicated versioned Space, append-only attempt keys, fail-closed reader, dedicated credential rotation, 400-day retention, version recovery, and cost wager.
 - [Seed Pack Storage](./runbooks/seed-pack-storage.md): private versioned Observation Pack and representative snapshot-set storage, scoped dev/CI key handoff, publish/restore lifecycle, provider acceptance probes, rotation, and deletion-on-revocation.
 - [Local Representative Data](./local-representative-data.md): accepted-pack replay or snapshot restore, representative commerce layering, pack-cohort proof, real-route browsing, and exact worktree teardown.
-- [Merge-Gate Verification](./runbooks/merge-gate-verification.md): cancellation-safe merge-gate verification environment — manual dispatch, safe rerun, terminal-path deleters, cleanup escalation, credential rotation, capacity limits, cost wager, and the 6-hour orphan SLO.
 - [Deployment Transitions](./runbooks/deployment-transitions.md): graceful shutdown, resumable streams, worker cancellation, and durable cadence.
 - [Local Worktree Sandboxes](./runbooks/local-worktree-sandboxes.md): isolated local dev/test stacks for simultaneous worktrees.
 - [Postage Operations](./runbooks/postage-operations.md): postage policy administration, label provider configuration, value-based shipping evidence tiers, and label smoke checks.

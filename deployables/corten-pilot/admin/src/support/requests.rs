@@ -361,9 +361,15 @@ impl Row {
         self.display_reference.as_deref().filter(|r| !r.is_empty()).unwrap_or(&self.support_request_id)
     }
 
-    /// The earliest deadline, as the ops reads answer it.
+    /// Whether the case is over.
+    pub fn terminal(&self) -> bool {
+        matches!(self.status.as_str(), "resolved" | "closed" | "cancelled")
+    }
+
+    /// The earliest deadline, as the ops reads answer it. A case that is over has none, though the
+    /// reads keep the last one it had.
     pub fn next_deadline(&self) -> Option<&str> {
-        self.operator_policy.deadline_at.as_deref()
+        self.operator_policy.deadline_at.as_deref().filter(|_| !self.terminal())
     }
 
     /// The required checklist items, and how many are satisfied.
@@ -689,7 +695,7 @@ pub enum CaseAction {
 
 impl Detail {
     pub fn terminal(&self) -> bool {
-        matches!(self.row.status.as_str(), "resolved" | "closed" | "cancelled")
+        self.row.terminal()
     }
 
     /// The recommended action, as the ops read answers it: Resolve, Escalate, else Respond.

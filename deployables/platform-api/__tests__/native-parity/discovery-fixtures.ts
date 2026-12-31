@@ -12,7 +12,7 @@ type Row = Readonly<Record<string, unknown>>;
 
 const words = "Glurak: “Rúnir” 🐉 <b>&amp;</b> \\ \"\t'";
 /** What nobody but its account may see. No log holds it. */
-const ownWords = "parity-own-words";
+export const ownWords = "parity-own-words";
 const localized = (en: string) => ({ defaultLocale: "en", values: { en, ja: "リザードン" } });
 
 /** Sellers besides the callers' accounts. */

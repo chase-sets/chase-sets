@@ -25,9 +25,9 @@ describe("managed registry authority workflow guard", () => {
     expect(report.scanned).toBe(report.total);
     expect(report.total).toBe(files.length);
     expect(report.violations).toEqual([]);
-    expect(report.platformPullCommands).toBe(6);
-    expect(report.managedSelectors).toBe(6);
-    expect(report.temporaryNamespaceReadinessPaths).toBe(3);
+    expect(report.platformPullCommands).toBe(5);
+    expect(report.managedSelectors).toBe(5);
+    expect(report.temporaryNamespaceReadinessPaths).toBe(2);
     console.log(
       `managed registry authority test: scanned ${report.scanned}/${report.total} tracked executable workflows`,
     );

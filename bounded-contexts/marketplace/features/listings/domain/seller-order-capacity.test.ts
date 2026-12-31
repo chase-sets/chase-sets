@@ -51,6 +51,18 @@ describe("seller order capacity", () => {
     ).toThrow("Order capacity must be a whole number of at least 1.");
   });
 
+  it("sets no more than the read models can store", () => {
+    const set = (maxOpenOrders: number) =>
+      decideSellerOrderCapacity(initialSellerOrderCapacityState, {
+        type: "SetSellerOrderCapacity",
+        accountId: "acc_seller",
+        maxOpenOrders,
+      });
+
+    expect(set(2_147_483_647)[0]?.data).toMatchObject({ maxOpenOrders: 2_147_483_647 });
+    expect(() => set(2_147_483_648)).toThrow("Order capacity must be at most 2147483647.");
+  });
+
   it("no-ops an idempotent re-set to the same cap", () => {
     const initialEvents = decideSellerOrderCapacity(initialSellerOrderCapacityState, {
       type: "SetSellerOrderCapacity",

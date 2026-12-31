@@ -256,6 +256,19 @@ export type ProcessorPaymentReconciliationOutcome =
  */
 export type ProcessorReturnedMoney = "some" | "all";
 
+/**
+ * The buyer typed in a bank account and has to confirm it before the processor takes the money. The bank shows two
+ * small amounts (`amounts`) or one deposit with a code in its description (`descriptor-code`).
+ */
+export type ProcessorBankDepositConfirmation = Readonly<{
+  kind: "confirm-bank-deposits";
+  depositType: "amounts" | "descriptor-code";
+  /** When the deposits should show at the bank, if the processor says. */
+  arrivesAt: string | null;
+  /** The processor's page where the buyer confirms them. */
+  url: string;
+}>;
+
 export type ProcessorPaymentReconciliationResult = Readonly<{
   processorName: PaymentProcessorName;
   processorPaymentKind: ProcessorPaymentKind;
@@ -263,6 +276,8 @@ export type ProcessorPaymentReconciliationResult = Readonly<{
   processorStatus: string;
   outcome: ProcessorPaymentReconciliationOutcome;
   processorRedirectUrl?: string | null;
+  /** What the processor waits for the buyer to do. Only a lookup of one payment says so. */
+  buyerAction?: ProcessorBankDepositConfirmation;
   occurredAt: string;
   internalPaymentId?: ProcessorPaymentId | null | undefined;
   /** What the processor holds: the amount received once captured, otherwise the amount asked for. */
@@ -461,6 +476,8 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   refundId?: string | null;
   processorRefundReference?: string | null;
   orderIds?: readonly OrderId[] | null | undefined;
+  /** The processor could hold only the first orders of this refund. The refund request has all of them. */
+  orderIdsTruncated?: boolean;
   amount?: string | null;
   refundedAmount?: string | null;
   currencyCode?: PaymentCurrencyCode | null;
@@ -604,6 +621,15 @@ export interface PaymentProcessorGateway {
   retrievePaymentDisputes?(
     input: Readonly<{ processorPaymentReference: string }>,
   ): Promise<readonly ProcessorPaymentDispute[] | null>;
+  /**
+   * The dispute reports the processor made in a time range, for every payment, delivered or not. Oldest first, each as
+   * `parseWebhook` would return it. `complete` is false when there were more than are read at once; the oldest are then
+   * missing. Null when its answer does not say.
+   */
+  listDisputeReports?(input: Readonly<{ from: Date; until: Date }>): Promise<Readonly<{
+    reports: readonly PaymentProcessorWebhookEvent[];
+    complete: boolean;
+  }> | null>;
   submitDisputeEvidence?(
     input: SubmitProcessorDisputeEvidenceInput,
   ): Promise<SubmittedProcessorDisputeEvidence | ProcessorDisputeClosedWithoutEvidence>;

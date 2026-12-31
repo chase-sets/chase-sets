@@ -16,6 +16,20 @@ const LANDS: &str = include_str!("../../../promotion/magic-basic-land-rarity.ts"
 const CHUNKS: &str = include_str!("../../../../domain/source-observation-payload-chunks.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
+const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
+const OPTIONS: &str = include_str!("../../../providers/provider-option-query-resolver.ts");
+const QUERIES: &str = include_str!("../../../providers/provider-option-queries.ts");
+const TCGDEX_CLIENT: &str = include_str!("../../../providers/tcgdex-client.ts");
+const SHARED: &str = include_str!(
+    "../../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
+const TCGDEX_CORRECTED: &str = include_str!("../../../providers/tcgdex/card-corrections.ts");
+const TCGDEX_VARIANTS: &str = include_str!("../../../providers/tcgdex/card-variants.ts");
+const NAMES_TAKEN: &str = include_str!("../../../providers/tcgdex-alias-intake.ts");
+const NAMES: &str = include_str!("../../../providers/tcgdex-alias-extraction.ts");
+const GOVERNED: &str = include_str!("../../../governance/catalog-integration-data-governance.ts");
+const REFERENCES: &str =
+    include_str!("../../../promotion/provider-external-reference-extractor.ts");
 const GATHERED: &str = include_str!("../../../source-observation-merge-candidate-runtime.ts");
 const MATCHER: &str = include_str!("../../../promotion/catalog-merge-candidate-matcher.ts");
 const CANDIDATE: &str = include_str!("../../../../domain/catalog-merge-candidate.ts");
@@ -23,7 +37,10 @@ const PLACING: &str = include_str!("../../../providers/tcgplayer/placing-scope-m
 const SEALED: &str = include_str!("../../../providers/tcgplayer/sealed-request-coordinates.ts");
 const RELEASED: &str = include_str!("../../../providers/release-date-source.ts");
 const OBSERVED: &str = include_str!("../../../../read-model/queries.ts");
+const PRODUCT_LINES: &str = include_str!("../../../../read-model/integration-scope-summary.ts");
 const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
+const SETTLED: &str = include_str!("../../../source-observation-settled-sync-units.ts");
+const PLANNED: &str = include_str!("../../../providers/catalog-sync-scope-planner.ts");
 
 #[test]
 fn the_rules_are_the_incumbent_text() {
@@ -88,7 +105,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function importProviderAdapterIntegrationTarget(",
             "\n  }\n",
-            0xab2a_4982_4bab_9b05,
+            0x3729_34d6_1ae4_221e,
         ),
         (
             IMPORTS,
@@ -132,7 +149,7 @@ fn the_rules_are_the_incumbent_text() {
             "\nfunction uniqueTrimmedIds(",
             0xadb8_6b45_af56_44af,
         ),
-        (MATCHER, "", "the matcher", 0x6e2b_dab1_275c_5f56),
+        (MATCHER, "", "the matcher", 0x8bed_45aa_4211_f705),
         (
             CANDIDATE,
             "    case \"CreateCatalogMergeCandidate\": {",
@@ -376,6 +393,320 @@ fn the_rules_are_the_incumbent_text() {
             "function scryfallEnvelope(",
             "\nfunction optionalMetadata(",
             0x7e15_9f15_b21a_d893,
+        ),
+        (
+            TCGDEX,
+            "    async planImport(scope) {",
+            "\n    async getTransportDiagnostics(",
+            0x21e1_6f55_ad85_9e3a,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "export async function fetchTcgdexSetObservationPayloads(",
+            "\n/** An id+name pair",
+            0x5206_bf7e_e765_b3b5,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "async function toObservations(",
+            "\nexport async function normalizeTcgdexImageAsset(",
+            0x278b_e481_4d7d_1036,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function sanitizeTcgdexCardPayload(",
+            "\nfunction toJsonValue(",
+            0xec53_db0a_8467_3617,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "async function fetchJson<",
+            "\nfunction requireTcgdexConnector(",
+            0xdde2_d26e_1762_ae79,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "/** An id+name pair",
+            "\nfunction toExpansionOption(",
+            0xb846_0a4d_aa1e_63c7,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "export async function fetchTcgdexExpansionOptions(",
+            "\nasync function toObservations(",
+            0xc5df_5aa9_b2c4_8d26,
+        ),
+        (
+            TCGDEX,
+            "  if (optionKind === \"expansions\"",
+            "\n  }\n",
+            0xcc5a_55f8_b04c_af65,
+        ),
+        (
+            TCGDEX,
+            "function toOptionItem(",
+            "\n}\n",
+            0x3d43_8797_8b37_6a0b,
+        ),
+        (
+            OPTIONS,
+            "export async function listCatalogProviderIntegrationOptionsFromProfiles(",
+            "\n}\n",
+            0x0d84_5604_a1ec_4440,
+        ),
+        (
+            OPTIONS,
+            "function mapOptionRecords(",
+            "\n}\n",
+            0x5a1a_1ad1_9aca_bb30,
+        ),
+        (
+            OPTIONS,
+            "function stringForMapping(",
+            "\nfunction unsupportedQueryError(",
+            0xde0f_5a6b_88d9_bbdb,
+        ),
+        (
+            OPTIONS,
+            "function valueAtPath(",
+            "\n}\n",
+            0x4833_eb17_cdb3_2a1e,
+        ),
+        (
+            QUERIES,
+            "export function tcgdexExpansionOptionRecord(",
+            "\n}\n",
+            0xc1b3_7703_fa6e_4a45,
+        ),
+        (
+            IMPORTS,
+            "  async function listProviderImportTargetOptions(",
+            "\n  }\n",
+            0x433e_c02f_019f_cd95,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function tcgdexUrl(",
+            "\n}\n",
+            0xb3bc_eed6_f9df_fb7b,
+        ),
+        (
+            SHARED,
+            "export function tcgplayerSharedProductKey(",
+            "\n}\n",
+            0x56b6_77a1_f915_d47e,
+        ),
+        (
+            TCGDEX_CORRECTED,
+            "",
+            "the corrections",
+            0x951d_8cf9_55e1_06cd,
+        ),
+        (TCGDEX_VARIANTS, "", "the variants", 0x05b5_b42a_e282_96f5),
+        (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
+        (
+            NAMES_TAKEN,
+            "",
+            "the names that are kept",
+            0xce53_d839_1021_6006,
+        ),
+        (
+            NAMES,
+            "",
+            "the names of an observation",
+            0x51c5_560a_005c_46fe,
+        ),
+        (
+            GOVERNED,
+            "export function decideCatalogAliasAcceptance(",
+            "\n}\n",
+            0x94d6_beb8_0cd2_5fb0,
+        ),
+        (
+            IMPORTS,
+            "  async function ingestAliasCandidatesForImportedTarget(",
+            "\n  }\n",
+            0xbdb4_a6bd_787e_1d05,
+        ),
+        (
+            JOBS,
+            "function unitObservationKind(",
+            "\n}\n",
+            0x34d8_305e_5700_0087,
+        ),
+        (
+            JOBS,
+            "function integrationScopeToObservationScope(",
+            "\n}\n",
+            0x08ff_7df6_a5f5_7979,
+        ),
+        (
+            JOBS,
+            "  async function listIntegrationWorkUnitsForJob(",
+            "\n  }\n",
+            0x8575_a5ba_3978_726e,
+        ),
+        (
+            JOBS,
+            "  async function processIntegrationReapplyWorkUnit(",
+            "\n  }\n",
+            0x6bbd_4bba_6416_fe1b,
+        ),
+        (
+            JOBS,
+            "  async function integrationParentUpdateFromWorkUnits(",
+            "\n  }\n",
+            0x5adc_073d_ed9b_8406,
+        ),
+        (
+            JOBS,
+            "  async function processIntegrationReapplyJobTurn(",
+            "\n  }\n",
+            0x2c77_e622_39e6_3c3e,
+        ),
+        (
+            SERIALIZED,
+            "export function integrationReapplyOutcomeFromBulkOutcome(",
+            "\n}\n",
+            0x859d_2ced_12ff_6e4c,
+        ),
+        (
+            EXECUTION,
+            "export function requireIntegrationJobReapplyProfileMode(",
+            "\n}\n",
+            0x51e6_d41c_3d00_a89a,
+        ),
+        (
+            EXECUTION,
+            "export async function defaultSourceObservationImportProviderKey(",
+            "\n}\n",
+            0xee4d_4a36_7ff0_7a9c,
+        ),
+        (
+            QUERIES,
+            "export function defaultSourceObservationImportProviderKeyFromVersions(",
+            "\n}\n",
+            0xa5f7_07b7_b252_c507,
+        ),
+        (
+            VERSIONS,
+            "export async function findCatalogProfileVersionFromSnapshot(",
+            "\n}\n",
+            0x4b48_6922_9b45_d8e9,
+        ),
+        (
+            OBSERVED,
+            "export async function listSourceObservationIdsForReapply(",
+            "\n}\n",
+            0x53db_c305_ca2e_f98c,
+        ),
+        (
+            OBSERVED,
+            "function normalizeSourceObservationFilterScope(",
+            "\n}\n",
+            0xfa7c_676f_4691_a50c,
+        ),
+        (
+            OBSERVED,
+            "function buildSourceObservationFilter(",
+            "\n}\n",
+            0x6515_658c_4af0_6750,
+        ),
+        (
+            OBSERVED,
+            "function reapplyStatusesForScope(",
+            "\n}\n",
+            0xbbe5_893d_8fb8_efd0,
+        ),
+        (
+            PRODUCT_LINES,
+            "export function sourceObservationProductLineIdExpression(",
+            "\n}\n",
+            0x4ab9_f220_c2e2_694e,
+        ),
+        (
+            SERIALIZED,
+            "export function selectedCatalogSyncRunUnits(",
+            "\n}\n",
+            0xfe31_eb3e_6f63_64b3,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogSyncRunIdempotencyKey(",
+            "\n}\n",
+            0xe580_113b_beaf_b6f9,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogSyncRunFanoutProgress(",
+            "\n}\n",
+            0xb197_c85b_fc9d_d833,
+        ),
+        (
+            SERIALIZED,
+            "export function recordFromUnknownStringRecord(",
+            "\n}\n",
+            0x193a_929d_620a_6c88,
+        ),
+        (
+            SERIALIZED,
+            "export function stableJsonStringify(",
+            "\n}\n",
+            0xbd4a_55f0_1cc4_9ec7,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitMayBeSkipped(",
+            "\n}\n",
+            0x7a5b_535b_5882_95c4,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitIsSettled(",
+            "\n}\n",
+            0xd235_85fa_b28b_7245,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitScopeKeys(",
+            "\n}\n",
+            0x6c3f_8751_c32b_ca30,
+        ),
+        (
+            SCOPE_STATES,
+            "export function catalogScopeSyncUnitIsFastForwardable(",
+            "\n}\n",
+            0x761c_abc8_dd9b_21a0,
+        ),
+        (
+            PLANNED,
+            "export function catalogSyncProviderConsumesCredits(",
+            "\n}\n",
+            0xdde1_4557_8336_5235,
+        ),
+        (
+            PLANNED,
+            "export function catalogSyncUnitIsFreeToRepeat(",
+            "\n}\n",
+            0xc666_1d2e_573d_8623,
+        ),
+        (
+            VERSIONS,
+            "export function profileConnectorSourceVersion(",
+            "\n}\n",
+            0x5254_4c02_91d2_aec0,
+        ),
+        (
+            VERSIONS,
+            "  function snapshotCatalogProfileVersion(",
+            "\n  }\n",
+            0x7dea_03cb_e1f5_5543,
+        ),
+        (
+            VERSIONS,
+            "  function integrationProfileSnapshotKey(",
+            "\n  }\n",
+            0xb386_9f3c_bf9a_4c03,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {

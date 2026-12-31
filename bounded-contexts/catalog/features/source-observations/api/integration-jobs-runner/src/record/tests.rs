@@ -137,18 +137,23 @@ fn a_record_belongs_to_the_import_that_made_it_whatever_it_says_now() {
     };
     // One set told the same card twice with other facts: neither is new to the next pass.
     assert!(!state.is_same(&contract(), &other));
-    assert!(state.is_of(Some("run"), "2027-01-01T00:00:00.000Z"));
-    assert!(!state.is_of(Some("another"), SEEN));
-    assert!(!state.is_of(None, SEEN));
-    assert!(!State::default().is_of(Some("run"), SEEN));
-    assert!(!State::default().is_of(None, SEEN));
+    assert!(state.is_of(&contract(), Some("run"), "2027-01-01T00:00:00.000Z"));
+    assert!(!state.is_of(&contract(), Some("another"), SEEN));
+    assert!(!state.is_of(&contract(), None, SEEN));
+    assert!(!State::default().is_of(&contract(), Some("run"), SEEN));
+    assert!(!State::default().is_of(&contract(), None, SEEN));
 
     // Without a sync run it is the job's own if it was recorded since the job began.
     let made = State::default().recorded(&contract(), &card(), None, SEEN);
     let alone = after(&[("recorded", made.unwrap().remove(0).1)]);
-    assert!(alone.is_of(None, SEEN));
-    assert!(!alone.is_of(None, "2026-01-02T00:00:00.001Z"));
-    assert!(!alone.is_of(Some("run"), SEEN));
+    assert!(alone.is_of(&contract(), None, SEEN));
+    assert!(!alone.is_of(&contract(), None, "2026-01-02T00:00:00.001Z"));
+    assert!(!alone.is_of(&contract(), Some("run"), SEEN));
+
+    // Made with another version of the profile, it is recorded anew.
+    let mut other = contract();
+    other.version = "another".into();
+    assert!(!state.is_of(&other, Some("run"), SEEN));
 }
 
 #[test]

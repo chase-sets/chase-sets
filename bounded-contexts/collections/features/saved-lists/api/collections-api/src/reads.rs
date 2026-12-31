@@ -82,6 +82,7 @@ const PAGE: &str = concat!(
     ORDER BY summary.created_at DESC, summary.list_id DESC LIMIT $9"
 );
 
+/// One more line than a page has, and the cover, whichever page it is on.
 const DETAIL: &str = concat!(
     "SELECT ",
     summary!(),
@@ -91,9 +92,10 @@ const DETAIL: &str = concat!(
     iso!("line.added_at"),
     ", ",
     iso!("line.changed_at"),
-    " FROM collections_saved_list_summaries AS summary LEFT JOIN collections_saved_list_lines AS line ON line.list_id = summary.list_id",
+    ", line.is_cover FROM collections_saved_list_summaries AS summary LEFT JOIN LATERAL ((SELECT page_line.*, false AS is_cover FROM collections_saved_list_lines AS page_line WHERE page_line.list_id = summary.list_id AND page_line.position > $3 ORDER BY page_line.position LIMIT $4) \
+    UNION ALL SELECT cover_line.*, true AS is_cover FROM collections_saved_list_lines AS cover_line WHERE cover_line.list_id = summary.list_id AND cover_line.line_id = summary.cover_line_id) AS line ON true",
     product_joins!("line"),
-    " WHERE summary.list_id = $1 AND summary.owner_account_id = $2 ORDER BY line.position ASC NULLS LAST, line.line_id ASC NULLS LAST"
+    " WHERE summary.list_id = $1 AND summary.owner_account_id = $2 ORDER BY line.is_cover ASC, line.position ASC"
 );
 
 const ELSEWHERE: &str =
@@ -184,10 +186,10 @@ impl Filter {
     }
 }
 
-/// How many lists a page has. None for what is not a whole number of at least 1.
-fn size(query: &Query) -> Option<usize> {
+/// How many a page has: `otherwise` if nobody says. None for what is not a whole number of at least 1.
+fn size(query: &Query, otherwise: usize) -> Option<usize> {
     let Some(limit) = query.decoded("limit") else {
-        return Some(25);
+        return Some(otherwise);
     };
     let limit = coerce::number_of(limit);
     (limit.fract() == 0.0 && limit >= 1.0).then(|| limit.min(100.0) as usize)
@@ -248,10 +250,46 @@ impl Cursor {
     }
 }
 
+/// Where a page of a list's lines ended, and the version the list had. Either host reads the other's.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LineCursor {
+    list: String,
+    version: i32,
+    position: i32,
+}
+
+impl LineCursor {
+    fn text(&self) -> String {
+        let told = json!({
+            "v": 1,
+            "listId": self.list,
+            "version": self.version,
+            "position": self.position,
+        });
+        BASE64_URL_SAFE_NO_PAD.encode(js::stringify(&told))
+    }
+
+    /// `decodeLineCursor`, for no more than what `text` writes.
+    fn read(text: &str) -> Option<Self> {
+        let told: Value =
+            serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(text).ok()?).ok()?;
+        let count = |key: &str, least| {
+            let count = i32::try_from(told.get(key)?.as_i64()?).ok()?;
+            (count >= least).then_some(count)
+        };
+        let cursor = Self {
+            list: told.get("listId")?.as_str()?.to_owned(),
+            version: count("version", 1)?,
+            position: count("position", 0)?,
+        };
+        (told["v"].as_i64() == Some(1)).then_some(cursor)
+    }
+}
+
 /// `GET /saved-lists`: the account's lists, newest first.
 pub async fn page(db: &mut Session, account: &str, query: &Query) -> Result<Answer, Failed> {
     let refused = |code| Answer::refused(StatusCode::BAD_REQUEST, code, None);
-    let Some((filter, size)) = Filter::given(query).zip(size(query)) else {
+    let Some((filter, size)) = Filter::given(query).zip(size(query, 25)) else {
         return Ok(refused("invalid_query"));
     };
     let hash = filter.hash();
@@ -311,40 +349,80 @@ pub async fn page(db: &mut Session, account: &str, query: &Query) -> Result<Answ
     })))
 }
 
-/// `GET /saved-lists/:listId`
-pub async fn detail(db: &mut Session, list: &str, account: &str) -> Result<Answer, Failed> {
-    let rows = db
-        .query(DETAIL, &[(&list, Type::TEXT), (&account, Type::TEXT)])
-        .await?;
+/// `GET /saved-lists/:listId`: the list with a page of its lines, in their order.
+pub async fn detail(
+    db: &mut Session,
+    list: &str,
+    account: &str,
+    query: &Query,
+) -> Result<Answer, Failed> {
+    let refused = |code| Ok(Answer::refused(StatusCode::BAD_REQUEST, code, None));
+    let Some(size) = size(query, 100) else {
+        return refused("invalid_query");
+    };
+    let cursor = match query.decoded("cursor").filter(|text| !text.is_empty()) {
+        None => None,
+        Some(text) => match LineCursor::read(text).filter(|cursor| cursor.list == list) {
+            None => return refused("invalid_cursor"),
+            cursor => cursor,
+        },
+    };
+    let after = cursor.as_ref().map_or(-1, |cursor| cursor.position);
+    let binds = [
+        (&list as _, Type::TEXT),
+        (&account as _, Type::TEXT),
+        (&after as _, Type::INT4),
+        (&(size as i64 + 1) as _, Type::INT8),
+    ];
+    let rows = db.query(DETAIL, &binds).await?;
     let Some(first) = rows.first() else {
         return Ok(Answer::refused(StatusCode::NOT_FOUND, "not_found", None));
     };
-    let cover: Option<&str> = column(first, 6)?;
-    let mut lines = Vec::with_capacity(rows.len());
-    let mut shown = Value::Null;
+    let version = column(first, 12)?;
+    // The rest of a list that has changed could repeat a line or leave one out.
+    if cursor.is_some_and(|cursor| cursor.version != version) {
+        return Ok(Answer::refused(StatusCode::CONFLICT, "list_changed", None));
+    }
+    let mut lines = Vec::with_capacity(size);
+    let mut following = 0;
+    let mut last = None;
+    let mut cover = Value::Null;
     for row in &rows {
-        let mut line = product(row)?;
-        if line.is_null() {
+        if column::<Option<bool>>(row, 30)? == Some(true) {
+            cover = product(row)?;
             continue;
         }
-        if cover.is_some_and(|cover| line["lineId"] == cover) {
-            shown = line.clone();
+        following += 1;
+        let mut line = product(row)?;
+        if line.is_null() || following > size {
+            continue;
         }
+        let position: i32 = column(row, 27)?;
         line["trackedQuantity"] = json!(column::<i32>(row, 24)?);
         line["privateNotes"] = json!(column::<Option<&str>>(row, 25)?);
         line["privateTags"] = texts(column(row, 26)?);
-        line["position"] = json!(column::<i32>(row, 27)?);
+        line["position"] = json!(position);
         line["addedAt"] = json!(column::<&str>(row, 28)?);
         line["changedAt"] = json!(column::<&str>(row, 29)?);
         lines.push(line);
+        last = Some(position);
     }
-    let mut list = summary(first, shown)?;
+    let next = last.filter(|_| following > size).map(|position| {
+        let list = list.to_owned();
+        LineCursor {
+            list,
+            version,
+            position,
+        }
+        .text()
+    });
+    let mut list = summary(first, cover)?;
     list["lines"] = lines.into();
+    list["nextCursor"] = next.into();
     Ok(Answer::ok(
         json!({ "contractVersion": 1, "savedList": list }),
     ))
 }
-
 /// `toSummaryBase`
 fn summary(row: &Row, cover: Value) -> Result<Value, DbError> {
     Ok(json!({
@@ -457,7 +535,7 @@ mod tests {
         for refused in ["visibility=secret", "lifecycle=deleted", "search=a%00"] {
             assert_eq!(filter(refused), None, "{refused}");
         }
-        let size = |query: &str| size(&Query::parse(Some(query)));
+        let size = |query: &str| size(&Query::parse(Some(query)), 25);
         for (query, lists) in [
             ("", 25),
             ("limit=1", 1),
@@ -541,6 +619,49 @@ mod tests {
         }
         for refused in ["", "e30", "bnVsbA", "!", &format!("{text}==")] {
             assert_eq!(Cursor::read(refused), None, "{refused}");
+        }
+    }
+
+    /// The text is what `encodeCursor` makes of the same values.
+    #[test]
+    fn a_cursor_of_lines_is_the_typescript_one_and_only_that() {
+        let cursor = LineCursor {
+            list: "svl_1".into(),
+            version: 7,
+            position: 99,
+        };
+        let text = cursor.text();
+        assert_eq!(
+            text,
+            "eyJ2IjoxLCJsaXN0SWQiOiJzdmxfMSIsInZlcnNpb24iOjcsInBvc2l0aW9uIjo5OX0"
+        );
+        assert_eq!(LineCursor::read(&text), Some(cursor));
+        let told = BASE64_URL_SAFE_NO_PAD.decode(&text).unwrap();
+        let changed = |key: &str, value: Value| {
+            let mut told: Value = serde_json::from_slice(&told).unwrap();
+            told[key] = value;
+            LineCursor::read(&BASE64_URL_SAFE_NO_PAD.encode(told.to_string()))
+        };
+        for (key, value) in [("version", 1), ("position", 0), ("position", i32::MAX)] {
+            assert!(changed(key, json!(value)).is_some(), "{key} {value}");
+        }
+        for (key, value) in [
+            ("v", json!(2)),
+            ("v", json!("1")),
+            ("listId", json!(7)),
+            ("listId", json!(null)),
+            ("version", json!(0)),
+            ("version", json!(1.5)),
+            ("version", json!("7")),
+            ("version", json!(2_147_483_648_i64)),
+            ("position", json!(-1)),
+            ("position", json!(null)),
+            ("position", json!(2_147_483_648_i64)),
+        ] {
+            assert_eq!(changed(key, value.clone()), None, "{key} {value}");
+        }
+        for refused in ["", "e30", "bnVsbA", "W10", "!", &format!("{text}=")] {
+            assert_eq!(LineCursor::read(refused), None, "{refused}");
         }
     }
 

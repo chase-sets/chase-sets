@@ -98,7 +98,9 @@ says whether a fact's successor would write over all it does; the handler then a
   fault is quarantined and no other.
 - Once a page may start no further event, a fact leaves nothing more, so the page still ends.
 
-The runner never offers it to a reaction, a signalling projection or one with cascades.
+The runner never offers it to a reaction or a signalling projection. A projection with
+cascades may offer it for facts that have none. One that visits a cascade site all the same
+ends the page, and each of its facts runs alone.
 
 ## Writes that a repricing request may have reserved
 
@@ -140,6 +142,9 @@ native lane and a TypeScript one take turns. A lane has to keep these rules:
   that it cannot read. Any other error fails a unit on its 100th attempt, after about an hour
   and a half, however the first 99 stopped. `Error::Unsettled` never does. A unit whose claim
   was lost ten times in a row, as when its work ends the worker each time, fails too.
+- **Say which goes first.** A lane looks for units before jobs it claims whole.
+  `Jobs::whole_first` turns that round, for one whose long jobs are cut into units by
+  somebody else and must not keep the others waiting.
 - **Name the kinds that can be left open.** A job whose units have all ended, but that
   nothing ended, stays open forever unless `Jobs::reconciled` names its kind and
   `Lane::reconcile` says how it ends.
@@ -165,7 +170,8 @@ lanes use.
   lanes (`examples/durable_job_lane_runner_parity.rs`) on PostgreSQL. It checks that
   reservations are settled on the same attempt, that work an error stopped is tried again
   after its wait and fails once it was tried too often, that parked claims go on or are
-  given back, that jobs no unit is left to end are ended, and that nothing is written for a
+  given back, that units and whole jobs are claimed in the order the lane names, that jobs
+  no unit is left to end are ended, and that nothing is written for a
   claim another lane took or a job an operator ended. Where the TypeScript job stores have the
   same operation, it compares the rows, events and notifications of both.
 - `../../platform-runtime/pass-deadline-native-runner-parity.db.test.ts` runs two small groups
@@ -173,4 +179,9 @@ lanes use.
   events, an event no pass has time for, a locked row, a blocked stream's retry and a
   recovery. It ends the process in the middle of a page, and compares rows, ledger,
   quarantine and position with a clean TypeScript replay.
+- `../../platform-runtime/append-batch-native-runner-parity.db.test.ts` appends the same
+  batches (`examples/append_batch_runner_parity.rs`) as `event-store.ts` does, and compares
+  events, positions, heads and notifications. It checks that a batch with one refused part
+  leaves nothing, that the streams are locked in the order given with no append held up
+  meanwhile, and that both can write the same streams at once.
 - Each job and lane has a parity test of its own beside its crate.

@@ -265,6 +265,50 @@ describe("custom label routes", () => {
   });
 });
 
+describe("routes for photos from eBay listings", () => {
+  const path = "/ebay/connections/synthetic-connection/listing-photos";
+  const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+  const everything = ["channels.view", "channels.manage", "inventory.manage", "listings.manage"];
+  const value = { intent: "bring", listingIds: ["110000000001"] };
+  const post = { method: "POST", body: JSON.stringify(value), headers: { "content-type": "application/json" } };
+  it.each([
+    [["channels.view"], 403, 403],
+    [["channels.view", "channels.manage"], 200, 403],
+    [["channels.view", "channels.manage", "inventory.manage"], 200, 403],
+    [["channels.view", "channels.manage", "listings.manage"], 200, 403],
+    [everything, 200, 200],
+  ])("with %j answers a look with %i and a change with %i", async (permissions, look, change) => {
+    const test = harness(permissions);
+    const listingPhotos = vi
+      .spyOn(test.services.ebayListingPhotos, "listingPhotos")
+      .mockResolvedValue({ enabled: false });
+    expect((await test.app.request(path)).status).toBe(look);
+    expect((await test.app.request(path, post)).status).toBe(change);
+    expect(listingPhotos).toHaveBeenCalledTimes([look, change].filter((status) => status === 200).length);
+  });
+  it("works for the signed-in account and one page at a time, and offers nothing where the setting is off", async () => {
+    const test = harness(everything);
+    const read = await test.app.request(path);
+    expect(read.headers.get("Cache-Control")).toBe("no-store");
+    expect(await read.json()).toEqual({ enabled: false });
+    const off = await test.app.request(path, post);
+    expect([off.status, await off.json()]).toEqual([409, { error: { code: "unavailable" } }]);
+    const listingPhotos = vi
+      .spyOn(test.services.ebayListingPhotos, "listingPhotos")
+      .mockResolvedValue({ enabled: false });
+    await test.app.request(path + "?page=3");
+    expect(listingPhotos).toHaveBeenLastCalledWith(target, 3);
+    await test.app.request(path, post);
+    expect(listingPhotos).toHaveBeenLastCalledWith(target, 1, { value, context: testContext });
+    listingPhotos.mockClear();
+    for (const query of ["?page=0", "?page=x", "?page=1&page=2", "?account=other"]) {
+      const refused = await test.app.request(path + query);
+      expect([refused.status, await refused.json()]).toEqual([409, { error: { code: "invalid-request" } }]);
+    }
+    expect(listingPhotos).not.toHaveBeenCalled();
+  });
+});
+
 describe("routes for stock from eBay listings", () => {
   const path = "/ebay/connections/synthetic-connection/listing-stock";
   const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };

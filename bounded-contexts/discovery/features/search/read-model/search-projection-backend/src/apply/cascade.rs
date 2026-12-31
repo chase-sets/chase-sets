@@ -1,5 +1,5 @@
 use super::{Applied, BUDGET, Cursor, Error, Outcome, Pass, Transaction, sql};
-use crate::Refresh;
+use crate::{Plan, Refresh, Write};
 use indexmap::IndexSet;
 use serde_json::json;
 
@@ -14,7 +14,33 @@ named_row! {
     }
 }
 
+named_row! {
+    pub struct StoredCategory {
+        pub slug: String,
+        pub name: String,
+        pub status: String,
+    }
+}
+
 impl<T: Transaction> Pass<'_, T> {
+    /// Whether the event leaves what items show of its record as it is stored:
+    /// a Category's name, the slug that follows from it, and its status. Read
+    /// before the event's own write. Without a stored record, or for any other
+    /// kind of event, the answer is no.
+    pub(super) fn unchanged(&mut self, plan: &Plan) -> Applied<T, bool> {
+        if !self.tx.in_slices() || plan.refresh() != Refresh::Category {
+            return Ok(false);
+        }
+        let stored: Vec<StoredCategory> = self.rows(sql::CATEGORY_SHOWN, json!(plan.id))?;
+        Ok(stored.first().is_some_and(|stored| match &plan.write {
+            Write::UpsertCategory { name, slug, .. } => {
+                stored.name == *name && stored.slug == *slug
+            }
+            Write::CategoryStatus { status, .. } => stored.status == status.as_str(),
+            _ => false,
+        }))
+    }
+
     fn referencing(&mut self, id: &str) -> Applied<T, Vec<Item>> {
         let mut visited = IndexSet::new();
         let mut frontier = vec![id.to_owned()];
@@ -36,7 +62,27 @@ impl<T: Transaction> Pass<'_, T> {
         Ok(items)
     }
 
-    pub(super) fn cascade(&mut self, scope: Refresh, id: &str) -> Applied<T, Outcome> {
+    pub(super) fn cascade(
+        &mut self,
+        scope: Refresh,
+        id: &str,
+        unchanged: bool,
+    ) -> Applied<T, Outcome> {
+        // The record is also unchanged once this event's own first transaction
+        // has written it. Its cursor, saved with that write, tells the two apart.
+        let mut early = None;
+        if unchanged {
+            let cursor = self.tx.load_cursor().map_err(Error::Port)?;
+            if !cursor.started {
+                let done = Cursor {
+                    completed: true,
+                    ..Cursor::default()
+                };
+                self.tx.save_cursor(done, 0).map_err(Error::Port)?;
+                return Ok(Outcome::Complete);
+            }
+            early = Some(cursor);
+        }
         let rows = match scope {
             Refresh::Blueprint => self.rows(sql::BY_BLUEPRINT, json!(id))?,
             Refresh::Field => {
@@ -47,7 +93,10 @@ impl<T: Transaction> Pass<'_, T> {
             Refresh::ReferenceGraph => self.referencing(id)?,
             _ => unreachable!("only fan-out refreshes visit the cursor"),
         };
-        let cursor = self.tx.load_cursor().map_err(Error::Port)?;
+        let cursor = match early {
+            Some(cursor) => cursor,
+            None => self.tx.load_cursor().map_err(Error::Port)?,
+        };
         if cursor.completed {
             return Ok(Outcome::Complete);
         }
@@ -60,14 +109,19 @@ impl<T: Transaction> Pass<'_, T> {
                     Cursor {
                         cursor_id: cursor.cursor_id,
                         completed: false,
+                        started: true,
                     },
                     0,
                 )
                 .map_err(Error::Port)?;
             return Ok(Outcome::Partial { refreshed: 0 });
         }
-        for id in &slice {
-            self.refresh(id, false)?;
+        if self.tx.in_slices() {
+            self.refresh_slice(&slice)?;
+        } else {
+            for id in &slice {
+                self.refresh(id, false)?;
+            }
         }
         let refreshed = slice.len();
         let cursor_id = slice.into_iter().last().or(cursor.cursor_id);
@@ -76,6 +130,7 @@ impl<T: Transaction> Pass<'_, T> {
                 Cursor {
                     cursor_id,
                     completed,
+                    started: true,
                 },
                 refreshed,
             )
@@ -101,6 +156,10 @@ fn page(rows: Vec<Item>, after: Option<&str>) -> (Vec<String>, bool) {
     ids.truncate(BUDGET);
     (ids, done)
 }
+
+#[cfg(test)]
+#[path = "cascade_tests.rs"]
+mod unchanged_tests;
 
 #[cfg(test)]
 mod tests {
