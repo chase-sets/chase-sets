@@ -11,6 +11,15 @@ use std::{cmp::Ordering, collections::HashSet};
 const PROMOS: [&str; 10] = [
     "basep", "np", "dpp", "hgssp", "bwp", "xyp", "smp", "swshp", "svp", "mep",
 ];
+/// What a card printed without a rarity symbol gets as its rarity.
+const NO_MARK: &str = "No rarity mark";
+/// ACE SPEC cards within the printed count of their set, which TCGdex knows no rarity of.
+const ACE_SPECS: [(&str, &[u32]); 4] = [
+    ("SV7", &[94, 96, 101]),
+    ("SV7a", &[52, 56, 64]),
+    ("SV8", &[95]),
+    ("SV8a", &[142, 146, 148, 149, 152, 159, 184, 187]),
+];
 /// Expansions printed without reverse foils.
 const WITHOUT_REVERSE: [&str; 11] = [
     "base1", "base2", "base3", "base4", "base5", "gym1", "gym2", "neo1", "neo2", "neo3", "neo4",
@@ -91,8 +100,30 @@ pub fn corrected(card: &Value, set: &str) -> Option<Value> {
     correct_printings(&mut card, set);
     if PROMOS.contains(&set) {
         card["rarity"] = "Promo".into();
+    } else if card["rarity"] == "None" {
+        if is_without_mark(&card, set) {
+            card["rarity"] = NO_MARK.into();
+        } else if let Some(card) = card.as_object_mut() {
+            card.shift_remove("rarity");
+        }
     }
     Some(card)
+}
+
+/// `isPrintedWithoutRarityMark`: whether TCGdex's "None" is a fact about this card. It also says so
+/// of cards whose rarity it does not know, such as those numbered above the set's printed count.
+fn is_without_mark(card: &Value, set: &str) -> bool {
+    let number = plain(&card["localId"]).unwrap_or_default();
+    let is_number = !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit());
+    let Some(number) = number.parse::<f64>().ok().filter(|_| is_number) else {
+        return false;
+    };
+    let printed = card["set"]["cardCount"]["official"].as_f64();
+    let own = ACE_SPECS.iter().filter(|(of, _)| *of == set);
+    let mut aces = own.flat_map(|(_, aces)| *aces);
+    number >= 1.0
+        && number <= printed.unwrap_or_default()
+        && !aces.any(|ace| f64::from(*ace) == number)
 }
 
 /// `correctPrintings`
@@ -189,9 +220,10 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
     let marks = marks.filter(|(name, mark)| **mark == true && !js::trim(name).is_empty());
     let marked = rules.distinct(marks.map(|(name, _)| js::trim(name).to_owned()).collect());
     let known: HashSet<String> = marked.iter().map(|name| rules.key(name)).collect();
-    let versions = rules.versions(card).into_iter();
-    let versions = versions.filter(|of| of.rank == Rank::Ordinary && is_detailed(&of.source));
-    let mut detailed = rules.distinct(versions.map(|of| of.source).collect());
+    let versions = rules.versions(card);
+    let ordinary = versions.iter().filter(|of| of.rank == Rank::Ordinary);
+    let ordinary = ordinary.filter(|of| is_detailed(&of.source));
+    let mut detailed = rules.distinct(ordinary.map(|of| of.source.clone()).collect());
     detailed.retain(|name| !known.contains(&rules.key(name)));
 
     let standard = marked.iter().find(|name| rules.key(name) == "standard");
@@ -206,9 +238,12 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
         let others = detailed.into_iter().map(|name| rules.variant(name, false));
         return std::iter::once(card).chain(others).collect();
     };
-    let special = rules.special_copies(card);
+    let mut unprinted = rules.special_copies(card);
+    if has_only_balls(card, &versions) {
+        unprinted.insert(rules.key("reverse"));
+    }
     let mut names = marked;
-    names.retain(|name| !special.contains(&rules.key(name)));
+    names.retain(|name| !unprinted.contains(&rules.key(name)));
     names.append(&mut detailed);
     names.sort_by(|left, right| rules.order(left, right));
     let variant = |name: String| {
@@ -216,6 +251,20 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
         rules.variant(name, is_primary)
     };
     names.into_iter().map(variant).collect()
+}
+
+/// `hasOnlyBallReverseFoils`: whether the card's mark for a reverse foil stands for its Poke Ball and
+/// Master Ball patterns alone, which are variants of their own.
+fn has_only_balls(card: &Value, versions: &[Version<'_>]) -> bool {
+    let is_reverse = |of: &&Version<'_>| {
+        let kind = text(of.detail, "type").map(js::trim);
+        kind == Some("reverse") && of.rank != Rank::Oversized
+    };
+    let mut reverses = versions.iter().filter(is_reverse).peekable();
+    let is_sold = sold(&card["pricing"]).is_some_and(|[_, _, reverse]| reverse);
+    reverses.peek().is_some()
+        && reverses.all(|of| DETAILED[2..].contains(&of.source.as_str()))
+        && !is_sold
 }
 
 /// `detailedOnly`: whether nothing recorded for the whole card is about it.

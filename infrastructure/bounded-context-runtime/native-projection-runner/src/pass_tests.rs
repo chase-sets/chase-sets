@@ -16,6 +16,8 @@ struct Memory {
     independent: bool,
     /// The position of an event that waits for another projection.
     waits_at: Option<i64>,
+    /// How many events fill a page.
+    fills: Option<i64>,
     asked: usize,
 }
 
@@ -28,6 +30,7 @@ impl Memory {
         let config = fixture();
         // The source holds events 1..=size; a page reads only those after the checkpoint.
         let after = self.checkpoint.unwrap_or(0);
+        let fills = self.fills;
         let lease = SubscriptionCheckpointLease {
             projection: config.projection,
             source_context: config.source,
@@ -58,7 +61,8 @@ impl Memory {
             },
             async |_, _, _| Ok(Some(size.to_string())),
             async |_| {
-                Ok((after + 1..=size)
+                let through = size.min(after + fills.unwrap_or(size));
+                let facts = (after + 1..=through)
                     .map(|position| Fact {
                         id: format!("evt-{position}"),
                         stream: "stream".into(),
@@ -70,7 +74,11 @@ impl Memory {
                         occurred_at: "2026-01-01T00:00:00Z".into(),
                         trace_id: None,
                     })
-                    .collect())
+                    .collect();
+                Ok(Page {
+                    facts,
+                    cut: through < size,
+                })
             },
         )
         .await
@@ -265,6 +273,38 @@ async fn only_a_caught_up_pass_reports_idle() {
             Left::Idle
         ))
     );
+}
+
+/// Its checkpoint stops at its last event, not at the source's head.
+#[tokio::test]
+async fn a_page_that_its_payloads_fill_is_not_the_end_of_the_source() {
+    for transactions in [
+        Transactions::Page,
+        Transactions::Event,
+        Transactions::Output,
+    ] {
+        let mut db = Memory {
+            checkpoint: Some(1),
+            transactions: Some(transactions),
+            // No event is the first, whose cascade would take a pass of its own.
+            committed: vec![0],
+            fills: Some(2),
+            ..Memory::default()
+        };
+        for (checkpoint, processed, left) in [
+            (3, 2, Left::Moved),
+            (5, 2, Left::Moved),
+            (6, 1, Left::Moved),
+            (6, 0, Left::Idle),
+        ] {
+            let applied = Receipt::Applied {
+                checkpoint,
+                processed,
+            };
+            assert_eq!(db.pass(6).await, Ok((applied, left)));
+        }
+        assert_eq!(db.committed, [0, 2, 3, 4, 5, 6]);
+    }
 }
 
 #[tokio::test]

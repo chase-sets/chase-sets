@@ -18,6 +18,7 @@ import { isEndedSocialLogin } from "./first-proof";
 import { endOtherSignIns } from "./other-sign-ins";
 import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "./password-change";
 import { enqueueSignInMethodChanged } from "./sign-in-method-notice";
+import { readSwitchedOffMethods } from "./switched-off-methods";
 
 export type PasskeyRemovalRefusal = "session_required" | "recent_sign_in_required" | "last_sign_in_method";
 
@@ -27,17 +28,19 @@ export type PasskeyRemovalResult =
 
 type PasskeyIdentity = Pick<
   IdentityAuthMutationClient,
-  "disablePasskeySignIn" | "registerPasskeyCredential" | "resolveSocialLoginSubject"
+  "disablePasskeySignIn" | "readContactProof" | "registerPasskeyCredential" | "resolveSocialLoginSubject"
 >;
 
 /**
  * The person's passkeys, newest first, each by Auth's own id: never the
  * authenticator's credential id, its key or its counter. `otherWays` is how
  * they can sign in without any one of them (with "passkey", another one);
- * `canRemove` is false while there is none.
+ * `canRemove` is false while there is none. A way that somebody switched off is
+ * none of them.
  */
 export async function listOwnPasskeys(
   services: Pick<AuthServices, "db" | "identity" | "socialLoginProviders">,
+  identity: Pick<PasskeyIdentity, "readContactProof">,
   userId: string,
 ) {
   const passkeys = await listPasskeyCredentials(services.db, userId);
@@ -51,8 +54,13 @@ export async function listOwnPasskeys(
   });
   const otherWays = new Set<string>();
   if (items[0]) {
-    for (const way of await otherWaysToSignIn(services.db, { userId, credentialId: items[0].id })) otherWays.add(way);
-    for (const { providerName } of await listLinkedLogins(services, userId)) otherWays.add(providerName);
+    const switchedOff = await readSwitchedOffMethods(identity, userId);
+    for (const way of await otherWaysToSignIn(services.db, { userId, credentialId: items[0].id })) {
+      if (!switchedOff.includes(way)) otherWays.add(way);
+    }
+    if (!switchedOff.includes("social-login")) {
+      for (const { providerName } of await listLinkedLogins(services, userId)) otherWays.add(providerName);
+    }
   }
   return { items, otherWays: [...otherWays], canRemove: otherWays.size > 0 };
 }
@@ -83,12 +91,15 @@ export async function removePasskey(
   if (!recentlyAuthenticated) return { kind: "refused", code: "recent_sign_in_required" };
 
   const { userId } = input.actor;
-  const hasSocialLogin = await ownsLinkedLogin(services, input.identity, userId);
+  const switchedOff = await readSwitchedOffMethods(input.identity, userId);
+  const hasSocialLogin =
+    !switchedOff.includes("social-login") && (await ownsLinkedLogin(services, input.identity, userId));
   const outcome = await withPgTransaction(
     services.pool,
     async (db) => {
       await requireLiveSession(db, { userId, sessionId });
-      const removal = await removePasskeyCredential(db, { userId, credentialId: input.passkeyId, hasSocialLogin });
+      const credentialId = input.passkeyId;
+      const removal = await removePasskeyCredential(db, { userId, credentialId, hasSocialLogin, switchedOff });
       if (removal === "removed") {
         const { pageOrigin, context } = input;
         await enqueueSignInMethodChanged(db, { userId, change: "passkey-removed", pageOrigin, context });

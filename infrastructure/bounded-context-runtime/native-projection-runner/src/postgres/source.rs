@@ -1,5 +1,5 @@
 use super::{Error, Session, append::Context};
-use crate::{Fact, Replay};
+use crate::{Fact, Replay, pass::Page};
 use chase_sets_event_core_postgres_read_model::{EventPageParam, EventPageStatement};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
@@ -7,6 +7,18 @@ use tokio_postgres::{Row, types::ToSql};
 
 /// The incumbent event store's `readStream`: one stream from a version, in order.
 pub(crate) const STREAM: &str = "SELECT event_id, stream_id, stream_version, global_position, event_type, payload, metadata, occurred_at, recorded_at, trace_id FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2::bigint ORDER BY stream_version ASC LIMIT $3::bigint";
+
+/// A page takes no further event once its payloads come to this many bytes. An event may
+/// have a payload of a few MiB, and a page is read into memory at once.
+const PAGE_BYTES: u32 = 16 * 1024 * 1024;
+
+/// The page that `sql` reads, up to and with the event that fills it, and in `found` how
+/// many events there were. The rest never leaves the database.
+fn within_bytes(sql: &str) -> String {
+    format!(
+        "SELECT * FROM (SELECT page.*, count(*) OVER () AS found, sum(octet_length(page.payload::text)) OVER (ORDER BY page.global_position ASC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before FROM ({sql}) AS page) AS sized WHERE before IS NULL OR before < {PAGE_BYTES} ORDER BY global_position ASC"
+    )
+}
 
 /// One stored row as the incumbent's `mapDbEventRow` accepts it: its read
 /// throws, failing the whole page or stream read, unless the payload is a JSON
@@ -184,12 +196,13 @@ impl Source {
     /// One page of the subscribed types after the checkpoint, through the
     /// fenced head. With stream prefixes, each adds the prefix's context name
     /// and its escaped LIKE pattern, in order, as the read model builds them.
+    /// It ends early, but never before its first event, at `PAGE_BYTES`.
     pub async fn page(
         &self,
         stmt: EventPageStatement<'_>,
         config: &Replay,
         stream_prefixes: &[&str],
-    ) -> Result<Vec<Fact>, Error> {
+    ) -> Result<Page, Error> {
         use EventPageParam::*;
         let [
             Position(after),
@@ -223,16 +236,21 @@ impl Source {
             return Err(Error::Source);
         }
         params.push(limit);
-        self.0
+        let rows = self
+            .0
             .db
             .client()
-            .query(stmt.sql(), &params)
+            .query(&within_bytes(stmt.sql()), &params)
             .await
-            .map_err(|_| Error::Source)?
-            .iter()
-            .map(fact)
-            .collect::<Option<_>>()
-            .ok_or(Error::Source)
+            .map_err(|_| Error::Source)?;
+        let found: i64 = match rows.first() {
+            Some(row) => row.try_get("found").map_err(|_| Error::Source)?,
+            None => 0,
+        };
+        let facts: Option<Vec<_>> = rows.iter().map(fact).collect();
+        let facts = facts.ok_or(Error::Source)?;
+        let cut = usize::try_from(found).is_ok_and(|found| found > facts.len());
+        Ok(Page { facts, cut })
     }
     /// Whether an earlier event of the fact's stream has another tenant.
     pub async fn foreign_before(&self, fact: &Fact) -> Result<bool, Error> {

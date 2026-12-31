@@ -45,6 +45,11 @@ fn conflict(why: &str) -> Ended {
 }
 
 impl Ended {
+    /// Whether somebody else changed the same first, so that it can be decided again.
+    pub fn is_overtaken(&self) -> bool {
+        *self == conflict(OVERTAKEN)
+    }
+
     pub fn answer(self) -> Result<Answer, Failed> {
         match self {
             Self::Told(answer) => Ok(answer),
@@ -192,21 +197,34 @@ impl Commands<'_> {
         id: &str,
         decide: impl FnOnce(&T) -> Result<Option<NewEvent>, Ended>,
     ) -> Result<Done, Ended> {
+        let all = |told: &T| Ok(decide(told)?.into_iter().collect());
+        self.carry_out_all(id, all).await
+    }
+
+    /// The same of a command that stores several events, or none.
+    pub async fn carry_out_all<T: Told>(
+        &self,
+        id: &str,
+        decide: impl FnOnce(&T) -> Result<Vec<NewEvent>, Ended>,
+    ) -> Result<Done, Ended> {
         let stream = T::KIND.stream(id);
         let history = read_stream(&mut self.db.session().await?, &stream, usize::MAX).await?;
         let mut owner = Owner::of(T::KIND, id, history.iter())?;
         let version = history.len() as i64;
-        let Some(event) = decide(T::of(&owner).ok_or(owners::Invalid)?)? else {
+        let events = decide(T::of(&owner).ok_or(owners::Invalid)?)?;
+        if events.is_empty() {
             return Ok(Done { owner, version });
-        };
-        if holds_null(&event.payload) {
+        }
+        if events.iter().any(|event| holds_null(&event.payload)) {
             return Err(refused("The request holds the character NUL."));
         }
-        let is_owner_lost =
-            matches!(&owner, Owner::Membership(member) if member.is_owner_lost_in(&event));
+        let is_owner_lost = matches!(&owner, Owner::Membership(member) if events.iter().any(|it| member.is_owner_lost_in(it)));
         // What no history may hold is not stored, or nothing more could be decided on this one.
-        let taken = owner.take(id, event.kind, &event.payload);
-        taken.map_err(|_| refused("The request holds a text that is too long."))?;
+        let by = &self.context.performed_by_user_id;
+        for event in &events {
+            let taken = owner.take(id, event.kind, &event.payload, by);
+            taken.map_err(|_| refused("The request holds a text that is too long."))?;
+        }
         let needs = match &owner {
             Owner::Membership(member) if is_owner_lost => {
                 Needs::AnotherOwner(member.account().ok_or(owners::Invalid)?)
@@ -220,7 +238,7 @@ impl Commands<'_> {
             stream: &stream,
             expected: Expected::Version(version),
             context: &self.context,
-            events: &[event],
+            events: &events,
         };
         let stored = self.store(&owner, id, write, needs).await?;
         self.commits.record(NAME, &stored);
@@ -416,6 +434,8 @@ mod tests {
         let (_, overtaken) = status(StoreError::Conflict.into()).unwrap();
         let told = format!(r#"{{"error":{{"code":"conflict","message":"{OVERTAKEN}"}}}}"#);
         assert_eq!(overtaken, told);
+        assert!(Ended::from(StoreError::Conflict).is_overtaken());
+        assert!(!Ended::from(Failure::NotClosing).is_overtaken());
         let (code, stale) = status(Failure::NotClosing.into()).unwrap();
         assert_eq!(code, 409);
         assert!(stale.contains("Configuration epoch: not CLOSING"));

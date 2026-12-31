@@ -251,6 +251,10 @@ Notes:
 - A user may have multiple authentication methods.
 - Auth owns the sign-in and registration journey that uses these methods.
 - Identity owns the durable fact that the method is enabled for a User.
+- A method that somebody switched off for a User signs nobody in, and using it does not turn it on again. A platform admin can, or its User by adding it anew while signed in another way. Whoever switched their own method off can also turn it on again.
+- A method can be switched off though it was never recorded as enabled, as an email link seldom is. Switching one off ends no Session.
+- Nobody can switch off the last way they sign in themselves, and nobody can switch off the last one of a platform admin, who can be suspended instead.
+- Removing the last passkey takes `passkey` off the User without switching it off.
 
 ### Social Login Link
 

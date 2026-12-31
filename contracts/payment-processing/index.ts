@@ -32,7 +32,6 @@ export type PaymentProcessorPublicConfig = Readonly<{
   confirmationExperience: "processor-managed-form";
   dynamicPaymentMethods: boolean;
   sensitivePaymentDetailsHandledByProcessor: boolean;
-  agenticPaymentHandlers?: readonly AgenticPaymentHandlerDeclaration[];
 }>;
 
 export type CreateProcessorPaymentInput = Readonly<{
@@ -216,13 +215,6 @@ export function parseProcessorSetupSessionCancellationResult(
 
   return null;
 }
-
-export type AgenticPaymentHandlerDeclaration = Readonly<{
-  id: "stripe-shared-payment-token";
-  provider: "stripe";
-  type: "shared_payment_token";
-  confirmationExperience: "server-confirmed-payment-intent";
-}>;
 
 export type AgenticProcessorPaymentInput = CreateProcessorPaymentInput &
   Readonly<{

@@ -62,13 +62,15 @@ const consentSettings = {
 // The TypeScript API reads them whenever it needs them.
 Object.assign(process.env, consentSettings);
 
+/** What a proxy says the public site is called. */
+export const proxiedHost = "shop.example.test";
 /** Where the TypeScript API that answers a request listens. */
 const answering = new AsyncLocalStorage<number>();
 const beyond = globalThis.fetch;
 /**
- * One context asks another of the same API over HTTP, by the name it was called by. Nothing has that name here, so
- * such a request goes back to the API it comes from, of which one process runs several. What it asks a company
- * whose logins it takes is answered here.
+ * One context asks another of the same API over HTTP, by the name it was called by, or by the one a proxy says.
+ * Nothing has that name here, so such a request goes back to the API it comes from, of which one process runs
+ * several. What it asks a company whose logins it takes is answered here.
  */
 globalThis.fetch = async (input, init) => {
   const port = answering.getStore();
@@ -83,7 +85,8 @@ globalThis.fetch = async (input, init) => {
     });
     return new Response(body, { status });
   }
-  if (port === undefined || url.host !== publicHost || input instanceof Request) return beyond(input, init);
+  const isOurs = url.host === publicHost || url.host === proxiedHost;
+  if (port === undefined || !isOurs || input instanceof Request) return beyond(input, init);
   // A page over TLS has the API ask itself over TLS too.
   url.protocol = "http:";
   url.host = `127.0.0.1:${port}`;

@@ -3073,6 +3073,7 @@ describe("settlement payout runtime", () => {
     });
     const jobContext = {
       signal: new AbortController().signal,
+      claimTtlMs: 120_000,
       throwIfCancelled: vi.fn(),
       renew: vi.fn(async () => {
         throw new Error("Payout reconciliation job claim was lost.");
@@ -3639,6 +3640,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     const checkpoints: unknown[] = [];
     const jobContext = {
       signal: new AbortController().signal,
+      claimTtlMs: 120_000,
       throwIfCancelled: vi.fn(),
       renew: vi.fn(async () => undefined),
       checkpointProgress: vi.fn(async (progress: unknown, result?: unknown) => {

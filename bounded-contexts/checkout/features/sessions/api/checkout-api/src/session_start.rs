@@ -183,7 +183,7 @@ impl New<'_> {
 }
 
 /// `normalizeSplitGroupHandoff`: the parcels a cart comes in. They were made from these very lines, so
-/// what can be amiss is only that two lines of one parcel are of one Listing, which it names once.
+/// each parcel holds the Listings of its lines. It names a Listing once, also when several lines are of it.
 fn handoff(readiness: &Value, lines: &[Value]) -> Result<Value, Stop> {
     let groups = &readiness["fulfillmentGroups"];
     let sorted = |of: Vec<&Value>| {
@@ -198,8 +198,9 @@ fn handoff(readiness: &Value, lines: &[Value]) -> Result<Value, Stop> {
         let own = lines
             .iter()
             .filter(|line| ids.contains(&line["cartLineId"]));
-        let own = own.map(|line| &line["lockedListingId"]).collect();
-        if sorted(own)? != sorted(of("listingIds")?.iter().collect())? {
+        let mut own = sorted(own.map(|line| &line["lockedListingId"]).collect())?;
+        own.dedup();
+        if own != sorted(of("listingIds")?.iter().collect())? {
             return Err(refused(REGROUPED));
         }
     }

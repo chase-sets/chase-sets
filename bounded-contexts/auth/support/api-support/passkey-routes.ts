@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { isSignInMethodSwitchedOff, readMethodAddition } from "../../features/sign-in/api/switched-off-methods";
 import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
@@ -96,9 +97,11 @@ function passkeyAdditionRefusal(request: Request, actor: ResolvedActor) {
   const { recentlyAuthenticated } = resolveRecentAuthenticationStatus(actor, {
     maxAgeMinutes: PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES,
   });
-  return recentlyAuthenticated
-    ? null
-    : { code: "recent_sign_in_required", message: t("auth.support.apiSupport.passkeyRoutes.add.recentRequired") };
+  return recentlyAuthenticated ? null : recentSignInRequired();
+}
+
+function recentSignInRequired() {
+  return { code: "recent_sign_in_required", message: t("auth.support.apiSupport.passkeyRoutes.add.recentRequired") };
 }
 
 function passkeyRemovalRefusal(code: PasskeyRemovalRefusal) {
@@ -130,7 +133,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       const { status, message } = passkeyRemovalRefusal("session_required");
       return c.json({ error: { code: "session_required", message } }, status);
     }
-    return c.json(await listOwnPasskeys(services, actor.userId));
+    return c.json(await listOwnPasskeys(services, createIdentityMutations(c), actor.userId));
   });
 
   app.post("/passkeys/:id/remove", async (c) => {
@@ -290,14 +293,19 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.passkeys.can.only.be.linked.to") }, 403);
     }
 
+    const sessionId = actor ? currentAuthSessionIdOf(actor) : null;
+    const addition = actor
+      ? await readMethodAddition(services, identityMutations, { userId, sessionId, method: "passkey" })
+      : "on";
+    if (addition === "refused") return c.json({ error: recentSignInRequired() }, 403);
     const credentialId = createId("crd");
     const passkeyCredential = await identityMutations.registerPasskeyCredential({
       userId,
       credentialId,
+      ...(addition === "turns-on" ? { addedWhileSignedIn: true } : {}),
     });
     const passkey = { ...verifiedPasskey, credentialId, userId, label: String(body.label ?? "") };
     try {
-      const sessionId = actor ? currentAuthSessionIdOf(actor) : null;
       await writeSignInCredential(services.pool, { userId, evidence, sessionId }, async (db) => {
         await upsertPasskeyCredential(db, passkey);
         if (!actor) return;
@@ -308,8 +316,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
     } catch (error) {
       // The person proved the address elsewhere since this sign-in, which ended it.
       if (!actor || !(error instanceof SignInEndedError)) throw error;
-      const message = t("auth.support.apiSupport.passkeyRoutes.add.recentRequired");
-      return c.json({ error: { code: "recent_sign_in_required", message } }, 403);
+      return c.json({ error: recentSignInRequired() }, 403);
     }
 
     const authResult =
@@ -377,6 +384,10 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       return c.json(passkeyRefused("passkey_refused", message), 401);
     }
 
+    if (await isSignInMethodSwitchedOff(createIdentityMutations(c), passkey.user_id, "passkey")) {
+      const message = t("auth.support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested");
+      return c.json(passkeyRefused("passkey_refused", message), 401);
+    }
     if (isUserUnavailable(await services.identity.getUser(passkey.user_id))) return c.json(userUnavailable(), 403);
 
     await updatePasskeySignCount(services.db, {

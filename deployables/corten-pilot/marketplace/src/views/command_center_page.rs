@@ -29,6 +29,7 @@ use super::{
     batch_documents_page::ShipPackagesId,
     packing_page::{behind, handlers, status_label},
     postage_page::orders,
+    shipment_page::held,
 };
 use crate::{
     api::{CommandCenter, CommandCenterBucket, CommandCenterItem, ShipmentAction},
@@ -388,6 +389,8 @@ fn ItemCard<'a>(
     let tracking = item.tracking_identifier.as_deref().filter(|tracking| !tracking.is_empty());
     let disclosed: Vec<(ShipmentAction, &str)> =
         item.plan.disclosed.iter().filter_map(|a| action_label(t, *a).map(|label| (*a, label))).collect();
+    // With a next action left, the order was cancelled and the shipment only needs closing.
+    let held = held(p, item.payment_hold.as_deref()).filter(|_| item.plan.primary.is_none());
     html! {
         <li class={Card}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
@@ -405,6 +408,12 @@ fn ItemCard<'a>(
                 <div class={(Callout::WARNING, Trouble)} role="note">
                     <p class={Strong}>{exception_label(t, kind)}</p>
                     <p class={Muted}>{item.current_exception_notes.as_deref().unwrap_or(t.center_exception_no_notes())}</p>
+                </div>
+            }
+            if let Some((title, text)) = held {
+                <div class={(Callout::WARNING, Trouble)} role="note">
+                    <p class={Strong}>{title}</p>
+                    <p class={Muted}>{text}</p>
                 </div>
             }
             <div class={CardActions}>
