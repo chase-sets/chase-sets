@@ -9,6 +9,7 @@ import {
   createChannelsEbayListingStockRunners,
   createChannelsEbayListingPhotoRunners,
   createChannelsEbayListingComparisonRunners,
+  createChannelsListingRecheckRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -203,6 +204,7 @@ import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-li
 import { ebayListingPhotoRetention } from "./features/ebay-listing-photos/read-model/retention-policy";
 import { ebayListingPhotoMigrations, requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
 import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
+import { createChannelListingRecheck } from "./features/listing-composition/api/listing-recheck";
 import {
   ebayListingLookMigrations,
   ebayListingLookRetentionExemptions,
@@ -362,6 +364,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     draftListingPhotos?: DraftPhotoPort;
     /** Compares managed eBay listings with Chase Sets; absent or false, none is looked at. */
     ebayListingComparisonEnabled?: boolean;
+    /** Checks every managed listing against what Chase Sets wants once a day; absent or false, none is looked at. */
+    channelListingRecheckEnabled?: boolean;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
     /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
@@ -662,6 +666,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       context: accountScopedWorkerContext,
       transport: ebayFetch,
     });
+    const channelListingRecheck = createChannelListingRecheck({
+      db: pool,
+      listingComposition,
+      enabled: ports.channelListingRecheckEnabled ?? false,
+      context: accountScopedWorkerContext,
+    });
     const ebayListingPhotos = createEbayListingPhotos({
       db: pool,
       ebayConnection,
@@ -709,6 +719,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       }),
       ebayListingPhotos,
       ebayOutsideChanges,
+      channelListingRecheck,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,
@@ -904,6 +915,7 @@ export const module = {
     createChannelsEbayListingStockRunners,
     createChannelsEbayListingPhotoRunners,
     createChannelsEbayListingComparisonRunners,
+    createChannelsListingRecheckRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

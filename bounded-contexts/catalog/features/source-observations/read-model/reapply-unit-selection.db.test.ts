@@ -9,7 +9,12 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
-import { listSourceObservationIdsForReapply, type SourceObservationFilterScope } from "./queries";
+import {
+  listSourceObservationIdsForReapply,
+  previewSourceObservationReapplyScope,
+  summarizeSourceObservationLifecycleImpact,
+  type SourceObservationFilterScope,
+} from "./queries";
 import { buildSourceObservationProjectionHandlers } from "./projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -69,6 +74,7 @@ describeDb("A unit's reapply selects only its own kind of Source Observation", (
             name: observation.name,
             setId: coordinate.setId,
             setName: "Synthetic Set",
+            externalProductReferences: [{ providerKey: coordinate.provider, externalKey: observation.observationId }],
           },
           sourcePayload: {},
         },
@@ -97,5 +103,32 @@ describeDb("A unit's reapply selects only its own kind of Source Observation", (
     const ids = await listSourceObservationIdsForReapply(pool, coordinateScope);
 
     expect([...ids].sort()).toEqual(observations.map((observation) => observation.observationId).sort());
+  });
+
+  it("previews what a reapply and a change of the profile version would touch", async () => {
+    const externalReferenceSamples = observations.map(({ observationId }) => ({
+      observationId,
+      referenceKind: "product-reference",
+      providerKey: coordinate.provider,
+      externalKey: observationId,
+      catalogItemId: null,
+    }));
+
+    await expect(previewSourceObservationReapplyScope(pool, coordinateScope)).resolves.toMatchObject({
+      matched: 2,
+      eligible: 2,
+      impact: { externalReferenceCount: 2, externalReferenceSamples },
+    });
+    await expect(
+      summarizeSourceObservationLifecycleImpact(pool, {
+        providerKey: coordinate.provider,
+        profileVersion: "2026.01.01",
+        operation: "retire",
+      }),
+    ).resolves.toMatchObject({
+      referencedObservationCount: 2,
+      externalReferenceCount: 2,
+      externalReferenceSamples,
+    });
   });
 });

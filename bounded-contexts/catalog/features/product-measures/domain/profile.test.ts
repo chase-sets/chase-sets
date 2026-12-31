@@ -4,6 +4,7 @@ import {
   evolveProductMeasureProfile,
   initialProductMeasureProfileState,
   type ProductMeasureProfileCommand,
+  type ProductMeasureProfileEvent,
   type ProductMeasureProfileInput,
 } from "./profile";
 
@@ -37,6 +38,17 @@ function after(...commands: ProductMeasureProfileCommand[]) {
   );
 }
 
+/** The same value with the members of every object in the opposite order. */
+function reversed(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(reversed);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .reverse()
+      .map(([key, member]) => [key, reversed(member)]),
+  );
+}
+
 describe("Product Measure Profile", () => {
   it("counts a revision for each new size or confidence, and none for a new name or match", () => {
     expect(after(create())).toMatchObject({ status: "active", measureRevision: 1, profile: { precedence: 100 } });
@@ -57,6 +69,32 @@ describe("Product Measure Profile", () => {
     expect(decideProductMeasureProfile(created, create())).toEqual([]);
     expect(decideProductMeasureProfile(created, revise({ name: " Shirt " }))).toEqual([]);
     expect(decideProductMeasureProfile(after(create(), archive), archive)).toEqual([]);
+  });
+
+  it("reads a stored profile by its values, whatever order storage returns its members in", () => {
+    const profile = {
+      ...shirt,
+      matchSelectedOptions: [
+        { dimensionId: "dim_size", optionId: "chc_m" },
+        { dimensionId: "dim_fit", optionId: "chc_slim" },
+      ],
+      matchFieldValues: [{ fieldId: "fld_fabric", value: "wool" }],
+    };
+    const [created] = decideProductMeasureProfile(initialProductMeasureProfileState, create(profile));
+    const stored = evolveProductMeasureProfile(
+      initialProductMeasureProfileState,
+      reversed(created) as ProductMeasureProfileEvent,
+    );
+
+    expect(decideProductMeasureProfile(stored, create(profile))).toEqual([]);
+    expect(decideProductMeasureProfile(stored, revise({ name: "Shirt" }))).toEqual([]);
+    expect(() => decideProductMeasureProfile(stored, create({ ...profile, name: "Other" }))).toThrow("other values");
+    expect(
+      decideProductMeasureProfile(
+        stored,
+        revise({ matchSelectedOptions: [...profile.matchSelectedOptions].reverse() }),
+      ),
+    ).toHaveLength(1);
   });
 
   it("refuses an id that is taken, and any change to a profile that is archived or missing", () => {

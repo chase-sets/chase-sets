@@ -35,7 +35,11 @@ impl Follower {
                     item: data["inventoryItemId"].clone(),
                     price: data["priceAmount"].clone(),
                     locks: data["feeLocks"].clone(),
-                    limits: data["purchaseLimits"].clone(),
+                    limits: match &data["purchaseLimits"] {
+                        // `initialMarketplaceListingState.purchaseLimits`.
+                        Value::Null => LIMITS.iter().map(|name| (*name, Value::Null)).collect(),
+                        limits => limits.clone(),
+                    },
                 });
                 continue;
             }
@@ -64,6 +68,16 @@ impl Follower {
     /// `inventoryItemId`, none where it is empty.
     pub fn item(&self) -> Option<&str> {
         self.item.as_str().filter(|item| !item.is_empty())
+    }
+
+    /// The fee lock of each unit it offers, the newest last.
+    pub fn locks(&self) -> Result<&[Value], Stop> {
+        self.locks.as_array().map(Vec::as_slice).ok_or(Stop::Poison)
+    }
+
+    /// `purchaseLimits`, as its seller typed them.
+    pub fn limits(&self) -> &Value {
+        &self.limits
     }
 
     /// The price added units are quoted at, which the incumbent requires.

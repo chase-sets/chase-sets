@@ -13,6 +13,6 @@
     "src/postgres/repair.rs": "c43738f315f3c9ad5fcd434858f564fb422c079898a96bf50039db0e23dea20b",
     "src/run.rs": "0b4725b01b6687b650e95d5c915165527f79980fce32e93f6e9d5960b5c8dd60",
     "src/shape.rs": "8ad2c6b7af644ca7ab252d3f55087e202c8558cde36c105db635b09102560c88",
-    "src/tests.rs": "b05deda9ce2f4ccea4d4c70e19b4c090a69c4d5354c3f5f748cef2a31f82928e"
+    "src/tests.rs": "4de051672ef207a99583eb6df7864474f9061ac559ec81d6ac259719af916447"
   }
 }

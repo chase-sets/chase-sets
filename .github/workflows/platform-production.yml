@@ -127,8 +127,10 @@ jobs:
       actions: read
       checks: read
       contents: read
+      issues: read
     outputs:
       release_commit: ${{ steps.release.outputs.release_commit }}
+      deploy_incident_open: ${{ steps.deploy_incident.outputs.open }}
       recovery_platform_digest: ${{ steps.recovery_request.outputs.platform_digest }}
       recovery_admin_digest: ${{ steps.recovery_request.outputs.admin_digest }}
       recovery_marketplace_digest: ${{ steps.recovery_request.outputs.marketplace_digest }}
@@ -256,6 +258,18 @@ jobs:
             --recovery-reason "$RECOVERY_REASON" \
             --out artifacts/release-health/production-recovery-mode.json \
             --github-output "$GITHUB_OUTPUT"
+
+      # Releases run one at a time, so only this run itself can open an incident after this answer; its rerun
+      # keeps the answer. Then, and without an answer, the job that closes incidents runs and looks for itself.
+      - name: Look for open deploy incidents
+        id: deploy_incident
+        if: inputs.staging_recovery_only != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          open="$(timeout 60 bash ./scripts/file-incident.sh has-open "Incident: Platform Deploy")" || open=unknown
+          echo "open=$open" >> "$GITHUB_OUTPUT"
 
   reconcile-production-marker:
     name: Reconcile Production Marker Only
@@ -3807,9 +3821,11 @@ jobs:
     needs:
       - resolve-release
       - deploy-production
+    # The next release waits for this job, and it for a runner, so it starts only when it has something to close.
     if: >
       always() &&
       inputs.staging_recovery_only != true &&
+      (github.run_attempt != 1 || needs.resolve-release.outputs.deploy_incident_open != 'false') &&
       needs.deploy-production.result == 'success'
     permissions:
       contents: read

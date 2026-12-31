@@ -606,6 +606,12 @@ type FanoutOperations = Readonly<{
   catalogSyncRunStore: CatalogSyncRunJobStore;
   scopeSyncState: Omit<CatalogScopeSyncStateRuntime, "services" | "recordCatalogScopeSyncStateForChildJob">;
   enqueueIntegrationJob: IntegrationJobServices["enqueueIntegrationJob"];
+  /** Why a batch may not ask a paid provider for one more import, or null when it may. */
+  batchImportRefusal?: (input: {
+    batchId: string;
+    scopeRecordId: string;
+    unit: CatalogSyncProviderParticipationPreview["units"][number];
+  }) => Promise<string | null>;
   enqueueSetNames?: (input: {
     scope: CatalogSyncRunSelectedUnitSnapshot["childExecutionScope"];
     syncRunId: string;
@@ -643,7 +649,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     context: EventStoreContext;
     dispatchKey?: string;
     importAgainSince?: string;
-    creditLimitApplied?: true;
+    creditLimitBatchId?: string;
   }): Promise<CatalogSyncRun> {
     const preview = await deps.scopeSyncState.previewCatalogSyncScope(input);
     if (!preview.startAllowed) {
@@ -659,6 +665,34 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
       throw new Error("Catalog sync scope has no selected eligible provider units.");
     }
 
+    if (
+      input.creditLimitBatchId &&
+      browserFanout &&
+      selectedUnits.some((unit) => catalogSyncProviderConsumesCredits(unit.providerKey))
+    ) {
+      // Starts of one batch share its limit, so they take turns from the check to the job it allows.
+      return withRowLease(
+        browserFanout.pool,
+        {
+          table: catalogSyncFanoutLeaseTable,
+          key: `catalog-batch-credits:${input.creditLimitBatchId}`,
+          ttlMs: 30_000,
+          pollIntervalMs: 100,
+          backoff: { maxIntervalMs: 1000, timeoutMs: 5000 },
+        },
+        (lease) => start(input, preview, selectedUnits, lease.fencedPool(browserFanout.pool)),
+      );
+    }
+    return start(input, preview, selectedUnits, null);
+  }
+
+  /** `held` is the pool of a lease that the whole start already runs under. */
+  async function start(
+    input: Parameters<IntegrationJobServices["enqueueCatalogSyncRun"]>[0],
+    preview: CatalogSyncProviderParticipationPreview,
+    selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[],
+    held: PgTransactionalPool | null,
+  ): Promise<CatalogSyncRun> {
     const browser = selectedUnits.some((unit) => unit.childExecutionScope.execution);
     const planKey = catalogSyncRunIdempotencyKey(input.context, preview.scope, selectedUnits);
     // An ordinary run under way may have skipped units, so it does not answer a choice to import again.
@@ -680,23 +714,30 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
           backoff: { maxIntervalMs: 1000, timeoutMs: 5000 },
         },
         async (lease) => {
-          const fenced = lease.fencedPool(browserFanout.pool);
+          const fenced = lease.fencedPool(held ?? browserFanout.pool);
           if (browser && !(await isActiveExtensionScope(fenced, preview.scope)))
             throw new Error("Set-name discovery requires an active Catalog scope.");
           return fanout(browserFanout.bind(fenced), input, preview, selectedUnits, idempotencyKey, browser);
         },
       );
     }
-    return fanout(deps, input, preview, selectedUnits, idempotencyKey, false);
+    const operations = held && browserFanout ? browserFanout.bind(held) : deps;
+    return fanout(operations, input, preview, selectedUnits, idempotencyKey, false);
   }
 
   async function fanout(
-    { catalogSyncRunStore, scopeSyncState, enqueueIntegrationJob, enqueueSetNames }: FanoutOperations,
+    {
+      catalogSyncRunStore,
+      scopeSyncState,
+      enqueueIntegrationJob,
+      batchImportRefusal,
+      enqueueSetNames,
+    }: FanoutOperations,
     input: {
       context: EventStoreContext;
       dispatchKey?: string;
       importAgainSince?: string;
-      creditLimitApplied?: true;
+      creditLimitBatchId?: string;
     },
     preview: CatalogSyncProviderParticipationPreview,
     selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[],
@@ -734,7 +775,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
         input.importAgainSince,
       );
       // Decided before a run or job exists, so a refused sync leaves nothing behind.
-      if (!input.creditLimitApplied && catalogSyncUnitNeedsCreditLimit(unit, fastForwardJobId)) {
+      if (!input.creditLimitBatchId && catalogSyncUnitNeedsCreditLimit(unit, fastForwardJobId)) {
         throw new CatalogSyncCreditLimitRequiredError();
       }
       plannedUnits.push({ unit, fastForwardJobId });
@@ -767,6 +808,19 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
       throw error;
     }
 
+    // The limits held when the operator confirmed the batch. The cost and the month's use may have grown since.
+    async function assertWithinCreditLimits(unit: CatalogSyncRunSelectedUnitSnapshot) {
+      if (!input.creditLimitBatchId || !catalogSyncProviderConsumesCredits(unit.providerKey)) return;
+      const planned = preview.units.find((candidate) => candidate.unitKey === unit.unitKey);
+      if (!batchImportRefusal || !planned) throw new Error("The credit limits of this batch could not be checked.");
+      const refusal = await batchImportRefusal({
+        batchId: input.creditLimitBatchId,
+        scopeRecordId: preview.scope.reference.scopeRecordId,
+        unit: planned,
+      });
+      if (refusal) throw new Error(refusal);
+    }
+
     const childJobs: CatalogSyncRunChildJobLink[] = [];
     for (const { unit, fastForwardJobId } of plannedUnits) {
       if (fastForwardJobId) {
@@ -792,6 +846,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
               scope: unit.childExecutionScope,
               syncRunId,
               context: input.context,
+              assertMayStart: () => assertWithinCreditLimits(unit),
             });
         childJobs.push({
           providerKey: unit.providerKey,
