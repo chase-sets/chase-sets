@@ -397,7 +397,8 @@ describeDb("A shipment whose payment is disputed", () => {
       logged.mockRestore();
     }
     expect(looks).toBe(2);
-    // The scheduled reconciliation finds nothing to buy later.
+    // Once the claim has lapsed, the scheduled reconciliation finds nothing to buy.
+    await pool.query("UPDATE fulfillment_postage_label_operations SET claim_expires_at = now() - interval '1 minute'");
     for (const locator of await services.listStalePostageOperationLocators({ staleBefore: "2999-01-01T00:00:00.000Z" }))
       await services.reconcilePostageOperationLocator(locator);
     expect(purchaseUspsLabel).not.toHaveBeenCalled();
