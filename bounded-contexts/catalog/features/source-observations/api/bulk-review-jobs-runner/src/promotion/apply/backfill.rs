@@ -4,7 +4,7 @@
 //! `backfillAppliedCandidateItem`.
 use super::{
     super::{
-        Entry, Refusal, alike,
+        Correction, Entry, Refusal, alike,
         approval::Candidate,
         author::{self, Author, VARIANT_KINDS},
         facts,
@@ -19,13 +19,14 @@ use super::{
         session::{Session, Write},
         snapshot, source, target, text,
     },
-    Expected, Failed, Fault, Rest, Step, Store, Told, Unit, acquired, allowed, authors_of, held,
-    members, must, promoted, skipped, stored, verified,
+    Expected, Failed, Fault, Member, Rest, Step, Store, Told, Unit, acquired, allowed, authors_of,
+    follow, held, members, must, own, promoted, skipped, spared as spared_coded, stored, verified,
 };
-use chase_sets_catalog_admin_item_runner::{Collation, identity};
 use chase_sets_projection_runner::js;
 use indexmap::IndexSet;
 use serde_json::{Value, json};
+
+pub(super) mod rarity;
 
 const COMPLETE: &str = "Catalog Merge Candidate application is already complete.";
 const UNPICTURED: &str =
@@ -38,7 +39,7 @@ const NAME: &str = "name";
 /// What an Item lacks, and the hold on it.
 #[derive(Debug, Clone)]
 pub struct Found {
-    candidate: Candidate,
+    pub(super) candidate: Candidate,
     plan: Value,
     session: Session,
     profiles: Vec<Pinned>,
@@ -152,10 +153,10 @@ pub(super) async fn begin<S: Store>(
     unit: Unit<'_>,
     candidate: Candidate,
 ) -> Result<Step, Failed<S>> {
-    let found = look(store, unit, candidate).await;
+    let found = look(store, unit, candidate.clone()).await;
     let found = spared(found, || None)?;
     let Some(found) = found else {
-        return Ok(Step::End(complete(unit.candidate)));
+        return Ok(follow(unit, candidate, complete(unit.candidate)));
     };
     let order = found.order.clone();
     let rest = Box::new(Rest::Backfill(found));
@@ -238,11 +239,8 @@ async fn look<S: Store>(
     if is_alone && (correctable.is_empty() || !item.is_open()) {
         return Ok(None);
     }
-    let members = members(store, &snapshot).await?;
-    let describing = members
-        .iter()
-        .filter(|member| facts::same_product(member.approved.facts(), member.current.facts()));
-    let describing: Vec<_> = describing.map(|member| &member.current).collect();
+    let members = members(store, &snapshot, |_| false).await?;
+    let describing = describing(&members);
     let differs = |of: &&source::Revision| past.differs(of.facts(), &correctable, &item);
     let current = if variant_field.is_some() || describing.iter().any(differs) {
         current_authors(store, unit, &describing).await?
@@ -488,7 +486,11 @@ async fn added<S: Store>(
     let writes = session.fenced(vec![first])?;
     must::<S>(stored(store, &writes).await?)?;
     if !corrected.events.is_empty() {
-        must::<S>(store.correct(&corrected, unit.candidate).await?)?;
+        must::<S>(
+            store
+                .correct(&corrected, &Correction::of(unit.candidate))
+                .await?,
+        )?;
     }
     let none = Value::Null;
     let application = candidate.application.as_ref().unwrap_or(&none);
@@ -528,8 +530,7 @@ async fn renamed<S: Store>(
         }
         shown
     } else {
-        let own = Collation::new().and_then(|collation| identity::own(&named, collation));
-        own.map_err(|_| Refusal::plain("The Item cannot be shown by its own words."))?
+        own(&named, None)?
     };
     let mut events = Vec::new();
     for command in &rename {
@@ -597,23 +598,23 @@ fn lacks_field(item: &Item, history: &[Entry], field: &str) -> bool {
     item.is_open() && !history.iter().any(|entry| sets(entry, field))
 }
 
+/// What the records say now that still are of the product they were approved for.
+fn describing(members: &[Member]) -> Vec<&source::Revision> {
+    let same = members
+        .iter()
+        .filter(|member| facts::same_product(member.approved.facts(), member.current.facts()));
+    same.map(|member| &member.current).collect()
+}
+
 /// `resolveCurrentAuthors`: none where what the records say now cannot be promoted.
-async fn current_authors<S: Store>(
+pub(super) async fn current_authors<S: Store>(
     store: &mut S,
     unit: Unit<'_>,
     revisions: &[&source::Revision],
 ) -> Result<Vec<Author>, Failed<S>> {
     let open = revisions.iter().copied();
     let open: Vec<_> = open.filter(|of| of.status != "rejected").collect();
-    let error = match authors_of(store, unit, &open).await {
-        Err(error) => error,
-        authors => return authors,
-    };
-    let refusal = error.refused()?;
-    if refusal.code.is_some() {
-        return Ok(Vec::new());
-    }
-    Err(refusal.into())
+    spared_coded(authors_of(store, unit, &open).await)
 }
 
 /// `readScopeMaterial`: the streams that lead each of these to its scope, or None if one leads
@@ -751,6 +752,7 @@ impl Past<'_> {
         let baseline = baseline.and_then(|at| usize::try_from(at).ok());
         let Some(last) = last else { return Ok(false) };
         let is_planned = baseline.is_some_and(|from| (from..end).contains(&last));
-        Ok(is_planned || history[last].corrects.as_deref() == Some(self.unit.candidate))
+        let own = history[last].corrects.as_ref();
+        Ok(is_planned || own.is_some_and(|own| own.candidate == self.unit.candidate))
     }
 }

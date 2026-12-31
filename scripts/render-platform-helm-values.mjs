@@ -12,7 +12,8 @@ export const runtimeValuesRelativePath = "infrastructure/helm/platform/runtime-v
 const generatedBy = "node ./scripts/render-platform-helm-values.mjs";
 const platformHelmChartName = "chase-sets-platform";
 const platformHelmReleaseName = "chase-sets-platform";
-const platformBootstrapCommand = "pnpm --filter @chase-sets/app-platform-api run bootstrap:production";
+// The worker is stopped while this runs, so it starts Node directly: `pnpm run` first checks the whole workspace.
+const platformBootstrapCommand = "node --enable-source-maps deployables/platform-api/dist/bootstrap.js";
 const bootstrapDatabaseSecretKeyPrefix = "BOOTSTRAP_";
 const bootstrapQuiesceTimeoutSeconds = 45;
 const bootstrapCommandTimeoutSeconds = 780;
@@ -587,7 +588,7 @@ export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK",
 export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
-export const doksStagingWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
+export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -597,7 +598,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
-  ...doksStagingWorkerNativeTurnsEnv,
+  ...doksWorkerNativeTurnsEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -1053,6 +1054,7 @@ export function buildPlatformHelmValues(options = {}) {
             { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
+            ...doksWorkerNativeTurnsEnv,
           ]
         : []),
     ];

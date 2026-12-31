@@ -1,7 +1,10 @@
 import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
-import { type DurableJobWorkUnitRecord } from "@chase-sets/platform-runtime/durable-job-work-units";
+import {
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
+  type DurableJobWorkUnitRecord,
+} from "@chase-sets/platform-runtime/durable-job-work-units";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
@@ -500,6 +503,10 @@ export function createSourceObservationBulkReviewJobRuntime({
     try {
       const claimed = toClaimedSourceObservationBulkJobFromWorkUnitClaim(claim);
       throwIfJobRunCancelled(input);
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(
+        claim,
+        isReviewAction(job.action) ? observationReviewFailureReason(job.action, null) : "Bulk review job failed.",
+      );
 
       const { action } = claimed;
       const [observationId] = uniqueObservationIds([claim.unit.payload.observationId]);
