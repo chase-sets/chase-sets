@@ -230,8 +230,7 @@ describe("settlement payout routes", () => {
   });
 
   it("tells a request inside the waiting time when it can be made", async () => {
-    const message =
-      "Your payout destination changed recently. You can request a payout once the waiting period ends.";
+    const message = "Your payout destination changed recently. You can request a payout once the waiting period ends.";
     const requestPayout = vi.fn(async () => {
       throw new Error(message);
     });
