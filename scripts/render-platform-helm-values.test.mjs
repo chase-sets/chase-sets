@@ -954,6 +954,7 @@ describe("render platform Helm values", () => {
       "channel-sold",
       "label-postage",
       "case-delivery",
+      "notice-facts",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -1119,10 +1120,10 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // Only the dispatchers, the retention sweeps and the group `case-delivery` open Notifications' database, so handing
+    // Only the dispatchers, the retention sweeps and these two groups open Notifications' database, so handing
     // back any other job leaves the groups' host as it was.
     const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
-    const elsewhere = groups.filter((name) => name !== "case-delivery");
+    const elsewhere = groups.filter((name) => name !== "case-delivery" && name !== "notice-facts");
     expect(hostContexts(picker, elsewhere, others)).toEqual(hostContexts(picker, elsewhere));
     const added = hostContexts(picker, elsewhere, jobs).filter(
       (name) => !hostContexts(picker, elsewhere).includes(name),
