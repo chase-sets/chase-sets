@@ -1,4 +1,5 @@
 mod jobs;
+mod runs;
 mod text;
 
 use crate::scryfall::{self, CARDS, PICTURES, Plan};

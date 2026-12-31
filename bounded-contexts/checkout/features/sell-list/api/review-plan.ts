@@ -1,7 +1,35 @@
 import { t } from "@chase-sets/localization";
+import { tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { SellListReadinessDecisionInput } from "../domain/readiness";
 import type { CheckoutSellListLineRow, CheckoutSellOfferMatch } from "../read-model/queries";
 import type { SellListReviewPlan, SellListReviewPlanLine, SellListReviewSelections } from "./review-plan-contracts";
+
+/** Marketplace accepts, and Ordering orders, at most this many Offers as one batch. */
+const MAX_LINE_OFFERS = 100;
+
+/**
+ * The Offers of a line that one sale can take. A line matched to more takes the best-paying ones, the oldest first
+ * among equals, and its other units stay in the Sell List. It is never split into several batches: Ordering counts a
+ * line's Offers as one batch when a sale ends early, and each batch makes its own Orders, so a buyer with Offers in two
+ * would get two.
+ */
+function offersForOneSale<T extends Readonly<{ offerId: string }>>(
+  targets: readonly T[],
+  matches: ReadonlyMap<string, CheckoutSellOfferMatch>,
+): readonly T[] {
+  if (targets.length <= MAX_LINE_OFFERS) return targets;
+  const ranked = targets.map((target) => {
+    const match = matches.get(target.offerId)!;
+    return { target, cents: tryMoneyToCents(match.price_amount) ?? 0n, createdAt: Date.parse(match.created_at) || 0 };
+  });
+  ranked.sort(
+    (left, right) =>
+      (left.cents === right.cents ? 0 : left.cents > right.cents ? -1 : 1) ||
+      left.createdAt - right.createdAt ||
+      (left.target.offerId < right.target.offerId ? -1 : 1),
+  );
+  return ranked.slice(0, MAX_LINE_OFFERS).map(({ target }) => target);
+}
 
 export async function buildSellListReviewPlan(
   getOfferMatch: (offerId: string) => Promise<CheckoutSellOfferMatch | null>,
@@ -54,6 +82,7 @@ export async function buildSellListReviewPlan(
       feeQuoteFingerprint: string;
       quantity: number;
     }> = [];
+    const matches = new Map<string, CheckoutSellOfferMatch>();
     let plannedRemainingQuantity = line.quantity;
 
     for (const offerId of [
@@ -81,6 +110,7 @@ export async function buildSellListReviewPlan(
           skippedReasons.push(`${line.item_title}: matching offer terms need refresh.`);
           continue;
         }
+        matches.set(offerId, offer);
         productOfferTargets.push({
           offerId,
           listingId: offer.listing_id,
@@ -127,7 +157,7 @@ export async function buildSellListReviewPlan(
       productId: line.product_id,
       quantity: line.quantity,
       selectedOffer: null,
-      productOfferTargets,
+      productOfferTargets: offersForOneSale(productOfferTargets, matches),
       fallbackListing,
       skippedReasons,
     });

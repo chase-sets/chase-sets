@@ -529,9 +529,8 @@ fn an_offer_moves_to_its_target_or_is_held_once() {
         })
     );
     assert_eq!(moved[1].1["evidence"]["offerVersion"], 2);
-    // At its price already, nothing is written.
-    let there = managed(&[(PRICE_UPDATED, priced("10.80"))]);
-    assert_eq!(decided(&there, Some(&twelve)), []);
+    // Once that is written, nothing more is.
+    assert_eq!(decided(&managed(&moved), Some(&twelve)), []);
 
     let held = decided(&managed(&[]), None);
     assert_eq!(held.len(), 1);
@@ -544,6 +543,99 @@ fn an_offer_moves_to_its_target_or_is_held_once() {
     let mut stale = twelve;
     stale.fresh = ms(NOW);
     assert_eq!(decided(&again, Some(&stale)).len(), 1);
+}
+
+#[test]
+fn an_offer_at_its_price_is_recorded_there_once_for_each_market_price() {
+    let end = "2026-12-03T09:00:00.000Z";
+    let agreed = |amount: &str, until: &str| {
+        let evidence = json!({ "marketPrice": { "freshUntil": until } });
+        json!([{
+            "offerId": "off_1", "currentUnitItemAmount": "10.00",
+            "result": { "status": "target", "unitItemAmount": amount, "evidence": evidence },
+        }])
+    };
+    let consented = |outcomes: Value, more: &[(&str, Value)]| {
+        let consent = with(authorized(terms(), 1), json!({ "outcomes": outcomes }));
+        let mut facts = vec![(CREATED, audit()), (AUTHORIZED, consent)];
+        facts.extend_from_slice(more);
+        Policy::fold(&stream(&facts)).unwrap()
+    };
+    // The kinds one more turn writes at a target of 10.80.
+    let writes = |policy: &Policy, facts: &[(&str, Value)]| {
+        let mut all = vec![(PRICE_UPDATED, priced("10.80"))];
+        all.extend_from_slice(facts);
+        let offer = managed(&all);
+        let selection = policy.admits(&offer).unwrap().unwrap();
+        let twelve = price("12.00");
+        let events = decide(&offer, policy, selection, "w", Some(&twelve), NOW).unwrap();
+        if let [(EVALUATED, fact)] = events.as_slice() {
+            assert_eq!(fact["status"], "applied");
+            assert_eq!(fact["reason"], "market-price-target");
+            assert_eq!(fact["evidence"]["marketPrice"]["freshUntil"], end);
+        }
+        let kinds: Vec<_> = events.iter().map(|(kind, _)| *kind).collect();
+        assert!(kinds.is_empty() || kinds == [EVALUATED], "{kinds:?}");
+        !kinds.is_empty()
+    };
+    let found = |revision: Value, until: Value| {
+        let evidence = json!({
+            "policyRevision": revision, "marketPrice": { "freshUntil": until },
+        });
+        let fact = evaluated("op", "applied", "market-price-target", 2);
+        (EVALUATED, with(fact, json!({ "evidence": evidence })))
+    };
+    let plain = policy_of(terms(), &[]);
+
+    // The buyer typed the price, and nothing says that it is the policy's.
+    assert!(writes(&plain, &[]));
+    // A record of this consent says so, while it is the offer's last fact and its
+    // Market Price has not ended.
+    let current = found(json!(1), json!(end));
+    assert!(!writes(&plain, std::slice::from_ref(&current)));
+    let resumed = [current.clone(), (PAUSED, moved()), (RESUMED, moved())];
+    assert!(writes(&plain, &resumed));
+    assert!(writes(&plain, &[found(json!(1), json!(NOW))]));
+    assert!(!writes(
+        &plain,
+        &[found(json!(1), json!("2026-12-02T10:00:00.001Z"))]
+    ));
+    for until in [json!(null), json!("later"), json!(4)] {
+        assert!(writes(&plain, &[found(json!(1), until)]));
+    }
+    for revision in [json!(2), json!("1"), json!(null)] {
+        assert!(writes(&plain, &[found(revision, json!(end))]));
+    }
+    let mut other = current.clone();
+    other.1["reason"] = json!("manual");
+    assert!(writes(&plain, &[other]));
+    let mut held = current.clone();
+    held.1["status"] = json!("held");
+    assert!(writes(&plain, std::slice::from_ref(&held)));
+
+    // Before the first under this consent, what the buyer agreed to counts.
+    let consent = consented(agreed("10.80", end), &[]);
+    assert!(!writes(&consent, &[]));
+    assert!(!writes(&consent, &resumed[1..]));
+    assert!(!writes(&consent, &[found(json!(2), json!(NOW))]));
+    assert!(writes(&consent, &[found(json!(1), json!(NOW))]));
+    assert!(writes(&consent, &[held]));
+    assert!(writes(&consented(agreed("10.80", NOW), &[]), &[]));
+    assert!(writes(&consented(agreed("10.81", end), &[]), &[]));
+    let mut elsewhere = agreed("10.80", end);
+    elsewhere[0]["offerId"] = json!("off_2");
+    assert!(writes(&consented(elsewhere, &[]), &[]));
+    let unpriced = json!([{
+        "offerId": "off_1", "currentUnitItemAmount": "10.00",
+        "result": { "status": "held", "reason": "market-price-stale", "evidence": {} },
+    }]);
+    assert!(writes(&consented(unpriced, &[]), &[]));
+    // Only the last consent, which may say nothing of the offer.
+    let preview = with(previewed(terms()), json!({ "outcomes": [] }));
+    let later = consented(agreed("10.80", end), &[(PREVIEWED, preview)]);
+    assert!(!writes(&later, &[]));
+    let renewed = [(AUTHORIZED, authorized(terms(), 2))];
+    assert!(writes(&consented(agreed("10.80", end), &renewed), &[]));
 }
 
 #[test]
@@ -620,7 +712,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function applyManagedOffer(",
             "\n  }\n",
-            0x018c_dff5_a98a_cba8,
+            0x4b93_b394_6615_0426,
         ),
         (
             RUNTIME_TS,
@@ -639,6 +731,18 @@ fn the_rules_are_the_incumbent_text() {
             "  function request(",
             "\n  }\n",
             0x9c49_c9f6_fbbf_439a,
+        ),
+        (
+            AUTHORITY_TS,
+            "export function isCurrentEvidence(",
+            "\n}\n",
+            0x0293_ffcd_552d_75d6,
+        ),
+        (
+            AUTHORITY_TS,
+            "  function isConfirmed(",
+            "\n  }\n",
+            0xd1cc_1183_1b40_8c7b,
         ),
         (
             AUTHORITY_TS,

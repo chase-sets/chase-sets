@@ -229,31 +229,29 @@ describe("release-tuple support deployment instance", () => {
       'list "support-deployment-instance/v1" $root.Release.Namespace $root.Release.Name | toJson',
     );
   });
-  it("renders only the evidence-window admission and Payments overlap keys optional for their consumers", () => {
+  it("renders only the Payments overlap key optional", () => {
     const keep = (name) => ["CHASE_SETS_DEPLOYMENT_INSTANCE", "CHASE_SETS_IMPLEMENTATION_SHA"].includes(name);
     for (const component of ["platform-api", "platform-worker"]) {
       const env = render("release-a", "preview-a", [], undefined, component, false).filter((item) => !keep(item.name));
-      const windowKey = env.filter((item) => item.name === "EVIDENCE_WINDOW_ADMISSION_SECRET");
-      expect(windowKey).toEqual([
-        {
-          name: "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          valueFrom: {
-            secretKeyRef: {
-              name: "chase-sets-platform-runtime",
-              key: "EVIDENCE_WINDOW_ADMISSION_SECRET",
-              optional: true,
-            },
-          },
-        },
-      ]);
       const secretRefs = env.filter((item) => item.valueFrom?.secretKeyRef);
       expect(
         secretRefs.find((item) => item.name === "STRIPE_SECRET_KEY").valueFrom.secretKeyRef.optional,
       ).toBeUndefined();
-      expect(secretRefs.filter((item) => "optional" in item.valueFrom.secretKeyRef).map(({ name }) => name)).toEqual(
+      expect(secretRefs.filter((item) => "optional" in item.valueFrom.secretKeyRef)).toEqual(
         component === "platform-api"
-          ? ["EVIDENCE_WINDOW_ADMISSION_SECRET", "STRIPE_WEBHOOK_SECRET_PREVIOUS"]
-          : ["EVIDENCE_WINDOW_ADMISSION_SECRET"],
+          ? [
+              {
+                name: "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+                valueFrom: {
+                  secretKeyRef: {
+                    name: "chase-sets-platform-runtime",
+                    key: "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+                    optional: true,
+                  },
+                },
+              },
+            ]
+          : [],
       );
     }
   });
@@ -7777,27 +7775,20 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
           requests: { cpu: component === "platform-bootstrap" ? "250m" : "100m", memory: memoryByComponent[component] },
           limits: { memory: memoryByComponent[component] },
         });
-        const selector = (operator) => ({
-          matchExpressions: [
-            { key: "app.kubernetes.io/name", operator: "In", values: ["chase-sets-platform"] },
-            { key: "app.kubernetes.io/instance", operator, values: [release] },
-          ],
-        });
+        // Preferred only: a required rule would leave a stack Pending once its node had filled up.
+        const matchLabels = { "app.kubernetes.io/name": "chase-sets-platform", "app.kubernetes.io/instance": release };
         expect(spec.affinity).toEqual({
           podAffinity: {
-            requiredDuringSchedulingIgnoredDuringExecution: [
-              { topologyKey: "kubernetes.io/hostname", labelSelector: selector("In") },
-            ],
-          },
-          podAntiAffinity: {
-            requiredDuringSchedulingIgnoredDuringExecution: [
-              { topologyKey: "kubernetes.io/hostname", namespaceSelector: {}, labelSelector: selector("NotIn") },
+            preferredDuringSchedulingIgnoredDuringExecution: [
+              {
+                weight: 100,
+                podAffinityTerm: { topologyKey: "kubernetes.io/hostname", labelSelector: { matchLabels } },
+              },
             ],
           },
         });
-        for (const expression of selector("In").matchExpressions) {
-          expect(expression.values).toContain(metadata.labels[expression.key]);
-        }
+        expect(metadata.labels).toMatchObject(matchLabels);
+        expect(metadata.annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"]).toBe("false");
         if (component === "preview-postgres") {
           expect(pod.kind).toBe("Deployment");
           expect(pod.metadata.annotations["helm.sh/hook"]).toBe("pre-install,pre-upgrade");
@@ -7930,14 +7921,14 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     }
   });
 
-  it("refuses conflicting global affinity when preview stack isolation is enabled", () => {
+  it("refuses conflicting global affinity when preview stack colocation is enabled", () => {
     expect(() =>
       helmTemplate([
         ...templateArgs(deployArgs("preview", "chase-sets-pr-123")),
         "--set",
         "global.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=pool",
       ]),
-    ).toThrow(/global.affinity cannot be set when global.previewStackIsolation is enabled/);
+    ).toThrow(/global.affinity cannot be set when global.previewStackColocation is enabled/);
   });
 
   it("does not add pod affinity or anti-affinity to staging or production", () => {

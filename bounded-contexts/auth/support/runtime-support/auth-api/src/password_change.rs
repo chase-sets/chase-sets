@@ -3,7 +3,7 @@
 
 use crate::{
     attempts::{Attempts, Surface, Try},
-    changes::{Changes, Ended, Evidence, late},
+    changes::{Changes, Ended, Evidence, late, still_in},
     notice::{self, Notice},
     others::{self, Which},
     passwords,
@@ -193,7 +193,7 @@ pub async fn change(
     let current = body["currentPassword"].as_str();
     let current = current.filter(|current| !current.is_empty());
     let stored = Stored::of(changes.db, asker.user).await?;
-    let (mut turn, mut is_done) = (None, false);
+    let (mut turn, mut is_done, mut hash) = (None, false, None);
     match (&stored, current) {
         (None, _) if !asker.is_recent => return Ok(Refused::Recent.into()),
         (Some(_), None) if !asker.is_recent => return Ok(Refused::Current.into()),
@@ -202,11 +202,11 @@ pub async fn change(
             let Some(mine) = passwords.turn().await? else {
                 return Ok(Answer::busy());
             };
-            let hash = || Some(stored.hash.clone());
-            let (compared, mut mine) = mine.compare(current.to_owned(), hash()).await?;
+            let theirs = || Some(stored.hash.clone());
+            let (compared, mut mine) = mine.compare(current.to_owned(), theirs()).await?;
             if compared == Compared::Wrong {
                 if stored.is_recent {
-                    let (compared, again) = mine.compare(new.to_owned(), hash()).await?;
+                    let (compared, again) = mine.compare(new.to_owned(), theirs()).await?;
                     mine = again;
                     is_done = compared != Compared::Wrong;
                 }
@@ -235,14 +235,15 @@ pub async fn change(
                 None => return Ok(Answer::busy()),
             },
         };
-        let hash = mine.hash(new.to_owned()).await?;
-        let stored = stored.as_ref().map(|stored| stored.hash.as_str());
-        match replace(changes, asker, (&id, stored, &hash), site).await {
-            Err(Ended::Over) => return Ok(Refused::Conflict.into()),
-            replaced => replaced?,
-        }
+        hash = Some(mine.hash(new.to_owned()).await?);
     }
     drop(turn);
+    let stored = stored.as_ref().map(|stored| stored.hash.as_str());
+    let hashes = (stored, hash.as_deref());
+    match replace(changes, (asker, session), (&id, hashes), site).await {
+        Err(Ended::Over) => return Ok(Refused::Conflict.into()),
+        replaced => replaced?,
+    }
 
     let ended = others::end(changes, asker.user, Which::But(session)).await?;
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
@@ -259,9 +260,9 @@ pub async fn confirm(
     asker: Asker<'_>,
     body: &Value,
 ) -> Result<Answer, Ended> {
-    if asker.session.is_none() {
+    let Some(own) = asker.session else {
         return Ok(Refused::Session.into());
-    }
+    };
     let stored = passwords::Stored::of(changes.db, asker.user).await?;
     let Some(turn) = passwords.turn().await? else {
         return Ok(Answer::busy());
@@ -276,6 +277,7 @@ pub async fn confirm(
     if stored.is_set_aside {
         let mut session = transaction::begin(changes.db).await?;
         let done = async {
+            still_in(&mut session, asker.user, own).await?;
             evidence(asker).stands(&mut session).await?;
             let of = [
                 (&asker.user as _, Type::TEXT),
@@ -295,15 +297,20 @@ pub async fn confirm(
 }
 
 /// Stores the hash `new` of the password `id` in place of the one that was compared, if that is still there, and
-/// that its owner is told. `Over` where somebody else was first.
+/// that its owner is told, and lets nobody in any more by another sign-in than `own`. Without a new one, which is
+/// stored already, only the last of these. `Over` where somebody else was first.
 async fn replace(
     changes: &Changes<'_>,
-    asker: Asker<'_>,
-    (id, stored, new): (&str, Option<&str>, &str),
+    (asker, own): (Asker<'_>, &str),
+    (id, (stored, new)): (&str, (Option<&str>, Option<&str>)),
     site: &str,
 ) -> Result<(), Ended> {
     let mut session = transaction::begin(changes.db).await?;
     let done = async {
+        still_in(&mut session, asker.user, own).await?;
+        let Some(new) = new else {
+            return others::stop(&mut session, asker.user, own).await;
+        };
         evidence(asker).stands(&mut session).await?;
         let (sql, of) = match stored {
             None => (FIRST, [id, asker.user, new]),
@@ -318,7 +325,8 @@ async fn replace(
             Some(_) => Notice::PasswordChanged,
         };
         let trace = changes.context.trace.as_ref();
-        notice::keep(&mut session, asker.user, notice, site, trace).await
+        notice::keep(&mut session, asker.user, notice, site, trace).await?;
+        others::stop(&mut session, asker.user, own).await
     };
     let done = done.await;
     transaction::finish(session, done).await
@@ -328,6 +336,7 @@ fn evidence(asker: Asker<'_>) -> Evidence<'_> {
     Evidence {
         user: asker.user,
         since: asker.signed_in_at,
+        selection: None,
         settles: false,
     }
 }

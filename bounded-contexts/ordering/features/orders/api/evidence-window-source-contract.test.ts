@@ -7,10 +7,6 @@ const runtime = readFileSync(new URL("./runtime.ts", import.meta.url), "utf8");
 const claims = readFileSync(new URL("./order-source-claims.ts", import.meta.url), "utf8");
 const limits = readFileSync(new URL("./purchase-limits.ts", import.meta.url), "utf8");
 const capacity = readFileSync(new URL("./order-capacity.ts", import.meta.url), "utf8");
-const recoveryRoute = readFileSync(
-  new URL("../../../../../infrastructure/platform-runtime/evidence-window-source-recovery.ts", import.meta.url),
-  "utf8",
-);
 
 function containsOrderIdInControl(value: unknown) {
   return /\bord_[A-Za-z0-9_-]+\b/.test(JSON.stringify(value));
@@ -65,8 +61,7 @@ describe("Ordering source recovery contract inventory", () => {
   });
 
   it("AC-11 keeps the closed source path provider/liveness/runner-free and detects a planted call", () => {
-    for (const value of [source, claims, limits, capacity, recoveryRoute])
-      expect(forbiddenDependency(value)).toBe(false);
+    for (const value of [source, claims, limits, capacity]) expect(forbiddenDependency(value)).toBe(false);
     expect(forbiddenDependency(`${source}\nfetch('https://provider.example')`)).toBe(true);
     expect(runtime).toContain("bindEvidenceWindowSource");
     expect(

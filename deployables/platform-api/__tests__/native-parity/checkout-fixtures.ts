@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { Fixture } from "./bench";
+import { carts, seedCarts } from "./checkout-cart-fixtures";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
@@ -429,7 +430,9 @@ export async function seedCheckout(urls: ContextUrls): Promise<Fixture> {
           payload: JSON.parse(JSON.stringify(payload)) as Record<string, never>,
         })),
       });
-    return { callers, secrets: [...tokens, ownWords, clientSecret, "Rúnir", ...Object.values(anonymous)] };
+    await seedCarts(api.pools.checkout);
+    const named = [...Object.values(anonymous), ...Object.values(carts)];
+    return { callers, secrets: [...tokens, ownWords, clientSecret, "Rúnir", ...named] };
   } finally {
     await api.close();
   }

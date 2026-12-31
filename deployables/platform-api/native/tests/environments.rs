@@ -14,6 +14,17 @@ const PRODUCTION: &str =
 /// `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API in
 /// staging, by its own name or by its context's.
 const CHANGES: &[&str] = &[
+    "POST /api/channels/connections",
+    "POST /api/channels/connections/{connectionId}/attention/resolve",
+    "POST /api/channels/connections/{connectionId}/automatic-sales",
+    "POST /api/channels/connections/{connectionId}/drift/{channelListingId}/accept",
+    "POST /api/channels/connections/{connectionId}/drift/{channelListingId}/repush",
+    "POST /api/channels/connections/{connectionId}/listing-differences",
+    "POST /api/channels/connections/{connectionId}/orders-to-check",
+    "POST /api/channels/connections/{id}/pause",
+    "POST /api/channels/connections/{id}/resume",
+    "POST /api/channels/order-history",
+    "POST /api/channels/publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision",
     "POST /api/collections/account/list-additions",
     "POST /api/collections/account/list-operations",
     "POST /api/collections/account/list-operations/anonymous",
@@ -25,17 +36,45 @@ const CHANGES: &[&str] = &[
     "POST /api/notifications/center/read-all",
     "POST /api/notifications/center/{deliveryId}/read",
     "POST /api/notifications/preferences/{key}",
+    "PUT /api/channels/publication/{connectionId}/settings",
+    "PUT /api/channels/publication/{connectionId}/shipped-message",
+    "PUT /api/channels/sale-earnings/stamp-cost",
 ];
 
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
     "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/marketplace/account/cart",
+    "POST /api/marketplace/account/cart/bulk",
+    "POST /api/marketplace/account/cart/commands",
+    "POST /api/marketplace/account/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/account/cart/{lineId}/quantity",
+    "POST /api/marketplace/account/cart/{lineId}/remove",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
     "POST /api/marketplace/account/product-alert-intents/{id}/claim",
     "POST /api/marketplace/account/product-alerts",
     "POST /api/marketplace/account/product-alerts/{id}/delete",
     "POST /api/marketplace/account/product-alerts/{id}/pause",
     "POST /api/marketplace/account/product-alerts/{id}/resume",
+    "POST /api/marketplace/guest/cart",
+    "POST /api/marketplace/guest/cart/bulk",
+    "POST /api/marketplace/guest/cart/commands",
+    "POST /api/marketplace/guest/cart/merge-to-account",
+    "POST /api/marketplace/guest/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/guest/cart/{lineId}/quantity",
+    "POST /api/marketplace/guest/cart/{lineId}/remove",
+    "POST /api/marketplace/account/sell-list",
+    "POST /api/marketplace/account/sell-list/commands",
+    "POST /api/marketplace/account/sell-list/{lineId}/remove",
+    "POST /api/marketplace/guest/sell-list",
+    "POST /api/marketplace/guest/sell-list/commands",
+    "POST /api/marketplace/guest/sell-list/{lineId}/remove",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/shipping-option",
+    // These two only ask, with a body: they store nothing.
+    "POST /api/marketplace/account/cart/readiness",
+    "POST /api/marketplace/guest/cart/readiness",
     "POST /api/marketplace/account/purchases/{id}/cancel",
     "POST /api/marketplace/account/sales/{id}/cancel",
     "POST /api/marketplace/admin/postage-policies",
@@ -215,4 +254,17 @@ fn a_read_is_native_in_production_only_where_that_was_decided() {
 #[test]
 fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);
+}
+
+/// It tells how this process is, and whoever asks means the TypeScript API behind it.
+#[test]
+fn no_environment_answers_for_the_health_of_the_typescript_api() {
+    for values in [STAGING, PREVIEW, PRODUCTION] {
+        let named = setting(values, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
+        assert!(
+            !named
+                .split(',')
+                .any(|name| name.trim() == "platform-health")
+        );
+    }
 }

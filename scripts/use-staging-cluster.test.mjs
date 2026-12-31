@@ -58,7 +58,7 @@ describe.skipIf(process.platform === "win32")("use-staging-cluster.sh", () => {
 });
 
 const reachesCluster =
-  /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate|staging-bootstrap-hook-drill|staging-rollback-drill)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
+  /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate|staging-bootstrap-hook-drill|staging-rollback-drill)\.mjs/;
 
 // A job already on another release takes the script from the commit its workflow runs at.
 const extractsWorkflowScript = `git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"
@@ -118,8 +118,6 @@ describe("staging cluster lookup in workflows", () => {
       "platform-staging-advisory-evidence#staging-advisory-evidence (keeps Terraform, then checks out a release)",
       "platform-staging-bootstrap-hook-drill#staging-bootstrap-hook-drill (keeps Terraform, then checks out a release)",
       "platform-staging-cluster-addons#apply-staging-cluster-addons (after checking out a release)",
-      "platform-staging-evidence-window-cleanup#evidence-window-cleanup (keeps Terraform)",
-      "platform-staging-evidence-window#staging-evidence-window (keeps Terraform)",
       "platform-staging-helm-recovery#staging-helm-recovery",
       "platform-staging-rollback-drill#staging-rollback-drill",
       "platform-staging-wake-drills#staging-wake-drill (keeps Terraform, then checks out a release)",

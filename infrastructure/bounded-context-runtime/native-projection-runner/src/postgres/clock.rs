@@ -115,6 +115,14 @@ impl Clock {
         self.end.saturating_duration_since(Instant::now())
     }
 
+    /// Refuses work that no statement timeout ends, unless `needed` is left of the call.
+    pub(super) fn time_for(&self, needed: Duration) -> Result<(), Error> {
+        if self.rest() < needed {
+            return Err(Error::Overrun);
+        }
+        Ok(())
+    }
+
     /// What `work` returns outside any transaction, where no timeout ends it.
     /// `Overrun` leaves its session unusable.
     pub(crate) async fn read<T>(&self, work: impl Future<Output = T>) -> Result<T, Error> {

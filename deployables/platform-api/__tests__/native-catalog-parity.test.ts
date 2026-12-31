@@ -30,6 +30,7 @@ describeParity(
     "what a change of many items would do": async () => (await items()).previews,
     "an item and its texts": async () => (await items()).texts,
     "what an item has": async () => (await items()).parts,
+    "what an item is in, once somebody decided on it": async () => (await items()).decided,
     "what an item is known by": async () => (await items()).references,
     "an item that is published": async () => (await publishing()).publishing,
     "the end of an item": async () => (await items()).ends,

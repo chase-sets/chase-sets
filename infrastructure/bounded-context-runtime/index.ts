@@ -82,6 +82,7 @@ export {
   summarizeRuntimeSubscriptionLedgers,
   syncContextSubscriptions,
 } from "./subscriptions";
+export { requireProjectionAppliedEvent } from "./projection-dependency";
 export {
   createCheckpointKey,
   hasProjectionAppliedEvent,

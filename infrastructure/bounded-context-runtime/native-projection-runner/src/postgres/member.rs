@@ -4,7 +4,7 @@
 //! host that serves them all; only a projection's own handler and the thin entry
 //! points are compiled per projection.
 use super::{Error, Handler, Projection, Terminals, steps::Steps};
-use crate::{Cascades, Fact, Replay, recovery::Reset};
+use crate::{Fact, Replay, recovery::Reset};
 use std::{future::Future, pin::Pin};
 
 /// A future built where it is returned. An async body is otherwise compiled in
@@ -43,6 +43,7 @@ pub struct Member<'a> {
     pub(crate) unhandled: &'static [&'static str],
     pub(super) reaction: bool,
     pub(super) signals: bool,
+    pub(crate) asks: bool,
     pub(super) terminals: Terminals,
     handlers: &'a dyn Handles,
 }
@@ -56,6 +57,7 @@ impl<'a> Member<'a> {
             unhandled: P::UNHANDLED,
             reaction: P::REACTION,
             signals: P::SIGNALS,
+            asks: P::ASKS,
             terminals: P::TERMINALS,
             handlers: projection,
         }
@@ -65,13 +67,10 @@ impl<'a> Member<'a> {
         self.handlers.apply(handler, event).await
     }
 
-    /// Whether the event's handler may leave work to the next (`Projection::leaves`),
-    /// which would skip an append or a cascade's cursor.
+    /// Whether the event's handler may leave work to the next (`Projection::leaves`).
+    /// One that appends has nothing it may skip, and a cascade is refused as it ends.
     pub(super) fn leaves(&self, event: &Fact, next: &Fact) -> bool {
-        !self.reaction
-            && !self.signals
-            && matches!(self.replay.cascades, Cascades::Disabled)
-            && self.handlers.leaves(event, next)
+        !self.reaction && !self.signals && self.handlers.leaves(event, next)
     }
 
     /// What the event's handler deferred (`Projection::after_rollback`).

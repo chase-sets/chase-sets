@@ -88,6 +88,7 @@ const defined = {
   "crash passkey event": { user: 79, in: one },
   "crash passkey token": { user: 80, in: one },
   "race of passkeys": { user: 81, in: one },
+  "chooses too late": { user: 130, in: two },
 } as const satisfies Readonly<Record<string, Person>>;
 export type Name = keyof typeof defined;
 
@@ -147,6 +148,9 @@ const waiting = {
   "for a page, and left": { of: "staff who left", method: "google", page: page("/", "root", "pilot") },
   "for a page open to nobody there": { of: "several", method: "google", page: page("/platform", "projections", "web") },
   "once it is lost": { of: "crash choice" },
+  "once its sign-in is lost": { of: "crash choice" },
+  "once its answer is lost": { of: "crash choice" },
+  "ends meanwhile": { of: "chooses too late" },
   "asked for by many": { of: "race of choices" },
 } as const satisfies Readonly<Record<string, Choice>>;
 export type Waits = keyof typeof waiting;
