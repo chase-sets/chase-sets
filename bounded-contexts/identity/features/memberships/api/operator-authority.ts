@@ -23,7 +23,7 @@ export function createIdentityOperatorAuthority(
     membershipId,
   }: OperatorGrantCreator): Promise<OperatorAuthorityDecision> => {
     const membership = await memberships.getMembershipState(membershipId);
-    if (!membership?.id) return denied("authority-unavailable");
+    if (!membership?.id) return denied("no-membership");
     if (membership.userId !== userId) return denied("membership-mismatch");
     if (membership.status !== "active") return denied("inactive");
     if (membership.roleKey !== PLATFORM_ADMIN_ROLE_KEY) return denied("not-platform-admin");
