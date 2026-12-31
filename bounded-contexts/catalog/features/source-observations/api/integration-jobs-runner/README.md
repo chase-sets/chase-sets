@@ -46,7 +46,7 @@ A provider may send 64 MiB for a set and take 40 seconds. Only addresses below
 `https://api.scryfall.com/` and `https://api.tcgdex.net/` are asked, each for its own sets: the next
 page's too, and each one a redirect leads to. A redirect to any other is not followed, and its status
 is the answer. A request to Scryfall that did not come through is repeated once, as the incumbent's
-client does.
+client does. TCGdex is [asked again](#when-tcgdex-cannot-answer) after a pause.
 
 A set that was interrupted is asked for again. Of its cards, those that an earlier pass of the job
 recorded, or an import of the same sync run, are counted and not recorded once more.
@@ -90,6 +90,23 @@ grouped for review like the cards of any other set. Its reason says that TCGdex 
 than it says the set has (`cardCount.total`, or `cardCount.official` without that), or none at all,
 and how many cards have no collector number. Such a card, whose `localId` is missing or blank, is left
 out. Each turn asks for it again, so a set of several turns knows of all of them at its end.
+
+### When TCGdex cannot answer
+
+A set or a card is asked for again after a status of 429, 502, 503 or 504, and where the connection was
+refused or ended before the whole answer came. Anything else is the answer at once, and so is a list of
+sets. An English name is asked for as step 5 says.
+
+1. The pauses are 1, 4 and 15 seconds, so an address is asked for four times at most. `Retry-After`, in
+   seconds or as a date, makes a pause longer. TCGdex is not asked again if it wants more than 30 seconds.
+2. All pauses of a set together are 120 seconds at most. After that, or after the fourth time, the set
+   fails with the last answer.
+3. The claim is renewed every two seconds of a pause. A job or a worker that is stopped ends it.
+4. A pause that does not fit into the 40 seconds of a turn ends the turn, which keeps what it read and
+   its attempt. The next turn waits for the rest of the pause, asks nobody and ends, and the one after
+   goes on. A turn that waited does not fail the set for having recorded no card.
+5. The worker keeps how often and how long it waited between the turns, in memory. One that takes the
+   job over begins to count anew, so it may ask up to four times more.
 
 An import that names no set means every set of its series, or of its language, but for those that are
 listed without an id. Each turn asks TCGdex
@@ -238,7 +255,9 @@ of each kind, references that are linked, there already or refused, and each rea
 any. A worker also stops, dies and loses its claim between two commits of one set's candidates, stops
 and dies between two exchanges, and a reviewer approves a candidate meanwhile. For TCGdex they include
 each way a card says what variants it was printed in, what it cannot be read from, English names that
-are lost once, late or not there, every set of a language and of a series, sets that take several
+are lost once, late or not there, answers that are refused for a while or break off, a pause that
+lasts longer than a turn, a worker and a job that are stopped in one, every set of a language and of a
+series, sets that take several
 turns, with a sync run and without, another holder of the lease on creating sets, and a worker that
 dies between two cards.
 
@@ -280,6 +299,7 @@ Before the cutover:
 - Have the worker give the lane to its host only where `nativeCatalogPictures` finds what the lane
   needs, as it does for the bulk review lane. That is never so where a send window may be armed: the
   worker then keeps this lane alone, logs why, and the host starts with all its other groups and jobs.
+- Have the host keep one `Settings` for all passes. It holds what a set has waited for TCGdex.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.
 - Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.

@@ -23,6 +23,7 @@ const TCGDEX_CLIENT: &str = include_str!("../../../providers/tcgdex-client.ts");
 const SHARED: &str = include_str!(
     "../../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
 );
+const PATIENT: &str = include_str!("../../../providers/patient-provider-read.ts");
 const TCGDEX_CORRECTED: &str = include_str!("../../../providers/tcgdex/card-corrections.ts");
 const TCGDEX_VARIANTS: &str = include_str!("../../../providers/tcgdex/card-variants.ts");
 const NAMES_TAKEN: &str = include_str!("../../../providers/tcgdex-alias-intake.ts");
@@ -404,7 +405,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "export async function fetchTcgdexSetObservationPayloads(",
             "\n/** An id+name pair",
-            0x5206_bf7e_e765_b3b5,
+            0x7690_5f81_733c_3058,
         ),
         (
             TCGDEX_CLIENT,
@@ -422,8 +423,9 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function fetchJson<",
             "\nfunction requireTcgdexConnector(",
-            0xdde2_d26e_1762_ae79,
+            0x0856_ea56_8be3_4ceb,
         ),
+        (PATIENT, "", "patient-provider-read", 0xee92_8971_5e11_4ade),
         (
             TCGDEX_CLIENT,
             "/** An id+name pair",
@@ -434,7 +436,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "export async function fetchTcgdexExpansionOptions(",
             "\nasync function toObservations(",
-            0xc5df_5aa9_b2c4_8d26,
+            0x882d_4c61_a926_d5c3,
         ),
         (
             TCGDEX,

@@ -188,8 +188,10 @@ export type Reply = Readonly<{
   /** Where the answer sends the one who asked, for `https://host/path`. */
   to?: string;
   held?: () => Promise<unknown>;
-  /** The answer to the first who asks after a look at what was asked. */
-  first?: Reply;
+  /** How long it asks to be left alone. */
+  retryAfter?: string;
+  /** The answers to those who ask first after a look at what was asked, one each. */
+  before?: readonly Reply[];
 }>;
 export type World = Readonly<Record<string, Reply>>;
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -203,17 +205,17 @@ export async function startProvider() {
     // Only to Scryfall does the incumbent say who asks.
     const says = address.startsWith(SCRYFALL) ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
     const said = says + address;
-    const isFirst = !heard.includes(said);
+    const earlier = heard.filter((one) => one === said).length;
     heard.push(said);
     const known = world[address];
-    const reply = (isFirst ? known?.first : null) ??
-      known ?? { status: 404, body: JSON.stringify({ object: "error" }) };
+    const reply = known?.before?.[earlier] ?? known ?? { status: 404, body: JSON.stringify({ object: "error" }) };
     void Promise.resolve(reply.held?.()).then(() => {
       if (reply.hangsUp) return response.destroy();
       const body = Buffer.from(reply.body ?? "");
       response.writeHead(reply.status ?? 200, {
         "content-type": "application/json",
         "content-length": body.length + (reply.cutShort ? 1 : 0),
+        ...(reply.retryAfter && { "retry-after": reply.retryAfter }),
         ...(reply.to && { location: reply.to.replace("https:/", "") }),
       });
       if (!reply.cutShort) return response.end(body);
@@ -238,6 +240,8 @@ export async function startProvider() {
 export type ProbeInput = Readonly<{
   interval?: number;
   owner?: string;
+  /** How many passes it makes one after another. */
+  passes?: number;
   settings?: Settings;
   pictures?: Readonly<Record<string, string>>;
 }>;

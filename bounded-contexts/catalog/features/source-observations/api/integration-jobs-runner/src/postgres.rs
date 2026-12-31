@@ -44,7 +44,7 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     num::NonZeroU32,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -53,8 +53,10 @@ use tokio_postgres::{Row, types::FromSql};
 mod candidates;
 mod cards;
 mod listed;
+mod patience;
 mod reapply;
 pub use listed::listed;
+use patience::Patience;
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);
@@ -159,6 +161,9 @@ pub struct Settings {
     tcgdex: Providers,
     /// What brings promoted observations up to date.
     promotions: Promotions,
+    /// How long the set it is at has waited for its provider. The host has to keep the settings
+    /// from one pass to the next.
+    patience: Arc<Mutex<Option<Patience>>>,
 }
 
 impl Settings {
@@ -184,6 +189,7 @@ impl Settings {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
             },
+            patience: Arc::default(),
         })
     }
 
@@ -393,6 +399,7 @@ impl Imports {
         let version = &chosen.version;
         self.settings.imports.allows(version).map_err(fail)?;
 
+        self.wait_out(claim).await?;
         // Each set is taken once per job: a failed one keeps its outcome.
         let every = every_set(&scope, version).filter(|_| version.provider == "tcgdex");
         let targets = match every {
@@ -569,7 +576,7 @@ fn refusal(place: &str, unread: Unread) -> String {
     match unread {
         Unread::Unasked => format!("Scryfall {place} is not at an address of its own."),
         Unread::Unreached(code) => format!("Scryfall {place} failed{}.", coded(code)),
-        Unread::Refused(status) => format!("Scryfall {place} failed (HTTP {status})."),
+        Unread::Refused(status, _) => format!("Scryfall {place} failed (HTTP {status})."),
         Unread::Cut(status, code) => {
             let code = code.map(|code| format!(", {code}")).unwrap_or_default();
             format!("Scryfall {place} returned invalid JSON (HTTP {status}{code}).")
@@ -1080,7 +1087,7 @@ mod tests {
                 Unread::Unreached(Some("ECONNRESET")),
                 "failed (ECONNRESET).",
             ),
-            (Unread::Refused(429), "failed (HTTP 429)."),
+            (Unread::Refused(429, Duration::ZERO), "failed (HTTP 429)."),
             (Unread::Cut(200, None), "returned invalid JSON (HTTP 200)."),
             (
                 Unread::Cut(200, Some("UND_ERR_SOCKET")),

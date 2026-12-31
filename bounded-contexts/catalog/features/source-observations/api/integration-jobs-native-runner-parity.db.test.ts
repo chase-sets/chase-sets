@@ -1272,7 +1272,7 @@ it.skipIf(!config)(
         // TCGdex, whose sets are read card by card.
         await setsOfTcgdex({
           ...{ native, inc, control, provider, imported, both, note, copy, gone, project, parity, lapse, placed },
-          ...{ start: () => start(), worked: () => worked(), ts: () => ts(), state, outcomes, facts },
+          ...{ start, worked: () => worked(), ts: () => ts(), state, outcomes, facts },
         });
 
         expect(await schedules(control)).toEqual([{ runner_name: lane, interval_ms: 1, on_interval: true }]);
@@ -1287,7 +1287,7 @@ it.skipIf(!config)(
       await closeMultiContextTestPools(pools);
     }
   },
-  900_000,
+  1_200_000,
 );
 
 // What the native pass took, worked through, changed and could not do; what the incumbent processed;
@@ -1684,7 +1684,7 @@ const RECEIPTS: readonly string[] = [
   "v-busy-card=ran 1 1 1 0 | processed 1 |  | asked 3",
   "v-busy-card-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex request failed with 500 for https://api.tcgdex.net/v2/en/cards/sv1-2.",
   "v-busy-card-references=0",
-  "v-hung-up=ran 1 1 1 0 | processed 1 |  | asked 4",
+  "v-hung-up=ran 1 1 1 0 | processed 1 |  | asked 7",
   "v-hung-up-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 fetch failed",
   "v-hung-up-references=0",
   "v-empty=ran 1 1 1 0 | processed 1 |  | asked 1",
@@ -1725,6 +1725,18 @@ const RECEIPTS: readonly string[] = [
   "v-refused-later-names=official-equivalent Card sv1-1 tcgdex_ja_sv1_1; set-equivalent Set sv1 tcgdex_ja_sv1_1",
   "v-late=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex was not read: its answers took longer than 40 seconds. | ",
   "v-late-card=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex was not read: its answers took longer than 40 seconds. | ",
+  "v4-again=ran 1 1 1 0 | processed 1 | recorded 3 | asked 9",
+  "v4-again-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | sv1 imported 3",
+  "v4-again-references=16",
+  "v4-still=ran 1 1 1 0 | processed 1 |  | asked 6",
+  "v4-still-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex request failed with 503 for https://api.tcgdex.net/v2/en/cards/sv1-2.",
+  "v4-still-references=0",
+  "v4-too-long=ran 1 1 1 0 | processed 1 |  | asked 3",
+  "v4-too-long-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex request failed with 503 for https://api.tcgdex.net/v2/en/cards/sv1-2.",
+  "v4-too-long-references=0",
+  "v4-turns=ran 1 1 1 0; ran 1 1 1 0; ran 1 1 1 0 | asked 8 | completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | recorded 3 | processed 1",
+  "v4-stopped-worker=ran 1 1 1 0 | asked 1 | queued attempt 0 processing 0/1",
+  "v4-stopped-job=ran 1 1 0 0 | asked 1 | failed attempt 1 processing 0/1 Stopped.",
   "v2-ja=ran 1 1 1 0 | processed 1 | recorded 10 | asked 21 | completed attempt 1 completed 1/1 imported 1 observed 10 requested 1",
   "v2-ja-references=16",
   "v2-ja-names=official-equivalent Mew tcgdex_ja_ex13_2_reverse_holo; official-equivalent Mewtwo tcgdex_ja_ex13_3; official-equivalent Someone tcgdex_ja_ex13_5; official-equivalent Trainer tcgdex_ja_ex13_4; series-equivalent EX tcgdex_ja_ex13_9; set-equivalent Dragon  Frontiers tcgdex_ja_ex13_9; species-name Mew tcgdex_ja_ex13_2_reverse_holo; species-name Mewtwo tcgdex_ja_ex13_3",

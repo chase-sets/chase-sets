@@ -113,8 +113,21 @@ async fn probe(data: Value) -> Option<String> {
         Err("stand-in") => return None,
         Err(_) => return Some("settings refused".into()),
     };
-    let ran = run_served(interval, target, control, owner, settings).await;
-    Some(match ran {
+    // Several as one worker makes them, which keeps its settings from one to the next.
+    let count = data.get("passes").and_then(Value::as_u64).unwrap_or(1);
+    let mut receipts = Vec::new();
+    for _ in 0..count {
+        let settings = settings.clone();
+        receipts.push(said(
+            run_served(interval, target, control, owner, settings).await,
+        ));
+    }
+    Some(receipts.join("; "))
+}
+
+/// What a pass did, in fixed words.
+fn said(ran: Result<Done, Error>) -> String {
+    match ran {
         Ok(done) => match done.pass {
             JobPass::Contended => "contended".into(),
             JobPass::NotDue => "not due".into(),
@@ -129,7 +142,7 @@ async fn probe(data: Value) -> Option<String> {
         Err(Error::Drain) => "drain unconfirmed".into(),
         Err(Error::Session) => "session refused".into(),
         Err(_) => "pass refused".into(),
-    })
+    }
 }
 
 /// The next line of the input, or nothing where it ends or is too long.

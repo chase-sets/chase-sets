@@ -1,4 +1,5 @@
 //! A set whose cards are asked for one after another, as TCGdex sends them.
+use super::patience::{Patience, wait};
 use super::*;
 use crate::tcgdex::{Entity, Plan, Set, aliases, english_name, has_number, sets::Sets};
 use chase_sets_catalog_bulk_review_jobs_runner::{
@@ -25,7 +26,11 @@ const STREAMS_AT_ONCE: usize = 100;
 enum Missed {
     /// The turn has no more time to read.
     Late,
+    /// It has none for the pause before the next try.
+    Later,
     Told(String),
+    /// The wait ended with the job or the worker.
+    Halted(Halt),
 }
 
 /// What English says of an id.
@@ -64,6 +69,9 @@ struct Reading<'a> {
 struct Left {
     until: Instant,
     bytes: usize,
+    patience: Patience,
+    /// Whether this turn waited for the provider. Then it is not the last for coming no further.
+    has_waited: bool,
 }
 
 impl Imports {
@@ -75,17 +83,33 @@ impl Imports {
         turn: &Turn<'_>,
         chosen: &Stored,
     ) -> Result<(usize, Vec<Matchable>, Vec<String>), Halt> {
+        let mut left = Left {
+            until: turn.pace.began + READING,
+            bytes: LONGEST,
+            patience: self.patience_of(&claim.job().id, &turn.target.id),
+            has_waited: false,
+        };
+        let read = self.cards(claim, turn, chosen, &mut left).await;
+        if matches!(read, Err(Halt::Pause)) {
+            self.keep_patience(left.patience);
+        }
+        read
+    }
+
+    async fn cards(
+        &self,
+        claim: &mut Claim<'_, '_>,
+        turn: &Turn<'_>,
+        chosen: &Stored,
+        left: &mut Left,
+    ) -> Result<(usize, Vec<Matchable>, Vec<String>), Halt> {
         let (version, profile) = (turn.version, &turn.version.profile);
         let plan = Plan::read(&version.unit, &turn.target.values, profile).map_err(Halt::Fail)?;
         let contract = chosen.contract().map_err(Halt::Fail)?;
         claim.renew().await?;
-        let mut left = Left {
-            until: turn.pace.began + READING,
-            bytes: LONGEST,
-        };
         let url = plan.set_url();
-        let sent = self.card(&url, &mut left).await;
-        let sent = sent.map_err(|missed| Halt::Fail(missed.words()))?;
+        let sent = self.card(claim, &url, left).await;
+        let sent = sent.map_err(|missed| missed.halt(left.has_waited))?;
         let set = Set::read(&sent);
         let set = set.ok_or_else(|| Halt::Fail(format!("TCGdex sent no set for {url}.")))?;
 
@@ -105,7 +129,7 @@ impl Imports {
         };
         // They are not recorded, so each turn asks for them and knows of them.
         let mut unnumbered = Vec::new();
-        let mut is_late = false;
+        let mut late = None;
         for (at, card) in set.cards.iter().enumerate() {
             let earlier = done.remove(&at);
             if let Some(rows) = earlier.as_ref().filter(|_| Some(at) != last) {
@@ -117,13 +141,13 @@ impl Imports {
             // Only a worker that stops ends it: a card that waits is asked for again.
             claim.check_since(std::time::Instant::now(), Duration::MAX)?;
             let url = plan.card_url(card);
-            let sent = match self.card(&url, &mut left).await {
+            let sent = match self.card(claim, &url, left).await {
                 Ok(sent) => sent,
-                Err(Missed::Told(words)) => return Err(Halt::Fail(words)),
-                Err(Missed::Late) => {
-                    is_late = true;
+                Err(missed @ (Missed::Late | Missed::Later)) => {
+                    late = Some(missed);
                     break;
                 }
+                Err(missed) => return Err(missed.halt(false)),
             };
             let sent = crate::json::parse(&sent).unwrap_or_default();
             if !sent.is_null() && !has_number(&sent) {
@@ -137,14 +161,14 @@ impl Imports {
             let several = several.collect::<Result<Vec<_>, _>>();
             let come = several.as_deref().unwrap_or_default();
             let numbers = &sent["dexId"];
-            let english = self.english(&plan, &mut reading, come, numbers, &mut left);
+            let english = self.english(&plan, &mut reading, come, numbers, left);
             let english = match english.await {
                 Ok(english) => english,
-                Err(Missed::Told(words)) => return Err(Halt::Fail(words)),
-                Err(Missed::Late) => {
-                    is_late = true;
+                Err(missed @ (Missed::Late | Missed::Later)) => {
+                    late = Some(missed);
                     break;
                 }
+                Err(missed) => return Err(missed.halt(false)),
             };
             place(&mut places, at, come);
             reading.named(come);
@@ -155,13 +179,11 @@ impl Imports {
         }
         reading.keep(claim).await?;
         reading.recording.flush(claim).await?;
-        if is_late {
+        if let Some(missed) = late {
             // The next turn begins with the first card that is missing. One that was read again adds
-            // nothing, so a turn of nothing else is the last.
-            return match reading.recording.has_new {
-                true => Err(Halt::Pause),
-                false => Err(Halt::Fail(Missed::Late.words())),
-            };
+            // nothing, so a turn of nothing else is the last, unless it waited: a set does that for
+            // two minutes at most.
+            return Err(missed.halt(reading.recording.has_new || left.has_waited));
         }
         reading.provide(claim).await?;
         reading.keep_names(claim).await?;
@@ -185,12 +207,14 @@ impl Imports {
         let mut left = Left {
             until: pace.began + READING,
             bytes: LONGEST,
+            patience: Patience::default(),
+            has_waited: false,
         };
         let url = &sets.url;
         let sent = self.read_text(url, &mut left).await;
         let sent = sent.map_err(|unread| {
             Halt::Fail(match unread {
-                Unread::Refused(status @ 500..=599) => {
+                Unread::Refused(status @ 500..=599, _) => {
                     format!("TCGdex option query failed with upstream HTTP {status}.")
                 }
                 Unread::Late => {
@@ -199,7 +223,7 @@ impl Imports {
                         "TCGdex was not read: its list of sets took longer than {most} seconds."
                     )
                 }
-                unread => missed(url, unread).words(),
+                unread => words(url, unread),
             })
         })?;
         // Only a worker that stops ends it here.
@@ -208,11 +232,33 @@ impl Imports {
         targets.ok_or_else(|| Halt::Fail(format!("TCGdex sent no sets for {url}.")))
     }
 
-    /// What is at an address, asked for once.
-    async fn card(&self, url: &str, left: &mut Left) -> Result<String, Missed> {
-        let read = self.read_text(url, left).await;
-        read.map_err(|unread| missed(url, unread))
+    /// What is at an address, asked for again where TCGdex could not answer just now.
+    async fn card(
+        &self,
+        claim: &mut Claim<'_, '_>,
+        url: &str,
+        left: &mut Left,
+    ) -> Result<String, Missed> {
+        loop {
+            let unread = match self.read_text(url, left).await {
+                Err(unread) => unread,
+                Ok(sent) => {
+                    left.patience.has_read(url);
+                    return Ok(sent);
+                }
+            };
+            let Some(until) = left.patience.after(url, unread, Instant::now()) else {
+                return Err(missed(url, unread));
+            };
+            if until >= left.until {
+                return Err(Missed::Later);
+            }
+            left.has_waited = true;
+            wait(claim, until).await.map_err(Missed::Halted)?;
+        }
     }
+
+    /// What is at an address, asked for once.
 
     async fn read_text(&self, url: &str, left: &mut Left) -> Result<String, Unread> {
         let provider = &self.settings.tcgdex;
@@ -280,7 +326,7 @@ impl Imports {
             Ok(sent) => Ok(Said::Told(english_name(&sent, id))),
             Err(Unread::Late) if Instant::now() < turn => Ok(Said::Told(None)),
             Err(unread @ (Unread::Late | Unread::Endless)) => Err(missed(&url, unread)),
-            Err(Unread::Unasked | Unread::Refused(404)) => Ok(Said::Told(None)),
+            Err(Unread::Unasked | Unread::Refused(404, _)) => Ok(Said::Told(None)),
             Err(_) => Ok(Said::Lost),
         }
     }
@@ -303,29 +349,42 @@ impl Shared {
 }
 
 impl Missed {
-    fn words(self) -> String {
+    /// How the turn ends, where the next one `comes_further` or does not.
+    fn halt(self, comes_further: bool) -> Halt {
         match self {
-            Self::Told(words) => words,
+            Self::Later => Halt::Pause,
+            Self::Late if comes_further => Halt::Pause,
             Self::Late => {
                 let most = READING.as_secs();
-                format!("TCGdex was not read: its answers took longer than {most} seconds.")
+                Halt::Fail(format!(
+                    "TCGdex was not read: its answers took longer than {most} seconds."
+                ))
             }
+            Self::Told(words) => Halt::Fail(words),
+            Self::Halted(halt) => halt,
         }
     }
 }
 
 fn missed(url: &str, unread: Unread) -> Missed {
-    Missed::Told(match unread {
-        Unread::Late => return Missed::Late,
+    match unread {
+        Unread::Late => Missed::Late,
+        unread => Missed::Told(words(url, unread)),
+    }
+}
+
+fn words(url: &str, unread: Unread) -> String {
+    match unread {
         Unread::Unasked => format!("TCGdex is not asked for {url}."),
         Unread::Unreached(_) => "fetch failed".into(),
-        Unread::Refused(status) => format!("TCGdex request failed with {status} for {url}."),
+        Unread::Refused(status, _) => format!("TCGdex request failed with {status} for {url}."),
         Unread::Cut(..) => "terminated".into(),
         Unread::Endless => {
             let most = LONGEST >> 20;
             format!("TCGdex was not read: the set is longer than {most} MiB.")
         }
-    })
+        Unread::Late => format!("TCGdex took too long for {url}."),
+    }
 }
 
 /// Where in the set each observation of a card is.
