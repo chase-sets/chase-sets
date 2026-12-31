@@ -926,6 +926,20 @@ mod cursor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn one_that_only_reads_sends_no_statement_that_writes() {
+        // Its lease is over, which only a statement that is let through finds out.
+        let replay = crate::tests::fixture();
+        let known = Question::Typed("DELETE FROM kept", [].into());
+        for (only_reads, told) in [(true, Error::State), (false, Error::Lease)] {
+            let mut store = cursor_tests::Recorder::default();
+            let store = Store::Recording(&mut store);
+            let handler = Handler::with_store(store, &|| false, None, "event", &replay, false)
+                .only_reading(only_reads);
+            assert_eq!(handler.tell(&known, &[]).await, Err(told));
+            assert_eq!(handler.ask(&known, &[]).await.err(), Some(Error::Lease));
+        }
+    }
     #[test]
     fn a_complete_stream_runs_from_version_one_without_a_gap() {
         let history = |versions: &[i64]| -> Vec<Fact> {
