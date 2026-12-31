@@ -105,8 +105,8 @@ export async function everybody(bench: Bench) {
     if (read === 200) await compare.alone(`the head of it, by ${name}`, "native", head, "front", 200);
     else await compare.same(`the head of it, by ${name}`, read, head);
     const change = refusal(caller, "catalog.manage") ?? 200;
-    // Whoever may is refused for their membership, which has no stream yet.
-    await compare.same(`a grant by ${name}`, change === 200 ? 403 : change, mint(bench, page, name));
+    // Whoever may is told to try later, because nothing is stored of their membership yet.
+    await compare.same(`a grant by ${name}`, change === 200 ? 503 : change, mint(bench, page, name));
     await compare.same(`the end of it by ${name}`, change, disconnect(bench, page, name));
     await compare.same(`the end of one's own, by ${name}`, 401, unpair(undefined, { headers: caller.headers }));
   }
@@ -116,12 +116,15 @@ export async function everybody(bench: Bench) {
 
 /** The stream of the membership alone decides, not the role a session was given. */
 export async function makers(bench: Bench) {
-  const { compare } = bench;
+  const { compare, databases } = bench;
   await anew(bench);
-  const all = async (name: string, may: boolean) => {
+  const all = async (name: string, may: boolean, refused = 403) => {
     if (may) await make(bench, name);
-    else await compare.same(name, 403, mint(bench));
+    else await compare.same(name, refused, mint(bench));
     await stored(bench, `${name}, all grants`);
+  };
+  const rename = async (from: string, to: string) => {
+    for (const side of sides) await databases.on(side, "identity").query(`ALTER TABLE ${from} RENAME TO ${to}`);
   };
   await append(bench, 9, "granted", granted(9));
   await all("an operator", true);
@@ -136,13 +139,18 @@ export async function makers(bench: Bench) {
   for (const [name, more] of [
     ["one whose membership is another user's", { userId: id("usr", 1) }],
     ["one whose membership is in another account", { accountId: accounts.owner }],
-    ["one whose membership has no id", { membershipId: "" }],
   ] as const) {
     await append(bench, 9, "granted", granted(9, more));
     await all(name, false);
   }
+  await append(bench, 9, "granted", granted(9, { membershipId: "" }));
+  await all("one whose membership has no id", false, 503);
   await append(bench, 9, "granted", granted(9));
   await all("an operator again", true);
+  await rename("event_store_events", "event_store_events_away");
+  await all("one whose membership cannot be read", false, 503);
+  await rename("event_store_events_away", "event_store_events");
+  await all("one whose membership can be read again", true);
 }
 
 /** The native host turns a change from another site's page away before a route sees it, as everywhere. */

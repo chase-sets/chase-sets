@@ -87,7 +87,7 @@ pub async fn end(turn: &mut Session) -> Result<Value, Refused> {
 }
 
 /// A new grant in place of the one there is. Whether its maker operates the platform is asked of
-/// Identity just before, while nobody else can make one.
+/// Identity just before, while nobody else can make one. If Identity can't say, the one there is stays.
 pub async fn make(
     turn: &mut Session,
     identity: &Pool,
@@ -95,9 +95,11 @@ pub async fn make(
     acting: &Acting,
 ) -> Result<Value, Refused> {
     let member = &acting.membership_id;
-    let operates = chase_sets_identity_api::operates(identity, caller, member).await;
-    if !operates.unwrap_or(false) {
-        return Err(forbidden());
+    match chase_sets_identity_api::is_operator(identity, caller, member).await {
+        Ok(Some(true)) => {}
+        Ok(Some(false)) => return Err(forbidden()),
+        Ok(None) => return Err(Refused::no_authority("nothing is stored of the membership")),
+        Err(_) => return Err(Refused::no_authority("the membership cannot be read")),
     }
     let grant = BASE64_URL_SAFE_NO_PAD.encode(random::<32>()?);
     let (id, hash) = (uuid(random()?), Hash::of(&grant));

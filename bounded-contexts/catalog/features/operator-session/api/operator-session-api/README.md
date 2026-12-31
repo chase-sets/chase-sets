@@ -34,7 +34,8 @@ pages it reads in the operator's own browser, and sends it to the routes that st
 4. A grant is 32 random bytes, told once. Only its SHA-256 is stored. It ends after 30 days without use, and at
    most one is alive.
 5. Whoever makes one must operate the platform by the events of their membership in Identity, not only by the
-   role their session has. That is asked while the lock is held. When it cannot be read, the answer is 403.
+   role their session has. That is asked while the lock is held. When the events cannot be read, or there are
+   none, the answer is 503 `authority-unavailable` and the grant there is stays.
 6. One request at a time has the lock `84518450`, whichever process it is in. One that waits 5 seconds is 503
    `custody-unavailable`, and so is one whose statement or commit failed. After a failed commit nobody knows
    whether it was stored. A grant that was made then is known to nobody, and the next one replaces it.
