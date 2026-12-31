@@ -177,6 +177,8 @@ export async function interruptions(bench: Bench) {
     compare.note(name, made === customers ? null : `asked Stripe for ${made} customers, not ${customers}`);
   }
 
+  // The other side was not asked again for what failed there, so it still has some of the methods.
+  await everywhere(bench, `DELETE FROM ${instruments}`);
   const setup = async () => {
     n += 1;
     await add(bench, sessions, {
@@ -319,7 +321,7 @@ export async function handedBack(bench: Bench) {
   await everywhere(bench, `DELETE FROM ${instruments}`);
   await hasCustomerAlready(bench);
   const stripe = stripeOf(bench);
-  let n = 900;
+  let n = 950;
   for (const [name, settings, setupsOnly] of [
     ["no database of proofs", { PLATFORM_CONTROL_DATABASE_URL: "" }, true],
     ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }, false],

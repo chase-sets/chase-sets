@@ -105,7 +105,7 @@ export async function does(
   return answers;
 }
 
-/** Where payouts went before, and another bank account than that. Only the first interface tells of it. */
+/** Where payouts went before, and another bank account than that. */
 export const before: Row = { payout_destination_fingerprint: "ba_1:bank_account:US:usd:6789:new" };
 export const elsewhere: Row = { external_accounts: { data: [{ ...bank, last4: "1" }] } };
 
@@ -386,21 +386,12 @@ export async function refreshed(bench: Bench) {
       ["no bank account any more", before, before, { external_accounts: null }, 0],
     ] as const) {
       await has(bench, page, first);
-      const isTold = api === "v1" ? letters : 0;
-      await does(bench, `${api}: ${name}`, 200, post(bench, refresh), [is(api, change)], 2, isTold);
+      await does(bench, `${api}: ${name}`, 200, post(bench, refresh), [is(api, change)], 2, letters);
     }
     const address = post(bench, refresh, { contactEmail: "seller@example.test" });
     await has(bench, {}, before);
     const nameless = is(api, { ...elsewhere, email: null });
-    await does(
-      bench,
-      `${api}: another bank account, and an address`,
-      200,
-      address,
-      [nameless],
-      2,
-      api === "v1" ? 2 : 0,
-    );
+    await does(bench, `${api}: another bank account, and an address`, 200, address, [nameless], 2, 2);
     for (const [name, reply] of instead) await looks(`${name} to a look`, 400, {}, [reply], 0);
     for (const [name, reply] of instead) await looks(`${name} to a first account`, 400, null, [none, reply], 0);
   }

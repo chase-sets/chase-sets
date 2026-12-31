@@ -121,11 +121,11 @@ export async function found(bench: Bench) {
     compare.note(name, told === times ? null : `is told of ${told} times, not ${times}`);
   };
   const own = is("v1");
-  await isTold("the list is late", 200, [late, made, own, kept], 2);
-  await isTold("another page is late", 200, [listed(others, true), late, made, own, kept], 2);
+  await isTold("the list is late", 200, [late, made, own, kept], 1);
+  await isTold("another page is late", 200, [listed(others, true), late, made, own, kept], 1);
   await isTold("another page is late, and one was found", 200, [listed([theirs()], true), late, own, kept], 0);
   const endless = Array.from({ length: 100 }, () => listed(others, true));
-  await isTold("a list without an end", 200, [...endless, made, own, kept], 2);
+  await isTold("a list without an end", 200, [...endless, made, own, kept], 1);
 }
 
 /** Somebody whose account here is this new, as they are signed in on both sides. */

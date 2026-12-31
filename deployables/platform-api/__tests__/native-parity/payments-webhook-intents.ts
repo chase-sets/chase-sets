@@ -200,7 +200,7 @@ export async function intents(bench: Bench) {
     const own = namesOf(n);
     const what = `a dispute: the payment ${name} once it is locked`;
     const { page: known, events } = before(own.session)(n);
-    await begins(bench, n, { page: known, events: events.slice(0, -1) });
+    await begins(bench, n, { page: known, events: events.slice(0, 2) });
     await align(bench, "payments");
     stripeOf(bench).answers([askedFor(n), sessionOf(n)]);
     const report = disputed(n);
@@ -213,7 +213,7 @@ export async function intents(bench: Bench) {
         await tell(
           bench,
           `payments.payment-${own.payment}`,
-          [factsOf(n).attached(inSession(later(n))), factsOf(n).captured()],
+          [factsOf(n).created(inSession(later(n))), factsOf(n).captured()],
           "payments",
         );
         await everywhere(

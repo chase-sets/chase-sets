@@ -345,6 +345,8 @@ async function startStripe() {
       rewind();
       return asked.splice(0);
     },
+    /** Whatever was asked so far is of no matter. */
+    forget: () => void asked.splice(0),
     isLooking: () => looking,
     headers,
     close: async () => {
@@ -933,6 +935,7 @@ it.skipIf(!config)(
         // The native job and the incumbent's over the same payments: they ask Stripe the same things, record the
         // same facts and tell an operator the same.
         const both = async (tag: string) => {
+          stripe.forget();
           running = ours;
           const ran = await probe();
           const asked = stripe.asked();

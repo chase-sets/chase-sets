@@ -142,6 +142,9 @@ impl Stripe {
                 return Ok(None);
             };
             for account in page {
+                if account.is_null() {
+                    return Err(Error::Unreadable);
+                }
                 if text(&account["metadata"], OWNER)? == Some(owner) {
                     let Some(reference) = text(account, "id")? else {
                         return Ok(None);
