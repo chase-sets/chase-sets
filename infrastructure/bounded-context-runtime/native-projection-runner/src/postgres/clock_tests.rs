@@ -119,6 +119,15 @@ fn a_failure_as_the_time_ends_is_the_times_unless_it_has_a_cause_of_its_own() {
     assert_eq!(early.fault(Error::Database), Error::Database);
 }
 
+#[test]
+fn work_no_statement_ends_starts_only_with_the_time_it_may_take() {
+    assert_eq!(Clock::new(LENGTH).time_for(seconds(24)), Ok(()));
+    let clock = at(seconds(17));
+    assert_eq!(clock.applying(), Ok(()));
+    assert_eq!(clock.time_for(seconds(22)), Ok(()));
+    assert_eq!(clock.time_for(seconds(24)), Err(Error::Overrun));
+}
+
 #[tokio::test]
 async fn a_read_outside_any_transaction_ends_with_the_time() {
     let clock = Clock::new(Duration::ZERO);

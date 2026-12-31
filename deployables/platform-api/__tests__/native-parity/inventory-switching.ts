@@ -595,12 +595,14 @@ export async function large(bench: Bench) {
   compare.note("a full file", took < 25_000 ? null : `took ${took} ms`);
   // Read at once, before the database has any figures of so many new rows.
   const read = Date.now();
-  await compare.same("a full file, read at once", 200, bench.at(records, "stranger"));
+  // The native host has no room for so many rows, and leaves all that is asked of them to the TypeScript API.
+  const relayed = true;
+  await compare.same("a full file, read at once", 200, bench.at(records, "stranger"), { relayed });
   const waited = Date.now() - read;
   compare.note("a full file, read at once", waited < 25_000 ? null : `took ${waited} ms`);
   await everywhere(bench, "ANALYZE inventory_switch_members, inventory_switch_revisions", []);
-  await compare.same("a full file, compared", 200, bench.at(records, "stranger"));
-  await compare.same("a start from a full file", 409, await starting(bench, "tcgplayer/%"));
+  await compare.same("a full file, compared", 200, bench.at(records, "stranger"), { relayed });
+  await compare.same("a start from a full file", 409, await starting(bench, "tcgplayer/%"), { relayed });
   await clear(bench);
 }
 

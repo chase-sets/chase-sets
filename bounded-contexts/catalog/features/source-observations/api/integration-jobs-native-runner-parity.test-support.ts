@@ -7,8 +7,13 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "vitest";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
-import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { bootstrapContextDatabase, composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import {
+  eventCorePostgresSchemaSql,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
@@ -21,13 +26,20 @@ export const lane = "job:catalog.source-observation-integration-jobs.lane-1";
 export const WORKER = "integration-jobs-worker";
 export const JOBS = "catalog_source_observation_integration_durable_jobs";
 export const JOB_EVENTS = "catalog_source_observation_integration_job_events";
-export const roles = ["integration_jobs_target_writer", "integration_jobs_lease_writer"] as const;
-/** Each role's own schema, then the incumbent's two. */
+export const UNITS = "catalog_source_observation_integration_work_units";
+export const roles = [
+  "integration_jobs_target_writer",
+  "integration_jobs_lease_writer",
+  "integration_jobs_terminal_writer",
+] as const;
+/** Each role's own schema, then the incumbent's three. */
 export const schemas = [
   "integration_jobs_native",
   "integration_jobs_control",
+  "integration_jobs_terminals",
   "integration_jobs_incumbent",
   "incumbent_control",
+  "incumbent_terminals",
 ] as const;
 export const RUN = "run_imported";
 export const UNIT = "scryfall:mtg:single-card:reference-data";
@@ -54,6 +66,8 @@ export function configuration() {
   const url = process.env.CATALOG_INTEGRATION_JOBS_RUNNER_URL,
     marker = process.env.CATALOG_INTEGRATION_JOBS_RUNNER_MARKER,
     binary = process.env.CATALOG_INTEGRATION_JOBS_RUNNER_BINARY,
+    // The program that makes a picture's sizes, which only reapplies need.
+    maker = process.env.CATALOG_INTEGRATION_JOBS_RUNNER_PICTURE_MAKER ?? "",
     // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
     major = process.env.CATALOG_INTEGRATION_JOBS_RUNNER_PG_MAJOR ?? "18";
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
@@ -72,10 +86,11 @@ export function configuration() {
     !binary ||
     !["16", "18"].includes(major) ||
     !isAbsolute(binary) ||
-    /^[/\\]{2}/u.test(binary)
+    /^[/\\]{2}/u.test(binary) ||
+    (maker && !isAbsolute(maker))
   )
     throw new Error("invalid catalog integration jobs runner fixture");
-  return { url: u, marker, binary, major: Number(major) };
+  return { url: u, marker, binary, maker, major: Number(major) };
 }
 
 export async function setup(raw: PgTransactionalPool, marker: string, major: number) {
@@ -102,7 +117,11 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+  const [native, control, terminals, inc, otherControl, otherTerminals] = schemas.map((schema) =>
+    schemaPool(raw, schema),
+  ) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
@@ -120,7 +139,7 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
     inc,
     "SELECT pg_get_functiondef(oid) AS made FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proconfig::text LIKE '%public%' ORDER BY oid",
   );
-  for (const { made } of functions) await raw.query(String(made).replaceAll(schemas[2] + ".", "public."));
+  for (const { made } of functions) await raw.query(String(made).replaceAll(schemas[3] + ".", "public."));
   await createCatalogProviderIntegrationProfileVersionStore(inc).seedProfileVersions();
   // Units activated at the same instant are listed in no certain order.
   await inc.query(`UPDATE catalog_provider_integration_profile_versions v SET activated_at=v.activated_at-n*interval '1 second'
@@ -128,9 +147,24 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
           FROM catalog_provider_integration_profile_versions) AS placed
         WHERE (v.provider_key,v.profile_key,v.profile_version)=(placed.provider_key,placed.profile_key,placed.profile_version)`);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
+  // The requests that may have reserved an item's category have their terminals in Marketplace.
+  for (const db of [terminals, otherTerminals]) {
+    await db.query(composeModuleSchemaSql({ schemaSql: "" }));
+    for (const part of ["configuration-epoch-schema", "owner-stream-reservation-schema"])
+      await db.query(eventCorePostgresSchemaSql.split(`-- ${part}:start`)[1]!.split(`-- ${part}:end`)[0]!);
+    await db.query("INSERT INTO event_configuration_store_identity VALUES (true,'marketplace','fixture')");
+  }
   await native.query(`GRANT SELECT ON catalog_provider_integration_profile_versions TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE ON catalog_scope_sync_state,event_store_streams TO ${roles[0]};
         GRANT SELECT,UPDATE ON ${JOBS} TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE ON ${UNITS} TO ${roles[0]};
+        GRANT SELECT ON catalog_dimensions,catalog_fields,catalog_components,catalog_blueprints,catalog_categories,
+          catalog_admin_category_list_pages,catalog_admin_catalog_item_list_pages,catalog_admin_catalog_item_detail_pages,
+          catalog_items,catalog_external_product_references,catalog_external_catalog_item_references,catalog_display_templates,
+          catalog_item_aliases,catalog_reference_record_aliases TO ${roles[0]};
+        GRANT UPDATE ON catalog_provider_integration_profile_versions TO ${roles[0]};
+        GRANT SELECT,UPDATE ON event_owner_stream_reservations TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE ON event_owner_stream_invalidations TO ${roles[0]};
         GRANT SELECT ON catalog_provider_scope_mappings,catalog_provider_scope_observations,catalog_merge_candidates,
           catalog_source_observations TO ${roles[0]};
         GRANT SELECT ON catalog_scope_records,catalog_reference_types,catalog_reference_records,event_subscription_checkpoints,
@@ -140,7 +174,9 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO ${roles[0]}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${roles[1]};
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${roles[1]}`);
-  return { native, control, inc, otherControl, passwords };
+  await terminals.query(`GRANT SELECT ON event_configuration_store_identity TO ${roles[2]};
+        GRANT SELECT,UPDATE ON event_request_terminals TO ${roles[2]}`);
+  return { native, control, terminals, inc, otherControl, otherTerminals, passwords };
 }
 
 /** What the stand-in answers at one address, and what it waits for before it does. */
@@ -199,7 +235,12 @@ export async function startProvider() {
   };
 }
 
-export type ProbeInput = Readonly<{ interval?: number; owner?: string; settings?: Settings }>;
+export type ProbeInput = Readonly<{
+  interval?: number;
+  owner?: string;
+  settings?: Settings;
+  pictures?: Readonly<Record<string, string>>;
+}>;
 
 export async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
@@ -214,7 +255,7 @@ export async function withProbe(
     const ca = join(dir, "digitalocean-managed-postgres-ca.pem");
     const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
     try {
-      const [target, control] = roles.map((role, i) => {
+      const [target, control, terminals] = roles.map((role, i) => {
         const u = new URL(config.url);
         u.username = role;
         u.password = passwords[i]!;
@@ -246,7 +287,10 @@ export async function withProbe(
         });
         // It may end before it reads all it is told.
         proc.stdin.on("error", () => {});
-        const given = { target, control, base, wakes: true, marker: config.marker, interval: 1, owner: WORKER };
+        const given = {
+          ...{ target, control, terminals, base, wakes: true, marker: config.marker },
+          ...{ interval: 1, owner: WORKER },
+        };
         proc.stdin.write(JSON.stringify({ ...given, ...input }) + "\n");
         return {
           receipt: async () => {

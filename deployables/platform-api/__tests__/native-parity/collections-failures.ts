@@ -1,5 +1,6 @@
 import { request as httpRequest } from "node:http";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, type Bench } from "./bench";
 import { accounts } from "./callers";
 import { addition, callersTrace, newList } from "./collections-additions";
@@ -75,6 +76,36 @@ export async function holding(pool: PgTransactionalPool, during: (caught: () => 
     await client.query("SELECT pg_advisory_unlock($1, $2)", [...lock]);
     client.release();
   }
+}
+
+/** Kills the host at a write, which is lost or, once it is done with, stored. */
+export async function strike(
+  bench: Bench,
+  context: PlatformApiContextName,
+  name: string,
+  ask: Ask,
+  write: Caught,
+  isStored: boolean,
+) {
+  const native = bench.databases.on("native", context);
+  const undo = await trap(native, !isStored, write);
+  await holding(native, async (caught) => {
+    const answer = send(bench.native().port, ask).then(
+      ({ status }) => `answered ${status}`,
+      () => null,
+    );
+    await caught();
+    await bench.native().stop("SIGKILL");
+    bench.compare.note(`the caller of the host that died, ${name}`, await answer);
+  });
+  await until("the end of the write", async () => {
+    const busy = await native.query<{ busy: boolean }>(
+      "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy",
+    );
+    return busy.rows[0]?.busy === false;
+  });
+  await undo();
+  await bench.restart();
 }
 
 /** The host dies before the line or between the line and the claim, and a caller leaves before the answer. */
