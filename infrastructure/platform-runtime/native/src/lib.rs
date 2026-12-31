@@ -4,6 +4,7 @@ mod durable_job_progress;
 mod durable_job_snapshot;
 pub mod durable_job_waiter;
 mod held_worker_lease;
+pub mod outbound;
 mod poll_checkpoint_ready;
 mod projection_hot_lag;
 mod projection_wake_handoff;
