@@ -1276,6 +1276,12 @@ export function renderPlatformHelmProductionValues(options = {}) {
   return `${renderYaml(buildPlatformHelmProductionValues(options))}\n`;
 }
 
+const previewApiEnvOverrides = {
+  // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
+  // the preview read those events.
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+};
+
 export function buildPlatformHelmPreviewValues(options = {}) {
   const previewWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1297,7 +1303,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
           name,
           {
             resources: previewResources(name),
-            ...(name === "platform-api" ? nativeApiPreviewHost : {}),
+            ...(name === "platform-api" ? { envOverrides: previewApiEnvOverrides, ...nativeApiPreviewHost } : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
           },
         ]),
