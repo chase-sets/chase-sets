@@ -52,6 +52,11 @@ pub trait Projection {
     /// no positions, as the incumbent's do for every projection. It keeps its
     /// own checkpoint stride and has no cascades. Never set with `REACTION`.
     const SIGNALS: bool = false;
+    /// Its handler asks something outside the database, such as Stripe. A page that
+    /// failed for a passing reason is then left to the next pass, not applied
+    /// again in this one, which would ask twice. One whose append can meet a
+    /// reserved owner key (`Error::Unsettled`) is still applied twice.
+    const ASKS: bool = false;
     /// Where the request terminals of the owner keys its writes close are.
     const TERMINALS: Terminals = Terminals::Target;
     /// The further contexts its handler reads (`Handler::read_context`) and the work

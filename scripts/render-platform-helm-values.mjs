@@ -244,7 +244,7 @@ export const doksWorkerPickerHostEnv = [
 //
 // Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
 // binding, and last the groups that queue notifications or work, or append events. Their censuses came back clean in
-// both environments by 2026-12-29.
+// both environments by 2026-12-30.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -456,6 +456,8 @@ export const doksProductionNativeProjectionGroups = [
   "buyer-instrument",
   "instrument-check",
   "offer-work",
+  // Shipping measures of an item's products, published once `catalog-item` has applied the item's fact.
+  "measure-publish",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -481,7 +483,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and ten more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and nine more. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -489,9 +491,8 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups.flatMap((group) =>
     group === "shipment-source" ? [group, "collision-case"] : group,
   ),
-  // Listings a seller's stock pauses and returns, shipping measures and repricing signals.
+  // Listings a seller's stock pauses and returns, and repricing signals.
   "inventory-supply",
-  "measure-publish",
   "repricing-signal",
   // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates, closed
   // accounts and sign-in emails. `listing-stock` waits for `inventory-supply`.
@@ -670,7 +671,7 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
-  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY"],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
@@ -1306,7 +1307,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
   };
   return {
     global: {
-      previewStackIsolation: true,
+      previewStackColocation: true,
+      // Previews share nodes. The autoscaler may not empty one by moving a running stack, whose database is disposable.
+      podAnnotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "false" },
     },
     components: Object.fromEntries(
       Object.keys(previewMeasuredMemoryBytes)

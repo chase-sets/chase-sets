@@ -27,7 +27,9 @@ The replacement is the incumbent's `replaceResolvedProductMeasures`: delete
 `catalog_resolved_product_measures` rows for the item, then upsert each
 product in order by `productId`, with `selectedOptions` and the whole product
 as `JSON.stringify` into jsonb, no missing reason and the transaction's
-`now()`. Values are sent as node-postgres would bind them: a string as
+`now()`. The upserts of one fact go as one statement for up to 500 products,
+unless its list names a product twice: then the later one replaces the earlier
+one, row by row, as the incumbent's does. Values are sent as node-postgres would bind them: a string as
 itself, a number or boolean through `String`, undefined and null as NULL. The
 plan is `replacement` in `src/lib.rs`.
 

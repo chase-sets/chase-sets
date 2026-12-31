@@ -7,6 +7,7 @@ const setting = () => import("./native-parity/platform-operations-policy-changes
 const cases = () => import("./native-parity/platform-operations-cases");
 const feedback = () => import("./native-parity/platform-operations-feedback");
 const reports = () => import("./native-parity/platform-operations-reports");
+const steps = () => import("./native-parity/platform-operations-support-steps");
 
 describeParity(
   "the native host answers for Platform Operations",
@@ -15,6 +16,7 @@ describeParity(
     "what was reported": async () => (await reads()).reported,
     "accounts that stand out": async () => (await reads()).alerts,
     "what people say of the site": async () => (await reads()).feedback,
+    "the file of what people say": async () => (await changes()).exported,
     "whether to ask someone now": async () => (await reads()).prompts,
     "fees that change soon": async () => (await reads()).terms,
     "sales beside bookings": async () => (await reads()).reconciliation,
@@ -48,11 +50,22 @@ describeParity(
     "who looks at a report": async () => (await reports()).taken,
     "actions that somebody holds up": async () => (await reports()).heldUp,
     "actions of hosts that die and callers who leave": async () => (await reports()).failures,
+    "steps of a buyer or a seller that cannot be done": async () => (await steps()).refusals,
+    "every caller on the steps of a support request": async () => (await steps()).writers,
+    "what a buyer or a seller did at the other host": async () => (await steps()).across,
+    "steps of support that cannot be done": async () => (await steps()).staffRefusals,
+    "what support did at the other host": async () => (await steps()).staffAcross,
+    "support requests that are late": async () => (await steps()).overdue,
+    "support requests with a history nobody writes": async () => (await steps()).histories,
+    "steps that somebody holds up": async () => (await steps()).heldUp,
+    "steps of hosts that die and callers who leave": async () => (await steps()).failures,
+    "the receipts of the steps": async () => (await steps()).paired,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await feedback()).races,
     "many who act at once": async () => (await reports()).races,
     "many who set at once": async () => (await setting()).races,
+    "many who take a step at once": async () => (await steps()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );

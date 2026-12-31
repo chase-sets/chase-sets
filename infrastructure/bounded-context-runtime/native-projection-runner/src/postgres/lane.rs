@@ -1177,7 +1177,7 @@ pub struct Claim<'a, 's> {
     unit: Option<Unit>,
 }
 
-impl Claim<'_, '_> {
+impl<'s> Claim<'_, 's> {
     /// The job as it was last saved.
     pub fn job(&self) -> &Record {
         &self.job
@@ -1231,6 +1231,14 @@ impl Claim<'_, '_> {
     /// database.
     pub async fn renew(&mut self) -> Result<(), Halt> {
         self.on(async |_: &mut Held<'_, '_>| Ok(())).await
+    }
+
+    /// `renew`, and then the pass's own transactions, for work that a scheduled job
+    /// does as well. Those do not renew the claim, whose time outlasts the pass, and
+    /// they commit apart from all the lane saves, so the work must be safe to repeat.
+    pub async fn steps(&mut self) -> Result<&mut Steps<'s>, Halt> {
+        self.renew().await?;
+        Ok(self.steps)
     }
 
     /// `on` for another context the host has named, with the claim renewed before

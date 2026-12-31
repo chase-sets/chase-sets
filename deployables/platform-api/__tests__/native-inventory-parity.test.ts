@@ -7,7 +7,9 @@ const locations = () => import("./native-parity/inventory-locations");
 const adjustments = () => import("./native-parity/inventory-adjustments");
 const sales = () => import("./native-parity/inventory-offline-sales");
 const added = () => import("./native-parity/inventory-new-items");
+const counted = () => import("./native-parity/inventory-stock-intake");
 const holds = () => import("./native-parity/inventory-holds");
+const buyers = () => import("./native-parity/inventory-checkouts");
 const returned = () => import("./native-parity/inventory-returns");
 const recovered = () => import("./native-parity/inventory-recovered");
 const channel = () => import("./native-parity/inventory-channel-skus");
@@ -62,6 +64,14 @@ describeParity(
     "new items that wait for each other": async () => (await added()).heldUp,
     "listing stock others decide on": async () => (await added()).decided,
     "new items that are cut off": async () => (await added()).failures,
+    "cards nobody may count in": async () => (await counted()).refused,
+    "cards that are counted in by every caller": async () => (await counted()).callers,
+    "what a cost comes to": async () => (await counted()).previewed,
+    "cards that are counted in": async () => (await counted()).countedIn,
+    "receipts of cards that are damaged": async () => (await counted()).damaged,
+    "cards that wait for each other": async () => (await counted()).heldUp,
+    "counting in on stock others decide on": async () => (await counted()).decided,
+    "counting in that is cut off": async () => (await counted()).failures,
     "holds nobody may make": async () => (await holds()).refused,
     "a hold by every caller": async () => (await holds()).callers,
     "stock that is set aside": async () => (await holds()).kept,
@@ -70,6 +80,16 @@ describeParity(
     "choices that are damaged": async () => (await holds()).damaged,
     "holds that wait for each other": async () => (await holds()).heldUp,
     "holds that are cut off": async () => (await holds()).failures,
+    "stock no checkout may have": async () => (await buyers()).refused,
+    "a checkout by every caller": async () => (await buyers()).callers,
+    "stock that is kept for a checkout": async () => (await buyers()).kept,
+    "more time for a checkout": async () => (await buyers()).extended,
+    "stock that a checkout lets go": async () => (await buyers()).returned,
+    "checkouts nobody came back to": async () => (await buyers()).lapsed,
+    "checkouts of stock others decide on": async () => (await buyers()).decided,
+    "receipts of checkouts that are damaged": async () => (await buyers()).damaged,
+    "checkouts that wait for each other": async () => (await buyers()).heldUp,
+    "checkouts that are cut off": async () => (await buyers()).failures,
     "decisions nobody may make": async () => (await returned()).refused,
     "a decision by every caller": async () => (await returned()).callers,
     "what becomes of what came back": async () => (await returned()).recordedOnce,
@@ -101,7 +121,9 @@ describeParity(
     "changes of stock at one time": async () => (await adjustments()).races,
     "sales at one time": async () => (await sales()).races,
     "new items at one time": async () => (await added()).races,
+    "cards at one time": async () => (await counted()).races,
     "holds at one time": async () => (await holds()).races,
+    "checkouts at one time": async () => (await buyers()).races,
     "decisions at one time": async () => (await returned()).races,
     "actions at one time": async () => (await recovered()).races,
     "answers at one time": async () => (await channel()).races,
