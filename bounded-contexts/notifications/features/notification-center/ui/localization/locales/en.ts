@@ -62,11 +62,11 @@ export const notificationCenterEnglishTranslations = {
   "notifications.intents.payoutReadinessRegression.noDeadline": "no deadline provided",
   "notifications.intents.paymentDispute.inquiry.title": "The bank asked about the payment for order {orderReference}",
   "notifications.intents.paymentDispute.inquiry.body":
-    "You can still ship the order. The money is out of your balance until the bank closes its question. We'll tell you if it becomes a dispute.",
+    "You can still ship the order. The bank's question doesn't take any money from your balance. We'll tell you if it becomes a dispute.",
   "notifications.intents.paymentDispute.inquiryClosed.title":
     "The bank closed its question about order {orderReference}",
   "notifications.intents.paymentDispute.inquiryClosed.body":
-    "It ended without a dispute. The money is back in your balance.",
+    "It ended without a dispute. Nothing was taken from your balance for it.",
   "notifications.intents.paymentDispute.opened.title": "Payment dispute on order {orderReference}",
   "notifications.intents.paymentDispute.opened.body":
     "The buyer's bank disputed the payment, so the money is out of your balance for now. If you haven't shipped the order, don't ship it until the dispute has ended. We'll tell you when it has ended.",
