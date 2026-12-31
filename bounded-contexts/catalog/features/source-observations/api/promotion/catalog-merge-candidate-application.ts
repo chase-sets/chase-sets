@@ -55,6 +55,7 @@ import {
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
 import { BoundedHttpObjectError, type BoundedHttpObjectErrorCode } from "../providers/bounded-http-object";
+import { unknownFinishVariantKey } from "../providers/tcgdex/card-corrections";
 import { englishSetIdsOf } from "../providers/tcgdex/english-print-rarity";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
@@ -95,8 +96,12 @@ import {
   sourceObservationStreamId,
 } from "../source-observation-stream-identity";
 import {
+  candidateIdentityFor,
   extractMergeCandidateFieldValue,
+  catalogMergeCandidateFingerprint,
+  catalogMergeCandidateIdForFingerprint,
   identifiesSameProduct,
+  restatesFinish,
   mergeCandidateFieldValuesEqual,
 } from "./catalog-merge-candidate-matcher";
 import {
@@ -1132,12 +1137,14 @@ async function backfillAppliedCandidateItem(
       : profiles.find((profile) => cardVariantKinds.has(profile.normalizedObservationMapping.kind));
   const correctable = correctableFields(snapshot, plan, loaded.resolvedConflicts);
   const scopeReference = scopeReferenceCorrection(snapshot, plan, loaded.resolvedConflicts);
+  const finishFieldId = correctableFinishFieldId(snapshot, plan, loaded.resolvedConflicts);
   if (
     !canSupplyPicture &&
     !cardShape &&
     !fallback &&
     !cardVariantProfile &&
     correctable.length === 0 &&
+    !finishFieldId &&
     !scopeReference
   )
     return null;
@@ -1161,17 +1168,21 @@ async function backfillAppliedCandidateItem(
     !needsCardBack &&
     !needsCardVariant &&
     !needsScopeReference &&
-    (correctable.length === 0 || !acceptsBackfill(item))
+    ((correctable.length === 0 && !finishFieldId) || !acceptsBackfill(item))
   )
     return null;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  const refinished = finishFieldId ? await refinishedMembers(ports, unit, snapshot, members) : [];
   // A record its provider has since given to another product says nothing about this Item.
-  const describing = members.filter(({ approved, current }) =>
-    identifiesSameProduct(approved.normalized, current.normalized),
+  const describing = members.filter(
+    (member) =>
+      refinished.includes(member) || identifiesSameProduct(member.approved.normalized, member.current.normalized),
   );
   const currentAuthors =
-    needsCardVariant || describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
+    refinished.length > 0 ||
+    needsCardVariant ||
+    describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
       ? await resolveCurrentAuthors(ports, describing)
       : [];
   const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
@@ -1180,9 +1191,16 @@ async function backfillAppliedCandidateItem(
     (correction.fieldId !== nameFieldId ||
       goesByUnreadableName(state, nameFieldId, currentAuthors) ||
       goesByFormerTcgdexName(state, nameFieldId, describing));
-  const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
-    acceptsFact(item, history, correction),
+  const refinishedAuthors = currentAuthors.filter(
+    ({ revision, normalized }) =>
+      refinished.some(({ current }) => current.id === revision.id) &&
+      normalized.kind === "pokemon-card" &&
+      normalized.cardVariantKey !== unknownFinishVariantKey,
   );
+  const factCorrections = [
+    ...correctedFields(correctable, snapshot, currentAuthors),
+    ...correctedFinish(finishFieldId, refinishedAuthors),
+  ].filter((correction) => acceptsFact(item, history, correction));
   if (
     !needsPicture &&
     !uncutPicture &&
@@ -1506,6 +1524,73 @@ function correctableFields(
       ? [{ factKey, fieldId }]
       : [];
   });
+}
+
+/** The Field that holds a TCGdex card's finish, or null when a reviewer settled it. */
+function correctableFinishFieldId(
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): string | null {
+  const fieldPath = "catalogItem.cardVariant";
+  // Promotion leaves a linked Item's own facts alone, so this does too.
+  if (
+    plan.mode === "link-existing" ||
+    !Array.isArray(plan.catalogMapping.fields) ||
+    !snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "tcgdex")) ||
+    isReviewed(fieldPath, snapshot, resolvedConflicts)
+  )
+    return null;
+  const fieldId = plan.catalogMapping.fields.map(toJsonObject).find((field) => field.fieldPath === fieldPath)?.fieldId;
+  return typeof fieldId === "string" ? fieldId : null;
+}
+
+/**
+ * The members whose card TCGdex now records in another finish than the approved one and that still
+ * describe this Item: the card has no print in the approved finish any more, and no other candidate
+ * holds the new one. A finish nobody knows says nothing of the Item's own, but the card's other facts
+ * still count.
+ */
+async function refinishedMembers(
+  ports: CatalogMergeCandidateApplicationPorts,
+  unit: ApplicationUnit,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  members: readonly MemberRevisions[],
+): Promise<readonly MemberRevisions[]> {
+  const refinished: MemberRevisions[] = [];
+  for (const member of members) {
+    const approved = member.approved.normalized;
+    const current = member.current.normalized;
+    if (
+      !sameKey(member.current.providerKey, "tcgdex") ||
+      approved?.kind !== "pokemon-card" ||
+      current?.kind !== "pokemon-card" ||
+      !restatesFinish(candidateIdentityFor(approved, ""), current) ||
+      (approved.cardVariantSourceKey !== null && toJsonObject(current.variants)[approved.cardVariantSourceKey] === true)
+    )
+      continue;
+    if (current.cardVariantKey === unknownFinishVariantKey) {
+      refinished.push(member);
+      continue;
+    }
+    const holderId = catalogMergeCandidateIdForFingerprint(
+      catalogMergeCandidateFingerprint({ ...snapshot.identity, variantKey: current.cardVariantKey }, null),
+    );
+    if (holderId !== unit.candidateId) {
+      const holder = await readCompleteStream(ports.deps.eventStore, {
+        streamId: catalogMergeCandidateStreamId(holderId),
+      });
+      // A superseded candidate gave its records away.
+      if (holder.length > 0 && holder.at(-1)!.eventType !== "catalog.merge-candidate.superseded") continue;
+    }
+    refinished.push(member);
+  }
+  return refinished;
+}
+
+function correctedFinish(fieldId: string | null, authors: readonly ItemAuthor[]): readonly FieldCorrection[] {
+  const [value, ...others] = new Set(authors.flatMap((author) => cardVariantLabel(author) ?? []));
+  return fieldId && value && others.length === 0 ? [{ fieldId, value }] : [];
 }
 
 function isReviewed(

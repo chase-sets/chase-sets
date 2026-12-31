@@ -20,6 +20,7 @@ import type {
 import type { SourceObservationListRow } from "../../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../../provider-scope-mapping/read-model/queries";
 import { releaseDateSource } from "../providers/release-date-source";
+import { unknownFinishVariantKey } from "../providers/tcgdex/card-corrections";
 
 export type CatalogMergeCandidateMatchResult = Readonly<{
   candidateId: string;
@@ -30,7 +31,7 @@ export type CatalogMergeCandidateMatchExclusion = Readonly<{
   observationId: string;
   providerKey: string;
   unitKey: string | null;
-  code: "unmapped-provider-scope" | "ambiguous-provider-scope" | "invalid-merge-identity";
+  code: "unmapped-provider-scope" | "ambiguous-provider-scope" | "invalid-merge-identity" | "finish-held-by-review";
   reason: string;
   matchingScopeRecordIds: readonly string[];
 }>;
@@ -38,6 +39,14 @@ export type CatalogMergeCandidateMatchExclusion = Readonly<{
 export type CatalogMergeCandidateMatchBatch = Readonly<{
   candidates: readonly CatalogMergeCandidateMatchResult[];
   exclusions: readonly CatalogMergeCandidateMatchExclusion[];
+}>;
+
+/** The finish a reviewed candidate was decided under, for a member whose provider now states another one. */
+export type HeldFinish = Readonly<{
+  candidateId: string;
+  variantKey: string | null;
+  /** Every member of that candidate, so its own are told from another print of the held finish. */
+  memberIds: ReadonlySet<string>;
 }>;
 
 type CandidateFieldKey =
@@ -198,14 +207,20 @@ export function buildCatalogMergeCandidatesFromObservations(
     addedAt: string;
     acceptedScopeMappings: readonly ProviderScopeMappingRow[];
     providerUnitKeyByObservationId: Readonly<Record<string, string>>;
+    heldFinishByObservationId?: ReadonlyMap<string, HeldFinish>;
   },
 ): CatalogMergeCandidateMatchBatch {
-  const resolved = observations.map((observation) =>
-    toMatchableObservation(
-      observation,
-      input.providerUnitKeyByObservationId[observation.observation_id] ?? null,
-      input.acceptedScopeMappings,
+  const heldFinishes = input.heldFinishByObservationId ?? new Map<string, HeldFinish>();
+  const resolved = withoutHeldFinishes(
+    observations.map((observation) =>
+      toMatchableObservation(
+        observation,
+        input.providerUnitKeyByObservationId[observation.observation_id] ?? null,
+        input.acceptedScopeMappings,
+        heldFinishes.get(observation.observation_id),
+      ),
     ),
+    heldFinishes,
   );
   const eligible = resolved
     .flatMap((result) => ("match" in result ? [result.match] : []))
@@ -223,6 +238,47 @@ export function buildCatalogMergeCandidatesFromObservations(
       .sort((left, right) => left.candidateId.localeCompare(right.candidateId)),
     exclusions,
   };
+}
+
+type MatchResolution = Readonly<
+  { match: MatchableObservation; unitKey: string | null } | { exclusion: CatalogMergeCandidateMatchExclusion }
+>;
+
+/**
+ * A provider can move a card's own record to another finish and record the old one anew. The reviewed
+ * candidate keeps the old finish with the record it was decided on, so the new record waits.
+ */
+function withoutHeldFinishes(
+  resolved: readonly MatchResolution[],
+  heldFinishes: ReadonlyMap<string, HeldFinish>,
+): readonly MatchResolution[] {
+  const holders = resolved.flatMap((result) => {
+    const held = "match" in result ? heldFinishes.get(result.match.row.observation_id) : undefined;
+    return "match" in result && held ? [{ match: result.match, held }] : [];
+  });
+  if (holders.length === 0) return resolved;
+  return resolved.map((result) => {
+    if (!("match" in result)) return result;
+    const { row, identity, identityFingerprint } = result.match;
+    const waits = holders.some(
+      ({ match, held }) =>
+        match.identityFingerprint === identityFingerprint &&
+        match.row.provider_key === row.provider_key &&
+        !held.memberIds.has(row.observation_id),
+    );
+    return waits
+      ? {
+          exclusion: {
+            observationId: row.observation_id,
+            providerKey: row.provider_key,
+            unitKey: result.unitKey,
+            code: "finish-held-by-review",
+            reason: "A reviewed Catalog Merge Candidate holds this finish with a record that now states another one.",
+            matchingScopeRecordIds: [identity.scopeRecordId],
+          },
+        }
+      : result;
+  });
 }
 
 type MatchableObservation = Readonly<{
@@ -260,13 +316,15 @@ function toMatchableObservation(
   row: SourceObservationListRow,
   unitKey: string | null,
   acceptedScopeMappings: readonly ProviderScopeMappingRow[],
-): Readonly<{ match: MatchableObservation } | { exclusion: CatalogMergeCandidateMatchExclusion }> {
+  held: HeldFinish | undefined,
+): MatchResolution {
   const scopeResolution = resolveScopeRecord(row, unitKey, acceptedScopeMappings);
   if (!("scopeRecordId" in scopeResolution)) {
     return { exclusion: scopeResolution };
   }
 
-  const identity = candidateIdentityFor(row.normalized, scopeResolution.scopeRecordId);
+  const stated = candidateIdentityFor(row.normalized, scopeResolution.scopeRecordId);
+  const identity = stated && held ? { ...stated, variantKey: held.variantKey } : stated;
   if (!identity) {
     return {
       exclusion: {
@@ -297,6 +355,7 @@ function toMatchableObservation(
         ...((row.normalized.kind === "provider-product" ? row.normalized.skuReferences : []) ?? []),
       ]),
     },
+    unitKey,
   };
 }
 
@@ -361,7 +420,13 @@ function candidateFromGroup(group: readonly MatchableObservation[], addedAt: str
     proposedCatalogItemFacts: fieldProjection.facts,
     proposedExternalCatalogItemReferences: externalCatalogItemReferences,
     proposedExternalProductReferences: externalProductReferences,
-    conflicts: [...identityConflicts, ...fieldProjection.conflicts, ...referenceConflicts, ...matchConflicts],
+    conflicts: [
+      ...identityConflicts,
+      ...unknownFinishes(group),
+      ...fieldProjection.conflicts,
+      ...referenceConflicts,
+      ...matchConflicts,
+    ],
     warnings: [...fieldProjection.warnings, ...sharedReferenceWarnings(group)],
     fieldProvenance: fieldProjection.provenance,
     promotionIntent: matchedCatalogItemIds.length === 1 ? "update-catalog-item" : "create-catalog-item",
@@ -616,7 +681,7 @@ function textValues(...values: readonly unknown[]): readonly string[] {
   return sortedUnique(values.flatMap((value) => stringFact(value) ?? []));
 }
 
-function candidateIdentityFor(
+export function candidateIdentityFor(
   normalized: SourceObservationNormalized,
   scopeRecordId: string,
 ): CatalogMergeCandidateIdentity | null {
@@ -654,6 +719,22 @@ function conflictingIdentities(group: readonly MatchableObservation[]): readonly
       observationIds: group.map((entry) => entry.row.observation_id),
       existingValue: distinctFingerprints,
       proposedValue: group[0]?.identityFingerprint ?? null,
+    }),
+  ];
+}
+
+/** A buyer pays for a finish, so a card whose finish nobody knows waits for one. */
+function unknownFinishes(group: readonly MatchableObservation[]): readonly CatalogMergeCandidateConflict[] {
+  const unknown = group.filter(({ row }) => valueAt(row.normalized, "cardVariantKey") === unknownFinishVariantKey);
+  if (unknown.length === 0) return [];
+  return [
+    conflict({
+      code: "unknown-finish",
+      message: t("catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.unknownFinish"),
+      fieldPath: "catalogItem.cardVariant",
+      observationIds: unknown.map((entry) => entry.row.observation_id),
+      existingValue: null,
+      proposedValue: null,
     }),
   ];
 }
@@ -840,6 +921,22 @@ export function identifiesSameProduct(
   };
   const approvedFingerprint = fingerprint(approved);
   return approvedFingerprint !== null && approvedFingerprint === fingerprint(current);
+}
+
+/**
+ * Whether two revisions of one TCGdex card differ in the finish they state and nothing else that tells
+ * products apart. TCGdex fills in an ordinary finish for a card it knows no version of, and learns the
+ * printed one later; its observation of the card stays the same.
+ */
+export function restatesFinish(
+  approved: CatalogMergeCandidateIdentity | null,
+  current: SourceObservationNormalized | null,
+): boolean {
+  const identity = current?.kind === "pokemon-card" ? candidateIdentityFor(current, "") : null;
+  if (!identity || !approved || canonicalText(identity.variantKey) === canonicalText(approved.variantKey)) return false;
+  const withoutFinish = (value: CatalogMergeCandidateIdentity) =>
+    catalogMergeCandidateFingerprint({ ...value, scopeRecordId: "", variantKey: null }, null);
+  return withoutFinish(identity) === withoutFinish(approved);
 }
 
 /**
