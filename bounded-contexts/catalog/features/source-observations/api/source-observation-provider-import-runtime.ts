@@ -174,6 +174,7 @@ export function createSourceObservationProviderImportRuntime({
   async function resolveProviderAdapterImportTargets(
     scope: SourceObservationIntegrationJobScope,
     providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord,
+    onWaiting?: () => void | Promise<void>,
   ): Promise<readonly ProviderAdapterIntegrationImportTarget[]> {
     const languageCode = scope.language || "en";
     const providerProfile = providerProfileVersion.profile;
@@ -240,6 +241,7 @@ export function createSourceObservationProviderImportRuntime({
         languageCode,
         parentValue: scope.seriesId?.trim() || null,
         unitKey,
+        onWaiting,
       });
       return options.map((option) => ({
         targetId: option.value,
@@ -343,6 +345,7 @@ export function createSourceObservationProviderImportRuntime({
     languageCode: string;
     parentValue: string | null;
     unitKey: string;
+    onWaiting?: () => void | Promise<void>;
   }): Promise<readonly CatalogProviderIntegrationOption[]> {
     const query = input.providerProfileVersion.profile.optionQueries.find(
       (candidate) => candidate.scope === input.queryScope,
@@ -363,6 +366,7 @@ export function createSourceObservationProviderImportRuntime({
         seriesId: input.queryScope === "expansion" ? (input.parentValue ?? "") : "",
         productLineId: input.queryScope === "set-name" ? (input.parentValue ?? "") : "",
       },
+      onWaiting: input.onWaiting,
     });
 
     return listCatalogProviderIntegrationOptionsFromProfiles({
