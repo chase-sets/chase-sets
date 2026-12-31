@@ -62,7 +62,7 @@ struct English {
 
 /// `pokemonCardEnglishName` of what a provider says of a card.
 fn english(card: &Value) -> Option<English> {
-    if small(text(card, "category")?) != "pokemon" {
+    if small(js::trim(text(card, "category")?)) != "pokemon" {
         return None;
     }
     let printed = comparable(text(card, "name")?);

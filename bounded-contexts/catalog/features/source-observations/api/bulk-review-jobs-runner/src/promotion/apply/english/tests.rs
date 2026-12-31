@@ -123,6 +123,9 @@ fn a_card_is_named_after_its_species_once_its_own_facts_say_so() {
     ] {
         assert_eq!(named(name, numbers), None, "{name}");
     }
+    let mut spaced = card(NAME, json!([907]));
+    spaced["category"] = " POKEMON ".into();
+    assert!(english(&spaced).is_some());
     let mut trainer = card(NAME, json!([907]));
     trainer["category"] = "Trainer".into();
     for other in [trainer, Value::Null, NAME.into(), json!({ "name": NAME })] {
