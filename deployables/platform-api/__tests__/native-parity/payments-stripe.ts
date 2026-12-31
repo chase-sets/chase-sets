@@ -291,6 +291,7 @@ const mode = "/payment-provider-mode";
 export async function setUp(bench: Bench) {
   const { compare, at, fixture } = bench;
   const stripe = stripeOf(bench);
+  stripe.answers([]);
   for (const name of Object.keys(fixture.callers) as CallerName[]) {
     const { native } = await compare.same(`by ${name}`, 200, at(mode, name));
     const { observedAt, ...told } = native.json<Row>();
