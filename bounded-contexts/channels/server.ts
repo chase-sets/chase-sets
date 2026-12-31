@@ -121,6 +121,7 @@ export {
   createChannelsEbayListingStockRunners,
   createChannelsEbayListingPhotoRunners,
   createChannelsEbayListingComparisonRunners,
+  createChannelsListingRecheckRunners,
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
   accountScopedWorkerContext,

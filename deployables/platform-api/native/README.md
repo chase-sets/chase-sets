@@ -27,8 +27,7 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
    names nobody. The session or grant is looked up by the token's hash, and then the user, account
    and membership. The permissions are those of the role, cut down to the scopes of a grant. Without
    an actor the request goes on, and the context's routes refuse it.
-6. The closed checkout on `/api/marketplace`, Catalog's permissions, and the evidence window's
-   admission of a purchase.
+6. The closed checkout on `/api/marketplace`, and Catalog's permissions.
 7. Write consistency, which sets the `Chase-Sets-Commit-*` headers, and read consistency, which
    makes a `GET` wait for the projections it names if the caller sent them back.
 8. The context's own routes: permission, rate limits, body and schema, idempotency.

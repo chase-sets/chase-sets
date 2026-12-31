@@ -84,12 +84,13 @@ event context it gives them:
   - The event store's append grants, and the group's lease, checkpoint, ledger,
     quarantine, generation and marker tables.
 
+When a stream this group appends to moves between its read and the append,
+nothing of the fact is kept and no stream is quarantined. The incumbent fails the
+pass and applies the fact again in a later one. The runner applies it again alone in
+the same pass, from a fresh read, and fails the pass only if that is overtaken too.
+
 ## Differences from the incumbent
 
-- When a stream this group appends to moves between its read and the append, the
-  runner fails the pass and applies the fact again. The incumbent drops a refused
-  composition or enqueue without a trace, and quarantines a run whose own event
-  another writer beat.
 - A fact's work commits whole or not at all. The incumbent commits each append of
   a run's page by itself, so an unfinished page keeps the listings it reached.
   Here the page holds the link streams it wrote until it commits, a writer of one
