@@ -7,6 +7,7 @@ const setting = () => import("./native-parity/platform-operations-policy-changes
 const cases = () => import("./native-parity/platform-operations-cases");
 const feedback = () => import("./native-parity/platform-operations-feedback");
 const reports = () => import("./native-parity/platform-operations-reports");
+const alerts = () => import("./native-parity/platform-operations-alert-actions");
 const docs = () => import("./native-parity/platform-operations-doc-reviews");
 const steps = () => import("./native-parity/platform-operations-support-steps");
 const decisions = () => import("./native-parity/platform-operations-support-decisions");
@@ -58,6 +59,14 @@ describeParity(
     "who looks at a report": async () => (await reports()).taken,
     "actions that somebody holds up": async () => (await reports()).heldUp,
     "actions of hosts that die and callers who leave": async () => (await reports()).failures,
+    "actions on an alert that cannot be done": async () => (await alerts()).refusals,
+    "every caller on what is done about an alert": async () => (await alerts()).writers,
+    "what the other host did about an alert": async () => (await alerts()).across,
+    "actions that a page does not show": async () => (await alerts()).unshown,
+    "alerts about their own account": async () => (await alerts()).ofTheirOwn,
+    "actions on an alert that somebody holds up": async () => (await alerts()).heldUp,
+    "actions on an alert of hosts that die and callers who leave": async () => (await alerts()).failures,
+    "payouts that are held": async () => (await alerts()).heldAlike,
     "every caller on the help pages": async () => (await docs()).callers,
     "help pages that somebody looked at": async () => (await docs()).confirmed,
     "a help page that somebody holds up": async () => (await docs()).heldUp,
@@ -109,6 +118,7 @@ describeParity(
     "orders somebody asks support about": async () => (await whole()).casesOrders,
     "many at once": async () => (await feedback()).races,
     "many who act at once": async () => (await reports()).races,
+    "many who act on an alert at once": async () => (await alerts()).races,
     "many who look at one help page": async () => (await docs()).races,
     "many who set at once": async () => (await setting()).races,
     "many who take a step at once": async () => (await steps()).races,

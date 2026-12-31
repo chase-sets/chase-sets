@@ -207,6 +207,8 @@ pub struct Funds {
     pub available: i64,
     /// What is on hold for open support requests.
     pub on_hold: i64,
+    /// What is set aside for purchases that are not paid yet.
+    pub set_aside: i64,
 }
 
 impl Funds {
@@ -235,14 +237,16 @@ pub async fn funds(db: &mut Session, account: &str) -> Result<Funds, Stop> {
     let rows = db.query(HELD, &[(&account, Type::TEXT)]).await?;
     let held = rows.first().ok_or(DbError::Column)?;
     let on_hold = money::stored(column(held, 0)?)?;
+    let set_aside = money::stored(column(held, 1)?)?;
     let mut available = money::stored(wallet["available_balance_amount"].as_str().unwrap_or(""))?;
-    for hold in [on_hold, money::stored(column(held, 1)?)?] {
+    for hold in [on_hold, set_aside] {
         available = money::less(available, hold)?;
     }
     Ok(Funds {
         wallet,
         available,
         on_hold,
+        set_aside,
     })
 }
 

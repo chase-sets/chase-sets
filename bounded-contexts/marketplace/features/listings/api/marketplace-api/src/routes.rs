@@ -4,8 +4,9 @@ use crate::{
     CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
     batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
-    drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_create,
-    listing_photo_changes, listing_stock, listings, metrics, offer_acceptance, offer_changes,
+    consent, drafts, evidence, evidence_policy, evidence_steps, fees, gate, listing_changes,
+    listing_create, listing_photo_changes, listing_stock, listings, metrics, offer_acceptance,
+    offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     reports::{self, Reporter},
@@ -102,7 +103,11 @@ const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
 const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
 const ROLLBACK: &str = "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
+const VALIDATE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/validate";
+const REJECT: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/reject";
+const PUT_IN_FORCE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/activate";
 const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
+const ACTIVATE: &str = "/api/marketplace/policies/offer-payment-consent/activate";
 
 const PAGES: Waits = Waits::On(&["marketplace-listing-projection"]);
 
@@ -169,15 +174,12 @@ const fn operator_read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, "listing-evidence-policy.view", OPERATORS, waits)
 }
 
-/// A new draft of the policy of evidence.
-const fn draft(path: &'static str) -> Rule {
-    change(
-        Method::POST,
-        path,
-        "listing-evidence-policy.draft",
-        OPERATORS,
-    )
+/// A new draft of the policy of evidence, or the next step of one.
+const fn drafted(path: &'static str, permission: &'static str) -> Rule {
+    change(Method::POST, path, permission, OPERATORS)
 }
+
+const DRAFT_EVIDENCE: &str = "listing-evidence-policy.draft";
 
 /// A change of what a seller sets for the whole account, or of a listing.
 const fn seller_change(method: Method, path: &'static str) -> Rule {
@@ -292,6 +294,15 @@ const fn standing_change(path: &'static str) -> Rule {
         waits: Waits::None,
     }
 }
+
+/// Putting a text of consent in force, which the handler refuses in codes of its own.
+const ACTIVATING: Rule = Rule {
+    method: Method::POST,
+    path: ACTIVATE,
+    access: Access::SignedIn,
+    refusals: SILENT,
+    waits: Waits::None,
+};
 
 const SILENT: Refusals = Refusals {
     signed_out: None,
@@ -434,8 +445,12 @@ pub static CONTEXT: Context = Context {
                 Waits::On(&["platform-policy-document-projection"]),
             ),
             operator_read(SELECTORS, Waits::All),
-            draft(DRAFTS),
-            draft(ROLLBACK),
+            drafted(DRAFTS, DRAFT_EVIDENCE),
+            drafted(ROLLBACK, DRAFT_EVIDENCE),
+            drafted(VALIDATE, "listing-evidence-policy.validate"),
+            drafted(REJECT, DRAFT_EVIDENCE),
+            drafted(PUT_IN_FORCE, "listing-evidence-policy.activate"),
+            ACTIVATING,
         ],
         // A listing that comes with its photos.
         relayed: &[Relayed {
@@ -536,6 +551,8 @@ struct Routes {
     accepted_from: Limiter,
     /// Whether offers can be paused, resumed and withdrawn.
     admission: Admission,
+    /// Where this runs.
+    environment: Option<String>,
     limits: Arc<Limits>,
 }
 
@@ -582,6 +599,7 @@ impl Routes {
                 is_open: hosted.setting(offer_lifecycle::OPEN).is_some_and(is_on),
                 control: hosted.database(CONTROL),
             },
+            environment: hosted.setting(ENVIRONMENT).map(str::to_owned),
             db: hosted.database(NAME),
             market: hosted.database(PRICING),
             stock: hosted.database(INVENTORY),
@@ -669,8 +687,18 @@ impl Routes {
             {
                 return self.offer(rule, call, acting).await;
             }
-            GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
+            GATE | GATE_ONE | DRAFTS | ROLLBACK | VALIDATE | REJECT | PUT_IN_FORCE
+                if rule.method != Method::GET =>
+            {
                 return self.decide(rule, call).await;
+            }
+            ACTIVATE => {
+                let caller = call.caller.clone().ok_or_else(unhandled)?;
+                let maker = policies::Maker::new(&caller, call.trace, call.commits);
+                let environment = self.environment.as_deref();
+                let acting = acting.as_ref();
+                let told = consent::activate(db, &maker, &caller, acting, environment, call.body);
+                return Ok(told.await);
             }
             DRAFT | CLAIM => return self.draft(rule, call).await,
             PREVIEW => {
@@ -841,6 +869,9 @@ impl Routes {
             GATE_ONE => gate::change(db, maker, Some(id), call.body).await,
             DRAFTS => evidence_policy::draft(db, maker, call.body).await,
             ROLLBACK => evidence_policy::rollback(db, maker, id).await,
+            VALIDATE => evidence_steps::validate(db, maker, id).await,
+            REJECT => evidence_steps::reject(db, maker, id).await,
+            PUT_IN_FORCE => evidence_steps::activate(db, maker, id, call.body).await,
             _ => Err(unhandled()),
         }
     }
@@ -1085,6 +1116,11 @@ mod tests {
                     assert_eq!(told.status, StatusCode::CONFLICT);
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
+                ACTIVATE => {
+                    let told = told.unwrap();
+                    assert_eq!(told.status, StatusCode::FORBIDDEN);
+                    assert_eq!(told.body["error"]["code"], "permission_required");
+                }
                 // No setting opens them.
                 PAUSE | RESUME | WITHDRAW_OFFER => {
                     let told = told.unwrap();
@@ -1100,7 +1136,7 @@ mod tests {
                 | DRAFT | CLAIM | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE
                 | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
                 | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
-                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY => {
+                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY | PUT_IN_FORCE => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

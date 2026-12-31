@@ -4713,6 +4713,8 @@ pub struct OrderDetail {
     pub payment_id: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
     pub cancelled_at: Option<String>,
+    /// Why it was cancelled, such as `support-cancel-order`.
+    pub cancellation_reason: Option<String>,
     pub self_service_cancellation_available: bool,
     /// `payment-pending`, `payment-unresolved`, `fulfillment-pending`, `fulfillment-started`,
     /// `shipment-cancelled` or `already-cancelled`.

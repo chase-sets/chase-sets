@@ -132,6 +132,13 @@ pub fn about(recorded: &Value) -> Option<[&str; 3]> {
     Some([sort, subject.as_str()?, recorded["policyKey"].as_str()?])
 }
 
+/// Why nobody agrees to anything as this user or in this account, with the code of that. None where they may.
+pub fn shared(user: &str, account: &str) -> Option<(&'static str, &'static str)> {
+    let is_shared = SHARED_USERS.contains(&user) || account == SHARED_ACCOUNT;
+    let why = "Shared platform principals cannot be Consent subjects.";
+    is_shared.then_some(("consent_shared_principal_forbidden", why))
+}
+
 /// A consent, as its stream says: `evolveConsent`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Consent {
@@ -183,9 +190,9 @@ impl Consent {
         const ANOTHER_ACCOUNT: &str = "consent_account_not_authorized";
         let [_, sort, user, account, ..] = self.told.as_ref()?;
         let is_for_account = sort == "account";
-        if SHARED_USERS.iter().any(|shared| user == shared) || account == SHARED_ACCOUNT {
-            let why = "Shared platform principals cannot be Consent subjects.";
-            Some(("consent_shared_principal_forbidden", why))
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        if let Some(refused) = shared(&text(user), &text(account)) {
+            Some(refused)
         } else if is_for_account && account != from {
             let why = "Account-scoped Consent must name the authoritative request Account.";
             Some((ANOTHER_ACCOUNT, why))
