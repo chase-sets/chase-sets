@@ -303,7 +303,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    services and resources are left to the TypeScript API.
 4. **A call** (`src/agent_tools/calls.rs`) goes the way of `callTool`: arguments are held to the tool's schema, a place
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
-   lists them. A tool is answered here only while the route that does the same is
+   lists them. A tool is answered here only while each route that it tells of is
    (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
    TypeScript API here too. Every other tool is sent on before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is

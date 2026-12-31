@@ -23,6 +23,7 @@ const fn tool(name: &'static str) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, RECOMMENDATIONS),
+        reads_too: &[],
     }
 }
 

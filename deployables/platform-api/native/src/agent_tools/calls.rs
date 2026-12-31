@@ -76,7 +76,12 @@ impl Here {
     }
 
     fn answers(&self, tool: &Tool) -> bool {
-        self.routes.contains(&tool.same_as)
+        let is_here = |route| self.routes.contains(route);
+        is_here(&tool.same_as)
+            && tool
+                .reads_too
+                .iter()
+                .all(|path| is_here(&(Method::GET, path)))
     }
 }
 
@@ -741,6 +746,12 @@ mod tests {
                 let mut rules = context.mount.rules.iter();
                 let rule = rules.find(|rule| (&rule.method, &rule.path) == (method, path));
                 let rule = rule.unwrap_or_else(|| panic!("{} is no route", tool.name));
+                for path in tool.reads_too {
+                    let mut rules = context.mount.rules.iter();
+                    let read = rules.find(|it| it.method == Method::GET && it.path == *path);
+                    let read = read.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!answers.stores(read), "{path} stores");
+                }
                 // Nobody gets by a tool what the route would refuse them.
                 let offer = catalog.offers().find(|offer| offer.name == tool.name);
                 let offer = offer.unwrap_or_else(|| panic!("{} is not let in", tool.name));
