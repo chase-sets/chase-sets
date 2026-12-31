@@ -604,7 +604,8 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
-            if rule.method != Method::GET {
+            // How the process is set up is stored nowhere.
+            if rule.method != Method::GET || rule.path == MODE {
                 continue;
             }
             let path = rule.path.replace("{id}", "pay_1");
@@ -613,6 +614,13 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             assert!(told.is_err(), "{}", rule.path);
         }
+    }
+
+    #[tokio::test]
+    async fn a_process_without_an_account_does_not_say_how_it_is_set_up() {
+        let told = asked(rule(MODE), MODE, "", "").await.unwrap();
+        assert_eq!(told.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(told.body["error"]["code"], mode::UNAVAILABLE);
     }
 
     #[tokio::test]
