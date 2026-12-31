@@ -1,0 +1,72 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Side } from "./databases";
+
+/** What both hosts send. They are nobody's. */
+export const scrydexKey = "scrydex-parity-key";
+export const scrydexTeam = "scrydex-parity-team";
+/** Whom the TypeScript API asks. */
+const provider = "https://api.scrydex.com";
+
+export type Asked = Readonly<{ path: string; accept: string | undefined; hasKey: boolean; hasTeam: boolean }>;
+/** No status means that nothing is answered at all. */
+export type Reply = Readonly<{ status?: number; headers?: Readonly<Record<string, string>>; text: string }>;
+
+export type Scrydex = Readonly<{
+  /** Where the native host asks. */
+  address: string;
+  /** What everybody is answered from now on. */
+  answer: (reply: Reply) => void;
+  /** What was asked since the last time. */
+  asked: (side: Side) => readonly Asked[];
+  close: () => Promise<void>;
+}>;
+
+/**
+ * Stands in for Scrydex on this machine, for each side under a path of its own. Nobody asks Scrydex itself while it
+ * does: whatever the TypeScript API asks there comes here.
+ */
+export async function startScrydex(): Promise<Scrydex> {
+  const asked = new Map<string, Asked[]>();
+  let reply: Reply = { status: 500, text: "{}" };
+  const server = createServer((request, response) => {
+    const [, side = "", ...path] = (request.url ?? "").split("/");
+    const { accept, "x-api-key": key, "x-team-id": team } = request.headers;
+    const one = { path: path.join("/"), accept, hasKey: key === scrydexKey, hasTeam: team === scrydexTeam };
+    asked.set(side, [...(asked.get(side) ?? []), one]);
+    const { status, headers, text } = reply;
+    // Late enough for others to ask meanwhile.
+    setTimeout(() => {
+      if (status === undefined) response.destroy();
+      else response.writeHead(status, { "content-type": "application/json", ...headers }).end(text);
+    }, 150).unref();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const address = (side: Side) => `http://127.0.0.1:${port}/${side}`;
+  const { fetch } = globalThis;
+  globalThis.fetch = async (input, init) => {
+    const { origin, pathname, search } = new URL(input instanceof Request ? input.url : input);
+    if (origin !== provider) return fetch(input, init);
+    if (input instanceof Request) throw new Error("Scrydex is asked by its address.");
+    return fetch(`${address("typescript")}${pathname}${search}`, init);
+  };
+  return {
+    address: `${address("native")}/account/v1`,
+    answer: (next) => {
+      reply = next;
+    },
+    asked: (side) => {
+      const since = asked.get(side) ?? [];
+      asked.delete(side);
+      return since;
+    },
+    close: async () => {
+      globalThis.fetch = fetch;
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    },
+  };
+}
