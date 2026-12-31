@@ -437,6 +437,7 @@ export function policyChanges(
     for (const door of doors) {
       await refused(bench, `${which}: changed before one out of force is shown, ${door}`, change(on), moved, door);
       await refused(bench, `${which}: made before one out of force is shown, ${door}`, next, moved, door);
+      await align(bench);
       const name = `${which}: one more out of force, ${door}`;
       const more = await compare.same(name, 201, post(bench, kind, { ...good(kind, 2_702 + made), ...ended }), {
         door,
