@@ -573,6 +573,7 @@ components:
         - "DATABASE_URL_COLLECTIONS"
         - "DATABASE_URL_IDENTITY"
         - "DATABASE_URL_NOTIFICATIONS"
+        - "DATABASE_URL_PAYMENTS"
         - "DATABASE_URL_PLATFORM_OPERATIONS"
         - "DATABASE_URL_SETTLEMENT"
     terminationGracePeriodSeconds: 60
