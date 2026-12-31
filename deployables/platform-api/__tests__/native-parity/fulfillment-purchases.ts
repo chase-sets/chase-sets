@@ -152,7 +152,7 @@ async function failing(bench: Bench, name: string, ask: Confirms, write: Caught,
   for (const drop of undo) await drop();
   acted(bench, name, acts);
 }
-const recorded: Caught = { table: operations, on: `BEFORE INSERT ON ${operations}`, when: "true" };
+export const recorded: Caught = { table: operations, on: `BEFORE INSERT ON ${operations}`, when: "true" };
 /** Confirms a review while no purchase can be stored, so that it is confirmed and nothing is bought. */
 async function confirmed(bench: Bench, name: string, body: Data, prices: number) {
   const ask = await reviews(bench, name, body, prices);
@@ -299,7 +299,7 @@ export async function differing(bench: Bench) {
   compare.note("what was not confirmed", rows.length ? `is stored ${rows.length} times` : null);
 }
 
-const refusing = (status: number, code = "ADDRESS.VERIFY.FAILURE") => ({
+export const refusing = (status: number, code = "ADDRESS.VERIFY.FAILURE") => ({
   status,
   body: { error: { code, message: `No ${addressWords}` } },
 });
@@ -621,7 +621,7 @@ export const lapses = (bench: Bench, order: string) =>
     `UPDATE ${operations} SET claim_expires_at = $2 WHERE subject_id = $1 AND claim_token IS NOT NULL`,
     [recordOf(order), ago(hour)],
   );
-const statusOf = async (bench: Bench, order: string) => {
+export const statusOf = async (bench: Bench, order: string) => {
   const { rows } = await bench.databases
     .on("native", context)
     .query<{ status: string }>(`SELECT status FROM ${operations} WHERE subject_id = $1`, [recordOf(order)]);
@@ -640,8 +640,8 @@ export const committed = (write: Caught): Caught => ({
   kind: "CONSTRAINT",
   on: `${write.on.replace("BEFORE", "AFTER")} DEFERRABLE INITIALLY DEFERRED`,
 });
-const shipped = updated("NEW.provider_shipment_id IS NOT NULL AND OLD.provider_shipment_id IS NULL");
-const invoking = updated("NEW.status = 'invoking' AND OLD.status = 'reserved'");
+export const shipped = updated("NEW.provider_shipment_id IS NOT NULL AND OLD.provider_shipment_id IS NULL");
+export const invoking = updated("NEW.status = 'invoking' AND OLD.status = 'reserved'");
 export const succeeded = updated("NEW.status = 'provider-succeeded' AND OLD.status = 'invoking'");
 export const applied = updated("NEW.status = 'effect-applied' AND OLD.status = 'provider-succeeded'");
 const kept = inserted("fulfillment.channel-postage-batch.confirmed");
@@ -805,9 +805,9 @@ export async function paid(bench: Bench) {
 }
 
 /** How often a purchase was taken up differs where a host died or many came at once. */
-const settled = (bench: Bench, order: string) =>
+export const settled = (bench: Bench, order: string) =>
   everywhere(bench, `UPDATE ${operations} SET lifecycle_generation = 0 WHERE subject_id = $1`, [recordOf(order)]);
-const holds = inserted("settlement.wallet.spend-hold-placed");
+export const holds = inserted("settlement.wallet.spend-hold-placed");
 export const charges = inserted("settlement.wallet.ledger-entry-posted");
 /** The host dies while the money is held or charged. It is held once and charged once. */
 export async function paidCut(bench: Bench) {
@@ -871,7 +871,9 @@ export async function unsold(bench: Bench) {
 }
 
 /** Everything stored is the same on both sides, no label was asked for twice, and no address is told to others. */
-export async function stored({ compare, databases, hosts, carriers, fixture }: Bench) {
+export const stored = (bench: Bench) => keeps(bench, "buy");
+/** The same where this was the way to buy. */
+export async function keeps({ compare, databases, hosts, carriers, fixture }: Bench, way: string) {
   const events = "to_jsonb(row) - 'global_position'";
   // The prices of an event are in the order they came.
   const quotes = `${events} || CASE WHEN event_type = 'fulfillment.channel-postage-review.quoted' THEN jsonb_build_object('payload',
@@ -906,7 +908,7 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
   }
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
-    ["what was exported", hosts.exported(), "/api/marketplace/account/sales/channel-postage/buy"],
+    ["what was exported", hosts.exported(), `/api/marketplace/account/sales/channel-postage/${way}`],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     for (const [n, secret] of [...fixture.secrets, seller, addressWords, "Main St", "Side St", "Shared St"].entries())

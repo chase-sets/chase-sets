@@ -23,8 +23,9 @@ export type Script = Readonly<Partial<Record<Act, Reply | ((sent: Parcel) => Rep
 export type Asked = Readonly<{ act: string; about: string; body: unknown }>;
 export type Carrier = Awaited<ReturnType<typeof startCarrier>>;
 
+type Address = Readonly<{ name?: string; street1?: string }>;
 type Parcel = Readonly<{
-  shipment?: Readonly<{ reference?: string; to_address?: Readonly<{ name?: string; street1?: string }> }>;
+  shipment?: Readonly<{ reference?: string; to_address?: Address; from_address?: Address }>;
   insurance?: string;
   rate?: Readonly<{ id?: string }>;
 }>;
@@ -43,9 +44,12 @@ const services = [
   service("Priority", "9.10"),
 ];
 
+/** The number that a name ends with. */
+const numberOf = (address?: Address) => /\d+$/u.exec(address?.name ?? "")?.[0];
+
 /**
  * Stands in for EasyPost on this machine. It sells whatever it is asked for unless its script says otherwise, and
- * calls a parcel by the number its recipient's name ends with, so both sides get the same names. Like EasyPost it
+ * calls a parcel by the number its recipient's name ends with, or its sender's, so both sides get the same names. Like EasyPost it
  * sells a shipment once, and tells what it sold, and how its refund stands, when it is asked for the shipment.
  */
 export async function startCarrier(mode: Mode, isLive = false) {
@@ -90,7 +94,8 @@ export async function startCarrier(mode: Mode, isLive = false) {
       const act = looks ? "look" : isKnown ? ((last as Act | undefined) ?? "rate") : null;
       let about = id ?? "";
       if (act === "rate") {
-        const parcel = /\d+$/u.exec(body?.shipment?.to_address?.name ?? "")?.[0] ?? "nobody";
+        const { to_address: to, from_address: from } = body?.shipment ?? {};
+        const parcel = numberOf(to) ?? numberOf(from) ?? "nobody";
         const time = (times.get(parcel) ?? 0) + 1;
         times.set(parcel, time);
         about = `eps_${parcel}_${time}`;

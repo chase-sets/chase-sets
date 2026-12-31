@@ -63,7 +63,7 @@ async function labelled(bench: Bench, name: string, record?: Data) {
   await confirms(bench, name, ask, "bought", sale(1));
 }
 /** What is sold although nobody hears of it, and what is not sold. */
-const [lost, failed] = [{ hangsUp: true }, { status: 500, body: "" }] as const;
+export const [lost, failed] = [{ hangsUp: true }, { status: 500, body: "" }] as const;
 /** An order whose label may have been bought. */
 async function unknown(bench: Bench, name: string, buy: Script["buy"], record?: Data) {
   await sells(bench, name, record);
@@ -181,7 +181,7 @@ export async function standing(bench: Bench) {
   }
 }
 
-const refunding = { look: 1, refund: 1 };
+export const refunding = { look: 1, refund: 1 };
 /** A label that goes back, with what the carrier says to it. Its order can have a new one from then on. */
 export async function voided(bench: Bench) {
   await opened(bench);
@@ -329,15 +329,15 @@ export async function asked(bench: Bench) {
 }
 
 const ofVoid = (when: string) => updated(`NEW.operation_kind = 'void-label' AND ${when}`);
-const begun: Caught = {
+export const begun: Caught = {
   table: operations,
   on: `BEFORE INSERT ON ${operations}`,
   when: "NEW.operation_kind = 'void-label'",
 };
-const givesUp = ofVoid("NEW.status = 'provider-succeeded' AND OLD.status = 'reserved'");
-const ends = ofVoid("NEW.status = 'effect-applied' AND OLD.status = 'provider-succeeded'");
-const finds = updated("NEW.status = 'provider-succeeded' AND OLD.status = 'ambiguous'");
-const expires = updated("NEW.status = 'ambiguous' AND OLD.status = 'invoking'");
+export const givesUp = ofVoid("NEW.status = 'provider-succeeded' AND OLD.status = 'reserved'");
+export const ends = ofVoid("NEW.status = 'effect-applied' AND OLD.status = 'provider-succeeded'");
+export const finds = updated("NEW.status = 'provider-succeeded' AND OLD.status = 'ambiguous'");
+export const expires = updated("NEW.status = 'ambiguous' AND OLD.status = 'invoking'");
 
 /** The host dies at each step. Whoever asks again goes on from there, and nothing is sold or refunded twice. */
 export async function cut(bench: Bench) {
@@ -474,7 +474,7 @@ export async function refunded(bench: Bench) {
   await does(bench, `check of ${gone}`, about(bench, "check", gone, gone), "checking", { look: 1 });
 }
 /** What was held ended by itself, and the rest went elsewhere. */
-async function everyHoldEnds(bench: Bench) {
+export async function everyHoldEnds(bench: Bench) {
   for (const side of sides)
     await bench.databases.on(side, "settlement").query(
       `UPDATE event_store_events SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb($2::text))

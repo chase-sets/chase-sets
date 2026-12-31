@@ -11,7 +11,8 @@ export const fulfillment: Subject = {
     fulfillment: [
       `SELECT ON fulfillment_shipment_pages, fulfillment_shipment_line_pages, fulfillment_shipment_exception_pages,
         fulfillment_shipment_conflict_pages, fulfillment_order_source_lines, fulfillment_account_pages,
-        fulfillment_return_shipment_operator_pages, fulfillment_unidentified_return_package_pages`,
+        fulfillment_return_shipment_operator_pages, fulfillment_unidentified_return_package_pages,
+        fulfillment_channel_package_pages`,
       `SELECT ON fulfillment_label_address_override_audit_pages, fulfillment_postage_label_operations,
         fulfillment_postage_provider_events, fulfillment_shipment_tenant_resolutions,
         fulfillment_payment_fraud_review_holds, fulfillment_channel_fulfillment_record_tenant_resolutions`,

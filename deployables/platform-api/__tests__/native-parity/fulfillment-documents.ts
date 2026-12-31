@@ -61,7 +61,7 @@ type Address = Readonly<Record<string, string | null | undefined>>;
 const senderOf = (name: string, { line1, line2, city, state, postalCode, country, ...from }: Address = shop) =>
   sha([recordOf(name), from.name, line1, line2 || null, city, state, postalCode, country]);
 /** `shipmentInputs` of the plan these orders are recorded with. */
-const inputsOf = (to: Address, from: Address = shop) => {
+export const inputsOf = (to: Address, from: Address = shop) => {
   const [sender, recipient] = [from, to].map(({ name, line1, line2, city, state, postalCode, country, phone }) => ({
     name,
     street1: line1,
