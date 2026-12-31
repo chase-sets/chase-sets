@@ -50,7 +50,7 @@ describe("A provider row the workbench cannot use", () => {
 
   it("is left out and logged while the other rows stay", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const profile = { ingestionUnitKey: unitKey, active: true, lifecycle: "active", languageOptions: ["ja"] } as const;
+    const profile = { ingestionUnitKey: unitKey, active: true, lifecycle: "active" as const, languageOptions: ["ja"] };
     const workset = sourceScopeWorksetFor({
       canManage: true,
       controlPlaneOverview: null,

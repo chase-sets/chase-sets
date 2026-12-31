@@ -52,12 +52,12 @@ describe("Scope Detail daily workbench location", () => {
     expect(url.searchParams.get("providerKey")).toBe("tcgdex");
   });
 
-  it("puts a name with line breaks or repeated spaces on one line, which the workbench accepts", () => {
-    const named = scope({ name: "Legacy\r\nof \t Destruction" });
+  it("joins a name with line breaks into one line, which the workbench accepts, and keeps other spaces", () => {
+    const named = scope({ name: "Legacy \r\n\n of  Destruction" });
     const address = new URL("https://admin.example/catalog/scopes/scope_expansion_paldean_fates?providerKey=tcgdex");
 
     const url = catalogScopeDetailDailyLocation(address, named);
-    expect(url.searchParams.get("expansionName")).toBe("Legacy of Destruction");
+    expect(url.searchParams.get("expansionName")).toBe("Legacy of  Destruction");
     expect(() => validatePrimaryWorkbenchRouteContext(parseCatalogPrimaryWorkbenchRouteContext(url))).not.toThrow();
 
     const form = new FormData();
