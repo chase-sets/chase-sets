@@ -13215,7 +13215,11 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
 async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     let pilot = Pilot::new().await;
     for (order, buyer, seller) in [
-        ("inquiry", "Your order goes on as usual. Any refund from us waits", "You can still ship. The bank’s question doesn’t take any money"),
+        (
+            "inquiry",
+            "Your order goes on as usual. Any refund from us waits",
+            "You can still ship. The bank’s question doesn’t take any money",
+        ),
         ("open", "Your bank decides how the dispute ends.", "don’t ship it yet."),
         ("won", "Your bank closed it without returning the money.", "you can now."),
         ("lost", "returned the disputed amount.", "don’t ship it."),
