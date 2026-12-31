@@ -543,7 +543,7 @@ async fn titled(caller: &crate::api::Caller<'_>, title: &str, card: &Card) -> Re
         let read = if readable { card_sets(caller, &found, title).await } else { None };
         readable = read.is_some();
         let sets = read.unwrap_or_default();
-        found.sort_by_key(|result| !card.of_year(result, &sets));
+        found.sort_by_key(|result| card.place(result, &sets));
         let (mut sure, mut parts) = (Vec::new(), Vec::new());
         for result in found.into_iter().map(|result| in_language(result, &sets)) {
             match card.is(&result, &sets) {

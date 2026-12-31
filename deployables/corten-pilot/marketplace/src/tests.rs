@@ -17642,6 +17642,11 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 { "catalogItemId": "cat_old", "title": "Gengar", "subtitle": "Diamond & Pearl #27", "slug": "old", "category": "singles" },
                 { "catalogItemId": "cat_new", "title": "Gengar", "subtitle": "Phantasmal Flames #27", "slug": "new", "category": "singles" },
             ], "count": 2 })).into_response(),
+            // One name, number and size in two sets, of which one has the other's name and more.
+            "q=mew%2011" => Json(json!({ "items": [
+                { "catalogItemId": "cat_classic", "title": "Mew", "subtitle": "Celebrations Classic Collection #11", "slug": "classic", "category": "singles" },
+                { "catalogItemId": "cat_party", "title": "Mew", "subtitle": "Celebrations #11", "slug": "party", "category": "singles" },
+            ], "count": 2 })).into_response(),
             "q=haunter%2027" => Json(json!({ "items": [{ "catalogItemId": "cat_en", "title": "Haunter", "subtitle": "30th Celebration #127", "slug": "en", "category": "singles" }], "count": 1 })).into_response(),
             q if q.contains("q=twilight") => Json(json!({ "items": [{ "catalogItemId": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "slug": "twilight-masquerade-etb", "category": "sealed" }], "count": 1 })).into_response(),
             // One card's two printings, one the catalog has no set for, and one whose subtitle says it.
@@ -17676,6 +17681,8 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 set("cat_flames", "en", "Phantasmal Flames", "pfl", Some(94), 2025),
                 set("cat_old", "en", "Diamond & Pearl", "dp", Some(130), 2007),
                 set("cat_new", "en", "Phantasmal Flames", "pfl", Some(94), 2025),
+                set("cat_classic", "en", "Celebrations Classic Collection", "cel:cc", Some(25), 2021),
+                set("cat_party", "en", "Celebrations", "cel", Some(25), 2021),
                 set("cat_prismatic", "en", "Prismatic Evolutions", "pre", None, 2025),
                 set("cat_ja", "ja", "バトルパートナーズ", "sv9", Some(100), 2025),
                 set("cat_en", "en", "30th Celebration", "cel", Some(128), 2026),
@@ -17683,7 +17690,7 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             ];
             let ids: Vec<&str> = asked["catalogItemIds"].split(',').collect();
             let items: Vec<_> = sets.into_iter().filter(|set| ids.contains(&set["catalog_item_id"].as_str().unwrap())).collect();
-            let named = ["Prismatic Evolutions", "Base Set"].into_iter().filter(|name| asked["title"].contains(name));
+            let named = ["Prismatic Evolutions", "Base Set", "Celebrations"].into_iter().filter(|name| asked["title"].contains(name));
             let title_sets: Vec<_> = named.map(|name| json!({ "name": name, "product_line_id": "ref_pokemon" })).collect();
             Some(Json(json!({ "items": items, "title_sets": title_sets })).into_response())
         }
@@ -38943,7 +38950,7 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
 }
 
 /// Titles whose set or language says which of the found cards they mean.
-const TITLES: [(&str, &str); 8] = [
+const TITLES: [(&str, &str); 9] = [
     ("buneary", "2025 Pokémon Prismatic Evolutions Buneary #083 Master Ball Reverse Holo PSA 10"),
     ("japanese", "2025 Pokémon JP Dudunsparce ex 120/100 SR SV9 Battle Partners – CGC 10"),
     ("other", "CGC 10 Gem Mint Flying Pikachu VMAX 024/028 Japanese 25th Anniversary Holo"),
@@ -38952,6 +38959,7 @@ const TITLES: [(&str, &str); 8] = [
     ("graded", "2024 PSA 9 Gengar 27/130"),
     ("plain", "Pokemon Gengar #027 PSA 9"),
     ("number", "Pokemon Haunter #027 PSA 9"),
+    ("longer", "2021 Pokemon Celebrations Mew 11/25 PSA 10"),
 ];
 
 /// Graded cards in a connection's eBay listings. `ebay_legacy` does not offer them, `ebay_down` cannot be read, and
@@ -39238,6 +39246,7 @@ async fn ebay_stock_suggests_the_card_of_the_set_and_language_a_title_says() {
         ("year", vec!["cat_new", "cat_old"], "Phantasmal Flames #27"),
         ("graded", vec!["cat_old"], "Diamond &amp; Pearl #27"),
         ("plain", vec!["cat_old", "cat_new"], "Phantasmal Flames #27"),
+        ("longer", vec!["cat_party", "cat_classic"], "Celebrations #11"),
         ("number", vec![], "We couldn’t find this card. Search by its name and number."),
     ] {
         pilot.stand.calls.lock().unwrap().clear();

@@ -246,9 +246,19 @@ impl Card {
         }
     }
 
+    /// Where a result goes among those the title can mean, the first the lowest: in the set the title names, then in
+    /// one it says another way, then of its year. A set with a longer name than the title's comes after it, as
+    /// Celebrations Classic Collection for Celebrations.
+    pub fn place(&self, found: &Suggestion, sets: &CardSets) -> [bool; 3] {
+        let set = sets.of(&found.catalog_item_id);
+        let named = set.is_some_and(|set| names_set(set, sets));
+        let said = set.is_some_and(|set| self.says_set(found, set, sets));
+        [!named, !said, !self.of_year(found, sets)]
+    }
+
     /// Whether a result's set came out in about the year the title begins with. This only puts a card before others:
     /// a title may begin with the year the card was graded or listed.
-    pub fn of_year(&self, found: &Suggestion, sets: &CardSets) -> bool {
+    fn of_year(&self, found: &Suggestion, sets: &CardSets) -> bool {
         let released = sets.of(&found.catalog_item_id).and_then(|set| set.release_year);
         self.year.zip(released).is_some_and(|(said, known)| said.abs_diff(known) <= 1)
     }
@@ -304,10 +314,7 @@ impl Card {
             let letters: String = number.chars().take_while(char::is_ascii_alphabetic).collect();
             letters.len() >= 2 && name.contains(&letters.to_lowercase())
         });
-        sets.title_sets.iter().any(|said| same_line(&said.product_line_id, set) && plain(&said.name) == name)
-            || self.says_code(found, set)
-            || (promo(&self.said) && promo(&name))
-            || numbered
+        names_set(set, sets) || self.says_code(found, set) || (promo(&self.said) && promo(&name)) || numbered
     }
 
     /// Whether the title says something a result's set is not. A title that says that set as well may have another
@@ -332,6 +339,12 @@ impl Card {
             !promo(&name) && self.said.windows(3).any(|words| words[0] == "black" && words[1] == "star" && promo(&words[2..]));
         !name.is_empty() && (another || star)
     }
+}
+
+/// Whether a title has the whole name of a result's set, and not only the start of it.
+fn names_set(set: &CardSet, sets: &CardSets) -> bool {
+    let name = plain(set.set_name.as_deref().unwrap_or_default());
+    sets.title_sets.iter().any(|said| same_line(&said.product_line_id, set) && plain(&said.name) == name)
 }
 
 /// Whether a set a title names is of a result's game: Legends is a word of many titles, and a set of one game.
@@ -564,6 +577,40 @@ mod tests {
         assert!(!of_year("2025 Gengar #27 PSA 9", Some(2007)));
         assert!(!of_year("2025 Gengar #27 PSA 9", None));
         assert!(!of_year("Gengar #27 PSA 9 2007", Some(2007)), "only a year at the start");
+    }
+
+    #[test]
+    fn the_set_a_title_names_comes_before_one_whose_name_goes_on() {
+        let set = |id: &str, name: &str, code: &str, year: u16| CardSet {
+            catalog_item_id: id.into(),
+            language_code: "en".into(),
+            set_name: Some(name.into()),
+            set_codes: vec![code.into()],
+            set_size: Some(25),
+            release_year: Some(year),
+            product_line_id: POKEMON.map(str::to_owned),
+        };
+        // Pairs the catalogs have. The longer name has the title's size and year, and the one it names another year.
+        for (named, longer) in [
+            ("Celebrations", "Celebrations Classic Collection"),
+            ("Crown Zenith", "Crown Zenith Galarian Gallery"),
+            ("Hidden Fates", "Hidden Fates: Shiny Vault"),
+            ("Base Set", "Base Set 2"),
+            ("Team Rocket", "Team Rocket Returns"),
+        ] {
+            let sets = CardSets {
+                items: vec![set("longer", longer, "lon", 2021), set("named", named, "nam", 1999)],
+                title_sets: vec![TitleSet { name: named.into(), product_line_id: POKEMON.map(str::to_owned) }],
+            };
+            let of = |id: &str| Suggestion { catalog_item_id: id.into(), ..result("Mew", Some("Set #11")) };
+            let card = Card::read(&format!("2021 Pokemon {named} Mew 11/25 PSA 10")).unwrap();
+            assert_eq!((card.is(&of("longer"), &sets), card.is(&of("named"), &sets)), (Match::Sure, Match::Sure), "{named}");
+            assert!(card.place(&of("named"), &sets) < card.place(&of("longer"), &sets), "{named}");
+            // One the title says by its code comes before one of its year.
+            let card = Card::read("2021 Pokemon Mew 11/25 NAM PSA 10").unwrap();
+            let sets = CardSets { title_sets: Vec::new(), ..sets };
+            assert!(card.place(&of("named"), &sets) < card.place(&of("longer"), &sets), "{named} by its code");
+        }
     }
 
     #[test]
