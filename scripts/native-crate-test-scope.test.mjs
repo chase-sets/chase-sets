@@ -283,14 +283,14 @@ describe("native crate test scope", () => {
     return JSON.parse(selected[index] ? many : few);
   };
   // Runs the job's own step with a cargo that names the crate it was asked to test and fails for the given ones.
-  const runPart = (selected, part, failing = []) => {
+  const runPart = (selected, part, failing = [], node = "") => {
     const bash =
       process.platform === "win32"
         ? path.resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
         : "bash";
     const { run } = testJob.steps.find((step) => step.name === "Test the selected native crates");
     const cargo = 'cargo() { echo "tested $3"; case " $FAILING " in *" $3 "*) return 101 ;; esac; }\n';
-    const { status, stdout, stderr } = spawnSync(bash, ["-c", cargo + run], {
+    const { status, stdout, stderr } = spawnSync(bash, ["-c", cargo + node + run], {
       cwd: repoRoot,
       encoding: "utf8",
       env: {
@@ -326,6 +326,11 @@ describe("native crate test scope", () => {
     expect([...first.tested, ...second.tested]).toEqual(crates);
     expect(second.status).toBe(0);
     for (const unknown of ["", "3/2"]) expect(runPart(crates, unknown)).toMatchObject({ status: 1, tested: [] });
+  });
+
+  it("fails the job when the list of crates breaks off", () => {
+    const node = "node() { echo " + crates[0] + "; return 1; }\n";
+    expect(runPart(crates, "1/2", [], node)).toMatchObject({ status: 1, tested: [] });
   });
 
   it("lets PR Required skip Native Crate Tests only for an empty selection", () => {

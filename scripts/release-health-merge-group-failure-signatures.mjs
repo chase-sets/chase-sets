@@ -128,7 +128,9 @@ export function buildDeliveryFailureSignature(input) {
   };
 }
 
-export function extractFailureSignatures(log, context = {}) {
+export function extractFailureSignatures(log, { ...context } = {}) {
+  const nativeCrates = isNativeCrateJob(context.jobName);
+  if (nativeCrates) context.jobName = NATIVE_CRATE_JOB;
   const step = context.stepName || "unknown-step";
   const failedStepOutput = failedStepOutputFromLog(log, context);
   const signature = (identity, evidence) => {
@@ -148,11 +150,9 @@ export function extractFailureSignatures(log, context = {}) {
       ...evidence,
     };
   };
-  const native = isNativeCrateJob(context.jobName) ? nativeCrateFailures(failedStepOutput) : [];
+  const native = nativeCrates ? nativeCrateFailures(failedStepOutput) : [];
   if (native.length > 0) {
-    return native.map(({ detail, ...identity }) =>
-      signature({ job: NATIVE_CRATE_JOB, ...identity }, { failureClass: "test", detail }),
-    );
+    return native.map(({ detail, ...identity }) => signature(identity, { failureClass: "test", detail }));
   }
   const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);

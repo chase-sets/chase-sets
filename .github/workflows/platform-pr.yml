@@ -302,11 +302,13 @@ jobs:
         run: |
           set -euo pipefail
           target="$RUNNER_TEMP/native-crate-tests"
-          mapfile -t crates < <(node ./scripts/lib/native-crate-test-scope.mjs part)
-          if [ "${#crates[@]}" -eq 0 ]; then
+          # Read into a variable first, so the job stops if the list could not be written in full.
+          selected="$(node ./scripts/lib/native-crate-test-scope.mjs part)"
+          if [ -z "$selected" ]; then
             echo "Native Crate Tests started without a crate to test." >&2
             exit 1
           fi
+          mapfile -t crates <<<"$selected"
           failed=()
           for crate in "${crates[@]}"; do
             echo "::group::$crate"
