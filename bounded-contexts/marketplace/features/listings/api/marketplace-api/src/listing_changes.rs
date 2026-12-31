@@ -169,6 +169,13 @@ pub enum Stop {
     Failed(Failed),
 }
 
+impl Stop {
+    /// Another writer was first, or the request that rests on the listing may have ended by now.
+    pub const fn is_passing(&self) -> bool {
+        matches!(self, Self::Overtaken | Self::Awaited(_))
+    }
+}
+
 impl From<Refused> for Stop {
     fn from(refused: Refused) -> Self {
         Self::Refused(refused)
@@ -274,7 +281,7 @@ async fn made(
     let done = loop {
         passes -= 1;
         match once(db, maker, &asked, id, &name.key, &attempt).await {
-            Err(Stop::Overtaken) if passes > 0 => {}
+            Err(stop) if passes > 0 && stop.is_passing() => {}
             done => break done?,
         }
     };

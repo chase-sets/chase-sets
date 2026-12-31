@@ -482,8 +482,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 30. A quantity is a whole number from 1 to 2,147,483,647, or `null`. Any other is 400 `listing_command_rejected`. More
     than there is in stock is 400 `listing_quantity_exceeds_stock`, and an item that is not in stock at all 400
     `inventory_item_not_found`. Units that are added at a fee the seller has not seen are 409 `fee_quote_stale`,
-    with the terms of now, also where they are too many, and 400 `listing_price_below_fee` where the terms of now
-    leave nothing of the price. A listing that sold every unit, or a card without its certificate's number, does not go on
+    with the terms of now, also where they are too many, and 400 `listing_price_below_fee` where the
+    fee would be more than the price. A listing that sold every unit, or a card without its certificate's number, does not go on
     sale: 409 `listing_quantity_sold` and `listing_certification_number_required`. One without the evidence the
     policy asks for is 409 `listing_evidence_incomplete`, and says what is missing. One whose rules cannot be told
     before more of its item is known is 409 `listing_item_details_loading`, and so is the number of its certificate.

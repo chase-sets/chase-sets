@@ -251,7 +251,7 @@ export async function quantitiesSet(bench: Bench) {
     const partly = await stocked(bench, 1, [onSale]);
     await changed(bench, by("fewer of one partly sold"), 3, put(partly, of(3)), done(partly, 3, set), there);
   }
-  // The highest price, and one the terms leave nothing of.
+  // The highest price, and one that is less than its fee.
   for (const [priceAmount, reason, status] of [
     ["9999999999.99", stale, 409],
     ["0.01", "listing_price_below_fee", 400],
@@ -514,8 +514,16 @@ export async function stockDecidedOn(bench: Bench) {
     ] as const) {
       const one = await stocked(bench, 9, told);
       const request = `a request before ${name}, ${here}`;
-      for (const open of await Promise.all(sides.map((side) => own.decide(bench, side, one, request)))) await open();
-      await changed(bench, `${name} after a request, ${here}`, count, post(bench, one, step, named(body)), {}, here);
+      const opening = await Promise.all(sides.map((side) => own.decide(bench, side, one, request)));
+      const ask = post(bench, one, step, named(body));
+      const lost = `${name} before anyone can say how a request ends, ${here}`;
+      // What is asked of its evidence is kept whether or not a listing goes on sale.
+      await storing(bench, lost, step === publish ? 1 : 0, () =>
+        refused(bench, lost, "listing_changed", ask, { ...conflict, door: here }),
+      );
+      await align(bench);
+      for (const open of opening) await open();
+      await changed(bench, `${name} after a request, ${here}`, count, ask, {}, here);
       await own.settled(bench, request, "ABORTED");
     }
   const one = await stocked(bench, 9, [onSale]);

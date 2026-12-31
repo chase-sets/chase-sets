@@ -374,7 +374,7 @@ impl New<'_> {
         loop {
             tries -= 1;
             match self.stored(attempt, &known).await {
-                Err(Stop::Overtaken) if tries > 0 => {}
+                Err(stop) if tries > 0 && stop.is_passing() => {}
                 done => return done,
             }
         }

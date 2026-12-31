@@ -153,7 +153,7 @@ impl Change<'_> {
             if let Some(last) = commands::stored_after_all(self.db, self.stream, &attempt).await {
                 return Ok(self.repeated(&asked, last));
             }
-            if stop != Stop::Overtaken || passes == 0 {
+            if passes == 0 || !stop.is_passing() {
                 return Err(stop);
             }
         }
@@ -346,7 +346,7 @@ impl Change<'_> {
             ];
             match self.store(&appends).await {
                 Ok(()) => return Ok(version + count),
-                Err(Stop::Overtaken) if tries > 0 => {}
+                Err(stop) if tries > 0 && stop.is_passing() => {}
                 Err(stop) => return Err(stop),
             }
         }
