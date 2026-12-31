@@ -587,7 +587,7 @@ describe("staging aggregate direct backend envelope", () => {
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
     // Staging hands the host nine long jobs and the ten dispatchers, which alone wait on another service, and
-    // production one long job.
+    // production eight long jobs.
     expect(input.productionNativeJobs).not.toMatch(/notification-dispatcher/u);
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
       /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
@@ -596,7 +596,10 @@ describe("staging aggregate direct backend envelope", () => {
     // The long ones pass one at a time, the widest being the lane that previews repricing policies, and a
     // dispatcher beside them.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(8);
-    // Production's works in Pricing alone.
+    // Production's open its own context's and control's, one job at a time.
+    expect(
+      input.productionNativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0),
+    ).toHaveLength(8);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps,settlement.liability-reconciliation", true)).toBe(0);

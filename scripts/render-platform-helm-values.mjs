@@ -503,8 +503,7 @@ export const doksStagingNativeProjectionGroups = [
   "account-closure",
   "magic-link-email",
 ];
-// The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
-// beyond those of the groups above.
+// The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
   "marketplace.seller-availability-restore-sweep",
   "marketplace.seller-away-window-start-sweep",
@@ -516,12 +515,6 @@ export const doksProductionNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
-];
-// Staging also hands the host the lane that previews repricing policies, the worker's other scheduled jobs that work on
-// the databases alone, and the dispatchers that send each context's email.
-export const doksStagingNativeJobs = [
-  ...doksProductionNativeJobs,
-  "job:pricing.repricing-dry-run-jobs.lane-1",
   "marketplace.managed-offer-work",
   "marketplace.managed-offer-recovery",
   "payments.refund-decisions",
@@ -542,6 +535,13 @@ export const doksStagingNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+];
+// Staging also hands the host the lane that previews repricing policies and the dispatchers that send each context's
+// email.
+export const doksStagingNativeJobs = [
+  ...doksProductionNativeJobs.flatMap((job) =>
+    job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
+  ),
   "auth.notification-dispatcher",
   "discovery.notification-dispatcher",
   "fulfillment.notification-dispatcher",
