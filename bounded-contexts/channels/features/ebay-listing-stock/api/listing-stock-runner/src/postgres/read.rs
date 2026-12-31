@@ -103,7 +103,7 @@ impl Reading<'_, '_, '_> {
                 return Ok((state, reservation.clone()));
             }
             let name = format!("stock:{}", state.scope.binding_id);
-            let reserved = reserve(handler, &name, READS_PER_DAY).await?;
+            let reserved = reserve(handler, &name, READS_PER_DAY, budget::CALLS).await?;
             claim.start_reading(handler, &reserved).await?;
             Ok((state, reserved))
         })
