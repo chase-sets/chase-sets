@@ -3,13 +3,13 @@
 
 use crate::{
     NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, checkouts,
-    files, holds, imports, items, listing_stock, location_changes, locations, new_items,
-    offline_sales, recovered, recovered_changes, restock, returned, seller_skus, stock_intake,
-    switching, switching_changes, turnaround,
+    files, holds, import_commits, import_creates, import_rows, imports, items, listing_stock,
+    location_changes, locations, new_items, offline_sales, recovered, recovered_changes, restock,
+    returned, seller_skus, stock_intake, switching, switching_changes, turnaround,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
-    Refusals, Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use http::Method;
@@ -42,6 +42,8 @@ const ATTEMPT: &str = "/api/inventory/mutation-attempts/{id}";
 const IMPORTS: &str = "/api/inventory/import-batches";
 const IMPORT_SOURCES: &str = "/api/inventory/import-batches/sources";
 const IMPORT: &str = "/api/inventory/import-batches/{id}";
+const IMPORT_COMMIT: &str = "/api/inventory/import-batches/{id}/commit";
+const IMPORT_ROW: &str = "/api/inventory/import-batches/{id}/rows/{rowId}/resolve";
 const IMPORT_JOB: &str = "/api/inventory/import-batches/jobs/{jobId}";
 const IMPORT_JOB_EVENTS: &str = "/api/inventory/import-batches/jobs/{jobId}/events";
 const IMPORT_TEMPLATE: &str = "/api/inventory/import-batches/templates/native-csv";
@@ -177,11 +179,19 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, SKU_FORM, STOCK_CHANGES),
             change(Method::POST, SKU_ANSWER, STOCK_CHANGES),
             change(Method::POST, SKU_IGNORE, STOCK_CHANGES),
+            change(Method::POST, IMPORTS, STOCK_CHANGES),
+            change(Method::POST, IMPORT_ROW, STOCK_CHANGES),
+            change(Method::POST, IMPORT_COMMIT, STOCK_CHANGES),
             change(Method::POST, SWITCHING, STOCK_CHANGES),
             change(Method::POST, ACTIVATE, STOCK_CHANGES),
             change(Method::POST, SELLER_SKUS, STOCK_CHANGES),
         ],
-        relayed: &[],
+        // A file that this host has no room for. The TypeScript API takes up to 18 MiB.
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: IMPORTS,
+            asked: Some(Asked::Larger(import_creates::LARGEST)),
+        }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "inventory-storage-location-projection": "inventory" "v1";
@@ -294,7 +304,7 @@ impl Routes {
         let dbs = [&self.db, &self.marketplace];
         // These go through a whole file. One that needs more than a request may have is left to the
         // TypeScript API as long as nothing of it is stored.
-        if [SWITCHING, ACTIVATE].contains(&rule.path) {
+        if [IMPORTS, IMPORT_ROW, IMPORT_COMMIT, SWITCHING, ACTIVATE].contains(&rule.path) {
             changes_only_databases();
         }
         match (&rule.method, rule.path) {
@@ -326,6 +336,9 @@ impl Routes {
             (&Method::POST, SKU_FORM) => channel_sku_changes::say(&self.db, call).await,
             (&Method::POST, SKU_ANSWER) => channel_sku_changes::answer(&self.db, call, &sku).await,
             (&Method::POST, SKU_IGNORE) => channel_sku_changes::ignore(&self.db, call, &sku).await,
+            (&Method::POST, IMPORTS) => import_creates::create(dbs, call).await,
+            (&Method::POST, IMPORT_ROW) => import_rows::resolve(dbs, call).await,
+            (&Method::POST, IMPORT_COMMIT) => import_commits::commit(dbs, call, &id).await,
             (&Method::POST, SWITCHING) => switching_changes::take(&self.db, call).await,
             (&Method::POST, ACTIVATE) => switching_changes::activate(&self.db, call).await,
             (&Method::POST, SELLER_SKUS) => seller_skus::resolve(&self.db, call).await,
@@ -379,7 +392,7 @@ mod tests {
         };
         let path = rule.path.split('/').map(|segment| match segment {
             "{id}" if rule.path == RELEASE => "hld_1",
-            "{id}" | "{itemId}" | "{jobId}" => ID,
+            "{id}" | "{itemId}" | "{jobId}" | "{rowId}" => ID,
             "{skuId}" => "77",
             segment => segment,
         });
@@ -414,6 +427,9 @@ mod tests {
             SKU_FORM,
             SKU_ANSWER,
             SKU_IGNORE,
+            IMPORTS,
+            IMPORT_ROW,
+            IMPORT_COMMIT,
             SWITCHING,
             ACTIVATE,
             SELLER_SKUS,
@@ -571,6 +587,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_row_is_corrected_only_by_all_of_a_named_fix() {
+        const FIX: &str = r#"{"catalogItemId":"cat_1","selectedOptions":[],"storageLocationId":"loc_1","expectedRowVersion":"2026-12-01T10:00:00.123456Z","expectedRowFingerprint":"native-csv|1"}"#;
+        const NO_FACT: &str = r#"{"catalogItemId":"cat_1","selectedOptions":[],"storageLocationId":"loc_1","expectedRowVersion":"","expectedRowFingerprint":"native-csv|1"}"#;
+        const TWICE: &str = r#"{"catalogItemId":"cat_1","selectedOptions":[{"dimensionId":"a","optionId":"1"},{"dimensionId":"a","optionId":"2"}],"storageLocationId":"loc_1","expectedRowVersion":"2026-12-01T10:00:00.123456Z","expectedRowFingerprint":"native-csv|1"}"#;
+        let rule = rule(IMPORT_ROW);
+        for (body, named, code) in [
+            ("{", Some(ID), "invalid_resolve_request"),
+            ("{}", Some(ID), "invalid_resolve_request"),
+            (FIX, None, "invalid_resolve_request"),
+            (FIX, Some("again"), "invalid_resolve_request"),
+            // What is wrong with the fix is told before what is wrong with its name.
+            (NO_FACT, None, "missing_row_facts"),
+            (TWICE, Some(ID), "validation_failed"),
+        ] {
+            let refused = sent(rule, "", holding(body), named).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(refused.body["error"]["code"], code, "{body}");
+        }
+        let made = sent(rule, "", holding(FIX), Some(ID)).await;
+        assert!(made.is_err_and(|failed| failed != unhandled()));
+    }
+
+    #[tokio::test]
     async fn a_record_is_a_file_with_a_name() {
         let mut rules = CONTEXT.mount.rules.iter();
         let taking = rules.find(|rule| rule.method != Method::GET && rule.path == SWITCHING);
@@ -607,6 +646,22 @@ mod tests {
         let whole = r#"{"runId":"a","oldWriterStopped":true}"#;
         let made = sent(rule(ACTIVATE), "", holding(whole), None).await;
         assert!(made.is_err_and(|failed| failed != unhandled()));
+    }
+
+    #[tokio::test]
+    async fn a_file_is_put_into_stock_only_by_a_named_attempt() {
+        let rule = rule(IMPORT_COMMIT);
+        for named in [None, Some("again")] {
+            let refused = sent(rule, "", holding("{}"), named).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+            assert_eq!(refused.body["error"]["code"], "validation_failed");
+            assert_eq!(refused.body["error"]["message"], import_commits::NO_NAME);
+        }
+        // Nothing of the body is looked at.
+        for body in ["{", "", "[1]"] {
+            let made = sent(rule, "", holding(body), Some(ID)).await;
+            assert!(made.is_err_and(|failed| failed != unhandled()), "{body}");
+        }
     }
 
     #[tokio::test]
