@@ -170,7 +170,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT ON channels_connection_facts,channels_connection_publication_settings,channels_listing_publication_facts,
           channels_seller_availability_facts,channels_inventory_item_facts,channels_inventory_hold_facts,
           channels_catalog_item_category_facts,channels_external_catalog_item_reference_facts,
-          channels_external_product_reference_facts,channels_channel_listing_links,platform_policy_documents TO desired_target_writer;
+          channels_external_product_reference_facts,channels_channel_listing_links,platform_policy_documents,
+          channel_inventory_snapshots,channel_inventory_snapshot_rows TO desired_target_writer;
         GRANT SELECT (binding_id,account_id,current_connection_id) ON channels_ebay_seller_bindings TO desired_target_writer;
         GRANT SELECT (connection_id,account_id,setup_generation) ON channels_ebay_seller_setup TO desired_target_writer;
         GRANT SELECT (binding_id,connection_id,account_id,state) ON channels_ebay_listing_checks TO desired_target_writer;
@@ -1167,7 +1168,7 @@ it.skipIf(!config)(
         await marketplace("l-a", "operator-unlisted");
         await availability("enabled");
         await availability("enabled", 7);
-        await catalog("catalog-unknown", "external-product-reference-linked");
+        await catalog("catalog-idle", "external-product-reference-linked");
         await catalog("catalog-1", "external-product-reference-unlinked");
         await inventory("hold.expired", { holdId: "hold-unknown" });
         await inventory("hold.consumed", {});
@@ -1227,7 +1228,9 @@ it.skipIf(!config)(
         note("k-current", await probe({ step: "recover" }));
         console.info("k: a replay appends what the incumbent's does");
 
-        // A change waits for the group that writes it down, and records nothing meanwhile.
+        // A change waits for the group that writes it down, and records nothing meanwhile. Nobody
+        // who sells this item has a channel, so its changes ask for no run.
+        await listed("l-idle", { account_id: "account-idle", catalog_item_id: "catalog-idle" });
         const head = async (stream: string) => {
           for (const db of [sources.marketplace, sources.catalog, sources.inventory, native]) {
             const [found] = await all(
@@ -1254,17 +1257,17 @@ it.skipIf(!config)(
         await listed("l-a", { price_amount: "32" });
         await marketplace("l-a", "price-updated");
         await waits("m-marketplace", factsKeys[0], "marketplace.listing-l-a");
-        await catalog("catalog-unknown", "category-assigned");
-        await waits("m-catalog", factsKeys[1], "catalog.item-catalog-unknown");
+        await catalog("catalog-idle", "category-assigned");
+        await waits("m-catalog", factsKeys[1], "catalog.item-catalog-idle");
         await inventory("item.adjusted", { itemId: "item-l-a" });
         await waits("m-inventory", factsKeys[2], "inventory.fixture-item.adjusted");
         await configured("a2");
         await waits("m-channels", factsKeys[3], "channels.channel-publication-configuration-a2");
         // An import can keep one source waiting for as long as it runs. What the later ones say is
         // applied meanwhile, by either runtime and also when the other had the pass before.
-        await catalog("catalog-unknown", "category-assigned");
-        await written(factsKeys[1], (await head("catalog.item-catalog-unknown")) - 1);
-        for (const left of [3, 2, 1]) {
+        await catalog("catalog-idle", "category-assigned");
+        await written(factsKeys[1], (await head("catalog.item-catalog-idle")) - 1);
+        const goesOn = async (tag: string, left: number) => {
           await stocked("item-l-a", left);
           await inventory("item.adjusted", { itemId: "item-l-a" });
           const applied = [0, 0, 0, 0];
@@ -1277,11 +1280,35 @@ it.skipIf(!config)(
             if (i < 5) await incumbentPass.catch((error) => expect(String(error)).toContain("has not applied "));
             else await expect(incumbentPass).rejects.toThrow("has not applied ");
           }
-          note("m-goes-on-" + left, applied.join(",") + " | " + (await news()));
+          note(tag, applied.join(",") + " | " + (await news()));
           await parity();
           await expect(ts(native, control)).rejects.toThrow("has not applied ");
           await parity();
-        }
+        };
+        await goesOn("m-goes-on", 3);
+        await goesOn("m-goes-on-again", 2);
+        // Handed back with changes left to apply, and taken over again.
+        await stocked("item-l-a", 3);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        const untilItWaits = async (db: typeof native, c: typeof control) => {
+          let passes = 0;
+          for (; passes < 20; passes++) {
+            const waited = await ts(db, c).then(
+              () => "",
+              (error: unknown) => String(error),
+            );
+            if (!waited) continue;
+            expect(waited).toContain("has not applied ");
+            break;
+          }
+          expect(passes).toBeGreaterThan(0);
+          expect(passes).toBeLessThan(20);
+        };
+        await untilItWaits(native, control);
+        await untilItWaits(inc, otherControl);
+        note("m-handed-back", await news());
+        await parity();
+        await goesOn("m-taken-over", 1);
         await written(factsKeys[1], everything);
         await both("m-went-on");
         // What the group appends itself, and an eBay listing fact, wait for nothing.
@@ -1295,21 +1322,23 @@ it.skipIf(!config)(
         console.info("m: a change waits for the group that writes it down");
 
         // A rebuild replays the other sources while one waits, and completes only once none does.
-        await catalog("catalog-unknown", "category-assigned");
-        await written(factsKeys[1], (await head("catalog.item-catalog-unknown")) - 1);
+        await catalog("catalog-idle", "category-assigned");
+        await written(factsKeys[1], (await head("catalog.item-catalog-idle")) - 1);
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
         const heldOpen = async (tag: string) => {
-          note(tag, (await recoverUntilSettled()) + " | " + (await news()));
-          note(tag + "-incumbent", await incumbentSync());
+          note(tag, await recoverUntilSettled());
+          note(tag + "-incumbent", (await incumbentSync()).replace(/evt_\w+/u, "it"));
           for (const db of [native, inc])
             expect(await generation(db)).toMatchObject({ state: "rebuilding", rebuilding: true });
           await parity();
         };
         await heldOpen("p-waits");
+        await news();
         await stocked("item-l-a", 2);
         await inventory("item.adjusted", { itemId: "item-l-a" });
         await heldOpen("p-goes-on");
+        note("p-sent", await news());
         await written(factsKeys[1], everything);
         note("p-completes", await recoverUntilSettled());
         note("p-completes-incumbent", await incumbentSync());
@@ -1433,6 +1462,174 @@ it.skipIf(!config)(
           enqueued(2),
         ]);
         console.info("o: a listing or run another change got to first is decided again");
+
+        // A Catalog Item nobody sells asks for nothing, so its changes don't wait. A listing of one
+        // waits for them instead, and meanwhile a channel shows no more of it than it did.
+        const catalogUpTo = (position: number) => written(factsKeys[1], position);
+        /** What the group that writes a listing's creation down keeps of it. */
+        const creationWritten = async (listing: string) => {
+          const [event] = await all(
+            sources.marketplace,
+            "SELECT event_id,global_position FROM event_store_events WHERE stream_id=$1 AND stream_version=1",
+            ["marketplace.listing-" + listing],
+          );
+          await onBoth(
+            `INSERT INTO event_subscription_applications
+              (projection_key,event_id,stream_id,stream_version,global_position,event_type,status,started_at,updated_at)
+              VALUES ($1,$2,$3,1,$4,'marketplace.listing.created','applied',now(),now())`,
+            [factsKeys[0], event!.event_id, "marketplace.listing-" + listing, event!.global_position],
+          );
+        };
+        /** Catalog changes an item before a seller lists it, and only the listing is written down. */
+        const listedEarly = async (listing: string, item: string, over: Record<string, unknown> = {}) => {
+          const before = await head("catalog.item-catalog-idle");
+          await catalogUpTo(before);
+          await catalog(item, "category-assigned");
+          await both("w-passed-" + listing);
+          await listed(listing, { account_id: "account-w", catalog_item_id: item, ...over });
+          await stocked("item-" + listing, 4, { account_id: "account-w" });
+          await marketplace(listing, "created", { listingId: listing });
+          await creationWritten(listing);
+        };
+        /** Passes of both while a source waits, until nothing else is left. */
+        const meanwhile = async (tag: string) => {
+          const applied = [0, 0, 0, 0];
+          for (let i = 0; i < 7; i++) {
+            const receipt = await probe();
+            const members = tally(receipt, "waiting");
+            if (!members) throw new Error(tag + ": " + receipt);
+            members.forEach(([processed], n) => (applied[n]! += processed));
+            const incumbentPass = ts();
+            const waiting = /has not applied |is too far behind to tell /u;
+            if (i < 6) await incumbentPass.catch((error) => expect(String(error)).toMatch(waiting));
+            else await expect(incumbentPass).rejects.toThrow(waiting);
+          }
+          note(tag, applied.join(",") + " | " + (await news()));
+          await parity();
+        };
+        const sold = async (tag: string, listing: string, left: number, look = meanwhile) => {
+          await stocked("item-" + listing, left, { account_id: "account-w" });
+          await inventory("item.adjusted", { itemId: "item-" + listing });
+          await look(tag);
+        };
+        await connected("w", { account_id: "account-w" });
+        await settings("w", { category_allowlist: '["allowed"]' });
+        await listedEarly("l-w", "catalog-w");
+        await meanwhile("w-waits");
+        await sold("w-unlinked", "l-w", 3);
+        await referenced("catalog-w", "row:w");
+        await categorized("catalog-w", "left-out");
+        await catalogUpTo(everything);
+        await both("w-created");
+        // The facts start again from the first event, but what this item needs is still there.
+        await catalogUpTo(0);
+        await settings("w");
+        await listed("l-known", { account_id: "account-w", catalog_item_id: "catalog-w" });
+        await stocked("item-l-known", 1, { account_id: "account-w" });
+        await marketplace("l-known", "created", { listingId: "l-known" });
+        await both("w-known");
+        console.info("w: a new listing waits for the changes of its own card that nobody waited for");
+
+        // One the seller already had there, first as the channel shows it, then as it was last sent.
+        await onBoth(
+          `INSERT INTO channel_inventory_snapshots (snapshot_id,snapshot_generation,connection_id,provider_key,surface,
+              parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
+            SELECT 'snapshot-'||n,n,'w','tcgplayer',CASE n WHEN 3 THEN 'staged' ELSE 'live' END,1,'unverified',now(),now(),'ingest'
+            FROM generate_series(1,3) AS n`,
+        );
+        await onBoth(
+          `INSERT INTO channel_inventory_snapshot_rows (snapshot_id,snapshot_generation,connection_id,provider_key,surface,
+              external_key,condition_text,total_quantity,pending_quantity_delta,price_amount_text,price_amount_minor,currency,
+              reference_columns,row_number,ingested_at,captured_at,captured_at_source)
+            SELECT 'snapshot-'||n,n,'w','tcgplayer',CASE n WHEN 3 THEN 'staged' ELSE 'live' END,'product:1','Near Mint',
+              CASE n WHEN 2 THEN 5 ELSE 9 END,0,'11.11',CASE n WHEN 2 THEN 1111 ELSE 9999 END,'USD','{}',2,now(),now(),'ingest'
+            FROM generate_series(1,3) AS n`,
+        );
+        const manages = (listing: string, externalListingId: string) => {
+          const channelListingId = deriveChannelListingId("w", listing);
+          return channels("channels.channel-listing-" + channelListingId, "channel-listing.existing-managed", {
+            connectionId: "w",
+            channelListingId,
+            listingId: listing,
+            inventoryItemId: "item-" + listing,
+            externalListingId,
+            externalOfferId: null,
+          });
+        };
+        await listedEarly("l-row", "catalog-row");
+        await manages("l-row", "tcgplayer:9:product:1:9:Near Mint");
+        await sold("w-row-more", "l-row", 6);
+        await sold("w-row-same", "l-row", 5);
+        await sold("w-row-fewer", "l-row", 4);
+        await listed("l-row", { account_id: "account-w", catalog_item_id: "catalog-row", price_amount: "30" });
+        await sold("w-row-price", "l-row", 4);
+        await sold("w-row-fewer-again", "l-row", 3);
+        await reported("w", "l-row", { kind: "succeeded", externalListingId: "tcgplayer:9:product:1:9:Near Mint" });
+        await sold("w-row-more-again", "l-row", 6);
+        // A category that is refused keeps a lower quantity from no channel, and ends nothing yet.
+        await settings("w", { category_allowlist: "[]" });
+        await sold("w-row-refused", "l-row", 3);
+        await sold("w-row-refused-fewer", "l-row", 2);
+        await settings("w");
+        await sold("w-row-gone", "l-row", 0);
+        await sold("w-row-back", "l-row", 1);
+        await categorized("catalog-row", "allowed");
+        await catalogUpTo(everything);
+        await both("w-row-created");
+        // One the export doesn't name goes out as it is, and a paused connection ends it.
+        await listedEarly("l-unnamed", "catalog-unnamed");
+        await manages("l-unnamed", "tcgplayer:9:product:2:0:");
+        await sold("w-unnamed", "l-unnamed", 4);
+        await connected("w", { account_id: "account-w", status: "disconnected" });
+        await sold("w-disconnected", "l-unnamed", 4);
+        await connected("w", { account_id: "account-w" });
+        await catalogUpTo(everything);
+        await both("w-unnamed-created");
+        console.info("w: a listing a channel has only goes down while its creation waits");
+
+        // The facts have stopped on the card, so the new listing stops too until both are retried.
+        const stoppedOn = (state: string, position: number) =>
+          onBoth(
+            `INSERT INTO event_projection_blocked_streams (projection_key,stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,state,updated_at)
+              VALUES ($1,'catalog.item-catalog-stopped',$2,1,$2,$3,now())
+              ON CONFLICT (projection_key,stream_id) DO UPDATE SET state=EXCLUDED.state`,
+            [factsKeys[1], position, state],
+          );
+        await listedEarly("l-stopped", "catalog-stopped");
+        await stoppedOn("blocked", await head("catalog.item-catalog-stopped"));
+        await catalogUpTo(everything);
+        await both("w-stopped");
+        await sold("w-stopped-unlinked", "l-stopped", 3, both);
+        await manages("l-stopped", "tcgplayer:9:product:1:9:Near Mint");
+        await sold("w-stopped-fewer", "l-stopped", 2, both);
+        await sold("w-stopped-more", "l-stopped", 9, both);
+        const ofStopped = { retry: "marketplace.listing-l-stopped", checkpoint: keys[0] };
+        note("w-retry", await probe(ofStopped));
+        note("w-retry-incumbent", await retryIncumbent(keys[0], ofStopped.retry));
+        await parity();
+        await stoppedOn("resolved", 0);
+        note("w-resolved", await probe(ofStopped));
+        note("w-resolved-incumbent", await retryIncumbent(keys[0], ofStopped.retry));
+        note("w-composed", await news());
+        await both("w-stopped-after");
+
+        // Where the ledger no longer reaches back to what the facts have written down, an item
+        // without any may have had a change.
+        await catalogUpTo(await head("catalog.item-catalog-idle"));
+        for (const item of ["catalog-trimmed", "catalog-later"]) await catalog(item, "category-assigned");
+        await both("w-passed-both");
+        await onBoth("DELETE FROM event_subscription_applications WHERE projection_key=$1 AND global_position<=$2", [
+          keys[1],
+          await head("catalog.item-catalog-trimmed"),
+        ]);
+        await listed("l-trimmed", { account_id: "account-w", catalog_item_id: "catalog-trimmed" });
+        await stocked("item-l-trimmed", 1, { account_id: "account-w" });
+        await marketplace("l-trimmed", "created", { listingId: "l-trimmed" });
+        await meanwhile("w-trimmed");
+        await referenced("catalog-trimmed", "row:trimmed");
+        await both("w-trimmed-known");
+        await catalogUpTo(everything);
+        console.info("w: a new listing stops with its card's facts, and waits where the ledger can't tell");
 
         // What the incumbent refuses quarantines the fact's stream until it is corrected.
         await listed("l-bad", { selected_option_key: "not:derived" });
@@ -1600,12 +1797,21 @@ const RECEIPTS = [
   "m-inventory-written=0,0,1,4 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; complete 1; complete 1",
   "m-channels=0,0 0,0 0,0 0,0",
   "m-channels-written=0,0,0,3 | run a2/connection:a2; complete 2",
-  "m-goes-on-3=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
-  "m-goes-on-2=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x2; complete 1; complete 1",
-  "m-goes-on-1=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x1; complete 1; complete 1",
+  "m-goes-on=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
+  "m-goes-on-again=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x2; complete 1; complete 1",
+  "m-handed-back=run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
+  "m-taken-over=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x1; complete 1; complete 1",
   "m-went-on=0,1,0,0 | ",
   "m-own=1,0,1,8 | update l-a 3300x1; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run gone/connection:gone; complete 1; complete 1; complete 0",
-  "m-later=1,0,0,1 | update l-a 3400x1",
+  "p-waits=reset,replayed,recovery waits",
+  "p-waits-incumbent=channel-catalog-publication-facts has not applied catalog.catalog-item.category-assigned it yet.",
+  "p-goes-on=replayed,recovery waits",
+  "p-goes-on-incumbent=channel-catalog-publication-facts has not applied catalog.catalog-item.category-assigned it yet.",
+  "p-sent=run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3300x2; complete 1; complete 1",
+  "p-completes=completed",
+  "p-completes-incumbent=completed",
+  "p-after=0,0,0,0 | ",
+  "m-later=1,0,0,1 | update l-a 3400x2",
   "m-stopped=2,0,0,2 blocked 1,0,0,0 | publish l-lane 500x2; publish l-lane 500x2",
   "m-stopped-goes-on=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x2; complete 1; complete 1",
   "m-stopped-goes-on-again=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x1; complete 1; complete 1",
@@ -1619,6 +1825,41 @@ const RECEIPTS = [
   "o-listing-again=0,0,0,0 | update l-a 3600x1",
   "o-run=0,0 0,0 0,0 1,0",
   "o-run-again=0,0,0,3 | run a2/connection:a2; run a2/connection:a2; restart; complete 2",
+  "w-passed-l-w=0,1,0,0 | ",
+  "w-waits=0,0,0,0 | ",
+  "w-unlinked=0,0,1,2 | run w/inventory-item:item-l-w; complete 1",
+  "w-created=1,0,0,0 | blocked l-w category-not-allowed",
+  "w-known=1,0,0,1 | publish l-known 2000x1",
+  "w-passed-l-row=0,1,0,0 | ",
+  "w-row-more=0,0,1,2 | run w/inventory-item:item-l-row; complete 1",
+  "w-row-same=0,0,1,2 | run w/inventory-item:item-l-row; complete 1",
+  "w-row-fewer=0,0,1,3 | run w/inventory-item:item-l-row; update l-row 1111x4; complete 1",
+  "w-row-price=0,0,1,2 | run w/inventory-item:item-l-row; complete 1",
+  "w-row-fewer-again=0,0,1,3 | run w/inventory-item:item-l-row; update l-row 1111x3; complete 1",
+  "w-row-more-again=0,0,1,2 | run w/inventory-item:item-l-row; complete 1",
+  "w-row-refused=0,0,1,2 | run w/inventory-item:item-l-row; complete 1",
+  "w-row-refused-fewer=0,0,1,3 | run w/inventory-item:item-l-row; update l-row 1111x2; complete 1",
+  "w-row-gone=0,0,1,3 | run w/inventory-item:item-l-row; delist l-row 1111x3 sold-out; complete 1",
+  "w-row-back=0,0,1,2 | run w/inventory-item:item-l-row; complete 1",
+  "w-row-created=1,0,0,1 | update l-row 3000x1",
+  "w-passed-l-unnamed=0,1,0,0 | ",
+  "w-unnamed=0,0,1,3 | run w/inventory-item:item-l-unnamed; update l-unnamed 2000x4; complete 1",
+  "w-disconnected=0,0,1,2 | run w/inventory-item:item-l-unnamed; blocked l-unnamed connection-not-active; complete 1",
+  "w-unnamed-created=1,0,0,1 | update l-unnamed 2000x4",
+  "w-passed-l-stopped=0,1,0,0 | ",
+  "w-stopped=1,0,0,0 blocked 1,0,0,0 | ",
+  "w-stopped-unlinked=0,0,1,2 blocked 1,0,0,0 | run w/inventory-item:item-l-stopped; complete 1",
+  "w-stopped-fewer=0,0,1,3 blocked 1,0,0,0 | run w/inventory-item:item-l-stopped; update l-stopped 1111x2; complete 1",
+  "w-stopped-more=0,0,1,2 blocked 1,0,0,0 | run w/inventory-item:item-l-stopped; complete 1",
+  "w-retry=still blocked",
+  "w-retry-incumbent=still-blocked",
+  "w-resolved=resolved",
+  "w-resolved-incumbent=resolved",
+  "w-composed=update l-stopped 2000x9",
+  "w-stopped-after=0,0,0,1 | ",
+  "w-passed-both=0,2,0,0 | ",
+  "w-trimmed=0,0,0,0 | ",
+  "w-trimmed-known=1,0,0,1 | publish l-trimmed 2000x1",
   "l=2,0,0,0 blocked 1,0,0,0 | ",
   "l-blocked=marketplace.listing-l-bad:blocked:1",
   "l-retry=still blocked",
