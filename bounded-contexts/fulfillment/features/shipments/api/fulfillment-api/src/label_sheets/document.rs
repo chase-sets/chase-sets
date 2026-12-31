@@ -439,8 +439,8 @@ impl<'a> Document<'a> {
         members.sort_unstable();
         let source = u32::try_from(self.packed.len() + 1).ok()?;
         for (place_of, (from, id)) in members.iter().enumerate() {
-            let behind = members[place_of..].iter().map(|(at, _)| *at);
-            let to = behind.skip_while(|at| at <= from).next();
+            let mut behind = members[place_of..].iter().map(|(at, _)| *at);
+            let to = behind.find(|at| at > from);
             let to = to.unwrap_or(said.len()).min(said.len());
             if *from < to {
                 let said = place(source, *from, to);
