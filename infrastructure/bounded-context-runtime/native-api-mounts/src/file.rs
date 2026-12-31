@@ -45,12 +45,13 @@ impl Rest {
     }
 }
 
-/// What a caller saves under a name.
+/// What a caller saves under a name, or looks at.
 pub struct File {
     /// Its `Content-Type`.
     pub media: &'static str,
-    /// As it stands between the quotes of `Content-Disposition`.
-    pub name: String,
+    /// As it stands between the quotes of `Content-Disposition`. None for one that is not to be saved,
+    /// which goes out without that header.
+    pub name: Option<String>,
     /// All of it when there is no `rest`.
     pub first: Bytes,
     pub rest: Option<Rest>,
@@ -61,8 +62,16 @@ pub struct File {
 impl File {
     pub fn whole(media: &'static str, name: impl Into<String>, bytes: impl Into<Bytes>) -> Self {
         Self {
+            name: Some(name.into()),
+            ..Self::shown(media, bytes)
+        }
+    }
+
+    /// One a page shows, such as a picture.
+    pub fn shown(media: &'static str, bytes: impl Into<Bytes>) -> Self {
+        Self {
             media,
-            name: name.into(),
+            name: None,
             first: bytes.into(),
             rest: None,
             held: 0,
@@ -86,7 +95,7 @@ impl File {
         let (first, rest) = Rest::new(from, make).next().await?;
         Ok(Self {
             media,
-            name: name.into(),
+            name: Some(name.into()),
             first,
             rest,
             held: 0,
