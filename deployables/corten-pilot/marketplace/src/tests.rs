@@ -27429,12 +27429,14 @@ async fn starting_a_payment_for_orders_that_have_one_links_to_it() {
         assert!(page.contains(says), "{ids}: {page}");
         assert!(!page.contains(ACTIVE_PAYMENT) && !page.contains("Payment creation"), "{ids}: {page}");
         assert_eq!(hrefs(&html, link).first(), Some(&to), "{ids}: {html}");
+        // Nor does the page offer to pay again below that.
+        assert!(!page.contains("Continue to payment") && !html.contains("payment_method_category"), "{ids}: {page}");
     }
     // The provider refused and made no payment, so the buyer can pay again at once.
     let (_, _, html) = pilot.send(post("/account/payments/new", "payer", &start("ord_unmade"), false)).await;
     let page = text(&html);
     assert!(page.contains("Your payment didn’t go through and nothing was charged. Try again, or pay another way."), "{page}");
-    assert!(!page.contains("Payment creation"), "{page}");
+    assert!(page.contains("Continue to payment") && !page.contains("Payment creation"), "{page}");
 
     // A guest who retries a payment that a newer one replaced reads the same words.
     let (status, _, html) =
