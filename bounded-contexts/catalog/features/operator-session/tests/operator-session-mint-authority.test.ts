@@ -73,6 +73,28 @@ it("does not treat an absent or throwing catalog authority as a mint grant", asy
   }
 });
 
+it("returns 503 for a returned unavailable authority decision", async () => {
+  const fake = pool();
+  const services = createOperatorSessionGrants(fake.value, {
+    forActor: vi.fn(async () => ({ kind: "denied" as const, reason: "authority-unavailable" as const })),
+    forGrantCreator: vi.fn(),
+  });
+  const response = await services.execute("mint", request(), actor);
+  expect(response.status).toBe(503);
+  expect(fake.state.inserts).toBe(0);
+});
+
+it.each([undefined, { kind: "unexpected" }])("returns 503 for an unreadable authority decision: %j", async (decision) => {
+  const fake = pool();
+  const services = createOperatorSessionGrants(fake.value, {
+    forActor: vi.fn(async () => decision as never),
+    forGrantCreator: vi.fn(),
+  });
+  const response = await services.execute("mint", request(), actor);
+  expect(response.status).toBe(503);
+  expect(fake.state.inserts).toBe(0);
+});
+
 it("keeps the bearer hash cookie-free", () => {
   expect(createHash("sha256").update("synthetic", "ascii").digest()).toHaveLength(32);
 });
