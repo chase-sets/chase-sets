@@ -2001,6 +2001,65 @@ export function createChannelPostage(deps: Deps) {
     return Boolean(batch.another) && now().getTime() - new Date(batch.confirmedAt).getTime() > quoteFreshMs;
   }
 
+  /**
+   * Reviews a confirmation once more and records its batch, so its purchases can start. Returns why
+   * not when it cannot be bought as it was shown.
+   */
+  async function confirmBatch(
+    batch: string,
+    access: PickAccess,
+    context: EventStoreContext,
+    input: PostageConfirmation,
+  ) {
+    // The confirmation buys at the rates its review got. Any older than they stand are quoted
+    // again, and any change, or a review still getting rates, is shown before anything is bought.
+    const fresh = await review(
+      access,
+      context,
+      input.recordIds,
+      input.separate ?? [],
+      input.weights ?? {},
+      input.attempt,
+      input.services ?? {},
+      input.another,
+    );
+    if ("error" in fresh) return fresh;
+    if (fresh.preview.quoting || fresh.preview.digest !== input.digest)
+      return { error: "rates_changed", preview: fresh.preview } as const;
+    if (!fresh.preview.canBuy) return { error: "cannot_buy", preview: fresh.preview } as const;
+    const payload: FrozenBatch = {
+      batch,
+      attempt: input.attempt,
+      digest: input.digest,
+      recordIds: [...input.recordIds],
+      separate: fresh.preview.separate,
+      totalCents: fresh.preview.totalCents,
+      currency: fresh.preview.currency,
+      packages: fresh.frozen,
+      covered: fresh.covered,
+      ...(fresh.another ? { another: fresh.another } : {}),
+      ...(fresh.preferences ? { preferences: fresh.preferences } : {}),
+    };
+    // One append records every part, so a confirmation is either whole or not there.
+    const events = confirmationEvents(payload);
+    if (!events) return { error: "too_many" } as const;
+    try {
+      await store.appendToStream({
+        streamId: batchPrefix + batch,
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context,
+        // Another label's purchase may only start for so long after this.
+        events: fresh.another
+          ? events.map((event) => ({ ...event, occurredAt: now().toISOString() as IsoUtcTimestamp }))
+          : events,
+      });
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "concurrency_conflict")) throw error;
+    }
+    return null;
+  }
+
   async function ledger(batch: FrozenBatch, sellerAccountId: string) {
     const found = new Map<string, PostageOperationAuthority>();
     for (const tenantId of new Set(batch.packages.map((pkg) => pkg.tenantId))) {
@@ -3270,54 +3329,11 @@ export function createChannelPostage(deps: Deps) {
       let frozen = await readBatch(batch, access, context);
       if (frozen === "foreign") return { error: "selection_unavailable" } as const;
       if (!frozen) {
-        // The confirmation buys at the rates its review got. Any older than they stand are quoted
-        // again, and any change, or a review still getting rates, is shown before anything is bought.
-        const fresh = await review(
-          access,
-          context,
-          input.recordIds,
-          input.separate ?? [],
-          input.weights ?? {},
-          input.attempt,
-          input.services ?? {},
-          input.another,
-        );
-        if ("error" in fresh) return fresh;
-        if (fresh.preview.quoting || fresh.preview.digest !== input.digest)
-          return { error: "rates_changed", preview: fresh.preview } as const;
-        if (!fresh.preview.canBuy) return { error: "cannot_buy", preview: fresh.preview } as const;
-        const payload: FrozenBatch = {
-          batch,
-          attempt: input.attempt,
-          digest: input.digest,
-          recordIds: [...input.recordIds],
-          separate: fresh.preview.separate,
-          totalCents: fresh.preview.totalCents,
-          currency: fresh.preview.currency,
-          packages: fresh.frozen,
-          covered: fresh.covered,
-          ...(fresh.another ? { another: fresh.another } : {}),
-          ...(fresh.preferences ? { preferences: fresh.preferences } : {}),
-        };
-        // One append records every part, so a confirmation is either whole or not there.
-        const events = confirmationEvents(payload);
-        if (!events) return { error: "too_many" } as const;
-        try {
-          await store.appendToStream({
-            streamId: batchPrefix + batch,
-            expectedVersion: "no_stream",
-            wakeSourceContextName: "fulfillment",
-            context,
-            // Another label's purchase may only start for so long after this.
-            events: fresh.another
-              ? events.map((event) => ({ ...event, occurredAt: now().toISOString() as IsoUtcTimestamp }))
-              : events,
-          });
-        } catch (error) {
-          if (!(error instanceof Error && "code" in error && error.code === "concurrency_conflict")) throw error;
-        }
+        const refused = await confirmBatch(batch, access, context, input);
+        // The same confirmation, sent twice at once, may have been recorded by the other request while
+        // this one reviewed it. Its orders are then being bought, which is what the review refused.
         frozen = await readBatch(batch, access, context);
-        if (!frozen || frozen === "foreign") return { error: "selection_unavailable" } as const;
+        if (!frozen || frozen === "foreign") return refused ?? ({ error: "selection_unavailable" } as const);
       }
       if (
         frozen.digest !== input.digest ||
@@ -3496,9 +3512,14 @@ export function createChannelPostage(deps: Deps) {
                 now: now().toISOString(),
               })
             : null;
-        if (!operation) return { error: "not_voidable" } as const;
-        // The request is recorded: without an answer now, the package says so and the sweep asks again.
-        await settleVoid(operation).catch(() => {});
+        if (operation) {
+          // The request is recorded: without an answer now, the package says so and the sweep asks again.
+          await settleVoid(operation).catch(() => {});
+        } else {
+          // Another request may have given this label up meanwhile: then the package says how that stands.
+          const current = (await ledger(frozen, access.accountId)).get(recordId);
+          if (current?.closed_reason !== "label-voided") return { error: "not_voidable" } as const;
+        }
       } else if (!purchase) return { error: "not_voidable" } as const;
       return progress(frozen, access);
     },

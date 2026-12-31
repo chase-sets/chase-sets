@@ -76,12 +76,14 @@ export function send(port: number, ask: Ask): Promise<Answer> {
 }
 
 const tokens =
-  /(?<id>\b(?:[a-z]+_)?[a-z]{2,7}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<listed>(?<=\binv_listing_stock_)[0-9a-f]{24}\b)|(?<trace>(?<=(?:_id|Id)": ?")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
+  /(?<id>\b(?:[a-z]+_)?[a-z]{2,6}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<listed>(?<=\binv_listing_stock_)[0-9a-f]{24}\b)|(?<trace>(?<=(?:_id|Id)": ?")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const minute = 60 * 1_000;
 const hour = 60 * minute;
 const day = 24 * hour;
 const month = 30 * day;
+/** A consent is the only one whose id begins with a word of seven letters. */
+const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${tokens.source}`, "gu");
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
  * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
@@ -116,7 +118,7 @@ function split(text: string) {
   const plain: string[] = [];
   const found: Token[] = [];
   let end = 0;
-  for (const match of text.matchAll(tokens)) {
+  for (const match of text.matchAll(parts)) {
     plain.push(text.slice(end, match.index));
     found.push({ kind: kinds.find((kind) => match.groups?.[kind])!, text: match[0] });
     end = match.index + match[0].length;

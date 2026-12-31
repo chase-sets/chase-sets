@@ -37,8 +37,9 @@ import {
 } from "../domain/seller-market-evidence";
 import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
+import { marketTurnDue } from "../read-model/market-turn";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
-import { salesReadBeforeChanges } from "../../tcgplayer-orders/read-model/sales-before-changes";
+import { newOrderReadDue, salesReadBeforeChanges } from "../../tcgplayer-orders/read-model/sales-before-changes";
 import { readTcgplayerSellerBinding } from "../../tcgplayer-orders/read-model/seller-binding";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import {
@@ -294,8 +295,8 @@ export function createConnectorTransport(
       // No change raises a quantity while orders are still to be read, or for a connector that says it reads orders
       // but can't list the ones waiting to ship. An earlier connector's list says nothing about this one.
       const raisesWait = ordersDue || (reads && value.history !== undefined && value.newOrders !== true);
-      // Order reads and other listing changes take turns, so neither a long price update nor many orders hold up the
-      // other. Taking a listing off sale never waits.
+      // Order reads take turns with other listing changes and Live exports, so neither a long price update nor many
+      // orders hold up the other. Taking a listing off sale never waits.
       const ordersTurn = salesFirst && !(await historyReadLast(deps.db, input.connectionId));
       const reserve = async (capabilities: readonly ConnectorClaimCapability[]) =>
         !reads || insufficient()
@@ -318,7 +319,9 @@ export function createConnectorTransport(
             });
       const capabilities = value.capabilities ?? [];
       let reservation = await reserve(
-        ordersTurn ? capabilities.filter((kind) => kind !== "publish" && kind !== "update") : capabilities,
+        ordersTurn
+          ? capabilities.filter((kind) => kind !== "publish" && kind !== "update" && kind !== "tcgplayer-live-export")
+          : capabilities,
       );
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
       const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
@@ -363,73 +366,13 @@ export function createConnectorTransport(
             )
           : null;
       const permission = value.history;
-      const readSkus = async () =>
-        deps.skuReads &&
-        !reservation &&
-        dispatchWindows &&
-        !admission.paused &&
-        value.skuReads &&
-        value.maxOperations !== 0 &&
-        value.capabilities?.length
-          ? await claimSkuReads(input, value.skuReads, admission.pairingId, identify, deps.skuReads)
-          : null;
-      // Orders and card details take turns, so a long order import never holds up the listings review.
-      // Whichever is claimed first closes the connection's window to the other.
-      const skusFirst =
-        !reservation &&
-        !salesFirst &&
-        permission === "granted" &&
-        value.skuReads === "granted" &&
-        (await historyReadLast(deps.db, input.connectionId));
-      const skusClaimed = skusFirst ? await readSkus() : null;
-      const history =
-        !reservation &&
-        dispatchWindows &&
-        !admission.paused &&
-        permission &&
-        value.maxOperations !== 0 &&
-        value.capabilities?.length
-          ? await deps.authority.withAuthority(
-              { ...input, operation: "claim" },
-              async (authority, db) => {
-                if (
-                  !authority.pairingId ||
-                  !authority.grant ||
-                  !authority.claimReportAllowed ||
-                  authority.connectionState !== "active" ||
-                  authority.pairingId !== admission.pairingId
-                )
-                  throw new ConnectorPairingError("authorization-refused");
-                const connection = await db.query(
-                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
-                  [authority.connectionId, authority.accountId],
-                );
-                if (!connection.rows.length) return null;
-                const work = await claimHistory(
-                  db,
-                  { ...authority, pairingId: authority.pairingId },
-                  permission,
-                  now(),
-                  { newOrders: value.newOrders === true, shipping: value.shipping === true },
-                );
-                return permission === "required" ? ("permission" as const) : work;
-              },
-              identify,
-            )
-          : null;
-      // It was the orders' turn, and none can be read now: their sales are being recorded, for example.
-      if (ordersTurn && !reservation && !history) reservation = await reserve(capabilities);
-      const skuReads = skusFirst ? skusClaimed : await readSkus();
-      // One TCGplayer read per claim: market evidence waits while order history or SKU reads have work.
       const marketAccess = value.marketEvidence;
-      const marketEvidence =
+      const readPrices = async () =>
         deps.eventStore &&
         !reservation &&
         dispatchWindows &&
         !admission.paused &&
         marketAccess &&
-        (history === null || history === "permission") &&
-        (!skuReads || skuReads === "permission") &&
         value.maxOperations !== 0 &&
         value.capabilities?.length
           ? await deps.authority.withAuthority(
@@ -463,6 +406,86 @@ export function createConnectorTransport(
               identify,
             )
           : null;
+      // Prices get a turn now and then during a long import. New orders, and the changes that wait for them, come first.
+      const pricesFirst =
+        reads &&
+        !reservation &&
+        marketAccess === "granted" &&
+        !ordersDue &&
+        (permission !== "granted" ||
+          (value.newOrders === true &&
+            !(await newOrderReadDue(
+              deps.db,
+              { connectionId: input.connectionId, accountId: admission.accountId },
+              now(),
+            )))) &&
+        (await marketTurnDue(deps.db, input.connectionId, now()));
+      const pricesClaimed = pricesFirst ? await readPrices() : null;
+      const readSkus = async () =>
+        deps.skuReads &&
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        value.skuReads &&
+        !(pricesClaimed && value.skuReads === "granted") &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await claimSkuReads(input, value.skuReads, admission.pairingId, identify, deps.skuReads)
+          : null;
+      // Orders and card details take turns, so a long order import never holds up the listings review.
+      // Whichever is claimed first closes the connection's window to the other.
+      const skusFirst =
+        !reservation &&
+        !pricesClaimed &&
+        !salesFirst &&
+        permission === "granted" &&
+        value.skuReads === "granted" &&
+        (await historyReadLast(deps.db, input.connectionId));
+      const skusClaimed = skusFirst ? await readSkus() : null;
+      const history =
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        permission &&
+        !(pricesClaimed && permission === "granted") &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await deps.authority.withAuthority(
+              { ...input, operation: "claim" },
+              async (authority, db) => {
+                if (
+                  !authority.pairingId ||
+                  !authority.grant ||
+                  !authority.claimReportAllowed ||
+                  authority.connectionState !== "active" ||
+                  authority.pairingId !== admission.pairingId
+                )
+                  throw new ConnectorPairingError("authorization-refused");
+                const connection = await db.query(
+                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+                  [authority.connectionId, authority.accountId],
+                );
+                if (!connection.rows.length) return null;
+                const work = await claimHistory(
+                  db,
+                  { ...authority, pairingId: authority.pairingId },
+                  permission,
+                  now(),
+                  { newOrders: value.newOrders === true, shipping: value.shipping === true },
+                );
+                return permission === "required" ? ("permission" as const) : work;
+              },
+              identify,
+            )
+          : null;
+      // It was the orders' turn, and none can be read now: their sales are being recorded, for example.
+      if (ordersTurn && !reservation && !history) reservation = await reserve(capabilities);
+      const skuReads = skusFirst ? skusClaimed : await readSkus();
+      // One TCGplayer read per claim: outside its turn, market evidence waits while order history or SKU reads have work.
+      const marketEvidence =
+        pricesFirst || (history !== null && history !== "permission") || (skuReads && skuReads !== "permission")
+          ? pricesClaimed
+          : await readPrices();
       if (!reservation && value.capabilities?.some((kind) => ["publish", "update", "delist"].includes(kind))) {
         const [hold] = await readStagedHolds(deps.db, {
           accountId: admission.accountId,

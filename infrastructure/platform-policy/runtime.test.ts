@@ -14,6 +14,7 @@ import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/
 import { createPolicyCache } from "./cache";
 import { gracePeriodPolicy } from "./examples/grace-period-policy";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
+import { createPolicyDocumentUnlessStored } from "./replacement";
 import { createPolicyRuntime } from "./runtime";
 import { definePolicy } from "./define-policy";
 
@@ -205,6 +206,7 @@ function createFakePolicyDb(options: Readonly<{ overlappingDocumentId?: string }
           effectiveUntil,
           recordedAt,
         ] = params;
+        if (history.some((row) => row.event_id === eventId)) return { rows: [] };
         history.push({
           history_id: String(history.length + 1),
           event_id: eventId,
@@ -279,6 +281,37 @@ function createFakePolicyDb(options: Readonly<{ overlappingDocumentId?: string }
         return { rows: options.overlappingDocumentId ? [{ document_id: options.overlappingDocumentId }] : [] };
       }
 
+      if (sql.includes("AS active_revisions")) {
+        const [policyKey] = params;
+        const active_revisions = String(
+          history.filter((row) => row.policy_key === policyKey && row.status === "active").length,
+        );
+        const inactive_creates = String(
+          history.filter(
+            (row) => row.policy_key === policyKey && row.event_type === "created" && row.status === "inactive",
+          ).length,
+        );
+        const activeOnly = sql.includes("AND document.status = 'active'");
+        const active = [...documents.values()].filter(
+          (row) => row.policy_key === policyKey && (!activeOnly || row.status === "active"),
+        );
+        if (options.overlappingDocumentId) {
+          active.push({
+            document_id: options.overlappingDocumentId,
+            status: "active",
+            value: {},
+            effective_from: "2020-01-01T00:00:00.000Z",
+            effective_until: null,
+            stream_version: 1,
+          });
+        }
+        return {
+          rows: active.length
+            ? active.map((row) => ({ ...row, active_revisions, inactive_creates }))
+            : [{ active_revisions, inactive_creates, document_id: null }],
+        };
+      }
+
       if (sql.includes("DISTINCT ON (policy_key)")) {
         return { rows: [...documents.values()] };
       }
@@ -335,13 +368,12 @@ describe("platform policy runtime (define -> create -> revise -> resolve -> inva
         await runtime.createPolicyDocument(gracePeriodPolicy, createParams, context);
         return getEventCommitMetadata().sources.map((source) => source.sourceContextName);
       });
-    const { eventStore } = createInMemoryEventStore();
-    const { db } = createFakePolicyDb();
+    const deps = () => ({ eventStore: createInMemoryEventStore().eventStore, db: createFakePolicyDb().db });
 
-    expect(
-      await receiptSources(createPolicyRuntime({ eventStore, db, commitSourceContextName: "marketplace" })),
-    ).toEqual(["marketplace"]);
-    expect(await receiptSources(createPolicyRuntime({ eventStore, db }))).toEqual(["platform-policy"]);
+    expect(await receiptSources(createPolicyRuntime({ ...deps(), commitSourceContextName: "marketplace" }))).toEqual([
+      "marketplace",
+    ]);
+    expect(await receiptSources(createPolicyRuntime(deps()))).toEqual(["platform-policy"]);
   });
 
   it("resolves the compiled default before any document exists", async () => {
@@ -509,18 +541,24 @@ function revisedEvent(documentId: string, graceDays: number) {
   };
 }
 
-/** Records every single-stream append's identity and expected version, then forwards it unchanged. */
+/** Records every append's identity and expected version, a stream that is only checked included, then forwards it. */
 function recordAppends(eventStore: EventStore) {
   const appends: { streamId: string; expectedVersion: unknown; eventCount: number }[] = [];
+  const record = (input: AppendToStreamInput) =>
+    appends.push({
+      streamId: input.streamId,
+      expectedVersion: input.expectedVersion,
+      eventCount: input.events.length,
+    });
   const recorded: EventStore = {
     ...eventStore,
     appendToStream: async (input) => {
-      appends.push({
-        streamId: input.streamId,
-        expectedVersion: input.expectedVersion,
-        eventCount: input.events.length,
-      });
+      record(input);
       return eventStore.appendToStream(input);
+    },
+    appendToStreams: async (inputs) => {
+      inputs.forEach(record);
+      return eventStore.appendToStreams!(inputs);
     },
   };
   return { eventStore: recorded, appends };
@@ -543,6 +581,13 @@ async function seedDocumentStream(eventStore: EventStore, documentId: string, re
     context,
     events: Array.from({ length: revisions }, () => revisedEvent(documentId, 7)),
   });
+}
+
+/** Brings the read model up to the event store. */
+async function projectAll(eventStore: EventStore, db: ReturnType<typeof createFakePolicyDb>["db"]) {
+  const handlers = buildPolicyDocumentProjectionHandlers(db);
+  for (const event of await eventStore.readAll({ limit: 500 }))
+    await handlers[event.eventType]?.(toTransportEvent(event));
 }
 
 /**
@@ -869,7 +914,7 @@ describe("caller-chosen policy document creation", () => {
     expect(allEvents).toHaveLength(0);
   });
 
-  it("keeps the random-id create's projection overlap rejection unchanged", async () => {
+  it("refuses a create that overlaps the policy in force, and appends nothing", async () => {
     const { eventStore, allEvents } = createInMemoryEventStore();
     const { db } = createFakePolicyDb({ overlappingDocumentId: "pol_existing" });
 
@@ -882,6 +927,22 @@ describe("caller-chosen policy document creation", () => {
   });
 });
 
+describe("seeding a policy", () => {
+  it("leaves alone a policy another pass has just stored, and reports any other refusal", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+    const seed = (runtime: ReturnType<typeof createPolicyRuntime>, params = createParams) =>
+      createPolicyDocumentUnlessStored(runtime, gracePeriodPolicy, params, context);
+
+    await seed(createPolicyRuntime({ eventStore, db }));
+    await seed(createPolicyRuntime({ eventStore, db }));
+    expect(allEvents).toHaveLength(1);
+
+    const covered = createFakePolicyDb({ overlappingDocumentId: "pol_existing" });
+    await expect(seed(createPolicyRuntime({ eventStore, db: covered.db }))).rejects.toThrow("already covers policy");
+  });
+});
+
 describe("conditional policy document revision", () => {
   const reviseParams = { value: { graceDays: 9 }, ...activeWindow, actorUserId: "usr_admin" };
 
@@ -889,18 +950,28 @@ describe("conditional policy document revision", () => {
     const { eventStore: store } = createInMemoryEventStore();
     await seedDocumentStream(store, "pol_revised", 0);
     const { eventStore, appends } = recordAppends(store);
-    const runtime = createPolicyRuntime({ eventStore, db: createFakePolicyDb().db });
+    const { db } = createFakePolicyDb();
+    await projectAll(store, db);
+    const runtime = createPolicyRuntime({ eventStore, db });
 
     await expect(
       runtime.revisePolicyDocument(gracePeriodPolicy, "pol_revised", reviseParams, context, { expectedVersion: 1 }),
     ).resolves.toEqual({ documentId: "pol_revised", version: 2 });
-    expect(appends).toEqual([{ streamId: "platform-policy.document-pol_revised", expectedVersion: 1, eventCount: 1 }]);
+    expect(appends).toHaveLength(3);
+    expect(appends).toContainEqual({
+      streamId: "platform-policy.document-pol_revised",
+      expectedVersion: 1,
+      eventCount: 1,
+    });
+    expect(appends).toContainEqual({ streamId: expect.any(String), expectedVersion: "no_stream", eventCount: 0 });
   });
 
   it("appends nothing when the stream moved past the version the caller read", async () => {
     const { eventStore } = createInMemoryEventStore();
     await seedDocumentStream(eventStore, "pol_revised", 0);
-    const runtime = createPolicyRuntime({ eventStore, db: createFakePolicyDb().db });
+    const { db } = createFakePolicyDb();
+    await projectAll(eventStore, db);
+    const runtime = createPolicyRuntime({ eventStore, db });
     const { version: readVersion } = await runtime.readPolicyDocumentState("pol_revised");
     await runtime.revisePolicyDocument(
       gracePeriodPolicy,
@@ -924,19 +995,171 @@ describe("conditional policy document revision", () => {
     const { eventStore: store } = createInMemoryEventStore();
     await seedDocumentStream(store, "pol_revised", 0);
     const { eventStore, appends } = recordAppends(store);
+    const { db } = createFakePolicyDb();
+    await projectAll(store, db);
+    const covered = createFakePolicyDb({ overlappingDocumentId: "pol_other" });
+    await projectAll(store, covered.db);
 
-    await createPolicyRuntime({ eventStore, db: createFakePolicyDb().db }).revisePolicyDocument(
+    await createPolicyRuntime({ eventStore, db }).revisePolicyDocument(
       gracePeriodPolicy,
       "pol_revised",
       reviseParams,
       context,
     );
     await expect(
-      createPolicyRuntime({
-        eventStore,
-        db: createFakePolicyDb({ overlappingDocumentId: "pol_other" }).db,
-      }).revisePolicyDocument(gracePeriodPolicy, "pol_revised", reviseParams, context),
+      createPolicyRuntime({ eventStore, db: covered.db }).revisePolicyDocument(
+        gracePeriodPolicy,
+        "pol_revised",
+        reviseParams,
+        context,
+      ),
     ).rejects.toThrow("Active policy document pol_other already covers");
-    expect(appends).toEqual([{ streamId: "platform-policy.document-pol_revised", expectedVersion: 1, eventCount: 1 }]);
+    expect(appends.filter((append) => append.eventCount > 0)).toEqual([
+      { streamId: "platform-policy.document-pol_revised", expectedVersion: 1, eventCount: 1 },
+    ]);
+  });
+});
+
+describe("putting a policy in force while another change is stored", () => {
+  const changed = "This policy was changed a moment ago. Look at it again, then repeat your change.";
+  const inForce = { value: { graceDays: 9 }, ...activeWindow, actorUserId: "usr_admin" };
+
+  /** Two documents out of force, both shown, and a runtime whose read model stays where it is. */
+  async function twoOutOfForce() {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+    const runtime = createPolicyRuntime({ eventStore, db });
+    const ids: string[] = [];
+    for (let index = 0; index < 2; index += 1)
+      ids.push(
+        (await runtime.createPolicyDocument(gracePeriodPolicy, { ...createParams, status: "inactive" }, context))
+          .documentId,
+      );
+    await projectAll(eventStore, db);
+    return { allEvents, db, eventStore, runtime, first: ids[0]!, second: ids[1]! };
+  }
+
+  it("refuses a revision after a create it could not see, and the other way round", async () => {
+    const one = await twoOutOfForce();
+    await one.runtime.createPolicyDocument(gracePeriodPolicy, createParams, context);
+    await expect(one.runtime.revisePolicyDocument(gracePeriodPolicy, one.first, inForce, context)).rejects.toThrow(
+      changed,
+    );
+    expect(one.allEvents).toHaveLength(3);
+
+    const other = await twoOutOfForce();
+    await other.runtime.revisePolicyDocument(gracePeriodPolicy, other.first, inForce, context);
+    await expect(other.runtime.createPolicyDocument(gracePeriodPolicy, createParams, context)).rejects.toThrow(changed);
+    expect(other.allEvents).toHaveLength(3);
+  });
+
+  it("refuses the second of two revisions that could not see each other", async () => {
+    const { allEvents, db, eventStore, first, runtime, second } = await twoOutOfForce();
+    await runtime.revisePolicyDocument(gracePeriodPolicy, first, inForce, context);
+    await expect(runtime.revisePolicyDocument(gracePeriodPolicy, second, inForce, context)).rejects.toThrow(changed);
+    expect(allEvents).toHaveLength(3);
+
+    await projectAll(eventStore, db);
+    await expect(runtime.revisePolicyDocument(gracePeriodPolicy, second, inForce, context)).rejects.toThrow(
+      `Active policy document ${first} already covers`,
+    );
+  });
+
+  /** A runtime that reads the policy as it is shown now, whatever is shown later. */
+  async function readingAsOfNow(eventStore: EventStore) {
+    const { db } = createFakePolicyDb();
+    await projectAll(eventStore, db);
+    return createPolicyRuntime({ eventStore, db });
+  }
+
+  it.each(["a create", "a revision"])(
+    "refuses %s that read the policy before another document was stored, shown and put in force",
+    async (late) => {
+      const { allEvents, db, eventStore, first, runtime } = await twoOutOfForce();
+      const slow = await readingAsOfNow(eventStore);
+
+      const outOfForce = { ...createParams, status: "inactive" as const };
+      const { documentId } = await runtime.createPolicyDocument(gracePeriodPolicy, outOfForce, context);
+      await projectAll(eventStore, db);
+      await runtime.revisePolicyDocument(gracePeriodPolicy, documentId, inForce, context);
+      await projectAll(eventStore, db);
+
+      await expect(
+        late === "a create"
+          ? slow.createPolicyDocument(gracePeriodPolicy, createParams, context)
+          : slow.revisePolicyDocument(gracePeriodPolicy, first, inForce, context),
+      ).rejects.toThrow(changed);
+      expect(allEvents).toHaveLength(4);
+    },
+  );
+
+  it.each(["active", "inactive"] as const)(
+    "refuses to widen a document created %s when a later one, stored since the policy was read, starts at its end",
+    async (status) => {
+      const { eventStore, allEvents } = createInMemoryEventStore();
+      const { db } = createFakePolicyDb();
+      const runtime = createPolicyRuntime({ eventStore, db });
+      const slow = await readingAsOfNow(eventStore);
+      const january = { effectiveFrom: "2027-01-01T00:00:00.000Z", effectiveUntil: "2027-02-01T00:00:00.000Z" };
+      const february = { effectiveFrom: "2027-02-01T00:00:00.000Z", effectiveUntil: null };
+
+      const start = { ...createParams, ...january, status };
+      const { documentId } = await runtime.createPolicyDocument(gracePeriodPolicy, start, context);
+      await projectAll(eventStore, db);
+      await runtime.revisePolicyDocument(gracePeriodPolicy, documentId, { ...inForce, ...january }, context);
+      await projectAll(eventStore, db);
+      await runtime.createPolicyDocument(gracePeriodPolicy, { ...createParams, ...february }, context);
+
+      const wider = { ...inForce, ...january, effectiveUntil: null };
+      await expect(slow.revisePolicyDocument(gracePeriodPolicy, documentId, wider, context)).rejects.toThrow(changed);
+      expect(allEvents).toHaveLength(3);
+    },
+  );
+
+  it("stores documents out of force one after another before any is shown", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+    const runtime = createPolicyRuntime({ eventStore, db });
+    const outOfForce = { ...createParams, status: "inactive" as const };
+    // An earlier release stored it under a random id. It counts all the same.
+    await runtime.createPolicyDocumentWithId(gracePeriodPolicy, "pol_earlier", outOfForce, context);
+    await projectAll(eventStore, db);
+
+    const ids = new Set<string>();
+    for (let index = 0; index < 3; index += 1)
+      ids.add((await runtime.createPolicyDocument(gracePeriodPolicy, outOfForce, context)).documentId);
+    expect(ids.size).toBe(3);
+
+    await projectAll(eventStore, db);
+    await runtime.createPolicyDocument(gracePeriodPolicy, outOfForce, context);
+    await projectAll(eventStore, db);
+    await runtime.createPolicyDocument(gracePeriodPolicy, createParams, context);
+    expect(allEvents).toHaveLength(6);
+  });
+
+  it("changes a policy in force again, and takes one out of force, before the read model has moved", async () => {
+    const { first, runtime, second } = await twoOutOfForce();
+    await runtime.revisePolicyDocument(gracePeriodPolicy, first, inForce, context);
+    await expect(runtime.revisePolicyDocument(gracePeriodPolicy, first, inForce, context)).resolves.toEqual({
+      documentId: first,
+      version: 3,
+    });
+    await runtime.revisePolicyDocument(gracePeriodPolicy, second, { ...inForce, status: "inactive" }, context);
+    await runtime.revisePolicyDocument(gracePeriodPolicy, first, { ...inForce, status: "inactive" }, context);
+  });
+
+  it("does not put a document in force that the read model does not show yet", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const runtime = createPolicyRuntime({ eventStore, db: createFakePolicyDb().db });
+    const outOfForce = { ...createParams, status: "inactive" as const };
+    await runtime.createPolicyDocumentWithId(gracePeriodPolicy, "pol_unseen", outOfForce, context);
+
+    await expect(runtime.revisePolicyDocument(gracePeriodPolicy, "pol_unseen", inForce, context)).rejects.toThrow(
+      changed,
+    );
+    await expect(runtime.revisePolicyDocument(gracePeriodPolicy, "pol_missing", inForce, context)).rejects.toThrow(
+      "must be created before it can be revised",
+    );
+    expect(allEvents).toHaveLength(1);
   });
 });

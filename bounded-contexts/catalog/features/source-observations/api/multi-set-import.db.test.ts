@@ -12,6 +12,7 @@ import {
   createPostgresProjectionStore,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { WorkerStoppedError } from "@chase-sets/platform-runtime/worker-stop";
 import { module as catalogModule } from "../../../index";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
@@ -82,14 +83,21 @@ describeDb("import of several sets in one job", () => {
     return createSourceObservationRuntime(deps, {} as CatalogItemServices, createReferenceDataRuntime(deps));
   }
 
-  /** Every set has one card; a failing set answers 404. */
-  function stubProvider(setIds: readonly string[], failing: Set<string>, onSet?: (setId: string) => Promise<void>) {
+  /** Every set has one card; a failing set answers 404. An answer of `onSet` or `onSeries` comes instead of theirs. */
+  function stubProvider(
+    setIds: readonly string[],
+    failing: Set<string>,
+    onSet?: (setId: string) => Promise<Response | void>,
+    onSeries?: () => Response | void,
+  ) {
     const asked: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url === seriesUrl) {
+          const instead = onSeries?.();
+          if (instead) return instead;
           return Response.json({ id: "synthetic", name: "Synthetic", sets: setIds.map((id) => ({ id, name: id })) });
         }
         if (url.startsWith(cardUrlPrefix)) {
@@ -108,7 +116,8 @@ describeDb("import of several sets in one job", () => {
         if (!url.startsWith(setUrlPrefix)) throw new Error(`Unexpected synthetic TCGdex request: ${url}`);
         const setId = url.slice(setUrlPrefix.length);
         asked.push(setId);
-        await onSet?.(setId);
+        const instead = await onSet?.(setId);
+        if (instead) return instead;
         return failing.has(setId)
           ? new Response("missing", { status: 404 })
           : Response.json({
@@ -189,6 +198,81 @@ describeDb("import of several sets in one job", () => {
     expect(retried.job).toMatchObject({ status: "completed", result: { requested: 3, failed: 0 } });
     await expect(runtime.getIntegrationJob(jobId, context)).resolves.toMatchObject({ operatorStatus: "completed" });
   });
+
+  it("imports a set that TCGdex could not send at once", async () => {
+    let isBusy = true;
+    const asked = stubProvider(["set-a", "set-b"], new Set(), async () => {
+      if (!isBusy) return;
+      isBusy = false;
+      return new Response("busy", { status: 502 });
+    });
+    const runtime = createRuntime();
+    const jobId = await enqueueImport(runtime);
+
+    const { job } = await runUntilEnded(runtime, jobId, 3);
+
+    expect(asked).toEqual(["set-a", "set-a", "set-b"]);
+    expect(job).toMatchObject({ status: "completed", result: { requested: 2, failed: 0 } });
+  });
+
+  it("completes a job over a series when TCGdex could not send its list for a later set", async () => {
+    let lists = 0;
+    const asked = stubProvider(["set-a", "set-b"], new Set(), undefined, () => {
+      lists += 1;
+      if (lists === 2) return new Response("busy", { status: 502 });
+    });
+    const runtime = createRuntime();
+    const jobId = await enqueueImport(runtime);
+    lists = 0;
+
+    const { job, turns } = await runUntilEnded(runtime, jobId, 3);
+
+    expect(job).toMatchObject({ status: "completed", error_message: null, result: { requested: 2, failed: 0 } });
+    expect([lists, turns]).toEqual([3, 2]);
+    expect(asked).toEqual(["set-a", "set-b"]);
+  });
+
+  it("hands the job back without a failed set when its worker stops during a pause", async () => {
+    const worker = new AbortController();
+    let isBusy = true;
+    const asked = stubProvider(["set-a", "set-b"], new Set(), async () => {
+      if (!isBusy) return;
+      isBusy = false;
+      setTimeout(() => worker.abort(new WorkerStoppedError()), 500);
+      return new Response("busy", { status: 503, headers: { "Retry-After": "30" } });
+    });
+    const runtime = createRuntime();
+    const jobId = await enqueueImport(runtime);
+
+    await expect(runTurn(runtime, worker.signal)).resolves.toBe(0);
+
+    const handedBack = await readJob(jobId);
+    expect(handedBack).toMatchObject({ status: "queued", attempt_count: 0, error_message: null });
+    expect(outcomesOf(handedBack) ?? []).toEqual([]);
+    expect(asked).toEqual(["set-a"]);
+
+    const { job } = await runUntilEnded(runtime, jobId, 3);
+    expect(job).toMatchObject({ status: "completed", result: { requested: 2, failed: 0 } });
+    expect(asked).toEqual(["set-a", "set-a", "set-b"]);
+  }, 45_000);
+
+  it("ends the wait for TCGdex when an operator stops the job", async () => {
+    const runtime = createRuntime();
+    let jobId = "";
+    const asked = stubProvider(["set-a", "set-b"], new Set(), async () => {
+      await runtime.cancelIntegrationJob({ jobId, context });
+      return new Response("busy", { status: 503, headers: { "Retry-After": "30" } });
+    });
+    jobId = await enqueueImport(runtime);
+
+    await runTurn(runtime);
+
+    // A wait that went on to its end would have asked for the set again.
+    expect(asked).toEqual(["set-a"]);
+    const job = await readJob(jobId);
+    expect(job.status).not.toBe("completed");
+    expect(outcomesOf(job) ?? []).toEqual([]);
+  }, 45_000);
 
   it("finishes an import of more sets than a job has attempts", async () => {
     const setIds = Array.from({ length: 13 }, (_, index) => `set-${index + 1}`);

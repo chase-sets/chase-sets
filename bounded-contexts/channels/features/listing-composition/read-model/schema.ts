@@ -48,6 +48,10 @@ const tables = [
     updated_at timestamptz NOT NULL, catalog_item_stream_version bigint NOT NULL,
     PRIMARY KEY (catalog_item_id, category_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS channels_catalog_category_facts (
+    category_id text PRIMARY KEY, ebay_game_name text NULL,
+    updated_at timestamptz NOT NULL, category_stream_version bigint NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS channels_external_product_reference_facts (
     provider_key text NOT NULL, external_key text NOT NULL, catalog_item_id text NOT NULL,
     selected_options jsonb NOT NULL, selected_option_key text NOT NULL,
@@ -194,6 +198,16 @@ export const channelListingCompositionSchemaMigrations: readonly BcSchemaMigrati
       "CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_in_stock_items_account_idx ON channels_inventory_item_facts (account_id, catalog_item_id) WHERE total_quantity > 0",
     ],
   },
+  {
+    migrationId: "20270102_channels_catalog_category_facts",
+    description: "Project operator-entered Catalog category facts needed by channel listings.",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS channels_catalog_category_facts (
+        category_id text PRIMARY KEY, ebay_game_name text NULL,
+        updated_at timestamptz NOT NULL, category_stream_version bigint NOT NULL
+      )`,
+    ],
+  },
 ];
 
 export const channelListingCompositionTableNames = [
@@ -203,6 +217,7 @@ export const channelListingCompositionTableNames = [
   "channels_inventory_hold_facts",
   "channels_inventory_allocation_facts",
   "channels_catalog_item_category_facts",
+  "channels_catalog_category_facts",
   "channels_external_product_reference_facts",
   "channels_external_catalog_item_reference_facts",
   "channels_connection_facts",

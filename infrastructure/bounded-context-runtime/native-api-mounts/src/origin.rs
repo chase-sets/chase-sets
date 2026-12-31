@@ -1,11 +1,16 @@
 //! `resolvePublicRequestOrigin`: the address a caller used, as far as the request tells.
 
+/// Whether a proxy in front says which host and protocol a caller used.
+pub const TRUST_FORWARDED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
+
+/// What the host was told of its proxy, by the name of the setting.
+pub fn trusts_forwarded<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> bool {
+    setting(TRUST_FORWARDED).is_some_and(|told| told.eq_ignore_ascii_case("true"))
+}
+
 /// `header` gives a header's text, repeats joined by commas. None where the host holds what no name or
-/// address of a host does: the TypeScript API repeats that as it came.
-pub(crate) fn of(
-    header: impl Fn(&str) -> Option<String>,
-    trusts_forwarded: bool,
-) -> Option<String> {
+/// address of a host does.
+pub fn of(header: impl Fn(&str) -> Option<String>, trusts_forwarded: bool) -> Option<String> {
     let first = |name: &str| {
         let value = header(name).filter(|_| trusts_forwarded)?;
         let first = value.split(',').next()?;
