@@ -10,6 +10,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { module as orderingModule } from "../../../index";
 import { context, createCheckpointStore, createOrderingOrderRuntimeForTest } from "../api/runtime-test-harness";
+import { buildOrderingPaymentDisputeProjectionHandlers } from "../integrations/payment-disputes/payment-dispute-projection";
 import { readPaidSales } from "./paid-sales";
 import {
   getPendingPaymentOrderPastDeadline,
@@ -152,6 +153,89 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     ).resolves.toBeNull();
     await db.query(`UPDATE ordering_order_pages SET status = 'ready-for-fulfillment' WHERE order_id = 'ord_unpaid_1'`);
     await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_unpaid_1" })).resolves.toBeNull();
+  });
+
+  describe("a payment dispute", () => {
+    const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+    const [created, updated, won, lost] = (["created", "updated", "won", "lost"] as const).map(
+      (disputeLifecycleState) =>
+        (day: number, providerDisputeId = "du_1") => ({
+          disputeLifecycleState,
+          disputedAt: at(day),
+          providerDisputeId,
+        }),
+    ) as [Report, Report, Report, Report];
+    type Report = (day: number, providerDisputeId?: string) => object;
+    const asked = (day: number, providerDisputeId?: string) => ({
+      ...created(day, providerDisputeId),
+      disputeMessage: "warning_needs_response",
+    });
+
+    async function project(...reports: readonly object[]) {
+      const handlers = buildOrderingPaymentDisputeProjectionHandlers(pools.ordering);
+      for (const report of reports) {
+        await handlers["payments.payment-disputed"]!({
+          type: "payments.payment-disputed",
+          data: { paymentId: "pay_1", orderIds: ["ord_1", "ord_2"], ...report },
+        } as never);
+      }
+    }
+
+    beforeEach(async () => {
+      for (const orderId of ["ord_1", "ord_2", "ord_other"])
+        await insertOrderPage(pools.ordering, { orderId, buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
+    });
+
+    const shown = (row: object | null) => {
+      const order = row as Record<string, Date | string | null>;
+      const day = (value: Date | string | null | undefined) => (value ? new Date(value).getUTCDate() : null);
+      return [order.payment_dispute_state, day(order.payment_dispute_opened_at), day(order.payment_dispute_ended_at)];
+    };
+
+    it.each([
+      ["nothing was reported", [], [null, null, null]],
+      ["it is open", [created(1)], ["open", 1, null]],
+      ["it moves on", [created(1), updated(3)], ["open", 1, null]],
+      ["it is won", [created(1), won(9)], ["won", 1, 9]],
+      ["it is lost", [created(1), lost(9)], ["lost", 1, 9]],
+      ["an older report comes after the end", [won(9), created(1), updated(3)], ["won", 1, 9]],
+      ["the end is reported twice", [created(1), won(9), won(11)], ["won", 1, 9]],
+      ["a report has the time of the end", [created(1), won(9), updated(9)], ["won", 1, 9]],
+      ["it opens again", [created(1), won(9), updated(12)], ["open", 1, null]],
+      ["the bank only asks", [asked(1)], ["inquiry", 1, null]],
+      ["the bank asks and closes it", [asked(1), { ...won(5), disputeMessage: "warning_closed" }], ["won", 1, 5]],
+      ["an inquiry becomes a dispute", [asked(1), created(4)], ["open", 1, null]],
+      ["an inquiry is reported after its dispute", [created(4), asked(1)], ["open", 1, null]],
+      ["an inquiry has the time of its dispute", [created(4), asked(4)], ["open", 4, null]],
+      ["one was won and the bank asks again", [won(3), asked(6, "du_2")], ["inquiry", 3, null]],
+      ["one was lost and the bank asks again", [lost(3), asked(6, "du_2")], ["lost", 3, 3]],
+      ["one of two is still open", [created(1), lost(9), created(10, "du_2")], ["open", 1, null]],
+      ["one of two was lost", [created(1), lost(9), created(10, "du_2"), won(20, "du_2")], ["lost", 1, 20]],
+      [
+        "an old report has no state of its own",
+        [{ disputedAt: at(1) }, { disputedAt: at(5), disputeMessage: "warning_closed" }],
+        ["won", 1, 5],
+      ],
+    ])("shows both sides when %s", async (_name, reports, expected) => {
+      const db = pools.ordering;
+      await project(...reports);
+      const again = async () => {
+        expect(shown(await getSale(db, "ord_1", "acc_seller"))).toEqual(expected);
+        expect(shown(await getPurchase(db, "ord_2", "acc_buyer"))).toEqual(expected);
+      };
+      await again();
+      // A replay changes nothing.
+      await project(...reports);
+      await again();
+      expect(shown(await getSale(db, "ord_other", "acc_seller"))).toEqual([null, null, null]);
+      const sales = await listSales(db, { sellerAccountId: "acc_seller" });
+      expect(sales.total).toBe(3);
+      expect(Object.fromEntries(sales.items.map((item) => [item.order_id, shown(item)[0]]))).toEqual({
+        ord_1: expected[0],
+        ord_2: expected[0],
+        ord_other: null,
+      });
+    });
   });
 
   it("does not cancel an order while a payment retried after its own deadline has time to finish", async () => {
@@ -322,6 +406,9 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       "order_id",
       "payment_deadline_at",
       "payment_deadline_policy",
+      "payment_dispute_ended_at",
+      "payment_dispute_opened_at",
+      "payment_dispute_state",
       "pending_payment_at",
       "protection_amount",
       "protection_overage_amount",

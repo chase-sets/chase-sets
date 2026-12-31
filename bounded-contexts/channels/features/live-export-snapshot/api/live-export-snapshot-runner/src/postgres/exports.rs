@@ -38,7 +38,11 @@ pub(crate) const UNNOTED: &str = "SELECT connection.connection_id,connection.acc
       LEFT JOIN channel_live_export_consumer AS consumer ON consumer.connection_id=connection.connection_id
       WHERE connection.provider_key='tcgplayer' AND connection.status='active'
         AND newest.admitted_sequence > COALESCE(consumer.links_noted_sequence,0)
-      ORDER BY newest.admitted_sequence LIMIT 20";
+      ORDER BY consumer.links_tried_at NULLS FIRST,newest.admitted_sequence,connection.connection_id LIMIT 20";
+/// A connection's turn at its links, and below at its exports. Each is kept before
+/// it begins, so one that fails comes after the others in a later pass.
+pub(crate) const TRIED: &str = "INSERT INTO channel_live_export_consumer (connection_id,links_tried_at) VALUES ($1,clock_timestamp())
+          ON CONFLICT (connection_id) DO UPDATE SET links_tried_at=EXCLUDED.links_tried_at";
 pub(crate) const PAYLOAD: &str =
     "SELECT payload FROM channel_connector_inbound_payloads WHERE provider_event_id=$1";
 pub(crate) const NOTED: &str = "INSERT INTO channel_live_export_consumer (connection_id,links_noted_sequence) VALUES ($1,$2::bigint)
@@ -51,6 +55,8 @@ pub(crate) const UNREAD: &str = "SELECT connection.connection_id
             WHERE event.connection_id=connection.connection_id AND event.event_kind='export'
               AND event.admitted_sequence > COALESCE((consumer.cursor::jsonb->>'completedHorizon')::bigint,0))
         ORDER BY consumer.last_scanned_at NULLS FIRST,connection.connection_id LIMIT 20";
+pub(crate) const SCANNED: &str = "INSERT INTO channel_live_export_consumer (connection_id,last_scanned_at) VALUES ($1,clock_timestamp())
+            ON CONFLICT (connection_id) DO UPDATE SET last_scanned_at=EXCLUDED.last_scanned_at";
 pub(crate) const ACCOUNT: &str = "SELECT account_id FROM channel_connections WHERE connection_id=$1 AND provider_key='tcgplayer'";
 pub(crate) const CURSOR: &str =
     "SELECT cursor FROM channel_live_export_consumer WHERE connection_id=$1";
@@ -126,6 +132,7 @@ async fn note_newest(
     newest: &Newest,
     _until: Duration,
 ) -> Result<u64, Fault> {
+    turn(steps, TRIED, &newest.connection).await?;
     let (payload, limits) = steps
         .on(CHANNELS, async |handler: &mut Handler<'_>| {
             let payload = payload(handler, &newest.event).await?;
@@ -153,6 +160,15 @@ async fn note_newest(
         })
         .await?;
     Ok(0)
+}
+
+/// Keeps that a connection has its turn now, whatever comes of it.
+async fn turn(steps: &mut Steps<'_>, begun: &'static str, connection: &str) -> Result<(), Error> {
+    steps
+        .on(CHANNELS, async |handler: &mut Handler<'_>| {
+            execute(handler, begun, &[&connection]).await.map(drop)
+        })
+        .await
 }
 
 /// A connection with an export it has not read.
@@ -196,6 +212,7 @@ async fn consume(
     Unread(connection): &Unread,
     until: Duration,
 ) -> Result<Kept, Fault> {
+    turn(steps, SCANNED, connection).await?;
     let sweep = steps
         .on(CHANNELS, async |handler: &mut Handler<'_>| {
             Sweep::next(handler, connection).await
@@ -212,15 +229,7 @@ async fn consume(
     let Some(claim) = claim else {
         return Ok(Kept::default());
     };
-    let mut kept = claim.keep(steps, &sweep, until).await;
-    if matches!(kept, Err(Fault::Failed(_))) {
-        // It had its turn, so the next pass begins with the others. The same exports
-        // are offered again, and a claim that is lost moves nothing.
-        let behind = claim.advance(steps, sweep.cursor.as_deref()).await;
-        if let Err(Fault::Ends(error)) = behind {
-            kept = Err(Fault::Ends(error));
-        }
-    }
+    let kept = claim.keep(steps, &sweep, until).await;
     if !matches!(kept, Err(Fault::Ends(Error::Drain))) {
         steps
             .settle(CHANNELS, async |handler: &mut Handler<'_>| {
@@ -373,7 +382,6 @@ impl<'a> Claim<'a> {
             }
             if steps.elapsed() >= storing {
                 // The rest is read in a later pass, after the other connections'.
-                self.advance(steps, sweep.cursor.as_deref()).await?;
                 return Ok(kept);
             }
             held = None;
@@ -396,7 +404,6 @@ impl<'a> Claim<'a> {
         for export in sweep.exports.iter().rev() {
             if steps.elapsed() >= TELLING {
                 // Checking a large one takes longest, so a later pass begins with that.
-                self.advance(steps, sweep.cursor.as_deref()).await?;
                 return Ok(kept);
             }
             let payload = match held.take_if(|(held, _)| *held == export) {
@@ -422,17 +429,13 @@ impl<'a> Claim<'a> {
             kept.unchecked = matches!(checked, Outcome::Refused(_));
             break;
         }
-        self.advance(steps, Some(&sweep.next)).await?;
-        Ok(kept)
-    }
-
-    async fn advance(&self, steps: &mut Steps<'_>, cursor: Option<&str>) -> Result<(), Fault> {
         self.on(steps, async |handler: &Handler<'_>| {
             let values: [&(dyn ToSql + Sync); 4] =
-                [&self.connection, &self.owner, &self.revision, &cursor];
+                [&self.connection, &self.owner, &self.revision, &sweep.next];
             execute(handler, MOVE, &values).await.map(drop)
         })
-        .await
+        .await?;
+        Ok(kept)
     }
 
     /// `persistTcgplayerExportSnapshot` of a Live export: whether it is new. The
