@@ -1,20 +1,20 @@
 # Identity API
 
-Twenty reads: what a caller is shown as, how they want pages shown, what they agreed to, their account,
-its shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the
-keys programs sign in with, who has access to what, how many founder numbers are taken, whether a caller agreed to the terms of service,
-and whether an account may do something beyond its role. Beside them fourteen changes, and what came of each: a person's own name, the names of an account, the address it usually has things
-sent to, an address it gives up, an invitation that is made, sent again or cancelled, a member's role, a
-membership that is revoked or reinstated, a consent that is taken back, and a key a program signs in with that is
-made, made anew or revoked. Also what somebody reports about the
-profile of an account, and commands, which take no key: the same fourteen changes, and an account that is made,
-suspended, given back or closed, a badge it is given or loses, a person who is made, suspended or given back, where they
-are reached, that this is proved, how they may sign in, a membership that is made, and an invitation that is
-declined. And how somebody wants pages shown from now on, which text of a
-consent is in force, and what an account may do beyond its role. They are for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
-tables and write the same events and receipts, so requests may be split between them.
+Twenty reads: what a caller is shown as, how they want pages shown, what they agreed to, their account, its
+shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the keys
+programs sign in with, who has access to what, how many founder numbers are taken, whether a caller agreed to
+the terms of service, and whether an account may do something beyond its role. Beside them fourteen changes, and
+what came of each: a person's own name, the names of an account, the address it usually has things sent to, an
+address it gives up, an invitation that is made, sent again or cancelled, a member's role, a membership that is
+revoked or reinstated, a consent that is taken back, and a key a program signs in with that is made, made anew
+or revoked. Also what somebody reports about the profile of an account, and commands, which take no key: the
+same fourteen changes, and an account that is made, suspended, given back or closed, a badge it is given or
+loses, a person who is made, suspended or given back, where they are reached, that this is proved, how they may
+sign in, a membership that is made, and an invitation that is declined. And how somebody wants pages shown from
+now on, which text of a consent is in force, and what an account may do beyond its role. They are for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay,
+and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same tables and write the same
+events and receipts, so requests may be split between them.
 
 | Route | Handler |
 | --- | --- |
@@ -393,10 +393,13 @@ or with one that is not whole and meant for this deployment, nobody may.
 
 1. A request names `accountId`, `capabilityKey` and `expectedVersion`, the version whoever asks last saw. It needs a
    person who is named, who signed in no more than 15 minutes ago, and an account of the caller's tenant.
-2. Every request leaves an event of its attempt, with what came of it. Where it cannot be stored, nothing is given.
+2. Every request of somebody who is signed in, and whose body could be read, leaves an event of its attempt, with what
+   came of it. Where it cannot be stored, nothing is given.
 3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
    nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
-   which holds only while the record is the same.
+   which holds only while the record is the same. The TypeScript records who may when it starts, and this host at the
+   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well,
+   or a host with an older setting goes on with it until somebody makes a change at a newer one.
 4. The same request again is 200 with `appended` false.
 5. Only `platform-admin` in a session reads whether an account has it. That answer is kept in no cache.
 
