@@ -18,13 +18,12 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{
-    Append, DbError, Expected, NewEvent, Pool, Session, Type, append_all, column, read_stream,
+    Append, DbError, Expected, NewEvent, Pool, Session, Type, append_all, read_stream,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
 use std::fmt;
-use subtle::ConstantTimeEq;
 
 pub const CREATED: &str = "identity.api-key.created";
 pub const ROTATED: &str = "identity.api-key.rotated";
@@ -35,8 +34,6 @@ pub const PROVED: &str = "identity.api-key.verifier-recorded";
 
 const UNMADE: &str = "API key must be created first.";
 const ENDED: &str = "Only active API keys can change.";
-/// To every key that opens nothing, whatever the reason.
-pub const NO_KEY: &str = "Invalid API key.";
 
 /// `upsertApiKeySecret`: only while the key's stream ends where this change left it.
 const KEEP: &str = "WITH current_owner AS MATERIALIZED (\
@@ -49,23 +46,15 @@ const KEEP: &str = "WITH current_owner AS MATERIALIZED (\
     SET user_id = $2, key_prefix = $3, secret_hash = $4, updated_at = now()";
 /// `deleteApiKeySecret`
 const FORGET: &str = "DELETE FROM identity_api_key_secrets WHERE api_key_id = $1";
-/// `getApiKeySecretByPrefix`
-const FIND: &str = "SELECT api_key_id, user_id, key_prefix, secret_hash \
-    FROM identity_api_key_secrets WHERE key_prefix = $1";
 
 /// What a program signs in with.
 #[derive(Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Secret(String);
 
 impl fmt::Debug for Secret {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         to.write_str("Secret")
-    }
-}
-
-impl PartialEq for Secret {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.as_bytes().ct_eq(other.0.as_bytes()).into()
     }
 }
 
@@ -96,11 +85,6 @@ impl Secret {
         digest_of(self.0.as_bytes())
     }
 
-    /// `verifySecret`: how long it takes tells nothing of what is stored.
-    fn is_proved_by(&self, stored: &str) -> bool {
-        self.digest().as_bytes().ct_eq(stored.as_bytes()).into()
-    }
-
     /// For the one answer that tells it.
     pub fn told(self) -> String {
         self.0
@@ -113,8 +97,6 @@ pub struct ApiKey {
     /// Whose it is. None until it is made.
     user: Option<String>,
     prefix: String,
-    /// The digest of the key. None for one made before the stream said it.
-    verifier: Option<String>,
     is_revoked: bool,
     /// Whether the last event made it, or made it anew. Only then what proves it may come.
     is_new: bool,
@@ -143,17 +125,11 @@ impl ApiKey {
             }
             ROTATED if is_active => {
                 self.prefix = text("keyPrefix")?;
-                self.verifier = None;
                 self.is_new = true;
             }
-            PROVED if is_active && is_new && payload["keyPrefix"] == *self.prefix => {
-                self.verifier = Some(text("secretHash")?);
-            }
+            PROVED if is_active && is_new && payload["keyPrefix"] == *self.prefix => {}
             USED if is_active => {}
-            REVOKED if is_active => {
-                self.is_revoked = true;
-                self.verifier = None;
-            }
+            REVOKED if is_active => self.is_revoked = true,
             _ => return Err(Invalid),
         }
         Ok(())
@@ -310,41 +286,6 @@ pub async fn revoke(
     Ok(Answer::ok(done.told(id)))
 }
 
-/// `POST /api-keys/resolve`: whose key it is. That it was used is stored first.
-pub async fn resolve(commands: &Commands<'_>, body: &Value) -> Result<Answer, Ended> {
-    let given = body["secret"]
-        .as_str()
-        .filter(|given| !given.contains('\0'));
-    let secret = Secret(given.ok_or_else(invalid)?.to_owned());
-    let prefix = secret.prefix();
-    let kept = find(commands.db, prefix).await?;
-    let kept = kept.filter(|kept| secret.is_proved_by(&kept.digest));
-    let kept = kept.ok_or_else(invalid)?;
-    let done = commands.carry_out(&kept.id, |key: &ApiKey| {
-        key.active().map_err(|_| invalid())?;
-        let is_same = |verifier: &String| secret.is_proved_by(verifier);
-        // What the table keeps may be of before the key was made anew.
-        if key.prefix != kept.prefix || !key.verifier.as_ref().is_none_or(is_same) {
-            return Err(invalid());
-        }
-        let at = json!({ "usedAt": chase_sets_event_store::now() });
-        Ok(Some(event(USED, at)))
-    });
-    let done = done.await?;
-    Ok(Answer::ok(json!({
-        "apiKeyId": kept.id,
-        "userId": kept.user,
-        "keyPrefix": prefix,
-        "version": done.version,
-        "status": done.owner.current(&kept.id, done.version).status,
-    })))
-}
-
-fn invalid() -> Ended {
-    let answer = Answer::error(StatusCode::UNAUTHORIZED, "authentication_required", NO_KEY);
-    Ended::Told(answer)
-}
-
 fn not_found(why: &str) -> Ended {
     Ended::Told(Answer::error(StatusCode::NOT_FOUND, "not_found", why))
 }
@@ -373,28 +314,6 @@ async fn owner(db: &Pool, caller: &str, is_admin: bool, id: &str) -> Result<Stri
         return Err(crate::forbidden().into());
     }
     Ok(user)
-}
-
-/// What is kept of a key beside its stream.
-struct Kept {
-    id: String,
-    user: String,
-    prefix: String,
-    digest: String,
-}
-
-async fn find(db: &Pool, prefix: &str) -> Result<Option<Kept>, Ended> {
-    let mut session = db.session().await?;
-    let rows = session.query(FIND, &[(&prefix, Type::TEXT)]).await?;
-    let kept = rows.first().map(|row| {
-        Ok::<_, DbError>(Kept {
-            id: column(row, 0)?,
-            user: column(row, 1)?,
-            prefix: column(row, 2)?,
-            digest: column(row, 3)?,
-        })
-    });
-    Ok(kept.transpose()?)
 }
 
 enum Change<'a> {
@@ -506,8 +425,7 @@ mod tests {
         assert!(one != two && one == one.clone());
         assert_eq!(format!("{one:?}"), "Secret");
         assert_eq!(one.prefix().len(), 12);
-        assert!(one.is_proved_by(&one.digest()) && !one.is_proved_by(&two.digest()));
-        assert!(!one.is_proved_by("") && !one.is_proved_by(&one.digest().to_uppercase()));
+        assert!(one.digest() == one.clone().digest() && one.digest() != two.digest());
         let text = one.clone().told();
         assert!(text.starts_with(one.prefix()) && text.len() == 40);
         let random = text.strip_prefix("key_").unwrap();
@@ -540,15 +458,12 @@ mod tests {
         let used = (USED, json!({ "usedAt": "2026-12-28T00:00:00.000Z" }));
         let key = told(&[created(), proved(PREFIX), used.clone(), rotated()]).unwrap();
         assert_eq!((key.user(), key.status()), (Some("usr_1"), "active"));
-        assert_eq!(
-            (key.prefix.as_str(), &key.verifier),
-            ("key_89abcdef", &None)
-        );
+        assert_eq!(key.prefix, "key_89abcdef");
         // One made before the stream said what proves it.
         assert!(told(&[created(), used.clone()]).is_ok());
         let ended = (REVOKED, json!({}));
         let key = told(&[created(), proved(PREFIX), ended.clone()]).unwrap();
-        assert_eq!((key.status(), &key.verifier), ("revoked", &None));
+        assert_eq!(key.status(), "revoked");
         let mut others = created();
         others.1["apiKeyId"] = "key_2".into();
         let mut short = proved(PREFIX);

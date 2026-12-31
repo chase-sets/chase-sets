@@ -166,7 +166,6 @@ dependencies = [
  "icu_properties",
  "serde_json",
  "sha2",
- "subtle",
  "tokio",
  "url",
 ]
