@@ -289,7 +289,8 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
     const headroom = current.net === null ? null : Math.max(0, current.net);
     return { fingerprint: current.fingerprint, headroom, allowed: headroom !== null };
   }
-  // Count captures are no longer made. The billing period in which one ran still counts what it sent.
+  // Count captures are no longer made. The billing period in which one ran still counts what it sent. When their table
+  // goes, `uncertain` stays: it is about ordinary requests.
   /** Usage reads that captures sent since, and earlier requests of the period whose outcome is not known. */
   async function capturedCredits(
     target: PgQueryable,

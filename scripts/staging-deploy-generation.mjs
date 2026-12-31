@@ -365,10 +365,6 @@ function isDeployment(deployment) {
   );
 }
 
-// Parses a serialized `{deployment, deployGeneration}` and refuses any unknown,
-// missing or duplicate key at any level, and any value outside its rule.
-// `deployGeneration` is the projection consumers bind: five fields, each equal to
-// deployment's.
 const logLine = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z ?(.*)$/;
 
 // Binds the one platform-kubernetes-deployment/v1 block in the job log to the
@@ -414,6 +410,10 @@ function readDeploymentLog(log, step) {
   throw stop("deploy-log-unbound");
 }
 
+// Parses a serialized `{deployment, deployGeneration}` and refuses any unknown,
+// missing or duplicate key at any level, and any value outside its rule.
+// `deployGeneration` is the projection consumers bind: five fields, each equal to
+// deployment's.
 export function readStagingDeployGeneration(text) {
   const refused = () => new Error("closed-schema-shallow-validation");
   if (typeof text !== "string") throw refused();
