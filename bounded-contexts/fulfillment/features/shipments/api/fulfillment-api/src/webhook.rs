@@ -193,7 +193,7 @@ pub const PROVIDER: &str = "easypost";
 
 impl Report {
     /// `normalizeEasyPostWebhookEvent`. None for what is about nothing here.
-    fn read(payload: Value, received: String) -> Option<Self> {
+    pub fn read(payload: Value, received: String) -> Option<Self> {
         let own = |name: &str| named(payload.get(name)).map(str::to_owned);
         let (id, description) = (own("id")?, own("description")?);
         let result = payload.get("result").filter(|result| is_truthy(result))?;
@@ -421,11 +421,12 @@ mod tests {
         assert_eq!(heard(" ", PATH, &right), needs("x-timestamp"));
         assert_eq!(heard(SIGNED, "", &right), needs("x-path"));
         assert_eq!(heard(SIGNED, PATH, " "), needs("x-hmac-signature-v2"));
-        for signature in ["00", &right[1..], &format!("{right}0"), &"g".repeat(64)] {
+        let (longer, no_digits, nothing) = (format!("{right}0"), "g".repeat(64), "0".repeat(64));
+        for signature in ["00", &right[1..], &longer, &no_digits] {
             assert_eq!(heard(SIGNED, PATH, signature), no_format());
         }
         let wrong = "EasyPost webhook signature verification failed.";
-        assert_eq!(heard(SIGNED, PATH, &"0".repeat(64)), rejects(wrong));
+        assert_eq!(heard(SIGNED, PATH, &nothing), rejects(wrong));
         assert_eq!(heard(SIGNED, PATH, &elsewhere), rejects(wrong));
         assert!(matches!(
             heard(SIGNED, "/other", &elsewhere),
