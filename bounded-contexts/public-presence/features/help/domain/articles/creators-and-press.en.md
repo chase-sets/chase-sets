@@ -42,7 +42,7 @@ The Founders offer is a draft under review and is not in effect. Please do not d
 
 Fee figures on this page are read live from the published policy documents, not copied into the text:
 
-- Standard sales fee for every account type: {{policy:marketplace-sales-fee.standard.bps}} of the item price plus {{policy:marketplace-sales-fee.standard.fixed}}, capped at {{policy:marketplace-sales-fee.standard.cap}} per item.
+- Standard sales fee for every account type: {{policy:marketplace-sales-fee.standard.bps}} of the item price plus {{policy:marketplace-sales-fee.standard.fixed}}, capped at {{policy:marketplace-sales-fee.standard.cap}} per item. The fee is rounded up to the next cent for each item.
 - There is no separate listing fee.
 - Buyer checkout processing: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}} by card, {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}} by bank account, and {{policy:checkout-processing-fee.platform-credit.bps}} plus {{policy:checkout-processing-fee.platform-credit.fixed}} with Chase Sets credit.
 

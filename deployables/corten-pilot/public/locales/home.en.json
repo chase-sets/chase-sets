@@ -24,7 +24,7 @@
   "home.fee_calculator.column.ebay": "eBay",
   "home.fee_calculator.column.metric": "Selling {total}",
   "home.fee_calculator.column.tcgplayer": "TCGplayer",
-  "home.fee_calculator.description": "Enter a sale price and compare seller fees side by side. Chase Sets numbers load live from the published fee schedule: {rate} per item, never more than {cap} per item.",
+  "home.fee_calculator.description": "Enter a sale price and compare seller fees side by side. Chase Sets numbers load live from the published fee schedule: {rate} per item, rounded up to the next cent and never more than {cap} per item.",
   "home.fee_calculator.founders.action": "Read the draft terms",
   "home.fee_calculator.founders.badge": "Founders offer draft",
   "home.fee_calculator.founders.text": "The comparison above uses the standard fee schedule. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review. It isn’t in effect and isn’t included in these numbers.",

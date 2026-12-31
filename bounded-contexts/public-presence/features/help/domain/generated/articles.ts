@@ -7084,7 +7084,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " per item.",
+              value: " per item. The fee is rounded up to the next cent for each item.",
             },
           ],
           [
@@ -7469,7 +7469,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " per item.",
+            value: " per item. The fee is worked out for each item and rounded up to the next cent.",
           },
         ],
       },
