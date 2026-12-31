@@ -155,8 +155,8 @@ export async function ownWays(bench: Bench) {
     const is = status === 200 ? active(version, stored) : {};
     await same(bench, name, status, ask, is, version % 2 ? "front" : "back");
   };
-  const adds = (way: string, caller = own) => add(bench, stranger, way, caller);
-  const drops = (way: string, caller = own) => drop(bench, stranger, way, caller);
+  const adds = (way: string, caller: CallerName = own) => add(bench, stranger, way, caller);
+  const drops = (way: string, caller: CallerName = own) => drop(bench, stranger, way, caller);
 
   await asks("their own way, while they have none", 409, drops(mail));
   version = await happened(bench, stranger, [on("password"), password, phone, proven(id("ctm", 500))]);
