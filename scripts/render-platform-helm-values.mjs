@@ -395,7 +395,6 @@ export const doksProductionNativeProjectionGroups = [
   "listing-picture",
   "policy-terms",
   "seller-evidence",
-  "channel-catalog",
   "channel-stock",
   "channel-listing",
   "channel-state",
@@ -492,10 +491,12 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  // Only staging lists `collision-case`, after the other group of support cases.
-  ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "shipment-source" ? [group, "collision-case"] : group,
-  ),
+  // Only staging lists `collision-case`, after the other group of support cases, and `channel-catalog`: the host
+  // refuses a group whose subscription version was raised until its new checkpoint is there, and production has none.
+  ...doksProductionNativeProjectionGroups.flatMap((group) => {
+    if (group === "channel-stock") return ["channel-catalog", group];
+    return group === "shipment-source" ? [group, "collision-case"] : group;
+  }),
   // Sign-in emails.
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
