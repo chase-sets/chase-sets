@@ -5,6 +5,7 @@ import type { Context } from "hono";
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
 import type { SourceObservationFilterScope } from "../../read-model/queries";
 import type { SourceObservationPromotionConfirmation } from "../promotion/promotion-preview-token";
+import { normalizeIntegrationJobScope } from "../source-observation-job-serialization";
 import type {
   BulkReviewJobServices,
   IntegrationJobServices,
@@ -113,6 +114,15 @@ export function parseReapplyIntegrationScope(input: unknown): SourceObservationI
     ...(profileKey ? { profileKey } : {}),
     ...(ingestionUnitKey ? { ingestionUnitKey } : {}),
   };
+}
+
+/**
+ * Whether a reapply scope says which observations it is about. A profile or unit alone only says how
+ * they are read, so it would leave every promoted observation in.
+ */
+export function namesReapplyObservations(scope: SourceObservationIntegrationJobScope): boolean {
+  const { provider, language, productLineId, seriesId, setId } = normalizeIntegrationJobScope(scope);
+  return [provider, language, productLineId, seriesId, setId].some((value) => value !== undefined);
 }
 
 export function parseCatalogSyncScope(input: unknown): CatalogSyncScope {

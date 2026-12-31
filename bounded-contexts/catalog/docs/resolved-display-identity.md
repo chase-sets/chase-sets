@@ -59,6 +59,8 @@ Resolved identity columns on `catalog_items` are not the preferred model because
 
 The initial implementation resolves the default English display identity and records `language_code = "en"`.
 
+An item's own language is the language its card is printed in, not the reader's. Every reader is served English today, so an accepted English alias goes in front of the native name whatever the item's language is, for example "Floragato (ニャローテ)". The item's language does not change and stays visible.
+
 Catalog Item fallback metadata can remain localized. Resolved Display Identity stores the locale it represents and hashes the locale with title, subtitle, template key, and resolver version so additional locales can be added later without changing the contract shape.
 
 If a requested downstream locale does not have a resolved identity, consumers use the English/default resolved identity rather than recomputing from templates.
@@ -99,7 +101,7 @@ Recomputation must be resumable. Template-level events must not synchronously re
 
 ## Publication Strategy
 
-Catalog publishes an item-level display identity fact when the resolved display identity hash changes and its locale, title or subtitle differs from the last published fact. The hash also covers inputs that do not change the words, such as unrelated Field values, and those changes publish nothing. The `catalog.display-identity-recompute` worker job does the publishing; see `docs/runbooks/catalog-display-identity-propagation.md`. Two steps publish the fact themselves, with or without that job: publishing an item that has only its own ID for a title, and promoting a Magic card again to replace a printed name nobody can read. If that card's item never had a published identity, the fact holds the item's own title and subtitle with `resolution_status` `degraded`, no template and no missing tokens, because no template was applied. The recompute job publishes the template's words later.
+Catalog publishes an item-level display identity fact when the resolved display identity hash changes and its locale, title or subtitle differs from the last published fact. The hash also covers inputs that do not change the words, such as unrelated Field values, and those changes publish nothing. The `catalog.display-identity-recompute` worker job does the publishing; see `docs/runbooks/catalog-display-identity-propagation.md`. Three steps publish the fact themselves, with or without that job: publishing an item that has only its own ID for a title, promoting a Magic card again to replace a printed name nobody can read, and promoting a Japanese Pokemon card that has an English name. If the item of such a card never had a published identity, the fact holds the item's own title and subtitle with `resolution_status` `degraded`, no template and no missing tokens, because no template was applied. The recompute job publishes the template's words later.
 
 Recommended event:
 

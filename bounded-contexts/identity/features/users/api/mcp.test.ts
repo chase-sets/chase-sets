@@ -39,6 +39,7 @@ function userServices() {
   }));
   return {
     commandHandler,
+    switchOffAuthMethod: vi.fn(async () => ({ version: 2, state: { status: "active" } })),
     listUsers: vi.fn(async () => ({ items: [{ user_id: "usr_1" }], total: 1 })),
     getUser: vi.fn(async () => ({ user_id: "usr_1" })),
     getUserByEmail: vi.fn(async () => null),
@@ -71,7 +72,8 @@ describe("identity users MCP handlers", () => {
     await handlers["identity.suspend-user"]?.(request({ userId: "usr_1", ...writeEnvelope }));
     await handlers["identity.reactivate-user"]?.(request({ userId: "usr_1", ...writeEnvelope }));
 
-    expect(users.commandHandler).toHaveBeenCalledTimes(7);
+    expect(users.commandHandler).toHaveBeenCalledTimes(6);
+    expect(users.switchOffAuthMethod).toHaveBeenCalledTimes(1);
     expect(users.commandHandler).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({

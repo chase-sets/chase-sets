@@ -141,12 +141,9 @@ describe("Catalog primary workbench daily flow", () => {
       promotionPreview: { ...base.promotionPreview, blockers: kind === "promotion" ? ["rbac-missing" as const] : [] },
     };
     const flow = catalogPrimaryWorkbenchDailyFlowFor(model);
-    for (const selected of ["run-sync", "review-changes", "create-items"] as const) {
-      expect(
-        flow.stagesByOpenStage[selected].filter((stage) => stage.state === "blocked").map((stage) => stage.key),
-      ).toEqual([kind === "readiness" ? "run-sync" : "create-items"]);
-    }
-    expect(flow.stages).toEqual(flow.stagesByOpenStage[flow.openStage]);
+    expect(flow.stages.filter((stage) => stage.state === "blocked").map((stage) => stage.key)).toEqual([
+      kind === "readiness" ? "run-sync" : "create-items",
+    ]);
     expect(flow.stages.every((stage) => !("blocked" in stage) && !("done" in stage))).toBe(true);
   });
 

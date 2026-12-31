@@ -132,7 +132,6 @@ import {
 } from "@chase-sets/fulfillment/server";
 import {
   createPaymentsPolicyConsoleSource,
-  createPaymentsUcpPublicHandoff,
   listPaymentFraudSignals,
   preflightPaymentStart,
   type PaymentsServices,
@@ -804,16 +803,14 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     payments: paymentsServices,
   }: Readonly<{
     discovery?: Pick<DiscoveryServices, "items">;
-    payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
+    payments?: Pick<PaymentsServices, "payments">;
   }> = runtime.services;
   const orderingBindings = createMountedOrderingApiBindings(runtime.services.ordering);
   const discoveryUcpHandlers = discoveryServices?.items
     ? createDiscoveryUcpHandlers(discoveryServices.items)
     : undefined;
-  const paymentHandoff = createPaymentsUcpPublicHandoff(paymentsServices?.publicConfig);
   const checkoutUcpHandlers = createMountedCheckoutUcpHandlers(runtime.services.checkout, () => ({
     checkoutClosed: options.checkoutClosed,
-    paymentHandoff,
     getPublicListingById: createDiscoveryPublicListingLookup(() => discoveryServices?.items?.market),
     getOrderFacts: createCheckoutUcpOrderFactsReader(orderingBindings.getPurchase),
   }));

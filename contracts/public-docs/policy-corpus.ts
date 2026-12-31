@@ -29,7 +29,15 @@ export const publicPolicyHrefsByKey = {
 
 export type PublicPolicyHref = (typeof publicPolicyHrefsByKey)[PublicPolicyKey];
 
-export const publicPolicyPublicationStatuses = ["counsel-review-required", "published"] as const;
+/**
+ * `approved-not-in-effect` is an approved text that is on its page to read. It has no effective date and is never
+ * consent-activatable. Only `published` is in effect.
+ */
+export const publicPolicyPublicationStatuses = [
+  "counsel-review-required",
+  "approved-not-in-effect",
+  "published",
+] as const;
 
 export type PublicPolicyPublicationStatus = (typeof publicPolicyPublicationStatuses)[number];
 
@@ -53,6 +61,8 @@ export type PublicPolicyPublicationRecord<Key extends PublicPolicyKey = PublicPo
       publicationStatus: PublicPolicyPublicationStatus;
       effectiveAt: string | null;
       counselApprovalReference: string | null;
+      /** Where the owner's own approval is recorded. Never a lawyer's review. */
+      ownerApprovalReference?: string;
       rolloutJurisdictionsOrProductLimits: readonly string[];
       launchRequired: boolean;
       contentFingerprint: `sha256:${string}`;
@@ -68,6 +78,6 @@ export type PublicPolicyPublicationRecord<Key extends PublicPolicyKey = PublicPo
 export type PublicTermsOfServicePublicationMetadata = Readonly<
   Omit<
     PublicPolicyPublicationRecord<"terms-of-service">,
-    "launchRequired" | "contentFingerprint" | "consentActivatable"
+    "launchRequired" | "contentFingerprint" | "consentActivatable" | "ownerApprovalReference"
   >
 >;

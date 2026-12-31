@@ -232,7 +232,6 @@ export type CatalogPrimaryWorkbenchImportJobsReadModel = Readonly<{
     cancelAvailable: boolean;
     sourceObservationReviewHref: string;
     auditEvidenceUrl: string;
-    observationLinks: readonly string[];
     result: Readonly<{
       requestedScope: CatalogPrimaryWorkbenchScopeContext;
       requestedCount: number;

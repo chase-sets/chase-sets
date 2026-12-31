@@ -1,18 +1,28 @@
 use std::collections::HashSet;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::worker_heartbeat::CONSUMED_EVENT_TYPES;
 
 const ACTIVE_HEARTBEAT_MAX_AGE_MS: i64 = 60_000;
+/// The statement of `readWorkerQuiesceCohort`: only the workers and the event types that can decide.
+/// Heartbeats are kept for days and each lists hundreds of event types.
 const COHORT_QUERY: &str = concat!(
-    "SELECT now() AS snapshot_at, ",
-    "(SELECT quiesced_at FROM platform_worker_quiesces WHERE worker_kind = $1) AS quiesced_at, ",
-    "COALESCE( ( SELECT jsonb_agg(to_jsonb(heartbeat) ORDER BY heartbeat.started_at, heartbeat.worker_id) ",
-    "FROM platform_worker_heartbeats AS heartbeat WHERE heartbeat.worker_kind = $1 ), '[]'::jsonb ) AS workers, ",
-    "COALESCE( ( SELECT jsonb_agg(DISTINCT lease.owner_id) ",
-    "FROM platform_control_leases AS lease WHERE lease.expires_at > now() ), '[]'::jsonb ) AS lease_owner_ids"
+    "SELECT now() AS snapshot_at, (SELECT quiesced_at FROM platform_worker_quiesces WHERE worker_kind = $1) ",
+    "AS quiesced_at, COALESCE( ( SELECT jsonb_agg( jsonb_build_object( 'worker_id', heartbeat.worker_id, ",
+    "'started_at', heartbeat.started_at, 'heartbeat_at', heartbeat.heartbeat_at, 'metadata', CASE WHEN ",
+    "jsonb_typeof(heartbeat.metadata -> 'consumedEventTypes') = 'array' THEN jsonb_build_object( ",
+    "'consumedEventTypes', ( SELECT COALESCE(jsonb_agg(consumed.event_type), '[]'::jsonb) FROM ",
+    "jsonb_array_elements(heartbeat.metadata -> 'consumedEventTypes') AS consumed (event_type) WHERE ",
+    "consumed.event_type <@ $2::jsonb ) ) ELSE '{}'::jsonb END ) ORDER BY heartbeat.started_at, ",
+    "heartbeat.worker_id ) FROM platform_worker_heartbeats AS heartbeat WHERE heartbeat.worker_kind = $1 AND ",
+    "( ( date_trunc('milliseconds', GREATEST(heartbeat.started_at, heartbeat.heartbeat_at)) < ( SELECT ",
+    "date_trunc('milliseconds', quiesced_at) FROM platform_worker_quiesces WHERE worker_kind = $1 ) ) IS NOT ",
+    "TRUE OR heartbeat.worker_id IN ( SELECT lease.owner_id FROM platform_control_leases AS lease WHERE ",
+    "lease.expires_at > now() ) ) ), '[]'::jsonb ) AS workers, COALESCE( ( SELECT jsonb_agg(DISTINCT ",
+    "lease.owner_id) FROM platform_control_leases AS lease WHERE lease.expires_at > now() ), '[]'::jsonb ) AS ",
+    "lease_owner_ids"
 );
 
 #[derive(Debug)]
@@ -158,7 +168,7 @@ pub async fn check_event_consumer_admission<E>(
     open: bool,
     requirement: &EventConsumerRequirement<'_>,
     query: Option<
-        impl AsyncFnOnce(&'static str, [&'static str; 1]) -> Result<Option<WorkerQuiesceRow>, E>,
+        impl AsyncFnOnce(&'static str, [String; 2]) -> Result<Option<WorkerQuiesceRow>, E>,
     >,
 ) -> Result<EventConsumerAdmission, WorkerCohortReadError<E>> {
     use EventConsumerAdmission::Refused;
@@ -169,10 +179,15 @@ pub async fn check_event_consumer_admission<E>(
     let Some(query) = query else {
         return Ok(Refused(ControlPlaneUnavailable));
     };
-    let row = query(COHORT_QUERY, ["platform-worker"])
-        .await
-        .map_err(WorkerCohortReadError::Transport)?
-        .ok_or(WorkerCohortReadError::MissingSnapshot)?;
+    let mut asked = vec![requirement.anchor];
+    asked.extend(requirement.required);
+    let row = query(
+        COHORT_QUERY,
+        ["platform-worker".into(), json!(asked).to_string()],
+    )
+    .await
+    .map_err(WorkerCohortReadError::Transport)?
+    .ok_or(WorkerCohortReadError::MissingSnapshot)?;
     Ok(assess(&row.decode()?, requirement))
 }
 

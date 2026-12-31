@@ -76,17 +76,28 @@ fn a_cart_begins_with_its_lines_and_the_parcels_they_come_in() {
 }
 
 #[test]
-fn two_lines_of_one_listing_are_refused_as_the_typescript_refuses_them() {
-    let new = New {
+fn a_parcel_names_a_listing_once_however_many_of_its_lines_are_of_it() {
+    let begun = |listings: &[&str]| New {
         source: "cart",
         shipping: "standard",
         goal: "lowest-total",
         lines: vec![line("cli_1", "lst_1"), line("cli_2", "lst_1")],
-        readiness: judged(&["cli_1", "cli_2"], &["lst_1"]),
+        readiness: judged(&["cli_1", "cli_2"], listings),
         ..New::default()
     };
-    let told = refusal(new.event("chk_1", "acc_1", "T1").map(|event| event.kind));
-    assert_eq!(told, (INVALID, REGROUPED.into()));
+    let told = begun(&["lst_1"]).event("chk_1", "acc_1", "T1").unwrap();
+    let handoff = &told.payload["splitGroupHandoff"];
+    assert_eq!(handoff["groups"][0]["listingIds"], json!(["lst_1"]));
+    for listings in [
+        &["lst_1", "lst_1"][..],
+        &["lst_1", "lst_2"],
+        &["lst_2"],
+        &[],
+    ] {
+        let told = begun(listings).event("chk_1", "acc_1", "T1");
+        let told = refusal(told.map(|event| event.kind));
+        assert_eq!(told, (INVALID, REGROUPED.into()), "{listings:?}");
+    }
 }
 
 #[test]

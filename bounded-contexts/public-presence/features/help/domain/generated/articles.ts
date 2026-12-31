@@ -1316,7 +1316,7 @@ export const helpArticles = [
       "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-12-29",
+    reviewedAt: "2026-12-31",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "return-request",
@@ -1382,6 +1382,15 @@ export const helpArticles = [
         tests: [
           "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
           "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.test.ts",
+        ],
+      },
+      {
+        claim:
+          "When support decides against a refund for an item that came back, the refund isn't sent and the item is still the buyer's.",
+        issues: ["#14989"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
+          "bounded-contexts/payments/tests/refund-effect-durability.db.test.ts",
         ],
       },
       {
@@ -1609,6 +1618,16 @@ export const helpArticles = [
             type: "text",
             value:
               "The refund itself is gated on the return: it is held until return delivery is confirmed, then a five-day inspection window runs. If the seller says nothing, the refund releases automatically; if the seller disputes the returned item's condition within the window, the case converts to a support investigation and only support can release the refund. Returns on orders of $250 or more always require support review before the refund releases.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If support decides against a refund after the item came back, the item is still the buyer's. The seller must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by Chase Sets or the seller. If the seller won't send the item back, support looks at the refund again.",
           },
         ],
       },

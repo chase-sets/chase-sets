@@ -24,7 +24,7 @@ import type { AgentGrantRevocations, LinkedPlatformAuthorizationStore } from "@c
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { module as orderingModule } from "@chase-sets/ordering";
 import { createMountedOrderingApiBindings, type OrderingOrderServices } from "@chase-sets/ordering/server";
-import { createPaymentsUcpPublicHandoff, type PaymentsServices } from "@chase-sets/payments/server";
+import type { PaymentsServices } from "@chase-sets/payments/server";
 import {
   CHASE_SETS_READ_AFTER_WRITE_HEADER,
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
@@ -492,7 +492,7 @@ describe("platform api app wiring", () => {
         payments,
       }: {
         discovery?: Pick<DiscoveryServices, "items">;
-        payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
+        payments?: Pick<PaymentsServices, "payments">;
       } = runtime.services;
       const ordering = createMountedOrderingApiBindings(runtime.services.ordering);
       expect(ordering.getPurchase).toEqual(expect.any(Function));
@@ -501,14 +501,11 @@ describe("platform api app wiring", () => {
 
       const getOrderFacts = createCheckoutUcpOrderFactsReader(ordering.getPurchase);
       const getPublicListingById = createDiscoveryPublicListingLookup(() => discovery?.items?.market);
-      const paymentHandoff = createPaymentsUcpPublicHandoff(payments?.publicConfig);
       type CheckoutPorts = ReturnType<Parameters<typeof createMountedCheckoutUcpHandlers>[1]>;
       expectTypeOf(getOrderFacts).toEqualTypeOf<CheckoutPorts["getOrderFacts"]>();
       expectTypeOf(getPublicListingById).toExtend<CheckoutPorts["getPublicListingById"]>();
-      expectTypeOf(paymentHandoff).toExtend<CheckoutPorts["paymentHandoff"]>();
       expect(
         createMountedCheckoutUcpHandlers(runtime.services.checkout, () => ({
-          paymentHandoff,
           getPublicListingById,
           getOrderFacts,
         })),

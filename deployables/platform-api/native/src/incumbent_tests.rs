@@ -108,7 +108,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function projectionFreshnessAuditMetricRecords(",
                 "\nexport function projectionInlineApplyOutcomeMetricRecord(",
             ),
-            0x3cd4_00ad_36cd_2ac3,
+            0xcfcf_1332_0019_033b,
         ),
         (
             part(

@@ -143,7 +143,7 @@ describe("settlement payout readiness MCP handlers", () => {
   it.each([
     ["longer than 200 characters", "k".repeat(201), "The idempotency key must be 200 characters or fewer."],
     [
-      "that a provider request header cannot carry",
+      "with other than printable ASCII",
       "link-\u{1F0CF}",
       "The idempotency key can use only letters without accents, digits, spaces and common punctuation.",
     ],

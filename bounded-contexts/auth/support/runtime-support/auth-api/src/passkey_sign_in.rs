@@ -6,6 +6,7 @@ use crate::{
     choosing, member, passwords, secrets,
     sites::Site,
     starting::{Given, Lifetimes, Proven, is_unavailable},
+    switched_off,
     webauthn::{self, Asked, Known},
 };
 use chase_sets_api_mounts::{
@@ -23,6 +24,7 @@ pub const EXPIRED: &str = "Passkey challenge is invalid or expired.";
 pub const UNKNOWN: &str = "Unknown passkey credential.";
 pub const REFUSED: &str = "Passkey does not match the requested account.";
 
+const METHOD: &str = "passkey";
 /// `CHALLENGE_PURPOSES`
 const PURPOSES: [&str; 2] = ["passkey-register", "passkey-sign-in"];
 /// `MAX_EMAIL_LENGTH`, as JavaScript counts.
@@ -117,11 +119,12 @@ impl Stored {
     }
 }
 
-/// `site` is the one the request is for, or none where another site's page sent it.
+/// `site` is the one the request is for, or none where another site's page sent it. `identity` is asked whether
+/// passkeys were switched off.
 pub async fn sign_in(
     changes: &Changes<'_>,
     lifetimes: Lifetimes,
-    site: Option<Site>,
+    (identity, site): (&Pool, Option<Site>),
     body: &Value,
 ) -> Result<Answer, Ended> {
     let db = changes.db;
@@ -165,6 +168,9 @@ pub async fn sign_in(
     let Some(used) = used else {
         return Ok(refused("passkey_refused", REFUSED));
     };
+    if switched_off::is_off(identity, &passkey.user, METHOD).await? {
+        return Ok(refused("passkey_refused", REFUSED));
+    }
     if is_unavailable(changes.status(&passkey.user).await?.as_deref()) {
         return Ok(passwords::unavailable());
     }
@@ -184,7 +190,7 @@ pub async fn sign_in(
             selection: None,
             settles: false,
         },
-        method: "passkey",
+        method: METHOD,
         account: body["accountId"].as_str(),
         destination: None,
         memberships: None,
