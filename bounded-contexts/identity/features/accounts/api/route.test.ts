@@ -48,7 +48,14 @@ function buildApp(
   return app;
 }
 
-const emptyWallet = { currencyCode: "usd", available: "0.00", pending: "0.00", prepaid: "0.00", unfinished: false };
+const emptyWallet = {
+  currencyCode: "usd",
+  available: "0.00",
+  pending: "0.00",
+  prepaid: "0.00",
+  unfinished: false,
+  payoutUnderWay: false,
+};
 
 function buildServices(overrides: Partial<AccountServices> = {}) {
   return {
@@ -415,6 +422,10 @@ describe("account API route", () => {
       [{ prepaid: "20.00" }, "$20.00 was added by card. Withdraw it to the card from the Money page, or spend it."],
       [{ available: "-4.00" }, "The wallet owes $4.00. Contact support to settle it."],
       [{ unfinished: true }, "A payment, refund or dispute isn't finished yet."],
+      [
+        { payoutUnderWay: true },
+        "A payout is still on its way to the bank. The account can be closed once it has arrived.",
+      ],
       [
         { available: "-4.00", prepaid: "20.00" },
         "The wallet owes $4.00. Contact support to settle it. $20.00 was added by card. Withdraw it to the card from the Money page, or spend it.",

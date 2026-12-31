@@ -72,7 +72,7 @@ const read = ({ databases }: Pick<Bench, "databases">, side: Side, account_id: s
   });
 let visitors = 0;
 /** A guest, the same on both sides, who has said who they are unless a row says otherwise. */
-async function guest({ databases }: Bench, row: Row = {}): Promise<Guest> {
+export async function guest({ databases }: Bench, row: Row = {}): Promise<Guest> {
   const n = 500 + (visitors += 1);
   const one = {
     account: id("acc", n),
@@ -118,7 +118,7 @@ const says = (bench: Bench, who: GuestOf, { email, name }: Pick<Guest, "email" |
 type Sent = Readonly<{ tokenId: string; payment: string; token: string; continuation: string }>;
 let links = 0;
 /** What a guest was given for a payment, and what their link holds. */
-async function sent({ databases }: Bench, who: Guest, row: Row = {}): Promise<Sent> {
+export async function sent({ databases }: Bench, who: Guest, row: Row = {}): Promise<Sent> {
   const n = (links += 1);
   const one = {
     tokenId: id("cmd", 8_000 + n),
@@ -143,7 +143,7 @@ async function sent({ databases }: Bench, who: Guest, row: Row = {}): Promise<Se
 }
 const uses = (bench: Bench, who: GuestOf, { token, payment }: Sent, body: object = {}, more: More = {}) =>
   asks(bench, byToken, who, { token, paymentId: payment, ...body }, more);
-const follows = (bench: Bench, { continuation, payment }: Sent, body: object = {}, more: More = {}) =>
+export const follows = (bench: Bench, { continuation, payment }: Sent, body: object = {}, more: More = {}) =>
   asks(bench, byLink, null, { continuation, paymentId: payment, ...body }, more);
 
 /** Whether what a guest was given is used up. */

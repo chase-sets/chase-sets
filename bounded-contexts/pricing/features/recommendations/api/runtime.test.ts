@@ -866,6 +866,7 @@ describe("pricing recommendation runtime", () => {
     );
     await seedRecommendation(services, proposedRecommendation);
     const jobContext = {
+      claimTtlMs: 120_000,
       throwIfCancelled: vi.fn(),
       renew: vi
         .fn()

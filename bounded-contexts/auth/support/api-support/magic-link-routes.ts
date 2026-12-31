@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { isSignInMethodSwitchedOff } from "../../features/sign-in/api/switched-off-methods";
 import { boundStep, withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -150,6 +151,8 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
     }
 
     const identityMutations = createIdentityMutations(c);
+    const refuseLink = () =>
+      c.json({ error: t("auth.support.apiSupport.magicLinkRoutes.magic.link.is.invalid.or.has") }, 401);
     const record = await consumeMagicLinkToken(services.db, tokenHash);
     if (!record) {
       if (await hasPendingMagicLinkRegistration(services.db, tokenHash)) {
@@ -158,7 +161,7 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
           accountId: typeof body.accountId === "string" ? body.accountId : undefined,
         });
       }
-      return c.json({ error: t("auth.support.apiSupport.magicLinkRoutes.magic.link.is.invalid.or.has") }, 401);
+      return refuseLink();
     }
 
     // The link proves the address, whether the person is new, known, or made by somebody else a moment ago.
@@ -205,6 +208,9 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
 
         throw error;
       }
+      if (identity.userExisted && (await isSignInMethodSwitchedOff(identityMutations, identity.userId, "magic-link"))) {
+        return refuseLink();
+      }
       const firstProof = identity.userExisted ? await proveEmail(identity.userId, false) : null;
       if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
       const verifiedEmail = await identityMutations.verifyEmailContactMethod({
@@ -236,6 +242,7 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
     }
 
     if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
+    if (await isSignInMethodSwitchedOff(identityMutations, user.user_id, "magic-link")) return refuseLink();
 
     const firstProof = await proveEmail(user.user_id, isEmailVerified(user, record.email));
     if (firstProof.outcome === "refused") return c.json(userUnavailable(), 403);
@@ -389,6 +396,7 @@ async function finalizePendingRegistration(
     user: Readonly<{ user_id: string; contact_methods?: unknown }>,
   ): Promise<PendingRegistrationOutcome> => {
     const userId = user.user_id;
+    if (await isSignInMethodSwitchedOff(identityMutations, userId, "magic-link")) return invalidLink();
     const firstProof = await proveEmail(userId, isEmailVerified(user, link.email));
     if (firstProof.outcome === "refused") return unavailableUser();
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({ userId, email: link.email });

@@ -1,7 +1,5 @@
 import {
   catalogPrimaryWorkbenchContractVersion,
-  catalogPrimaryWorkbenchDeploySkewPolicies,
-  catalogPrimaryWorkbenchInstrumentationDimensions,
   validateCatalogPrimaryWorkbenchReadModelContract,
   type CatalogPrimaryWorkbenchActionReadModel,
   type CatalogPrimaryWorkbenchReadModel,
@@ -209,12 +207,7 @@ function assembleReadModel(
     flow: catalogPrimaryWorkbenchDailyFlowFor(core),
     dailyStatus: catalogPrimaryWorkbenchDailyStatusFor({ ...core, actions: parts.actions }),
     sourceOptions: core.sourceOptions,
-    deploySkew: catalogPrimaryWorkbenchDeploySkewPolicies[0],
     securityPrivacy: core.securityPrivacy,
-    instrumentation: {
-      dimensions: catalogPrimaryWorkbenchInstrumentationDimensions,
-      redactionSafe: true,
-    },
   };
 
   validateCatalogPrimaryWorkbenchReadModelContract(readModel);

@@ -152,6 +152,7 @@ A **Payment Handler** is a UCP-facing declaration of how an external platform ca
 
 Notes:
 
+- No Payment Handler is declared today: UCP checkout completion always continues on the web checkout.
 - Payments owns payment-handler declaration, instrument validation, and provider references.
 - Payment Handlers must keep Chase Sets out of raw card handling unless a future provider contract explicitly changes that scope.
 

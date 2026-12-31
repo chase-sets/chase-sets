@@ -2383,7 +2383,8 @@ fn ReviewRowView<'a>(t: Cat, p: Pilot, req: &'a Req, row: &'a ReviewRow, actions
     let readiness = state_label(&row.promotion_readiness.state);
     let detail = link_to(
         req,
-        &crate::catalog::observation::url::Observation { id: &row.observation_id, after_write: None, done: None }.href(),
+        &crate::catalog::observation::url::Observation { id: &row.observation_id, after_write: None, done: None, job: None }
+            .href(),
     );
     let choose = p.integrations_review_choose(&row.display_name).to_string();
     let evidence = daily::url::Evidence { id: &row.observation_id }.href().to_string();
