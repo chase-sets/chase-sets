@@ -117,6 +117,11 @@ so a passing PR preview is not Stripe-delivered webhook proof. Reserve complete
 provider-delivered webhook proof for staging unless endpoint create/delete
 automation is added to the preview lifecycle.
 
+In a preview the same smoke also pauses an Offer that does not exist
+(`SMOKE_OFFER_PAUSE`). The expected answer is `404 not_found`, which shows that
+the API reaches the control database. Nothing is stored. Staging and production
+releases do not run it.
+
 ## URLs
 
 Each session gets:

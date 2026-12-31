@@ -1062,3 +1062,66 @@ describe("marketplace web opt-out", () => {
     }
   });
 });
+
+describe("offer pause probe", () => {
+  const path = "/api/marketplace/account/offers/submitted/off_preview_smoke_missing/pause";
+  const run = async (answers, env = { SMOKE_OFFER_PAUSE: "true" }) => {
+    const calls = [];
+    const others = createSmokeFetch(calls);
+    const asked = [];
+    const result = await runSellerFlow("https://marketplace.preview.test", {
+      fetchImpl: async (url, init) => {
+        if (new URL(String(url)).pathname !== path) return others(url, init);
+        const [status, code] = answers[Math.min(asked.length, answers.length - 1)];
+        asked.push(init);
+        return jsonResponse({ error: { code, message: "words nobody should print" } }, status);
+      },
+      env: {
+        ...platformAdminEnv,
+        ...env,
+        SMOKE_OFFER_PAUSE_RETRY_MS: "1",
+        PLATFORM_AUTH_BASE_URL: "https://marketplace.preview.test",
+        PLATFORM_API_AUTHORIZATION: "Bearer session_seller",
+      },
+    }).then(
+      (value) => ({ offerPause: value.offerPause }),
+      (error) => ({ error: error.message }),
+    );
+    return { ...result, asked, calls };
+  };
+
+  it("asks with the session the smoke already has, and again while no worker has reported in", async () => {
+    const { offerPause, asked, calls } = await run([
+      [503, "offer_lifecycle_closed"],
+      [404, "not_found"],
+    ]);
+    expect(offerPause).toEqual({ status: "ok", attempts: 2 });
+    expect(asked.map(({ method }) => method)).toEqual(["POST", "POST"]);
+    expect(asked[0].headers.get("Authorization")).toBe("Bearer session_seller");
+    const signIns = calls.filter(({ url }) => url.endsWith("/api/auth/password-sign-in"));
+    expect(signIns).toHaveLength(1);
+    expect(JSON.parse(signIns[0].init.body).email).toBe(platformAdminEnv.PLATFORM_ADMIN_EMAIL);
+  });
+
+  it.each([
+    [500, "internal_error", 1],
+    [404, "route_not_found", 1],
+    [503, "service_unavailable", 1],
+    [503, "offer_lifecycle_closed", 12],
+  ])("fails with the status and code alone for %s %s", async (status, code, times) => {
+    const { error, asked } = await run([[status, code]]);
+    expect(error).toBe(`Expected 404 not_found when pausing an Offer that does not exist, got ${status} ${code}.`);
+    expect(asked).toHaveLength(times);
+  });
+
+  it("runs only in pull request previews", async () => {
+    const { offerPause, asked } = await run([[500, "internal_error"]], {});
+    expect(offerPause).toBe("skipped");
+    expect(asked).toHaveLength(0);
+    const workflows = readdirSync(".github/workflows").filter((name) => /\.ya?ml$/.test(name));
+    const setting = workflows.filter((name) =>
+      readFileSync(`.github/workflows/${name}`, "utf8").includes("SMOKE_OFFER_PAUSE"),
+    );
+    expect(setting).toEqual(["platform-pr.yml"]);
+  });
+});

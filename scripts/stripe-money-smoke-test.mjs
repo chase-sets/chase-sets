@@ -797,6 +797,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
     "platform balance forecast",
   );
 
+  const offerPause = await runOfferPauseProbe(baseUrl, { env, fetchImpl, headers });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
 
@@ -856,6 +857,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
     settlementProviderHealth: "ok",
     providerIdempotencySurfaces: "ok",
     platformBalanceForecast: "ok",
+    offerPause,
     checkout,
     walletFunding,
     readiness: "ok",
@@ -869,6 +871,33 @@ export async function runSellerFlow(baseUrl, options = {}) {
     payoutPreview,
     payoutRequest,
   };
+}
+
+// Pauses an Offer that does not exist, so nothing is stored. An API answers "not found" only after it
+// asked the control database whether every worker reads this change; without that answer it is a 503.
+// The first worker of a new preview may still be reporting in, so a 503 is asked again.
+async function runOfferPauseProbe(baseUrl, options) {
+  if (readEnv("SMOKE_OFFER_PAUSE", options.env) !== "true") {
+    return "skipped";
+  }
+
+  const attempts = 12;
+  for (let attempt = 1; ; attempt += 1) {
+    const { response, body } = await requestJson(
+      `${baseUrl}/api/marketplace/account/offers/submitted/off_preview_smoke_missing/pause`,
+      { method: "POST", headers: options.headers },
+      options.fetchImpl,
+    );
+    const code = typeof body?.error?.code === "string" ? body.error.code : "none";
+    if (response.status === 404 && code === "not_found") {
+      return { status: "ok", attempts: attempt };
+    }
+    assert(
+      response.status === 503 && code === "offer_lifecycle_closed" && attempt < attempts,
+      `Expected 404 not_found when pausing an Offer that does not exist, got ${response.status} ${code}.`,
+    );
+    await delay(positiveIntegerEnv("SMOKE_OFFER_PAUSE_RETRY_MS", 5_000, options.env));
+  }
 }
 
 async function runCheckoutProbe(baseUrl, options) {
