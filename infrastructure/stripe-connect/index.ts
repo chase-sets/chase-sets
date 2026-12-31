@@ -1423,7 +1423,15 @@ async function findOwnersAccount(
   if (others.length > 0) {
     throw new ProviderAccountOwnerError("provider_account_owner_unclear");
   }
-  return account ? mapAccountReadiness(account) : null;
+  if (!account) {
+    return null;
+  }
+  // The list only led here. The answer that gets recorded has to name the owner itself.
+  const readiness = mapAccountReadiness(account);
+  if (readiness.ownerAccountId !== accountId) {
+    throw new ProviderAccountOwnerError();
+  }
+  return readiness;
 }
 
 /**
