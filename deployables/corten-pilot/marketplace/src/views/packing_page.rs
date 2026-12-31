@@ -12,7 +12,7 @@ use corten::{
 };
 use corten_ui::CopyButton;
 
-use super::{order_page::display_reference, printing_line::PrintingLine, product_options::options, shipment_page::speed};
+use super::{order_page::display_reference, printing_line::PrintingLine, product_options::options, shipment_page::{held, speed}};
 use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,
@@ -235,7 +235,8 @@ fn PackingView<'a>(
     ];
     let started = s.packing_started_at.as_deref().unwrap_or(&s.updated_at);
     let started = clock.known_moment(started).unwrap_or_else(|| t.packing_not_recorded().to_owned());
-    let writes = screen.outcome.writes();
+    let writes = screen.writes();
+    let held = held(p, s.payment_hold.as_deref());
     let start = url::PackingStart { id }.href();
     let shipment = url::SaleShipment { id, place: Default::default() }.href();
     html! {
@@ -247,7 +248,13 @@ fn PackingView<'a>(
             </header>
             <KitSteps label={t.packing_title()} layout={StepsLayout::Row} steps={&steps} />
             <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
-            if at.awaiting {
+            if let Some((title, text)) = held {
+                <div class={Callout::WARNING} role="note">
+                    <p class={Strong}>{title}</p>
+                    <p class={Muted}>{text}</p>
+                </div>
+            }
+            if at.awaiting && held.is_none() {
                 <div class={(Callout::INFO, CalloutBeside {})}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_ready_title()}</p>
@@ -271,7 +278,7 @@ fn PackingView<'a>(
                     <p class={Muted}>{t.packing_locked_description(&started)}</p>
                 </div>
             }
-            if at.packed {
+            if at.packed && held.is_none() {
                 <div class={(Callout::SUCCESS, CalloutBeside {})}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_packed_title()}</p>
@@ -287,7 +294,7 @@ fn PackingView<'a>(
                         <p class={Muted}>{t.packing_item_checklist_description()}</p>
                     </div>
                     <Progress t={t} s={s} />
-                    if at.packing {
+                    if at.packing && held.is_none() {
                         <Scan t={t} p={p} viewer={viewer} id={id} screen={screen} enabled={writes} />
                     }
                     <ul class={Lines}>
@@ -295,7 +302,7 @@ fn PackingView<'a>(
                             <LineItem t={t} p={p} viewer={viewer} id={id} s={s} line={line} screen={screen} />
                         }
                     </ul>
-                    if at.packing {
+                    if at.packing && held.is_none() {
                         <Footer t={t} p={p} viewer={viewer} id={id} s={s} enabled={writes} />
                     }
                 </section>
@@ -317,7 +324,7 @@ fn PackingView<'a>(
 pub fn PackingParts<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: &'a PackingScreen) -> impl Patch {
     let s = screen.shipment.as_ref().expect("a patch is drawn from a shipment read");
     let line = screen.line.as_ref().and_then(|(line, _)| s.lines.iter().find(|l| &l.line_id == line));
-    let writes = screen.outcome.writes();
+    let writes = screen.writes();
     let packing = stage(s).packing;
     html! {
         <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
@@ -523,7 +530,7 @@ fn LineItem<'a>(
     let name = line.name();
     let action = url::PackingLine { id, line: &line.line_id }.href();
     let f = LineInput::FIELDS;
-    let enabled = at.packing && screen.outcome.writes();
+    let enabled = at.packing && screen.writes();
     html! {
         <li id={PackingLineId(&line.line_id)} class={LineItem} data-state={state_name} data-checked={checked}>
             <WriteForm p={p} viewer={viewer} id={id} action={&action} attempt={f.attempt} enabled={enabled}>
