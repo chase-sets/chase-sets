@@ -6,7 +6,7 @@ It takes two kinds of lease, both the TypeScript worker's own: the admission tha
 
 ## Who Has The Next Turn
 
-Everything a host runs takes one admission: the schedule's groups, each job, the passes a worker asks for its wakes and operators, and the checks of a database that refused. Whoever asked first goes first (`places.rs`), as in the TypeScript worker's `createHostAdmission`. After a start every group needs a full pass before it may rest, and they get those first turns in the order in which the worker names them: first the ones that reads wait for (`deployables/platform-worker/src/native-group-order.ts`). An asker that was admitted is the last to arrive when it asks again, and one whose wait ended without a turn keeps its place.
+Everything a host runs takes one admission, one after another unless a second group may pass beside the first (below): the schedule's groups, each job, the passes a worker asks for its wakes and operators, and the checks of a database that refused. Whoever asked first goes first (`places.rs`), as in the TypeScript worker's `createHostAdmission`. After a start every group needs a full pass before it may rest, and they get those first turns in the order in which the worker names them: first the ones that reads wait for (`deployables/platform-worker/src/native-group-order.ts`). An asker that was admitted is the last to arrive when it asks again, and one whose wait ended without a turn keeps its place.
 
 The schedule asks for one group at a time, yet each of its groups has a place of its own, which dates from when the group fell due. A job that comes later waits until that group has asked, for at most two seconds after the host is free, because the reads before a group's turn can take long or fail.
 
@@ -25,6 +25,19 @@ A move writes what an idle pass would, under the group's lease and its number: c
 Among the groups that wait for a turn, those with an event they handle go first. The others let them for two seconds at most, then the order is the one in which they fell due, but for the time they lend (below). Eight groups' handlers ask whether another group's checkpoint has passed the event and are tried again until it has (`Group::awaits`), so that other group goes before them. A group goes ahead of its place in these two ways only while it has had no turn since the first of those that wait fell due. One with many pages or steps before it is done therefore goes ahead once and then takes its turns in order.
 
 After a start every group owes a pass, and those take a minute or more one after another. A group that has had its turn would find an event that comes meanwhile only at the end of that round. So when the next group by place only owes a pass, or is to be rebuilt, one with work goes instead: first one with an event it handles, then one that is more than 1,000 positions behind. A turn out of place is lent time: there is no other until the turns of the rest have taken as long. One that finds its group passed by another worker lends nothing. So turns out of place get half of the time at most, and a round lasts at most twice as long as it would, plus one turn. Groups that have work at the same moment share that half in the order of their places: every other turn is one of theirs while all turns are equally long, so the last of ten goes after about twenty. A group under recovery, or one that waits for the checkpoint of another in line, goes by its place alone.
+
+## A Second Group Beside The First
+
+One long pass would keep every small group waiting. When the worker starts the schedule with `"turns":"small"`, a second group of the schedule may pass beside the one that has the turn, under the same admission lease. There are never more than two, and `one` is the default. Which group may be the second:
+
+1. It uses none of the first one's databases. A group holds the context it writes, every further context its handlers read, and the context of each group it waits for (`Hosted::share`). A source of which it reads the events alone counts only as a session. So two groups of one context never pass at the same time, and whoever reads another context's tables passes before or after the groups that write them. A group whose databases are not all known passes alone.
+2. Both together open at most the eight sessions that the widest group opens by itself, so a worker needs no more connections than before.
+3. It needs a pass and is no more than a page behind, its last pass took less than three seconds, it is not failing, and no database it uses refuses. A step of a recovery, a job, a pass that the worker asks for and the check of a refused database have the host to themselves.
+4. No other group that waits before it holds one of its databases, so it never goes ahead of a group whose order towards it matters.
+
+The first turn is chosen as without a second one. Both groups have leases of their own, and whichever pass ends last gives the admission back. A pass begins beside another only while the admission outlasts the longest a pass may take; else the lease is renewed first, and when that fails the pass waits. None begins either while another worker waits for the admission, or once ten seconds have gone by since the pass that took the lease ended: two that relieve each other could otherwise keep it for good.
+
+`beside_tests.rs` and `second_turn_tests.rs` check these rules one by one. `crowd_tests.rs` runs forty groups against a source that has more events than one turn after another can apply.
 
 ## Quiet Groups
 

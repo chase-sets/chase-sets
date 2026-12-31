@@ -1,0 +1,110 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  NATIVE_SHARED_GROUPS,
+  sharedGroupFurtherContexts,
+  type NativeSharedGroupName,
+} from "../src/native-shared-groups";
+import { nativeRunners } from "./native-group-runners";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
+
+/**
+ * Groups whose source names a table of a context they open no session on: they use a part of a
+ * crate that reads it for somebody else, or the word means something else there.
+ */
+const NAMED_ONLY: Readonly<Partial<Record<NativeSharedGroupName, readonly string[]>>> = {
+  "account-page": ["inventory_holds"],
+  "cancel-refund": [
+    "settlement_marketplace_label_postage",
+    "settlement_marketplace_label_postage_activation",
+    "settlement_order_fulfillment_sources",
+  ],
+  "channel-sold": ["commercial_terms_account_pages"],
+  "dispute-submit": [
+    "settlement_marketplace_label_postage",
+    "settlement_marketplace_label_postage_activation",
+    "settlement_order_fulfillment_sources",
+    "settlement_wallet_spend_holds",
+  ],
+  "funding-source": ["payments_wallet_funding_pages"],
+  "listing-page": ["inventory_holds"],
+  offer: ["inventory_holds"],
+  "offer-accept": ["catalog_items"],
+  "offer-batch-end": ["catalog_items"],
+  "sold-quantity": ["commercial_terms_account_pages"],
+  "support-refund": [
+    "settlement_marketplace_label_postage",
+    "settlement_marketplace_label_postage_activation",
+    "settlement_order_fulfillment_sources",
+  ],
+};
+
+/**
+ * Groups that put the name of a table into a statement while they run. Whoever adds one checks
+ * by hand that each such table is in a context the group binds.
+ */
+const ASSEMBLED = ["account-closure"];
+
+/** The tables that code outside its tests creates below a directory. */
+function tablesBelow(directory: string): ReadonlySet<string> {
+  const tables = new Set<string>();
+  for (const file of readdirSync(directory, { recursive: true, encoding: "utf8" })) {
+    if (!/\.(ts|sql)$/u.test(file) || /\.test\.|test-support|node_modules/u.test(file)) continue;
+    const source = readFileSync(join(directory, file), "utf8");
+    for (const [, table] of source.matchAll(
+      /CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z][a-z0-9]*_[a-z0-9_]+)/gu,
+    ))
+      tables.add(table!);
+  }
+  return tables;
+}
+
+describe("the tables the native groups read and write", () => {
+  const runners = nativeRunners();
+  const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+
+  // Two groups pass at the same time only when the contexts they bind for their rows differ.
+  // One that read another context's rows without binding it could so run beside their writer.
+  it("are in the contexts each group binds for them", () => {
+    // Each context has its own of these.
+    const shared = tablesBelow(join(ROOT, "infrastructure"));
+    const contexts = readdirSync(join(ROOT, "bounded-contexts"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map(({ name }) => ({ name, tables: tablesBelow(join(ROOT, "bounded-contexts", name)) }));
+    const unbound: Record<string, readonly string[]> = {};
+    for (const name of names) {
+      const bound = new Set<string>([NATIVE_SHARED_GROUPS[name].targetContextName, ...sharedGroupFurtherContexts(name)]);
+      const words = new Set([...runners.get(name)!.files.values()].join("\n").match(/[a-z][a-z0-9_]+/gu));
+      const known = new Set(contexts.filter((context) => bound.has(context.name)).flatMap(({ tables }) => [...tables]));
+      const others = contexts.flatMap(({ tables }) => [...tables]);
+      const found = others.filter((table) => words.has(table) && !known.has(table) && !shared.has(table));
+      if (found.length > 0) unbound[name] = [...new Set(found)].sort();
+    }
+    expect(unbound).toEqual(NAMED_ONLY);
+    // Both reach another context's rows, so the search above finds what there is.
+    expect(contexts.find(({ name }) => name === "commercial-terms")!.tables).toContain("commercial_terms_account_pages");
+    expect(runners.get("listing-stock")!.files.size).toBeGreaterThan(1);
+  });
+
+  it("are named in the source, but for the groups checked by hand", () => {
+    const assembled = [...runners]
+      .filter(([, { files }]) =>
+        [...files.values()].some((source) =>
+          /(?<!DISTINCT\s)\b(?:FROM|JOIN|INTO|UPDATE|TABLE|ONLY)\s+(?:ONLY\s+)?(?:"\s*\+|\{)/u.test(source),
+        ),
+      )
+      .map(([name]) => name);
+    expect(assembled).toEqual(ASSEMBLED);
+  });
+
+  it("covers every group of the host", () => {
+    expect([...runners.keys()].filter((name) => !names.includes(name as NativeSharedGroupName))).toEqual([
+      "category",
+      "search",
+      "picker",
+    ]);
+    expect(names.filter((name) => !runners.has(name))).toEqual([]);
+  });
+});

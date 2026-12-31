@@ -101,8 +101,34 @@ fn every_awaited_checkpoint_is_one_that_a_group_of_this_build_keeps() {
     }
 }
 
+/// What a turn beside another needs: the group's own tables, those it is given further, and
+/// those of the group it waits for. Its source is only a session.
+#[test]
+fn a_group_holds_its_tables_and_those_of_the_group_it_waits_for() {
+    use crate::shared;
+    let path = Path::new("fixture");
+    let group = |has: &dyn Fn(&shared::Group) -> bool, further: &[&'static str]| {
+        let group = shared::GROUPS.iter().find(|group| has(group)).unwrap();
+        let further = further.iter().copied();
+        let (attested, verbs) = (Arc::from(ATTESTED), ["fixture.run", "fixture.recover"]);
+        Hosted::new(group.name, path, verbs, attested, &[group.replay], further).unwrap()
+    };
+    let photo = group(&|group| group.name == "listing-photo", &[]);
+    let [awaited] = awaits("listing-photo") else {
+        panic!("one checkpoint")
+    };
+    let writer = group(&|group| group.replay.checkpoint == *awaited, &["pricing"]);
+    assert_eq!(photo.share(&[]), None);
+    let hosted = [photo, writer];
+    let [photo, writer] = [0, 1].map(|i| hosted[i].share(&hosted).unwrap());
+    assert_eq!(photo.holds, ["discovery", "marketplace"]);
+    assert_eq!(photo.sessions, 3);
+    assert_eq!(writer.holds, ["marketplace", "pricing"]);
+    assert_eq!(writer.sessions, 4);
+}
+
 const RUN: &str = "schedule.run fingerprint fixture\n";
-const START: &str = "{\"start\":{\"pollMs\":1000}}\n";
+const START: &str = "{\"start\":{\"pollMs\":1000,\"turns\":\"one\"}}\n";
 
 /// The line that names the contexts that refuse, as the worker reads it.
 fn refusing(refused: &[(&'static str, Cause)]) -> String {

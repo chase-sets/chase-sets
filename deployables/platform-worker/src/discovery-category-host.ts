@@ -2428,7 +2428,7 @@ export async function startDiscoveryCategoryNative(
      * Also let the host schedule its groups itself, on what the idle check reads, instead of
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
-    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number }>;
+    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2745,6 +2745,7 @@ export async function startDiscoveryCategoryNative(
           port,
           fingerprint,
           pollIntervalMs: schedule.pollIntervalMs,
+          turns: schedule.turns,
           ...scheduleReports(input.logger),
         });
       else if (input.local) throw new Error("Native schedule attestation refused.");
