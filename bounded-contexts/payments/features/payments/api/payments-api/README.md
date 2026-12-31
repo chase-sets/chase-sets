@@ -4,7 +4,8 @@ Twelve reads of what an account pays and one change, under `/api/marketplace/acc
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same
 tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with
-`payments:writes` leaves the change to the TypeScript API. Nothing here asks the payment provider.
+`payments:writes` leaves the change to the TypeScript API. Only one read
+[asks Stripe](#what-asks-stripe), and only on a host that has a key for it.
 
 | Route | Handler |
 | --- | --- |
@@ -22,8 +23,8 @@ tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_E
 | `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
 | `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
 
-The host relays the rest: every other write, a payment read with `readProcessorStatus=1`, which asks
-the provider, and `wallet-fundings/availability`, which needs settings this host is not given.
+The host relays the rest: every other write, a payment read with `readProcessorStatus=1` unless the host has
+a key for Stripe, and `wallet-fundings/availability`, which needs settings this host is not given.
 
 ## Who may read what
 
@@ -54,10 +55,27 @@ the provider, and `wallet-fundings/availability`, which needs settings this host
    Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
    same time into both.
 
-## Settings
+## What asks Stripe
 
+`GET /account/payments/{id}?readProcessorStatus=1` is answered here only with a secret key for the platform's
+account, `NATIVE_STRIPE_SECRET_KEY`. Without one it stays with the TypeScript API, and the same read without the
+question is native either way. The [host's README](../../../../../../deployables/platform-api/native/README.md)
+says which keys it takes.
+
+1. Stripe is asked for a payment its buyer may still have to do something for: one that Checkout confirmed
+   without a form of Stripe's, and one by bank account that is not confirmed yet. Any other is told as it is
+   recorded, and nothing is asked.
+2. Stripe is asked by the reference on record. What it says counts only when it is of that reference and names
+   this payment.
+3. When Stripe says nothing, or nothing that can be read, the payment is told as it is recorded. Nobody is told
+   what Stripe said, and it is not logged.
+4. A deferred payment shows where its buyer goes on only while Stripe waits for that. `buyer_action` tells of the
+   small deposits that confirm a bank account. Deposits that arrive after the year 9999 count as nothing said.
+5. Nothing is stored, and no database connection is held while Stripe is asked.
+
+## Settings
 1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The
-   secret key and the webhook secrets stay with the TypeScript API.
+   webhook secrets stay with the TypeScript API, and [What asks Stripe](#what-asks-stripe) names the secret key.
 2. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
@@ -119,3 +137,5 @@ TypeScript API and to this host in front of a second one, on two copies of the s
 compares the status, headers and body of each answer. It is run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
+`native-payments-stripe-parity.test.ts` does the same for what asks Stripe, with a stand-in for it on each side,
+and compares every request the two send.
