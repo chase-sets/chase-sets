@@ -21,7 +21,7 @@ const CONTROL_IN_FILE: &str = "platform-control";
 
 const PATIENCE: Duration = Duration::from_secs(5);
 /// For all databases. The caller waits a little longer than this.
-const LONGEST: Duration = Duration::from_secs(30);
+const LONGEST: Duration = Duration::from_secs(20);
 const NAMES: usize = 20;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

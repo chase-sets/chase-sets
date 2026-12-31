@@ -7,7 +7,7 @@ import { exportSchema } from "./schema-export";
 /** The deployment script finds the lines by this, as deployables/platform-api/native/src/schema_look.rs writes them. */
 const MARK = "[native-schema-look]";
 /** A little longer than the program gives itself. */
-const LONGEST_MS = 35_000;
+const LONGEST_MS = 25_000;
 
 export interface NativeSchemaLook {
   readonly program: string;
@@ -37,6 +37,11 @@ export async function lookAtSchemaNatively(
   } catch (error) {
     console.error(`${MARK} ${moment} problem: ${error instanceof Error ? error.message : "unknown"}.`);
   }
+}
+
+/** So that the deployment script can tell a look that is switched off from one that failed. */
+export function skipNativeSchemaLook(): void {
+  console.log(`${MARK} off.`);
 }
 
 /** The program reads the plain names, which this bootstrap may have replaced with direct addresses. */

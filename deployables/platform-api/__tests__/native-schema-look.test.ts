@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
 import { apiContextRegistry } from "../src/context-registry";
-import { lookAtSchemaNatively } from "../src/native-schema-look";
+import { lookAtSchemaNatively, skipNativeSchemaLook } from "../src/native-schema-look";
 import { exportSchema } from "../src/schema-export";
 
 // The native program is a script here, which Node has to start on every system.
@@ -48,6 +48,12 @@ async function program(source: string): Promise<string> {
 }
 
 describe("the native look at the schema", () => {
+  it("says that it is off, in the words the deployment script looks for", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    skipNativeSchemaLook();
+    expect(log.mock.calls).toEqual([["[native-schema-look] off."]]);
+  });
+
   it("gets the moment, the file and the addresses this bootstrap uses", async () => {
     vi.stubEnv("DATABASE_URL_AUTH", "postgres://pooled/auth");
     const told = path.join(directory, "told.json");
