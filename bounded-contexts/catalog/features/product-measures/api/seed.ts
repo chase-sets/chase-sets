@@ -23,6 +23,7 @@ const sealedGames = [
     name: "Pokemon",
     blueprintId: blueprints.pokemonSealedProduct,
     packCategoryId: categories.boosterPacks,
+    packSize: {},
     boxCategoryId: categories.boosterBoxes,
     boxSize: {},
   },
@@ -32,6 +33,14 @@ const sealedGames = [
     blueprintId: blueprints.magicSealedProduct,
     // Earlier imports put every Magic sealed product in Booster Packs, so that Category says nothing about size.
     packCategoryId: null,
+    // The largest draft, set, play or collector booster Wizards of the Coast lists, other than those given no form.
+    packSize: {
+      unitLengthInches: 5.3,
+      unitWidthInches: 2.8,
+      unitHeightInches: 0.3,
+      unitWeightOunces: 1.2,
+      confidence: "provider",
+    },
     boxCategoryId: categories.magicBoosterBoxes,
     // The largest draft, set or play booster display Wizards of the Coast lists.
     boxSize: {
@@ -47,6 +56,7 @@ const sealedGames = [
     name: "One Piece",
     blueprintId: blueprints.onePieceSealedProduct,
     packCategoryId: null,
+    packSize: {},
     boxCategoryId: categories.onePieceBoosterBoxes,
     boxSize: {},
   },
@@ -55,6 +65,7 @@ const sealedGames = [
     name: "Lorcana",
     blueprintId: blueprints.lorcanaSealedProduct,
     packCategoryId: null,
+    packSize: {},
     boxCategoryId: categories.lorcanaBoosterBoxes,
     // Ravensburger lists the 24 pack display at 3.9 x 20.7 x 12.7 cm (ravensburger.de, item 11090043, 2026-12-31).
     boxSize: { unitLengthInches: 8.2, unitWidthInches: 5, unitHeightInches: 1.6 },
@@ -64,6 +75,7 @@ const sealedGames = [
     name: "Yu-Gi-Oh!",
     blueprintId: blueprints.yugiohSealedProduct,
     packCategoryId: null,
+    packSize: {},
     boxCategoryId: null,
     boxSize: {},
   },
@@ -153,9 +165,9 @@ export function seededProductMeasureProfiles(): readonly ProductMeasureProfileIn
     });
   }
 
-  for (const { game, name, blueprintId, packCategoryId, boxCategoryId, boxSize } of sealedGames) {
+  for (const { game, name, blueprintId, packCategoryId, packSize, boxCategoryId, boxSize } of sealedGames) {
     for (const [form, label, measure, categoryId] of [
-      ["booster-pack", "booster pack", boosterPack, packCategoryId],
+      ["booster-pack", "booster pack", { ...boosterPack, ...packSize }, packCategoryId],
       ["booster-box", "booster box", { ...boosterBox, ...boxSize }, boxCategoryId],
     ] as const) {
       const profileId = `pmp_seed_${`${game}-${form}`.replaceAll("-", "_")}`;

@@ -58,7 +58,7 @@ describe("product measure seed", () => {
         name,
       ).toEqual(
         [
-          ["booster-pack", 0.9] as const,
+          ["booster-pack", name === "magicSealedProduct" ? 1.2 : 0.9] as const,
           ["booster-box", name === "magicSealedProduct" ? 39.4 : 27] as const,
           ...(listed[name] ?? []),
         ].map(([value, weight]) => ({
@@ -86,6 +86,9 @@ describe("product measure seed", () => {
 
   // One product of each shape, in inches and ounces, as wpn.wizards.com and ravensburger.de state it.
   it.each([
+    ["magic-booster-pack", "Bloomburrow Collector Booster", [5.236, 2.559, 0.276], 1.06],
+    ["magic-booster-pack", "Edge of Eternities Collector Booster", [4.882, 2.756, 0.236], 1.14],
+    ["magic-booster-pack", "Commander Masters Draft Booster", [4.724, 2.52, 0.039], 1.2],
     ["magic-booster-box", "Bloomburrow Play Booster Display", [8.189, 5, 2.913], 39.36],
     ["magic-booster-box", "Dominaria United Set Booster Display", [8.425, 4.252, 4.055], 36.8],
     ["magic-booster-box", "Commander Masters Set Booster Display", [10.394, 5.197, 4.094], 28.8],
@@ -109,9 +112,23 @@ describe("product measure seed", () => {
     expect(profile?.unitWeightOunces).toBeGreaterThanOrEqual(weight);
   });
 
+  it("leaves the booster packs of games whose makers state no size as they were", () => {
+    const packs = profiles.filter(({ key }) => /-booster-pack(?:-category)?$/u.test(key) && !key.startsWith("magic-"));
+    expect(packs).toHaveLength(5);
+    for (const pack of packs)
+      expect(pack, pack.key).toMatchObject({
+        unitLengthInches: 5,
+        unitWidthInches: 2.75,
+        unitHeightInches: 0.18,
+        unitWeightOunces: 0.9,
+        confidence: "conservative-estimate",
+      });
+  });
+
   it("says which sealed sizes the maker states, so that a measured one can take their place", () => {
     const stated = profiles.filter(({ confidence }) => confidence === "provider").map(({ key }) => key);
     expect(stated).toEqual([
+      "magic-booster-pack",
       "magic-booster-box",
       "magic-booster-box-category",
       "magic-commander-deck",

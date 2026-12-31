@@ -91,7 +91,7 @@ The seeded profiles cover, for every game:
 - Booster pack.
 - Booster box.
 
-Pokemon also has an Elite Trainer Box profile, matched by Category. Magic has profiles for Commander decks, bundles, starter kits and collector booster boxes, and Lorcana for starter decks, Illumineer's Troves and gift sets.
+Pokemon also has an Elite Trainer Box profile, matched by Category. Magic booster packs have their own size, and the other games share one. Magic has profiles for Commander decks, bundles, starter kits and collector booster boxes, and Lorcana for starter decks, Illumineer's Troves and gift sets.
 
 An import records a sealed product's form in a field and assigns the same Category to every form, so sealed products are matched by that field. Every other form resolves no measure rather than a guessed one: a theme deck, a case, a product whose name says it holds several packs or decks, or one whose form the import could not tell (`sealed-product`). A case never gets the size of its boxes multiplied. Observations stored before the deck forms existed can say `deck` for any deck, and fat packs can say `bundle`, until they are imported again; `deck` has no profile. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
 
@@ -103,6 +103,7 @@ Nobody at Chase Sets measured these. Each side and the weight are the largest va
 
 | Profile | Size (in) and weight (oz) | Listings: size, weight |
 | --- | --- | --- |
+| `magic-booster-pack` | 5.3 x 2.8 x 0.3, 1.2 | Wizards of the Coast: [Bloomburrow collector booster](https://wpn.wizards.com/en/products/bloomburrow) (5.236 x 2.559 x 0.276, 0.066 lb), [Edge of Eternities collector booster](https://wpn.wizards.com/en/products/edge-of-eternities) (4.882 x 2.756 x 0.236, 0.071 lb), [Commander Masters draft booster](https://wpn.wizards.com/en/products/commander-masters) (4.724 x 2.520 x 0.039, 0.075 lb) |
 | `magic-commander-deck` | 7.8 x 7.6 x 3.4, 14.0 | Wizards of the Coast: [March of the Machine](https://wpn.wizards.com/en/products/march-of-the-machine) (7.756 x 7.047 x 2.087, 0.805 lb), [Tales of Middle-earth](https://wpn.wizards.com/en/products/the-lord-of-the-rings-tales-of-middle-earth) (7.520 x 5.512 x 3.307, 0.721 lb), [Bloomburrow](https://wpn.wizards.com/en/products/bloomburrow) (7.638 x 5.394 x 3.268, 0.869 lb); Amazon, filled in by Wizards of the Coast: B0BVMV7272 (7.76 x 7.52 x 2.13, 10.6) |
 | `magic-bundle` | 7.8 x 6.5 x 3.6, 30.8 | Wizards of the Coast: [The Hobbit](https://wpn.wizards.com/en/products/the-hobbit) (7.717 x 5.591 x 3.504, 1.274 lb), [Bloomburrow](https://wpn.wizards.com/en/products/bloomburrow) (7.362 x 6.496 x 3.465, 1.920 lb), [Assassin's Creed](https://wpn.wizards.com/en/products/magic-the-gathering-assassins-creed) (7.598 x 5.394 x 3.504, 1.173 lb) |
 | `magic-starter-kit` | 7.7 x 7.1 x 2.1, 12.9 | Wizards of the Coast: [Assassin's Creed](https://wpn.wizards.com/en/products/magic-the-gathering-assassins-creed) (7.638 x 7.008 x 1.732, 0.805 lb), [2022 Starter Kit](https://wpn.wizards.com/en/products/product-set-or-2022-starter-kit) (7.638 x 7.008 x 2.008, 0.690 lb) |
@@ -113,10 +114,11 @@ Nobody at Chase Sets measured these. Each side and the weight are the largest va
 | `lorcana-gift-set` | 11.8 x 9.1 x 3.2, 10.2 | [Ravensburger 11098843](https://www.ravensburger.de/de-DE/produkte/disney-lorcana/geschenk-sets/winterspell-scrooge-mcduck-englisch-11098843) (29.8 x 23.0 x 4.8 cm, -); Amazon, filled in by Ravensburger: B0CD2Z93GM (-, 8.6), B0DTK2D12T (6.3 x 3.94 x 3.15, 10.2) |
 | `lorcana-booster-box`, both profiles | 8.2 x 5.0 x 1.6 | [Ravensburger 11090043](https://www.ravensburger.de/de-DE/produkte/disney-lorcana/booster-packs/disney-lorcana-tcg-angriff-der-ranke-booster-display-mit-24-booster-packs-deutsch-11090043) (20.7 x 12.7 x 3.9 cm). The weight of 27 oz stays an estimate, and so does the confidence. |
 
-An environment keeps the first size it was seeded with. One seeded before a value above changed needs an operator to revise that profile. That can be `magic-booster-box`, `magic-booster-box-category`, `magic-commander-deck`, `magic-bundle`, `magic-starter-kit`, `lorcana-starter-deck`, `lorcana-booster-box` and `lorcana-booster-box-category`.
+An environment keeps the first size it was seeded with. One seeded before a value above changed needs an operator to revise that profile. That can be `magic-booster-pack`, `magic-booster-box`, `magic-booster-box-category`, `magic-commander-deck`, `magic-bundle`, `magic-starter-kit`, `lorcana-starter-deck`, `lorcana-booster-box` and `lorcana-booster-box-category`.
 
 These values the maker states are not used, and the products get no size:
 
+- Jumpstart boosters are up to 6.732 x 3.701 x 0.709 in and 0.179 lb, larger than an ordinary pack.
 - Collector boosters of Commander Masters and Double Masters 2022 are four large packs to a box, unlike the 12 thin packs of every other set.
 - Foundations Commander decks, the Bloomburrow Starter Kit and the 2023 Starter Kit are listed with exactly the size and weight of a bundle, so the values were probably copied.
 
