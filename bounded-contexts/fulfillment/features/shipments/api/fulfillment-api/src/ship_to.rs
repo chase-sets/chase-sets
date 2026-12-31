@@ -227,8 +227,42 @@ fn one_line(text: &str) -> String {
     words.join(" ")
 }
 
+/// `printed`: a stored address without the buyer's phone number.
+pub fn printed(address: &Value) -> Value {
+    let mut told = Map::new();
+    for name in [
+        "name",
+        "line1",
+        "line2",
+        "city",
+        "state",
+        "postalCode",
+        "country",
+    ] {
+        let part = address.get(name);
+        let part =
+            part.filter(|part| name != "line2" || part.as_str().is_some_and(|it| !it.is_empty()));
+        if let Some(part) = part {
+            told.insert(name.into(), part.clone());
+        }
+    }
+    told.into()
+}
+
+/// `complete`: whether an address has all a slip prints.
+pub fn complete(address: &Value) -> bool {
+    let has = |name: &str| {
+        address[name]
+            .as_str()
+            .is_some_and(|part| !js::trim(part).is_empty())
+    };
+    ["name", "line1", "city", "state", "postalCode", "country"]
+        .into_iter()
+        .all(has)
+}
+
 /// `normalized`
-fn normalized(part: &str) -> String {
+pub fn normalized(part: &str) -> String {
     let part = ComposingNormalizerBorrowed::new_nfkc().normalize(part);
     one_line(&part).to_uppercase()
 }

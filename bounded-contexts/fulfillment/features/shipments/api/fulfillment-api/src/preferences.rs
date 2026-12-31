@@ -116,11 +116,11 @@ impl Rules {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Preferences {
-    letter_cards: f64,
-    envelope: f64,
-    parcel: f64,
-    expedited: &'static str,
+pub(crate) struct Preferences {
+    pub letter_cards: f64,
+    pub envelope: f64,
+    pub parcel: f64,
+    pub expedited: &'static str,
 }
 
 impl Preferences {

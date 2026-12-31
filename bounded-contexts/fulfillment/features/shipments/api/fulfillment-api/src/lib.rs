@@ -11,6 +11,7 @@ mod command_center;
 mod incumbent_tests;
 mod intake;
 mod label_operations;
+mod label_plan;
 mod label_request;
 mod label_words;
 mod labels;

@@ -489,9 +489,14 @@ fn unlinked_line(line: &Value, quantity: f64) -> Result<Line, Stop> {
 
 /// `createChannelRecord`.
 pub fn record(data: &Map<String, Value>, reads: &Reads) -> Result<Value, Stop> {
+    record_by(data, Policy::stored(given(&reads.policy))?, reads)
+}
+
+/// The same by this policy, not the one read: a seller's own packing may stand in for some of its rules.
+pub fn record_by(data: &Map<String, Value>, policy: Policy, reads: &Reads) -> Result<Value, Stop> {
     let label = data.get("label").filter(|label| truthy(label));
     let tracked = label.is_some_and(|label| label == "tracked");
-    let policy = Policy::stored(given(&reads.policy))?.for_record(tracked)?;
+    let policy = policy.for_record(tracked)?;
     let lines = data["lines"].as_array().ok_or(Stop::Poison)?;
     let lines: Vec<Line> = lines
         .iter()
