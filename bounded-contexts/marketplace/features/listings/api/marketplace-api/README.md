@@ -366,7 +366,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 6. `marketplace_review_pages`, `marketplace_review_account_sources`, `marketplace_review_summary_pages`,
    `marketplace_review_eligibility_pages` and `marketplace_review_order_sources`.
 7. `marketplace_seller_metrics_summary_pages`, `marketplace_seller_metrics_order_sources`,
-   `marketplace_seller_metrics_shipment_sources` and `marketplace_seller_metrics_support_request_sources`.
+   `marketplace_seller_metrics_shipment_sources`, `marketplace_seller_metrics_payment_disputes` and
+   `marketplace_seller_metrics_support_request_sources`.
 8. `platform_policy_documents` and `platform_policy_document_history`.
 9. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,

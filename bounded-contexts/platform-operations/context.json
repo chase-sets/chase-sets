@@ -287,6 +287,16 @@
       "projectionHandlerSetNames": ["support-order-refund-source-projection"]
     },
     {
+      "sourceContextName": "payments",
+      "projectionName": "support-payment-dispute-source-projection",
+      "subscriptionVersion": 1,
+      "subscriptionName": "support.payment-dispute-source-projection",
+      "sourceContextMount": "when-mounted",
+      "eventTypes": ["payments.payment-disputed"],
+      "order": 75,
+      "projectionHandlerSetNames": ["support-payment-dispute-source-projection"]
+    },
+    {
       "sourceContextName": "fulfillment",
       "projectionName": "support-shipment-source-projection",
       "subscriptionVersion": 2,
@@ -463,6 +473,14 @@
       "optionalSourceContextNames": ["payments"],
       "ownedTables": ["support_order_refund_sources", "support_order_refund_payments"],
       "requiredDuringBootstrap": true,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "support-payment-dispute-source-projection",
+      "sourceContextNames": ["payments"],
+      "optionalSourceContextNames": ["payments"],
+      "ownedTables": ["support_payment_dispute_sources"],
+      "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
@@ -732,6 +750,11 @@
       "portName": "listOrdersPastPaymentDeadline",
       "providedBy": "platform-api",
       "purpose": "Ordering's read of unpaid orders whose stock is still reserved after their payment deadline, bound to Ordering's own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Ordering's tables."
+    },
+    {
+      "portName": "listOrdersHeldAfterLostDispute",
+      "providedBy": "platform-api",
+      "purpose": "Ordering's read of unshipped orders whose payment was lost in a dispute, bound to Ordering's own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Ordering's tables."
     },
     {
       "portName": "listPaymentFraudSignals",
