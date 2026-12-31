@@ -10,6 +10,6 @@
     "src/postgres/apply.rs": "d082c495e97c3fdcce5082ee7b82ad4b67fbce0768397f2440e58b5c71f903b1",
     "src/recommendation.rs": "4d0ad7babec3e4f9dbfab9f9cab8dbdcc42b88ddb3984c95e7dc0bcca1d222d0",
     "src/refresh.rs": "77b900cd8f81b06cde8defa70de7c87d00dc2c244d3e845e13a45d6cf2c772d1",
-    "src/tests.rs": "0491350d87eaacbd8a8b501d767bb994857b9860859fd9dbae325dab79db2e41"
+    "src/tests.rs": "a6c6f289c3aef81bf7bb3cca143662e81bab6bbaeca0cdf994951e5adcc0a8af"
   }
 }

@@ -1,4 +1,5 @@
 import type { ColorMode } from "@chase-sets/design-system";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 
 export const USER_PREFERENCES_COLOR_MODE_COOKIE_NAME = "chase_sets_color_mode";
 
@@ -13,8 +14,7 @@ export function serializeUserPreferencesColorModeCookie(colorMode: ColorMode, re
     `Max-Age=${USER_PREFERENCES_COLOR_MODE_COOKIE_MAX_AGE_SECONDS}`,
   ];
 
-  const protocol = request ? new URL(request.url).protocol : "http:";
-  if (protocol === "https:") {
+  if (request && resolvePublicRequestOrigin(request).startsWith("https://")) {
     parts.push("Secure");
   }
 

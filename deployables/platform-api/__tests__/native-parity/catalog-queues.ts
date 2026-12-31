@@ -2,6 +2,7 @@ import type { Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
 import { item, referenceRecord, words } from "./catalog-fixtures";
 import { sides } from "./databases";
+import { ended, goingOn, jobId, uncounted, type Store } from "./job-streams";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -594,7 +595,30 @@ export async function offered(bench: Bench) {
     await ask(`${proposed}${query}`);
 }
 
-export const job = { open: "job_parity_open", hidden: "job_parity_hidden" } as const;
+export const job = { open: "job_parity_open", done: "job_parity_done", hidden: "job_parity_hidden" } as const;
+
+const watched: Store = {
+  name: "change of many",
+  context: "catalog",
+  table: "catalog_authoring_bulk_job",
+  idOf: jobId,
+  path: (of) => `/bulk-authoring-jobs/${of}/events`,
+  by: admin,
+  owned: () => ({
+    payload: { kind: "catalog.authoring.items.lifecycle", action: "archive" },
+    event_context: {
+      tenantId: "tnt_identity",
+      audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
+    },
+  }),
+};
+
+/** One of those, followed as it goes on. */
+export async function streams(bench: Bench) {
+  await ended(bench, watched);
+  await goingOn(bench, watched, `account:${accounts.platform}:user:${id("usr", 9)}`);
+  await uncounted(bench, [watched]);
+}
 
 /** What an operator's own changes of many have come to. */
 export async function jobs(bench: Bench) {
@@ -625,10 +649,7 @@ export async function jobs(bench: Bench) {
   const rows: readonly (readonly [status: number, row: Row])[] = [
     [200, of(job.open, 1, { started_at: after(2), result: { total: 1 } })],
     [200, of("job_parity_queued", 2, { status: "queued", result: { total: 1 }, payload: { action: "publish" } })],
-    [
-      200,
-      of("job_parity_done", 3, { status: "completed", result: { total: 2, of: [1.5, null] }, completed_at: after(9) }),
-    ],
+    [200, of(job.done, 3, { status: "completed", result: { total: 2, of: [1.5, null] }, completed_at: after(9) })],
     [200, of("job_parity_failed", 4, { status: "failed", error_message: words, completed_at: after(9) })],
     [200, of("job_parity_empty", 5, { payload: {}, progress: {} })],
     [
@@ -657,6 +678,7 @@ export async function jobs(bench: Bench) {
   );
   await active("some jobs");
   for (const [status, row] of rows) await one(String(row.job_id), status);
+  for (const [, row] of rows.filter(([status]) => status === 404)) await one(`${String(row.job_id)}/events`, 404);
   for (const name of ["job_parity", "a%20b", "ACTIVE", "active%20"]) await one(name, 404);
   for (const caller of ["platform admin's agent of the catalog only", "owner"] as const)
     for (const path of ["active", job.open])
