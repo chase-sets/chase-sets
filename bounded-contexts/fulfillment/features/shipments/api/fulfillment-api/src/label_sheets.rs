@@ -252,7 +252,87 @@ const _: () = assert!(AT_ONCE * LARGEST < MOST_BYTES);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_easypost::Mode;
+    use chase_sets_event_store::room::{Room, Sizes};
     use serde_json::json;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+    use tokio::time::{sleep, timeout};
+
+    const MIB: usize = 1024 * 1024;
+
+    fn ms(many: u64) -> Duration {
+        Duration::from_millis(many)
+    }
+
+    /// Where EasyPost keeps a photo under each number. Each waits so long before it says how long it is, and then
+    /// so long before the rest.
+    fn kept(waits: &'static [[u64; 2]], length: usize) -> EasyPost {
+        let mut photo = vec![0x55; length];
+        let head = [
+            0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 6, 0, 4, 3, 1, 17, 0, 0xff, 0xda, 0, 8, 1, 1, 0,
+            0, 63, 0,
+        ];
+        photo[..head.len()].copy_from_slice(&head);
+        photo[length - 2..].copy_from_slice(&[0xff, 0xd9]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (mut stream, photo) = (stream.unwrap(), photo.clone());
+                thread::spawn(move || {
+                    let mut asked = [0; 1024];
+                    let read = stream.read(&mut asked).unwrap();
+                    let asked = String::from_utf8_lossy(&asked[..read]);
+                    let number = asked[5..].split(' ').next().unwrap();
+                    let [head, rest] = waits[number.parse::<usize>().unwrap()];
+                    thread::sleep(ms(head));
+                    let said =
+                        format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", photo.len());
+                    let _ = stream.write_all(said.as_bytes());
+                    thread::sleep(ms(rest));
+                    let _ = stream.write_all(&photo);
+                });
+            }
+        });
+        EasyPost::new("EZTK", Some(&base), Mode::Test).unwrap()
+    }
+
+    /// A label that waits for room keeps no other from being read or drawn, or the request would never end.
+    #[tokio::test]
+    async fn a_sheet_that_waits_for_room_goes_on_once_there_is_some() {
+        let easypost = kept(&[[0, 300], [200, 0], [400, 0]], MIB);
+        let urls: Vec<String> = (0..3)
+            .map(|number| format!("https://easypost-files.s3.amazonaws.com/{number}"))
+            .collect();
+        let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
+        let sizes = Sizes {
+            small: 0,
+            small_each: 0,
+            first: 0,
+            kept: 0,
+            large: 32 * MIB,
+            most: 16 * MIB,
+            later: 0,
+        };
+        let room = Room::new(sizes, ms(20_000));
+        let made = room.write(sheet(&easypost, Size::Parcel, &urls));
+        let other = async {
+            let holds = async {
+                sleep(ms(100)).await;
+                room::makes(20 * MIB).await.unwrap();
+                sleep(ms(700)).await;
+            };
+            drop(room.write(holds).await);
+        };
+        let both = async { tokio::join!(made, other) };
+        let ((made, _), ()) = timeout(ms(5_000), both).await.expect("it hangs");
+        assert!(made.is_ok());
+    }
 
     #[test]
     fn a_sheet_is_asked_for_by_its_batch_size_mode_and_part() {
