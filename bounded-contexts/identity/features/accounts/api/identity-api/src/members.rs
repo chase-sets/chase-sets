@@ -27,6 +27,7 @@ pub fn account_of(granted: &Value) -> Option<&str> {
 pub struct Member {
     /// None until it is made.
     account: Option<String>,
+    user: Option<String>,
     role: &'static str,
     is_revoked: bool,
     was_reinstated: bool,
@@ -40,6 +41,7 @@ impl Member {
         match kind {
             GRANTED if self.account.is_none() && payload["membershipId"] == id => {
                 self.account = account_of(payload).map(str::to_owned);
+                self.user = payload["userId"].as_str().map(str::to_owned);
                 self.role = role.ok_or(Invalid)?;
             }
             ROLE_CHANGED if is_active && role != Some(self.role) => {
@@ -57,6 +59,10 @@ impl Member {
 
     pub fn account(&self) -> Option<&str> {
         self.account.as_deref()
+    }
+
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
     }
 
     pub fn status(&self) -> &'static str {
