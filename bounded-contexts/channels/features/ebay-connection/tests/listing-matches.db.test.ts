@@ -992,6 +992,7 @@ describe("committed existing offer links", () => {
 
   it("names the time a refused eBay check can start, and offers management only while it would be accepted", async () => {
     const db = f.db();
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations");
     const limits = {
       cooldownSeconds: 120,
       sellerChecksPerDay: 4,
@@ -1051,6 +1052,7 @@ describe("committed existing offer links", () => {
 
   it("keeps the last seller check for management, with independent sellers and a serialized slot", async () => {
     const db = f.db();
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations");
     const limits = {
       cooldownSeconds: 0,
       sellerChecksPerDay: 24,
