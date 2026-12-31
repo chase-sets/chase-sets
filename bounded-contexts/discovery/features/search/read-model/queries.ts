@@ -1192,19 +1192,20 @@ export async function searchDiscoverySemanticItems(
   const minimumSimilarityParamIndex = vectorParamIndex + 1;
   const limitParamIndex = vectorParamIndex + 2;
   const distanceExpression = `item.search_embedding <#> $${vectorParamIndex}::halfvec(1024)`;
-  const conditions = [
-    ...filter.conditions,
-    "item.search_embedding IS NOT NULL",
-    `-(${distanceExpression}) >= $${minimumSimilarityParamIndex}`,
-  ];
+  const minimumSimilaritySql = `>= $${minimumSimilarityParamIndex}`;
+  const conditions = [...filter.conditions, "item.search_embedding IS NOT NULL"];
+  // The vector index knows no filter besides the status and gives 40 candidates. That is more than a search asks for,
+  // though fewer than the largest limit, but a filter could leave too few of them, so a filtered search compares every
+  // match: the index cannot give the order of the similarity, only that of the distance alone.
+  const byIndex = filter.conditions.length === 1;
+  if (!byIndex) conditions.push(`-(${distanceExpression}) ${minimumSimilaritySql}`);
   const values = [
     ...filter.values,
     halfVectorLiteral(queryEmbedding),
     options.minimumSimilarity ?? 0.52,
     Math.min(200, Math.max(1, Math.trunc(options.limit ?? 24))),
   ];
-  const result = await db.query<BaseDiscoverySearchItemRow & { semantic_similarity: string | number }>(
-    `SELECT item.catalog_item_id, item.slug, item.language_code, item.title_i18n, item.title,
+  const matchesSql = `SELECT item.catalog_item_id, item.slug, item.language_code, item.title_i18n, item.title,
             item.subtitle_i18n, item.subtitle, item.description_i18n, item.description,
             item.display_badges,
             item.blueprint_id, item.blueprint_name, item.status, item.category_names,
@@ -1212,8 +1213,14 @@ export async function searchDiscoverySemanticItems(
             item.image_fallback, item.updated_at, -(${distanceExpression}) AS semantic_similarity,
             ${cardVariantColumnSql("item.catalog_item_id")}
      FROM ${filter.from}
-     WHERE ${conditions.join(" AND ")}
-     ORDER BY ${distanceExpression} ASC, item.title ASC, item.catalog_item_id ASC
+     WHERE ${conditions.join(" AND ")}`;
+  const nearestSql = `SELECT * FROM (${matchesSql}
+     ORDER BY ${distanceExpression} ASC
+     LIMIT $${limitParamIndex}) AS nearest
+     WHERE semantic_similarity ${minimumSimilaritySql}`;
+  const result = await db.query<BaseDiscoverySearchItemRow & { semantic_similarity: string | number }>(
+    `${byIndex ? nearestSql : matchesSql}
+     ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC
      LIMIT $${limitParamIndex}`,
     values,
   );

@@ -10,6 +10,7 @@ import {
 } from "@chase-sets/marketplace/server";
 import {
   createPostgresOwnerStreamReservationStore,
+  openRequestTerminalInTransaction,
   withConfigurationEpochTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -266,21 +267,28 @@ export function createPlatformListingTargetAuthority(
           seal: { version: captured.itemVersion, storeIncarnation: captured.incarnation },
         },
       ];
-      const prior = await withConfigurationEpochTransaction(input.marketplace, async (db: PgQueryable) =>
-        db.query<{ binding: RequestTerminalBinding }>(
-          "SELECT binding FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2",
+      // The request takes its terminal before Inventory reserves anything. A reservation whose terminal is bound
+      // to something else could never be ended, and would hold up every later change of the item's stock.
+      const terminal = await withConfigurationEpochTransaction(input.marketplace, async (db: PgQueryable) => {
+        const found = await db.query<{ binding: RequestTerminalBinding; status: string }>(
+          "SELECT binding, status FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2",
           [identity.storeId, request.requestId],
-        ),
-      );
-      const terminal: RequestTerminalBinding = {
-        consumerStoreId: identity.storeId,
-        consumerIncarnation: identity.incarnation,
-        requestId: request.requestId,
-        commandFingerprint: request.commandFingerprint,
-        target,
-        reservations: manifest,
-        preparationDeadline: prior.rows[0]?.binding.preparationDeadline ?? new Date(Date.now() + 60000).toISOString(),
-      };
+        );
+        const prior = found.rows[0];
+        const binding: RequestTerminalBinding = {
+          consumerStoreId: identity.storeId,
+          consumerIncarnation: identity.incarnation,
+          requestId: request.requestId,
+          commandFingerprint: request.commandFingerprint,
+          target,
+          reservations: manifest,
+          preparationDeadline: prior?.binding.preparationDeadline ?? new Date(Date.now() + 60000).toISOString(),
+        };
+        if (prior && (prior.status !== "OPEN" || reservationIdentity(prior.binding) !== reservationIdentity(binding)))
+          throw new ListingRequestConflictError();
+        await openRequestTerminalInTransaction(db, binding);
+        return binding;
+      });
       let reservations: readonly ReserveOwnerStreamInput[];
       try {
         reservations = await stock.prepare(captured, reservation, context);

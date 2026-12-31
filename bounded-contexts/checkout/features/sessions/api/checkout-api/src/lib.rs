@@ -23,6 +23,7 @@ mod payments;
 mod readiness;
 mod routes;
 mod sell_list;
+mod session_address;
 mod session_cancel;
 mod session_change;
 mod session_entry;

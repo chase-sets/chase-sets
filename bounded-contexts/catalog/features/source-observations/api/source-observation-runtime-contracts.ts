@@ -1333,6 +1333,27 @@ export type SourceObservationProjectorServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+/** The promotion of one scope that is queued or running, or else the last one. */
+export type CatalogScopePromotion = Readonly<{
+  status: SourceObservationBulkJobStatus | "cancelled";
+  completed: number;
+  total: number;
+  /** The candidates it could not promote so far. */
+  failed: number;
+  /** While it is queued: the review jobs, of any scope, that run before it. */
+  ahead: number;
+  /** Its id when the caller started it, who then finds it in the job lists. */
+  ownJobId: string | null;
+}>;
+
+export type CatalogScopePromotionResponse = Readonly<{ promotion: CatalogScopePromotion | null }>;
+
+export type CatalogScopePromotionServices = Readonly<{
+  getCatalogScopePromotion: (
+    input: Readonly<{ scopeRecordId: string; context: EventStoreContext }>,
+  ) => Promise<CatalogScopePromotion | null>;
+}>;
+
 export type ProviderSendWindowServices = Readonly<{ getProviderSendWindow: () => Promise<ProviderSendWindowReadout> }>;
 
 export type SourceObservationServices = ProviderSendWindowServices &
@@ -1345,6 +1366,7 @@ export type SourceObservationServices = ProviderSendWindowServices &
   PromotionReapplyServices &
   BulkReviewJobServices &
   CatalogMergeCandidateBulkJobServices &
+  CatalogScopePromotionServices &
   IntegrationJobServices &
   SourceObservationReadServices &
   CatalogMergeCandidateServices &

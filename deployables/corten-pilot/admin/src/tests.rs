@@ -3113,6 +3113,37 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             answer["overview"]["complete"] = json!(n > 0);
             Json(answer).into_response()
         }
+        // Every candidate is ready: what these sets' promotions say is in `scope_promotion`.
+        (
+            Method::GET,
+            path @ ("/scope-records/scp_queued/journey"
+            | "/scope-records/scp_next/journey"
+            | "/scope-records/scp_promoting/journey"
+            | "/scope-records/scp_failures/journey"
+            | "/scope-records/scp_cancelled/journey"
+            | "/scope-records/scp_stopped/journey"),
+        ) => {
+            let id = path.trim_start_matches("/scope-records/").trim_end_matches("/journey");
+            let condition = if id == "scp_promoting" { "projection-lag" } else { "ready" };
+            let stages = ["complete", "current", "upcoming", "current", "current"];
+            let mut answer = journey(scope(id, &["en"], "active"), Value::Null, condition, stages, 0);
+            answer["overview"]["cards"] = json!({ "total": 227, "ready": 227, "blocked": 0, "stale": 0, "promoted": 0 });
+            answer["overview"]["complete"] = json!(false);
+            Json(answer).into_response()
+        }
+        (Method::GET, path) if path.starts_with("/source-observations/scopes/") => {
+            scope_promotion(path.trim_start_matches("/source-observations/scopes/").trim_end_matches("/promotion"))
+        }
+        (Method::GET, "/source-observations/bulk-jobs/active")
+            if query.contains("scp_failures") && query.contains("status=completed") =>
+        {
+            let failed = |reason: &str| json!({ "status": "failed", "catalogItemId": null, "reason": reason });
+            let ended = json!({ "promoted": 224, "deferred": 0, "skippedNotEligible": 0, "failed": 3, "outcomes": [
+                failed("A picture could not be read."), failed("The set has no blueprint."), failed("A picture could not be read."),
+                { "status": "promoted", "catalogItemId": "itm_1", "reason": null },
+            ] });
+            Json(json!({ "items": [job("job_failures", "merge-candidate-promote", "completed", ended, Value::Null)] })).into_response()
+        }
         (Method::GET, "/scope-records/scp_gone/journey") => {
             refusal(StatusCode::NOT_FOUND, "not_found", "Scope record not found.")
         }
@@ -3247,6 +3278,25 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         _ => return None,
     };
     Some(answer)
+}
+
+/// How far a set's promotion is, as `/source-observations/scopes/{id}/promotion` answers it. A set not named here
+/// answers as a Catalog API of the release before, which has no such route.
+fn scope_promotion(id: &str) -> Response {
+    let (status, completed, failed, ahead, own) = match id {
+        "scp_queued" => ("queued", 0, 0, 3, json!("job_queued")),
+        "scp_next" => ("queued", 0, 0, 0, Value::Null),
+        "scp_promoting" => ("running", 120, 2, 0, Value::Null),
+        "scp_failures" => ("completed", 227, 3, 0, json!("job_failures")),
+        "scp_cancelled" => ("cancelled", 40, 0, 0, json!("job_cancelled")),
+        "scp_stopped" => ("failed", 9, 0, 0, Value::Null),
+        "scp_done" => ("completed", 227, 3, 0, Value::Null),
+        "scp_empty" => return Json(json!({ "promotion": null })).into_response(),
+        _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Not found."),
+    };
+    Json(json!({ "promotion": { "status": status, "completed": completed, "total": 227, "failed": failed, "ahead": ahead,
+                                "ownJobId": own } }))
+    .into_response()
 }
 
 /// The all-scopes alias review (`alias-review?limit=200`): a pending, flagged candidate with its
@@ -7023,6 +7073,93 @@ async fn a_scopes_journey_says_what_its_candidates_wait_for() {
     // A Catalog API that does not count them yet keeps its old words.
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_one", Some("staff"))).await;
     assert!(html.contains("No pending candidates") && html.contains("This scope is ready to promote"), "{html}");
+}
+
+/// The journey of a scope's page, and its review actions.
+async fn promotion_parts(pilot: &Pilot, id: &str) -> (String, String) {
+    let (status, _, html) = pilot.send(get(&format!("/catalog/scopes/{id}"), Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |start: &str| {
+        let start = html.find(start).expect("the part");
+        html[start..start + html[start..].find("</section>").expect("its end")].replace("&#x27;", "'").replace("&#39;", "'")
+    };
+    (part(r#"id="scope-journey""#), part(r#"id="wb-scope-review""#))
+}
+
+#[tokio::test]
+async fn a_scopes_page_says_that_its_promotion_waits_or_runs_and_does_not_offer_another() {
+    let pilot = Pilot::new().await;
+    let has = |part: &str, words: &[&str]| {
+        for words in words {
+            assert!(part.contains(words), "{words}: {part}");
+        }
+    };
+    let lacks = |part: &str, words: &[&str]| {
+        for words in words {
+            assert!(!part.contains(words), "{words}: {part}");
+        }
+    };
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+    let defer = r#"data-catalog-merge-candidate-bulk-defer="true""#;
+    // What the page said right after Promote all ready, and until the last candidate.
+    let before =
+        ["Ready to promote", "ready to promote", "Sync lagging", "Sync is lagging", "Child jobs run during an active sync"];
+
+    // Queued: how many jobs run first. It is one's own, so the page has the job with its Cancel.
+    let (journey, actions) = promotion_parts(&pilot, "scp_queued").await;
+    has(&journey, &["Promotion queued", "This scope is waiting to be promoted", "Jobs that run before it: 3"]);
+    has(&journey, &[r##"href="#scope-jobs""##, "Show the job", "Promoted: 0 of 227"]);
+    lacks(&journey, &before);
+    lacks(&journey, &["job_queued", "someone else"]);
+    has(&actions, &["A promotion of this scope is already queued.", r#"href="/catalog/scopes/scp_queued#scope-journey""#, defer]);
+    lacks(&actions, &[promote]);
+
+    // The next one, which someone else started.
+    let (journey, _) = promotion_parts(&pilot, "scp_next").await;
+    has(&journey, &["It runs next.", "Someone else started this promotion, so only they can cancel it."]);
+    lacks(&journey, &["Show the job", "Jobs that run before it"]);
+
+    // Running: how far it is, whatever the sync says.
+    let (journey, actions) = promotion_parts(&pilot, "scp_promoting").await;
+    has(&journey, &["This scope is being promoted", "Candidates done: 120 of 227", "Candidates that failed so far: 2"]);
+    has(&journey, &["Promoting: 120 of 227", "Reload the page to see how far it is."]);
+    lacks(&journey, &before);
+    has(&actions, &["A promotion of this scope is already running.", defer]);
+    lacks(&actions, &[promote]);
+
+    // The daily workbench for the same scope.
+    let daily = "/catalog/integrations?providerKey=tcgdex&expansionId=scp_queued&scopeRecordId=scp_queued&languageCode=en";
+    let (_, _, html) = pilot.send(get(daily, Some("staff"))).await;
+    assert!(!html.contains(promote), "{html}");
+}
+
+#[tokio::test]
+async fn a_scopes_page_says_how_its_last_promotion_ended() {
+    let pilot = Pilot::new().await;
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+
+    // With failures: how many, and the job, which says why.
+    let (journey, actions) = promotion_parts(&pilot, "scp_failures").await;
+    assert!(journey.contains("This scope is ready to promote") && actions.contains(promote), "{journey}");
+    assert!(journey.contains("Candidates that failed in the last promotion: 3"), "{journey}");
+    assert!(journey.contains(r##"href="#review-job-job_failures""##) && journey.contains("Show why they failed"), "{journey}");
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_failures", Some("staff"))).await;
+    assert!(html.contains(r#"id="review-job-job_failures""#) && html.contains("Why candidates failed"), "{html}");
+    assert!(html.contains("A picture could not be read. (2)") && html.contains("The set has no blueprint. (1)"), "{html}");
+
+    // Cancelled, or stopped early: how far it came.
+    let (journey, actions) = promotion_parts(&pilot, "scp_cancelled").await;
+    assert!(journey.contains("The last promotion was cancelled. Candidates done: 40 of 227"), "{journey}");
+    assert!(actions.contains(promote), "{actions}");
+    let (journey, actions) = promotion_parts(&pilot, "scp_stopped").await;
+    assert!(journey.contains("The last promotion stopped early. Candidates done: 9 of 227"), "{journey}");
+    assert!(!journey.contains("Show why they failed") && actions.contains(promote), "{journey}");
+
+    // Nothing waits any more, or there was none, or the API can't say: as before.
+    for id in ["scp_done", "scp_empty", "scp_blocked"] {
+        let (journey, actions) = promotion_parts(&pilot, id).await;
+        assert!(!journey.contains("last promotion") && actions.contains(promote), "{journey}");
+    }
 }
 
 #[tokio::test]

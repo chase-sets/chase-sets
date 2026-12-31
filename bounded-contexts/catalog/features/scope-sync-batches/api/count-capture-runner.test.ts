@@ -18,7 +18,7 @@ import {
 import * as acquisition from "../domain/count-acquisition";
 import * as plan from "../domain/count-capture-plan";
 import * as period from "../domain/scrydex-billing-period";
-import { decodedReceiptText } from "../domain/preview-probe-receipt";
+import { decodedReceiptText } from "../domain/decoded-receipt-text";
 import { guardDisabledMutant } from "../tests/count-capture-mutants";
 
 const identity = { sha: "a".repeat(40), dispatchId: "synthetic-dispatch", scopeRecordId: "synthetic-scope" };

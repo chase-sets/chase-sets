@@ -553,7 +553,7 @@ jobs:
           ADMIN_WEB_URL: http://127.0.0.1:9
         run: |
           set -euo pipefail
-          unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE CATALOG_PREVIEW_PROBE_TRACE_CONTROL
+          unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE
           pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
 
       - name: Publish Playwright flake report
