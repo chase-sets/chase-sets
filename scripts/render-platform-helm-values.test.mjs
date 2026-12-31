@@ -1115,12 +1115,12 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // Only the dispatchers and the retention sweeps open a database no group does, Notifications', so handing back any
-    // other job leaves the groups' host as it was.
+    // Only the dispatchers, the retention sweeps and the group `case-delivery` open Notifications' database, so handing
+    // back any other job leaves the groups' host as it was.
     const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
     expect(hostContexts(picker, groups, others)).toEqual(hostContexts(picker, groups));
     const added = hostContexts(picker, groups, jobs).filter((name) => !hostContexts(picker, groups).includes(name));
-    expect(added).toEqual(others.length < jobs.length ? ["notifications"] : []);
+    expect(added).toEqual(others.length < jobs.length && !groups.includes("case-delivery") ? ["notifications"] : []);
     const isBinding = ({ name }) => name.startsWith("BOOTSTRAP_DATABASE_URL_");
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);

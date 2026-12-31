@@ -679,7 +679,7 @@ None of the three calls a provider. Their staging censuses were clean on 2026-12
 
 1. `channel-sold`: `inventory-supply` must be caught up with no rebuild open, because a sale waits until that group has applied the same stock change.
 2. `label-postage`: the row in `settlement_marketplace_label_postage_activation` must be there. Compare the count and content of `settlement_marketplace_label_postage` and the number of wallet events before and after the handoff. Nothing in them may change by it.
-3. `case-delivery`: a report is refused as `case-not-found`, and its stream blocked until an operator retries it, if the case page has not caught up with a case that was just opened. That is so on TypeScript too.
+3. `case-delivery`: a report is refused as `case-not-found`, and its stream blocked until an operator retries it, if the case page has not caught up with a case that was just opened. That is so on TypeScript too. It is the first listed group that opens Notifications' database. If the host cannot verify that credential, hand it back together with the notification dispatchers and `retention-sweeps`.
 
 After the handoff, check each group as above, and then check in staging only: buy a label for a paid order and confirm one debit of its postage, then void it and confirm one credit once the refund is recorded.
 
