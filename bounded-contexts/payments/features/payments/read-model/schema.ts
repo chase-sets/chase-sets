@@ -1,3 +1,5 @@
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+
 export const paymentsPaymentSchemaSql = `
 CREATE TABLE IF NOT EXISTS payments_payment_pages (
   payment_id text PRIMARY KEY,
@@ -82,8 +84,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS payments_payment_creation_reservations_source_
   ON payments_payment_creation_reservations (source_context, source_reference_id)
   WHERE status = 'active' AND source_context IS NOT NULL AND source_reference_id IS NOT NULL;
 
+-- A digest, because an index row cannot hold the ids of all the orders of a large checkout.
 CREATE UNIQUE INDEX IF NOT EXISTS payments_payment_creation_reservations_order_set_active_idx
-  ON payments_payment_creation_reservations (buyer_account_id, order_set_key)
+  ON payments_payment_creation_reservations (buyer_account_id, md5(order_set_key))
   WHERE status = 'active';
 
 CREATE TABLE IF NOT EXISTS payments_provider_idempotency_keys (
@@ -446,5 +449,20 @@ ON CONFLICT (payment_id, order_id) DO NOTHING`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_creation_reservations_buyer_idx
   ON payments_payment_creation_reservations (buyer_account_id)`,
     ],
+  },
+  {
+    migrationId: "20261231_payments_creation_reservations_order_set_digest",
+    description: "Keep one active payment per set of orders by its digest, which fits an index row at any size.",
+    statements: [],
+    // One transaction, so the rule never lapses and a failure leaves the old index. It locks the table for the
+    // build, which is short: only checkouts add rows. The name stays, so the release before this one, which looks for
+    // the index by name, does not build its own again.
+    dataStep: async (db: PgQueryable) => {
+      await db.query("SET LOCAL lock_timeout = '5s'");
+      await db.query("DROP INDEX IF EXISTS payments_payment_creation_reservations_order_set_active_idx");
+      await db.query(`CREATE UNIQUE INDEX payments_payment_creation_reservations_order_set_active_idx
+  ON payments_payment_creation_reservations (buyer_account_id, md5(order_set_key))
+  WHERE status = 'active'`);
+    },
   },
 ] as const;
