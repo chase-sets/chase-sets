@@ -43,7 +43,7 @@ export const made: Reply = { body: { id: reference, object: "account" } };
 export const is = (api: StripeConnectAccountsApi, change: Row = {}): Reply => ({ body: { ...whole[api], ...change } });
 export const kept: Reply = { body: { object: "balance_settings" } };
 export const secret = "accs_parity_secret_words";
-const oddName = "acct parity/1?";
+export const oddName = "acct parity/1?";
 export const shown = (change: Row = {}): Reply => ({
   body: {
     object: "account_session",
@@ -149,7 +149,11 @@ export async function begun(bench: Bench) {
     await does(bench, `${api}: the same account`, 201, asks, [own, own, shown()], 4);
     await does(bench, `${api}: somebody else's by now`, 400, asks, [is(api, other)], 4);
     await starts("an account on a page", 201, {}, [own, own, shown()], 2);
-    await starts("a page without an account", 201, { provider_reference: " " }, [...first, own, shown()], 2);
+    // Stripe is asked for whatever is written down.
+    const unnamed = { provider_reference: " " };
+    await starts("an account without a name on a page", 201, unnamed, [own, own, shown()], 2);
+    await starts("one without a name, and of nobody", 400, unnamed, [is(api, { metadata: null })], 0);
+    await starts("a page without an account", 201, { provider_reference: "" }, [...first, own, shown()], 2);
     const oddly = is(api, { id: oddName });
     await starts("an odd name", 201, { provider_reference: ` ${oddName} ` }, [oddly, oddly, shown()], 2);
     await starts(
@@ -299,8 +303,12 @@ export async function contacts(bench: Bench) {
       }
     } finally {
       delete process.env.CHASE_SETS_INTERNAL_API_ORIGIN;
-      for (const side of sides)
-        await databases.on(side, "identity").query("DELETE FROM identity_users WHERE user_id = $1", [user]);
+      for (const side of sides) {
+        const db = databases.on(side, "identity");
+        await db.query("DELETE FROM identity_users WHERE user_id = $1", [user]);
+        for (const table of ["event_store_events", "event_store_streams"])
+          await db.query(`DELETE FROM ${table} WHERE stream_id = $1`, [`identity.user-${user}`]);
+      }
     }
   }
   for (const text of [bench.hosts.logs(), bench.hosts.exported()])
