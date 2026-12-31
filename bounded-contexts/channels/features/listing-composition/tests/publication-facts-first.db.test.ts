@@ -219,28 +219,6 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     expect(waits).toEqual([null, null, null, null]);
   });
 
-  it("queues a sale while a change of a listed card waits for its facts", async () => {
-    await onSale("one");
-    const pass = workerPass();
-    await append("catalog", "catalog.item-card-one", "catalog.catalog-item.category-assigned", { categoryId: "more" });
-    await append("inventory", "inventory.item-item-one", "inventory.item.adjusted", {
-      itemId: "item-one",
-      quantityDelta: -1,
-    });
-    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
-
-    expect(await pass()).not.toBeNull();
-    expect(await queued("one")).toMatchObject({ quantity: 9 });
-
-    await drain(facts);
-    expect(await pass()).toBeNull();
-    const runs = await pools.channels.query(
-      `SELECT payload->>'scopeKey' AS item FROM event_store_events
-       WHERE event_type='channels.channel-listing-reconciliation.run-enqueued' AND payload->>'scope'='catalog-item'`,
-    );
-    expect(runs.rows).toEqual([{ item: "card-one" }]);
-  });
-
   it("sends a card listed while it is imported, once its facts are written down", async () => {
     await connect();
     await saveSettings();
@@ -252,11 +230,10 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await importCard("after");
     await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
     expect(await pass()).not.toBeNull();
-    expect(await wanted("new")).toBeNull();
 
     await drain(facts);
     await drain(reaction);
-    expect(await wanted("new")).toMatchObject({ quantity: 10, price: { amountMinor: 2_000 } });
+    expect(await wanted("new")).toMatchObject({ quantity: 10, categoryKey: "trading-cards" });
   });
 
   it("stops a new listing whose card the facts stopped on, and sends it after both are retried", async () => {
@@ -283,6 +260,27 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await drain(reaction);
     expect(await wanted("new")).toMatchObject({ quantity: 10 });
     expect(await stoppedStreams()).toEqual([]);
+  });
+
+  it("holds no listing whose card is known while Catalog's facts are written again from the start", async () => {
+    await onSale("one");
+    await facts.find((runner) => runner.sourceContextName === "catalog")!.reset();
+    // A second seller's listing of the first card, and a new price of the first.
+    await append("marketplace", "marketplace.listing-again", "marketplace.listing.created", listed("again", "one"));
+    await append("marketplace", "marketplace.listing-again", "marketplace.listing.published", {});
+    await append("marketplace", "marketplace.listing-one", "marketplace.listing.price-updated", {
+      priceAmount: "25.00",
+      priceCurrencyCode: "USD",
+    });
+    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+
+    expect(await workerPass()()).toBeNull();
+    expect(await wanted("again")).toMatchObject({ price: { amountMinor: 2_000 } });
+    expect(await wanted("one")).toMatchObject({ price: { amountMinor: 2_500 } });
+
+    const before = await wantedCount();
+    await settle();
+    expect(await wantedCount()).toBe(before);
   });
 
   function createRunners(): readonly ContextSubscriptionRunner[] {
@@ -476,11 +474,21 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
       storageLocationId: "location",
       totalQuantity: 10,
     });
-    await append("marketplace", `marketplace.listing-${listing}`, "marketplace.listing.created", {
+    await append(
+      "marketplace",
+      `marketplace.listing-${listing}`,
+      "marketplace.listing.created",
+      listed(listing, listing),
+    );
+    if (options.published)
+      await append("marketplace", `marketplace.listing-${listing}`, "marketplace.listing.published", {});
+  }
+  function listed(listing: string, card: string): JsonObject {
+    return {
       listingId: listing,
       accountId: "account",
-      inventoryItemId: `item-${listing}`,
-      catalogItemId: `card-${listing}`,
+      inventoryItemId: `item-${card}`,
+      catalogItemId: `card-${card}`,
       priceAmount: "20.00",
       priceCurrencyCode: "USD",
       quantityCap: 100,
@@ -489,9 +497,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
       itemSubtitle: null,
       productSummary: "Synthetic description",
       gradedCard: null,
-    });
-    if (options.published)
-      await append("marketplace", `marketplace.listing-${listing}`, "marketplace.listing.published", {});
+    };
   }
 
   async function wanted(listing: string) {

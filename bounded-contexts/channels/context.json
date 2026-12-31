@@ -550,7 +550,7 @@
         "catalog.catalog-item.external-catalog-item-reference-linked",
         "catalog.catalog-item.external-catalog-item-reference-unlinked"
       ],
-      "order": 63,
+      "order": 61,
       "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
     },
     {
@@ -569,7 +569,7 @@
         "inventory.hold.consumed",
         "inventory.channel-stock-allocation.set"
       ],
-      "order": 61,
+      "order": 62,
       "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
     },
     {
@@ -593,7 +593,7 @@
         "channels.ebay-listing-check.finished",
         "channels.ebay-listing-scan.completed"
       ],
-      "order": 62,
+      "order": 63,
       "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
     },
     {

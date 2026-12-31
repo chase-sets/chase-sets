@@ -20,6 +20,8 @@ const REACTION_CATALOG_KEY = createCheckpointKey({
   subscriptionVersion: 1,
 });
 
+const LISTING_STREAM_PREFIX = "marketplace.listing-";
+
 /** What the reaction appends itself. It reads these from their own streams or from the event, not from the facts. */
 const REACTION_OUTPUT = ["channels.channel-listing.", "channels.channel-listing-reconciliation."];
 
@@ -63,7 +65,7 @@ export function afterPublicationFacts(
             return;
           await requireProjectionAppliedEvent(target, projection, event);
           if (eventType === "marketplace.listing.created")
-            await requirePassedCatalogEvents(target, String((event.data as { catalogItemId?: unknown }).catalogItemId));
+            await requirePassedCatalogEvents(target, extractIdFromStreamId(event.streamId, LISTING_STREAM_PREFIX));
           await handler(event, context);
         },
       ];
@@ -94,14 +96,25 @@ async function isListed(db: PgQueryable, catalogItemId: string): Promise<boolean
 }
 
 /**
- * Waits for the changes of the Catalog Item that the reaction was done with while nobody sold it. Later ones
- * find the listing. Only what the facts have not applied is looked at: the rest is written down already.
+ * Waits for the changes of a new listing's Catalog Item that the reaction was done with while nobody sold it.
+ * Later ones find the listing. This holds only because the reaction takes one event at a time, across its sources.
  */
-async function requirePassedCatalogEvents(db: PgQueryable, catalogItemId: string): Promise<void> {
+async function requirePassedCatalogEvents(db: PgQueryable, listingId: string): Promise<void> {
+  const listing = await db.query<{ catalog_item_id: string }>(
+    "SELECT catalog_item_id FROM channels_listing_publication_facts WHERE listing_id=$1",
+    [listingId],
+  );
+  const catalogItemId = listing.rows[0]?.catalog_item_id;
+  if (catalogItemId === undefined) return;
   const projection = factsProjection("catalog");
   const streamId = `${CATALOG_ITEM_STREAM_PREFIX}${catalogItemId}`;
-  const passed = await db.query<{ event_id: string; event_type: string; global_position: string }>(
-    `SELECT event_id,event_type,global_position::text FROM event_subscription_applications
+  const passed = await db.query<{
+    event_id: string;
+    event_type: string;
+    global_position: string;
+    stream_version: string;
+  }>(
+    `SELECT event_id,event_type,global_position::text,stream_version::text FROM event_subscription_applications
      WHERE projection_key=$1 AND stream_id=$3 AND global_position>LEAST(
        COALESCE((SELECT LEAST(checkpoint.last_global_position,marker.last_global_position)
          FROM event_subscription_checkpoints AS checkpoint
@@ -114,11 +127,26 @@ async function requirePassedCatalogEvents(db: PgQueryable, catalogItemId: string
     [REACTION_CATALOG_KEY, projection.checkpointKey, streamId],
   );
   const [last] = passed.rows;
-  if (last)
-    await requireProjectionAppliedEvent(db, projection, {
-      id: last.event_id,
-      type: last.event_type,
-      streamId,
-      globalPosition: last.global_position,
-    });
+  if (!last || (await isWrittenDown(db, catalogItemId, last.stream_version))) return;
+  await requireProjectionAppliedEvent(db, projection, {
+    id: last.event_id,
+    type: last.event_type,
+    streamId,
+    globalPosition: last.global_position,
+  });
+}
+
+/** While the facts are written again from the start, those of most items are still there. */
+async function isWrittenDown(db: PgQueryable, catalogItemId: string, streamVersion: string): Promise<boolean> {
+  const written = await db.query(
+    `SELECT 1 FROM (
+       SELECT catalog_item_stream_version AS version FROM channels_catalog_item_category_facts WHERE catalog_item_id=$1
+       UNION ALL
+       SELECT reference_stream_version FROM channels_external_product_reference_facts WHERE catalog_item_id=$1
+       UNION ALL
+       SELECT reference_stream_version FROM channels_external_catalog_item_reference_facts WHERE catalog_item_id=$1
+     ) AS fact WHERE version>=$2::bigint LIMIT 1`,
+    [catalogItemId, streamVersion],
+  );
+  return written.rows.length > 0;
 }
