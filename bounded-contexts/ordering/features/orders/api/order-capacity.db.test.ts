@@ -857,13 +857,14 @@ describeDb("ordering seller order capacity db", () => {
     }
     await ageSourceClaims();
     const store = createPostgresEventStore({ pool: pools.ordering });
-    const failing = runtime({
+    const refusing = {
       ...store,
       appendToStreamInTransaction: async (client: PgQueryable, input: Parameters<EventStore["appendToStream"]>[0]) => {
         if (input.streamId === "ordering.seller-capacity-acc_lst_a") throw new Error("signal failed");
         return store.appendToStreamInTransaction(client, input);
       },
-    });
+    };
+    const failing = runtime(refusing);
     const one = { checked: 1, released: 0, kept: 0, failed: 0 };
     await expect(failing.releaseInterruptedOrderCreations({ limit: 1 }, context)).resolves.toEqual({
       ...one,
