@@ -363,3 +363,49 @@ async fn a_heartbeat_under_way_ends_before_the_worker_does() {
     assert_eq!(fake.beats.borrow().len(), 1);
     let _ = timeout(SECOND, pending::<()>()).await;
 }
+
+fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The two runtimes answer the same questions while both are deployed.
+#[test]
+fn the_statements_are_those_of_the_typescript_worker() {
+    let plane = on_one_line(include_str!("../../control-plane.ts"));
+    let signals = on_one_line(include_str!("../../work-signal-store.ts"));
+    for (sql, text) in [
+        (postgres::RUNNERS, &plane),
+        (postgres::LEASES, &plane),
+        (postgres::SNAPSHOTS, &plane),
+        (postgres::INTENTS, &signals),
+        (postgres::BREAKDOWN, &signals),
+    ] {
+        assert!(text.contains(&on_one_line(sql)), "{sql}");
+    }
+}
+
+#[test]
+fn each_kind_of_long_job_is_counted_in_its_own_table() {
+    macro_rules! context {
+        ($path:literal) => {
+            include_str!(concat!("../../../../bounded-contexts/", $path))
+        };
+    }
+    let texts = [
+        context!("catalog/features/source-observations/api/runtime.ts"),
+        context!("catalog/features/source-observations/api/runtime.ts"),
+        context!("catalog/support/authoring-support/bulk-authoring-jobs.ts"),
+        context!("inventory/features/import-batches/api/runtime.ts"),
+        context!("pricing/features/recommendations/api/runtime.ts"),
+        context!("settlement/features/payouts/api/payout-reconciliation-jobs.ts"),
+    ];
+    let quoted = |text: &str| format!("\"{text}\"");
+    for (workflow, text) in postgres::WORKFLOWS.iter().zip(texts) {
+        let table = workflow.sql.rsplit(' ').next().unwrap();
+        let at = text.find(&format!("workUnitsTable: {}", quoted(table)));
+        let store = &text[at.expect(table)..];
+        let store = &store[..store.find("workflowName: ").unwrap() + 80];
+        assert!(store.contains(&quoted(workflow.name)), "{table}");
+        assert!(workflow.name.starts_with(workflow.context), "{table}");
+    }
+}
