@@ -1195,7 +1195,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // ref moves the registration ref from productTruthRefs[35] to [36] with its citation unchanged. C1-C7
   // normalization is unchanged.
   // Repinned for citing the Terms' minimum age by name in the children section instead of by line.
-  [citationFencePaths.privacyPolicy]: "9a882755eca38c489ff5e06626824d2117845ef2e9db21a65a6744469306d88d",
+  // Repinned for #6119: the cookies section names the cookie that keeps the registration terms a person agreed to
+  // while they finish signing up elsewhere. No citation moved; C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "af2cd2efd7f58b3146c2e4d32cf4c95c351fd26514201fc0a3b82bfb8ad9bae5",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.

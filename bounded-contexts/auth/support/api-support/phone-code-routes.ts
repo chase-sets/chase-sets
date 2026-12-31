@@ -6,7 +6,12 @@ import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/s
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
 import { mapPhoneCodeRequestedToNotification } from "../../features/sessions/integrations/notifications/notification-intents";
 import { insertCreatedAuthIdentityAccountMirror, normalizeAuthPhoneNumber } from "../auth-support/identity-projection";
-import { insertPhoneCodeToken, readSignInClock, verifyPhoneCodeToken } from "../auth-support/store";
+import {
+  insertPhoneCodeToken,
+  readSignInClock,
+  restorePhoneCodeToken,
+  verifyPhoneCodeToken,
+} from "../auth-support/store";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
@@ -18,7 +23,7 @@ import {
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
-  resolveUnaffirmedRegistrationConsent,
+  registrationConsentFrom,
   userUnavailable,
   type AuthApiApp,
 } from "./support";
@@ -163,13 +168,15 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
             typeof body.displayName === "string" && body.displayName.trim()
               ? body.displayName.trim()
               : createOwnedUserDisplayName(record.phone),
-          registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
+          registrationConsent: await registrationConsentFrom(body.registrationConsent, identityMutations),
         });
       } catch (error) {
         const displayNameRejection = readIdentityDisplayNameRejection(error);
         if (displayNameRejection) return c.json(displayNameRejection, 400);
         const consentRejection = readRegistrationConsentRejection(error);
         if (consentRejection) {
+          // Nothing was made: the same code works again once the person has seen and answered the terms.
+          await restorePhoneCodeToken(services.db, record.token_id);
           return c.json(consentRejection, 400);
         }
 

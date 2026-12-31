@@ -14,6 +14,7 @@ import {
   acceptInvitationAttempt,
   lookupInvitationAttempt,
   parseJourneyInput,
+  RegistrationConsentNeededError,
 } from "../../features/invitation-acceptance/api/journey";
 import { answerSetAsidePassword, applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
@@ -49,7 +50,7 @@ import {
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
-  resolveUnaffirmedRegistrationConsent,
+  registrationConsentFrom,
   signInEnded,
   userUnavailable,
   weakPassword,
@@ -168,6 +169,8 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       status: "pending" as const,
       invitationId,
       email: invitation.email,
+      // Accepting makes this person's identity, so the page shows what they agree to first.
+      registers: (await services.identity.getUserByEmail(invitation.email)) === null,
       accountName: invitation.account_display_name || "Chase Sets account",
       invitedByName: invitation.invited_by_display_name || "An account owner",
       roleLabel:
@@ -315,6 +318,8 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         if (error instanceof UserUnavailableError) return c.json(userUnavailable(), 403);
         if (error instanceof SignInEndedError) return c.json(signInEnded(), 401);
         if (error instanceof WeakPasswordError) return refuseWeakPassword(error.code, error.guessed);
+        if (error instanceof RegistrationConsentNeededError)
+          return c.json({ error: { code: error.code, message: t("auth.invitationAttempt.termsNeeded") } }, 400);
         if (error instanceof InvitationAttemptError)
           return c.json(
             { error: { code: error.code, message: t("auth.invitationAttempt.safeRecovery") } },
@@ -418,7 +423,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         createdIdentity = await identityMutations.createPersonalIdentity({
           email: invitation.email,
           displayName: createOwnedUserDisplayName(invitation.email),
-          registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
+          registrationConsent: await registrationConsentFrom(body.registrationConsent, identityMutations),
           ...(foundersBetaAccessStartedAt ? { foundersBetaAccessStartedAt } : {}),
         });
       } catch (error) {

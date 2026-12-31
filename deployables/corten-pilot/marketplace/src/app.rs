@@ -2105,7 +2105,7 @@ pub mod url {
 
         /// Where a magic link's email points: its token signs the browser in.
         #[derive(Clone, Debug, Default)]
-        #[route("/sign-in/magic", get = crate::sign_in::magic)]
+        #[route("/sign-in/magic", get = crate::sign_in::magic, post = crate::sign_in::agree)]
         pub struct MagicLink {
             #[route(query)]
             pub link: crate::sign_in::Link,
@@ -2452,7 +2452,13 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
             url::new_listing::area(area, shared.clone()).components(views::NEW_LISTING).deadline(crate::listing_new::DEADLINE)
         })
         .area(|area| url::sign_in::area(area, shared.clone()).components(views::SIGN_IN))
-        .area(|area| url::register::area(area, shared.clone()).components(views::REGISTER))
+        // With terms to agree to, Google and Facebook are the form's own buttons, whose redirects
+        // browsers check against `form-action`.
+        .area(|area| {
+            url::register::area(area, shared.clone())
+                .components(views::REGISTER)
+                .policy(|p| p.form_action(crate::register::GOOGLE).form_action(crate::register::FACEBOOK))
+        })
         .area(|area| url::invite::area(area, shared.clone()).components(views::REGISTER))
         .area(|area| url::account_select::area(area, shared.clone()).components(views::SIGN_IN))
         .area(|area| url::sign_out::area(area, shared.clone()))

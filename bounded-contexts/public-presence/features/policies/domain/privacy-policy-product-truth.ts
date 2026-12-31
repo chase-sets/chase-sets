@@ -685,6 +685,20 @@ export const privacyDerivedEvidence: readonly Readonly<{
     ],
   },
   {
+    factId: "cookie-registration-consent",
+    evidence: [
+      {
+        ref: `${authHttp}#registration-consent-clear`,
+        token: 'appendCookie(headers, AUTH_REGISTRATION_CONSENT_COOKIE_NAME, "", {',
+        after: 3,
+      },
+      {
+        ref: `${authCookieNames}#registration-consent-name`,
+        token: 'AUTH_REGISTRATION_CONSENT_COOKIE_NAME = "chase_sets_registration_consent"',
+      },
+    ],
+  },
+  {
     factId: "cookie-guest-checkout",
     evidence: [
       {
@@ -889,6 +903,12 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "chase_sets_account_selection",
     derivedEvidenceRefs("cookie-account-selection"),
     "Auth sets and clears a first-party cookie named chase_sets_account_selection that carries the selected-account token.",
+  ),
+  cookieBinding(
+    "cookie-registration-consent",
+    "chase_sets_registration_consent",
+    derivedEvidenceRefs("cookie-registration-consent"),
+    "The Corten marketplace sets a first-party cookie named chase_sets_registration_consent for 30 minutes when a person agrees to the registration terms and goes on to Google, Facebook or an emailed link. It holds the terms shown and the answer. Auth reads it, and it is cleared once it is used.",
   ),
   cookieBinding(
     "cookie-guest-checkout",

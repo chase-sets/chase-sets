@@ -746,6 +746,18 @@ export async function consumeMagicLinkToken(db: PgQueryable, tokenHash: string) 
   return result.rows[0] ?? null;
 }
 
+/** Makes a used link usable again until it expires, for a first use that was refused before anything was made. */
+export async function restoreMagicLinkToken(db: PgQueryable, tokenId: string) {
+  await db.query(
+    `UPDATE identity_magic_link_tokens
+     SET consumed_at = NULL
+     WHERE token_id = $1
+       AND expires_at > now()
+       AND pending_registration IS NULL`,
+    [tokenId],
+  );
+}
+
 /** Whether a live link still stages a Pending Registration; it does not lock or consume the row. */
 export async function hasPendingMagicLinkRegistration(db: PgQueryable, tokenHash: string): Promise<boolean> {
   const result = await db.query(
@@ -932,6 +944,18 @@ export async function verifyPhoneCodeToken(
 
   const { code_matches: _, ...token } = record;
   return { status: "verified", token } as const;
+}
+
+/** Makes a used code usable again until it expires, for a first use that was refused before anything was made. */
+export async function restorePhoneCodeToken(db: PgQueryable, tokenId: string) {
+  await db.query(
+    `UPDATE identity_phone_code_tokens
+     SET consumed_at = NULL
+     WHERE token_id = $1
+       AND invalidated_at IS NULL
+       AND expires_at > now()`,
+    [tokenId],
+  );
 }
 
 export async function insertChallenge(

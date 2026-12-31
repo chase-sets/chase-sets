@@ -202,7 +202,7 @@ pub use set_page::SetPage;
 pub use ship_to_page::ShipToPage;
 pub use shipment_page::{SalePending, ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
-pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage, VerifyEmailPage};
+pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, LinkTerms, RegisterPage, SignInPage, VerifyEmailPage};
 pub use sku_review_page::SkuReviewPage;
 pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
@@ -592,12 +592,18 @@ pub const LISTING: &[Component] =
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
-pub const SIGN_IN: &[Component] = &[platform::ui::segmented::Segmented, SignInPage, platform::auth::passkey::COMPONENT];
+pub const SIGN_IN: &[Component] =
+    &[platform::ui::segmented::Segmented, platform::ui::checkbox::Checkbox, SignInPage, platform::auth::passkey::COMPONENT];
 
 /// Creating an account (`/register`) and accepting an invitation (`/invite`): the sign-in page's
 /// stylesheet, which they share, the passkey step's script, and the registration's analytics.
-pub const REGISTER: &[Component] =
-    &[platform::ui::segmented::Segmented, SignInPage, platform::auth::passkey::COMPONENT, sign_in_page::analytics::COMPONENT];
+pub const REGISTER: &[Component] = &[
+    platform::ui::segmented::Segmented,
+    platform::ui::checkbox::Checkbox,
+    SignInPage,
+    platform::auth::passkey::COMPONENT,
+    sign_in_page::analytics::COMPONENT,
+];
 
 /// A form's values and what is wrong with them.
 #[derive(Clone, Debug)]

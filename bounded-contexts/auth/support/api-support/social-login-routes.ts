@@ -10,7 +10,9 @@ import {
   appendAccountSelectionCookie,
   appendSessionCookie,
   clearAccountSelectionCookie,
+  clearRegistrationConsentCookie,
   createRedirectResponse,
+  readRegistrationConsentCookie,
 } from "../auth-support/http";
 import { applyFirstProof, isEndedSocialLogin, type FirstProofDecision } from "../../features/sign-in/api/first-proof";
 import {
@@ -41,7 +43,7 @@ import {
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
-  resolveUnaffirmedRegistrationConsent,
+  registrationConsentFrom,
   type AuthApiApp,
   type AuthApiEnv,
 } from "./support";
@@ -130,6 +132,7 @@ function completeSocialLoginAuthentication(
 ) {
   const headers = new Headers();
   clearAccountSelectionCookie(headers, request);
+  clearRegistrationConsentCookie(headers, request);
 
   if (result.type === "account-selection-required") {
     appendAccountSelectionCookie(headers, result.selectionToken, result.selectionExpiresAt, request);
@@ -396,7 +399,10 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
               displayName,
               givenName: profile.givenName?.trim() || undefined,
               familyName: profile.familyName?.trim() || undefined,
-              registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
+              registrationConsent: await registrationConsentFrom(
+                readRegistrationConsentCookie(c.req.raw, providerName),
+                identityMutations,
+              ),
               foundersBetaAccessStartedAt: admission.foundersBetaAccessStartedAt,
             });
           } catch (error) {
@@ -404,7 +410,14 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
             if (displayNameRejection) return c.json(displayNameRejection, 400);
             const consentRejection = readRegistrationConsentRejection(error);
             if (consentRejection) {
-              return redirectToFallback("registration_consent_unavailable", journey);
+              // Whichever page they came from, the registration page is the one that shows the terms.
+              const refused = redirectToFallback(
+                "registration_consent_unavailable",
+                "registration",
+                stateRecord.return_to,
+              );
+              clearRegistrationConsentCookie(refused.headers, c.req.raw);
+              return refused;
             }
 
             const conflict = readIdentityMutationConflict(error);

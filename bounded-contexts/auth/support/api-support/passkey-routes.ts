@@ -45,7 +45,7 @@ import {
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
-  resolveUnaffirmedRegistrationConsent,
+  registrationConsentFrom,
   emailAlreadyTaken,
   userUnavailable,
   type AuthApiApp,
@@ -251,7 +251,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
             typeof body.displayName === "string" && body.displayName.trim()
               ? body.displayName
               : createOwnedUserDisplayName(challenge.email),
-          registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
+          registrationConsent: await registrationConsentFrom(body.registrationConsent, identityMutations),
           foundersBetaAccessStartedAt: admission.foundersBetaAccessStartedAt,
         });
       } catch (error) {

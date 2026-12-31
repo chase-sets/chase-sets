@@ -459,6 +459,47 @@ describe("invitation-acceptance-stage-recovery", () => {
     expect(f.counts.token).toBe(1);
     expect((await readAttempt(f.store, attemptId, context))?.stage).toBe("completed");
   });
+  it("records what a new person agreed to, and stores nothing for any other answer", async () => {
+    const f = fixture("password", false);
+    const now = {
+      bundleKey: "registration" as const,
+      resolvedAt: new Date().toISOString(),
+      signature: "synthetic-proof",
+      requirements: [
+        { policyKey: "terms-of-service", version: "v2", href: "/terms" },
+        { policyKey: "privacy-policy", version: "v1", href: "/privacy" },
+      ],
+    };
+    vi.mocked(f.identity.resolveRegistrationConsent).mockResolvedValue(now);
+    const reordered = { ...now, requirements: [...now.requirements].reverse() };
+    const older = { ...now, requirements: [{ ...now.requirements[0]!, version: "v1" }, now.requirements[1]!] };
+    for (const [registrationConsent, code] of [
+      [undefined, "registration_consent_affirmation_required"],
+      [{ resolution: now, affirmed: false }, "registration_consent_affirmation_required"],
+      [{ resolution: now, affirmed: "true" }, "registration_consent_affirmation_required"],
+      [{ affirmed: true }, "registration_consent_expired"],
+      [{ resolution: older, affirmed: true }, "registration_consent_expired"],
+      [{ resolution: reordered, affirmed: true }, "registration_consent_expired"],
+    ] as const) {
+      await expect(
+        acceptInvitationAttempt(f.services, f.identity, { ...f.input, registrationConsent }, request, context),
+      ).rejects.toMatchObject({ name: "RegistrationConsentNeededError", code });
+      expect(await readAttempt(f.store, attemptId, context)).toBeNull();
+    }
+    expect(f.identity.createPersonalIdentity).not.toHaveBeenCalled();
+
+    const agreed = { resolution: { ...now, resolvedAt: "2026-12-31T00:00:00.000Z" }, affirmed: true };
+    await acceptInvitationAttempt(
+      f.services,
+      f.identity,
+      { ...f.input, registrationConsent: agreed },
+      request,
+      context,
+    );
+    expect(f.identity.createPersonalIdentity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ registrationConsent: agreed }),
+    );
+  });
   it("refuses unaffirmed nonempty Consent before attempt, credential or Session writes", async () => {
     const f = fixture("password", false);
     vi.mocked(f.identity.resolveRegistrationConsent).mockResolvedValue({

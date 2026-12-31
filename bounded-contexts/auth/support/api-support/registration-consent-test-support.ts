@@ -18,6 +18,15 @@ export const SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION: RegistrationConsentS
   affirmed: false,
 };
 
+/** What a page sends for a person who agreed to the one policy it showed them. */
+export const AFFIRMED_REGISTRATION_CONSENT_SUBMISSION: RegistrationConsentSubmission = {
+  resolution: {
+    ...SERVER_MINTED_REGISTRATION_CONSENT_RESOLUTION,
+    requirements: [{ policyKey: "terms-of-service", version: "v2", href: "/terms" }],
+  },
+  affirmed: true,
+};
+
 /**
  * Layer the minting read onto whatever identity-mutation client a test built,
  * so a test that only cares about one method still gets a client that can

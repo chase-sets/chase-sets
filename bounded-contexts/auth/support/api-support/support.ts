@@ -100,19 +100,16 @@ export function createIdentityMutations(c: AuthApiContext) {
 }
 
 /**
- * The unaffirmed server-minted submission, for first-use paths that have no
- * human affirmation moment to carry one -- a social-login provider callback,
- * an emailed magic link, a phone code, a passkey ceremony, an invitation
- * acceptance.
+ * The unaffirmed server-minted submission, for a first use whose caller brought
+ * no answer: a page that showed nothing to agree to, or an older one.
  *
  * It takes no affirmation from anybody: there is no parameter to pass one in,
  * so this can never become the shape that receives a detached boolean and
  * resolves a version afterwards. While the resolved requirement set is empty
  * there is nothing to affirm and registration proceeds. The moment the set is
  * non-empty these paths fail closed, because an unaffirmed submission carrying
- * requirements is rejected -- which is the correct outcome, not a regression:
- * a path with no way to show someone what they are agreeing to has no business
- * recording that they agreed.
+ * requirements is rejected. The caller then shows the current resolution and
+ * sends it back with the person's answer.
  */
 export async function resolveUnaffirmedRegistrationConsent(
   identityMutations: Pick<IdentityAuthMutationClient, "resolveRegistrationConsent">,
@@ -121,6 +118,20 @@ export async function resolveUnaffirmedRegistrationConsent(
     resolution: await identityMutations.resolveRegistrationConsent(),
     affirmed: false,
   };
+}
+
+/**
+ * What the caller brought for a first use: the resolution its page showed, with the answer to it. Identity
+ * verifies it, so it is handed on as it came. A caller that brought none gets the unaffirmed submission, never
+ * a resolution fetched after somebody agreed.
+ */
+export async function registrationConsentFrom(
+  brought: unknown,
+  identityMutations: Pick<IdentityAuthMutationClient, "resolveRegistrationConsent">,
+): Promise<RegistrationConsentSubmission> {
+  return brought === undefined || brought === null
+    ? resolveUnaffirmedRegistrationConsent(identityMutations)
+    : (brought as RegistrationConsentSubmission);
 }
 
 /**
