@@ -328,6 +328,7 @@ impl Card {
 fn same_line(said: &Option<String>, set: &CardSet) -> bool {
     said.is_none() || *said == set.product_line_id
 }
+
 /// The number a result states, after its set.
 fn stated(found: &Suggestion) -> Option<&str> {
     Some(found.subtitle.as_deref()?.rsplit_once('#')?.1.trim())

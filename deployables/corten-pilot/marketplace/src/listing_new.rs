@@ -599,6 +599,7 @@ pub fn set_line(p: Pilot, item: &Suggestion) -> Option<String> {
     let line = subtitle.into_iter().chain(language).collect::<Vec<_>>().join(" · ");
     (!line.is_empty()).then_some(line)
 }
+
 /// A draft listing of all of a new inventory item, by the attempt that made the item, so the same
 /// form sent again is the same listing. `caller` reads after the item's receipt: Marketplace lists
 /// only what its own read of the inventory has reached, so while that is behind it is asked again. The
