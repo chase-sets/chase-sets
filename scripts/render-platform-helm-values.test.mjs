@@ -1115,9 +1115,9 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // Only the dispatchers open a database no group does, Notifications', so handing back any other job leaves the
-    // groups' host as it was.
-    const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher"));
+    // Only the dispatchers and the retention sweeps open a database no group does, Notifications', so handing back any
+    // other job leaves the groups' host as it was.
+    const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
     expect(hostContexts(picker, groups, others)).toEqual(hostContexts(picker, groups));
     const added = hostContexts(picker, groups, jobs).filter((name) => !hostContexts(picker, groups).includes(name));
     expect(added).toEqual(others.length < jobs.length ? ["notifications"] : []);
