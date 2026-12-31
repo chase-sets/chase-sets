@@ -1,6 +1,6 @@
 use crate::{
-    BATCH_SQL, CHECKPOINT, DELETE_SQL, REPLAY, STREAM_PREFIXES, Statement, Stop, UPSERT_SQL,
-    batches, replacement, subscribed,
+    BATCH_SQL, CHECKPOINT, DELETE_SQL, ITEM_DELETE_SQL, ITEM_INSERT_SQL, ITEM_STATEMENTS, REPLAY,
+    STREAM_PREFIXES, Statement, Stop, UPSERT_SQL, batches, replacement, subscribed,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -53,12 +53,15 @@ type DriverError = Box<dyn std::error::Error + Sync + Send>;
 const DELETE_PARAMS: [Type; 1] = [Type::TEXT];
 /// The upsert's.
 const UPSERT_PARAMS: [Type; 4] = [Type::TEXT, Type::TEXT, Type::JSONB, Type::JSONB];
+/// The item row's insert names its own: the item and the products it is built from.
+const ITEM_INSERT_PARAMS: [Type; 2] = [Type::TEXT, Type::JSONB];
 
 /// None for a statement this port does not run, which stalls the group.
 fn params(sql: &'static str) -> Option<&'static [Type]> {
     match sql {
-        DELETE_SQL => Some(&DELETE_PARAMS),
+        DELETE_SQL | ITEM_DELETE_SQL => Some(&DELETE_PARAMS),
         UPSERT_SQL => Some(&UPSERT_PARAMS),
+        ITEM_INSERT_SQL => Some(&ITEM_INSERT_PARAMS),
         _ => None,
     }
 }
@@ -171,10 +174,17 @@ impl Projection for Measures {
             None => return Err(Error::State),
         }
         .map_err(stopped)?;
-        let (delete, upserts) = statements.split_first().ok_or(Error::State)?;
+        let (delete, rest) = statements.split_first().ok_or(Error::State)?;
+        let (upserts, item_row) = rest
+            .split_at_checked(rest.len().wrapping_sub(ITEM_STATEMENTS))
+            .ok_or(Error::State)?;
         run(handler, delete).await?;
         for several in batches(upserts) {
             write(handler, several).await?;
+        }
+        // After the product rows, as the incumbent does: what they refuse is refused first.
+        for statement in item_row {
+            run(handler, statement).await?;
         }
         Ok(())
     }
@@ -206,6 +216,8 @@ mod tests {
         let len = |sql| params(sql).map(<[Type]>::len);
         assert_eq!(len(DELETE_SQL), Some(1));
         assert_eq!(len(UPSERT_SQL), Some(4));
+        assert_eq!(len(ITEM_DELETE_SQL), Some(1));
+        assert_eq!(len(ITEM_INSERT_SQL), Some(2));
         assert_eq!(len("SELECT 1"), None);
     }
 

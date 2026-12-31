@@ -31,6 +31,7 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as catalogModule } from "../../../index";
 import { publishProductMeasures, readProductMeasureHistory } from "../api/publication";
+import { compareItemProductMeasuresSql } from "./item-measures-fill";
 
 const name = "catalog_measures_runner_parity";
 const identity = "catalog-product-measures-projection";
@@ -136,11 +137,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO measures_source_reader",
   );
-  // A pass deletes and upserts resolved measures and stages, takes and purges
-  // publication parts; the group's reset deletes this subscription's staged
-  // parts and truncates nothing. The reset clears the subscription's ledger,
-  // checkpoint and marker.
-  await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_resolved_product_measures,event_projection_measure_publication_parts TO measures_target_writer;
+  // A pass deletes and upserts resolved measures, replaces each item's one
+  // row and stages, takes and purges publication parts; the group's reset
+  // deletes this subscription's staged parts and truncates nothing. The
+  // reset clears the subscription's ledger, checkpoint and marker.
+  await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_resolved_product_measures,catalog_item_product_measures,event_projection_measure_publication_parts TO measures_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO measures_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO measures_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO measures_target_writer`);
@@ -237,13 +238,19 @@ async function progress(db: PgQueryable) {
   const { pos, marker } = (await checkpoint(db)) ?? {};
   return { pos, marker };
 }
-// Resolved measures with jsonb as its normalized text, the time compared by
-// its relation to the row's write; staged parts with their payload text.
+// Resolved measures and each item's one row with jsonb as its normalized
+// text, the time compared by its relation to the row's write; staged parts
+// with their payload text.
 async function rows(db: PgQueryable) {
   return {
     measures: (
       await db.query(
         "SELECT product_id,catalog_item_id,selected_options::text AS selected_options,measure_snapshot::text AS measure_snapshot,missing_reason,updated_at<=now() AS stamped FROM catalog_resolved_product_measures ORDER BY product_id",
+      )
+    ).rows,
+    items: (
+      await db.query(
+        "SELECT catalog_item_id,measures::text AS measures,products::text AS products,updated_at<=now() AS stamped,updated_at=(SELECT max(product.updated_at) FROM catalog_resolved_product_measures product WHERE product.catalog_item_id=item.catalog_item_id) AS level FROM catalog_item_product_measures item ORDER BY catalog_item_id",
       )
     ).rows,
     parts: (
@@ -453,6 +460,19 @@ it.skipIf(!config)(
         expect(a.measures.filter((r) => r.catalog_item_id === "ci_2")).toHaveLength(260);
         expect(a.measures.every((r) => r.stamped && r.missing_reason === null)).toBe(true);
         expect(JSON.parse(a.measures[0]!.measure_snapshot as string)).toMatchObject({ unitWeightOunces: 0.07 });
+        // Each item's one row holds the same products: 260 of them share one
+        // measure, and the row carries the time of its product rows.
+        expect(a.items.map((r) => [r.catalog_item_id, r.stamped, r.level])).toEqual([
+          ["ci_1", true, true],
+          ["ci_2", true, true],
+        ]);
+        const large = a.items.find((r) => r.catalog_item_id === "ci_2")!;
+        expect(JSON.parse(large.measures as string)).toHaveLength(1);
+        expect(Object.keys(JSON.parse(large.products as string))).toHaveLength(260);
+        for (const db of [native, inc])
+          expect((await db.query(compareItemProductMeasuresSql)).rows).toEqual([
+            { products: 261, only_products: 0, only_items: 0, different: 0 },
+          ]);
         // The completion took and purged the large publication's parts; only
         // the unfinished one stays staged.
         expect(a.parts.map((p) => [p.checkpoint_key, p.stream_id, p.stream_version])).toEqual([
@@ -487,6 +507,8 @@ it.skipIf(!config)(
             "UPDATE catalog_resolved_product_measures SET measure_snapshot='{}' WHERE product_id='ci_1::d1:o3'",
           );
           await db.query("DELETE FROM catalog_resolved_product_measures WHERE product_id LIKE 'ci_2::d1:o007-%'");
+          await db.query("UPDATE catalog_item_product_measures SET measures='[]' WHERE catalog_item_id='ci_1'");
+          await db.query("DELETE FROM catalog_item_product_measures WHERE catalog_item_id='ci_2'");
           await db.query("UPDATE event_projection_measure_publication_parts SET payload='{}' WHERE checkpoint_key=$1", [
             key,
           ]);

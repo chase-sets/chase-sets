@@ -4,7 +4,8 @@
 //! the shared Product Measure Publication staging under this subscription's
 //! checkpoint key, and a resolved or completed publication becomes the writes
 //! of the incumbent's `replaceResolvedProductMeasures`, with the values
-//! node-postgres would bind. See the README for what it does not cover.
+//! node-postgres would bind: the item's product rows, then its one item row.
+//! See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -89,6 +90,35 @@ pub const BATCH_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
 /// The most products one statement writes. A card has about 85.
 const BATCH: usize = 500;
 
+/// `replaceResolvedProductMeasures`'s statement that removes the item's one row.
+pub const ITEM_DELETE_SQL: &str =
+    "DELETE FROM catalog_item_product_measures WHERE catalog_item_id = $1";
+/// `replaceResolvedProductMeasures`'s last statement: the item's one row, built from the
+/// products it has just written. It writes nothing for an item with no products.
+pub const ITEM_INSERT_SQL: &str = r#"INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
+     SELECT $1::text,
+            jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure),
+            jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)),
+            now()
+     FROM (
+       SELECT named.product_id,
+              named.selected_options,
+              named.shared,
+              dense_rank() OVER (ORDER BY named.shared) - 1 AS measure_no,
+              row_number() OVER (PARTITION BY named.shared ORDER BY named.product_id) = 1 AS first_of_measure
+       FROM (
+         SELECT DISTINCT ON (listed.product ->> 'productId')
+                listed.product ->> 'productId' AS product_id,
+                listed.product -> 'selectedOptions' AS selected_options,
+                listed.product - 'productId' - 'selectedOptions' AS shared
+         FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS listed(product, place)
+         ORDER BY listed.product ->> 'productId', listed.place DESC
+       ) AS named
+     ) AS numbered
+     HAVING count(*) > 0"#;
+/// How many statements end a replacement for the item's one row.
+pub const ITEM_STATEMENTS: usize = 2;
+
 /// The upserts of a replacement as the runs that one statement can write. A list that
 /// names a product twice is written one by one, because the later row replaces the
 /// earlier, and PostgreSQL refuses to change a row twice in one statement.
@@ -164,7 +194,9 @@ fn json(value: Option<&Value>) -> Option<String> {
 }
 
 /// The incumbent's `replaceResolvedProductMeasures(db, catalogItemId,
-/// products)`: delete the item's rows, then upsert each product in order.
+/// products)`: delete the item's rows, upsert each product in order, then
+/// replace the item's one row from the same products (the last
+/// `ITEM_STATEMENTS` statements), as `JSON.stringify` of the list it iterated.
 ///
 /// The whole handler rolls back when any step throws, so a throw decides the
 /// outcome before any bind this port refuses: products that `for...of`
@@ -203,5 +235,13 @@ pub fn replacement(item: Option<&Value>, products: Option<&Value>) -> Result<Vec
             ],
         });
     }
+    statements.push(Statement {
+        sql: ITEM_DELETE_SQL,
+        values: vec![item.clone()],
+    });
+    statements.push(Statement {
+        sql: ITEM_INSERT_SQL,
+        values: vec![item, Some(js::stringify(&Value::Array(products)))],
+    });
     Ok(statements)
 }

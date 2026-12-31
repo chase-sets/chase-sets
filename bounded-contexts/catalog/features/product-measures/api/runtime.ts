@@ -423,6 +423,7 @@ async function replaceResolvedProductMeasures(
   resolvedProducts: readonly ProductMeasureSnapshot[],
 ): Promise<void> {
   await db.query(`DELETE FROM catalog_resolved_product_measures WHERE catalog_item_id = $1`, [catalogItemId]);
+  const written: ProductMeasureSnapshot[] = [];
   for (const measure of resolvedProducts) {
     await db.query(
       `INSERT INTO catalog_resolved_product_measures (
@@ -441,7 +442,35 @@ async function replaceResolvedProductMeasures(
          updated_at = EXCLUDED.updated_at`,
       [measure.productId, catalogItemId, JSON.stringify(measure.selectedOptions), JSON.stringify(measure)],
     );
+    written.push(measure);
   }
+  // The same products as the item's one row, after the rows above so that whatever they refuse is refused first.
+  // The measures a product shares with others are stored once; a product named twice keeps its last entry.
+  await db.query(`DELETE FROM catalog_item_product_measures WHERE catalog_item_id = $1`, [catalogItemId]);
+  await db.query(
+    `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
+     SELECT $1::text,
+            jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure),
+            jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)),
+            now()
+     FROM (
+       SELECT named.product_id,
+              named.selected_options,
+              named.shared,
+              dense_rank() OVER (ORDER BY named.shared) - 1 AS measure_no,
+              row_number() OVER (PARTITION BY named.shared ORDER BY named.product_id) = 1 AS first_of_measure
+       FROM (
+         SELECT DISTINCT ON (listed.product ->> 'productId')
+                listed.product ->> 'productId' AS product_id,
+                listed.product -> 'selectedOptions' AS selected_options,
+                listed.product - 'productId' - 'selectedOptions' AS shared
+         FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS listed(product, place)
+         ORDER BY listed.product ->> 'productId', listed.place DESC
+       ) AS named
+     ) AS numbered
+     HAVING count(*) > 0`,
+    [catalogItemId, JSON.stringify(written)],
+  );
 }
 
 const catalogProductRowSql = `SELECT item.catalog_item_id,
