@@ -1,6 +1,5 @@
 //! A `NotificationMessage` and its outbox rows, as the incumbent's outbox
 //! writes them.
-use crate::PROJECTION;
 use crate::value::{Js, encode_component};
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::Value;
@@ -144,8 +143,9 @@ impl Message {
     }
 
     /// The message's rows in its channel order. `now` is the outbox clock's
-    /// `toISOString()`, which stamps every row of the message.
-    pub fn enqueues(&self, row: &Fact, now: &str) -> Vec<Enqueue> {
+    /// `toISOString()`, which stamps every row of the message, and `projection`
+    /// the group that tells it.
+    pub fn enqueues(&self, row: &Fact, projection: &str, now: &str) -> Vec<Enqueue> {
         let correlation = row.trace_id.as_deref().unwrap_or(&row.id);
         let json = self.json(correlation);
         self.channels
@@ -172,7 +172,7 @@ impl Message {
                     row.id.clone(),
                     row.position.to_string(),
                     row.occurred_at.clone(),
-                    PROJECTION.to_owned(),
+                    projection.to_owned(),
                     MAX_ATTEMPTS.to_owned(),
                     now.to_owned(),
                     now.to_owned(),
