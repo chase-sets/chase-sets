@@ -380,17 +380,23 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       await publication.query("BEGIN");
       await apply(publication, "ci_race", later);
       // The fill builds the row from the product rows it can see, the earlier ones, and then has to wait.
-      const fill = fillItemProductMeasures(pool, { log: () => undefined });
-      for (;;) {
-        const waiting = await pool.query(
+      let settled = false;
+      const fill = fillItemProductMeasures(pool, { log: () => undefined }).finally(() => {
+        settled = true;
+      });
+      let waiting = false;
+      while (!settled && !waiting) {
+        const blocked = await pool.query(
           "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'WITH batch AS%'",
         );
-        if (waiting.rows.length > 0) break;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        waiting = blocked.rows.length > 0;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 20));
       }
+      expect(waiting).toBe(true);
       await publication.query("COMMIT");
       expect(await fill).toMatchObject({ items: 1, written: 0, removed: 0 });
     } finally {
+      await publication.query("ROLLBACK").catch(() => undefined);
       publication.release();
     }
 
