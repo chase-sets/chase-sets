@@ -621,6 +621,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
+  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
@@ -633,7 +634,6 @@ export const nativeApiContexts = {
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
@@ -645,7 +645,6 @@ export const nativeApiStagingContexts = {
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
 // there before its entry here goes.
 export const nativeApiStagingExcept = [
-  "channels:writes",
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
