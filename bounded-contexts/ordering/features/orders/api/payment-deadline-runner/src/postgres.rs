@@ -21,8 +21,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod lost_disputes;
+#[cfg(test)]
+pub(crate) use lost_disputes::{CANDIDATE, KEPT, LOST, SETTLE_MS, UNCLEAR};
+pub use lost_disputes::{LostDisputes, from, is_utc_time, run_lost_disputes};
+
 const ORDERING: &str = "ordering";
-/// The context this job opens beyond its own, for the payments.
+/// The context both jobs open beyond their own, for the payments.
 pub const FURTHER: &[&str] = &["payments"];
 
 /// The incumbent's `limit`.
@@ -361,8 +366,19 @@ async fn give_up(
     let Some(payload) = cancel(&history, at).map_err(|Refused| Error::Handler)? else {
         return Ok(Ok(false));
     };
+    release_limits(handler, &order.id, &order.buyer).await?;
+    let write = Write {
+        stream,
+        length: history.len(),
+        events: vec![(CANCELLED, payload)],
+    };
+    handler.append_as_system(vec![write]).await.map(Ok)
+}
+
+/// Gives back what `order` took of the purchase limits of its listings for `buyer`.
+async fn release_limits(handler: &mut Handler<'_>, order: &str, buyer: &str) -> Result<(), Error> {
     let release = handler.prepare(RELEASE).await?;
-    let released = handler.query(&release, &[&order.id]).await?;
+    let released = handler.query(&release, &[&order]).await?;
     let claims = released.iter().map(|row| {
         let text = |at: usize| row.try_get::<_, String>(at).map_err(|_| Error::State);
         let quantity: i32 = row.try_get(2).map_err(|_| Error::State)?;
@@ -374,13 +390,8 @@ async fn give_up(
     let give_back = handler.prepare(GIVE_BACK).await?;
     for (listing, day, quantity) in &claims {
         handler
-            .execute(&give_back, &[&order.buyer, listing, day, quantity])
+            .execute(&give_back, &[&buyer, listing, day, quantity])
             .await?;
     }
-    let write = Write {
-        stream,
-        length: history.len(),
-        events: vec![(CANCELLED, payload)],
-    };
-    handler.append_as_system(vec![write]).await.map(Ok)
+    Ok(())
 }
