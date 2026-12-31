@@ -859,7 +859,7 @@ pub mod tests {
         }
         assert_eq!(decided("9", &[("withdrawn", json!({}))]), rejected());
         // The fee is more than that.
-        assert!(matches!(decided("0.01", &[]), Err(Stop::Failed(_))));
+        assert_eq!(decided("0.01", &[]), Err(Refused::Fee.into()));
     }
 
     #[test]
