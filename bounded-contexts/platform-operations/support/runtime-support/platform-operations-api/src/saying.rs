@@ -74,8 +74,8 @@ pub const NO_NOTE: &str = "Operator note is required.";
 pub const LONG_NOTE: &str = "Operator note must be 2000 characters or fewer.";
 /// Somebody else changed the feedback since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
-const UNREADABLE: &str = "The request body could not be read.";
-const HOLDS_NULL: &str = "A text must not hold a null character.";
+pub const UNREADABLE: &str = "The request body could not be read.";
+pub const HOLDS_NULL: &str = "A text must not hold a null character.";
 
 /// Why a change was not made.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,7 +95,7 @@ impl<E: Into<Failed>> From<E> for Stop {
     }
 }
 
-fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
+pub fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
     match told {
         Ok(answer) => Ok(answer),
         Err(Stop::Refused(message)) => Ok(Answer::error(
@@ -117,7 +117,7 @@ fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
 pub struct Maker {
     pub context: Context,
     pub commits: Commits,
-    at: String,
+    pub at: String,
 }
 
 impl Maker {
@@ -307,9 +307,14 @@ impl Said {
 /// `feedbackIdAbout`: the id of the one feedback an account gives about a thing in a workflow. Every host gives it
 /// the same one, so the same submission sent again finds what was stored.
 fn id_about(account: &str, workflow: &str, key: &str) -> String {
+    id_of("pfb", &json!([account, workflow, key]))
+}
+
+/// An id that says of what it is, and so is the same one every time: the first 128 bits of the SHA-256 of a
+/// list, written as a ULID.
+pub fn id_of(prefix: &str, about: &Value) -> String {
     const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let about = js::stringify(&json!([account, workflow, key]));
-    let bytes = Sha256::digest(about);
+    let bytes = Sha256::digest(js::stringify(about));
     let bits = bytes
         .iter()
         .take(16)
@@ -317,7 +322,7 @@ fn id_about(account: &str, workflow: &str, key: &str) -> String {
     let letters = (0..26)
         .rev()
         .map(|n| LETTERS[(bits >> (5 * n)) as usize & 31]);
-    format!("pfb_{}", letters.map(char::from).collect::<String>())
+    format!("{prefix}_{}", letters.map(char::from).collect::<String>())
 }
 
 /// `POST /platform-feedback`

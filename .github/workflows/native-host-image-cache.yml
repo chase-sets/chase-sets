@@ -5,7 +5,8 @@ name: Native Host Image Cache
 # as BuildKit cache folders, and all three restore the newest one: a host whose sources did not change is
 # taken from it, and anything else compiles as before. Previews run optimised hosts and the two checks do
 # not, so each has its own folder. A pull request's save stays in that pull request's cache scope, so main
-# saves them here. Release builds read neither; they reuse the previous release's image.
+# saves them here. Release builds read neither: any job on main can write this cache, so they take the hosts
+# native-release-hosts.yml compiled, or the previous release's image.
 on:
   push:
     branches: ["main"]

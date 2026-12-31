@@ -1,15 +1,25 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
 import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
-import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
+import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
+import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
+import { publicUcpBusinessSigningKeys, type UcpBusinessSigningKeySet } from "@chase-sets/platform-runtime/ucp";
+import {
+  UCP_MCP_CART_REVIEW_RESOURCE_URI,
+  UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
+} from "@chase-sets/platform-runtime/ucp-contracts";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
@@ -28,6 +38,28 @@ const photos = "https://photos.example.test";
 /** The one company whose logins both hosts take. Nobody is sent to it. */
 const google = { clientId: "parity-client", clientSecret: "offline" };
 
+/** What the business signs with, made for each run: the TypeScript API has the key, the native host its public half. */
+const signingKeys: UcpBusinessSigningKeySet = {
+  current: {
+    kid: "merchant-now",
+    alg: "ES256",
+    privateJwk: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }),
+  },
+  previousPublicJwks: [
+    {
+      ...generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey.export({ format: "jwk" }),
+      kid: "merchant-before",
+    },
+  ],
+};
+export const publicSigningKeys = publicUcpBusinessSigningKeys(signingKeys);
+
+/** The widgets that were built. One is empty, and the third was not built at all: neither host has those two. */
+const widgets = [
+  { uri: UCP_MCP_PRODUCT_CARDS_RESOURCE_URI, file: "product-cards.html", html: "<p>Cards</p>" },
+  { uri: UCP_MCP_CART_REVIEW_RESOURCE_URI, file: "cart-review.html", html: " \n" },
+];
+
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
 /**
@@ -36,19 +68,29 @@ export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
  */
 const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
 
-/** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
-export function composeTypeScriptApi(urls: ContextUrls) {
+/**
+ * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
+ * is the context in whose database the control tables are, for a test that has them.
+ */
+export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiContextName) {
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
     contextDatabaseUrls: urls,
     port: 6182,
   });
+  const controlPool = control && pools[control];
+  const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
+  const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
+  const runtimeLifecycle = createRuntimeLifecycleRegistry();
   const processorGateway = createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
   const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
+    runtimeLifecycle,
+    controlPlane,
+    workSignalStore,
     hostPorts: {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
@@ -60,25 +102,61 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
     },
   });
-  // As the worker does, a tail without an event for the group is saved at once.
-  const sync = async (context: PlatformApiContextName) => {
+  // As the worker does, a tail without an event for the group is saved at once. What only the native
+  // worker applies stays as it is.
+  const sync = async (context: PlatformApiContextName, only?: readonly string[]) => {
     for (const group of runtime.projectionGroups)
-      if (group.targetContextName === context) await syncProjectionGroup(group, { settleIdleCheckpoints: true });
+      if (
+        group.targetContextName === context &&
+        (only?.includes(group.projectionName) ?? true) &&
+        !group.subscriptionRunners.some(({ nativeHost }) => nativeHost)
+      )
+        await syncProjectionGroup(group, { settleIdleCheckpoints: true });
   };
-  return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
+  // Who watched a job has left a listener on a connection of the pools.
+  const close = async () => {
+    await runtimeLifecycle.stopAll();
+    await closePlatformApiPools(pools);
+  };
+  return { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore };
 }
 
 export async function startTypeScriptApi(
   urls: ContextUrls,
   handledEventsOnly: boolean,
   hasMarketplace: boolean,
+  /** The context in whose database the control tables are, for a test that has them. */
+  control?: PlatformApiContextName,
   projectionInlineApplyEnabled = false,
+  checkoutClosed = false,
+  realtimeStreamLimiter?: RealtimeStreamLimiter,
 ) {
-  const { runtime, sync, close } = composeTypeScriptApi(urls);
+  const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
+    urls,
+    control,
+  );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
+    controlPlane,
     projectionInlineApplyEnabled,
+    realtimeStreamLimiter,
+    // Without one a stream does not wait between two of its reads.
+    realtimeObserver: { wakeWaitEnded: () => undefined },
+    ucp: { businessSigningKeys: signingKeys },
+    // As `main.ts` reads them from the files.
+    widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
+    workSignalStore,
+    // As `main.ts` has them.
+    ...(controlPool
+      ? {
+          getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
+          readinessChecks: [
+            { name: "control.database", check: async () => void (await controlPool.query("SELECT 1")) },
+          ],
+        }
+      : {}),
+    checkoutClosed,
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
@@ -103,6 +181,7 @@ export async function startTypeScriptApi(
         server.close(() => resolve());
         if ("closeAllConnections" in server) server.closeAllConnections();
       });
+      await controlPlane?.stop?.();
       await close();
     },
   };
@@ -159,17 +238,26 @@ export async function nativeHosts(
   databases: Databases,
   upstreamPort: number,
   contexts: string,
+  /** As for the TypeScript API. */
+  control?: PlatformApiContextName,
 ): Promise<NativeHosts> {
   const dir = await mkdtemp(join(tmpdir(), "platform-api-native-parity-"));
   const running = new Set<NativeHost>();
   const logs: string[] = [];
+  const built = join(dir, "deployables/agent-apps/build");
+  await mkdir(built, { recursive: true });
+  for (const { file, html } of widgets) await writeFile(join(built, file), html);
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
   const collector = await startCollector();
+  const addresses = databases.nativeUrls(proxy.port, certificates.caA);
+  const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
     const port = await freePort();
     const index = logs.push("") - 1;
     const child = spawn(config.binary, [], {
+      // It finds the widgets from where it was started, as in the image.
+      cwd: dir,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         PATH: process.env.PATH,
@@ -185,10 +273,15 @@ export async function nativeHosts(
         GOOGLE_SOCIAL_LOGIN_CLIENT_ID: google.clientId,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
+        CHASE_SETS_CHECKOUT_CLOSED: "false",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
+        // It has to be told this. Others go by what the TypeScript API was told: nothing.
+        ...(contexts.split(",").includes("realtime") ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" } : {}),
+        UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
-        ...databases.nativeUrls(proxy.port, certificates.caA),
+        ...addresses,
+        ...(controlAddress ? { PLATFORM_CONTROL_DATABASE_URL: controlAddress } : {}),
         ...settings,
       },
     });

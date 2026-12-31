@@ -1061,6 +1061,54 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             BULK_ROUTES,
+            "  app.get(\"/template.csv\", (c) =>",
+            "\n  );\n",
+            0x0a5d_3668_c529_5b41,
+        ),
+        (
+            BULK_ROUTES,
+            "  app.get(\"/jobs/:jobId/results.csv\", async (c) => {",
+            "\n  });\n",
+            0xffb3_c30c_9411_b30f,
+        ),
+        (
+            BULK_RUNTIME,
+            "  /** The rows of an ended job include",
+            "\n  const processNextBulkRepriceJob:",
+            0xb082_5437_44b8_af86,
+        ),
+        (
+            BULK_OUTCOMES,
+            "export function unresolvedBulkRepriceRow(",
+            "\n}\n",
+            0xcf57_4a85_1a4b_80e6,
+        ),
+        (
+            BULK_CSV,
+            "export const BULK_REPRICE_CSV_HEADERS =",
+            "\n",
+            0x064b_88dd_5236_f726,
+        ),
+        (
+            BULK_CSV,
+            "export function buildBulkRepriceCsvTemplate(",
+            "\nfunction validateRow(",
+            0xe35f_566d_cc5d_7e7a,
+        ),
+        (
+            BULK_CSV,
+            "function csvCell(",
+            "\nfunction parseRecords(",
+            0xaf54_560e_5bf4_526d,
+        ),
+        (
+            BULK_QUERIES,
+            "export async function listBulkRepriceRows(",
+            "\n}\n",
+            0xb059_2a4e_9346_99bd,
+        ),
+        (
+            BULK_ROUTES,
             "function refusalResponse(",
             "\n}\n",
             0x754a_ae1e_6675_1557,
@@ -1282,6 +1330,48 @@ fn the_typescript_is_the_one_this_follows() {
             0xf51d_c664_784c_debb,
         ),
         (
+            BULK_ROUTES,
+            "  app.get(\"/jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0x5f27_3194_1890_98e8,
+        ),
+        (
+            BULK_RUNTIME,
+            "    listJobEvents: (jobId,",
+            "\n    cancelJob,",
+            0xd233_8f1c_520b_d236,
+        ),
+        (
+            RECOMMENDATION_ROUTES,
+            "  app.get(\"/recommendation-jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0xe086_1a48_f691_e398,
+        ),
+        (
+            RECOMMENDATION_RUNTIME,
+            "    listRecommendationJobEvents: (jobId,",
+            "\n",
+            0xad49_5bd4_c98a_fc27,
+        ),
+        (
+            DRY_RUN_ROUTES,
+            "  app.get(\"/:dryRunId/events\", async (c) => {",
+            "\n  });\n",
+            0x6e11_c7e2_c25c_954b,
+        ),
+        (
+            DRY_RUNS,
+            "  const listDryRunEvents = async (",
+            "\n  const processNextDryRunJob =",
+            0x1118_7aa4_c841_20d1,
+        ),
+        (
+            JOBS,
+            "    listEvents: async (jobId, afterSequence = 0) => {",
+            "\n    },\n",
+            0x51a3_471b_ecde_444f,
+        ),
+        (
             HEALTH_SERVICES,
             "    applyGoal: async (",
             "\nfunction createRequestScopedEconomicsResolver(",
@@ -1299,15 +1389,6 @@ fn the_typescript_is_the_one_this_follows() {
 }
 
 const BASE: &str = "/api/marketplace";
-
-/// A file, or a stream of events.
-const LEFT: [&str; 5] = [
-    "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
-    "/api/marketplace/account/bulk-reprice/jobs/{jobId}/results.csv",
-    "/api/marketplace/account/bulk-reprice/template.csv",
-    "/api/marketplace/account/recommendation-jobs/{jobId}/events",
-    "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
-];
 
 /// One that works something out.
 const CHANGES_LEFT: [&str; 1] = ["/api/marketplace/account/economics/resolve"];
@@ -1377,7 +1458,7 @@ fn every_route_is_here_or_left_on_purpose() {
     let mount = CONTEXT.mount;
     let relayed = |left: &str| mount.relayed.iter().any(|it| it.path == left);
     for (method, mut offered, left) in [
-        (Method::GET, offered, &LEFT[..]),
+        (Method::GET, offered, &[][..]),
         (Method::POST, changes, &CHANGES_LEFT[..]),
     ] {
         offered.sort_unstable();

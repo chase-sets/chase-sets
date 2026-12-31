@@ -558,6 +558,7 @@ pub fn one(name: Option<&Value>, hours: &Value) -> Result<Row, Failed> {
 mod tests {
     use super::*;
     use crate::policies::Policy;
+    use chase_sets_policy_documents::reads::Policy as _;
     use serde_json::json;
 
     #[test]

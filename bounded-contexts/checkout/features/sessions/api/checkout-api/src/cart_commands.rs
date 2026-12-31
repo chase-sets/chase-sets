@@ -132,7 +132,7 @@ fn unreadable() -> Failed {
 }
 
 /// `String(value)`, or none for null and what is not there.
-fn text(value: Option<&Value>) -> Result<Option<String>, Failed> {
+pub(crate) fn text(value: Option<&Value>) -> Result<Option<String>, Failed> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(value) => coerce::string(value).map(Some).ok_or_else(unreadable),
@@ -167,7 +167,7 @@ fn is_listed(value: &Value) -> bool {
 }
 
 /// `parseVersionSelection`
-fn options(value: Option<&Value>) -> Result<Vec<(String, String)>, Failed> {
+pub(crate) fn options(value: Option<&Value>) -> Result<Vec<(String, String)>, Failed> {
     let entries = value.and_then(Value::as_array).into_iter().flatten();
     let entries = entries.filter_map(|entry| {
         let entry = entry.as_object()?;

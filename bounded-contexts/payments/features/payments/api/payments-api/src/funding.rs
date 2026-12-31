@@ -1,12 +1,14 @@
-//! What an account added to its balance: the `GET` of `wallet-funding/api/route.ts`, as `account-view.ts`
+//! What an account added to its balance: two `GET`s of `wallet-funding/api/route.ts`, as `account-view.ts`
 //! tells it. Every field is named here, so what a funding holds besides is not answered.
 
-use crate::{Row, renamed, text};
+use crate::{Row, payments::MOST_EVENTS, renamed, text};
 use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, is_id, read_stream};
+use chase_sets_payments_wallet_funding_runner::{FUNDING_STREAM, evolve, initial_state};
+use http::StatusCode;
 use serde_json::{Value, json};
 
 const LATEST: &str = "\
@@ -20,6 +22,37 @@ pub async fn list(db: &Pool, account: &str) -> Result<Answer, Failed> {
     let rows = all(db, LATEST, &[Bind::Text(account)]).await?;
     let items: Result<Vec<Row>, Failed> = rows.iter().map(item).collect();
     Ok(Answer::ok(json!({ "items": items? })))
+}
+
+/// One of the account's own, as its own events tell it, also where the page behind the list is late. Another account's
+/// is not found.
+pub async fn single(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed> {
+    let state = if is_id("wfp", id) {
+        let mut session = db.session().await?;
+        let stream = format!("{FUNDING_STREAM}{id}");
+        let events = read_stream(&mut session, &stream, MOST_EVENTS).await?;
+        folded(events.iter().map(|it| (it.kind.as_str(), &it.payload)))?
+    } else {
+        Value::Null
+    };
+    if state["quote"]["accountId"] != account {
+        let status = StatusCode::NOT_FOUND;
+        return Ok(Answer::refused(status, "funding_not_found", None));
+    }
+    let row = [("funding_id", id.into()), ("state", state)];
+    let row = row.map(|(name, value)| (name.to_owned(), value));
+    Ok(Answer::ok(Value::Object(item(&Row::from_iter(row))?)))
+}
+
+/// `evolveWalletFunding` over a whole stream.
+fn folded<'a>(events: impl Iterator<Item = (&'a str, &'a Value)>) -> Result<Value, Failed> {
+    let malformed = || Failed("a wallet funding's events could not be read".into());
+    let mut state = initial_state();
+    for (kind, payload) in events {
+        let payload = payload.as_object().ok_or_else(malformed)?;
+        state = evolve(state, kind, payload).map_err(|_| malformed())?;
+    }
+    Ok(Value::Object(state))
 }
 
 fn item(row: &Row) -> Result<Row, Failed> {
@@ -121,6 +154,35 @@ mod tests {
             })
             .to_string()
         );
+    }
+
+    #[test]
+    fn a_funding_is_what_its_events_say_and_nothing_else_is_one() {
+        let quoted = json!({ "accountId": "acc_1", "requestedAmount": "20.00" });
+        let refunded = json!({ "refundId": "wfr_1", "refundAmount": "5.00" });
+        let events = [
+            ("payments.wallet-funding-quoted", &quoted),
+            (
+                "payments.wallet-funding-captured",
+                &json!({ "occurredAt": "then" }),
+            ),
+            ("payments.wallet-funding-refunded", &refunded),
+        ];
+        let state = folded(events.into_iter()).unwrap();
+        assert_eq!(state["quote"], quoted);
+        assert_eq!(state["status"], "partially-refunded");
+        assert_eq!(state["refundedAmount"], "5.00");
+        assert_eq!(folded(std::iter::empty()).unwrap()["quote"], Value::Null);
+        for (kind, payload) in [
+            ("payments.wallet-funding-other", &quoted),
+            ("payments.wallet-funding-quoted", &json!("text")),
+            (
+                "payments.wallet-funding-refunded",
+                &json!({ "refundAmount": "x" }),
+            ),
+        ] {
+            assert!(folded([(kind, payload)].into_iter()).is_err(), "{kind}");
+        }
     }
 
     #[test]

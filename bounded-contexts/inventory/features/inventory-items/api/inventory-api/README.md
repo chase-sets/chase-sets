@@ -1,14 +1,14 @@
 # Inventory API
 
-Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
-that put a new item in stock, two of where stock is kept, four of how much there is or is free, one of
-where it may be sold, two of what becomes of what came back, three of what a channel's listings are and
-two of a seller's own record, under `/api/inventory`, for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). One more route is a
-`POST` and changes nothing: which items a seller's own SKUs stand for. The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
-same tables, so requests may be split between them, and either answers a change the other made. Nothing
-here sends a file or asks for work.
+Nineteen reads of what a seller has in stock, where it came from and where it may be sold, three changes
+that put something in stock, two of where stock is kept, four of how much there is or is free, one of
+where it may be sold, three of what a checkout keeps, two of what becomes of what came back, three of what a
+channel's listings are, two of a seller's own record and three of a file to import, under `/api/inventory`,
+for the [native platform API](../../../../../../deployables/platform-api/native/README.md). Two more routes
+are a `POST` and change nothing: which items a seller's own SKUs stand for, and what a cost comes to for each
+of many cards. The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names
+`inventory`. Both read and write the same tables, so requests may be split between them, and either answers
+a change the other made. Nothing here sends a file.
 
 | Route | Handler |
 | --- | --- |
@@ -20,10 +20,15 @@ here sends a file or asks for work.
 | `POST /items/{id}/offline-sales` | `offline_sales.rs` |
 | `POST /items/{id}/holds` | `holds.rs` |
 | `POST /holds/{id}/release` | `holds.rs` |
+| `POST /checkout-reservations` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
+| `POST /checkout-reservations/{id}/extend` | `checkouts.rs`, `checkout_sessions.rs` |
+| `POST /checkout-reservations/{id}/release` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
 | `PUT /items/{itemId}/channel-stock-allocation` | `allocations.rs` |
 | `GET /catalog-items/{id}` | `cards.rs` |
 | `GET /stock-intake/cards` | `cards.rs` |
+| `POST /stock-intake` | `stock_intake.rs`, `new_items.rs`, `adjustments.rs` |
+| `POST /stock-intake/cost-preview` | `stock_intake.rs` |
 | `GET /storage-locations` | `locations.rs` |
 | `POST /storage-locations` | `location_changes.rs` |
 | `PATCH /storage-locations/{id}` | `location_changes.rs` |
@@ -38,6 +43,9 @@ here sends a file or asks for work.
 | `GET /import-batches/sources` | `imports.rs` |
 | `GET /import-batches/{id}` | `imports.rs` |
 | `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `POST /import-batches` | `import_creates.rs`, `jobs.rs` |
+| `POST /import-batches/{id}/commit` | `import_commits.rs`, `import_stock.rs`, `jobs.rs` |
+| `POST /import-batches/{id}/rows/{rowId}/resolve` | `import_rows.rs`, `import_stock.rs` |
 | `POST /import-batches/account-sku-mappings/resolve-inventory-items` | `seller_skus.rs` |
 | `GET /switching-tools` | `switching.rs`, `comparison.rs` |
 | `POST /switching-tools` | `switching_changes.rs`, `ledger.rs` |
@@ -51,21 +59,24 @@ here sends a file or asks for work.
 
 The host relays the rest:
 
-1. Every other change. A test names each of them, and fails when a route is neither here nor there.
-2. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
+1. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
    `GET /switching-tools/template.csv`.
-3. The stream `GET /import-batches/jobs/{jobId}/events`.
+2. The stream `GET /import-batches/jobs/{jobId}/events`.
+
+A test names each of them, and fails when a route is neither here nor there. Every change is here.
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
-still to choose. `import_sources.json` holds the source profiles as `GET /import-batches/sources` tells
-them. A test compares both with the TypeScript text they follow.
+still to choose. The source profiles that `GET /import-batches/sources` tells are those the
+[import jobs](../../../import-batches/api/import-batch-jobs-runner/README.md) read a file by. A test
+compares both with the TypeScript text they follow.
 
 ## Who may do what
 
 1. A read needs `inventory.view`, and a change `inventory.manage`. What came back to the facility needs
    `recovered-inventory.view`, and an action on it `recovered-inventory.manage`. Its evidence, its
    history and what it was worth also need `recovered-inventory.evidence`. Without that the item is told
-   and those parts are empty.
+   and those parts are empty. What a checkout keeps needs `orders.manage` or, of a guest,
+   `guest-checkout.manage`.
 2. The result of a change is told to whoever has `inventory.view`, `orders.manage` or
    `guest-checkout.manage`, and only to the user and the account that asked for the change. Anything
    else is one 404, which never says why, and the answer is never stored.
@@ -77,6 +88,9 @@ them. A test compares both with the TypeScript text they follow.
 5. Where an item may be sold is answered for any id: one without a stored choice, of this account, is
    shared with every channel. Stock is set aside and shared for the seller's own items only: any other
    is 400 "Inventory item not found.".
+6. A checkout keeps stock of a seller who has nothing to do with the session. Whose it is, and that this
+   buyer's checkout wants it, is what the checkout's own events in Checkout's database say, and never what
+   the body says. Anything else is one 404 without a message.
 
 ## How a change is made
 
@@ -114,6 +128,14 @@ them. A test compares both with the TypeScript text they follow.
 5. The place, its item and what is added have receipts of their own, below that of the whole, and all of it
    is one transaction. The row of that place has the address as it was written, until the worker writes it
    from the event, without the space around its parts.
+6. `POST /stock-intake` counts up to 100 cards into one place, all of them or none. A product goes to the
+   oldest item it is kept on there, or to a new one, whose id is made of the seller, the product and the
+   place. Graded cards are added one by one. A refusal names the first card that is wrong, and one receipt
+   stands for the whole.
+7. The cards may have one cost together: a total, or a rate of what each is worth. A total is shared to the
+   cent, by value where every card has one, else by copy. What a card is worth comes with the request: it
+   is what `POST /stock-intake/cost-preview` told, from Pricing's current prices in US dollars. Where
+   Pricing cannot be read, the preview shares a total by copy, and has no answer for a rate.
 
 ## How stock changes
 
@@ -148,6 +170,63 @@ them. A test compares both with the TypeScript text they follow.
    entering a sale anew rests on that limit.
 5. The log says why a sale could not be confirmed, and nothing of the sale.
 
+## How a file is sent
+
+1. `POST /import-batches` takes a file as text or as rows in JSON, or as a file or text in a form, says
+   which marketplace it is from, and may say how it counts and where its stock goes. The
+   [import jobs](../../../import-batches/api/import-batch-jobs-runner/README.md) read it by the same
+   `intake.rs`, so there is no second copy of what a column means.
+2. The file is taken whole or not at all. What cannot be read is 400 `validation_failed` with the row
+   of the spreadsheet to look at. Rows of eBay that contradict each other are 400 `ebay_import_conflict`:
+   the first 20, and how many there are.
+3. The rows, the hashes that prove them, the new batch, the job that checks it, its first event, a piece of
+   work for each row and the receipt are one transaction. The answer is 202 with the job and the batch.
+4. The same attempt with the same rows is told the same job as it was when it was made, however they are
+   sent. With other rows it is 400.
+5. A file is gone through a row at a time, once to check and hash it and once to store it, a page of at
+   most 1,000 rows at a time. What is held of the whole file is its text and two hashes for each row, and of
+   one of eBay what its rows are compared by. It is read on a thread of its own, so other requests go on.
+6. A file that takes longer than the host gives a request is answered 503. Its work goes on, and the same
+   attempt is then told the job it made. There is never a second one.
+7. What this host has [no room for](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)
+   is left to the TypeScript API as it came, before any of it is stored: a request of more than 8 MiB, a
+   file of more than 100,000 rows, and a row of more than 2,000 columns or 256 KiB. A request of more than
+   about 1.2 MiB takes most of what one may hold, so it is left there above about 65,000 rows already, a
+   file of eBay above about 9,000, and any of them while other requests hold the rest.
+
+## How a row of a file is fixed
+
+1. `POST /import-batches/{id}/rows/{rowId}/resolve` takes the card, the options and the place a seller
+   picked for a row. The row is read again from its stored columns, by the rules its file was read by, with
+   the picks put over what it says. The rules are those of the import jobs, and there is no second copy.
+2. It is stored only when nothing is left to correct, and only while it is the row the seller saw: the body
+   names its version and its fingerprint. A row that sets stock is weighed against the file's other rows
+   for the same stock first.
+3. The row, the counts of its file, the receipt and, for a file in Chase Sets' own format, what the
+   seller's SKU names from now on are one transaction. Stock does not change.
+4. The answer is the whole file as it is then, and the next row that waits for its seller. The same
+   attempt again is told that too, and stores nothing.
+5. A body that is no fix is 400, a row that changed, was put into stock or is not found is 409, and an
+   attempt that was used for another fix is 409 `attempt_conflict`. Each has a code and a fixed text.
+
+## How a file is put into stock
+
+1. `POST /import-batches/{id}/commit` leaves the accepted rows of a file to the
+   [import jobs](../../../import-batches/api/import-batch-jobs-runner/README.md), whichever runtime runs
+   them, and answers 202 with the job. Stock does not change here. A file has at most one such job that has
+   not ended.
+2. Rows that set stock are weighed against the stock there is now, as it can change after the file was
+   checked. A row that no longer says how much to set is refused with the reason its seller reads, and
+   the others go on. Where none is left it is 400 with the first of those reasons, and no row is refused.
+3. The refused rows, a copy of the accepted ones with a hash of it, the job, its first event, a piece of
+   work for each row and the receipt are one transaction. Whoever follows the job is told when it is
+   committed.
+4. The same attempt again is told the same job as it was when it was made. Its caller asks
+   `GET /import-batches/jobs/{jobId}` how far it is.
+5. Everything it refuses is 400 `validation_failed` with a text of its own. Its body is not looked at.
+6. The accepted rows are read and stored as one value, so a file of some thousands of them needs more than
+   a request may hold here. It is then left to the TypeScript API, and nothing of it is stored before.
+
 ## How stock is set aside and shared
 
 1. `POST /items/{id}/holds` sets some of what is free aside, for a reason, and `POST /holds/{id}/release`
@@ -163,6 +242,26 @@ them. A test compares both with the TypeScript text they follow.
    choice is passed over, though it counts in the revision.
 4. The event of a choice happened at the time it names itself, to the millisecond. A stored one that does
    not is no choice, and the item's choices are then refused with the number of that event.
+
+## What a checkout keeps
+
+1. `POST /checkout-reservations` keeps what one line of a checkout wants, for 15 minutes. The body names the
+   checkout, the line, the item, the seller and how many. It has to be what the checkout showed its buyer:
+   one item of a seller's once, for all its copies, under the key of its first line
+   (`checkout_sessions.rs`). What it showed before counts as well, so that an earlier hold can be let go.
+2. The id of the hold is made of the checkout, the line, the item and which of the line's holds it is. So the
+   same line asked for again is told the hold it has. Where that is over, the next of 25 names is tried.
+3. What this seller keeps for checkouts nobody came back to is free first, up to 100 of them. The list says
+   which, and the events of each decide. The TypeScript worker ends the others.
+4. `POST /checkout-reservations/{id}/extend` gives 5 minutes from now, three times at most.
+   `POST /checkout-reservations/{id}/release` lets the hold go, and tells one that is over as it is. A
+   checkout that was cancelled or has its orders keeps nothing more, and can still let go.
+5. The events and the receipts are for the seller's account, by the buyer who asked. The receipt names the
+   buyer's account too, and only the buyer is told it. More time has no receipt: the same request again
+   gives more.
+6. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
+   `validation_failed` for anything else. Many buyers may want one item at once: each waits for the one
+   before, for 5 seconds at most.
 
 ## What becomes of what came back
 
@@ -214,11 +313,24 @@ them. A test compares both with the TypeScript text they follow.
    sold elsewhere stays held until a later look at the channel agrees too, which the TypeScript worker
    checks.
 5. Neither changes any stock. Each is one transaction, and those of one account wait for each other.
+6. A record that needs more than a request may hold here is left to the TypeScript API, as a file is.
+
+## Before the TypeScript routes go
+
+Three things are left to them that this host has to do itself first:
+
+1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB,
+   which is a file of 8 MiB as text in JSON.
+2. The commit of a file whose accepted rows need more than 32 MiB. `inventory_import_commit_inputs` keeps
+   them as one JSON value, which both the route and the import jobs read whole. They have to be kept in
+   pages.
+3. The start from a seller's own record that needs more than that. Its digest is taken of all its rows at
+   once, and they are compared with all of the seller's stock.
 
 ## Database access
 
-The host reads `DATABASE_URL_INVENTORY` and `DATABASE_URL_MARKETPLACE`, besides what every context
-needs. Its login needs `SELECT` on:
+The host reads `DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_PRICING` and
+`DATABASE_URL_CHECKOUT`, besides what every context needs. Its login needs `SELECT` on:
 
 1. `inventory_items`, `inventory_holds`, `inventory_item_ledger`, `inventory_storage_locations`,
    `inventory_channel_stock_allocations`, `inventory_restock_decisions` and
@@ -228,8 +340,8 @@ needs. Its login needs `SELECT` on:
    `inventory_catalog_external_product_references` and
    `inventory_catalog_external_catalog_item_references`.
 4. `inventory_import_batches`, `inventory_import_batch_rows`, `inventory_import_batch_jobs`,
-   `inventory_import_connector_shadows`, `inventory_import_draft_listing_outbox` and
-   `inventory_import_account_sku_mappings`.
+   `inventory_import_connector_shadows`, `inventory_import_draft_listing_outbox`,
+   `inventory_import_account_sku_mappings` and `inventory_catalog_gtins`.
 5. `inventory_switch_runs`, `inventory_switch_members`, `inventory_switch_revisions` and
    `inventory_switch_cutover_baselines`.
 6. `inventory_channel_sku_links` and `inventory_channel_sku_form_assertions`.
@@ -239,6 +351,8 @@ needs. Its login needs `SELECT` on:
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams`,
    `event_subscription_applications` and `event_subscription_checkpoints`.
+9. In Pricing's database, `pricing_market_price_estimates`.
+10. In Checkout's database, `event_store_events` and `event_store_streams`.
 
 For its changes it also needs:
 
@@ -255,7 +369,12 @@ For its changes it also needs:
 4. `SELECT`, `INSERT` and `UPDATE` on `inventory_switch_runs`, `inventory_switch_attempts`,
    `inventory_switch_revisions` and `inventory_switch_cutover_baselines`, `SELECT` and `INSERT` on
    `inventory_switch_parts` and `inventory_switch_members`, and `DELETE` on `inventory_switch_runs`.
-5. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
+5. `UPDATE` on `inventory_import_batches` and `inventory_import_batch_rows`, and `INSERT` and `UPDATE` on
+   `inventory_import_account_sku_mappings`. `INSERT` on `inventory_import_batch_job_inputs`,
+   `inventory_import_snapshot_rows`, `inventory_import_batches`, `inventory_import_commit_inputs` and
+   `inventory_import_batch_jobs`, and `SELECT` and `INSERT` on `inventory_import_batch_job_events` and
+   `inventory_import_batch_work_units`.
+6. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
 
 ## What it refuses and what it keeps
@@ -304,10 +423,27 @@ For its changes it also needs:
 18. Selling begins with the id of a record and an ISO time. Any other id is 409 `run-incomplete` here, any
     other time 409 `old-writer-not-stopped`, and a body that is `null` 400 `invalid-cutover`.
 19. A `null` body asks for no SKUs here, and a SKU with a zero character in it is told as `missing`.
-20. A new item whose cost is no amount is 400 `validation_failed` here.
+20. A new item whose cost is no amount is 400 `validation_failed` here, and so are cards that are counted in at
+    one. A question of what a cost comes to is 400 in a body that is no JSON.
 21. Where another change was first while listing stock was seen to, it is 409 `conflict` here and can be sent
     again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
     field that has no text is 400 "Request failed." here.
+22. Where a checkout asks and a database does not answer, or an event cannot be read, it is 500 here. The
+    TypeScript answers 409. After a 500 the checkout looks its attempt up, so stock that was kept is not
+    taken for stock that was not. A checkout of more than 10,000 events is 500 as well. What a checkout says
+    of the cart it clears is not looked at here.
+23. A hold nobody came back to whose events do not hold together is left as it is here, and the others are
+    ended. The TypeScript ends it where it can, and refuses the checkout where it cannot. Which of
+    a line's holds is asked for may be the 9,007,199,254,740,966th at most here.
+24. The receipt of a hold that ended names the hold and its version here. The TypeScript keeps its events in
+    it as well. Nothing reads either.
+25. A row's version on a day the calendar does not have, or in the year 0, is 400 `invalid_row_facts`
+    here. The TypeScript refuses it with another code, or not before it looks for the row. No row has one.
+26. A row of a file whose source or stored columns cannot be read is 500 here, as in 9. The TypeScript
+    answers 400 with a general text. It does the same for a fix that waited 5 seconds for another one,
+    which is 409 `conflict` here and can be sent again. Both hold for a file that is sent or put into
+    stock too, where the TypeScript also answers 400 while its database fails. That is 500 here.
+27. A request that sends a file and names one thing twice is 400 here.
 
 ## Proof
 

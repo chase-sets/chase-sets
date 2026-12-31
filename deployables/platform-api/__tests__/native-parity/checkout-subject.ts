@@ -19,6 +19,7 @@ export const checkout: Subject = {
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "INSERT ON event_store_events",
+      "DELETE ON checkout_sell_list_line_pages",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
   },
