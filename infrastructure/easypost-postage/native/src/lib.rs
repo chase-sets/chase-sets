@@ -356,9 +356,34 @@ impl EasyPost {
         self.buy(order, &id, &rate).await
     }
 
+    /// What a label would cost, in cents, and in which currency (`quoteUspsLabel`). This creates a shipment
+    /// and buys nothing. Whether live labels are sold here is for the caller to know.
+    pub async fn quote(&self, order: &Order) -> Result<(i64, String), Refusal> {
+        let (shipment, rate) = self.rates(order).await?;
+        let unreadable = || Refusal::unanswered(Error::Unreadable);
+        // A shipment of another mode than this key, or of none, is not priced.
+        if shipment["mode"] != self.mode.as_str() {
+            return Err(unreadable());
+        }
+        let insurance = order.insurance.as_deref();
+        let cents = whole_price(rate.get("rate"), insurance).ok_or_else(unreadable)?;
+        let currency = text(&rate, "currency").ok().flatten();
+        Ok((cents, currency.unwrap_or_default().to_owned()))
+    }
+
     /// A shipment for the label, by its path, and the rate it can be bought at. This
     /// buys nothing.
     async fn rated(&self, order: &Order) -> Result<(String, Value), Refusal> {
+        let (shipment, rate) = self.rates(order).await?;
+        let named = matches!(text(&rate, "id"), Ok(Some(_)));
+        let id = shipment_id(&shipment).ok().and_then(segment);
+        let id = id.filter(|_| named);
+        let id = id.ok_or_else(|| Refusal::unanswered(Error::Unreadable))?;
+        Ok((id, rate))
+    }
+
+    /// A new shipment, and its rate for the service asked for.
+    async fn rates(&self, order: &Order) -> Result<(Value, Value), Refusal> {
         let body = json!({ "shipment": order.shipment });
         let sent = self.send(
             Method::POST,
@@ -382,10 +407,8 @@ impl EasyPost {
             name: Refusal::CAPABILITY,
             message,
         })?;
-        let id = shipment_id(&rated).ok().and_then(segment);
-        let named = matches!(text(rate, "id"), Ok(Some(_)));
-        let id = id.filter(|_| named).ok_or_else(unreadable)?;
-        Ok((id, rate.clone()))
+        let rate = rate.clone();
+        Ok((rated, rate))
     }
 
     /// After any error a label may have been bought, and after `Uninsured` one was.

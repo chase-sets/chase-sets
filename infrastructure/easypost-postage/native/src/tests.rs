@@ -880,3 +880,52 @@ fn the_incumbent_still_asks_this_way() {
         assert!(incumbent.contains(kept), "{kept}");
     }
 }
+
+/// What a quote came to, and the one request it is.
+async fn quoted(request: &Value, shipment: &Value) -> (Result<(i64, String), Error>, Value) {
+    let (easypost, listener) = stand_in().await;
+    let order = Order::quoted(request).unwrap();
+    let (quote, requests) =
+        tokio::join!(easypost.quote(&order), answer(listener, vec![ok(shipment)]));
+    let [request] = &requests[..] else {
+        panic!("{} requests", requests.len());
+    };
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    assert_eq!(head.lines().next(), Some(RATE));
+    let quote = quote.map_err(|refusal| refusal.error);
+    (quote, serde_json::from_str(body).unwrap())
+}
+
+#[tokio::test]
+async fn a_quote_is_a_shipment_without_a_name_that_nobody_buys() {
+    let (quote, asked) = quoted(&order(), &rated()).await;
+    assert_eq!(quote, Ok((529, "USD".to_owned())));
+    assert!(asked["shipment"].get("reference").is_none());
+    let bought = Order::read("a", &order()).unwrap();
+    let mut bought = bought.shipment;
+    bought.as_object_mut().unwrap().remove("reference");
+    assert_eq!(asked["shipment"], bought);
+
+    let mut insured = order();
+    insured["insuranceAmount"] = "250.00".into();
+    assert_eq!(
+        quoted(&insured, &rated()).await.0,
+        Ok((779, "USD".to_owned()))
+    );
+
+    // It needs no ids, and another mode or none is no price of this account.
+    let mut nameless = rated();
+    nameless["id"] = Value::Null;
+    assert!(quoted(&order(), &nameless).await.0.is_ok());
+    for (at, value, error) in [
+        ("/mode", json!("production"), Error::Unreadable),
+        ("/mode", Value::Null, Error::Unreadable),
+        ("/rates/2/rate", json!("5.291"), Error::Unreadable),
+        ("/rates/2/rate", Value::Null, Error::Unreadable),
+        ("/rates/2/service", json!("Express"), Error::NoRate),
+    ] {
+        let mut shipment = rated();
+        *shipment.pointer_mut(at).unwrap() = value;
+        assert_eq!(quoted(&order(), &shipment).await.0, Err(error), "{at}");
+    }
+}

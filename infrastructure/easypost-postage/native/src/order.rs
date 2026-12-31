@@ -28,6 +28,15 @@ impl Order {
     /// None for one the incumbent refuses before it asks for anything, or one that
     /// lacks what the incumbent always stores.
     pub fn read(reference: &str, request: &Value) -> Option<Self> {
+        let mut order = Self::quoted(request)?;
+        let reference = Some(reference).filter(|reference| !reference.is_empty())?;
+        order.shipment["reference"] = reference.into();
+        Some(order)
+    }
+
+    /// Reads a request to know its price alone (`QuoteUspsLabelRequest`). It has no reference, so that no later
+    /// look for a label finds it.
+    pub fn quoted(request: &Value) -> Option<Self> {
         let package = request.get("package")?;
         let mut parcel = json!({
             "length": size(package, "lengthInches")?,
@@ -49,7 +58,6 @@ impl Order {
         }
         Some(Self {
             shipment: json!({
-                "reference": Some(reference).filter(|reference| !reference.is_empty())?,
                 "to_address": party(request.get("recipient")?)?,
                 "from_address": party(request.get("sender")?)?,
                 "parcel": parcel,
@@ -65,7 +73,12 @@ impl Order {
     /// incumbent names it, or that it is incomplete.
     pub fn unread(request: &Value) -> Refusal {
         let mut sizes = ["length", "width", "height", "weight"].into_iter();
-        let fields = ["lengthInches", "widthInches", "heightInches", "weightOunces"];
+        let fields = [
+            "lengthInches",
+            "widthInches",
+            "heightInches",
+            "weightOunces",
+        ];
         let mut fields = fields.into_iter();
         let addressed = ["recipient", "sender"].map(|side| request.get(side).and_then(party));
         let package = request.get("package").filter(|of| of.is_object());
