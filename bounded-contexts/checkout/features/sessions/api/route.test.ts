@@ -27,11 +27,13 @@ const {
   mockSubmitPurchaseIntentThroughMarketplace,
   mockReleaseCheckoutInventoryReservations,
   mockFindCheckoutOrdersThroughOrdering,
+  mockReadCheckoutPaymentStart,
   mockReadGuestContactAuthority,
   mockRequiresBoundGuestContact,
 } = vi.hoisted(() => ({
   mockReleaseCheckoutInventoryReservations: vi.fn(),
   mockFindCheckoutOrdersThroughOrdering: vi.fn(),
+  mockReadCheckoutPaymentStart: vi.fn(),
   mockReadGuestContactAuthority: vi.fn(),
   mockRequiresBoundGuestContact: vi.fn(),
   mockCreateCheckoutInventoryReservations: vi.fn(),
@@ -53,6 +55,7 @@ vi.mock("../../../support/request-support/checkout-confirmation", async (importO
   submitPurchaseIntentThroughMarketplace: mockSubmitPurchaseIntentThroughMarketplace,
   releaseCheckoutInventoryReservations: mockReleaseCheckoutInventoryReservations,
   findCheckoutOrdersThroughOrdering: mockFindCheckoutOrdersThroughOrdering,
+  readCheckoutPaymentStartThroughPayments: mockReadCheckoutPaymentStart,
   readGuestContactAuthorityThroughAuth: mockReadGuestContactAuthority,
   requiresBoundGuestContact: mockRequiresBoundGuestContact,
   normalizeRequestedBalanceCreditAmount: (value: unknown) =>
@@ -71,6 +74,7 @@ beforeEach(async () => {
   mockRequiresBoundGuestContact.mockReset().mockImplementation(actual.requiresBoundGuestContact);
   mockReadGuestContactAuthority.mockReset().mockResolvedValue(BOUND_GUEST_CONTACT);
   mockFindCheckoutOrdersThroughOrdering.mockReset().mockResolvedValue([]);
+  mockReadCheckoutPaymentStart.mockReset().mockResolvedValue({ state: "not-started" });
 });
 import { createAccountCartRoutes } from "../../cart/api/route";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";

@@ -33,6 +33,7 @@ import {
   isPaymentConfirmationTokenId,
   normalizeRequestedBalanceCreditAmount,
   previewCheckoutFulfillmentThroughOrdering,
+  readCheckoutPaymentStartThroughPayments,
   readGuestContactAuthorityThroughAuth,
   requiresBoundGuestContact,
   submitPurchaseIntentThroughMarketplace,
@@ -656,6 +657,24 @@ function buyNowPreflightSessionId(params: {
     .digest("hex")
     .slice(0, 32);
   return `chk_${digest}`;
+}
+
+/** Notes a payment Payments already has. Another confirm may note it at the same moment; it is kept once. */
+async function recordStartedPayment(
+  services: Pick<CheckoutSessionServices, "recordPaymentStarted">,
+  {
+    context,
+    ...started
+  }: Readonly<{ sessionId: string; accountId: AccountId; paymentId: string }> & {
+    readonly context: Parameters<CheckoutSessionServices["recordPaymentStarted"]>[1];
+  },
+) {
+  try {
+    return await services.recordPaymentStarted(started, context);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== "concurrency_conflict") throw error;
+    return services.recordPaymentStarted(started, context);
+  }
 }
 
 export function createAccountCheckoutSessionRoutes(
@@ -1425,6 +1444,35 @@ export function createAccountCheckoutSessionRoutes(
           status: "purchase-intent-submitted",
           session,
         });
+      }
+
+      // An earlier confirm may have started the payment without this checkout hearing of it. Payments says
+      // so by the checkout's own id; then nothing is asked for again. The details of that confirm are not
+      // known here, so none are bound to it.
+      if (session.order_ids.length > 0) {
+        const start = await readCheckoutPaymentStartThroughPayments(c.req.raw, sessionId);
+        if (start.state === "recorded") {
+          const started = await recordStartedPayment(services, {
+            sessionId,
+            accountId: access.actor.accountId as AccountId,
+            paymentId: start.paymentId,
+            context,
+          });
+          writeSources.push(started);
+          recordConfirmationPendingHandoff(
+            checkoutObservabilityTelemetry,
+            access.actor,
+            started.session,
+            "payment-already-started",
+          );
+          return c.json({
+            payment_id: started.session.payment_id,
+            order_ids: started.session.order_ids,
+            status: "confirmed",
+            session: started.session,
+            ...checkoutCommitMetadataFromSources(writeSources),
+          });
+        }
       }
 
       if (session.order_ids.length === 0 && finalShippingOption !== null) {

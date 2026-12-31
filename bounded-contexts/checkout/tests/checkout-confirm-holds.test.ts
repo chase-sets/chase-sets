@@ -10,6 +10,12 @@ import type { CheckoutFulfillmentPreview } from "../features/sessions/domain/ful
 
 const owners = vi.hoisted(() => ({ inventory: vi.fn(), ordering: vi.fn(), payments: vi.fn() }));
 
+vi.mock("@chase-sets/auth/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@chase-sets/auth/server")>()),
+  createInternalAuthRequestApiClient: () => ({
+    getGuestCheckoutContact: async () => ({ contactEmail: "guest@example.com", contactName: "Guest Buyer" }),
+  }),
+}));
 vi.mock("@chase-sets/inventory/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@chase-sets/inventory/server")>()),
   createInventoryRequestApiClient: (_request: Request, options: { mutationAttemptId: string }) =>
@@ -55,7 +61,7 @@ type Hold = {
  * Payments are stand-ins that keep the rules confirm relies on: Inventory answers a repeated attempt with
  * its first result, and Ordering counts only the holds Checkout has on record as available to it.
  */
-async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
+async function buyNow(input: Readonly<{ stock: number; quantity?: number; guest?: boolean }>) {
   const quantity = input.quantity ?? 1;
   const shop = {
     stock: input.stock,
@@ -163,9 +169,23 @@ async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
       return { orderIds: ["ord_1"] };
     },
   }));
+  // Payments charges once: a paid order is refused, and it names the payment of a checkout when asked.
+  const charges: string[] = [];
   owners.payments.mockImplementation(() => ({
     getCheckoutStatus: async () => ({}),
-    createAccountPayment: async () => ({ payment_id: "pay_1" }),
+    getCheckoutPaymentStart: async () =>
+      charges[0] ? { state: "recorded", paymentId: charges[0] } : { state: "not-started" },
+    createAccountPayment: async () => {
+      if (charges.length > 0) {
+        const message = "Order ord_1 is not eligible for payment in status ready-for-fulfillment.";
+        throw Object.assign(new Error(message), {
+          status: 400,
+          body: { error: { code: "validation_failed", message } },
+        });
+      }
+      charges.push("pay_1");
+      return { payment_id: "pay_1" };
+    },
   }));
 
   const { eventStore } = createInMemoryEventStore();
@@ -204,8 +224,8 @@ async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
       userId: context.audit.performedByUserId,
       accountId: buyer,
       membershipId: "mbr_1",
-      roleKey: "owner",
-      permissions: ["orders.view", "orders.manage"],
+      roleKey: input.guest ? "guest-buyer" : "owner",
+      permissions: input.guest ? ["guest-checkout.manage"] : ["orders.view", "orders.manage"],
     } as never);
     c.set("context", context as never);
     await next();
@@ -216,6 +236,12 @@ async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
     shop,
     holds,
     orders,
+    charges,
+    services,
+    paymentStarts: async () =>
+      (await eventStore.readStream({ streamId: `checkout.session-${sessionId}` })).filter(
+        (event) => event.eventType === "checkout.session.payment-started",
+      ),
     session: () => services.getSession(sessionId, buyer),
     confirm: async (fulfillmentPreviewRevision = "preview_1") => {
       const response = await app.fetch(
@@ -354,6 +380,71 @@ describe("a confirmed checkout holds its stock (#13851)", () => {
     });
     expect((await checkout.session())?.checkout_reservations).toEqual([]);
     expect(checkout.orders).toEqual([]);
+  });
+});
+
+describe.each([
+  ["a signed-in buyer", false],
+  ["a guest", true],
+])("a charged checkout that did not note its payment, for %s", (_label, guest) => {
+  beforeEach(() => {
+    for (const owner of Object.values(owners)) owner.mockReset();
+  });
+
+  async function chargedWithoutNote() {
+    const checkout = await buyNow({ stock: 1, guest });
+    vi.spyOn(checkout.services, "recordPaymentStarted").mockRejectedValueOnce(new Error("The database is away."));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await checkout.confirm()).status).toBe(500);
+    log.mockRestore();
+    expect(checkout.charges).toEqual(["pay_1"]);
+    expect(await checkout.paymentStarts()).toEqual([]);
+    return checkout;
+  }
+
+  it("answers the next confirm as a success and notes the payment once", async () => {
+    const checkout = await chargedWithoutNote();
+
+    for (let press = 0; press < 3; press += 1) {
+      expect(await checkout.confirm()).toMatchObject({
+        status: 200,
+        body: { status: "confirmed", payment_id: "pay_1", order_ids: ["ord_1"] },
+      });
+    }
+
+    expect(checkout.charges).toEqual(["pay_1"]);
+    expect(checkout.orders).toHaveLength(1);
+    expect(await checkout.paymentStarts()).toHaveLength(1);
+  });
+
+  it("answers two confirms at once as a success and notes the payment once", async () => {
+    const checkout = await chargedWithoutNote();
+
+    for (const answer of await Promise.all([checkout.confirm(), checkout.confirm()])) {
+      expect(answer).toMatchObject({ status: 200, body: { status: "confirmed", payment_id: "pay_1" } });
+    }
+
+    expect(checkout.charges).toEqual(["pay_1"]);
+    expect(await checkout.paymentStarts()).toHaveLength(1);
+  });
+
+  it("starts the payment when Payments has none for the checkout", async () => {
+    const checkout = await buyNow({ stock: 1, guest });
+    const payments = owners.payments.getMockImplementation()!;
+    owners.payments.mockImplementation(() => ({
+      ...payments(),
+      createAccountPayment: async () => {
+        throw Object.assign(new Error("Choose another card."), {
+          status: 400,
+          body: { error: { code: "payment_declined", message: "Choose another card." } },
+        });
+      },
+    }));
+    expect(await checkout.confirm()).toMatchObject({ status: 400, body: { error: { code: "payment_declined" } } });
+
+    owners.payments.mockImplementation(payments);
+    expect(await checkout.confirm()).toMatchObject({ status: 200, body: { payment_id: "pay_1" } });
+    expect(checkout.charges).toEqual(["pay_1"]);
   });
 });
 

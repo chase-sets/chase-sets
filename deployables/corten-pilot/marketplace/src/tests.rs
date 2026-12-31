@@ -703,7 +703,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
-            "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            "other" | "buyer" | "collector" | "blocked" | "stalled" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
             // Buyers whose cart writes change what the cart holds (`counted`).
             _ if session.starts_with("counting") => actor(&[]),
             // A buyer whose cart cannot be read.
