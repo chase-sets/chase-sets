@@ -568,7 +568,7 @@ const deployed = () =>
       `deployed: ${environment}`,
       Object.fromEntries(
         entries
-          .filter(({ name }) => !elsewhere.some((pattern) => pattern.test(name)) && !(general(name) in nodeOnly))
+          .filter(({ name }) => !elsewhere.some((pattern) => pattern.test(name)))
           .map(({ name, value }) => {
             if (name === "DEPLOYMENT_ENVIRONMENT") return [name, environment];
             const isGiven = value !== undefined && !(value === "" && leftToTheDeployment.test(name));
