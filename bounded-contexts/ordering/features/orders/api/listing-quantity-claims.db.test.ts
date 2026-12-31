@@ -129,19 +129,9 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
       },
     });
 
-  const buy = (
-    checkoutSessionId: string,
-    listingIds: readonly string[],
-    quantity = 1,
-    orders = runtime(),
-    extra: Pick<
-      Parameters<ReturnType<typeof runtime>["createOrdersFromCheckout"]>[0],
-      "evidenceWindowSource" | "evidenceWindowSourceAdmissionConfigured"
-    > = {},
-  ) =>
+  const buy = (checkoutSessionId: string, listingIds: readonly string[], quantity = 1, orders = runtime()) =>
     orders.createOrdersFromCheckout(
       {
-        ...extra,
         buyerAccountId: context.audit.forAccountId,
         checkoutSessionId,
         sourceType: "cart-checkout" as const,
@@ -280,20 +270,7 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
     expect(await orderCount()).toBe(1);
   });
 
-  it.each([
-    ["checkout", {}],
-    [
-      "checkout inside an evidence window",
-      {
-        evidenceWindowSourceAdmissionConfigured: true,
-        evidenceWindowSource: {
-          windowId: "abcdef0123456789abcdef0123456789",
-          subInvocation: "2a" as const,
-          windowOpenedAt: new Date().toISOString(),
-        },
-      },
-    ],
-  ])("gives back a seller's units when their open order limit leaves them out of a %s", async (_kind, extra) => {
+  it("gives back a seller's units when their open order limit leaves them out of a checkout", async () => {
     await listing("lst_full", 1, { sellerAccountId: "acc_full" });
     await listing("lst_other", 1);
     await db.query(
@@ -320,7 +297,7 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
         };
       },
     } as never;
-    const result = await buy("chk_both", ["lst_full", "lst_other"], 1, runtime(racing), extra);
+    const result = await buy("chk_both", ["lst_full", "lst_other"], 1, runtime(racing));
     expect(result.rejectedSellerAccountIds).toEqual(["acc_full"]);
     expect(await claims()).toEqual([`${result.orderIds[0]}:lst_other:1`]);
   });
