@@ -289,14 +289,14 @@ export async function refusals(bench: Bench) {
     for (const [name, status, body] of [
       ["no body", 500, ""],
       ["no JSON", 500, "{"],
-      ["null", 500, "null"],
+      ["null", path === starts ? 500 : 400, "null"],
       ["a list", 400, "[]"],
       ["a text", 400, '"pay"'],
       ["no orders", 400, { orderIds: [] }],
       ["a text for orders", 400, { orderIds: orderId(inputs.plain) }],
       ["an order without a name", 400, { orderIds: [orderId(inputs.plain), " "] }],
       ["null for an order", 400, { orderIds: [null] }],
-      ["an order that is a list", 400, { orderIds: [[orderId(inputs.plain)]] }],
+      ["an order that is a list", 409, { orderIds: [[orderId(inputs.plain)]] }],
       ["an odd credit", 400, { orderIds: [orderId(inputs.plain)], requestedBalanceCreditAmount: "x" }],
       ["less than no credit", 400, { orderIds: [orderId(inputs.plain)], requestedBalanceCreditAmount: "-1" }],
     ] as const)

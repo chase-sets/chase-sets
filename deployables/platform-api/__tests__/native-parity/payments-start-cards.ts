@@ -97,7 +97,7 @@ export async function savedOnes(bench: Bench) {
     ["that was removed", { readiness: "removed", removed_at: ago(hour) }],
     ["without a customer", { provider_customer_reference: null }],
     ["with an empty customer", { provider_customer_reference: "  " }],
-    ["with an empty name", { provider_reference: "\ufeff " }],
+    ["with an empty name", { provider_reference: "\ufeff\t" }],
     ["of another kind", byBank],
     ["of another account", { account_id: accounts.stranger }],
   ] as const satisfies readonly (readonly [string, Row])[]) {

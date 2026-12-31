@@ -270,7 +270,7 @@ export class Comparison {
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash an
    * answer must hold, where it is of something each side said on its own, such as a time. `told` is
-   * the body to compare, for a list whose order the API leaves open.
+   * the body to compare, for a list whose order the API leaves open. `within` so many seconds they may say to wait.
    */
   async same(
     name: string,
@@ -281,11 +281,13 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      within = later,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | null;
       told?: (answer: Answer) => string;
+      within?: number;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -314,7 +316,7 @@ export class Comparison {
       if (transport.has(header)) continue;
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
-      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
+      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const difference = this.twins.difference(headerText(header, left), headerText(header, right));
         this.note(name, difference && `header ${header}: ${difference}`);
       }

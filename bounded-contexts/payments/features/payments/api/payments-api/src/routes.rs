@@ -448,11 +448,12 @@ impl Routes {
         }
         let buyer = starts::Buyer::of(&call, self.sites, is_guest);
         let body = match call.body.read().await {
-            Ok(body) => coerce::parse(&body).filter(|body| !body.is_null()),
+            Ok(body) => coerce::parse(&body),
             Err(refused) => return Ok(refused),
         };
         let body = body.ok_or_else(|| Failed("the body of a request is no JSON".into()))?;
         match rule.path {
+            PAYMENTS if body.is_null() => Err(Failed("the body of a request says nothing".into())),
             PAYMENTS => starter.create(&buyer, &body).await,
             _ => starter.recover(&buyer, &body).await,
         }

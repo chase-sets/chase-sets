@@ -12,7 +12,10 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
-import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createNullEvidenceWindowCorrelation,
+  createPostgresPlatformControlPlane,
+} from "@chase-sets/platform-runtime/control-plane";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
@@ -90,8 +93,10 @@ export function composeTypeScriptApi(
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const processorGateway = stripe
     ? createStripePaymentProcessorGateway({
+        evidenceWindowCorrelation,
         secretKey: keys.secret,
         publishableKey: keys.publishable,
         webhookSecret: keys.webhook,
@@ -108,10 +113,12 @@ export function composeTypeScriptApi(
     workSignalStore,
     hostPorts: {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+      evidenceWindowCorrelation,
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: stripe
         ? createStripeConnectMoneyMovementGateway({
+            evidenceWindowCorrelation,
             secretKey: keys.secret,
             webhookSecret: keys.webhook,
             previousWebhookSecrets: [keys.webhookBefore],

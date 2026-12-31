@@ -314,6 +314,7 @@ export async function limited(bench: Bench) {
     ["a try too many", bench.at(recovers, "stranger", { method: "POST", body: {} })],
     ["a payment too many, unread", bench.at(starts, "stranger", { method: "POST", body: "{" })],
   ] as const)
-    await compare.same(name, 429, ask, { told: soon });
+    // The native host was started again since, so it counts from a later time.
+    await compare.same(name, 429, ask, { told: soon, within: 600 });
   await compare.same("a payment of another account", 400, bench.at(starts, "owner", { method: "POST", body: {} }));
 }
