@@ -13,6 +13,9 @@ use ciborium::Value as Cbor;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+/// What WebAuthn lets an id have at most.
+const LONGEST_ID: usize = 1023;
+
 /// A passkey as Auth keeps it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct New {
@@ -53,7 +56,11 @@ pub fn verify(sent: Option<&Value>, asked: Asked<'_>, named: Option<&str>) -> Re
     must(authenticator.has(USER_PRESENT), Unfit::UserPresence)?;
     must(authenticator.has(USER_VERIFIED), Unfit::UserVerification)?;
     let (own_id, key_bytes) = authenticator.credential.ok_or(Unfit::Credential)?;
+    must(own_id.len() <= LONGEST_ID, Unfit::Credential)?;
     must(URL_SAFE_NO_PAD.encode(own_id) == id, Unfit::Credential)?;
+    // The column keeps no more.
+    let is_kept = i32::try_from(authenticator.sign_count).is_ok();
+    must(is_kept, Unfit::Counter)?;
     let key = Key::read(key_bytes).filter(Key::is_usable);
     let key = key.ok_or(Unfit::PublicKey)?;
 
@@ -118,6 +125,7 @@ mod tests {
         client: Value,
         host: &'static str,
         flags: u8,
+        count: u32,
         id: Vec<u8>,
         key: Option<Vec<u8>>,
         rest: Vec<u8>,
@@ -140,6 +148,7 @@ mod tests {
                 }),
                 host: "market.test",
                 flags: USER_PRESENT | USER_VERIFIED | HAS_CREDENTIAL,
+                count: 3,
                 id: ID.to_vec(),
                 key: None,
                 rest: vec![],
@@ -159,7 +168,7 @@ mod tests {
         fn authenticator(&self) -> Vec<u8> {
             let mut said = Sha256::digest(self.host).to_vec();
             said.push(self.flags);
-            said.extend(3_u32.to_be_bytes());
+            said.extend(self.count.to_be_bytes());
             if self.flags & HAS_CREDENTIAL != 0 {
                 said.extend([0; 16]);
                 said.extend(u16::try_from(self.id.len()).unwrap().to_be_bytes());
@@ -279,9 +288,25 @@ mod tests {
     }
 
     #[test]
+    fn an_id_is_no_longer_than_can_be_kept() {
+        for (length, is_kept) in [(LONGEST_ID, true), (LONGEST_ID + 1, false)] {
+            let making = Making {
+                id: vec![7; length],
+                ..Making::new()
+            };
+            let mut sent = making.sent();
+            let id = URL_SAFE_NO_PAD.encode(&making.id);
+            sent["id"] = id.clone().into();
+            sent["rawId"] = id.into();
+            let made = verify(Some(&sent), ASKED, None);
+            assert_eq!(made.err(), (!is_kept).then_some(Unfit::Credential));
+        }
+    }
+
+    #[test]
     fn whatever_was_made_has_to_fit() {
         type Change = fn(&mut Making);
-        let changes: [(Change, Unfit); 24] = [
+        let changes: [(Change, Unfit); 26] = [
             (
                 |it| it.client["type"] = "webauthn.get".into(),
                 Unfit::Ceremony,
@@ -311,7 +336,17 @@ mod tests {
             (|it| it.id = b"another".to_vec(), Unfit::Credential),
             (|it| it.rest = vec![0], Unfit::AuthenticatorData),
             (|it| it.after = vec![0], Unfit::Attestation),
+            (|it| it.count = 1 << 31, Unfit::Counter),
             (|it| it.key = Some(vec![0xa0]), Unfit::PublicKey),
+            // A point that is not on the curve.
+            (
+                |it| {
+                    let mut key = it.key();
+                    *key.last_mut().unwrap() ^= 1;
+                    it.key = Some(key);
+                },
+                Unfit::PublicKey,
+            ),
             // Ed25519, and an RSA key that is too short.
             (
                 |it| {
