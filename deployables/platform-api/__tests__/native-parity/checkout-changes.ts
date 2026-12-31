@@ -345,8 +345,8 @@ export async function relayed(bench: Bench) {
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
     ["a list that is confirmed", 401, at(`${list}/confirm`, "nobody", post)],
-    ["a session that is opened", 401, at("/account/checkout-sessions", "nobody", post)],
-    ["what a cart costs delivered", 401, at(`${cartPath}/delivered-quote`, "nobody")],
+    ["where a session is sent", 401, at("/account/checkout-sessions/chk_1/shipping-address", "nobody", post)],
+    ["a session that is confirmed", 401, at("/account/checkout-sessions/chk_1/confirm", "nobody", post)],
     ["a path with a slash at its end", 404, at(`${methods}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at("/account/checkout-payment-summaries/no%2Dpayment", "owner")],

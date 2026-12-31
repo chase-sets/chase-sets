@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -148,6 +149,21 @@ export function composeTypeScriptApi(
   return { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore };
 }
 
+/** Where a TypeScript API that is answering listens itself. */
+const answering = new AsyncLocalStorage<() => number>();
+const outward = globalThis.fetch;
+/**
+ * What a TypeScript API asks of another context it asks of itself, under the name its caller used. Nobody
+ * finds that name here, so it is led back to where the API listens.
+ */
+globalThis.fetch = (input, init) => {
+  const own = answering.getStore();
+  const url = own && URL.parse(input instanceof Request ? input.url : String(input));
+  if (!url || url.host !== publicHost) return outward(input, init);
+  const there = `http://127.0.0.1:${own()}${url.pathname}${url.search}`;
+  return outward(input instanceof Request ? new Request(there, input) : there, init);
+};
+
 export async function startTypeScriptApi(
   urls: ContextUrls,
   handledEventsOnly: boolean,
@@ -202,11 +218,18 @@ export async function startTypeScriptApi(
         ).linkedPlatformAuthorizations,
       }),
   });
+  let port = 0;
   const server = await new Promise<ServerType>((resolve) => {
-    const listening = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, () => resolve(listening));
+    const asked: typeof app.fetch = (...request) =>
+      answering.run(
+        () => port,
+        () => app.fetch(...request),
+      );
+    const listening = serve({ fetch: asked, hostname: "127.0.0.1", port: 0 }, () => resolve(listening));
   });
+  port = (server.address() as AddressInfo).port;
   return {
-    port: (server.address() as AddressInfo).port,
+    port,
     projectionGroups: runtime.projectionGroups,
     sync,
     close: async () => {
