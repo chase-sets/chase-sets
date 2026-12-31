@@ -156,7 +156,7 @@ pub async fn sign_in(
 pub async fn proved(
     changes: &Changes<'_>,
     with: With<'_>,
-    (user, is_verified): (&str, bool),
+    user: &str,
     contact: (Sort, &str),
 ) -> Result<Option<Stands>, Ended> {
     // As in the TypeScript, the answer names nothing that Identity stored for it.
@@ -171,7 +171,6 @@ pub async fn proved(
     let proof = Proof {
         user,
         contact,
-        is_verified,
         is_own: with.own == Some(user),
     };
     first_proof::apply(changes, &identity, &grants, proof).await
@@ -190,8 +189,7 @@ async fn known_one(
     if let Some(refused) = shown.refused_to(with, &known.id).await? {
         return Ok(refused);
     }
-    let proof = (known.id.as_str(), known.is_verified);
-    let Some(stands) = proved(changes, with, proof, shown.contact).await? else {
+    let Some(stands) = proved(changes, with, &known.id, shown.contact).await? else {
         return Ok(passwords::unavailable());
     };
     let theirs = Commits::default();

@@ -512,6 +512,7 @@ export async function claimingByLink(bench: Bench) {
     ["somebody there", { ...plain, others: 1, agents: 1, passkeys: 1, linked: true }, false, []],
     ["somebody whose address is new", { number: true, others: 1 }, false, [confirmed]],
     ["somebody who has shown nothing yet", unproven, true, [noPasskeys, confirmed]],
+    ["somebody whom an operator vouched for", { ...unproven, address: true, saidBy: "an operator" }, true, [noPasskeys]],
   ] as const)
     for (const door of doors) {
       const title = `${name}, ${door}`;

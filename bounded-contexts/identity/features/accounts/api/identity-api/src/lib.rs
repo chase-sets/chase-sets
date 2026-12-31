@@ -19,6 +19,7 @@ mod closing;
 mod cohort;
 mod commands;
 mod consents;
+mod contact_proof;
 mod display;
 mod fences;
 pub mod for_auth;

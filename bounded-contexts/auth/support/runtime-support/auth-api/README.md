@@ -361,12 +361,13 @@ Two things differ from the TypeScript:
    membership as its owner, by Identity's own code, `for_auth.rs`. The name they are called by is the one the request
    holds, or the number. One that Identity does not take is 400 with its code, and one that somebody has is 409. The
    same number registers one person however often it is sent a code, so the next code goes on where a host died.
-5. Until somebody has proved an address or a number, nobody knows who set them up. So the first proof ends what was there
-   before it: sign-ins, choices of an account, passkeys, logins of companies, extensions, and what agents may do in any
-   account. A password waits until they confirm or replace it. The answer then holds `firstProof`. Made from a sign-in
-   of their own, the proof ends nothing.
-6. An address or a number that was entered before the first proof, and that nobody has confirmed since, lets nobody in:
-   403 `user_unavailable`.
+5. Until somebody has proved an address or a number, nobody knows who set them up. One that an operator confirmed for
+   them is verified, but is no proof of theirs. So the first proof ends what was there before it: sign-ins, choices of
+   an account, passkeys, logins of companies, extensions, and what agents may do in any account. A password waits until
+   they confirm or replace it. The answer then holds `firstProof`. Made from a sign-in of their own, the proof ends
+   nothing.
+6. Any other address or number that was there at the first proof lets nobody in until it is confirmed after it, by
+   whomever: 403 `user_unavailable`.
 7. `auth_first_contact_proofs` says which proof was the first. It is written before anything ends, together with the end
    of what Auth itself keeps, and settled by the sign-in that follows. Each step can be done again, so where one fails,
    or the host ends, the next code finishes the rest.
