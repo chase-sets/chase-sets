@@ -524,8 +524,8 @@ it.skipIf(!config)(
       const ts = (db = inc, c = otherControl, owner = "catalog-measure-resolution-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
       // The same, answering a throw's message instead of throwing it.
-      const tsMessage = () =>
-        ts().then(
+      const tsMessage = (...input: Parameters<typeof ts>) =>
+        ts(...input).then(
           (r) => "processed " + r.processed,
           (error: unknown) =>
             error instanceof Error ? error.message.replace(/evt_[0-9A-Z]{26}/u, "the event") : "rejected",
@@ -1132,6 +1132,35 @@ it.skipIf(!config)(
         note("p-generated-lifted-cases", await publishedSince(liftedFrom));
         console.info("p: Options that apply only with certain others");
 
+        // A wait for the item projection changes hands, in both directions. The
+        // side that takes over waits for the same fact without writing, and
+        // publishes it once when the item is there.
+        const sides = { native: () => probe(), incumbent: () => tsMessage(native, control) };
+        for (const [id, first, second] of [
+          ["s1", "native", "incumbent"],
+          ["s2", "incumbent", "native"],
+        ] as const) {
+          await item(id);
+          await append(id);
+          const stored = async () => ({
+            events: await events(native),
+            heads: await heads(native),
+            position: (await checkpoint(native))?.pos,
+          });
+          const before = await stored();
+          for (const side of [first, second]) {
+            note(`${id}-${side}`, await sides[side]());
+            expect((await ledger(native)).at(-1)).toMatchObject({ status: "transient", global_position: String(head) });
+            expect(await stored()).toEqual(before);
+          }
+          await itemsProjected();
+          note(`${id}-${second}-resume`, await sides[second]());
+          await ts();
+          await parity();
+          expect((await published(id)).map(({ type }) => type)).toEqual(["resolved"]);
+        }
+        console.info("s: a wait for the item projection changes hands and publishes once");
+
         // With a blocked stream neither side completes a rebuild.
         await profile("text", snapshot("mv_text"));
         await blueprint("bp_list", [], []);
@@ -1236,6 +1265,12 @@ const RECEIPTS: string[] = [
   "p-generated-lifted=applied 283 60",
   "p-generated-lifted-incumbent=processed 60",
   "p-generated-lifted-cases=[56,790]",
+  "s1-native=page refused",
+  "s1-incumbent=catalog-item-projection has not applied catalog.catalog-item.published the event yet.",
+  "s1-incumbent-resume=processed 1",
+  "s2-incumbent=catalog-item-projection has not applied catalog.catalog-item.published the event yet.",
+  "s2-native=page refused",
+  "s2-native-resume=applied 285 1",
   "e-steps=reset,recovery stalled",
   "e-incumbent=Projection group 'catalog.catalog-product-measure-resolution' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

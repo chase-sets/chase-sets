@@ -846,7 +846,7 @@ describe("source observation runtime: provider integration jobs", () => {
       {} as ReferenceDataServices,
       sharedScrydexProfileVersions(),
     );
-    const start = (choice: { creditLimitApplied?: true } = {}) =>
+    const start = (choice: { creditLimitBatchId?: string } = {}) =>
       services.enqueueCatalogSyncRun({
         scope: {
           scopeVersion: "catalog-sync-scope-v2",
@@ -863,9 +863,16 @@ describe("source observation runtime: provider integration jobs", () => {
     await expect(start()).rejects.toThrow("needs a Scope Sync Batch");
     expect(harness.insertedJobs).toEqual([]);
 
-    const run = await start({ creditLimitApplied: true });
-    expect(run.childJobs).toMatchObject([{ unitKey, syncRunLinkState: "attached-to-child-payload" }]);
-    expect(harness.insertedJobs.map((job) => job.job_kind)).toEqual(["catalog-sync-scope", "import"]);
+    // Without the ledger of what was spent, a batch's limits can't be checked, so nothing is asked for either.
+    const run = await start({ creditLimitBatchId: "batch" });
+    expect(run.childJobs).toMatchObject([
+      {
+        unitKey,
+        syncRunLinkState: "child-enqueue-failed",
+        errorMessage: "The credit limits of this batch could not be checked.",
+      },
+    ]);
+    expect(harness.insertedJobs.map((job) => job.job_kind)).toEqual(["catalog-sync-scope"]);
   });
 
   it("keeps parent Catalog sync run partial-failure visibility when a child provider job cannot enqueue", async () => {

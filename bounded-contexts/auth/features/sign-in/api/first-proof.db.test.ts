@@ -591,7 +591,7 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
             tokenHash: auth.auth.hashSecret("selection-token"),
             expiresAt: new Date(Date.now() + 600_000).toISOString(),
           });
-          overtake = { after: /UPDATE identity_account_selection_tokens/, by: () => link(EMAIL) };
+          overtake = { after: /FROM identity_account_selection_tokens/, by: () => link(EMAIL) };
           return post("/account-selection/complete", {
             selectionToken: "selection-token",
             accountId: earlier.accountId,

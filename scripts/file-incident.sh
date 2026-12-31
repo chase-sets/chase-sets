@@ -3,18 +3,21 @@
 #   file         comment on the open incident, or create it as a native Bug
 #   resolve      close the open incident with the body as its comment
 #   resolve-all  the same for every open incident whose title starts with the title and a space
+#   has-open     print whether resolve-all would close any, and take no body: file-incident.sh has-open <title>
 # An empty title is refused because its search could match an unrelated open issue.
 set -euo pipefail
 
 action="${1:-}"
 title="${2:-}"
 body="${3:-}"
-if [[ $# -ne 3 || ! "$action" =~ ^(file|resolve|resolve-all)$ || -z "$title" ]]; then
-  echo "Usage: file-incident.sh file|resolve|resolve-all <title> <body>" >&2
+arguments=3
+if [ "$action" = "has-open" ]; then arguments=2; fi
+if [[ $# -ne $arguments || ! "$action" =~ ^(file|resolve|resolve-all|has-open)$ || -z "$title" ]]; then
+  echo "Usage: file-incident.sh file|resolve|resolve-all <title> <body>, or has-open <title>" >&2
   exit 2
 fi
 
-if [ "$action" = "resolve-all" ]; then
+if [ "$action" = "resolve-all" ] || [ "$action" = "has-open" ]; then
   # The search also finds titles that only contain these words, so the filter decides.
   open_issues="$(
     TITLE="$title" gh issue list \
@@ -25,6 +28,10 @@ if [ "$action" = "resolve-all" ]; then
       --json number,title \
       --jq '.[] | select(.title | startswith(env.TITLE + " ")) | [.number, .title] | @tsv'
   )"
+  if [ "$action" = "has-open" ]; then
+    if [ -n "$open_issues" ]; then echo true; else echo false; fi
+    exit 0
+  fi
   if [ -z "$open_issues" ]; then
     echo "No incident is open."
     exit 0

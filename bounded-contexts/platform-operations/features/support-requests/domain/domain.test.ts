@@ -1682,6 +1682,7 @@ describe("support request domain", () => {
         evidenceReferences: ["evidence-1"],
         requestedByAccountId: account,
         approvedByAccountId: account,
+        approvedByUserId: "usr_support" as never,
         requestedAt: "2026-05-21T00:00:00.000Z",
         approvedAt: "2026-05-21T00:00:00.000Z",
         idempotencyKey: "review-1",
@@ -1718,6 +1719,7 @@ describe("support request domain", () => {
             authorizedAt: "2026-05-20T12:00:00.000Z",
           }),
           proposedByAccountId: account,
+          proposedByUserId: "usr_support" as never,
           permissionUsed: "support.remedies.propose",
           rationale: "The seller pays.",
           evidenceReferences: ["evidence-1"],
@@ -1772,7 +1774,11 @@ describe("support request domain", () => {
         expect(approved.remedy).not.toBeNull();
         expect(() => decideSupportRequest(approved, release("support"))).toThrow(waits);
 
-        const reviewer = { ...approve, approvedByAccountId: "acc_reviewer" as never };
+        const reviewer = {
+          ...approve,
+          approvedByAccountId: "acc_reviewer" as never,
+          approvedByUserId: "usr_reviewer" as never,
+        };
         const half = after({ ...propose(reservationExpiresAt), requiredApprovalCount: 2 }, reviewer, delivery);
         expect(half.remedyApproval).toMatchObject({ status: "approval-pending", approvals: [{}] });
         expect(() => decideSupportRequest(half, release("support", "2026-05-21T23:59:59.999Z"))).toThrow(waits);

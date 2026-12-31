@@ -1,5 +1,6 @@
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
+import { ended, goingOn, jobId, missing, uncounted, type Store } from "./job-streams";
 import {
   adjustments as adjusted,
   entries,
@@ -161,6 +162,24 @@ export async function operations(bench: Bench) {
   for (const [name, n] of Object.entries(jobs))
     await compare.same(`the job ${name}`, 200, at(job(n), "platform admin"));
   await compare.same("no such job", 404, at(job(99), "platform admin"));
+}
+
+const watched: Store = {
+  name: "reconciliation",
+  context: "settlement",
+  table: "settlement_payout_reconciliation_job",
+  idOf: jobId,
+  path: (of) => `/payouts/reconciliation/jobs/${of}/events`,
+  by: "platform admin",
+  owned: (_, accountId) => ({ payload: { accountId }, event_context: {} }),
+};
+
+/** Who may see every account reads every job. */
+export async function streams(bench: Bench) {
+  await everyCaller(bench, ["payouts.reconcile", "payouts.platform.view"], [["GET", missing(watched), 404]]);
+  await ended(bench, watched);
+  await goingOn(bench, watched, `account:${accounts.platform}`);
+  await uncounted(bench, [watched]);
 }
 
 export async function adjustments(bench: Bench) {
