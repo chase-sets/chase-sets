@@ -219,7 +219,7 @@ export async function consentsHeldUp(bench: Bench) {
   const { compare, databases } = bench;
   type Hold = (client: PgPoolClient, side: Side) => Promise<unknown>;
   const append =
-    (streamId: string, expectedVersion: number, eventType: string, payload: Row): Hold =>
+    (streamId: string, expectedVersion: number, eventType: string, payload: Row = {}): Hold =>
     (client, side) => {
       const store = createPostgresEventStore({ pool: databases.on(side, context) });
       return store.appendToStreamsInTransaction(client, [

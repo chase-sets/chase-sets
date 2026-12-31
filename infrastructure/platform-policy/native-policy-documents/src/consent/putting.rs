@@ -66,10 +66,11 @@ impl Maker {
             return Err(Unforced::Refused("document_version_mismatch"));
         }
         let key = policy.key;
+        let authority = stream(key);
         let mut known = whole(&mut session, key).await?;
         if let Some(event) = known.registration(policy, &now())? {
             let events = [event];
-            let append = self.of(&stream(key), known.version, &events);
+            let append = self.of(&authority, known.version, &events);
             let stored = append_all(&mut session, &[append]).await?;
             for stored in &stored {
                 self.commits.record(SOURCE, stored);
@@ -84,7 +85,7 @@ impl Maker {
         let read = history.last().map_or(0, |event| event.version);
         let appends = [
             self.of(&document, read, &[]),
-            self.of(&stream(key), known.version, &events),
+            self.of(&authority, known.version, &events),
         ];
         // The TypeScript names this one to no reader. No page is made of it.
         append_all(&mut session, &appends).await?;
@@ -254,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_text_is_registered_once_and_then_put_in_force() {
-        let refused = |code| Err(Unforced::Refused(code));
+        let refused = Unforced::Refused;
         let mut events = vec![
             Authority::default()
                 .registration(POLICY, AT)
@@ -273,19 +274,22 @@ mod tests {
             },
         ] {
             let told = after(&events).registration(other, AT);
-            assert_eq!(told, refused("registration_conflict"));
+            assert_eq!(told, Err(refused("registration_conflict")));
         }
         let put = |events: &[NewEvent], version: &str, by: &str| {
             after(events).put_in_force(POLICY.key, asked(version), by, AT)
         };
         events.push(put(&events, "a-v2", "usr_1").unwrap());
         for old in ["a-v1", "a-v2", "b-v2", "a"] {
-            assert_eq!(put(&events, old, "usr_1"), refused("version_not_newer"));
+            assert_eq!(
+                put(&events, old, "usr_1"),
+                Err(refused("version_not_newer"))
+            );
         }
         for by in ["", &"u".repeat(129)] {
             assert_eq!(
                 put(&events, "a-v3", by),
-                refused("invalid_activation_envelope")
+                Err(refused("invalid_activation_envelope"))
             );
         }
         events.push(put(&events, "a-v10", "usr_1").unwrap());
