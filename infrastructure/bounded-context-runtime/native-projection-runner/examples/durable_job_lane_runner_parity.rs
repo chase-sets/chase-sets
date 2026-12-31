@@ -36,6 +36,8 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 static WENT: AtomicBool = AtomicBool::new(false);
 /// Asks for a column that is not there, as a statement does that a migration left behind.
 const REFUSED: &str = "SELECT missing FROM fixture_jobs";
+/// Takes a parameter of its column's type, which a migration may change.
+const MOVED: &str = "SELECT count(*) FROM fixture_moved WHERE COALESCE(kept, $1) IS NOT NULL";
 /// The units of a job that have not ended.
 const OPEN: &str = "SELECT count(*)::integer FROM fixture_work_units
     WHERE job_id = $1 AND state IN ('queued', 'running')";
@@ -115,6 +117,31 @@ async fn steps(claim: &mut Claim<'_, '_>, payload: &Value, from: u64) -> Result<
     Ok(())
 }
 
+/// Sends one statement before and after its work waits, and saves how it went from then on.
+async fn moved(claim: &mut Claim<'_, '_>, payload: &Value) -> Result<Ended, Halt> {
+    let asks = async |held: &mut Held<'_, '_>| -> Result<(), Halt> {
+        held.rows(MOVED, &[&json!(0)]).await?;
+        Ok(())
+    };
+    // The first one learns what the parameter is, and the second one uses it.
+    claim.on(&asks).await?;
+    claim.on(&asks).await?;
+    steps(claim, payload, 0).await?;
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        said.push(match claim.on(&asks).await {
+            Ok(()) => "read",
+            Err(Halt::Error(Error::Database)) => "refused",
+            Err(halt) => return Err(halt),
+        });
+    }
+    let complete = async |held: &mut Held<'_, '_>| {
+        let progress = held.job().progress.clone();
+        held.complete(&progress, &json!({"said": said})).await
+    };
+    claim.on(complete).await
+}
+
 /// Holds its claim until it can renew it no more, and saves that it did, as work does
 /// that has called another service.
 async fn lose(claim: &mut Claim<'_, '_>) -> Halt {
@@ -168,6 +195,9 @@ impl<const WHOLE_FIRST: bool> Lane for Fixture<WHOLE_FIRST> {
         }
         if payload["loses"] == true {
             return Err(lose(claim).await);
+        }
+        if payload["moves"] == true {
+            return moved(claim, &payload).await;
         }
         let from = claim.job().progress["step"].as_u64().unwrap_or(0);
         steps(claim, &payload, from).await?;
