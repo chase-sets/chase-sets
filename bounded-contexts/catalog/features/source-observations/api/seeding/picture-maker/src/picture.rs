@@ -171,11 +171,15 @@ fn card(api: &Api, source: &[u8], corner: f64) -> Result<Option<Pixels>, String>
     };
     let decoded = api.run(Input::Encoded(source), &asked, Output::Raw)?;
     for ground in [Some([0.0; 4]), None] {
-        let asked = Asked {
-            trim: Some(ground),
-            ..Asked::default()
+        let mut card = if ground.is_some() && fills_its_frame(&decoded) {
+            decoded.clone()
+        } else {
+            let asked = Asked {
+                trim: Some(ground),
+                ..Asked::default()
+            };
+            api.run(Input::Raw(&decoded), &asked, Output::Raw)?
         };
-        let mut card = api.run(Input::Raw(&decoded), &asked, Output::Raw)?;
         let (short, long) = (card.width.min(card.height), card.width.max(card.height));
         if CARD.contains(&(f64::from(short) / f64::from(long))) {
             let radius = corner * f64::from(short);
@@ -184,6 +188,29 @@ fn card(api: &Api, source: &[u8], corner: f64) -> Result<Option<Pixels>, String>
         }
     }
     Ok(None)
+}
+
+/// `fillsItsFrame`: whether the middle of each edge is opaque, so that nothing transparent would be cut
+/// away. The search for that goes by the median of 3 by 3 pixels, so a block of them has to be.
+fn fills_its_frame(picture: &Pixels) -> bool {
+    let [width, height, bands] =
+        [picture.width, picture.height, picture.bands].map(|of| usize::try_from(of).unwrap_or(0));
+    if width < 3 || height < 3 {
+        return false;
+    }
+    let middle = ((width - 3) / 2, (height - 3) / 2);
+    let blocks = [
+        (middle.0, 0),
+        (middle.0, height - 3),
+        (0, middle.1),
+        (width - 3, middle.1),
+    ];
+    blocks.into_iter().all(|(left, top)| {
+        (0..9).all(|at| {
+            let pixel = (top + at / 3) * width + left + at % 3;
+            picture.bytes.get((pixel + 1) * bands - 1) == Some(&255)
+        })
+    })
 }
 
 /// `cutCorners`: only ever lowers what a pixel lets through.
@@ -298,6 +325,46 @@ mod tests {
         ] {
             assert_eq!(listing(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn a_picture_fills_its_frame_where_the_middle_of_each_edge_is_opaque() {
+        for (width, height) in [(3, 3), (4, 7), (25, 8), (26, 26)] {
+            let bytes = vec![0; usize::try_from(width * height * 4).unwrap()];
+            let mut picture = Pixels {
+                bytes,
+                width,
+                height,
+                bands: 4,
+            };
+            let (middle, side) = ((width - 3) / 2, (height - 3) / 2);
+            let edges = [
+                (middle, 0),
+                (middle, height - 3),
+                (0, side),
+                (width - 3, side),
+            ];
+            let alphas = edges.iter().flat_map(|(left, top)| {
+                (0..9).map(move |at| ((top + at / 3) * width + left + at % 3) * 4 + 3)
+            });
+            let alphas: Vec<_> = alphas.map(|at| usize::try_from(at).unwrap()).collect();
+            for at in &alphas {
+                picture.bytes[*at] = 255;
+            }
+            assert!(fills_its_frame(&picture));
+            for at in alphas {
+                picture.bytes[at] = 254;
+                assert!(!fills_its_frame(&picture), "{width} {height} {at}");
+                picture.bytes[at] = 255;
+            }
+        }
+        let small = Pixels {
+            bytes: vec![255; 72],
+            width: 2,
+            height: 9,
+            bands: 4,
+        };
+        assert!(!fills_its_frame(&small));
     }
 
     #[test]
