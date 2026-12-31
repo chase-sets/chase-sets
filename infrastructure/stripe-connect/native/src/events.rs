@@ -500,7 +500,7 @@ const OF_DISPUTES: [&str; 3] = [
 ];
 const DISPUTE_PAGES: usize = 5;
 /// Each report has the whole dispute in it, with the evidence that was sent.
-const LARGEST_DISPUTE_PAGE: usize = 16 << 20;
+pub(crate) const LARGEST_DISPUTE_PAGE: usize = 16 << 20;
 
 impl Stripe {
     /// The reports Stripe made of disputes of every payment from one second until another, both included, whether

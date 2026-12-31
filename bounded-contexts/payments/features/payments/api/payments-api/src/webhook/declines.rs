@@ -4,7 +4,7 @@
 use super::{Delivery, Trouble};
 use crate::digest;
 use chase_sets_api_mounts::Limit;
-use chase_sets_event_store::{Param, Session, Type, now};
+use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column, now};
 use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
@@ -12,7 +12,7 @@ use chase_sets_projection_runner::{
 use chase_sets_stripe::events::Happened;
 use serde_json::json;
 
-const SURFACE: &str = "payments.card-decline.fingerprint";
+pub(crate) const SURFACE: &str = "payments.card-decline.fingerprint";
 /// `rateLimitEnvKey` of the surface.
 pub const KEY: &str = "PAYMENTS_CARD_DECLINE_FINGERPRINT";
 pub const USUAL: Limit = Limit {
@@ -35,6 +35,11 @@ ON CONFLICT (fingerprint_digest) DO UPDATE SET
   decline_count = CASE WHEN payments_card_decline_counters.reset_at <= $2::text::timestamptz THEN 1 ELSE payments_card_decline_counters.decline_count + 1 END,
   reset_at = CASE WHEN payments_card_decline_counters.reset_at <= $2::text::timestamptz THEN $3::text::timestamptz ELSE payments_card_decline_counters.reset_at END
 RETURNING decline_count";
+
+const DECLINED: &str = "\
+SELECT decline_count, floor(extract(epoch FROM reset_at) * 1000)::int8
+FROM payments_card_decline_counters
+WHERE fingerprint_digest = $1";
 
 const FORGET: &str = "\
 DELETE FROM payments_card_decline_counters WHERE fingerprint_digest IN (
@@ -63,6 +68,38 @@ fn declined(delivery: &Delivery) -> Option<(String, String)> {
     ]);
     let facts = digest(&js::stringify(&facts));
     Some((card, facts))
+}
+
+/// `check`: the seconds until a card may be tried again. None for one that was not declined too often.
+pub(crate) async fn check(db: &Pool, card: &str, limit: Limit) -> Result<Option<i64>, DbError> {
+    let card = js::trim(card);
+    if card.is_empty() || limit.disabled {
+        return Ok(None);
+    }
+    let now = match time::parse(&now()) {
+        Parsed::Ms(now) => now,
+        Parsed::NaN | Parsed::Unknown => i64::MAX,
+    };
+    let mut db = db.session().await?;
+    let found = db.query(DECLINED, &[(&digest(card), Type::TEXT)]).await?;
+    let Some(row) = found.first() else {
+        return Ok(None);
+    };
+    let (count, until): (i32, i64) = (column(row, 0)?, column(row, 1)?);
+    let left = until.saturating_sub(now);
+    if left <= 0 || i64::from(count) < i64::from(limit.max) {
+        return Ok(None);
+    }
+    warn();
+    Ok(Some(left.saturating_add(999) / 1000))
+}
+
+fn warn() {
+    tracing::warn!(
+        r#type = "rate-limit.exceeded",
+        surface = SURFACE,
+        "A card was declined too often."
+    );
 }
 
 /// Counts a card that was declined. It is stored by itself, before what the delivery is about: when that has to come
@@ -101,11 +138,7 @@ pub(super) async fn record(
     db.execute(FORGET, &[(&at, Type::TEXT)]).await?;
     db.commit().await?;
     if count.is_some_and(|count| i64::from(count) > i64::from(limit.max)) {
-        tracing::warn!(
-            r#type = "rate-limit.exceeded",
-            surface = SURFACE,
-            "A card was declined too often."
-        );
+        warn();
     }
     Ok(())
 }

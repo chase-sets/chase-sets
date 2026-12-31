@@ -14,8 +14,6 @@ use tokio_postgres::Client;
 
 /// Never sooner than another worker's claim has made it due since.
 const AGAIN: &str = "UPDATE platform_scheduled_runners SET next_run_at = greatest(next_run_at, now() + $2::bigint * interval '1 millisecond'), updated_at = now() WHERE runner_name = $1";
-/// `currentOpenWindow` of platform-runtime/evidence-window-registration.ts.
-const EVIDENCE_WINDOW: &str = "SELECT EXISTS (SELECT FROM evidence_window WHERE state = 'open' AND expires_at > statement_timestamp())";
 
 /// How the schedule takes a run whose work succeeded. One whose work failed is
 /// never recorded as completed.
@@ -40,8 +38,6 @@ pub struct Steps<'a> {
     /// A job's own, for `reopen`.
     endpoint: Option<Endpoint<'a>>,
     target: &'a mut Session,
-    /// A job's control plane.
-    control: Option<&'a Client>,
     /// Opened when first used and kept for the rest of the pass, or in a group's pass
     /// until it opens another.
     further: Vec<(&'static str, Session)>,
@@ -64,7 +60,6 @@ impl<'a> Steps<'a> {
             schedule,
             endpoint: None,
             target,
-            control: None,
             further: Vec::new(),
             active,
             started,
@@ -87,15 +82,6 @@ impl<'a> Steps<'a> {
     /// Whether this worker still holds the job's lease.
     pub fn active(&self) -> bool {
         (self.active)()
-    }
-
-    /// Whether an evidence window is open. While one is, the incumbent creates and
-    /// cancels nothing at Stripe but in the window's own name, which no job has.
-    pub async fn evidence_window_open(&self) -> Result<bool, Error> {
-        let control = self.control.ok_or(Error::State)?;
-        let row = control.query_one(EVIDENCE_WINDOW, &[]).await;
-        row.and_then(|row| row.try_get(0))
-            .map_err(|_| Error::Database)
     }
 
     /// One transaction on `context`, committed only when its work succeeds under
@@ -388,7 +374,6 @@ async fn fenced(
                     schedule,
                     endpoint: Some(endpoint),
                     target: &mut target,
-                    control: Some(control),
                     further: Vec::new(),
                     active,
                     started: Instant::now(),

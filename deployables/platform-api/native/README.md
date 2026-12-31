@@ -233,7 +233,9 @@ a context taken out takes its exceptions with it.
    `STRIPE_CONNECT_WEBHOOK_SECRET`: what Stripe signs its reports of payouts and payout accounts with. Without it
    they stay with the TypeScript API. `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: the secrets before it, with commas
    between them, for as long as Stripe still signs with one of them. `STRIPE_WEBHOOK_SECRET` and
-   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods.
+   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods. Only with the key and both
+   secrets, and with a `DEPLOYMENT_ENVIRONMENT` the TypeScript API knows, does this host say how the platform is set up
+   with Stripe (`GET /api/marketplace/payment-provider-mode`).
 13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
     `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not

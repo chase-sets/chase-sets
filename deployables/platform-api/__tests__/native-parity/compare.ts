@@ -329,7 +329,8 @@ export class Comparison {
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash or hashes an
    * answer must hold, where they are of something each side said on its own, such as a time. `told` is
    * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
-   * `counts` looks only at how many events the headers name, where the rows are compared after it.
+   * `counts` looks only at how many events the headers name, where the rows are compared after it. `within` so many
+   * seconds they may say to wait.
    */
   async same(
     name: string,
@@ -340,6 +341,7 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      within = later,
       place = (to) => to,
       counts = false,
     }: Readonly<{
@@ -347,6 +349,7 @@ export class Comparison {
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | readonly string[] | null;
       told?: (answer: Answer) => string;
+      within?: number;
       place?: (to: string) => string;
       counts?: boolean;
     }> = {},
@@ -381,7 +384,7 @@ export class Comparison {
       // It writes one policy on all it answers, where the TypeScript API has another for a picture.
       if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
-      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
+      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const [one, other] = [left, right].map((value) => {
           const text = headerText(header, header === "location" ? place(value) : value);
           return counts ? counted(header, text) : text;

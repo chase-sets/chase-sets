@@ -6,5 +6,6 @@ describeParity("the native host asks Stripe for Payments", async () => (await as
   "which payments are asked for": async () => (await asking()).callers,
   "a payment that was sent without a form": async () => (await asking()).sent,
   "a payment by bank account": async () => (await asking()).byBankAccount,
+  "how it is set up": async () => (await asking()).setUp,
   "a host without an account": async () => (await asking()).handedBack,
 });
