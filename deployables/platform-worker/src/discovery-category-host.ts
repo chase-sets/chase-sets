@@ -1670,6 +1670,8 @@ export function createNativeJobDispatch(
       runOnce: async (context) => {
         if (!(await due(name)) || !(await waiting())) return result(0);
         const signal = context?.signal ?? new AbortController().signal;
+        // What follows is the host's: this worker's pools are not asked again before the answer.
+        context?.waiting?.();
         const pass = await input.admission.pass(signal, `job:${name}`, async () => {
           const startedAt = performance.now();
           const reply = await port.run(fingerprint, signal);
