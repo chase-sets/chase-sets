@@ -88,6 +88,7 @@ mod tests {
                 permissions: vec!["accounts.view"],
                 agent_grant_id: None,
                 signed_in_at: None,
+                agent_scopes: None,
             },
             capabilities: vec![],
             withheld: vec![],
