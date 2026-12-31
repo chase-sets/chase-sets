@@ -5091,6 +5091,8 @@ pub struct CommandCenterItem {
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
     pub observed_at: String,
+    /// As [`ShipmentDetail::payment_hold`].
+    pub payment_hold: Option<String>,
     pub plan: ActionPlan,
 }
 
@@ -5327,6 +5329,9 @@ pub struct ShipmentDetail {
     pub exceptions: Vec<ShipmentException>,
     pub postage_label_operations: Vec<PostageOperation>,
     pub postage_provider_events: Vec<PostageProviderEvent>,
+    /// While a dispute of the payment keeps a parcel that has not left from being packed or shipped:
+    /// `open` or `lost`. Only the seller's read says it, and a bank's inquiry holds nothing.
+    pub payment_hold: Option<String>,
     /// What the shipment's state lets its seller do next; only the seller's read carries it.
     pub action_plan: Option<ActionPlan>,
 }
@@ -10630,6 +10635,9 @@ pub struct SupportRequest {
     pub opened_by_role: String,
     pub opened_at: String,
     pub seller_response_due_at: Option<String>,
+    /// The seller can't ship while the payment is disputed, so their time to answer stands still and
+    /// has no end for now.
+    pub seller_response_paused: bool,
     pub support_review_due_at: Option<String>,
     pub seller_condition_attestation_due_at: Option<String>,
     pub checklist: Vec<SupportChecklistItem>,
@@ -10643,7 +10651,7 @@ pub struct SupportRequest {
     /// The return's shipment while the buyer sends the item back.
     pub return_shipping: Option<ReturnShipping>,
     /// What the refund of a return waits for: `awaiting-return-delivery`, `awaiting-return-inspection`,
-    /// `return-condition-disputed`, `return-refund-released` or none.
+    /// `return-condition-disputed`, `return-refund-released`, `return-refund-declined` or none.
     pub return_refund_gate_status: Option<String>,
     /// When the seller's time to check a returned item ends and its refund goes out.
     pub return_refund_release_due_at: Option<String>,
@@ -11016,6 +11024,8 @@ pub enum ReturnCheck {
     Open,
     /// Support: the seller said that something is wrong with it.
     Disputed,
+    /// Nothing: support decided against a refund, so the item goes back to the buyer.
+    Refused,
 }
 
 impl ReturnCheck {
@@ -11023,6 +11033,7 @@ impl ReturnCheck {
         match gate {
             "awaiting-return-inspection" => Some(ReturnCheck::Open),
             "return-condition-disputed" => Some(ReturnCheck::Disputed),
+            "return-refund-declined" => Some(ReturnCheck::Refused),
             _ => None,
         }
     }

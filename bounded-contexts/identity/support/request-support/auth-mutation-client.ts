@@ -63,12 +63,15 @@ export type IdentityAuthMutationClient = Readonly<{
     params: Readonly<{
       userId: string;
       credentialId: string;
+      /** Set only when the method is switched off and its person adds it anew, signed in another way. */
+      addedWhileSignedIn?: true;
     }>,
   ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
   registerPasskeyCredential: (
     params: Readonly<{
       userId: string;
       credentialId: string;
+      addedWhileSignedIn?: true;
     }>,
   ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
   /** Turns passkey sign-in off for a User whose last passkey Auth removed. */
@@ -90,6 +93,7 @@ export type IdentityAuthMutationClient = Readonly<{
       email: string;
       /** The moment, by Auth's clock, before which nothing that ends the link had happened. */
       linkedAt: string;
+      addedWhileSignedIn?: true;
     }>,
   ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
   /** The Social Login Ownership Claim for one provider subject; Auth's only owner decision. */
@@ -190,6 +194,8 @@ export type IdentityAuthMutationClient = Readonly<{
         value: string;
         verified: boolean;
       }>[];
+      /** The methods somebody switched off. An Identity API from before this field leaves it out. */
+      switchedOffAuthMethods?: readonly string[];
     }>
   >;
   /** Ends the agent access a User granted up to a moment, in every account. */

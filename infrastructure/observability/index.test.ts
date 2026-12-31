@@ -1345,6 +1345,36 @@ describe("projection freshness observability", () => {
     expect(records.workSignalErrors).toEqual([]);
   });
 
+  it("stops both receipt counts at 3, because a caller chooses them", () => {
+    const labels = (receiptSourceCount: number, receiptEventCount: number) => {
+      const { attributes } = projectionFreshnessAuditMetricRecords({
+        type: "read-after-write.freshness",
+        outcome: "fresh",
+        method: "GET",
+        mountPath: "/api/marketplace",
+        routePaths: ["/account/checkout-sessions/:sessionId"],
+        readAfterWriteHeaderPresent: true,
+        readTargetContextHeaderPresent: false,
+        readTargetContextHeaderValid: false,
+        requestedTargetContextName: null,
+        targetContextNames: ["checkout"],
+        waitMode: "target-context",
+        durationMs: 1,
+        receiptSourceContextNames: ["checkout"],
+        receiptSourceCount,
+        receiptEventCount,
+        dependencies: [],
+        wakeRequestCount: 0,
+        workSignalError: null,
+        pending: [],
+      }).evaluations[0];
+      return [attributes.receipt_source_count, attributes.receipt_event_count];
+    };
+    expect(labels(0, 0)).toEqual([0, 0]);
+    expect(labels(2, 3)).toEqual([2, 3]);
+    expect(labels(4, 5_000)).toEqual([3, 3]);
+  });
+
   it("maps timeout pending lag without high-cardinality identifiers", () => {
     const records = projectionFreshnessAuditMetricRecords({
       type: "read-after-write.freshness",

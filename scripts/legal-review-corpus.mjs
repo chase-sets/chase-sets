@@ -17,7 +17,8 @@
 //    publication metadata and section review statuses. A member's
 //    `reviewedContentSha256` instead names the lifecycle-stable reviewed
 //    content: it deliberately excludes `publicationStatus`, `effectiveAt`,
-//    `counselApprovalReference`, `rolloutJurisdictionsOrProductLimits`, and
+//    `counselApprovalReference`, `ownerApprovalReference`,
+//    `rolloutJurisdictionsOrProductLimits`, and
 //    every section `reviewStatus`. A publication-only transition therefore
 //    leaves every reviewed-content and corpus identity fixed while the
 //    retained packet bytes still name what counsel actually read.
@@ -568,6 +569,7 @@ function buildPolicyMembers(authorities, errors) {
       publicationStatus: artifact.metadata.publicationStatus,
       effectiveAt: artifact.metadata.effectiveAt,
       counselApprovalReference: artifact.metadata.counselApprovalReference,
+      ownerApprovalReference: artifact.metadata.ownerApprovalReference ?? null,
       rolloutJurisdictionsOrProductLimits: [...artifact.metadata.rolloutJurisdictionsOrProductLimits],
       title: artifact.title,
       description: artifact.description,
@@ -1036,6 +1038,9 @@ export function renderCounselReviewPacket(corpus) {
         `- Publication status: ${policy.publicationStatus}`,
         `- Effective at: ${policy.effectiveAt ?? "none"}`,
         `- Counsel approval reference: ${policy.counselApprovalReference ?? "none"}`,
+        ...(policy.ownerApprovalReference
+          ? [`- Owner approval reference (not a lawyer's review): ${policy.ownerApprovalReference}`]
+          : []),
         `- Rollout jurisdictions or product limits: ${policy.rolloutJurisdictionsOrProductLimits.length === 0 ? "none" : policy.rolloutJurisdictionsOrProductLimits.join("; ")}`,
         `- Reviewed-content digest: \`${policy.reviewedContentSha256}\``,
         `- Subjects: ${policy.sections.length}`,

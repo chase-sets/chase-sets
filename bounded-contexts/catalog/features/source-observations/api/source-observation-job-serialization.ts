@@ -15,6 +15,7 @@ import {
   type DurableJobWorkUnitTerminalOutcome,
   type DurableJobWorkUnitStore,
 } from "@chase-sets/platform-runtime/durable-job-work-units";
+import { keepLeaseRenewed } from "@chase-sets/platform-runtime/worker-lease";
 import {
   CATALOG_SCOPE_SYNC_PROFILE_CONTENT_DIGEST_KEY,
   type CatalogScopeSyncScopeDescriptor,
@@ -851,6 +852,8 @@ export function createSourceObservationWorkUnitSideEffectRunner<
   claim: DurableJobWorkUnitClaim<TJobPayload, TJobProgress, TJobResult, TUnitPayload, TUnitResult>,
   input: Readonly<{
     claimTtlMs: number;
+    /** `performance.now()` from before the unit was claimed. */
+    claimedAtMs: number;
     signal?: AbortSignal;
     throwIfLeaseLost?: () => void;
   }>,
@@ -864,49 +867,35 @@ export function createSourceObservationWorkUnitSideEffectRunner<
       input.signal?.addEventListener("abort", abortFromParent, { once: true });
     }
 
-    let claimActive = true;
-    const renewIntervalMs = Math.max(1_000, Math.floor(input.claimTtlMs / 3));
-    const renewalTimer = setInterval(() => {
-      try {
+    const renewal = keepLeaseRenewed({
+      ttlMs: input.claimTtlMs,
+      renewIntervalMs: Math.max(1_000, Math.floor(input.claimTtlMs / 3)),
+      confirmedAtMs: input.claimedAtMs,
+      renew: async () => {
         input.throwIfLeaseLost?.();
-      } catch {
-        claimActive = false;
-        abortController.abort();
-        return;
-      }
-
-      void store
-        .renewClaim({
+        return store.renewClaim({
           jobId: claim.job.jobId,
           unitId: claim.unit.unitId,
           claimOwnerId: claim.claimOwnerId,
           claimToken: claim.claimToken,
           claimTtlMs: input.claimTtlMs,
-        })
-        .then((renewed) => {
-          claimActive = claimActive && renewed;
-          if (!renewed) {
-            abortController.abort();
-          }
-        })
-        .catch(() => {
-          claimActive = false;
-          abortController.abort();
         });
-    }, renewIntervalMs);
-    renewalTimer.unref?.();
+      },
+      onLost: () => abortController.abort(),
+    });
+    const throwIfClaimLost = () => {
+      if (!renewal.isHeld() || abortController.signal.aborted) {
+        throw new DurableJobHandoffError("Source Observation work unit claim was lost.");
+      }
+    };
 
     try {
-      if (!claimActive || abortController.signal.aborted) {
-        throw new DurableJobHandoffError("Source Observation work unit claim was lost.");
-      }
+      throwIfClaimLost();
       const result = await work(abortController.signal);
-      if (!claimActive || abortController.signal.aborted) {
-        throw new DurableJobHandoffError("Source Observation work unit claim was lost.");
-      }
+      throwIfClaimLost();
       return result;
     } finally {
-      clearInterval(renewalTimer);
+      renewal.stop();
       input.signal?.removeEventListener("abort", abortFromParent);
     }
   };

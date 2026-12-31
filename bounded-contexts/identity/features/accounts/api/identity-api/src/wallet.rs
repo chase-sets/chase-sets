@@ -25,7 +25,17 @@ const HISTORY: &str = "SELECT stream_version, event_type, payload FROM event_sto
 const KEPT: &str =
     "SELECT EXISTS (SELECT 1 FROM settlement_wallet_funding_kept_facts WHERE account_id = $1)";
 
+/// `readUnfinishedPayouts`: whether one of these payouts is not known to have arrived, and whether one failed
+/// whose money is still to be put back. One without a page was asked for a moment ago.
+const PAYOUTS: &str = "SELECT \
+       COALESCE(bool_or(page.status IS NULL OR page.status NOT IN ('completed', 'failed')), false) AS under_way, \
+       COALESCE(bool_or(page.status = 'failed'), false) AS failed \
+     FROM unnest($1::text[]) AS asked(payout_id) \
+     LEFT JOIN settlement_payout_pages page ON page.payout_id = asked.payout_id";
+
 const REFUSED: &str = "This account can't be closed yet.";
+const ON_ITS_WAY: &str =
+    "A payout is still on its way to the bank. The account can be closed once it has arrived.";
 const UNFINISHED: &str = "A payment, refund or dispute isn't finished yet.";
 const ENFORCEMENT: &str = "To close it for enforcement, choose the reason that applies. Money left in the \
     wallet then shows in Money Health.";
@@ -38,6 +48,7 @@ struct Left {
     available: i64,
     pending: i64,
     added: i64,
+    is_paying_out: bool,
     is_unfinished: bool,
 }
 
@@ -57,7 +68,8 @@ pub async fn refusal(settlement: &Pool, account: &str, is_operator: bool) -> Opt
 }
 
 /// From the wallet's own stream, so money recorded a moment ago counts. What is still to be recorded is asked
-/// first: a report that is recorded meanwhile is in the stream by then.
+/// first: a report that is recorded meanwhile is in the stream by then. A payout's money leaves the balance on this
+/// stream too, so one asked for a moment ago is known before it has a page.
 async fn read(settlement: &Pool, account: &str) -> Result<Left, Failed> {
     let mut session = settlement.session().await?;
     let waiting = session.query(KEPT, &[(&account, Type::TEXT)]).await?;
@@ -77,11 +89,22 @@ async fn read(settlement: &Pool, account: &str) -> Result<Left, Failed> {
     if !wallet.currency().eq_ignore_ascii_case("usd") {
         return Err(unread());
     }
+    let payouts = wallet.payouts_out().map_err(|_| unread())?;
+    let (is_paying_out, has_failed) = if payouts.is_empty() {
+        (false, false)
+    } else {
+        let found = session
+            .query(PAYOUTS, &[(&payouts, Type::TEXT_ARRAY)])
+            .await?;
+        let found = found.first().ok_or_else(unread)?;
+        (column(found, 0)?, column(found, 1)?)
+    };
     Ok(Left {
         available: wallet.available(),
         pending: wallet.pending(),
         added: wallet.added_left(),
-        is_unfinished: is_waiting || wallet.is_unfinished(),
+        is_paying_out,
+        is_unfinished: is_waiting || has_failed || wallet.is_unfinished(),
     })
 }
 
@@ -134,6 +157,9 @@ impl Left {
                 "{} was added by card. Withdraw it to the card from the Money page, or spend it.",
                 shown(self.added)
             ));
+        }
+        if self.is_paying_out {
+            left.push(ON_ITS_WAY.into());
         }
         if self.is_unfinished {
             left.push(UNFINISHED.into());
@@ -200,6 +226,7 @@ mod tests {
             available: 100_000,
             pending: 250,
             added: 1_000,
+            is_paying_out: true,
             is_unfinished: true,
         };
         let told = all.told(false).unwrap();
@@ -207,7 +234,8 @@ mod tests {
             "yet. The wallet has $1,000.00 from",
             "withdraw. $2.50 from sales isn't",
             "yet. $10.00 was added",
-            "spend it. A payment, refund or dispute isn't finished yet.",
+            "spend it. A payout is still on its way to the bank. The account can be closed once it has arrived. A \
+                payment, refund or dispute isn't finished yet.",
         ] {
             assert!(told.contains(part), "{told}");
         }

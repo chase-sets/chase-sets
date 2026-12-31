@@ -928,6 +928,20 @@ describe("observability stack contracts", () => {
     expect(catalogAlerts).not.toContain("- uid: catalog-control-plane-blockers");
   });
 
+  it("asks both hosts of the API wherever a panel names the API", () => {
+    const folder = "grafana/dashboards";
+    let named = 0;
+    for (const file of readdirSync(join(root, "stack", folder))) {
+      for (const [selector] of readStackFile(`${folder}/${file}`).matchAll(/service_name[=~!]+\\"[^"]*\\"/gu)) {
+        const services = selector.replace(/^[^"]*"|\\"$/gu, "").split("|");
+        if (!services.includes("platform-api")) continue;
+        named += 1;
+        expect(services, `${file}: ${selector}`).toContain("platform-api-native");
+      }
+    }
+    expect(named).toBeGreaterThan(0);
+  });
+
   it("keeps the Checkout dashboard aligned with the typed observability profiles", () => {
     const dashboard = JSON.parse(readStackFile("grafana/dashboards/checkout-observability.json")) as {
       title: string;

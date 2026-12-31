@@ -3,6 +3,9 @@ export const policiesEnglishTranslations = {
   "publicPresence.info.authenticityTerms.eyebrow": "Authenticity service terms",
   "publicPresence.info.founders.eyebrow": "Founders offer",
   "publicPresence.info.paymentsTerms.eyebrow": "Payments terms",
+  "publicPresence.info.policies.approved.description": "It applies to you only once it takes effect and you accept it.",
+  "publicPresence.info.policies.approved.effectivePending": "Not in effect yet",
+  "publicPresence.info.policies.approved.title": "This version isn't in effect yet",
   "publicPresence.info.policies.counselPending.description":
     "The policy structure and version metadata are published for review, but the operative language, effective date, launch jurisdictions, and approval reference remain intentionally unset until qualified counsel signs off.",
   "publicPresence.info.policies.counselPending.title": "Counsel review required before this document takes effect",
