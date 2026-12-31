@@ -213,48 +213,6 @@ describeDb("seller-options readiness against the checkout read model", () => {
     }
   });
 
-  it.each([
-    ["the guest's line of the same Listing", { fulfillment_mode: "locked-listing", locked_listing_id: "lst_dear" }],
-    ["a line that takes the best price", { fulfillment_mode: "optimize", locked_listing_id: null }],
-  ] as const)("starts a checkout for a cart with a chosen Listing and %s", async (_name, other) => {
-    await seedReadModel(
-      [
-        seededLine({ line_id: "cli_chosen" }),
-        seededLine({ line_id: "cli_other", seller_preference_id: null, ...other }),
-      ],
-      [seededOption()],
-    );
-    const { eventStore, runtime } = createCartRuntime(pool);
-    const sessions = createCheckoutSessionRuntime({
-      eventStore,
-      checkpointStore: {} as never,
-      db: pool,
-      cart: runtime,
-    });
-    const readiness = await runtime.createReadinessSnapshot({ accountId: buyerAccountId });
-    expect(readiness.status).toBe("ready");
-    expect(readiness.fulfillmentGroups).toMatchObject([
-      { lineIds: ["cli_chosen", "cli_other"], listingIds: ["lst_dear"], itemCount: 2 },
-    ]);
-
-    const { sessionId } = await sessions.createFromCart(
-      {
-        accountId: buyerAccountId as never,
-        readinessSnapshotId: readiness.snapshotId,
-        readinessSourceRevision: readiness.sourceRevision,
-      },
-      context,
-    );
-
-    const started = (await readAllStoredEvents()).find((event) => event.event_type === "checkout.session.started");
-    expect(started?.payload).toMatchObject({ sessionId });
-    const { lines } = started!.payload as { lines: readonly { cartLineId: string; listingId: string }[] };
-    expect(lines.map((line) => [line.cartLineId, line.listingId]).sort()).toEqual([
-      ["cli_chosen", "lst_dear"],
-      ["cli_other", "lst_dear"],
-    ]);
-  });
-
   it("fails the checkout-session parity check when the underlying seller_options change", async () => {
     await seedReadModel(
       [seededLine()],
@@ -2272,6 +2230,48 @@ describeDb("post-claim read authority against the claim alias in Postgres", () =
         presentedAnonymousCartId: "anon_cart_never_claimed",
       }),
     ).resolves.toEqual({ status: "accepted", acceptedVia: "possession" });
+  });
+
+  it.each([
+    ["the guest's line of the same Listing", { fulfillment_mode: "locked-listing", locked_listing_id: "lst_dear" }],
+    ["a line that takes the best price", { fulfillment_mode: "optimize", locked_listing_id: null }],
+  ] as const)("starts a checkout for a cart with a chosen Listing and %s", async (_name, other) => {
+    await seedReadModel(
+      [
+        seededLine({ line_id: "cli_chosen" }),
+        seededLine({ line_id: "cli_other", seller_preference_id: null, ...other }),
+      ],
+      [seededOption()],
+    );
+    const { eventStore, runtime } = createCartRuntime(pool);
+    const sessions = createCheckoutSessionRuntime({
+      eventStore,
+      checkpointStore: {} as never,
+      db: pool,
+      cart: runtime,
+    });
+    const readiness = await runtime.createReadinessSnapshot({ accountId: buyerAccountId });
+    expect(readiness.status).toBe("ready");
+    expect(readiness.fulfillmentGroups).toMatchObject([
+      { lineIds: ["cli_chosen", "cli_other"], listingIds: ["lst_dear"], itemCount: 2 },
+    ]);
+
+    const { sessionId } = await sessions.createFromCart(
+      {
+        accountId: buyerAccountId as never,
+        readinessSnapshotId: readiness.snapshotId,
+        readinessSourceRevision: readiness.sourceRevision,
+      },
+      context,
+    );
+
+    const started = (await readAllStoredEvents()).find((event) => event.event_type === "checkout.session.started");
+    expect(started?.payload).toMatchObject({ sessionId });
+    const { lines } = started!.payload as { lines: readonly { cartLineId: string; listingId: string }[] };
+    expect(lines.map((line) => [line.cartLineId, line.listingId]).sort()).toEqual([
+      ["cli_chosen", "lst_dear"],
+      ["cli_other", "lst_dear"],
+    ]);
   });
 
   it("decides each of several claimed sources separately when one alias row is stale-foreign", async () => {
