@@ -447,12 +447,9 @@ it.skipIf(!config)(
         expect(rows.get("pay_d")).toMatchObject({ status: "pending-confirmation", last_stream_version: 1 });
         expect(rows.get("pay_e")).toMatchObject({ amount: "21.00", status: "pending-confirmation" });
         // The fee of a creation, also after a later status; none told, null and nothing.
-        expect(["pay_a", "pay_b", "pay_c", "pay_d"].map((id) => rows.get(id)?.marketplace_checkout_fee_amount)).toEqual([
-          "0.62",
-          null,
-          null,
-          "0.00",
-        ]);
+        expect(["pay_a", "pay_b", "pay_c", "pay_d"].map((id) => rows.get(id)?.marketplace_checkout_fee_amount)).toEqual(
+          ["0.62", null, null, "0.00"],
+        );
         // Read on both sides, but its stream version 1 is not past the creation's.
         expect(rows.get("pay_x")).toMatchObject({ status: "pending-confirmation" });
         expect((await ledger(native)).map((l) => l.stream_id)).toContain("ordering.order-ord_1");
