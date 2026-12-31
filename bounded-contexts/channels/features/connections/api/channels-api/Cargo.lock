@@ -126,7 +126,7 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -148,6 +148,8 @@ dependencies = [
  "chase-sets-channels-desired-state-runner",
  "chase-sets-channels-drift-runner",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
@@ -164,14 +166,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
 name = "chase-sets-channels-connection-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -349,11 +358,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
 ]
 
 [[package]]

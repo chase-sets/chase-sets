@@ -1,8 +1,15 @@
+import {
+  openRequestTerminalInTransaction,
+  ownerPredicateKey,
+  reserveOwnerPredicateInTransaction,
+  withConfigurationEpochTransaction,
+} from "@chase-sets/event-core-postgres";
 import type { Bench } from "./bench";
 import { id } from "./callers";
 import { ids } from "./catalog-authored";
 import { bothAtOnce, changing, drafts } from "./catalog-changes";
-import { barcodes, blueprint, category, dimension, field, item, option, words } from "./catalog-fixtures";
+import { barcodes, blueprint, category, dimension, field, item, option, requests, words } from "./catalog-fixtures";
+import { sides, type Side } from "./databases";
 
 const english = (en: string, more: Readonly<Record<string, string>> = {}) => ({
   defaultLocale: "en",
@@ -447,3 +454,106 @@ export const overtaken = (bench: Bench) =>
     `catalog.item-${item.kept}`,
     bench.at(`/items/${item.kept}/tags`, "platform admin", { method: "PUT", body: { tags: ["at once"] } }),
   );
+
+const putIn = id("ctg", 500);
+
+/**
+ * Has a request of Marketplace's rest on whether an item is in a category. What it answers opens the
+ * request, which until then nobody can say the end of.
+ */
+async function decide({ databases }: Bench, side: Side, request: string) {
+  const catalog = databases.on(side, "catalog");
+  const key = ownerPredicateKey("repricing-catalog-category", item.plain, putIn);
+  const { rows } = await catalog.query<{ generation: string }>(
+    `SELECT COALESCE((SELECT generation FROM event_owner_stream_invalidations WHERE owner_stream_id = $1), 0)::text
+      AS generation`,
+    [key],
+  );
+  const target = { itemId: item.plain };
+  const reserved = {
+    reservationId: request,
+    operationId: request,
+    ownerStreamId: key,
+    purpose: "parity",
+    resourceKey: key,
+    consumer: { ...requests, requestId: request },
+    seal: { version: Number(rows[0]!.generation), storeIncarnation: requests.incarnation },
+    target,
+    commandFingerprint: request,
+  };
+  await withConfigurationEpochTransaction(catalog, (client) => reserveOwnerPredicateInTransaction(client, reserved));
+  return () =>
+    withConfigurationEpochTransaction(databases.on(side, "marketplace"), (client) =>
+      openRequestTerminalInTransaction(client, {
+        consumerStoreId: requests.storeId,
+        consumerIncarnation: requests.incarnation,
+        requestId: request,
+        commandFingerprint: request,
+        target,
+        reservations: [reserved],
+        preparationDeadline: "2099-01-01T00:00:00.000Z",
+      }),
+    );
+}
+
+/** Requests that rest on what an item is in come to an end before that changes. */
+export async function decided(bench: Bench) {
+  const { compare, databases } = bench;
+  const change = changing(bench);
+  const both = (request: string) => Promise.all(sides.map((side) => decide(bench, side, request)));
+  const put = (name: string, status: number, method: "POST" | "DELETE", door: "front" | "back" = "front") =>
+    change(name, status, [method, `/items/${item.plain}/categories/${putIn}`], undefined, { door });
+  const outcome = async (request: string, expected: string) => {
+    for (const side of sides) {
+      const { rows } = await databases
+        .on(side, "marketplace")
+        .query<{ status: string }>("SELECT status FROM event_request_terminals WHERE request_id = $1", [request]);
+      compare.note(`${request} of ${side}`, rows[0]?.status === expected ? null : `is ${rows[0]?.status}`);
+    }
+  };
+
+  for (const [request, status, method, door] of [
+    ["a request before a category", 201, "POST", "front"],
+    ["a request before none", 200, "DELETE", "front"],
+    ["a request before the host behind", 201, "POST", "back"],
+  ] as const) {
+    for (const open of await both(request)) await open();
+    await put(`a change after ${request}`, status, method, door);
+    await outcome(request, "ABORTED");
+  }
+
+  const kept = "a request before what is refused";
+  for (const open of await both(kept)) await open();
+  await put(`a change after ${kept}`, 400, "POST");
+  await outcome(kept, "OPEN");
+  await put(`a change that can be, after ${kept}`, 200, "DELETE");
+  await outcome(kept, "ABORTED");
+
+  const lost = "a request nobody can say the end of";
+  const opening = await both(lost);
+  for (const time of ["first", "second"]) await put(`the ${time} change after ${lost}`, 409, "POST");
+  for (const open of opening) await open();
+  await put(`a change once ${lost} was found`, 201, "POST");
+  await outcome(lost, "ABORTED");
+
+  const granted = "a request that was granted";
+  for (const open of await both(granted)) await open();
+  for (const side of sides)
+    await databases
+      .on(side, "marketplace")
+      .query("UPDATE event_request_terminals SET status = 'COMMITTED' WHERE request_id = $1", [granted]);
+  await put(`a change after ${granted}`, 200, "DELETE");
+  await outcome(granted, "COMMITTED");
+
+  await compare.rows(
+    "the requests",
+    (side) => databases.on(side, "marketplace"),
+    "SELECT to_jsonb(row)::text AS row FROM event_request_terminals row ORDER BY request_id",
+  );
+  for (const table of ["event_owner_stream_invalidations", "event_owner_stream_reservations"])
+    await compare.rows(
+      table,
+      (side) => databases.on(side, "catalog"),
+      `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY owner_stream_id, created_at`,
+    );
+}

@@ -3,6 +3,7 @@
 
 mod answers;
 mod attention;
+mod closing;
 mod configuration;
 mod connections;
 mod coverage;
