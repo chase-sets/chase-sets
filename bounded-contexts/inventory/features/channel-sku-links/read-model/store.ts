@@ -1257,7 +1257,7 @@ export async function seesEveryHeldChannelSku(
 /**
  * `awaitingForm` SKUs wait on the one account-level form question and are not in `needsYou`. A
  * matching SKU with neither facts nor a product to read counts as `excluded`: nothing is being
- * worked out for it. So does one whose details could not be read in many tries (`isUnreadChannelSku`).
+ * worked out for it.
  */
 export type ChannelSkuLinkCounts = Readonly<{
   matched: number;
@@ -1267,7 +1267,7 @@ export type ChannelSkuLinkCounts = Readonly<{
   matching: number;
 }>;
 
-/** `isUnreadChannelSku` of a row. */
+/** `isUnreadChannelSku` of a row. Such a SKU counts as `excluded` too. */
 const unreadSql = `(state = 'matching' AND facts IS NULL AND attempts >= ${channelSkuTriesBeforeHeld})`;
 
 export async function countChannelSkuLinks(db: PgQueryable, accountId: string): Promise<ChannelSkuLinkCounts> {
