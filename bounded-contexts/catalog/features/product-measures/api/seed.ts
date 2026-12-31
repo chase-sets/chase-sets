@@ -33,7 +33,14 @@ const sealedGames = [
     // Earlier imports put every Magic sealed product in Booster Packs, so that Category says nothing about size.
     packCategoryId: null,
     boxCategoryId: categories.magicBoosterBoxes,
-    boxSize: {},
+    // The largest draft, set or play booster display Wizards of the Coast lists.
+    boxSize: {
+      unitLengthInches: 10.4,
+      unitWidthInches: 5.2,
+      unitHeightInches: 4.1,
+      unitWeightOunces: 39.4,
+      confidence: "provider",
+    },
   },
   {
     game: "one-piece",
@@ -90,12 +97,13 @@ const boosterBox = {
  */
 const makerSizes = {
   magic: [
-    ["commander-deck", "Commander deck", 7.8, 7.6, 3.2, 12],
-    ["bundle", "bundle", 7.6, 6.5, 3.5, 23.2],
-    ["starter-kit", "starter kit", 7.7, 7.1, 2.1, 11.6],
+    ["commander-deck", "Commander deck", 7.8, 7.6, 3.4, 14],
+    ["bundle", "bundle", 7.8, 6.5, 3.6, 30.8],
+    ["starter-kit", "starter kit", 7.7, 7.1, 2.1, 12.9],
+    ["collector-booster-box", "collector booster box", 5.6, 5.4, 1.5, 14.5],
   ],
   lorcana: [
-    ["starter-deck", "starter deck", 7.1, 3.9, 1.1, 6.7],
+    ["starter-deck", "starter deck", 7.1, 3.9, 1.2, 6.7],
     ["trove", "Illumineer's Trove", 6.3, 6.2, 4, 16.7],
     ["gift-set", "gift set", 11.8, 9.1, 3.2, 10.2],
   ],

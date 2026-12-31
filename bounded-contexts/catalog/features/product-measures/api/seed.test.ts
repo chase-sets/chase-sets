@@ -7,7 +7,7 @@ const profiles = seededProductMeasureProfiles();
 
 describe("product measure seed", () => {
   it("seeds the reusable profiles", () => {
-    expect(profiles).toHaveLength(34);
+    expect(profiles).toHaveLength(35);
     for (const profile of profiles) expect(normalizeProfile(profile), profile.key).toMatchObject(profile);
     expect(profiles.find((profile) => profile.key === "one-piece-raw-single")).toEqual({
       ...profiles.find((profile) => profile.key === "pokemon-raw-single"),
@@ -24,8 +24,8 @@ describe("product measure seed", () => {
       matchBlueprintId: catalogSeedIds.blueprints.onePieceSealedProduct,
       matchCategoryIds: [catalogSeedIds.categories.onePieceBoosterBoxes],
     });
-    expect(new Set(profiles.map(({ profileId }) => profileId)).size).toBe(34);
-    expect(new Set(profiles.map(({ key }) => key)).size).toBe(34);
+    expect(new Set(profiles.map(({ profileId }) => profileId)).size).toBe(35);
+    expect(new Set(profiles.map(({ key }) => key)).size).toBe(35);
   });
 
   it("measures sealed products by the form their imports record", () => {
@@ -34,9 +34,10 @@ describe("product measure seed", () => {
     expect(sealedBlueprints).toHaveLength(5);
     const listed: Record<string, readonly (readonly [string, number])[]> = {
       magicSealedProduct: [
-        ["commander-deck", 12],
-        ["bundle", 23.2],
-        ["starter-kit", 11.6],
+        ["commander-deck", 14],
+        ["bundle", 30.8],
+        ["starter-kit", 12.9],
+        ["collector-booster-box", 14.5],
       ],
       lorcanaSealedProduct: [
         ["starter-deck", 6.7],
@@ -56,12 +57,14 @@ describe("product measure seed", () => {
           })),
         name,
       ).toEqual(
-        [["booster-pack", 0.9] as const, ["booster-box", 27] as const, ...(listed[name] ?? [])].map(
-          ([value, weight]) => ({
-            matchFieldValues: [{ fieldId: fields.sealedProductForm, value }],
-            unitWeightOunces: weight,
-          }),
-        ),
+        [
+          ["booster-pack", 0.9] as const,
+          ["booster-box", name === "magicSealedProduct" ? 39.4 : 27] as const,
+          ...(listed[name] ?? []),
+        ].map(([value, weight]) => ({
+          matchFieldValues: [{ fieldId: fields.sealedProductForm, value }],
+          unitWeightOunces: weight,
+        })),
       );
       // A profile that asked for the Blueprint alone would size every sealed product alike.
       for (const { key, matchFieldValues, matchCategoryIds } of matching)
@@ -78,15 +81,43 @@ describe("product measure seed", () => {
     expect(boxes).toHaveLength(2);
     for (const box of boxes)
       expect(box, box.key).toMatchObject({ unitLengthInches: 8.2, unitWidthInches: 5, unitHeightInches: 1.6 });
-    expect(profiles.find(({ key }) => key === "magic-booster-box")).toMatchObject({ unitLengthInches: 5.5 });
+    expect(profiles.find(({ key }) => key === "one-piece-booster-box")).toMatchObject({ unitLengthInches: 5.5 });
+  });
+
+  // One product of each shape, in inches and ounces, as wpn.wizards.com and ravensburger.de state it.
+  it.each([
+    ["magic-booster-box", "Bloomburrow Play Booster Display", [8.189, 5, 2.913], 39.36],
+    ["magic-booster-box", "Dominaria United Set Booster Display", [8.425, 4.252, 4.055], 36.8],
+    ["magic-booster-box", "Commander Masters Set Booster Display", [10.394, 5.197, 4.094], 28.8],
+    ["magic-booster-box-category", "Bloomburrow Play Booster Display", [8.189, 5, 2.913], 39.36],
+    ["magic-collector-booster-box", "Bloomburrow Collector Booster Display", [5.512, 5, 1.457], 12.74],
+    ["magic-collector-booster-box", "Assassin's Creed Collector Booster Display", [5.512, 5.315, 0.787], 7.03],
+    ["magic-collector-booster-box", "Doctor Who Collector Booster Display", [5.591, 4.882, 1.496], 14.44],
+    ["magic-commander-deck", "Outlaws of Thunder Junction Commander Deck", [7.638, 5.394, 3.268], 13.91],
+    ["magic-commander-deck", "Tales of Middle-earth Commander Deck", [7.52, 5.512, 3.307], 11.54],
+    ["magic-commander-deck", "March of the Machine Commander Deck", [7.756, 7.047, 2.087], 12.88],
+    ["magic-bundle", "Murders at Karlov Manor Bundle", [7.362, 6.496, 3.465], 30.72],
+    ["magic-bundle", "Edge of Eternities Bundle", [7.598, 5.394, 3.504], 22.26],
+    ["magic-bundle", "The Hobbit Bundle", [7.717, 5.591, 3.504], 20.39],
+    ["magic-starter-kit", "Assassin's Creed Starter Kit", [7.638, 7.008, 1.732], 12.88],
+    ["lorcana-starter-deck", "Azurite Sea Starter Deck", [6.221, 3.78, 1.142], 0],
+  ])("sizes %s for the %s its maker sells", (key, _product, [length, width, height], weight) => {
+    const profile = profiles.find((candidate) => candidate.key === key);
+    expect(profile?.unitLengthInches).toBeGreaterThanOrEqual(length!);
+    expect(profile?.unitWidthInches).toBeGreaterThanOrEqual(width!);
+    expect(profile?.unitHeightInches).toBeGreaterThanOrEqual(height!);
+    expect(profile?.unitWeightOunces).toBeGreaterThanOrEqual(weight);
   });
 
   it("says which sealed sizes the maker states, so that a measured one can take their place", () => {
     const stated = profiles.filter(({ confidence }) => confidence === "provider").map(({ key }) => key);
     expect(stated).toEqual([
+      "magic-booster-box",
+      "magic-booster-box-category",
       "magic-commander-deck",
       "magic-bundle",
       "magic-starter-kit",
+      "magic-collector-booster-box",
       "lorcana-starter-deck",
       "lorcana-trove",
       "lorcana-gift-set",
@@ -134,6 +165,7 @@ describe("product measure seed", () => {
       "magic-commander-deck": ["rigid"],
       "magic-bundle": ["rigid"],
       "magic-starter-kit": ["rigid"],
+      "magic-collector-booster-box": ["rigid"],
       "one-piece-raw-single": ["bendable"],
       "one-piece-graded-slab": ["rigid"],
       "one-piece-booster-pack": [],
