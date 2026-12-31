@@ -722,7 +722,7 @@ describe("platform api config", () => {
 
     expect(loadConfig().paymentProcessor).toEqual({ kind: "fake" });
     expect(loadConfig().moneyMovement).toEqual({ kind: "fake" });
-    expect(loadConfig().stripeEffectiveMode).toBe("unconfigured");
+    expect(loadConfig().providerModeObservation.mode).toBe("unconfigured");
     expect(loadConfig().mobileMessaging).toEqual({ kind: "noop" });
     expect(loadConfig().catalogAssetStorage).toEqual({
       kind: "filesystem",
@@ -745,7 +745,7 @@ describe("platform api config", () => {
 
     expect(config.paymentProcessor).toEqual({ kind: "fake" });
     expect(config.moneyMovement).toMatchObject({ kind: "stripe" });
-    expect(config.stripeEffectiveMode).toBe("test");
+    expect(config.providerModeObservation.mode).toBe("test");
   });
 
   it("matches the pre-extraction shared config shape for a representative environment", () => {
@@ -5515,6 +5515,6 @@ describe("platform api provider mode observation", () => {
     const platformApiConfigSource = readRepositorySource("deployables/platform-api/src/config.ts");
     expect(platformApiConfigSource.split("loadStripeProviderConfig({").length - 1).toBe(1);
     expect(platformApiConfigSource.includes("classifyStripeKeys")).toBe(false);
-    expect(platformApiConfigSource.split("effectiveMode").length - 1).toBe(2);
+    expect(platformApiConfigSource.split("effectiveMode").length - 1).toBe(1);
   });
 });

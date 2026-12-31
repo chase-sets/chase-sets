@@ -1,6 +1,5 @@
-import { randomBytes } from "node:crypto";
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { posix } from "node:path";
-import { scramSha256Verifier } from "../infrastructure/platform-runtime/evidence-window-journal-principal.ts";
 import { discoveryStagingReaderRole } from "./discovery-staging-reader-provision.mjs";
 import { managedPostgresCaItemPath, managedPostgresCaMountPath } from "./render-platform-helm-values.mjs";
 import { managedPostgresDirectConnectionUrl } from "./terraform-state-database-urls.mjs";
@@ -11,6 +10,15 @@ const secretKey = "DISCOVERY_SUGGESTION_DATABASE_URL";
 const credentialName = /^discovery-suggestion-reader-[a-f0-9]{16}$/u;
 const siblingDatabase = /^[a-z_][a-z0-9_]{0,62}$/u;
 const managedHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+db\.ondigitalocean\.com$/u;
+const scramIterations = 4096;
+
+// The server receives this verifier, never the password, so no statement log or error message can show it.
+export function scramSha256Verifier(password, salt = randomBytes(16)) {
+  const salted = pbkdf2Sync(password, salt, scramIterations, 32, "sha256");
+  const storedKey = createHash("sha256").update(createHmac("sha256", salted).update("Client Key").digest()).digest();
+  const serverKey = createHmac("sha256", salted).update("Server Key").digest();
+  return `SCRAM-SHA-256$${scramIterations}:${salt.toString("base64")}$${storedKey.toString("base64")}:${serverKey.toString("base64")}`;
+}
 
 // The protected caller supplies verified staging bindings, a create-only Secret port
 // that compares the stored material without returning it, and a TLS connector that

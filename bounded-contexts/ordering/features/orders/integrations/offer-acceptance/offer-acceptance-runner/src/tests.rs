@@ -301,7 +301,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../api/purchase-limits.ts"),
             "",
             "\nexport async function assertPlanPurchaseLimits",
-            0x917a_fd27_c67b_afd3,
+            0x9d3d_9f32_d2d7_f0d5,
         ),
         (
             capacity,
@@ -325,7 +325,7 @@ fn the_rules_are_the_incumbent_text() {
             capacity,
             "export async function claimSellerOrderCapacity",
             "\n}\n",
-            0xba96_769e_59b9_fdaa,
+            0x0cc2_384c_8ade_5c7d,
         ),
         (
             runtime,
@@ -348,8 +348,8 @@ fn the_rules_are_the_incumbent_text() {
         (
             runtime,
             "  const createOrdersFromPlan = async (",
-            "  return {\n    evidenceWindowSources",
-            0x8c41_fc65_8a7e_6fed,
+            "  return {\n    commandHandler,",
+            0xe719_e4da_2492_ba48,
         ),
         (
             units_claimed,

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { scramSha256Verifier } from "../infrastructure/platform-runtime/evidence-window-journal-principal.ts";
-import { createDiscoveryStagingReaderCredentialPorts } from "./discovery-staging-reader-credential.mjs";
+import {
+  createDiscoveryStagingReaderCredentialPorts,
+  scramSha256Verifier,
+} from "./discovery-staging-reader-credential.mjs";
 import { discoveryStagingReaderRole } from "./discovery-staging-reader-provision.mjs";
 
 const scope = {
@@ -261,4 +263,21 @@ test("confuses neither role nor credential revision and never emits connector er
   await assert.rejects(f.login(), { message: "discovery-reader-credential-login-unconfirmed" });
   await assert.rejects(f.login(), { message: "discovery-reader-credential-login-refused" });
   assert.deepEqual(f.trace, ["create-secret", "create-role", "open-reader"]);
+});
+
+test("the SCRAM verifier is the one PostgreSQL computes, by the RFC 7677 example", () => {
+  const salt = "W22ZaJ0SNY7soEsUEjb6gQ==";
+  assert.equal(
+    scramSha256Verifier("pencil", Buffer.from(salt, "base64")),
+    `SCRAM-SHA-256$4096:${salt}$WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=:wfPLwcE6nTWhTAmQ7tl2KeoiWGPlZqQxSrmfPwDl2dU=`,
+  );
+});
+
+test("the SCRAM verifier depends on password and salt and never contains the password", () => {
+  const salt = Buffer.alloc(16, 7);
+  const verifier = scramSha256Verifier("synthetic-password", salt);
+  assert.match(verifier, /^SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/u);
+  assert.ok(!verifier.includes("synthetic-password"));
+  assert.equal(scramSha256Verifier("synthetic-password", salt), verifier);
+  assert.notEqual(scramSha256Verifier("synthetic-password"), verifier);
 });
