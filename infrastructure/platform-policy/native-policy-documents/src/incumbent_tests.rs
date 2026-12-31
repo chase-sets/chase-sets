@@ -162,7 +162,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPLACEMENT,
             "export async function replacePolicyDocument<Value>(",
             FUNCTION,
-            0xd06e_f563_7771_117f,
+            0x501b_ede4_8abc_f448,
         ),
         (
             REPLACEMENT,
