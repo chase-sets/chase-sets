@@ -618,6 +618,10 @@ jobs:
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
           restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
+      # Cargo compares only file times. A build saved after this job's checkout would pass for a build of its files.
+      - name: Make the checked-out files newer than the restored build
+        run: git ls-files -z | xargs -0 touch -c -h
+
       # Both builds at once: the marketplace ends in one crate that alone compiles for over a minute.
       # The host's output goes to a file, so the two do not mix, and is printed when it ends.
       - name: Build the Corten marketplace and the native Discovery host
@@ -738,14 +742,6 @@ jobs:
             deployables/corten-pilot/target
           key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
 
-      - name: Build the Corten admin
-        timeout-minutes: 25
-        env:
-          CARGO_HTTP_TIMEOUT: "30"
-          CARGO_NET_RETRY: "2"
-        working-directory: deployables/corten-pilot
-        run: cargo build --locked -p corten-pilot-admin
-
       # The worker runs the native Discovery category and search host, as staging and production do.
       # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
@@ -758,6 +754,18 @@ jobs:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
           restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # Cargo compares only file times. A build saved after this job's checkout would pass for a build of its files.
+      - name: Make the checked-out files newer than the restored build
+        run: git ls-files -z | xargs -0 touch -c -h
+
+      - name: Build the Corten admin
+        timeout-minutes: 25
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+        working-directory: deployables/corten-pilot
+        run: cargo build --locked -p corten-pilot-admin
 
       - name: Build the native Discovery host
         timeout-minutes: 25
@@ -877,11 +885,6 @@ jobs:
             deployables/corten-pilot/target
           key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
 
-      - name: Build the Corten public app
-        timeout-minutes: 25
-        working-directory: deployables/corten-pilot
-        run: cargo build --locked -p corten-pilot-public
-
       # The worker runs the native Discovery category and search host, as staging and production do.
       # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
@@ -894,6 +897,15 @@ jobs:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
           restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # Cargo compares only file times. A build saved after this job's checkout would pass for a build of its files.
+      - name: Make the checked-out files newer than the restored build
+        run: git ls-files -z | xargs -0 touch -c -h
+
+      - name: Build the Corten public app
+        timeout-minutes: 25
+        working-directory: deployables/corten-pilot
+        run: cargo build --locked -p corten-pilot-public
 
       - name: Build the native Discovery host
         timeout-minutes: 25

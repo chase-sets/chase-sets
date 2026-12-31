@@ -1405,6 +1405,41 @@ describe("shared CI gate plan", () => {
     }
   });
 
+  it("makes the checked-out files newer than every restored Cargo target before Cargo runs", () => {
+    const files = execFileSync("git", ["ls-files", "-z", ".github/workflows", ".github/actions"], {
+      encoding: "utf8",
+      maxBuffer: GIT_LISTING_MAX_BUFFER,
+    })
+      .split("\0")
+      .filter((file) => /\.ya?ml$/.test(file));
+    const restores = [];
+    for (const file of files) {
+      const { jobs = {}, runs } = parseYaml(readFileSync(file, "utf8"));
+      for (const { steps = [] } of [...Object.values(jobs), ...(runs ? [runs] : [])]) {
+        steps.forEach((step, index) => {
+          if (!/^actions\/cache(\/restore)?@/.test(step.uses ?? "") || !/\/target$/m.test(step.with.path)) return;
+          restores.push(file);
+          // Only main's own cache build skips it: it saves nothing after a hit, and a miss restores nothing.
+          if (file === ".github/workflows/native-discovery-host-cache.yml") {
+            expect(step.with["restore-keys"]).toBeUndefined();
+            return;
+          }
+          const after = steps.slice(index + 1);
+          const touched = after.findIndex(({ run }) => run === "git ls-files -z | xargs -0 touch -c -h");
+          expect(touched, `${file} ${step.with.path}`).toBeGreaterThan(-1);
+          expect(after[touched].if).toBeUndefined();
+          expect(after.slice(0, touched).filter(({ run }) => /\b(cargo|corten check)\b/.test(run ?? ""))).toEqual([]);
+        });
+      }
+    }
+    expect(restores.sort()).toEqual([
+      ".github/actions/corten-pilot-check/action.yml",
+      ".github/workflows/native-discovery-host-cache.yml",
+      ...Array(6).fill(".github/workflows/platform-pr.yml"),
+      ".github/workflows/release-route-pictures.yml",
+    ]);
+  });
+
   it("selects Corten Pilot Check from the pilot's code, its build and export files, its action and bounded context manifests", () => {
     const triggers = [
       "deployables/corten-pilot/marketplace/src/checkout.rs",
