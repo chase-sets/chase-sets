@@ -10,6 +10,7 @@ mod chosen;
 mod disputes;
 mod fees;
 mod fold;
+pub mod for_checkout;
 mod funding;
 #[cfg(test)]
 mod incumbent_tests;
