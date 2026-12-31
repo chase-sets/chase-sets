@@ -10,6 +10,7 @@ import { createEbayListingPhotos, type DraftPhotoPort, type DraftPhotosView } fr
 import type { PictureAnswer } from "../api/pictures";
 import { maximumPhotoCards, photoReadsPerDay } from "../domain/listing-photos";
 import { requestPhotosWithCards } from "../read-model/store";
+import { ebayListingPhotosWaitingSql } from "../read-model/waiting-photos";
 
 const f = fixture("listing_photos");
 const number = (card: number) => String(110_000_000_000 + card);
@@ -382,6 +383,29 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       }
       expect(await s.card(9)).toMatchObject({ status: "waiting" });
       expect(await s.card(1)).toMatchObject({ status: "waiting" });
+    });
+
+    it("is found by the worker's question when it is the only card waiting, and left alone by the one for old rows", async () => {
+      const s = await single();
+      const waiting = async (enabled: boolean, sql = ebayListingPhotosWaitingSql) =>
+        (await s.db.query(sql, [enabled])).rows.length > 0;
+      // Old rows are looked for in a few seconds of every ten minutes, so the clock is left out here.
+      const window = "extract(epoch FROM now())::bigint % 600 < 5";
+      expect(ebayListingPhotosWaitingSql).toContain(window);
+      const always = ebayListingPhotosWaitingSql.replace(window, "true");
+      const never = ebayListingPhotosWaitingSql.replace(window, "false");
+      expect(await waiting(true, never)).toBe(false);
+      await s.bring(9);
+      const { rows } = await s.db.query("SELECT listing_id,draft_id FROM channels_ebay_listing_photos");
+      expect(rows).toEqual([{ listing_id: number(9), draft_id: "lst_goodra" }]);
+      expect(await waiting(true)).toBe(true);
+      expect(await waiting(true, never)).toBe(true);
+      expect(await waiting(false, always)).toBe(false);
+      expect(await s.run()).toBe(1);
+      expect(await s.card(9)).toMatchObject({ status: "done" });
+      expect(await waiting(true, always)).toBe(false);
+      await s.db.query("UPDATE channels_ebay_listing_photos SET draft_id=NULL");
+      expect(await waiting(false, always)).toBe(true);
     });
 
     it("keeps its request, and can be asked again after an older worker removed it", async () => {
