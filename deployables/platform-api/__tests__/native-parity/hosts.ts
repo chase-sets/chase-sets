@@ -21,7 +21,6 @@ import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processin
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
-import type { McpAuditSink } from "@chase-sets/platform-runtime/mcp";
 import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import { createAgentGrantRateLimiter } from "@chase-sets/platform-runtime/agent-guardrails";
 import { createMcpToolCallLimiterFromRealtime } from "@chase-sets/platform-runtime/mcp-tool-call-limiter";
@@ -44,6 +43,7 @@ import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments
 import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
+import type { CallsKept } from "./agent-call-logs";
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
@@ -253,7 +253,7 @@ export async function startTypeScriptApi(
   registrationAdmission?: Admission,
   logins?: Logins,
   /** Where it keeps what agents called. */
-  mcpAudit?: McpAuditSink,
+  callsKept?: CallsKept,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -290,10 +290,10 @@ export async function startTypeScriptApi(
           ],
         }
       : {}),
-    ...(mcpAudit && realtimeStreamLimiter
+    ...(callsKept && realtimeStreamLimiter
       ? {
           mcp: {
-            audit: mcpAudit,
+            ...callsKept,
             toolCallLimiter: createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter),
             agentGrantRateLimiter: createAgentGrantRateLimiter(),
           },

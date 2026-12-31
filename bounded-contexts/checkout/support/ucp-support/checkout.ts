@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   createUcpEnvelope,
+  isInternalFailure,
   readUcpRequestMeta,
   type UcpEnvelope,
   type UcpMessageInput,
@@ -250,6 +251,8 @@ function createCheckoutUcpHandlersForSessions(
       try {
         return await run(input);
       } catch (error) {
+        // A write that failed on our side may have taken effect, which the runtime has to know.
+        if (permission === "orders.manage" && isInternalFailure(error)) throw error;
         return validationError(error);
       }
     };

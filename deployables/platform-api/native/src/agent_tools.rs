@@ -10,6 +10,7 @@ mod confirmation;
 mod grants;
 #[cfg(test)]
 mod incumbent_tests;
+mod kept;
 mod places;
 mod protocol;
 mod schema;

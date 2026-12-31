@@ -1632,6 +1632,8 @@ dependencies = [
  "futures-util",
  "http-body",
  "hyper-util",
+ "icu_collator",
+ "icu_locale_core",
  "opentelemetry",
  "rustix",
  "serde",

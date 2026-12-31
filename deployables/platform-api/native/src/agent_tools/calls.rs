@@ -4,9 +4,10 @@
 use super::{
     admission::{self, Asker, Refused, UNAVAILABLE},
     audit::{Audit, Outcome, Record, Who},
-    catalog::{Offer, Scope, WIDGET, Widget},
+    catalog::{Keeper, Offer, Scope, WIDGET, Widget},
     confirmation::Said,
     grants::{self, Grants, TOO_OFTEN},
+    kept::{self, Found, Kept, Key},
     places::{Kind, Places, Principal},
     schema,
 };
@@ -37,6 +38,8 @@ pub const INVALID: &str = "Invalid MCP tool arguments.";
 /// `internalErrorResponse`
 const INTERNAL: &str = "Internal server error.";
 const INTERNAL_REASON: &str = "internal-error";
+/// What is kept of a call that was answered from what an earlier one with its key came to.
+const AGAIN: &str = "idempotency-replay";
 /// All that is kept of a change that its context did not make, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
@@ -87,6 +90,7 @@ pub struct Calls {
     natives: HashMap<&'static str, Native>,
     places: Places,
     grants: Grants,
+    kept: Kept,
     audit: Audit,
     pictures: [Option<String>; 2],
 }
@@ -131,6 +135,8 @@ struct Ended {
     told: Told,
     outcome: Outcome,
     reason: Option<String>,
+    /// Whether it is known what became of a change. Not after a failure here, which may have come after it.
+    is_known: bool,
 }
 
 impl Calls {
@@ -156,6 +162,7 @@ impl Calls {
             identity: hosted.database(crate::config::IDENTITY),
             natives,
             audit: Audit::new(streams.clone()),
+            kept: Kept(streams.clone()),
             places: Places {
                 streams,
                 most: most.expect("the host does not start with others"),
@@ -231,7 +238,7 @@ impl Calls {
         }
         let given = arguments.and_then(Value::as_object);
         let text = |name: &str| given.and_then(|given| given.get(name)?.as_str());
-        if offer.has_key && !text(KEY).is_some_and(is_key) {
+        if offer.keeper == Some(Keeper::Owner) && !text(KEY).is_some_and(is_key) {
             keep(Outcome::Denied, Some(NO_KEY.into()), None);
             return Ok(Told::refusal(NO_KEY));
         }
@@ -251,9 +258,41 @@ impl Calls {
             keep(Outcome::Denied, Some(reason), None);
             return Ok(told);
         }
-        if offer.has_key && self.grants.refuse(calling.asker, &offer.name) {
+        let unkeyed = offer.keeper.and_then(|_| kept::refused(text(KEY)));
+        if let Some(why) = unkeyed {
+            keep(Outcome::Denied, Some(why.into()), None);
+            return Ok(Told::refusal(why));
+        }
+        if offer.keeper.is_some() && self.grants.refuse(calling.asker, &offer.name) {
             keep(Outcome::Denied, Some(TOO_OFTEN.into()), Some(Kind::Write));
             return Ok(Told::refusal(TOO_OFTEN));
+        }
+        let arguments = given.cloned().unwrap_or_default();
+        let call = self.for_context(offer, arguments, caller, calling.clone());
+        let admitted = self.native(offer).runs.admit(&call).await;
+        if let Err(stopped) = logged(offer, admitted) {
+            if room::ran_short() {
+                return Err(Failed("a change could not be looked at".into()));
+            }
+            let (words, reason) = described(stopped);
+            keep(Outcome::Denied, Some(reason), None);
+            return Ok(Told::refusal(&words));
+        }
+        let key = (offer.keeper == Some(Keeper::Platform))
+            .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
+        if let Some(key) = &key {
+            match self.kept.reserve(key).await? {
+                Found::Free => {}
+                Found::Answered(told) => {
+                    keep(Outcome::Allowed, Some(AGAIN.into()), None);
+                    return Ok(told);
+                }
+                Found::InProgress => return Ok(Told::refusal(kept::IN_PROGRESS)),
+                Found::Refused(why) => {
+                    keep(Outcome::Denied, Some(why.into()), None);
+                    return Ok(Told::refusal(why));
+                }
+            }
         }
         let principal = Principal {
             account: calling.asker.map(|asker| asker.caller.account_id.as_str()),
@@ -264,19 +303,20 @@ impl Calls {
         let taken = match self.places.take(offer.kind, principal).await {
             Ok(taken) => taken,
             Err(why) => {
+                if let Some(key) = &key {
+                    self.kept.free(key).await?;
+                }
                 keep(Outcome::Denied, Some(why.into()), Some(offer.kind));
                 return Ok(Told::refusal(why));
             }
         };
-        let arguments = given.cloned().unwrap_or_default();
-        let ran = self.run(offer, arguments, caller, calling).await;
-        let not_made = offer.has_key.then_some(NOT_MADE);
-        let ended = ended(ran, called, Told::refusal, not_made).await;
-        if let Ok(Ended {
-            outcome, reason, ..
-        }) = &ended
-        {
-            keep(*outcome, reason.clone(), None);
+        let ran = self.run(offer, call).await;
+        let ended = ended(ran, called, Told::refusal, offer.keeper).await;
+        if let Ok(ended) = &ended {
+            if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
+                self.kept.complete(&offer.name, key, told).await;
+            }
+            keep(ended.outcome, ended.reason.clone(), None);
         }
         taken.give_back().await;
         ended.map(|ended| ended.told)
@@ -365,7 +405,8 @@ impl Calls {
                 ended(Ok(content.into()), contents, failure, None).await
             }
             None => {
-                let ran = self.run(offer, named, caller, calling).await;
+                let call = self.for_context(offer, named, caller, calling);
+                let ran = self.run(offer, call).await;
                 let ran = ran.map(|value| content(JSON, stringify(&value)).into());
                 ended(ran, contents, failure, None).await
             }
@@ -374,16 +415,19 @@ impl Calls {
         Ok(ended.told)
     }
 
-    async fn run(
+    fn native(&self, offer: &Offer) -> &Native {
+        &self.natives[offer.name.as_str()]
+    }
+
+    fn for_context(
         &self,
         offer: &Offer,
         arguments: Map<String, Value>,
         caller: Option<Caller>,
         calling: Calling<'_>,
-    ) -> Result<Value, Stopped> {
-        let native = &self.natives[offer.name.as_str()];
-        let call = ToolCall {
-            tool: native.tool,
+    ) -> ToolCall {
+        ToolCall {
+            tool: self.native(offer).tool,
             arguments,
             caller,
             acting: calling.asker.map(|asker| asker.acting.clone()),
@@ -391,18 +435,32 @@ impl Calls {
             is_operators: offer.boundary.scope == Scope::Operator,
             origin: calling.origin.to_owned(),
             trace: calling.trace,
-        };
-        let ran = native.runs.clone().run(call).await;
-        if let Err(Stopped::Failed(why)) = &ran {
-            tracing::error!(
-                r#type = "platform-api.native.failed",
-                step = "tool",
-                tool = offer.name,
-                reason = %why,
-                "Native API request failed."
-            );
         }
-        ran
+    }
+
+    async fn run(&self, offer: &Offer, call: ToolCall) -> Result<Value, Stopped> {
+        logged(offer, self.native(offer).runs.clone().run(call).await)
+    }
+}
+
+fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
+    if let Err(Stopped::Failed(why)) = &ran {
+        tracing::error!(
+            r#type = "platform-api.native.failed",
+            step = "tool",
+            tool = offer.name,
+            reason = %why,
+            "Native API request failed."
+        );
+    }
+    ran
+}
+
+/// `describeMcpFailure`: what the caller is told, and what is kept.
+fn described(stopped: Stopped) -> (String, String) {
+    match stopped {
+        Stopped::Told(words) => (words.clone(), words),
+        Stopped::Failed(_) => (INTERNAL.into(), INTERNAL_REASON.into()),
     }
 }
 
@@ -470,12 +528,12 @@ fn failure(words: &str) -> Told {
 
 /// What became of a call that ran: something to tell and to keep, whatever it was. Only one that found no
 /// room or no connection, and has left nothing, has neither. So what is kept once is never asked of another
-/// host as well. `not_made` is what is kept of a change instead of the reason its caller is told.
+/// host as well. `keeper` is whose it is to make a change once.
 async fn ended(
     ran: Result<Value, Stopped>,
     tells: impl FnOnce(&Value) -> String,
     refuses: impl FnOnce(&str) -> Told,
-    not_made: Option<&str>,
+    keeper: Option<Keeper>,
 ) -> Result<Ended, Failed> {
     let (told, has_room) = match ran {
         Ok(value) => {
@@ -495,16 +553,22 @@ async fn ended(
             told: Told::Result(told),
             outcome: Outcome::Allowed,
             reason: None,
+            is_known: true,
         },
         Err(stopped) => {
-            let (words, reason) = match stopped {
-                Stopped::Told(words) => (words.clone(), words),
-                Stopped::Failed(_) => (INTERNAL.into(), INTERNAL_REASON.into()),
+            let is_known = matches!(stopped, Stopped::Told(_));
+            let (words, reason) = described(stopped);
+            let (words, reason) = match keeper {
+                None => (words, reason),
+                Some(Keeper::Owner) => (words, NOT_MADE.into()),
+                Some(Keeper::Platform) if is_known => (words, reason),
+                Some(Keeper::Platform) => (format!("{words} {}", kept::UNKNOWN), reason),
             };
             Ended {
                 told: refuses(&words),
                 outcome: Outcome::Failed,
-                reason: Some(not_made.map_or(reason, str::to_owned)),
+                reason: Some(reason),
+                is_known,
             }
         }
     })
@@ -552,19 +616,25 @@ mod tests {
             ),
             (failed, INTERNAL, INTERNAL_REASON),
         ] {
-            let again = match &stopped {
+            let is_told = matches!(stopped, Stopped::Told(_));
+            let again = || match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
             };
-            for (stopped, not_made, reason) in
-                [(stopped, None, reason), (again, Some(NOT_MADE), NOT_MADE)]
-            {
-                let ran = ended(Err(stopped), called, Told::refusal, not_made).await;
+            // Whoever may have changed something by a key the host keeps is told where that leaves them.
+            let unsure = format!("{words} {}", kept::UNKNOWN);
+            let of_platform = if is_told { words } else { &unsure };
+            for (keeper, words, reason) in [
+                (None, words, reason),
+                (Some(Keeper::Owner), words, NOT_MADE),
+                (Some(Keeper::Platform), of_platform, reason),
+            ] {
+                let ran = ended(Err(again()), called, Told::refusal, keeper).await;
                 let ran = ran.unwrap();
                 assert_eq!(ran.told, Told::refusal(words));
                 assert_eq!(
-                    (ran.outcome, ran.reason.as_deref()),
-                    (Outcome::Failed, Some(reason))
+                    (ran.outcome, ran.reason.as_deref(), ran.is_known),
+                    (Outcome::Failed, Some(reason), is_told)
                 );
             }
         }
@@ -593,7 +663,7 @@ mod tests {
                         assert!(room::makes(300 * 1024).await.is_err());
                         Err(Stopped::Failed(Failed("there is no room".into())))
                     };
-                    ended(ran, called, Told::refusal, Some(NOT_MADE)).await
+                    ended(ran, called, Told::refusal, Some(Keeper::Platform)).await
                 })
                 .await;
             assert_eq!(ran.is_ok(), has_sent);
@@ -638,7 +708,7 @@ mod tests {
             boundary: boundary(is_of_an_account),
             schema,
             kind: Kind::Read,
-            has_key: false,
+            keeper: None,
             confirmation: None,
             event: String::new(),
             target: String::new(),
@@ -705,16 +775,17 @@ mod tests {
     }
 
     /// What is offered does what a route here does. A read stores nothing. A change has a key under which its
-    /// context makes it once, and what its caller agreed to.
+    /// context or the host makes it once, and what its caller agreed to.
     ///
     /// This looks at the route alone. Whoever adds a tool has to see that its own code does no more than that.
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 3] = [
+        const COMPARED: [&str; 4] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
+            include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
         ];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
@@ -758,7 +829,7 @@ mod tests {
             let is_change = offer.kind == Kind::Write;
             assert!(is_change || offer.kind == Kind::Read, "{}", offer.name);
             assert_eq!(offer.boundary.is_read, !is_change, "{}", offer.name);
-            assert_eq!(offer.has_key, is_change, "{}", offer.name);
+            assert_eq!(offer.keeper.is_some(), is_change, "{}", offer.name);
             assert_eq!(offer.confirmation.is_some(), is_change, "{}", offer.name);
         }
         // Without anything to run there is nothing to call but the widgets.

@@ -473,8 +473,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SHOPPING_CALLED,
             "const GOOGLE_SHOPPING_PERMISSION",
-            "\nfunction readDryRunMode(",
-            0xf2f6_199c_2fb5_7b56,
+            "\nfunction readRequiredString(",
+            0x254c_88e4_9e05_161a,
         ),
         (
             SHOPPING_CALLED,
@@ -484,9 +484,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SHOPPING_CALLED,
-            "  const getSyncJob: McpToolHandler",
+            "  const enqueueDiagnosticsRefresh: McpToolHandler",
             "\n  return {\n    toolHandlers: {\n",
-            0x884f_ad59_fa9f_6fac,
+            0xbbdd_0d67_8426_ff35,
         ),
         (
             SHOPPING_ROUTES,
