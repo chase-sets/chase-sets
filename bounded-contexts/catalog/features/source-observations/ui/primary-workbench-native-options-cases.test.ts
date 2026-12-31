@@ -5,7 +5,7 @@ import {
   once,
   readNativeWorkbenchOptionsCase,
   type NativeWorkbenchSources,
-} from "./primary-workbench-native-cases-test-support";
+} from "./primary-workbench-native-cases.test-data";
 import {
   controlPlaneOverview,
   profileReview,
