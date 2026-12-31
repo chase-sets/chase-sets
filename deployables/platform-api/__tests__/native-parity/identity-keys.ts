@@ -159,7 +159,6 @@ export async function refused(bench: Bench) {
     ["null", 400, asked("null"), invalid],
     ["a list", 400, asked([]), invalid],
     ["a number for a name", 400, asked({ ...good, name: 7 }), invalid],
-    ["nothing for a name", 400, asked({ ...good, name: null }), invalid],
     ["a secret of their own", 400, asked({ ...good, secret: "key_mine" }), invalid],
     ["a name that is too long", 400, asked({ ...good, name: "x".repeat(1_001) }), invalid],
     ["nobody", 400, asked({ ...good, userId: null }), invalid],
@@ -236,7 +235,7 @@ export async function made(bench: Bench) {
   await signs(bench, "the secret of now", 200, (side) => secretOf(next[side]), "back");
 
   const end = post(bench, `${path}/revoke`, { attempt: third, body: "{" });
-  const { native: ended } = await both(bench, "a key that ends", 200, end, { ...isNew, destination: undefined });
+  const { native: ended } = await both(bench, "a key that ends", 200, end, isNew);
   const now = ended.json<Said>().current as Readonly<{ version: number; status: string }>;
   compare.note("a key that ends", now.version === 7 && now.status === "revoked" ? null : JSON.stringify(now));
   await same(bench, "a key that ends, again", 200, end, isOld, "back");
@@ -249,13 +248,14 @@ export async function made(bench: Bench) {
     compare.note(`what is kept of a key that ended by ${side}`, (await rowOf(bench, side, made)) ? "is there" : null);
 
   // Neither whose nor a name has to be said.
-  await kept(bench, "a key of no name", await both(bench, "a key of no name", 200, unnamed(bench), isNew));
+  for (const [n, body] of [{}, { userId: own, name: null }, { userId: own, name: " " }].entries()) {
+    const name = `a key of no name, ${n}`;
+    await kept(bench, name, await both(bench, name, 200, post(bench, "", { attempt: attemptOf(`none ${n}`), body }), isNew));
+  }
   await bench.sync();
   await compare.same("a key after all", 200, bench.at(`${keys}${path}`, "owner"));
   await compare.same("the keys after all", 200, bench.at(keys, "owner"));
 }
-
-const unnamed = (bench: Bench) => post(bench, "", { attempt: attemptOf("key 6") });
 
 /** What only the TypeScript takes for an error of its own. */
 async function apart(bench: Bench, name: string, ask: Ask, wanted: readonly [typescript: number, native: number]) {
@@ -442,13 +442,21 @@ export async function damaged(bench: Bench) {
     ["a receipt of one event", 2, "payload", "payload #- '{events,1}'"],
     ["a receipt somebody else made", 2, "performed_by_user_id", `'${id("usr", 3)}'`],
     ["another name than the one proven", 1, "payload", "payload || '{\"name\": \"Other\"}'"],
-    ["another owner", 1, "payload", `payload || '{"userId": "${id("usr", 3)}"}'`],
     ["another start", 1, "payload", "payload || '{\"keyPrefix\": \"key_00000000\"}'"],
     ["another proof", 0, "payload", `jsonb_set(payload, '{secretHash}', '"${"5e".repeat(32)}"')`],
     ["a proof that is none", 0, "payload", short],
     ["a proof nobody knows", 0, "event_type", "'identity.api-key.proved'"],
   ] as const)
     await broken(bench, what, column, value, () => each(name, 503, unknown));
+  // Whose a key is is asked before its receipt is read.
+  const another = `payload || '{"userId": "${id("usr", 3)}"}'`;
+  await broken(bench, 1, "payload", another, async () => {
+    for (const door of ["front", "back"] as const) {
+      const forbidden = refusedFor("authorization_forbidden");
+      await same(bench, `a key with another owner, ${door}`, 403, ask, forbidden, door);
+      await same(bench, `what came of it with another owner, ${door}`, 200, look(bench, attempt, make), nothing, door);
+    }
+  });
   const secret = (side: Side) => ({ secret: secretOf(one[side]) });
   await broken(bench, 0, "payload", short, async () => {
     const before = await events(bench);

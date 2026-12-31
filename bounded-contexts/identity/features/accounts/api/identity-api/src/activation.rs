@@ -88,7 +88,7 @@ impl Activation<'_> {
         let event = known.deactivated(&key, &self.context.performed_by_user_id, &now());
         let write = Append {
             stream: &consent::stream(&key),
-            expected: Expected::Version(known.version()),
+            expected: Expected::Version(known.version),
             context: self.context,
             events: &[event.ok_or((StatusCode::CONFLICT, "invalid_transition"))?],
         };

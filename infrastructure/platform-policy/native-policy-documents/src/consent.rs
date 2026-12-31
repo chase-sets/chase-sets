@@ -21,24 +21,20 @@ const MOST_EVENTS: usize = 9_999;
 /// 2020 and 2200, between which every time must be.
 const YEARS: std::ops::Range<i64> = 1_577_836_800_000..7_258_118_400_000;
 
-/// The stream of a text's authority: `consentActivationAuthorityStreamId`.
+/// The stream of the text's authority: `consentActivationAuthorityStreamId`.
 pub fn stream(key: &str) -> String {
     format!("{STREAMS}{key}")
 }
 
-/// The version in force. A history no command writes is a failure and not no version.
+/// The version in force.
 pub async fn version(db: &Pool, key: &str) -> Result<Option<String>, Failed> {
-    let authority = Authority::read(&mut db.session().await?, key).await?;
-    let authority =
-        authority.ok_or_else(|| Failed("the consent's history could not be read".into()))?;
-    Ok(authority.active.map(|active| active.version))
+    Ok(authority(db, key).await?.active)
 }
 
-/// The version of a text that is in force, and the policy document that says so.
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct Active {
-    version: String,
-    document: String,
+/// A history no command writes is a failure and not no version.
+pub async fn authority(db: &Pool, key: &str) -> Result<Authority, Failed> {
+    let known = Authority::read(&mut db.session().await?, key).await?;
+    known.ok_or_else(|| Failed("the consent's history could not be read".into()))
 }
 
 /// What the events of a text's authority say, and where they end: `readConsentActivationAuthority`.
@@ -46,10 +42,14 @@ struct Active {
 pub struct Authority {
     /// The context and the words it was registered with.
     registered: Option<(String, String)>,
-    active: Option<Active>,
+    /// The version in force, whether anybody published it or not.
+    pub active: Option<String>,
+    /// The policy document that says so.
+    document: Option<String>,
     activations: i64,
     changed_at: Option<String>,
-    version: i64,
+    /// How many events say so. An append that names it is made only while they are all there are.
+    pub version: i64,
 }
 
 impl Authority {
@@ -106,7 +106,7 @@ impl Authority {
                 only(data, &["policyKey", "previousVersion", "activation"])?;
                 let last = token(data, "previousVersion")?;
                 let next = activation(data)?;
-                if self.active.as_ref()?.version != last {
+                if self.active.as_deref()? != last {
                     return None;
                 }
                 self.enforce(next);
@@ -118,10 +118,10 @@ impl Authority {
                 let last = token(of, "deactivatedVersion")?;
                 let at = timed(of, "deactivatedAt")?;
                 text(of, "actorUserId", 128)?;
-                if self.active.as_ref()?.version != last {
+                if self.active.as_deref()? != last {
                     return None;
                 }
-                self.active = None;
+                (self.active, self.document) = (None, None);
                 self.changed_at = Some(at.into());
             }
             _ => return None,
@@ -129,20 +129,16 @@ impl Authority {
         Some(())
     }
 
-    fn enforce(&mut self, (active, at): (Active, String)) {
-        self.active = Some(active);
+    fn enforce(&mut self, [version, document, at]: [&str; 3]) {
+        self.active = Some(version.into());
+        self.document = Some(document.into());
         self.activations += 1;
-        self.changed_at = Some(at);
-    }
-
-    /// Where the stream ends that a change was decided on.
-    pub fn version(&self) -> i64 {
-        self.version
+        self.changed_at = Some(at.into());
     }
 
     /// `DeactivateConsentPolicy`: what takes the version in force out of it. None where none is.
     pub fn deactivated(&self, key: &str, by: &str, at: &str) -> Option<NewEvent> {
-        let last = &self.active.as_ref()?.version;
+        let last = self.active.as_ref()?;
         let deactivation =
             json!({ "deactivatedVersion": last, "deactivatedAt": at, "actorUserId": by });
         Some(NewEvent {
@@ -170,8 +166,8 @@ impl Authority {
             "registered": self.registered.is_some(),
             "status": status,
             "isActive": self.active.is_some(),
-            "activeVersion": self.active.as_ref().map(|active| &active.version),
-            "activeDocumentId": self.active.as_ref().map(|active| &active.document),
+            "activeVersion": self.active,
+            "activeDocumentId": self.document,
             "activationCount": self.activations,
             "lastTransitionAt": self.changed_at,
             "authorityVersion": self.version,
@@ -190,16 +186,16 @@ fn is_possible(is_active: bool, count: i64, version: i64) -> bool {
     }
 }
 
-/// What an activation names, and when it was.
-fn activation(data: &Row) -> Option<(Active, String)> {
+/// The version and the document an activation names, and when it was.
+fn activation(data: &Row) -> Option<[&str; 3]> {
     let of = data.get("activation")?.as_object()?;
     only(of, &["version", "documentId", "activatedAt", "actorUserId"])?;
     text(of, "actorUserId", 128)?;
-    let active = Active {
-        version: token(of, "version")?.into(),
-        document: token(of, "documentId")?.into(),
-    };
-    Some((active, timed(of, "activatedAt")?.into()))
+    Some([
+        token(of, "version")?,
+        token(of, "documentId")?,
+        timed(of, "activatedAt")?,
+    ])
 }
 
 fn only(object: &Row, named: &[&str]) -> Option<()> {
@@ -292,7 +288,7 @@ mod tests {
 
     /// The version in force after them, or in it none.
     fn read(facts: &[(&str, Value)]) -> Option<Option<String>> {
-        Some(authority(facts)?.active.map(|active| active.version))
+        Some(authority(facts)?.active)
     }
 
     #[test]

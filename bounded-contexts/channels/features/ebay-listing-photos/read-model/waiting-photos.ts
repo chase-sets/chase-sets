@@ -13,13 +13,14 @@ const none = (table: string, condition: string) => `NOT EXISTS (SELECT 1 FROM ${
  */
 export const ebayListingPhotosWaitingSql = `SELECT 1 WHERE ${[
   "($1::boolean AND EXISTS (SELECT 1 FROM channels_ebay_listing_photos AS photos" +
-    " JOIN channels_ebay_listing_stock AS stock ON stock.connection_id = photos.connection_id" +
+    " LEFT JOIN channels_ebay_listing_stock AS stock ON stock.connection_id = photos.connection_id" +
     " AND stock.listing_id = photos.listing_id AND stock.account_id = photos.account_id AND stock.status = 'added'" +
     " JOIN channels_connection_facts AS connection ON connection.connection_id = photos.connection_id" +
     " AND connection.status = 'active'" +
-    " WHERE photos.due_at IS NOT NULL AND (photos.due_at <= now() OR photos.lease_id IS NOT NULL)))",
+    " WHERE photos.due_at IS NOT NULL AND (photos.due_at <= now() OR photos.lease_id IS NOT NULL)" +
+    " AND coalesce(stock.draft_id, photos.draft_id) IS NOT NULL))",
   "(extract(epoch FROM now())::bigint % 600 < 5" +
     ` AND EXISTS (SELECT 1 FROM channels_ebay_listing_photos AS photos WHERE ${oldPhotosSql}` +
     ` OR ${none("channels_ebay_seller_bindings AS binding", "binding.current_connection_id = photos.connection_id")}` +
-    ` OR ${none("channels_ebay_listing_stock AS stock", "stock.connection_id = photos.connection_id AND stock.listing_id = photos.listing_id")}))`,
+    ` OR (photos.draft_id IS NULL AND ${none("channels_ebay_listing_stock AS stock", "stock.connection_id = photos.connection_id AND stock.listing_id = photos.listing_id")})))`,
 ].join(" OR ")}`;
