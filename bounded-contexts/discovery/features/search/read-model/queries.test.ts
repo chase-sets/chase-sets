@@ -637,9 +637,7 @@ describe("searchDiscoveryItems cursor paging", () => {
       "discovery_search_facet_tokens(item.field_filter_values, 'fieldId', 'value') && $4::text[]",
     );
     expect(semanticCall?.sql).toContain("item.search_embedding <#> $5::halfvec(1024)");
-    expect(semanticCall?.sql).toMatch(
-      /ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC\s+LIMIT \$7$/,
-    );
+    expect(semanticCall?.sql).toMatch(/ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC\s+LIMIT \$7$/);
     expect(semanticCall?.sql).not.toContain("ORDER BY item.search_embedding");
     expect(semanticCall?.sql).not.toContain("plainto_tsquery");
     expect(semanticCall?.values.slice(0, 4)).toEqual([

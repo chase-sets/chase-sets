@@ -2396,17 +2396,17 @@ describe("vector reads of a large catalog", () => {
         expect(plan).not.toMatch(/Seq Scan/);
 
         // Half of all items: of the candidates that the index gives, too few would be left.
-      const rare = await db.query<{ catalog_item_id: string }>(
-        `SELECT catalog_item_id FROM discovery_search_items
+        const rare = await db.query<{ catalog_item_id: string }>(
+          `SELECT catalog_item_id FROM discovery_search_items
          WHERE status = 'active' AND tags @> '["rare"]'
          ORDER BY -(search_embedding <#> $1::halfvec(1024)) DESC, title, catalog_item_id LIMIT 24`,
-        [stored.rows[0]?.embedding],
-      );
-      const filtered = await searchDiscoverySemanticItems(db, { tag: "rare" }, question);
-      expect(filtered).toHaveLength(24);
-      expect(filtered.map(({ item }) => item.catalog_item_id)).toEqual(rare.rows.map((row) => row.catalog_item_id));
+          [stored.rows[0]?.embedding],
+        );
+        const filtered = await searchDiscoverySemanticItems(db, { tag: "rare" }, question);
+        expect(filtered).toHaveLength(24);
+        expect(filtered.map(({ item }) => item.catalog_item_id)).toEqual(rare.rows.map((row) => row.catalog_item_id));
 
-      expect(await searchDiscoverySemanticItems(db, {}, question, { minimumSimilarity: 1_000 })).toEqual([]);
+        expect(await searchDiscoverySemanticItems(db, {}, question, { minimumSimilarity: 1_000 })).toEqual([]);
       }),
     120_000,
   );
