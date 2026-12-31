@@ -1,13 +1,15 @@
 //! The Catalog's database, as the rules of a promotion ask it, on one connection.
 
+use catalog_source_observation_list::{Parameter, Select};
 use chase_sets_api_mounts::Failed;
 use chase_sets_catalog_api::requests::{Stop, not_stored};
 use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres::targets::{self, Asks, HOLD},
-    promotion::{Entry, Refusal, discovery::Reads, keys::Key, session::Write},
+    promotion::{Entry, Refusal, apply, discovery::Reads, keys::Key, session::Write},
 };
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, append_all,
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored,
+    append_all,
 };
 use chase_sets_projection_runner::postgres::Error;
 use serde_json::Value;
@@ -21,33 +23,63 @@ const OPERATION: &str = "SELECT gen_random_uuid()::text";
 
 /// Why a rule comes to no decision, besides those it has words for. No caller is told.
 #[derive(Debug)]
-pub struct Fault(pub Failed);
+pub enum Fault {
+    /// What is stored allows no decision.
+    Refused(Refusal),
+    /// Someone else changed a row that this transaction reads: `isConcurrentChange`.
+    Moved,
+    Failed(Failed),
+}
 
 impl From<Refusal> for Fault {
     fn from(refusal: Refusal) -> Self {
-        Self(Failed(refusal.words))
+        Self::Refused(refusal)
     }
 }
 
 impl From<Error> for Fault {
-    fn from(_: Error) -> Self {
-        Self(Failed("a row holds something else than it should".into()))
+    fn from(error: Error) -> Self {
+        let words = "a row holds something else than it should";
+        match error {
+            Error::Database => Self::Failed(Failed("the database gave no answer".into())),
+            _ => Self::Refused(Refusal::plain(words)),
+        }
     }
 }
 
 impl From<DbError> for Fault {
     fn from(error: DbError) -> Self {
-        Self(error.into())
+        match &error {
+            DbError::Refused(state) if state == "40001" || state == "40P01" => Self::Moved,
+            _ => Self::Failed(error.into()),
+        }
+    }
+}
+
+impl apply::Fault for Fault {
+    fn moved() -> Self {
+        Self::Moved
+    }
+
+    fn refused(self) -> Result<Refusal, Self> {
+        match self {
+            Self::Refused(refusal) => Ok(refusal),
+            fault => Err(fault),
+        }
     }
 }
 
 impl From<Fault> for Stop {
     fn from(fault: Fault) -> Self {
-        Self::Failed(fault.0)
+        Self::Failed(match fault {
+            Fault::Refused(refusal) => Failed(refusal.words),
+            Fault::Moved => Failed("what was read has changed".into()),
+            Fault::Failed(failed) => failed,
+        })
     }
 }
 
-pub struct Catalog(Session);
+pub struct Catalog(pub Session);
 
 impl Asks for Catalog {
     type Error = Fault;
@@ -73,7 +105,26 @@ impl Reads for Catalog {
     }
 }
 
+fn bound<'a>(parameter: &'a Parameter<'_>) -> Param<'a> {
+    match parameter {
+        Parameter::Text(text) => (text, Type::TEXT),
+        Parameter::TextArray(texts) => (texts, Type::TEXT_ARRAY),
+        Parameter::Integer(number) => (number, Type::INT8),
+    }
+}
+
 impl Catalog {
+    /// For whoever searches no keys.
+    pub async fn plain(db: &Pool) -> Result<Self, Stop> {
+        Ok(Self(db.session().await?))
+    }
+
+    /// A statement of what a filter finds.
+    pub async fn select(&mut self, asked: &Select<'_>) -> Result<Vec<Row>, Fault> {
+        let binds: Vec<Param<'_>> = asked.parameters.iter().map(bound).collect();
+        Ok(self.0.query(&asked.sql, &binds).await?)
+    }
+
     /// None of it is read unless the searches for keys have the indexes and functions they rest on.
     pub async fn open(db: &Pool) -> Result<Self, Stop> {
         let mut catalog = Self(db.session().await?);

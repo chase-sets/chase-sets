@@ -818,13 +818,18 @@ pub async fn resolve(source: &impl Rows, items: &[Item]) -> Result<Vec<Identity>
     identities(source, &shared, items).await
 }
 
+/// An item as its row is now.
+pub async fn stored(source: &impl Rows, id: &str) -> Result<Option<Item>, Error> {
+    let found = rows(source, ITEMS_SQL, &[Some(list(&[id]))]).await?;
+    found.first().map(item).transpose()
+}
+
 /// The display identity an item resolves to as its row is now. None without a row.
 pub async fn resolve_stored(source: &impl Rows, id: &str) -> Result<Option<Identity>, Error> {
-    let found = rows(source, ITEMS_SQL, &[Some(list(&[id]))]).await?;
-    let Some(row) = found.first() else {
-        return Ok(None);
-    };
-    Ok(resolve(source, &[item(row)?]).await?.pop())
+    match stored(source, id).await? {
+        Some(item) => Ok(resolve(source, &[item]).await?.pop()),
+        None => Ok(None),
+    }
 }
 
 /// `resolveCatalogItemDisplayIdentities`.

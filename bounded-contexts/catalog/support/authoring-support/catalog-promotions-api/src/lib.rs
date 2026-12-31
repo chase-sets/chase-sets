@@ -2,13 +2,19 @@
 //! host. They need the rules of the lane that promotes, which itself needs the crate of the other
 //! routes. README.md lists them and the database access they need.
 
+mod admission;
 mod detach;
 #[cfg(test)]
 mod incumbent_tests;
+mod preview;
+mod reapply;
 mod routes;
 mod store;
+mod token;
 
-pub use routes::CONTEXT;
+pub use admission::is_open;
+pub use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::Work;
+pub use routes::{ADMITTED, CONTEXT, REAPPLY};
 
 /// As `PLATFORM_API_NATIVE_CONTEXTS` names these routes. They have no database of their own.
 pub const NAME: &str = "catalog-promotions";

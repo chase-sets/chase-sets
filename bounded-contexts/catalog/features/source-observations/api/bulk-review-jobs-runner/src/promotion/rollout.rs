@@ -227,6 +227,11 @@ impl Rollout {
         Ok(Self(stops))
     }
 
+    /// Whether nothing is stopped at all.
+    pub fn is_open(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// `assertCatalogIntegrationProfileUnitAllowed`
     pub fn allows(&self, version: &Version) -> Result<(), Refusal> {
         self.allows_unit(Some(&version.provider), Some(&version.unit))

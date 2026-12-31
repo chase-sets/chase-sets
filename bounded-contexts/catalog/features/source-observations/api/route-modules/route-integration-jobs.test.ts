@@ -925,6 +925,76 @@ describe("source observation routes: integration and bulk review jobs", () => {
     });
   });
 
+  it.each([
+    ["no body", undefined],
+    ["no JSON", "{"],
+    ["null", "null"],
+    ["nothing", "{}"],
+    ["no ids", '{"observationIds":[]}'],
+    ["blank ids", '{"observationIds":[" ",""]}'],
+    ["ids that are no list", '{"observationIds":"obs_1"}'],
+    ["a null scope", '{"scope":null}'],
+    ["an empty scope", '{"scope":{}}'],
+    ["a scope that only names a profile", '{"scope":{"profileKey":"cards","unitKey":"a:b:c:d"}}'],
+    ["a scope with other fields", '{"scope":{"search":"x","provider":" "}}'],
+  ])("refuses a reapply that names %s", async (_name, body) => {
+    const [enqueueIntegrationJob, enqueueBulkReviewJob] = [vi.fn(), vi.fn()];
+    const app = buildApp({ enqueueIntegrationJob, enqueueBulkReviewJob } as unknown as SourceObservationRouteServices);
+
+    for (const mode of [undefined, "original-source-profile"]) {
+      const sent = body?.startsWith("{") && body.endsWith("}") ? JSON.parse(body) : null;
+      const response = await app.request("/source-observations/reapply", {
+        method: "POST",
+        body: sent ? JSON.stringify({ ...sent, reapplyProfileMode: mode }) : body,
+        headers: { "content-type": "application/json" },
+      });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "selection_required",
+          message: "Reapplying requires selected observations or a scope that names some.",
+        },
+      });
+    }
+    expect(enqueueIntegrationJob).not.toHaveBeenCalled();
+    expect(enqueueBulkReviewJob).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, null, {}, { profileKey: "cards" }, { ingestionUnitKey: "a:b:c:d" }, { setName: "Base" }])(
+    "refuses an integration job that reapplies the scope %j",
+    async (scope) => {
+      const enqueueIntegrationJob = vi.fn(async () => integrationJobFixture({ action: "reapply" }));
+      const app = buildApp({ enqueueIntegrationJob } as unknown as SourceObservationRouteServices);
+      const send = (sent: unknown) =>
+        app.request("/source-observations/integration-jobs", {
+          method: "POST",
+          body: JSON.stringify({ action: "reapply", reapplyProfileMode: "original-source-profile", scope: sent }),
+          headers: { "content-type": "application/json" },
+        });
+
+      const response = await send(scope);
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "selection_required" } });
+      expect(enqueueIntegrationJob).not.toHaveBeenCalled();
+      expect((await send({ ...scope, provider: "tcgdex" })).status).toBe(202);
+    },
+  );
+
+  it("reapplies the ids beside a scope that names nothing", async () => {
+    const enqueueBulkReviewJob = vi.fn(async () => bulkJobFixture({ jobId: "job_ids", action: "reapply" }));
+    const app = buildApp({ enqueueBulkReviewJob } as unknown as SourceObservationRouteServices);
+
+    const response = await app.request("/source-observations/reapply", {
+      method: "POST",
+      body: JSON.stringify({ scope: {}, observationIds: ["obs_1", " "] }),
+      headers: { "content-type": "application/json" },
+    });
+
+    expect(response.status).toBe(202);
+    expect(enqueueBulkReviewJob).toHaveBeenCalledWith(expect.objectContaining({ observationIds: ["obs_1"] }));
+  });
   it("returns rollout evidence when reapply is disabled", async () => {
     const enqueueIntegrationJob = vi.fn(async () => {
       throw rolloutDenied({ capability: "reapply", providerKey: "tcgdex" });

@@ -88,7 +88,22 @@ pub fn chosen<'a>(
             false => Err(unsupported(&found.version.provider)),
         };
     }
+    let (provider, active) = active(stored, scope)?;
+    let active = active.filter(|one| one.imports_now());
+    active.ok_or_else(|| unsupported(&provider))
+}
 
+/// The version that is active now and promotes items, for whoever has them promoted once more:
+/// `requireCatalogReapplyActiveProfileVersion`. `stored` is in the order of the profile store.
+pub fn reapplying<'a>(stored: &'a [Stored], scope: &Scope) -> Result<&'a Stored, String> {
+    let (provider, active) = active(stored, scope)?;
+    let active = active.filter(|one| one.version.promotes_now());
+    active.ok_or_else(|| format!("Provider '{provider}' does not support Catalog Item promotion."))
+}
+
+/// `getActiveProfileVersion` of the provider that a scope names, or of the one that imports are from
+/// where it names none.
+fn active<'a>(stored: &'a [Stored], scope: &Scope) -> Result<(String, Option<&'a Stored>), String> {
     let provider = match scope.of("provider") {
         Some(provider) => small(provider),
         None => {
@@ -107,8 +122,11 @@ pub fn chosen<'a>(
     let mut active: Vec<&Stored> = stored.iter().filter(is_active).collect();
     active.sort_by_key(|one| one.place);
     match active.as_slice() {
-        [only] if only.imports_now() => Ok(only),
-        [] | [_] => Err(unsupported(&provider)),
+        [] => Ok((provider, None)),
+        [only] => {
+            let only = *only;
+            Ok((provider, Some(only)))
+        }
         several => {
             let says = |member| scope.of(member).map_or("*".to_owned(), small);
             let (profile, unit) = (says("profileKey"), says("ingestionUnitKey"));

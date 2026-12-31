@@ -15,6 +15,7 @@ import { isExplicitBulkJobScope } from "../source-observation-job-serialization"
 import {
   isIntegrationJobValidationError,
   isRecord,
+  namesReapplyObservations,
   parseObservationIds,
   parsePromoteAsDraft,
   parsePromotionConfirmation,
@@ -75,19 +76,33 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
       return permissionError;
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as {
       observationIds?: unknown;
       scope?: unknown;
       reapplyProfileMode?: unknown;
     };
     const reapplyProfileMode = parseReapplyProfileMode(body.reapplyProfileMode) ?? "current-active-profile";
+    const observationIds = parseObservationIds(body.observationIds);
+    const scope = parseReapplyIntegrationScope(body.scope);
+    const isScoped = namesReapplyObservations(scope);
+    if (!isScoped && observationIds.length === 0) {
+      return c.json(
+        {
+          error: {
+            code: "selection_required",
+            message: t("catalog.features.sourceObservations.api.route.reapply.requires.selection.or.scope"),
+          },
+        },
+        400,
+      );
+    }
 
-    if (body.scope) {
+    if (isScoped) {
       let job;
       try {
         job = await services.enqueueIntegrationJob({
           action: "reapply",
-          scope: parseReapplyIntegrationScope(body.scope),
+          scope,
           reapplyProfileMode,
           context: c.get("context"),
         });
@@ -108,7 +123,7 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
     try {
       job = await services.enqueueBulkReviewJob({
         action: "reapply",
-        observationIds: parseObservationIds(body.observationIds),
+        observationIds,
         reapplyProfileMode,
         context: c.get("context"),
       });

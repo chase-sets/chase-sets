@@ -41,9 +41,13 @@ use tokio::time::{sleep, timeout};
 use tokio_postgres::types::{ToSql, Type};
 
 mod alone;
+<<<<<<< trial/detach-round-trips
 mod statements;
 pub use alone::keep_aliases;
 use statements::Statements;
+=======
+pub use alone::{OBSERVATION, keep_aliases, observation};
+>>>>>>> 98b2bba98d
 #[cfg(test)]
 mod tests;
 
@@ -66,7 +70,7 @@ const PARTS: &str = "SELECT payload->'encodedPayload'
      ORDER BY stream_version";
 
 /// `listProfileVersions`
-const VERSIONS: &str = "SELECT provider_key, profile_key, profile_version, ingestion_unit_key,
+pub const VERSIONS: &str = "SELECT provider_key, profile_key, profile_version, ingestion_unit_key,
             lifecycle, active, profile_json,
             executable_mapping_contract_json #>> '{ingestionUnitIdentity,unitKey}',
             encode(sha256(convert_to(jsonb_build_array(
@@ -78,44 +82,44 @@ const VERSIONS: &str = "SELECT provider_key, profile_key, profile_version, inges
      WHERE $1 = '' OR provider_key = $1
      ORDER BY provider_key ASC, profile_version DESC, profile_key ASC";
 
-const KEYED: &str = "SELECT reference_record_id
+pub const KEYED: &str = "SELECT reference_record_id
      FROM catalog_reference_records
      WHERE type_key = $1 AND key = $2 AND (NOT $3 OR status IN ('draft', 'active'))
      LIMIT 1";
-const ATTRIBUTED: &str = "SELECT reference_record_id, attributes
+pub const ATTRIBUTED: &str = "SELECT reference_record_id, attributes
      FROM catalog_reference_records
      WHERE type_key = $1 AND attributes ->> $2 = $3
        AND (NOT $4 OR status IN ('draft', 'active'))
      ORDER BY reference_record_id";
 
-const ITEM_HOLDERS: &str = "SELECT DISTINCT reference.catalog_item_id
+pub const ITEM_HOLDERS: &str = "SELECT DISTINCT reference.catalog_item_id
      FROM catalog_external_catalog_item_references AS reference
      JOIN catalog_items AS item ON item.catalog_item_id = reference.catalog_item_id
      WHERE (reference.provider_key, reference.external_key)
            IN (SELECT * FROM unnest($1::text[], $2::text[]))
        AND item.status NOT IN ('archived', 'removed')
      ORDER BY reference.catalog_item_id ASC";
-const PRODUCT_HOLDERS: &str = "SELECT DISTINCT reference.catalog_item_id
+pub const PRODUCT_HOLDERS: &str = "SELECT DISTINCT reference.catalog_item_id
      FROM catalog_external_product_references AS reference
      JOIN catalog_items AS item ON item.catalog_item_id = reference.catalog_item_id
      WHERE (reference.provider_key, reference.external_key)
            IN (SELECT * FROM unnest($1::text[], $2::text[]))
        AND item.status NOT IN ('archived', 'removed')
      ORDER BY reference.catalog_item_id ASC";
-const HOLDER: &str = "SELECT reference.catalog_item_id
+pub const HOLDER: &str = "SELECT reference.catalog_item_id
      FROM catalog_external_product_references AS reference
      JOIN catalog_items AS item ON item.catalog_item_id = reference.catalog_item_id
      WHERE reference.provider_key = $1 AND reference.external_key = $2
        AND item.status NOT IN ('archived', 'removed')
      LIMIT 1";
 /// A list holds another one if it holds each of its entries, so one bind has them all.
-const HAVING: &str = "SELECT item.catalog_item_id
+pub const HAVING: &str = "SELECT item.catalog_item_id
      FROM catalog_items AS item
      WHERE item.status NOT IN ('archived', 'removed')
        AND item.language_code = $1
        AND item.field_values @> $2
      ORDER BY item.updated_at DESC, item.catalog_item_id ASC";
-const DRAFT: &str = "SELECT item.catalog_item_id
+pub const DRAFT: &str = "SELECT item.catalog_item_id
      FROM catalog_items AS item
      LEFT JOIN catalog_external_product_references AS reference
        ON reference.catalog_item_id = item.catalog_item_id
@@ -127,7 +131,7 @@ const DRAFT: &str = "SELECT item.catalog_item_id
      ORDER BY item.updated_at DESC, item.catalog_item_id ASC
      LIMIT 1";
 /// `onePiecePrintIdentityDisputes`
-const PRINTS: &str = "SELECT print.catalog_item_id,
+pub const PRINTS: &str = "SELECT print.catalog_item_id,
        ARRAY(
          SELECT reference.external_key
          FROM catalog_external_catalog_item_references AS reference
@@ -155,6 +159,7 @@ const PRINTS: &str = "SELECT print.catalog_item_id,
      WHERE print.catalog_item_id = ANY($1::text[])
      ORDER BY print.catalog_item_id ASC";
 
+<<<<<<< trial/detach-round-trips
 /// `resolveActiveCatalogId` of each table and key, in the order given.
 const ACTIVE: &str = "SELECT coalesce(
          (SELECT blueprint_id FROM catalog_blueprints
@@ -165,6 +170,15 @@ const ACTIVE: &str = "SELECT coalesce(
           WHERE asked.of = 'catalog_fields' AND key = asked.key AND status = 'active' LIMIT 1))
      FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS asked (of, key, place)
      ORDER BY asked.place";
+=======
+/// `resolveActiveCatalogId`
+pub const BLUEPRINT: &str = "SELECT blueprint_id FROM catalog_blueprints
+     WHERE key = $1 AND status = 'active' LIMIT 1";
+pub const CATEGORY: &str = "SELECT category_id FROM catalog_categories
+     WHERE key = $1 AND status = 'active' LIMIT 1";
+pub const FIELD: &str = "SELECT field_id FROM catalog_fields
+     WHERE key = $1 AND status = 'active' LIMIT 1";
+>>>>>>> 98b2bba98d
 
 const OPERATION: &str = "SELECT gen_random_uuid()::text";
 /// The lock an append takes on what a repricing request may have reserved. A step takes it before
@@ -348,6 +362,38 @@ fn decided(write: &Write) -> Result<Vec<Decided>, Error> {
     events.collect()
 }
 
+/// A row of `ATTRIBUTED`.
+pub fn attributes(row: &tokio_postgres::Row) -> Result<(String, Value), Error> {
+    let attributes: Option<Value> = get(row, 1)?;
+    Ok((get(row, 0)?, attributes.unwrap_or_else(|| json!({}))))
+}
+
+/// A row of `PRINTS`.
+pub fn print(row: &tokio_postgres::Row) -> Result<Print, Error> {
+    let art: Option<Value> = get(row, 3)?;
+    Ok(Print {
+        item: get(row, 0)?,
+        items: get(row, 1)?,
+        links: get(row, 2)?,
+        art: art.unwrap_or_default(),
+    })
+}
+
+/// A row of `VERSIONS`.
+pub fn version<E: From<Refusal> + From<Error>>(row: &tokio_postgres::Row) -> Result<Version, E> {
+    Ok(Version::read(Row {
+        provider: get(row, 0)?,
+        key: get(row, 1)?,
+        version: get(row, 2)?,
+        unit: get(row, 3)?,
+        lifecycle: get(row, 4)?,
+        is_active: get(row, 5)?,
+        profile: get(row, 6)?,
+        contract_unit: get(row, 7)?,
+        seal: get(row, 8)?,
+    })?)
+}
+
 impl Asks for Catalog<'_, '_> {
     type Error = Fault;
 
@@ -387,12 +433,17 @@ impl Records for Catalog<'_, '_> {
         open: bool,
     ) -> Result<Vec<(String, Value)>, Fault> {
         let binds: [&(dyn ToSql + Sync); 4] = [&of, &attribute, &value, &open];
+<<<<<<< trial/detach-round-trips
         let rows = self.read(ATTRIBUTED, &binds).await?;
         let read = |row| {
             let attributes: Option<Value> = get(row, 1)?;
             Ok((get(row, 0)?, attributes.unwrap_or_else(|| json!({}))))
         };
         let read: Result<_, Error> = rows.iter().map(read).collect();
+=======
+        let rows = self.handler.rows(ATTRIBUTED, &binds).await?;
+        let read: Result<_, Error> = rows.iter().map(attributes).collect();
+>>>>>>> 98b2bba98d
         Ok(read?)
     }
 
@@ -488,6 +539,7 @@ impl Items for Catalog<'_, '_> {
             art,
         } = asked;
         let binds: [&(dyn ToSql + Sync); 5] = [&items, &provider, &item, &link, &art];
+<<<<<<< trial/detach-round-trips
         let rows = self.read(PRINTS, &binds).await?;
         let read = |row| {
             let art: Option<Value> = get(row, 3)?;
@@ -499,6 +551,10 @@ impl Items for Catalog<'_, '_> {
             })
         };
         let read: Result<_, Error> = rows.iter().map(read).collect();
+=======
+        let rows = self.handler.rows(PRINTS, &binds).await?;
+        let read: Result<_, Error> = rows.iter().map(print).collect();
+>>>>>>> 98b2bba98d
         Ok(read?)
     }
 }
@@ -529,6 +585,7 @@ impl Store for Catalog<'_, '_> {
     }
 
     async fn versions(&mut self, provider: &str) -> Result<Vec<Version>, Fault> {
+<<<<<<< trial/detach-round-trips
         let rows = self.read(VERSIONS, &[&small(provider)]).await?;
         let mut versions = Vec::new();
         for row in &rows {
@@ -545,6 +602,10 @@ impl Store for Catalog<'_, '_> {
             })?);
         }
         Ok(versions)
+=======
+        let rows = self.handler.rows(VERSIONS, &[&small(provider)]).await?;
+        rows.iter().map(version).collect()
+>>>>>>> 98b2bba98d
     }
 
     async fn hold(&mut self) -> Result<(), Fault> {

@@ -87,6 +87,10 @@ pub mod requests {
     pub use crate::{
         Stop,
         command::not_stored,
+        impact::Scope,
+        imports::reapplying,
+        item::is_truthy,
+        review_jobs::{Asked, Reapplied, named, promote, scope},
         sent::{any, id},
     };
 }

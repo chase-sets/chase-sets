@@ -19,6 +19,7 @@ pub mod mapping;
 pub mod operator;
 pub mod pictures;
 pub mod plan;
+pub mod preview;
 pub mod profile;
 pub mod reference;
 pub mod rollout;

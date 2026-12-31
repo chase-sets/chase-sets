@@ -1,0 +1,25 @@
+import type { Subject } from "./bench";
+import { seedPromotions } from "./catalog-promotion-fixtures";
+
+/** The routes that preview a promotion of many and leave it to the workers. They ask much, and change no history. */
+export const catalogBulkPromotions: Subject = {
+  context: "catalog",
+  mount: "catalog-promotions",
+  // Some of the Catalog's projections ask there which requests rest on what an item is in.
+  others: ["marketplace"],
+  grants: {
+    catalog: [
+      `SELECT ON catalog_blueprints, catalog_categories, catalog_fields, catalog_display_templates,
+        catalog_reference_types, catalog_reference_records, catalog_items, catalog_item_aliases,
+        catalog_reference_record_aliases, catalog_scope_records, catalog_external_catalog_item_references,
+        catalog_external_product_references, catalog_provider_integration_profile_versions, event_store_events,
+        event_store_streams`,
+      // The lock on what is promoted asks for more than the right to read it.
+      "SELECT, UPDATE ON catalog_source_observations",
+      `SELECT, INSERT ON catalog_source_observation_bulk_review_jobs, catalog_source_observation_bulk_review_job_events,
+        catalog_source_observation_bulk_review_work_units, catalog_source_observation_integration_durable_jobs,
+        catalog_source_observation_integration_job_events, catalog_source_observation_integration_work_units`,
+    ],
+  },
+  seed: seedPromotions,
+};

@@ -7,6 +7,7 @@ import { isSourceObservationIntegrationJobLifecycleCommandError } from "../runti
 import { CatalogSyncCreditLimitRequiredError } from "../source-observation-catalog-sync-run-runtime";
 import {
   isIntegrationJobValidationError,
+  namesReapplyObservations,
   parseCatalogSyncScope,
   parseIntegrationJobScope,
   parseReapplyProfileMode,
@@ -48,10 +49,22 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
       );
     }
     const action: SourceObservationIntegrationJobAction = actionValue;
+    const scope = parseIntegrationJobScope(body.scope);
+    if (action === "reapply" && !namesReapplyObservations(scope)) {
+      return c.json(
+        {
+          error: {
+            code: "selection_required",
+            message: t("catalog.features.sourceObservations.api.route.reapply.requires.selection.or.scope"),
+          },
+        },
+        400,
+      );
+    }
 
     const jobInput = {
       action,
-      scope: parseIntegrationJobScope(body.scope),
+      scope,
       ...(action === "reapply" ? { reapplyProfileMode: parseReapplyProfileMode(body.reapplyProfileMode) } : {}),
       context: c.get("context"),
     };
