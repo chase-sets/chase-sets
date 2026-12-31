@@ -44,6 +44,7 @@ pub struct Member<'a> {
     pub(super) reaction: bool,
     pub(super) signals: bool,
     pub(crate) asks: bool,
+    pub(crate) independent: bool,
     pub(super) terminals: Terminals,
     handlers: &'a dyn Handles,
 }
@@ -58,8 +59,17 @@ impl<'a> Member<'a> {
             reaction: P::REACTION,
             signals: P::SIGNALS,
             asks: P::ASKS,
+            independent: false,
             terminals: P::TERMINALS,
             handlers: projection,
+        }
+    }
+
+    /// One of a group of several, whose sources may be independent of each other.
+    pub(super) fn of_group<P: Projection>(projection: &'a P) -> Self {
+        Self {
+            independent: P::INDEPENDENT,
+            ..Self::of(projection)
         }
     }
 

@@ -10,7 +10,7 @@ import {
   catalogCatalogItemSchemaMigrations,
   catalogCatalogItemSchemaSql,
 } from "../../features/catalog-items/read-model/schema";
-import { catalogCategorySchemaSql } from "../../features/categories/read-model/schema";
+import { catalogCategorySchemaMigrations, catalogCategorySchemaSql } from "../../features/categories/read-model/schema";
 import { catalogComponentSchemaSql } from "../../features/components/read-model/schema";
 import {
   catalogDimensionSchemaMigrations,
@@ -95,6 +95,7 @@ export const catalogAuthoringSchemaSql = [
 ].join("\n\n");
 
 export const catalogAuthoringSchemaMigrations = [
+  ...catalogCategorySchemaMigrations,
   ...catalogCountHistorySchemaMigrations,
   ...catalogCountUsageAuthoritySchemaMigrations,
   ...countCaptureSchemaMigrations,

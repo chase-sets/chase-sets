@@ -47,6 +47,8 @@ export async function guests(bench: Bench) {
     ["an empty guest", { [guestHeader]: "" }],
     ["a guest of another kind", { [guestHeader]: "guest_1" }],
     ["a guest in capitals", { [guestHeader]: "ANON_1" }],
+    ["a guest without a name", { [guestHeader]: "anon_" }],
+    ["a guest whose name is a space", { [guestHeader]: "anon_ 1" }],
   ] as const)
     await compare.same(`kept by ${name}`, 400, at(path, "nobody", { method: "POST", headers, body: kept() }));
 

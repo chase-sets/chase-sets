@@ -239,7 +239,7 @@ async function progress(db: PgQueryable) {
 async function rows(db: PgQueryable) {
   return (
     await db.query(
-      "SELECT category_id,key,name_i18n::text AS name_i18n,name,description_i18n::text AS description_i18n,description,status,parent_category_id,display_order,updated_at::text AS updated_at FROM catalog_categories ORDER BY category_id",
+      "SELECT category_id,key,name_i18n::text AS name_i18n,name,description_i18n::text AS description_i18n,description,status,parent_category_id,display_order,marketplace_facts::text AS marketplace_facts,updated_at::text AS updated_at FROM catalog_categories ORDER BY category_id",
     )
   ).rows;
 }
@@ -471,6 +471,34 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
+        // What is said of a category for marketplaces: named and then left alone,
+        // cleared, and in shapes no command writes. The replays below go over them.
+        const game = { ebay: { gameName: "Flesh and Blood" } };
+        await create("m_named", { marketplaceFacts: game });
+        await revise("m_named", { displayOrder: 4 });
+        await create("m_cleared", { marketplaceFacts: game });
+        await revise("m_cleared", { marketplaceFacts: {} });
+        await create("m_none", { marketplaceFacts: null });
+        await revise("m_none", { marketplaceFacts: { ebay: { gameName: 7 }, other: [1, "x"] } });
+        await create("m_odd", { marketplaceFacts: ["x", { a: null }] });
+        await revise("m_odd", { marketplaceFacts: null });
+        await create("m_text", { marketplaceFacts: "x" });
+        note("m", await probe());
+        await ts();
+        await parity();
+        expect(
+          (await rows(native))
+            .filter((r) => String(r.category_id).startsWith("m_"))
+            .map((r) => [r.category_id, r.marketplace_facts]),
+        ).toEqual([
+          ["m_cleared", "{}"],
+          ["m_named", '{"ebay": {"gameName": "Flesh and Blood"}}'],
+          ["m_none", '{"ebay": {"gameName": 7}, "other": [1, "x"]}'],
+          ["m_odd", "null"],
+          ["m_text", '"x"'],
+        ]);
+        console.info("m: marketplace facts kept, cleared, left alone and in shapes no command writes");
+
         // A lost recovery marker makes the native step replay over the kept
         // rows (the group owns no tables, so its reset clears none) and settle
         // revision 1, as the incumbent's own sync does on its target.
@@ -607,25 +635,26 @@ const RECEIPTS = [
   "a=applied 10 8",
   "b-incumbent=1",
   "b-native=applied 12 1",
+  "m=applied 21 9",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 12 0",
+  "f-after=applied 21 0",
   "g-steps=reset,completed",
-  "g-after=applied 12 0",
+  "g-after=applied 21 0",
   // Two throws, four rejections, the revision q1 defers and c_b's change.
-  "d=applied 20 8",
+  "d=applied 29 8",
   'd-blocked=[["catalog.category-q1",1],["catalog.category-q3",0],["catalog.category-q4",0],["catalog.category-q5",0],["catalog.category-q6",0],["catalog.categoryx-q2",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 21 0",
+  "c-resume=applied 30 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 22 0",
+  "o-resume=applied 31 0",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'catalog.catalog-category-projection' cannot complete rebuild with blocked streams.",
 ];

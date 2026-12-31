@@ -1346,6 +1346,9 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
     let (_, authenticity) = screen.authenticity();
     let offer = preview.and_then(|p| p.authenticity_check_offer.as_ref());
     let started = screen.session.payment_id.is_some();
+    // What the started payment was charged, so that the lines still add up to its total.
+    let charged = screen.recorded_payment.as_ref().and_then(|p| p.marketplace_checkout_fee_amount.as_deref());
+    let charged = charged.filter(|fee| platform::money::cents(fee).is_some_and(|c| c > 0));
     let pending = !screen.offer && screen.quoted_total().is_none() && screen.recorded_payment.is_none();
     let intent = screen.offer;
     // The fee and the wallet's part have the names the cart and the payment give them.
@@ -1413,6 +1416,12 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
                                 None => { {t.page_calculated_before_payment()} }
                             }
                         </dd>
+                    </div>
+                }
+                if let Some(fee) = charged {
+                    <div>
+                        <dt>{names.cart_fee()}</dt>
+                        <dd data-fee>{money(t, fee)}</dd>
                     </div>
                 }
                 if let Some(o) = offer.filter(|_| authenticity) {

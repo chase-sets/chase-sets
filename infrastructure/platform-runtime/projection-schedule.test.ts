@@ -96,6 +96,7 @@ describe("the schedule", () => {
   function scheduling(
     hold: SchedulePort["hold"] = async () => () => {},
     attest: SchedulePort["attest"] = async () => LINE,
+    turns?: "small",
   ) {
     vi.useFakeTimers({ now: 0 });
     const connections: {
@@ -128,6 +129,7 @@ describe("the schedule", () => {
       port,
       fingerprint: LINE,
       pollIntervalMs: 250,
+      ...(turns ? { turns } : {}),
       now: () => Date.now(),
       ...input,
     });
@@ -154,14 +156,15 @@ describe("the schedule", () => {
     expect(connections[0]!.lines.map((line) => JSON.parse(line))).toEqual([
       expect.objectContaining({ group: "one", cascadeBudgets: [0], status: status("p") }),
       expect.objectContaining({ group: "two", cascadeBudgets: [0, 0] }),
-      { start: { pollMs: 250 } },
+      { start: { pollMs: 250, turns: "one" } },
     ]);
     expect(onConnection.mock.calls).toEqual([["started"]]);
     const told = status("p", ["catalog"], { blockedStreamCount: 2 });
     say({ event: "status", group: "one", status: told });
     say({ event: "completed", group: "one" });
     expect(one.onStatus.mock.calls).toEqual([[told]]);
-    expect(one.onPass.mock.calls).toEqual([["completed"]]);
+    // The alert sees by them that a source of a group whose pass completed is stuck.
+    expect(one.onPass.mock.calls).toEqual([["completed", told.subscriptions]]);
     // Until the host has read it, the group is where this worker last saw it.
     const second = status("q", ["catalog", "ordering"]);
     say({ event: "failed", group: "two", stage: "run", cause: "refused", code: null });
@@ -187,7 +190,7 @@ describe("the schedule", () => {
     const { one, say } = await started();
     say({ event: "completed", group: "one" });
     say({ event: "failed", group: "one", stage: "readiness", cause: "deadline", code: null });
-    expect(one.onPass.mock.calls).toEqual([["completed"]]);
+    expect(one.onPass.mock.calls).toEqual([["completed", expect.anything()]]);
     expect(one.onFailure.mock.calls).toEqual([[{ stage: "readiness", cause: "deadline" }]]);
   });
 
@@ -228,9 +231,9 @@ describe("the schedule", () => {
 
   it("hangs up on a host that has gone silent, reports the group it was at and connects again", async () => {
     const { connections, one, two, say, onConnection } = await started();
-    say({ event: "turn", group: "one" });
-    say({ event: "turn" });
-    say({ event: "turn", group: "two" });
+    say({ event: "turn", group: "one", over: false });
+    say({ event: "turn", group: "two", over: false });
+    say({ event: "turn", group: "one", over: true });
     await vi.advanceTimersByTimeAsync(120_000);
     expect(connections[0]!.told).toEqual([]);
     await vi.advanceTimersByTimeAsync(30_000);
@@ -246,6 +249,27 @@ describe("the schedule", () => {
     // A host that is started again is no failure of the groups it had not begun.
     expect(two.onFailure).toHaveBeenCalledTimes(1);
     expect(one.onFailure).not.toHaveBeenCalled();
+  });
+
+  it("reports both groups a host was at when it ended, and hangs up on a turn it does not know", async () => {
+    const { connections, one, two, say } = await started();
+    say({ event: "turn", group: "one", over: false });
+    say({ event: "turn", group: "two", over: false });
+    connections[0]!.end();
+    await vi.advanceTimersByTimeAsync(1_000);
+    for (const group of [one, two]) expect(group.onFailure.mock.calls).toEqual([[{ stage: "run", cause: "host" }]]);
+    connections[1]!.say("started");
+    connections[1]!.say({ event: "turn", group: "one" });
+    expect(connections[1]!.told).toEqual(["kill"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(one.onFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the host give a second turn only when told to", () => {
+    const { schedule, connections, reports } = scheduling(undefined, undefined, "small");
+    schedule.pump("one", { dispatch: dispatch("p"), ...reports() });
+    schedule.start();
+    expect(JSON.parse(connections[0]!.lines.at(-1)!)).toEqual({ start: { pollMs: 250, turns: "small" } });
   });
 
   it("connects ever less often to a host that does not answer, then at once again", async () => {
@@ -369,7 +393,7 @@ describe("the schedule", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(connections[0]!.told).toEqual(["stop", "stop"]);
     say({ event: "completed", group: "one" });
-    expect(one.onPass.mock.calls).toEqual([["completed"]]);
+    expect(one.onPass.mock.calls).toEqual([["completed", expect.anything()]]);
     expect(stopped[0]).not.toHaveBeenCalled();
     connections[0]!.end();
     await vi.advanceTimersByTimeAsync(0);

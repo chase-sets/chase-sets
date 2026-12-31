@@ -1776,14 +1776,23 @@ fn checkout_sessions(
         return Some(match payment {
             "pay_1" | "pay_mismatch" => Json(json!({
                 "payment_id": "pay_1", "amount": "638.83", "currency_code": "usd", "status": "pending-confirmation",
+                "marketplace_checkout_fee_amount": "18.83",
             }))
             .into_response(),
             "pay_down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             "pay_captured" | "pay_cancelled" | "pay_failed" | "pay_refunded" | "pay_partially-refunded" | "pay_disputed" => {
-                Json(json!({
+                let mut summary = json!({
                     "payment_id": payment, "amount": "638.83", "currency_code": "usd", "status": payment.trim_start_matches("pay_"),
-                }))
-                .into_response()
+                    "marketplace_checkout_fee_amount": "18.83",
+                });
+                // No fee, one from before Payments told Checkout, and a server that does not send it.
+                match payment {
+                    "pay_refunded" => summary["marketplace_checkout_fee_amount"] = json!("0.00"),
+                    "pay_failed" => summary["marketplace_checkout_fee_amount"] = json!(null),
+                    "pay_cancelled" => drop(summary.as_object_mut().unwrap().remove("marketplace_checkout_fee_amount")),
+                    _ => {}
+                }
+                Json(summary).into_response()
             }
             "pay_unknown" => Json(json!({
                 "payment_id": "pay_unknown", "amount": "638.83", "currency_code": "usd", "status": "not-recognized",
@@ -18457,11 +18466,13 @@ async fn a_guests_draft_is_claimed_into_the_form_and_one_it_cannot_claim_says_so
     let sent = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.starts_with(CLAIMS)).cloned().expect("the claim");
     assert_eq!(sent.headers["x-marketplace-anonymous-listing-draft-id"], "anon_cmd_1");
     assert!(html.contains(r#"value="45.00""#) && text(&html).contains("Twilight Masquerade Elite Trainer Box"), "{html}");
-    // Without the guest's owner nothing is asked.
-    let (status, _, html) = pilot.send(claim("other=1")).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.starts_with(CLAIMS)).count(), 1);
-    assert!(!html.contains(r#"value="45.00""#), "{html}");
+    // Without the guest's owner nothing is asked, and the prefix alone names no guest.
+    for cookie in ["other=1", "chase_sets_anonymous_listing_drafts=anon_"] {
+        let (status, _, html) = pilot.send(claim(cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{cookie}");
+        assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.starts_with(CLAIMS)).count(), 1, "{cookie}");
+        assert!(!html.contains(r#"value="45.00""#), "{html}");
+    }
 }
 
 #[tokio::test]
@@ -25661,7 +25672,9 @@ async fn a_started_checkout_uses_only_its_recorded_payment_even_if_the_method_or
         let page = text(&html);
         assert!(page.contains("Payment total $638.83") && !page.contains("$623.12"));
         assert!(page.contains("Continue to payment"));
-        assert!(!html.contains("data-fee") && !html.contains("data-commit="));
+        // The fee that payment was charged, not the one the other method would cost.
+        assert!(page.contains("Marketplace Checkout Fee $18.83 Payment total $638.83"), "{page}");
+        assert!(!html.contains("data-commit="));
     }
     for id in ["chk_paydown", "chk_paymismatch", "chk_payunknown"] {
         for suffix in ["", "/confirmation"] {
@@ -25687,6 +25700,8 @@ async fn a_started_checkout_uses_only_its_recorded_payment_even_if_the_method_or
             assert_eq!(status, StatusCode::OK);
             let page = text(&html);
             assert!(page.contains(label) && page.contains("Payment total $638.83"), "{url}: {page}");
+            let fee = suffix.is_empty() && !matches!(state, "failed" | "cancelled" | "refunded");
+            assert_eq!(page.contains("Marketplace Checkout Fee"), fee, "{url}: {page}");
             assert!(page.contains("View payment") && html.contains(&format!(r#"href="/account/payments/pay_{state}""#)));
             if !suffix.is_empty() {
                 assert!(page.contains("Order status Order created"), "{url}: {page}");

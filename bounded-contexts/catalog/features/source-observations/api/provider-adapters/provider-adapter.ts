@@ -30,6 +30,8 @@ export type ProviderOptionQueryInput = Readonly<{
   parentValues?: Readonly<Record<string, string>>;
   /** False when the caller owns persistence of the completed option observation. */
   cacheObservation?: boolean;
+  /** Given by an import, which can wait for a provider that cannot answer just now. Called while it waits. */
+  onWaiting?: () => void | Promise<void>;
 }>;
 
 /**

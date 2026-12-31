@@ -341,8 +341,8 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       ],
       ["infrastructure/event-core-postgres/projection-store.ts", 358, "config.db"],
       ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 158, "deps.db"],
-      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 401, "options.auth.db"],
-      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235, "db"],
+      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 445, "options.auth.db"],
+      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 238, "db"],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35, "db"],
       ["infrastructure/event-core-postgres/postgres-db-test-support.ts", 24, "adminPool"],
       ["bounded-contexts/catalog/features/catalog-items/read-model/projection.ts", 28, "projectionDb"],
@@ -351,7 +351,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
         38,
         "resolveProjectionDb(context, db)",
       ],
-      ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 95, "db"],
+      ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 96, "db"],
       ["bounded-contexts/discovery/features/search/read-model/market-signals.ts", 92, "db"],
       [fixtureFile, 29, "db"],
       [fixtureFile, 33, "db"],
@@ -389,7 +389,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const cases = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 242],
-      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235],
+      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 238],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35],
       [fixtureFile, 29],
       [fixtureFile, 37],
@@ -466,7 +466,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     for (const [file, line, outcome] of expectations) {
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe(outcome);
     }
-    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 931)?.outcome).toBe("not-sql");
+    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 991)?.outcome).toBe("not-sql");
     expect(callAt(result, "bounded-contexts/customer-feedback/features/attention/api/route.ts", 64)?.outcome).toBe(
       "not-sql",
     );

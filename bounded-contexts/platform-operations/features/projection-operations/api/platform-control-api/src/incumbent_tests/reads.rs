@@ -242,7 +242,7 @@ fn the_typescript_of_the_reads_is_the_one_this_follows() {
             QUEUE_ROUTE,
             "const QUEUE_READ_LIMIT",
             "",
-            0x0686_ddb7_f125_3d61,
+            0x1768_30a0_74bc_3198,
         ),
         (
             QUEUE,
@@ -254,19 +254,25 @@ fn the_typescript_of_the_reads_is_the_one_this_follows() {
             QUEUE_ORDER,
             "export const OPERATIONS_ATTENTION_SEVERITY_RANK",
             "",
-            0x2390_0ce4_897b_be4f,
+            0x84aa_14e7_1459_13df,
         ),
         (
             QUEUE_SOURCES,
             "export function canViewOperationsAttentionSource(",
             "",
-            0x04b6_4779_b0e2_a22d,
+            0xeb02_28ff_ca50_3782,
         ),
         (
             LATE,
             "function listOrdersPastPaymentDeadline(",
             "\n}\n",
             0x2863_717b_75aa_e529,
+        ),
+        (
+            LATE,
+            "function listOrdersHeldAfterLostDispute(",
+            "\n}\n",
+            0x9f02_6dc8_ad9b_83cd,
         ),
         (FRAUD, "const fraudSignalKinds", "", 0xc413_fcb9_685c_2b51),
     ];

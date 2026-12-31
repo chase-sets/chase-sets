@@ -1,12 +1,17 @@
 //! How a provider's pages are read. A list that cannot be read gives the text its run
 //! then records, which never quotes the answer.
 use crate::sources::Source;
+use chase_sets_projection_runner::time::{Parsed, parse};
 use reqwest::{
     Client, Response, Url,
-    header::{ACCEPT, HeaderMap, HeaderValue},
+    header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER},
     redirect::Policy,
 };
-use std::{error::Error, io, time::Duration};
+use std::{
+    error::Error,
+    io,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tokio::{
     task::JoinSet,
     time::{Instant, timeout, timeout_at},
@@ -52,7 +57,8 @@ pub enum Unread {
     /// It is not asked for at a plain HTTPS address, or not where these may be asked.
     Unasked,
     Unreached(Option<&'static str>),
-    Refused(u16),
+    /// The status, and how long the provider asks to be left alone.
+    Refused(u16, Duration),
     /// It stopped before its end. The status is the one it began with.
     Cut(u16, Option<&'static str>),
     /// It is longer than is read of it.
@@ -122,7 +128,7 @@ impl Providers {
         read.map(|(_, body)| body).map_err(|unread| match unread {
             Unread::Unasked => source.unasked(),
             Unread::Unreached(code) => source.unreached(code),
-            Unread::Refused(status) => source.refused(status, url),
+            Unread::Refused(status, _) => source.refused(status, url),
             Unread::Cut(_, code) => source.cut(code),
             Unread::Endless => source.endless(),
             Unread::Late => source.late(limit),
@@ -203,7 +209,8 @@ impl Providers {
         if answer.status().is_success() {
             Ok(answer)
         } else {
-            Err(Unread::Refused(answer.status().as_u16()))
+            let pause = asked_pause(answer.headers());
+            Err(Unread::Refused(answer.status().as_u16(), pause))
         }
     }
 }
@@ -218,6 +225,35 @@ async fn body(mut answer: Response, longest: usize) -> Result<Vec<u8>, Unread> {
             Ok(None) => return Ok(body),
             Err(error) => return Err(Unread::Cut(status, code(&error))),
         }
+    }
+}
+
+/// `Retry-After`, a number of seconds or a date. No time for what says neither.
+fn asked_pause(headers: &HeaderMap) -> Duration {
+    let said = headers.get(RETRY_AFTER).and_then(|said| said.to_str().ok());
+    let said = said.unwrap_or_default().trim();
+    if !said.is_empty() && said.bytes().all(|sign| sign.is_ascii_digit()) {
+        return Duration::from_secs(said.parse().unwrap_or(u64::MAX));
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    date(said)
+        .unwrap_or_default()
+        .saturating_sub(now.unwrap_or_default())
+}
+
+/// The time since 1970 of a date as HTTP writes it, `Sun, 06 Nov 1994 08:49:37 GMT`.
+fn date(said: &str) -> Option<Duration> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let parts: Vec<&str> = said.split(' ').collect();
+    let [_, day, month, year, time, "GMT"] = parts[..] else {
+        return None;
+    };
+    let month = 1 + MONTHS.iter().position(|name| *name == month)?;
+    match parse(&format!("{year}-{month:02}-{day}T{time}Z")) {
+        Parsed::Ms(ms) => u64::try_from(ms).ok().map(Duration::from_millis),
+        Parsed::NaN | Parsed::Unknown => None,
     }
 }
 

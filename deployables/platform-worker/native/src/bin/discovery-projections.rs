@@ -32,7 +32,7 @@ use chase_sets_projection_runner::{
     },
 };
 use chase_sets_projection_schedule::{
-    admission::{Admission, Leases},
+    admission::{Admission, LONGEST_PASS, Leases},
     postgres::{Context, Control, Databases},
 };
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
@@ -182,11 +182,13 @@ fn members_line(members: &[MemberPass], processed: bool) -> String {
 }
 
 /// One pass of a multi-source group: `applied <owner> <token> <n>` and each of
-/// the n members that ran, in member order.
+/// the n members that ran, in member order. It begins with `waiting` when an event
+/// of one of them waits for another projection.
 impl Line for GroupApplied {
     fn line(self) -> String {
         format!(
-            "applied {} {} {}{}\n",
+            "{} {} {} {}{}\n",
+            if self.waits { "waiting" } else { "applied" },
             self.owner_id,
             self.fencing_token,
             self.members.len(),
@@ -286,10 +288,12 @@ fn reply<T: Line>(result: Result<Option<T>, Error>) -> String {
     }
 }
 
-/// A pass whose time ran out gave its lease back: only its own group waits.
+/// A pass whose time ran out gave its lease back: only its own group waits. One that
+/// ended at an event that waits for another projection did not fail either.
 fn failure(error: Error) -> &'static str {
     match error {
         Error::Overrun => "overrun\n",
+        Error::Waiting => "waiting\n",
         _ => "failed\n",
     }
 }
@@ -986,7 +990,7 @@ fn owner_id(projection: &str) -> Result<String, ()> {
 
 /// The outer deadline for one fenced pass. The runners' own connect, lease and
 /// pass deadlines fire first; reaching this one counts as an uncertain drain.
-const PASS_LIMIT: Duration = Duration::from_secs(75);
+const PASS_LIMIT: Duration = LONGEST_PASS;
 /// What the host may take after its last passes to give back the claims its lanes
 /// kept for a next one. The worker gives it 85 s in all.
 const GIVE_BACK_LIMIT: Duration = Duration::from_secs(5);

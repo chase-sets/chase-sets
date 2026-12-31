@@ -17,8 +17,8 @@ pub enum Asked {
         cascade_budgets: Vec<u64>,
         status: Value,
     },
-    /// Every group has been named.
-    Start { poll: Duration },
+    /// Every group has been named. `beside`: a small one may have its turn beside another.
+    Start { poll: Duration, beside: bool },
 }
 
 /// None: not a line this build knows.
@@ -28,6 +28,11 @@ pub fn asked(line: &str) -> Option<Asked> {
         let poll = start.get("pollMs")?.as_u64().filter(|ms| *ms > 0)?;
         return Some(Asked::Start {
             poll: Duration::from_millis(poll),
+            beside: match start.get("turns")?.as_str()? {
+                "one" => false,
+                "small" => true,
+                _ => return None,
+            },
         });
     }
     let budgets = line.get("cascadeBudgets")?.as_array()?;
@@ -60,7 +65,11 @@ pub fn scheduled(
         member.cascade_budget = *budget;
     }
     let template = Template::new(&group, status)?;
-    Some(Scheduled { group, template })
+    Some(Scheduled {
+        group,
+        template,
+        share: None,
+    })
 }
 
 /// One line for the worker. `names`: the groups', by index.
@@ -96,13 +105,10 @@ pub fn told(event: &Event, names: &[String]) -> String {
     line.to_string() + "\n"
 }
 
-/// The group whose pass or recovery step begins, or that the one under way has ended. It
-/// says which group a host was at that ended without another word.
-pub fn turn(group: Option<&str>) -> String {
-    let line = match group {
-        Some(group) => json!({ "event": "turn", "group": group }),
-        None => json!({ "event": "turn" }),
-    };
+/// The group whose pass or recovery step begins, or has ended. It says which groups a host
+/// was at that ended without another word.
+pub fn turn(group: &str, over: bool) -> String {
+    let line = json!({ "event": "turn", "group": group, "over": over });
     line.to_string() + "\n"
 }
 
@@ -130,12 +136,14 @@ pub fn refused(refused: &[(&str, Cause)]) -> String {
 }
 
 /// The reply to `<group>.run`: `applied <owner> <token> <checkpoint> <processed>`, or with
-/// the count of members that ran before their pairs when the group has several.
+/// the count of members that ran before their pairs when the group has several. It is
+/// `waiting` in place of `applied` when an event of one of them waits for another projection.
 pub fn run_reply(reply: &str, members: usize) -> RunReply {
     match reply {
         "contended\n" => RunReply::Contended,
         "failed\n" => RunReply::Failed(Cause::Refused),
         "overrun\n" => RunReply::Failed(Cause::Overrun),
+        "waiting\n" => RunReply::Failed(Cause::Waiting),
         "refused\n" => RunReply::Failed(Cause::NotRun),
         _ => applied(reply, members).map_or(RunReply::Failed(Cause::Host), RunReply::Ran),
     }
@@ -143,7 +151,7 @@ pub fn run_reply(reply: &str, members: usize) -> RunReply {
 
 fn applied(reply: &str, members: usize) -> Option<Ran> {
     let words: Vec<&str> = reply.strip_suffix('\n')?.split(' ').collect();
-    let ["applied", owner, token, rest @ ..] = words.as_slice() else {
+    let [word @ ("applied" | "waiting"), owner, token, rest @ ..] = words.as_slice() else {
         return None;
     };
     let pairs = if members == 1 {
@@ -172,6 +180,7 @@ fn applied(reply: &str, members: usize) -> Option<Ran> {
         owner: (*owner).into(),
         token: token.parse().ok()?,
         members: ran,
+        waits: *word == "waiting",
     })
 }
 
@@ -182,6 +191,7 @@ pub fn step_reply(reply: &str) -> StepReply {
         "contended\n" => return StepReply::Contended,
         "failed\n" => return StepReply::Failed(Cause::Refused),
         "overrun\n" => return StepReply::Failed(Cause::Overrun),
+        "waiting\n" => return StepReply::Failed(Cause::Waiting),
         "refused\n" => return StepReply::Failed(Cause::NotRun),
         _ => {}
     }

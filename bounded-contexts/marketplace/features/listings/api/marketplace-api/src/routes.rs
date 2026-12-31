@@ -473,6 +473,7 @@ pub static CONTEXT: Context = Context {
             "marketplace-seller-metrics-shipment-source-projection": "fulfillment" "v1";
             "marketplace-seller-metrics-support-source-projection": "platform-operations" "v2";
             "marketplace-channel-sale-quantity-reaction": "inventory" "v2";
+            "marketplace-seller-metrics-payment-dispute-source-projection": "payments" "v1";
             "marketplace.buyer-payment-instrument-projection": "payments" "v1";
             "marketplace.offer-payment-authorization-projection": "marketplace" "v1";
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
@@ -1334,8 +1335,10 @@ mod tests {
             let code = told(&guest, "192.0.2.1").await;
             assert_eq!(code, "listing_price_currency_invalid");
             // One who is not named is not counted.
-            let code = told("somebody", "192.0.2.1").await;
-            assert_eq!(code, "anonymous_listing_draft_required");
+            for nobody in ["somebody", "anon_", " anon_ "] {
+                let code = told(nobody, "192.0.2.1").await;
+                assert_eq!(code, "anonymous_listing_draft_required");
+            }
         }
         let code = told("anon_1", "192.0.2.1").await;
         assert_eq!(code, "anonymous_request_rate_limited");
@@ -1366,7 +1369,9 @@ mod tests {
             let named = format!(" anon_{visitor} ");
             assert_eq!(told(&named, one).await, "validation_failed");
             // One who is not named is not counted.
-            assert_eq!(told("somebody", one).await, "reporter_required");
+            for nobody in ["somebody", "anon_", " anon_ "] {
+                assert_eq!(told(nobody, one).await, "reporter_required");
+            }
         }
         assert_eq!(told("anon_9", one).await, "rate_limited");
         assert_eq!(told("anon_0", other).await, "validation_failed");

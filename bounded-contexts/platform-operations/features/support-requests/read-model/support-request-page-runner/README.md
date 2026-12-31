@@ -147,6 +147,12 @@ A case with an error is named in `failed` and holds up no other. One that somebo
 between its read and its append is left for the next pass. A pass in which every case it
 looked at failed is not recorded as completed, as the incumbent's job then fails.
 
+While a dispute of the payment holds an order that was not sent, the seller's time to answer
+stands still. `src/clock.rs` holds the incumbent's statement for it, which the lists of
+silent sellers, late answers and reminders use. A case then falls due later by as long as the
+dispute lasted, and not at all while it is open or once it was lost. The lists keep the order
+of the stored times.
+
 The last two lists leave a case with a remedy alone, and one whose remedy support is
 still deciding on: its refund goes with the remedy.
 
@@ -193,6 +199,7 @@ them are more stuck cases than a page before one that can move, times that diffe
 microseconds or not at all, and cases that cannot be read.
 
 The target role needs SELECT on `support_request_pages`,
+`support_payment_dispute_sources`, `support_order_sources`, `support_shipment_sources`,
 `support_return_label_sources`, `support_order_refund_sources`,
 `support_order_refund_payments`, `event_projection_group_generations`,
 `event_subscription_checkpoints`, `event_subscription_applications`,

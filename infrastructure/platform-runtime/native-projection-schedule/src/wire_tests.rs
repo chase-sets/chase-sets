@@ -20,6 +20,12 @@ fn a_reply_names_each_member_that_ran() {
         panic!("three members");
     };
     assert_eq!(ran.members, [pass(12, 3), pass(9, 0), None]);
+    assert!(!ran.waits);
+    let RunReply::Ran(ran) = run_reply("waiting native-x-1 5 2 12 0 9 4\n", 2) else {
+        panic!("two members");
+    };
+    assert_eq!(ran.members, [pass(12, 0), pass(9, 4)]);
+    assert!(ran.waits);
 }
 
 #[test]
@@ -31,6 +37,7 @@ fn a_reply_that_is_not_whole_is_no_pass() {
         "applied native-x-1 five 12 3\n",
         "applied native-x-1 5 12 3 9 0\n",
         "applied native-x-1 5 12 -3\n",
+        "waits native-x-1 5 12 3\n",
         "recovery native-x-1 5 current\n",
     ] {
         let read = run_reply(reply, 1);
@@ -56,6 +63,10 @@ fn a_reply_that_is_not_whole_is_no_pass() {
     assert!(matches!(
         run_reply("overrun\n", 1),
         RunReply::Failed(Cause::Overrun)
+    ));
+    assert!(matches!(
+        run_reply("waiting\n", 1),
+        RunReply::Failed(Cause::Waiting)
     ));
 }
 
@@ -84,6 +95,10 @@ fn a_recovery_reply_names_its_step() {
     assert!(matches!(
         step_reply("overrun\n"),
         StepReply::Failed(Cause::Overrun)
+    ));
+    assert!(matches!(
+        step_reply("waiting\n"),
+        StepReply::Failed(Cause::Waiting)
     ));
 }
 
@@ -128,14 +143,21 @@ fn the_worker_names_groups_and_then_starts() {
     other.revision = 5;
     assert!(scheduled(other, reset, &[50], status).is_none());
 
-    let start = asked(r#"{"start":{"pollMs":1000}}"#);
-    assert!(matches!(start, Some(Asked::Start { poll }) if poll == Duration::from_secs(1)));
+    for (turns, expected) in [("one", false), ("small", true)] {
+        let line = format!(r#"{{"start":{{"pollMs":1000,"turns":"{turns}"}}}}"#);
+        let Some(Asked::Start { poll, beside }) = asked(&line) else {
+            panic!("{line}");
+        };
+        assert_eq!((poll, beside), (Duration::from_secs(1), expected));
+    }
     for line in [
         "",
         "stop",
         "{}",
         r#"{"start":{}}"#,
-        r#"{"start":{"pollMs":0}}"#,
+        r#"{"start":{"pollMs":0,"turns":"one"}}"#,
+        r#"{"start":{"pollMs":1000}}"#,
+        r#"{"start":{"pollMs":1000,"turns":"all"}}"#,
         r#"{"group":"x","resetStrategy":"drop","cascadeBudgets":[],"status":{}}"#,
         r#"{"group":"x","resetStrategy":"none","cascadeBudgets":[-1],"status":{}}"#,
     ] {
@@ -180,11 +202,12 @@ fn each_event_is_one_line_that_names_its_group() {
         &ran("checkout-cart", "applied", 7, 2),
         &json!({"event": "ran", "group": "checkout-cart", "outcome": "applied", "runMs": 7, "processed": 2}),
     );
-    one_line(
-        &turn(Some("checkout-cart")),
-        &json!({"event": "turn", "group": "checkout-cart"}),
-    );
-    one_line(&turn(None), &json!({"event": "turn"}));
+    for over in [false, true] {
+        one_line(
+            &turn("checkout-cart", over),
+            &json!({"event": "turn", "group": "checkout-cart", "over": over}),
+        );
+    }
     one_line(
         &refused(&[("ordering", Cause::Connect), ("catalog", Cause::Refused)]),
         &json!({"event": "refused", "contexts": ["ordering", "catalog"], "misconfigured": ["catalog"]}),
