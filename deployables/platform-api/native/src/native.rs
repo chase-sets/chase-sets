@@ -227,7 +227,8 @@ impl Native {
         };
         let has_stored = || !commits.headers().is_empty();
         let mut sent_body = None;
-        let (answered, held) = if rule.method == Method::GET {
+        let is_read = rule.method == Method::GET && !answers.stores(rule);
+        let (answered, held) = if is_read {
             // No read has a body to look at.
             let begin = || begin(mounts::Body::empty(), parts.headers.clone());
             match shared.room.read(begin, || !has_stored()).await {

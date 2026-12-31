@@ -11,7 +11,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, rows};
 use chase_sets_event_store::{Param, Session, Type, column as at, room};
-use chase_sets_identity_api::{close, delegation, drive};
+use chase_sets_identity_api::for_auth::{close, delegation, drive};
 use chase_sets_owner_writes::Failure;
 use chase_sets_projection_runner::{
     postgres::row::node_row,

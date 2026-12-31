@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { expect } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -79,15 +80,16 @@ const tokens =
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const minute = 60 * 1_000;
 const hour = 60 * minute;
-const month = 30 * 24 * hour;
-/**
- * How far ahead of its writing a time may lie, on both sides alike: a person has ten minutes to let an agent in,
- * whose token lasts an hour, a feedback case is due after four hours or two days, a support request after twelve
- * hours, three days or 14, what the platform bears is reserved for a day, a return is refunded after five days, a
- * decided request closes after seven, and a checkout keeps stock for 15 minutes and then for 5 more. A time that
- * only one side puts ahead still differs, because the two may not be `apart`.
- */
 const day = 24 * hour;
+const month = 30 * day;
+/**
+ * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
+ * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
+ * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
+ * and keeps stock for 15 minutes and then for 5 more, and somebody is signed in for two weeks and has ten minutes to
+ * choose an account or to let an agent in, whose token lasts an hour, and fifteen to use a link. A founder is one for
+ * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
+ */
 const ahead = [
   0,
   5 * minute,
@@ -103,6 +105,7 @@ const ahead = [
   7 * day,
   14 * day,
   month,
+  2 * month,
 ];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
@@ -148,8 +151,11 @@ export class Twins {
     const [one, other] = [split(typescript), split(native)];
     const at = one.plain.findIndex((text, index) => text !== other.plain[index]);
     if (at >= 0 || one.plain.length !== other.plain.length) {
-      const near = (part: string | undefined) => JSON.stringify((part ?? "(nothing)").slice(0, 600));
-      return `${near(one.plain[Math.max(at, 0)])} is ${near(other.plain[Math.max(at, 0)])}`;
+      const [left, right] = [one, other].map(({ plain }) => plain[Math.max(at, 0)] ?? "(nothing)") as [string, string];
+      let same = 0;
+      while (same < left.length && left[same] === right[same]) same += 1;
+      const near = (part: string) => JSON.stringify(part.slice(Math.max(same - 200, 0), same + 400));
+      return `${near(left)} is ${near(right)}`;
     }
     let hashed: string | null = null;
     let minted = false;
@@ -233,8 +239,19 @@ export function readable(text: string): string {
     return text;
   }
 }
-const headerText = (header: string, value: string) =>
-  header === "chase-sets-commit-receipt" ? readable(decodeURIComponent(value)) : value;
+const issued = /\b(session|acct|social)_[0-9a-f]{36}\b/gu;
+/**
+ * What a cookie or an address lets somebody do is another on each side, and is compared by its hash. A cookie ends as
+ * many seconds later as are left when it is written.
+ */
+const carried = (value: string) =>
+  value
+    .replaceAll(issued, (secret, kind) => `${kind} ${createHash("sha256").update(secret).digest("hex")}`)
+    .replaceAll(/(?<=Max-Age=)\d+/gu, (seconds) => String(Math.ceil(Number(seconds) / 10) * 10));
+const headerText = (header: string, value: string) => {
+  if (header === "chase-sets-commit-receipt") return readable(decodeURIComponent(value));
+  return header === "location" || header === "set-cookie" ? carried(value) : value;
+};
 
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
@@ -333,6 +350,8 @@ export class Comparison {
     ])) {
       if (transport.has(header)) continue;
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
+      // The native host's server adds that an answer with a cookie is for one browser alone.
+      if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
         const written = (value: string) => (header === "location" ? place(value) : headerText(header, value));

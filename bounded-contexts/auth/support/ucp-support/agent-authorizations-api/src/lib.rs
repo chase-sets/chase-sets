@@ -362,6 +362,11 @@ impl AgentAuthorizations {
 const UNKEPT: &[(&str, &str)] = &[("cache-control", "no-store"), ("pragma", "no-cache")];
 
 impl Answers for AgentAuthorizations {
+    /// A wish is kept, and both are counted.
+    fn stores(&self, rule: &Rule) -> bool {
+        rule.method == Method::GET && [AUTHORIZE, CONSENT].contains(&rule.path)
+    }
+
     fn always(&self, rule: &Rule) -> &'static [(&'static str, &'static str)] {
         if rule.path == TOKEN { UNKEPT } else { &[] }
     }

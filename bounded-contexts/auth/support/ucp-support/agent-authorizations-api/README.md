@@ -66,7 +66,7 @@ Registering is counted by address, 120 an hour. `GET` and `POST /authorize` are 
 and `GET /consent` by person, 30 a minute. `POST /token` is counted by address, 300 a minute. The count is a row of
 `auth_attempt_counts`, so every process of both hosts counts together. It comes before anything of the request is parsed, a client is looked up or a document is fetched. Only
 of a request for tokens the body is read first, because the TypeScript API counts those with a code itself. One
-too many is 429 with `Retry-After`. While the host is short of room it may begin a `GET` again, and then counts it twice.
+too many is 429 with `Retry-After`.
 
 ## Settings
 
