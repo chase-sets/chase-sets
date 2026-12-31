@@ -802,7 +802,7 @@ fn the_typescript_is_the_one_this_follows() {
             AGENTS,
             "  const payload = async (",
             "\n  const closed = () =>",
-            0xfaac_666e_50fe_7ce4,
+            0xc415_56e5_041a_7a28,
         ),
         (
             AGENTS,
