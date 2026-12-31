@@ -316,11 +316,9 @@ export async function stored(bench: Bench) {
         FROM event_configuration_guard_history ORDER BY role, key, sequence`,
     );
   await chained(bench, sides, closed);
-  const proofs = await databases
-    .on("native", "identity")
-    .query<{
-      proof: string;
-    }>("SELECT payload->>'secretHash' AS proof FROM event_store_events WHERE payload ? 'secretHash'");
+  const proofs = await databases.on("native", "identity").query<{
+    proof: string;
+  }>("SELECT payload->>'secretHash' AS proof FROM event_store_events WHERE payload ? 'secretHash'");
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/identity/accounts/{id}"],
