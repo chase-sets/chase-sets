@@ -56,7 +56,9 @@ type Batch = Readonly<{
 }>;
 
 const batchOf = (name: string) =>
-  `cpb_${createHash("sha256").update(`channel-postage-batch/v1\n${seller}\n${attemptOf(name)}`).digest("hex")}`;
+  `cpb_${createHash("sha256")
+    .update(`channel-postage-batch/v1\n${seller}\n${attemptOf(name)}`)
+    .digest("hex")}`;
 const streamOf = (name: string) => `fulfillment.channel-postage-batch-${batchOf(name)}`;
 const step = (name: string) => `fulfillment.channel-postage-batch.${name}`;
 const bought = (box: string) => ({
@@ -391,7 +393,10 @@ const holds = (batch: string): Stored => [
   { ...holdOf(batch), currencyCode: "usd", placedAt: ago(hour), expiresAt: null },
 ];
 const released = "settlement.wallet.spend-hold-released";
-const returned = (batch: string): Stored => [released, { ...holdOf(batch), reason: "released", releasedAt: ago(minute) }];
+const returned = (batch: string): Stored => [
+  released,
+  { ...holdOf(batch), reason: "released", releasedAt: ago(minute) },
+];
 /** What the seller's wallet has on both sides. */
 async function pays({ databases }: Bench, events: readonly Stored[]) {
   for (const side of sides) {
@@ -401,11 +406,10 @@ async function pays({ databases }: Bench, events: readonly Stored[]) {
       [wallet],
     );
     const after = Number(rows[0]?.version ?? 0);
-    const opened: Stored = [
-      "settlement.wallet.opened",
-      { accountId: seller, currencyCode: "usd", openedAt: ago(day) },
-    ];
-    await seedStreams(db, [{ stream: wallet, events: after ? events : [opened, ...events], tenant, account: seller, after }]);
+    const opened: Stored = ["settlement.wallet.opened", { accountId: seller, currencyCode: "usd", openedAt: ago(day) }];
+    await seedStreams(db, [
+      { stream: wallet, events: after ? events : [opened, ...events], tenant, account: seller, after },
+    ]);
   }
 }
 
@@ -474,7 +478,8 @@ export async function dropped(bench: Bench) {
       continue;
     }
     const rename = async (from: string, to: string) => {
-      for (const side of sides) await bench.databases.on(side, "settlement").query(`ALTER TABLE ${from} RENAME TO ${to}`);
+      for (const side of sides)
+        await bench.databases.on(side, "settlement").query(`ALTER TABLE ${from} RENAME TO ${to}`);
     };
     await rename("event_store_events", "parity_events");
     await drops(bench, name, true);
@@ -482,10 +487,11 @@ export async function dropped(bench: Bench) {
     await drops(bench, name, true);
   }
   for (const side of sides) {
-    const { rows } = await bench.databases.on(side, "settlement").query<{ count: string }>(
-      "SELECT count(*)::text AS count FROM event_store_events WHERE stream_id = $1 AND event_type = $2",
-      [wallet, released],
-    );
+    const { rows } = await bench.databases
+      .on(side, "settlement")
+      .query<{
+        count: string;
+      }>("SELECT count(*)::text AS count FROM event_store_events WHERE stream_id = $1 AND event_type = $2", [wallet, released]);
     // One was returned before, and one belongs to a purchase that nobody drops.
     const is = rows[0]!.count;
     bench.compare.note(`what was returned on ${side}`, is === String(withHold.length - 1) ? null : `is ${is}`);
@@ -561,7 +567,11 @@ async function chosenFrom(bench: Bench, name: string) {
 }
 /** Work on the label of an order that no batch here names, on these sides. */
 async function works({ databases }: Bench, name: string, order: string, key: string, change: Data, on = sides) {
-  const row = operation(name, recordOf(order), key, { seller_account_id: seller, target_key: target(order), ...change });
+  const row = operation(name, recordOf(order), key, {
+    seller_account_id: seller,
+    target_key: target(order),
+    ...change,
+  });
   for (const side of on) await insert(databases.on(side, context), operations, row);
 }
 /** The purchase of an order that shares a package, whose label is bought for the package's first order. */
@@ -708,7 +718,9 @@ export async function goingOn(bench: Bench) {
   // Neither of these keeps the others from being told.
   await confirmed(bench, "of a stranger, the newest", { boxes: { one: { orders: ["of a stranger"] } } });
   const newest = attemptOf("several");
-  const { unfinished } = (await compare.same("a batch behind others", 200, post(bench, "ready", {}))).native.json<Queue>();
+  const { unfinished } = (
+    await compare.same("a batch behind others", 200, post(bench, "ready", {}))
+  ).native.json<Queue>();
   compare.note("a batch behind others", unfinished[0]?.attempt === newest ? null : "is not told");
 }
 
@@ -806,14 +818,20 @@ export async function dropsAtOnce(bench: Bench) {
       await told(bench, name);
     }
     const [name, order, lead] = [`looked at ${round} times`, smallOnes[50 + round]!, smallOnes[0]!];
-    await fence(bench, name, order, lead, { status: "failed-safe" }, { target_key: target(order, `initial:another:${round}`) });
+    await fence(
+      bench,
+      name,
+      order,
+      lead,
+      { status: "failed-safe" },
+      { target_key: target(order, `initial:another:${round}`) },
+    );
     const ask = post(bench, "ready", {});
     await atOnce(bench, name, [200], many(ask));
     await compare.alone(name, "typescript", ask, "front", 200);
-    const { rows } = await databases.on("native", context).query<{ status: string }>(
-      `SELECT status FROM ${operations} WHERE operation_id = $1`,
-      [`fence of ${name}`],
-    );
+    const { rows } = await databases
+      .on("native", context)
+      .query<{ status: string }>(`SELECT status FROM ${operations} WHERE operation_id = $1`, [`fence of ${name}`]);
     compare.note(name, rows[0]?.status === "failed-safe" ? null : `is ${rows[0]?.status}`);
     await everywhere(bench, `UPDATE ${operations} SET lifecycle_generation = 0 WHERE operation_id = $1`, [
       `fence of ${name}`,
