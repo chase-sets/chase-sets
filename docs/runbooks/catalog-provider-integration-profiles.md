@@ -10,11 +10,7 @@ Catalog provider profile versions control provider option queries, Source Observ
 4. Review the activation readiness of the version and its fixture cases. The committed fixtures themselves run when the version is activated.
 5. Compare the candidate against the active profile and review lifecycle, capabilities, option queries, connector, mapping, evidence, duplicate-prevention, promotion-plan, fixture, and mapping-fingerprint impact.
 6. Record structured migration evidence when the mapping fingerprint changes. Include before/after fingerprints, fixture run id, replay scope, observed impact, and an operator note.
-<<<<<<< trial/reapply-on-rest
-7. Activate the version from admin. Activation must pass the fixture harness and migration-evidence guard before it can become active; a refused activation changes nothing.
-=======
 7. Activate the version from admin. Activation must pass the fixture harness and migration-evidence guard before it can become active; a refused activation changes nothing. A clone has no fixture cases of its own, so it is checked against the committed cases of the same profile and has to meet those of one of its versions in full.
->>>>>>> codex/native-catalog-rollout-evidence
 8. Run a narrow provider import or reapply job and review Source Observation counts, job result summary, grouped failures, and promoted/reapplied counts before broad import. For the TCGdex Japanese Pokemon proof path, use Catalog Integrations to load source options, select Language `Japanese`, Series `SV`, and Expansion `SV8`, then sync that selected scope from the UI.
 
 Activation diagnostics with code `profile_activation_blocked` are operator-actionable. Fix the reported fixture, mapping, redaction, or migration-evidence issue, then retry activation. When an edit is meant to change what a fixture case expects, change the case through a pull request first. Do not bypass the fixture harness with live provider calls.
