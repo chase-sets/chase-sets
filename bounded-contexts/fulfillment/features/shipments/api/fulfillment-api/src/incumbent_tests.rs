@@ -2067,12 +2067,227 @@ fn labels_are_reviewed_as_the_incumbent_does() {
     assert_eq!(changed, Vec::<String>::new());
 }
 
+/// How the labels of a review are bought once its seller confirmed it.
+#[test]
+fn labels_are_bought_as_the_incumbent_does() {
+    let pins = [
+        (POSTAGE, "const digestValue =", "\n", 0x59cc_69ae_e6b3_5d57),
+        (
+            POSTAGE,
+            "  app.post(\"/buy\"",
+            "\n  });\n",
+            0x2329_b714_e6fd_6b56,
+        ),
+        (
+            BATCHES,
+            "function storedPackage(",
+            "\n}\n",
+            0x8c06_bf87_7034_b31e,
+        ),
+        (
+            BATCHES,
+            "const maxPayloadBytes =",
+            "\n",
+            0x4c17_a72c_4575_e040,
+        ),
+        (
+            BATCHES,
+            "const legacyConfirmationOrders =",
+            "\n",
+            0x990c_7350_59b3_ee40,
+        ),
+        (
+            BATCHES,
+            "const maxConfirmationParts =",
+            "\n",
+            0xa832_824c_6de9_46a4,
+        ),
+        (
+            BATCHES,
+            "function confirmationEvents(",
+            "\n}\n",
+            0x11ba_1f05_5cb4_c0e0,
+        ),
+        (
+            BATCHES,
+            "function storedRequest(",
+            "\n}\n",
+            0x974a_e1ca_6495_7858,
+        ),
+        (
+            BATCHES,
+            "function refusedBeforeBuying(",
+            "\n}\n",
+            0xabb6_98e1_9022_86c7,
+        ),
+        (BATCHES, "function labelOf(", "\n}\n", 0xd4c2_7b01_f83e_c014),
+        (
+            BATCHES,
+            "function soldWithoutInsurance(",
+            "\n}\n",
+            0x148d_3053_2019_f6da,
+        ),
+        (BATCHES, "  const budgetMs =", "\n", 0xcfbe_fb43_7761_0da1),
+        (
+            BATCHES,
+            "  const concurrency =",
+            "\n",
+            0x1715_3c0f_0334_ac20,
+        ),
+        (
+            BATCHES,
+            "  async function heldBeside(",
+            "\n  }\n",
+            0x082a_de06_b598_5e20,
+        ),
+        (
+            BATCHES,
+            "  async function readBatch(",
+            "\n  }\n",
+            0x0e94_9e8d_db92_783c,
+        ),
+        (
+            BATCHES,
+            "  function hold(",
+            "\n  }\n",
+            0x351d_990b_8dd6_4895,
+        ),
+        (
+            BATCHES,
+            "  async function finalize(",
+            "\n  }\n",
+            0xd411_7b30_ade2_506b,
+        ),
+        (
+            BATCHES,
+            "  async function finishBought(",
+            "\n  }\n",
+            0xf6e3_d8bd_5cd3_3492,
+        ),
+        (
+            BATCHES,
+            "  async function recordBought(",
+            "\n  }\n",
+            0xc541_2692_e683_cf35,
+        ),
+        (
+            BATCHES,
+            "  async function current(",
+            "\n  }\n",
+            0x3d53_c42d_5710_f823,
+        ),
+        (
+            BATCHES,
+            "  async function giveBackUninsured(",
+            "\n  }\n",
+            0xa211_0c29_1303_bbdc,
+        ),
+        (
+            BATCHES,
+            "  async function finishClosing(",
+            "\n  }\n",
+            0xecb3_bc14_27c1_9fbe,
+        ),
+        (
+            BATCHES,
+            "  async function buyOne(",
+            "\n  }\n",
+            0x5101_a618_0123_b5d5,
+        ),
+        (
+            BATCHES,
+            "  async function work(",
+            "\n  }\n",
+            0x2807_8577_cdc7_3aac,
+        ),
+        (
+            BATCHES,
+            "  async function followPackages(",
+            "\n  }\n",
+            0x23b5_23b0_293a_8712,
+        ),
+        (
+            BATCHES,
+            "    async buy(",
+            "\n    },\n",
+            0x2e44_fa4d_37bb_77c9,
+        ),
+        (
+            CORRECTIONS,
+            "export async function shipToCorrectionsUnchanged(",
+            "\n}\n",
+            0xf7ce_b08e_72be_574f,
+        ),
+        (
+            LABEL_WORK,
+            "export async function claimPostageOperationForFinalization(",
+            "\n}\n",
+            0x6a80_0076_730c_d47b,
+        ),
+        (
+            LABEL_WORK,
+            "export async function releasePostageOperationClaim(",
+            "\n}\n",
+            0xa71c_85b2_e98d_be7f,
+        ),
+        (
+            LABEL_WORK,
+            "async function channelLabelShipped(",
+            "\n}\n",
+            0xa382_60e6_ed0f_ed58,
+        ),
+        (
+            LABEL_WORK,
+            "async function reserveChannelLabelVoid(",
+            "\n}\n",
+            0x9c56_f328_58c9_bef6,
+        ),
+        (
+            LABEL_WORK,
+            "export async function giveBackUnchargedChannelLabel(",
+            "\n}\n",
+            0xb917_514e_d14f_8484,
+        ),
+        (
+            LABEL_WORK,
+            "export async function lockUnshippedChannelLabel(",
+            "\n}\n",
+            0x5dc5_161a_83c7_ee55,
+        ),
+        (
+            FUNDING,
+            "    async reserve(",
+            "\n    },\n",
+            0x7fd0_66e7_fd02_3e83,
+        ),
+        (
+            FUNDING,
+            "    async settle(",
+            "\n    },\n",
+            0xaceb_1244_1ffc_2fb0,
+        ),
+        (
+            FUNDING,
+            "    async release(",
+            "\n    },\n",
+            0x4220_afa1_348e_52f5,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 14] = [
+const LEFT: [&str; 13] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
-    "POST /api/marketplace/account/sales/channel-postage/buy",
     "POST /api/marketplace/account/sales/channel-postage/check",
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/account/sales/channel-postage/return-label",

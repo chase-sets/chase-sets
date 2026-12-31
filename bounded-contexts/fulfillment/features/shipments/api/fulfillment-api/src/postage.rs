@@ -4,7 +4,7 @@
 use crate::{
     Row,
     batches::{BEGINS, Confirmation, PREFIX, Torn, batch_id},
-    channel_labels::{Another, Labels, Purchase, Void},
+    channel_labels::{Another, DROPPED, Labels, Purchase, Void},
     label_words::{
         self, EXPIRED, RATE_CHANGED, Reason, Ships, Stands, UNAVAILABLE, UNCOVERED, named,
     },
@@ -24,6 +24,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Param, Pool, Type, now, room};
 use chase_sets_fulfillment_postage_operation_runner::operation::{APPLIED, FAILED, RESERVED};
+use chase_sets_projection_runner::time::{self, Parsed};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 use std::{
@@ -31,10 +32,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-/// The events of a batch, each with whether it is too long ago for the price it names: `quoteFreshMs`.
 const EVENTS: &str = "\
-SELECT stream_version, event_type, tenant_id, for_account_id, payload,
-  occurred_at < $2::text::timestamptz - interval '15 minutes' AS is_old
+SELECT stream_version, event_type, tenant_id, for_account_id, payload, occurred_at
 FROM event_store_events
 WHERE stream_id = $1
 ORDER BY stream_version";
@@ -146,6 +145,8 @@ WHERE confirmed.tenant_id = $1
 ORDER BY confirmed.global_position DESC
 LIMIT 20";
 
+/// `quoteFreshMs`: how long the price of another label stands once it was confirmed.
+const FRESH: i64 = 15 * 60 * 1_000;
 /// `unfinishedBatchLimit`
 const LISTED: usize = 5;
 /// What each byte of a confirmation comes to while its batch is read, and again when it is told.
@@ -158,21 +159,24 @@ pub struct Package {
     pub stored: Map<String, Value>,
     /// Its first order, which its label is bought for.
     pub record: String,
-    tenant: String,
+    pub tenant: String,
     /// The name of each order it holds, and what its channel calls it.
     pub orders: Vec<(String, String)>,
-    cents: i64,
+    /// How far the record of each was when its seller reviewed it.
+    pub versions: Vec<Option<i64>>,
+    pub cents: i64,
 }
 
 impl Package {
     /// `normalizedBatch`, of one package.
     pub fn read(stored: &Value) -> Option<Self> {
         let of = |from: &Value, name: &str| from[name].as_str().map(str::to_owned);
-        let order =
-            |order: &Value| Some((of(order, "recordId")?, of(order, "externalOrderReference")?));
-        let all = |orders: &Value| -> Option<Vec<(String, String)>> {
-            orders.as_array()?.iter().map(order).collect()
+        let order = |order: &Value| {
+            let named = (of(order, "recordId")?, of(order, "externalOrderReference")?);
+            Some((named, safe(&order["version"])))
         };
+        let all =
+            |orders: &Value| -> Option<Vec<_>> { orders.as_array()?.iter().map(order).collect() };
         let first = order(stored)?;
         let orders = if stored["others"].is_null() {
             let whole = all(&stored["orders"]).filter(|orders| !orders.is_empty());
@@ -182,16 +186,18 @@ impl Package {
             orders.extend(all(&stored["others"])?);
             orders
         };
+        let (orders, versions): (Vec<_>, Vec<_>) = orders.into_iter().unzip();
         let kept = stored.as_object()?.iter();
         let kept = kept.filter(|(name, _)| !["others", "orders"].contains(&name.as_str()));
         Some(Self {
-            record: first.0,
+            record: first.0.0,
             tenant: of(stored, "tenantId")?,
             cents: safe(&stored["amountCents"])?,
             stored: kept
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect(),
             orders,
+            versions,
         })
     }
 
@@ -255,8 +261,8 @@ pub struct Batch {
     /// Those that ship on their own.
     separate: Vec<String>,
     pub packages: Vec<Package>,
-    /// `tooOldToStart`: it is another label, whose price is too old for it to be bought now.
-    is_too_old: bool,
+    /// When, in milliseconds.
+    confirmed: i64,
     /// What it counts for.
     pub size: usize,
 }
@@ -282,12 +288,8 @@ impl Batch {
         let head: Map<String, Value> = head
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
-        let is_old = confirmation.first.get("is_old") == Some(&Value::Bool(true));
         Ok(Some(Self {
-            is_too_old: is_old
-                && head
-                    .get("another")
-                    .is_some_and(|another| !another.is_null()),
+            confirmed: millis(text(confirmation.first, "occurred_at")?)?,
             records: ids(confirmation.list("recordIds")?)?,
             separate: ids(confirmation.separate())?,
             packages: packages.ok_or_else(unread)?,
@@ -309,8 +311,22 @@ impl Batch {
         Some(self.of("another")).filter(|another| !another.is_null())
     }
 
+    /// `tooOldToStart`: whether it is another label, whose price is too old for it to be bought now.
+    pub fn is_too_old(&self) -> Result<bool, Failed> {
+        Ok(self.another().is_some() && millis(&now())? - self.confirmed > FRESH)
+    }
+
+    /// Whether this is what its seller confirmed when they confirmed these orders in this order, at the
+    /// review this digest names, for this reason if it is another label.
+    pub fn is_confirmed_as(&self, digest: &str, records: &[String], another: Option<&str>) -> bool {
+        let reason = self.another().map(|another| &another["reason"]);
+        self.of("digest") == digest
+            && self.records == records
+            && reason.and_then(Value::as_str) == another
+    }
+
     /// `paidFor`: how many of its packages, from the first, it pays for.
-    fn paid(&self) -> Result<usize, Failed> {
+    pub fn paid(&self) -> Result<usize, Failed> {
         match self.of("covered") {
             Value::Null => Ok(self.packages.len()),
             covered => {
@@ -318,6 +334,13 @@ impl Batch {
                 covered.ok_or_else(unread)
             }
         }
+    }
+}
+
+fn millis(at: &str) -> Result<i64, Failed> {
+    match time::parse(at) {
+        Parsed::Ms(at) => Ok(at),
+        _ => Err(unread()),
     }
 }
 
@@ -389,8 +412,8 @@ impl<'a> Postage<'a> {
 
     /// `readBatch`. None where there is no such batch, or it is not all this seller's.
     async fn confirmed(&self, name: &str) -> Result<Option<Batch>, Torn> {
-        let (stream, at) = (format!("{PREFIX}{name}"), now());
-        let of: [Param<'_>; 2] = [(&stream, Type::TEXT), (&at, Type::TEXT)];
+        let stream = format!("{PREFIX}{name}");
+        let of: [Param<'_>; 1] = [(&stream, Type::TEXT)];
         let batch = read(self.db, EVENTS, &of, |events| {
             Batch::read(&events, &self.labels)
         });
@@ -477,6 +500,7 @@ impl<'a> Postage<'a> {
             self.available(&unstarted).await?
         };
         let paid = batch.paid()?;
+        let is_too_old = batch.is_too_old()?;
         let is_another = batch.another().is_some();
         let stands = batch.packages.iter().enumerate().map(|(at, package)| {
             let stands = Stands::of(purchases.get(&package.record), is_another);
@@ -489,7 +513,7 @@ impl<'a> Postage<'a> {
             match stands {
                 // Past what the wallet covered at review, nothing is bought from this confirmation.
                 Stands::Waiting if at >= paid => Stands::NotBought(&UNCOVERED),
-                Stands::Waiting if batch.is_too_old => Stands::NotBought(&EXPIRED),
+                Stands::Waiting if is_too_old => Stands::NotBought(&EXPIRED),
                 Stands::Waiting if !is_ready() => Stands::NotBought(&UNAVAILABLE),
                 stands => stands,
             }
@@ -647,7 +671,7 @@ impl<'a> Postage<'a> {
                 stands.is_open() && purchase.is_none_or(Purchase::is_unstarted)
             });
             if is_unstarted {
-                let price = if batch.is_too_old {
+                let price = if batch.is_too_old()? {
                     "expired"
                 } else {
                     "current"
@@ -773,7 +797,7 @@ impl Postage<'_> {
         }
     }
 
-    async fn batch(&self, attempt: &str) -> Result<Option<Batch>, Failed> {
+    pub async fn batch(&self, attempt: &str) -> Result<Option<Batch>, Failed> {
         let batch = self.confirmed(&batch_id(self.seller(), attempt)).await;
         batch.map_err(|why| match why {
             Torn::Incomplete => Failed("a confirmed batch of labels misses a part".into()),
@@ -793,19 +817,19 @@ impl Postage<'_> {
             Ok::<_, Failed>(purchases.remove(&package.record))
         };
         let mut purchase = recorded().await?;
-        if purchase.is_none() && !batch.is_too_old {
+        if purchase.is_none() && !batch.is_too_old()? {
             let another = Another {
                 batch: batch.named("batch")?,
                 record: &package.record,
                 tenant: &package.tenant,
                 intent,
                 inputs: package.stored.get("inputs").unwrap_or(&Value::Null),
+                plan: None,
             };
-            self.labels.reserve(&another).await?;
-            purchase = recorded().await?;
+            purchase = Some(self.labels.reserve(&another).await?);
         }
         if let Some(purchase) = purchase.filter(|purchase| purchase.is(RESERVED)) {
-            self.labels.drop_unstarted(&purchase).await?;
+            self.labels.close_unstarted(&purchase, DROPPED).await?;
         }
         let is_dropped = recorded().await?.is_none_or(|purchase| {
             purchase.is(FAILED) || (purchase.is(RESERVED) && purchase.why.is_some())

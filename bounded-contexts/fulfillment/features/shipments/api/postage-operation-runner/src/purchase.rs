@@ -3,12 +3,12 @@
 //! wallet (`createChannelLabelFunding`).
 use crate::text;
 use chase_sets_projection_runner::time::{self, Parsed};
+use chase_sets_settlement_fulfillment_source_runner::wallet::{Charge, Event};
 /// The wallet whose money pays for labels, and where its events are.
-pub use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream as wallet_stream};
-use chase_sets_settlement_fulfillment_source_runner::{
-    Stop,
-    wallet::{Charge, Event},
+pub use chase_sets_settlement_fulfillment_source_runner::wallet::{
+    Wallet, stream as wallet_stream,
 };
+pub use chase_sets_settlement_fulfillment_source_runner::{Stop, wallet::Event as WalletEvent};
 use serde_json::{Value, json};
 
 /// The events that record a confirmation: one, or a first and its parts.

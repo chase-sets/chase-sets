@@ -56,6 +56,32 @@ pub const VOID_UNUSED: &str = r"WITH closed AS (
      ON CONFLICT DO NOTHING
      RETURNING operation_id";
 
+/// `reserveChannelLabelVoid` for a purchase, which works out the names the incumbent computes
+/// beforehand (`channelLabelVoidDigest`, `opaqueProviderKey`).
+pub const VOID_LABEL: &str = r"WITH digested AS (
+       SELECT *, encode(sha256(convert_to(E'channel-postage-void/v1\n' || operation_id, 'UTF8')), 'hex') AS digest
+       FROM fulfillment_postage_label_operations WHERE operation_id = $1 AND tenant_id = $2
+     ), named AS (
+       SELECT *, 'cs_ful_' || translate(rtrim(encode(sha256(convert_to(E'postage-provider/v1\n' || digest, 'UTF8')),
+         'base64'), '='), '+/', '-_') AS provider_key FROM digested
+     )
+     INSERT INTO fulfillment_postage_label_operations (
+       operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
+       key_digest, request_hash, target_key, provider_name, provider_mode, idempotency_key,
+       provider_idempotency_key, request_json, status, lifecycle_generation,
+       provider_invoked, created_at, updated_at
+     ) SELECT 'postage-operation/v1:' || tenant_id || ':' || seller_account_id || ':' || digest,
+       'pop_' || gen_random_uuid()::text, 'void-label', subject_kind, subject_id, tenant_id, seller_account_id,
+       digest, digest, 'void:' || operation_id, provider_name, provider_mode, provider_key, provider_key,
+       $3::text::jsonb, 'reserved', 0, false, $4::text::timestamptz, $4::text::timestamptz
+       FROM named WHERE EXISTS (
+         SELECT 1 FROM fulfillment_channel_fulfillment_record_tenant_resolutions AS authority
+         WHERE authority.channel_fulfillment_record_id = named.subject_id
+           AND authority.status = 'resolved'
+           AND authority.tenant_id = named.tenant_id
+           AND authority.seller_account_id = named.seller_account_id)
+     RETURNING operation_id";
+
 pub const RESERVED: &str = "reserved";
 pub const INVOKING: &str = "invoking";
 pub const AMBIGUOUS: &str = "ambiguous";

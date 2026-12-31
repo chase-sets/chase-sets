@@ -947,6 +947,7 @@ mod reviewed {
             insurance,
             cents: 529,
             currency: "USD",
+            is_sold: true,
         }
     }
 
@@ -999,6 +1000,16 @@ mod reviewed {
             assert_eq!(sold, Err(Missed::Declined(why)), "{at}");
             assert_eq!(requests, [READ]);
         }
+        // Where no such label is sold, only one the shipment has already is the answer.
+        let unsold = Reviewed {
+            is_sold: false,
+            ..asked(None)
+        };
+        let (sold, requests) = buys(unsold, vec![ok(&rated())]).await;
+        assert_eq!(sold, Err(Missed::Declined(Declined::Mode)));
+        assert_eq!(requests, [READ]);
+        let (sold, _) = buys(unsold, vec![ok(&sold_as(Value::Null))]).await;
+        assert!(sold.is_ok());
         // What insurance costs is part of the price.
         let (sold, requests) = buys(asked(Some("250.00")), vec![ok(&rated())]).await;
         assert_eq!(sold, Err(Missed::Declined(Declined::Price)));

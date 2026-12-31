@@ -329,7 +329,7 @@ impl Plan {
 }
 
 /// `addressKey` of an order's record.
-fn address_key(record: &Value) -> Value {
+pub fn address_key(record: &Value) -> Value {
     let to = &record["shipTo"];
     if !is_truthy(to) {
         return "null".into();

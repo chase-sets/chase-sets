@@ -888,10 +888,7 @@ mod purchases {
         };
         let placed = |id: &str| format!("spend-hold-placed {id} 4.50 -");
         let expired = |id: &str| format!("spend-hold-released {id} 4.50 expired");
-        assert_eq!(
-            reserve(&fold(vec![])),
-            (vec![placed(hold)], Reserved::Held)
-        );
+        assert_eq!(reserve(&fold(vec![])), (vec![placed(hold)], Reserved::Held));
         let events = funds.reserve(&fold(vec![]), &at).unwrap().0;
         assert_eq!(events[0].1["expiresAt"], day("21T12:00:00"));
         // What it has an hour more is still its own.
@@ -1178,17 +1175,20 @@ mod sql {
 
     #[test]
     fn the_purchase_statements_are_the_incumbent_s() {
-        use crate::postgres::purchases::*;
+        use crate::{operation::VOID_LABEL, postgres::purchases::*};
         let authority = authority();
         let returns = include_str!("../../../../channel-fulfillment/read-model/return-labels.ts")
             .replace("\r\n", "\n");
         for (sql, text) in [(OPEN, &authority), (OPEN_RETURNS, &returns)] {
             assert!(text.contains(from(sql, "WHERE")), "{sql}");
         }
-        let columns = from(VOID, "INSERT INTO").split("SELECT").next().unwrap();
+        let columns = from(VOID_LABEL, "INSERT INTO")
+            .split("SELECT")
+            .next()
+            .unwrap();
         assert!(authority.contains(columns), "{columns}");
         // The authority over the order that the incumbent asks for in the same statement.
-        let bound = from(VOID, "SELECT 1 FROM fulfillment_channel")
+        let bound = from(VOID_LABEL, "SELECT 1 FROM fulfillment_channel")
             .split(')')
             .next()
             .unwrap();

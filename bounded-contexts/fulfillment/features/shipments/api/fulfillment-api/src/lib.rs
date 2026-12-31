@@ -13,6 +13,7 @@ mod intake;
 mod label_operations;
 mod label_orders;
 mod label_plan;
+mod label_purchase;
 mod label_request;
 mod label_review;
 mod label_slips;

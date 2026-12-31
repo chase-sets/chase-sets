@@ -13,7 +13,8 @@ const EXISTS: &str = "SHIPMENT.POSTAGE.EXISTS";
 /// Why nothing is bought, known before the label was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Declined {
-    /// The shipment is of another mode than this account, or of none.
+    /// The shipment is of another mode than this account, or of none, or labels of that mode are
+    /// not sold here.
     Mode,
     /// USPS does not offer the service for this package.
     Service,
@@ -46,11 +47,14 @@ pub struct Reviewed<'a> {
     /// The most it may cost, with its insurance.
     pub cents: i64,
     pub currency: &'a str,
+    /// Whether labels of this account's mode are sold here: a real one costs money. A label the
+    /// shipment has already is the answer all the same.
+    pub is_sold: bool,
 }
 
 impl EasyPost {
     /// A new shipment for a label, by its id. It buys nothing. Whether labels that cost money are
-    /// sold here is for the caller to know, as for `buy_reviewed`.
+    /// sold here is for the caller to know.
     pub async fn create(&self, order: &Order) -> Result<String, Missed> {
         let rated = self.rates(order).await;
         let (shipment, _) = rated.map_err(|refusal| match refusal.error {
@@ -69,6 +73,9 @@ impl EasyPost {
         self.is_own(&shipment)?;
         if let Some(sold) = self.as_asked(&shipment, reviewed)? {
             return Ok(sold);
+        }
+        if !reviewed.is_sold {
+            return Err(Missed::Declined(Declined::Mode));
         }
         let rate = order::rate_for(&shipment, reviewed.service);
         let rate = rate.ok_or(Missed::Declined(Declined::Service))?;

@@ -9,7 +9,7 @@ use crate::{
     label_orders::{Addressed, Order, Place},
     label_plan::{
         Excluded, LETTER_OUNCES, Plan, Rules, SERVICES, Sources, Unplanned, combine_key,
-        letter_limit, verified_cents,
+        letter_limit, sender_key, verified_cents,
     },
     label_slips::reasons,
     label_words::{Reason, named},
@@ -33,7 +33,7 @@ use chase_sets_event_store::{Append, Expected, NewEvent, Param, Type, append_all
 use chase_sets_projection_runner::js;
 use futures_util::{StreamExt, stream};
 use http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -79,18 +79,18 @@ const REPLACEMENT: &str = "replacement";
 /// `anotherLabelReasons`
 const REASONS: [&str; 2] = [REPLACEMENT, "second-box"];
 
-/// What a seller asks to review.
+/// What a seller asks to review, or confirms as they reviewed it.
 #[derive(Debug, Default, PartialEq)]
-struct Asked {
-    records: Vec<String>,
+pub struct Asked {
+    pub records: Vec<String>,
     /// Those to ship on their own.
     separate: Vec<String>,
     /// What the seller's scale read of a package, by its first order.
     weights: HashMap<String, f64>,
     services: HashMap<String, &'static str>,
-    attempt: Option<String>,
+    pub attempt: Option<String>,
     /// Why it is one more label for its order.
-    another: Option<&'static str>,
+    pub another: Option<&'static str>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -129,15 +129,25 @@ impl Request {
         if fields.len() == 1 && fields.contains_key("attempt") {
             return attempt().map(Self::Kept);
         }
-        let known = [
-            "recordIds",
-            "separate",
-            "weights",
-            "services",
-            "attempt",
-            "another",
-        ];
-        if !fields.keys().all(|name| known.contains(&name.as_str())) {
+        Asked::read(fields, &[]).map(Self::Review)
+    }
+}
+
+/// What a selection may say of itself.
+const SAID: [&str; 6] = [
+    "recordIds",
+    "separate",
+    "weights",
+    "services",
+    "attempt",
+    "another",
+];
+
+impl Asked {
+    /// A selection that says nothing but what is known of one, and `more`.
+    pub fn read(fields: &Map<String, Value>, more: &[&str]) -> Option<Self> {
+        let is_known = |name: &str| SAID.contains(&name) || more.contains(&name);
+        if !fields.keys().all(|name| is_known(name)) {
             return None;
         }
         let ids = |value: &Value| -> Option<Vec<String>> {
@@ -179,22 +189,20 @@ impl Request {
             }
         };
         let attempt = if fields.contains_key("attempt") {
-            Some(attempt()?)
+            Some(uuid(fields, "attempt")?.to_owned())
         } else {
             None
         };
-        Some(Self::Review(Asked {
+        Some(Self {
             records,
             separate,
             weights,
             services,
             attempt,
             another,
-        }))
+        })
     }
-}
 
-impl Asked {
     /// `KeptSelection`: what a review was made of. What ships on its own, was weighed or had its service
     /// chosen names its order by its place, so that the most orders fit in one event. `separate` is what
     /// the review says of it.
@@ -244,7 +252,7 @@ impl Asked {
 }
 
 /// Why there is no review.
-enum Stop {
+pub enum Stop {
     /// Some of the orders are not to be shipped any more, or are not the seller's.
     Stale,
     /// What a label is planned with cannot be read now.
@@ -260,6 +268,43 @@ impl From<Failed> for Stop {
     }
 }
 
+impl Stop {
+    pub fn told(self) -> Result<Answer, Failed> {
+        match self {
+            Self::Stale => Ok(stale()),
+            Self::Unavailable => {
+                let (status, code) = (StatusCode::SERVICE_UNAVAILABLE, "sources_unavailable");
+                Ok(refused(status, code, words::NO_RATES, words::TRY_AGAIN).retry_after(5))
+            }
+            Self::Relayed => Ok(Answer::relayed()),
+            Self::Failed(why) => Err(why),
+        }
+    }
+}
+
+/// A review of the orders of a batch.
+#[derive(Default)]
+pub struct Review {
+    pub told: Value,
+    /// Its packages as their seller would confirm them, and how many of them the wallet pays for, from the
+    /// first.
+    pub frozen: Vec<Value>,
+    pub covered: usize,
+    /// What it was planned with.
+    pub preferences: Option<Preferences>,
+    /// `AnotherLabelIntent`, of one more label for an order.
+    pub another: Option<Value>,
+}
+
+impl From<Value> for Review {
+    fn from(told: Value) -> Self {
+        Self {
+            told,
+            ..Self::default()
+        }
+    }
+}
+
 /// One more label for an order that has one: `AnotherLabelIntent`, with how many it has.
 struct Another {
     reason: &'static str,
@@ -270,7 +315,7 @@ struct Another {
 }
 
 /// `standingLabelsBasis`, of names in their order.
-fn basis(ids: &[String]) -> String {
+pub fn basis(ids: &[String]) -> String {
     hex(format!("channel-postage-standing/v1\n{}", ids.join("\n")))
 }
 
@@ -519,6 +564,11 @@ impl<'a> Selection<'a> {
         if unit.is_chosen {
             frozen["chosen"] = true.into();
         }
+        // Its slip names this sender, however the package would be planned later.
+        let is_usual = unit.members.len() == 1 && self.preferences.is_none();
+        if !is_usual || unit.is_weighed || unit.is_chosen || self.another.is_some() {
+            frozen["sender"] = sender_key(self.id(lead), &plan.sender()).into();
+        }
         frozen
     }
 
@@ -693,7 +743,7 @@ fn prices(events: &[&Row], wanted: &[(&str, &Value)]) -> HashMap<String, Option<
 
 impl Postage<'_> {
     /// `readReadyChannelRecords`
-    async fn ready_orders(&self, records: &[&str]) -> Result<Vec<Order>, Failed> {
+    pub async fn ready_orders(&self, records: &[&str]) -> Result<Vec<Order>, Failed> {
         let seller = self.seller();
         let binds = [Bind::Text(seller), Bind::Texts(records)];
         let chosen = all(self.db, CHOSEN, &binds).await?;
@@ -810,7 +860,7 @@ impl Postage<'_> {
         order: &Order,
         reason: &'static str,
     ) -> Result<(Another, Option<&'static Reason>), Failed> {
-        let labels = self.labels.standing(order.id()).await?;
+        let labels = self.labels.standing(order.id(), None).await?;
         let count = labels.ids.len();
         let is_replacement = reason == REPLACEMENT;
         let why = if order.is_labeled || order.is_dispatched {
@@ -837,12 +887,12 @@ impl Postage<'_> {
 
     /// `review`: these orders as one batch under this attempt. Until every package has a price it says how
     /// many do, and offers nothing to buy.
-    async fn review(
+    pub async fn review(
         &self,
         carrier: &Carrier<'_>,
         asked: &Asked,
         attempt: &str,
-    ) -> Result<Value, Stop> {
+    ) -> Result<Review, Stop> {
         let ids: Vec<&str> = asked.records.iter().map(String::as_str).collect();
         let mut orders = self.ready_orders(&ids).await?;
         if orders.len() != ids.len() {
@@ -887,7 +937,7 @@ impl Postage<'_> {
                 let mut told = preview(attempt, digest, asked, json!({ "kind": kind }));
                 told["blocker"] = Named::of(&orders[0].record).no_other(why);
                 told["another"] = label.told(Vec::new());
-                return Ok(told);
+                return Ok(told.into());
             }
             another = Some(label);
         }
@@ -941,7 +991,7 @@ impl Postage<'_> {
             if let Some(preferences) = preferences {
                 told["preferences"] = preferences.told();
             }
-            return Ok(told);
+            return Ok(told.into());
         }
 
         let (mut frozen, mut packages) = (Vec::new(), Vec::new());
@@ -1014,7 +1064,20 @@ impl Postage<'_> {
         if let Some(preferences) = preferences {
             told["preferences"] = preferences.told();
         }
-        Ok(told)
+        Ok(Review {
+            told,
+            frozen,
+            covered: paid,
+            preferences,
+            another: another.map(|another| another.intent()),
+        })
+    }
+
+    /// Whether this batch was confirmed, by whomever.
+    pub async fn is_confirmed(&self, batch: &str) -> Result<bool, Failed> {
+        let stream = format!("{PREFIX}{batch}");
+        let binds = [Bind::Text(&stream), Bind::Texts(&BEGINS)];
+        Ok(!all(self.db, CONFIRMED, &binds).await?.is_empty())
     }
 
     /// `preview`: a review under the attempt it names, unless that one was confirmed already. One that the
@@ -1025,14 +1088,12 @@ impl Postage<'_> {
         }
         let mut attempt = asked.attempt.clone();
         if let Some(named) = &attempt {
-            let stream = format!("{PREFIX}{}", batch_id(self.seller(), named));
-            let binds = [Bind::Text(&stream), Bind::Texts(&BEGINS)];
-            if !all(self.db, CONFIRMED, &binds).await?.is_empty() {
+            if self.is_confirmed(&batch_id(self.seller(), named)).await? {
                 attempt = None;
             }
         }
         let attempt = attempt.unwrap_or_else(pick_session::uuid);
-        let told = self.review(carrier, asked, &attempt).await?;
+        let told = self.review(carrier, asked, &attempt).await?.told;
         if !told["funding"]["shortfallCents"].is_null() {
             let separate = told["separate"].as_array().into_iter().flatten();
             let separate: Vec<&str> = separate.filter_map(Value::as_str).collect();
@@ -1053,6 +1114,15 @@ impl Postage<'_> {
 }
 
 impl Another {
+    /// What is kept of it.
+    fn intent(&self) -> Value {
+        let mut intent = json!({ "reason": self.reason, "basis": self.basis });
+        if let Some(replaces) = &self.replaces {
+            intent["replaces"] = replaces.as_str().into();
+        }
+        intent
+    }
+
     fn told(&self, notes: Vec<String>) -> Value {
         json!({ "reason": self.reason, "labelCount": self.count, "notes": notes })
     }
@@ -1094,13 +1164,7 @@ pub async fn make(
     };
     match postage.preview(&carrier, &asked).await {
         Ok(told) => Ok(Answer::ok(told)),
-        Err(Stop::Stale) => Ok(stale()),
-        Err(Stop::Unavailable) => {
-            let (status, code) = (StatusCode::SERVICE_UNAVAILABLE, "sources_unavailable");
-            Ok(refused(status, code, words::NO_RATES, words::TRY_AGAIN).retry_after(5))
-        }
-        Err(Stop::Relayed) => Ok(Answer::relayed()),
-        Err(Stop::Failed(why)) => Err(why),
+        Err(stop) => stop.told(),
     }
 }
 

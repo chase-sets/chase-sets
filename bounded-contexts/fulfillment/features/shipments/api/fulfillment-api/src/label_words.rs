@@ -405,6 +405,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_seller_is_told_why_each_purchase_closed_here() {
+        for why in crate::label_purchase::CLOSED {
+            assert!(CLOSED.iter().any(|(name, _)| *name == why), "{why}");
+        }
+    }
+
+    #[test]
     fn a_package_is_told_with_every_order_it_holds() {
         let orders = ["A-1", "A-2", "A-3"].map(|order| (String::new(), order.to_owned()));
         assert_eq!(named(&orders[..1]), "A-1");

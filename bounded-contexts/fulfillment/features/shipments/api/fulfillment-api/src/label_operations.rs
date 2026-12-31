@@ -5,7 +5,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_event_store::{DbError, Param, Session, ToSql, Type, column, now};
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
-    operation::{CLAIM, INVOKING, MOVE, Move, RESERVED, VOID_UNUSED},
+    operation::{CLAIM, INVOKING, MOVE, Move, RESERVED, UNINSURED, VOID_LABEL, VOID_UNUSED},
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -314,12 +314,24 @@ impl Claim {
         generation: i32,
         seconds: i32,
     ) -> Result<Option<Self>, DbError> {
+        Self::of(session, tenant, id, generation, RESERVED, seconds).await
+    }
+
+    /// The same for one that stands like this: `claimPostageOperationForFinalization` of a bought one.
+    pub async fn of(
+        session: &mut Session,
+        tenant: &str,
+        id: String,
+        generation: i32,
+        status: &str,
+        seconds: i32,
+    ) -> Result<Option<Self>, DbError> {
         let at = now();
         let of: [Param<'_>; 6] = [
             (&id, Type::TEXT),
             (&tenant, Type::TEXT),
             (&generation, Type::INT4),
-            (&RESERVED, Type::TEXT),
+            (&status, Type::TEXT),
             (&at, Type::TEXT),
             (&seconds, Type::INT4),
         ];
@@ -415,6 +427,39 @@ impl Claim {
             return Ok(Moved::Now);
         }
         self.stands(session, tenant, "failed-safe").await
+    }
+
+    /// `giveBackUncharged`: records that the label of a channel's order came without its insurance, and its
+    /// void with what the reconciliation asks for, both or neither. The purchase stays open until its
+    /// money went back.
+    pub async fn give_back_uncharged(
+        &self,
+        session: &mut Session,
+        tenant: &str,
+        label: &str,
+        request: &Value,
+    ) -> Result<Moved, DbError> {
+        let given_up = Move {
+            invoked: Some(true),
+            ids: [None, Some(label), None],
+            why: Some(UNINSURED),
+            ..Move::to(RESERVED)
+        };
+        session.begin().await?;
+        let moved = self.shift(session, tenant, INVOKING, &given_up).await?;
+        if moved != Moved::Now {
+            session.rollback().await?;
+            return Ok(moved);
+        }
+        let (at, request) = (now(), request.to_string());
+        let of = [self.id.as_str(), tenant, &request, &at];
+        // It has none yet, because a void needs a label that was bought, or this.
+        if session.query(VOID_LABEL, &texts(&of)).await?.is_empty() {
+            session.rollback().await?;
+            return Err(DbError::Column);
+        }
+        session.commit().await?;
+        Ok(moved)
     }
 
     async fn stands(
