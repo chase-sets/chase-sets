@@ -117,9 +117,15 @@ describeDb("quantities that may not go up on TCGplayer", () => {
     expect((await h.request("report", report)).status).toBe(200);
   }
   /** The run went up, moved to Live and was read back there. */
-  async function finish(work: Work, shown: Readonly<Record<string, Shown>>, meanwhile = async () => {}) {
+  async function finish(
+    work: Work,
+    shown: Readonly<Record<string, Shown>>,
+    meanwhile = async () => {},
+    beforeMove: () => Promise<unknown> = async () => {},
+  ) {
     const bound = run(work, shown);
     expect((await h.request("report", bound)).status).toBe(200);
+    await beforeMove();
     const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
     const rows = work.operations.length;
     const stagedReadback = { kind: "applied", counts: { preRows: rows, postRows: rows, members: rows } };
@@ -419,6 +425,52 @@ describeDb("quantities that may not go up on TCGplayer", () => {
       leaseMs: connectorPolicyDefaults.leaseMs,
     });
     expect(sent(manual)).toEqual({ card: 5 });
+  });
+
+  it.each(["automatic sales are turned off", "a sale of the card is found"])(
+    "leaves a raise in Staged when %s after its upload was allowed",
+    async (what) => {
+      await h.allowRaises();
+      await want("card", 5);
+      const work = (await claim())!;
+      const bound = run(work, { card: { quantity: 2 } });
+      expect((await h.request("report", bound)).status).toBe(200);
+      if (what === "a sale of the card is found") await sale("101");
+      else await withPgTransaction(h.db, (tx) => setSaleAbsorption(tx, { ...target, enabled: false }, new Date()));
+      const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
+      const stagedReadback = { kind: "applied", counts: { preRows: 1, postRows: 1, members: 1 } };
+      const move = { reservationId: work.reservationId, liveMove: { runId, stagedReadback } };
+      const refusal = await h.request("report", move);
+      // The extension takes exactly this answer as a move that was never journaled, and sends none.
+      expect(refusal.status).toBe(409);
+      expect(await refusal.json()).toMatchObject({ code: "report-refused", reason: "stale-fence" });
+      const state = async () => (await h.db.query("SELECT state,move_attempted_at FROM channel_sync_runs")).rows;
+      expect(await state()).toEqual([{ state: "awaiting-verification", move_attempted_at: null }]);
+      const settled = await h.request("report", {
+        reservationId: work.reservationId,
+        outcomes: outcomes(work, () => ({ kind: "outcome-unknown" })),
+        runSettlement: {
+          runId,
+          expectedRunRevision: 0,
+          fromState: "awaiting-verification",
+          toState: "staged-applied",
+          verificationSnapshotId: null,
+          verificationSnapshotGeneration: null,
+          uploadAttemptedAt: null,
+          uploadFileName: null,
+          importSummary: null,
+          stagedReadback,
+        },
+      });
+      expect(settled.status).toBe(200);
+      expect(await state()).toEqual([{ state: "staged-applied", move_attempted_at: null }]);
+    },
+  );
+
+  it("moves the raise of another card when a sale is found after the upload was allowed", async () => {
+    await h.allowRaises();
+    await want("other", 6);
+    await finish((await claim())!, { other: { quantity: 3 } }, undefined, () => sale("101"));
   });
 
   it("holds raises again when the seller turns automatic sales off", async () => {

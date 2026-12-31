@@ -287,11 +287,14 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       ),
     });
     const services = mounted.payments;
-    async function input(requestedBalanceCreditAmount = "10.00") {
+    async function input(
+      requestedBalanceCreditAmount = "10.00",
+      paymentMethodCategory: "card" | "bank-account" = "card",
+    ) {
       const intent = {
         accountId,
         orderIds: [orderId],
-        paymentMethodCategory: "card" as const,
+        paymentMethodCategory,
         requestedBalanceCreditAmount,
       };
       const quote = await services.getCheckoutStatus(intent);
@@ -336,7 +339,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         : {}),
     };
   }
-  const saveInstrument = () =>
+  const saveInstrument = (paymentMethodCategory: "card" | "bank-account" = "card") =>
     upsertSavedCheckoutInstrument(pools.payments, {
       instrumentId: saved.savedCheckoutInstrumentId,
       accountId,
@@ -345,8 +348,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       providerReference: "pm_synthetic_original",
       consentId: "consent_synthetic_creation",
       agentGrantId: "grant_synthetic_creation",
-      displayLabel: "Synthetic saved card",
-      paymentMethodCategory: "card",
+      displayLabel: "Synthetic saved method",
+      paymentMethodCategory,
       confirmationExperience: "off-session-token",
       readiness: "ready",
     });
@@ -2507,6 +2510,204 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     const id = await original();
     expect(await history(id)).toEqual([created]);
     expect(await hold(id)).toMatchObject({ status: "active" });
+  });
+
+  describe("when the processor refuses the request of a method that can be sent again", () => {
+    const refusal = {
+      type: "invalid_request_error",
+      message:
+        "The PaymentMethod provided (us_bank_account) is not allowed for this PaymentIntent. Synthetic remaining text.",
+    };
+    const refused = (error: object | undefined = refusal) => Response.json({ error }, { status: 400 });
+    const lost = () => {
+      throw new Error("synthetic lost reply");
+    };
+    const paidFor = (request: CreateRequest) => Response.json(intent(request.form.get("metadata[payment_id]")!));
+
+    /** Runs the scheduled check when the request that made the payment can no longer be on its way. */
+    async function scanLater(scan: ReturnType<typeof fixture>["scan"]) {
+      await expireClaim();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 100_000);
+      try {
+        await scan();
+      } finally {
+        clock.mockRestore();
+      }
+    }
+    async function startSaved(options: Parameters<typeof fixture>[0]) {
+      await saveInstrument("bank-account");
+      const mounted = fixture(options);
+      const request = { ...(await mounted.input("10.00", "bank-account")), ...saved };
+      return { ...mounted, request };
+    }
+    async function expectOpen(id: string) {
+      expect(await history(id)).toEqual([created]);
+      expect(await hold(id)).toMatchObject({ status: "active" });
+    }
+    async function expectEnded(id: string) {
+      expect(await history(id)).toEqual([created, rejected]);
+      expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-failed" });
+    }
+
+    it("pays with a saved bank account by naming its type", async () => {
+      const { services, posts, request } = await startSaved({ reply: paidFor });
+      await expect(services.createAccountPayment(request, context)).resolves.toMatchObject({
+        status: "pending-confirmation",
+      });
+      expect([...posts[0]!.form].filter(([name]) => name.includes("payment_method_types"))).toEqual([
+        ["allowed_payment_method_types[0]", "us_bank_account"],
+      ]);
+      expect(await history(await original())).toEqual([created, attached, published]);
+    });
+
+    it.each(["saved", "session"] as const)(
+      "ends the %s payment at once, so the buyer can pay for the order another way",
+      async (branch) => {
+        const mounted = await startSaved({
+          reply: (request) => (mounted.posts.length === 1 ? refused() : paidFor(request)),
+        });
+        const { services, posts, input, request } = mounted;
+        const { savedCheckoutInstrumentId, ...unsaved } = request;
+        await expect(
+          services.createAccountPayment(branch === "saved" ? request : unsaved, context),
+        ).rejects.toMatchObject({ code: "payment_creation_rejected" });
+        const id = await original();
+        await expectEnded(id);
+        await projectPayment(id);
+        await expect(services.getCheckoutPaymentStart(source.sourceReferenceId, accountId)).resolves.toEqual({
+          state: "not-started",
+        });
+
+        const card = { ...(await input()), ...newCard };
+        const { payment_id: next } = await services.createAccountPayment(card, context);
+        expect(next).not.toBe(id);
+        expect(posts).toHaveLength(2);
+        expect(await history(next)).toEqual([created, attached, published]);
+      },
+    );
+
+    it("lets the buyer pay from their purchases after the refusal", async () => {
+      const mounted = await startSaved({
+        reply: (request) => (mounted.posts.length === 1 ? refused() : session(request)),
+      });
+      const { services, input, request } = mounted;
+      await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_rejected",
+      });
+      await expect(services.recoverCheckoutPayment(await input(), context)).resolves.toMatchObject({
+        status: "pending-confirmation",
+        payment_method_category: "card",
+      });
+    });
+
+    it.each([
+      ["a reused key", { type: "idempotency_error" }],
+      ["no reason", undefined],
+      ["a payment", { type: "invalid_request_error", payment_intent: { id: "pi_syntheticCreation" } }],
+    ])("keeps the payment open when the 400 names %s, until the processor says it holds none", async (_case, error) => {
+      const { services, posts, scan, request } = await startSaved({
+        reply: () => Response.json({ error }, { status: 400 }),
+      });
+      await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      const id = await original();
+      await scanLater(scan);
+      await expectOpen(id);
+      expect(posts).toHaveLength(1);
+
+      await pools.payments.query(
+        "UPDATE payments_provider_operations SET creation_replay_blocked_at = creation_replay_blocked_at - interval '2 hours' WHERE payment_id = $1",
+        [id],
+      );
+      await scanLater(scan);
+      await expectEnded(id);
+      expect(posts).toHaveLength(1);
+    });
+
+    it("looks for the payment before it ends one whose first request got no answer", async () => {
+      const lookup = vi.fn(() => Response.json({ data: [] }));
+      const mounted = await startSaved({ reply: () => (mounted.posts.length === 1 ? lost() : refused()), lookup });
+      const { services, posts, scan, request } = mounted;
+      await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      const id = await original();
+      await scanLater(scan);
+      expect(posts).toHaveLength(2);
+      expect(posts[1]).toMatchObject({ body: posts[0]!.body, key: posts[0]!.key });
+      expect(lookup).toHaveBeenCalledOnce();
+      await expectEnded(id);
+    });
+
+    it("attaches the payment the first request made, though the same request is refused now", async () => {
+      const mounted = await startSaved({
+        reply: () => (mounted.posts.length === 1 ? lost() : refused()),
+        lookup: () => Response.json({ data: [intent(mounted.posts[0]!.form.get("metadata[payment_id]")!)] }),
+      });
+      const { services, scan, request } = mounted;
+      await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      await scanLater(scan);
+      const id = await original();
+      expect(await history(id)).toEqual([created, attached, published]);
+      expect(await hold(id)).toMatchObject({ status: "active" });
+    });
+
+    it("keeps the payment open while the processor cannot say whether it holds one", async () => {
+      let readable = false;
+      const mounted = await startSaved({
+        reply: () => (mounted.posts.length === 1 ? lost() : refused()),
+        lookup: () => (readable ? Response.json({ data: [] }) : Response.json({}, { status: 503 })),
+      });
+      const { services, posts, scan, request } = mounted;
+      await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      const id = await original();
+      await scanLater(scan);
+      await expectOpen(id);
+      readable = true;
+      await scanLater(scan);
+      await expectOpen(id);
+      await pools.payments.query(
+        "UPDATE payments_provider_operations SET creation_replay_blocked_at = creation_replay_blocked_at - interval '2 hours' WHERE payment_id = $1",
+        [id],
+      );
+      await scanLater(scan);
+      await expectEnded(id);
+      expect(posts).toHaveLength(2);
+    });
+
+    it("keeps the payment open while its first request can still be on its way", async () => {
+      const sent = barrier();
+      const answer = barrier<Response>();
+      const mounted = await startSaved({
+        reply: () => {
+          if (mounted.posts.length > 1) return refused();
+          sent.resolve();
+          return answer.promise;
+        },
+      });
+      const { services, posts, scan, request } = mounted;
+      const start = expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      await sent.promise;
+      const id = await original();
+      try {
+        await expireClaim();
+        await scan();
+        expect(posts).toHaveLength(2);
+        await expectOpen(id);
+      } finally {
+        answer.resolve(refused());
+      }
+      // The scheduled check took the payment over, so this answer is no longer the only one.
+      await start;
+      await expectOpen(id);
+    });
   });
 
   it.each(["committed", "rollback", "lost-ack"] as const)(

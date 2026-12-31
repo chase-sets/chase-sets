@@ -67,6 +67,8 @@ export type CreateProcessorPaymentInput = Readonly<{
     providerReference: string;
     confirmationExperience: "trusted-payment-step" | "off-session-token";
     displayLabel?: string | null;
+    /** With it, only the types a method of this category can have are allowed for the payment. */
+    paymentMethodCategory?: "card" | "bank-account" | null;
   }> | null;
   savePaymentMethod?: Readonly<{
     providerCustomerReference: string;

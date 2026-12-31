@@ -22,6 +22,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { providerWriteDigest } from "@chase-sets/evidence-window-provider-write/material";
 import {
   createEvidenceWindowCorrelation,
   createPostgresEvidenceWindowProviderWrite,
@@ -1440,6 +1441,83 @@ it.skipIf(!config)(
         await recreate("e-looked-for");
         await forget();
 
+        // The request for a saved method names what may pay, and is sent again as it was. One that was recorded before
+        // it did is sent again without that.
+        const account = await saved("account", { paymentMethodCategory: "bank-account" });
+        const bankAccount = { ...account, paymentMethodCategory: "bank-account" } as const;
+        const create = () => requested.find(({ about }) => about.startsWith("CREATE "))!.wire.split(" ");
+        const types = (body: string) =>
+          [...new URLSearchParams(body)].filter(([field]) => field.startsWith("allowed_")).map(([, type]) => type);
+        await begin("typedbank", bankAccount);
+        expect(types(create()[3]!)).toEqual(["us_bank_account"]);
+        await begin("typedcard", card);
+        expect(types(create()[3]!)).toEqual(["card", "link"]);
+        await begin("untyped", card);
+        const [, endpoint, , typed] = create();
+        const bodyText = typed!.replace(/&allowed_payment_method_types[^&]*/gu, "");
+        expect(types(bodyText)).toEqual([]);
+        await recorded(
+          "untyped",
+          "providerRequestDigest",
+          await providerWriteDigest({
+            accountScope: "platform",
+            apiVersion: STRIPE_API_VERSION,
+            bodyKind: "form",
+            bodyText,
+            connectedAccountReference: null,
+            endpoint: endpoint!,
+            method: "POST",
+            target: null,
+          }),
+        );
+        await inc.query(
+          "UPDATE event_store_events SET payload=payload #- '{recipe,savedInstrument,paymentMethodCategory}' WHERE stream_id=$1",
+          ["payments.payment-" + known("untyped").id],
+        );
+        stripe.says({
+          ...madeIntent("typedbank", "processing"),
+          ...madeIntent("typedcard", "succeeded"),
+          ...madeIntent("untyped", "processing"),
+        });
+        await recreate("e-types");
+        await forget();
+
+        // Stripe calls the request for a saved method invalid. That ends its payment once Stripe also has none, and not
+        // while the request that recorded it may still be on its way. A refusal without that reason ends it when
+        // Stripe's search has had time enough to find one.
+        await begin("refbank", { ...bankAccount, credit: "10.00" });
+        for (const id of ["refcard", "refmade", "refdown", "refplain", "refyoung"]) await begin(id, card);
+        await begin("refsession");
+        const twoMinutesAgo = new Date(Date.now() - 2 * 60_000).toISOString();
+        for (const id of ["refbank", "refcard", "refmade", "refdown", "refplain", "refsession"])
+          await recorded(id, "providerRequestedAt", twoMinutesAgo);
+        stripe.says({
+          ...unmade("refbank", invalid),
+          ...unmade("refcard", invalid),
+          "CREATE refmade": [invalid],
+          "FIND refmade": [found("refmade", "processing")],
+          "CREATE refdown": [invalid],
+          "FIND refdown": [refusal(503)],
+          ...unmade("refplain", refusal(400)),
+          ...unmade("refyoung", invalid),
+          "CREATE refsession": [invalid],
+        });
+        await recreate("e-refused");
+        const left = ["refdown", "refplain", "refyoung"];
+        const none = Object.fromEntries(left.map((of) => ["FIND " + of, [finds()]]));
+        const blockedFor = (minutes: number) =>
+          inc.query(
+            "UPDATE payments_provider_operations SET creation_replay_blocked_at=clock_timestamp()-make_interval(mins=>$1) WHERE creation_replay_blocked_at IS NOT NULL AND status='pending'",
+            [minutes],
+          );
+        await blockedFor(119);
+        stripe.says(none);
+        await recreate("e-refused-long-ago");
+        await blockedFor(121);
+        stripe.says({ ...none, "FIND refdown": [refusal(503)] });
+        await recreate("e-refused-longer-ago");
+        await forget();
+
         // The API hears of them from Stripe while the job asks.
         await begin("hookmade");
         await begin("hookcard", card);
@@ -2385,6 +2463,10 @@ const RECEIPTS = [
   "e-credit-settled=ran 2 2 0 | 0 0 2 2 0 |  | ",
   "e-not-again=ran 2 0 0 cardremoved=creation-not-repeatable cardrevoked=creation-not-repeatable | 0 0 2 0 0 | FIND cardremoved, FIND cardrevoked | ",
   "e-looked-for=ran 9 5 5 oldnone=creation-not-repeatable oldtwice=stripe-unreadable olddown=stripe-unavailable windowmade=creation-not-repeatable | 0 0 9 5 0 | SESSIONS, GET cs_oldopen, SESSIONS, GET cs_oldpaid, GET pi_oldpaid, GET ch_oldpaid, SESSIONS, GET cs_oldexpired, SESSIONS, SESSIONS, SESSIONS, GET cs_oldshort, SESSIONS, GET cs_olddown, FIND oldcard, GET ch_oldcard | oldopen+provider-session-attached oldopen+created oldpaid+provider-session-attached oldpaid+created oldpaid+captured oldexpired+provider-session-attached oldexpired+created oldshort+provider-session-attached oldshort+created oldcard+provider-session-attached oldcard+created oldcard+captured",
+  "e-types=ran 3 3 3 | 0 0 3 3 0 | CREATE typedbank, CREATE typedcard, CREATE untyped | typedbank+provider-session-attached typedbank+created typedcard+provider-session-attached typedcard+created typedcard+captured untyped+provider-session-attached untyped+created",
+  "e-refused=ran 7 3 3 refdown=stripe-unavailable refplain=creation-refused refyoung=creation-refused refsession=creation-refused | 0 0 7 3 0 | CREATE refbank, FIND refbank, CREATE refcard, FIND refcard, CREATE refmade, FIND refmade, CREATE refdown, FIND refdown, CREATE refplain, FIND refplain, CREATE refyoung, FIND refyoung, CREATE refsession | refbank+provider-rejected refcard+provider-rejected refmade+provider-session-attached refmade+created wallet-acc_buyer+spend-hold-released",
+  "e-refused-long-ago=ran 4 0 0 refdown=creation-not-repeatable refplain=creation-not-repeatable refyoung=creation-not-repeatable refsession=creation-not-repeatable | 0 0 4 0 0 | FIND refdown, FIND refplain, FIND refyoung | ",
+  "e-refused-longer-ago=ran 4 2 2 refdown=stripe-unavailable refsession=creation-not-repeatable | 0 0 4 2 2 | FIND refdown, FIND refplain, FIND refyoung | refplain+provider-rejected refyoung+provider-rejected",
   "e-webhooks=ran 2 2 2 | 0 0 2 2 0 | CREATE hookmade, CREATE hookcard | hookmade+provider-session-attached hookmade+created hookmade+captured hookcard+provider-session-attached hookcard+created hookcard+captured",
   "e-wallet-gone=ran 1 0 0 unheard=wallet-unavailable | 0 0 1 0 0 | CREATE unheard | unheard+provider-session-attached unheard+created",
   "e-wallet-back=ran 1 1 0 | 0 0 1 1 0 |  | wallet-acc_buyer+spend-hold-expiry-set",
