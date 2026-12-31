@@ -367,7 +367,8 @@ mod tests {
             change(&mut sent);
             sent
         };
-        let malformed: [(&dyn Fn(&mut Value), &str); 16] = [
+        type Change = &'static dyn Fn(&mut Value);
+        let malformed: [(Change, &str); 16] = [
             (&|it| *it = json!([]), NO_OBJECT),
             (&|it| *it = json!(true), NO_OBJECT),
             (&|it| it["more"] = json!(1), MORE),
