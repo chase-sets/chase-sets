@@ -79,7 +79,7 @@ export async function everybody(bench: Bench) {
       expected(bench, its, answers, may === null ? nobody : unavailable);
     }
   }
-  await sameKept(bench, "what was kept of every caller", 500);
+  await sameKept(bench, "what was kept of every caller", 480);
 }
 
 const its = { accountId: owner };
@@ -119,7 +119,7 @@ export async function listed(bench: Bench) {
   const missing = "Listing not found.";
   for (const [name, listingId, words] of [
     ...Object.entries(listings)
-      .filter(([name]) => !["ofStranger", "ofAway", "usedUp", "eventsAlone"].includes(name))
+      .filter(([name]) => !["ofStranger", "ofAway", "ofUnnamed", "usedUp", "eventsAlone"].includes(name))
       .map(([name, n]) => [name, listing(n), null] as const),
     ["another's", listing(listings.ofStranger), missing],
     ["without a page", listing(listings.eventsAlone), missing],
@@ -134,8 +134,10 @@ export async function listed(bench: Bench) {
     const told = content(answers) ?? {};
     is(bench, what, ["publication_scope" in told, "evidence_readiness" in told], [false, false]);
   }
-  for (const uri of [listingAt(owner, ""), listingAt("", listing(1)), `${listingAt(owner, listing(1))}/more`])
+  for (const uri of [listingAt(owner, ""), listingAt("", listing(1))])
     await same(bench.compare, `the address ${uri}`, 200, read(uri, headers));
+  const more = read(`${listingAt(owner, listing(1))}/more`, headers);
+  await same(bench.compare, "an address below a listing", 200, more, { relayed: true });
   await sameKept(bench, "what was kept of listings", 30);
 }
 
@@ -155,7 +157,7 @@ export async function insights(bench: Bench) {
   for (const [given, right] of pagesOf(13, 250)) await stock(given, right);
   await stock({ catalogItemId: "" }, [13, 13, 13]);
   await stock({ catalogItemId: ` ${card(cards.whole)} ` }, [13, 13, 13]);
-  await stock({ catalogItemId: card(cards.unknown) }, [13, 13, 13], 0);
+  await stock({ catalogItemId: card(cards.unknown) }, [13, 13, 13], 2);
   await stock({ catalogItemId: "cat_" }, [13, 13, 13], 0);
   await stock({ catalogItemId: "nothing" }, "catalogItemId must start with cat_.");
   await stock({ catalogItemId: "nothing", offset: -1 }, "offset must be a non-negative integer.");

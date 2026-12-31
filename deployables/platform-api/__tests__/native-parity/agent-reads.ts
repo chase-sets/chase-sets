@@ -12,23 +12,28 @@ export const nobody = "An authenticated actor is required.";
 /** All that somebody is told who asks for what is the operators'. */
 export const unavailable = "This MCP capability is not available to the authenticated actor.";
 
+const selling = ["listings:read", "listings:write", "dev.ucp.shopping.checkout:manage"];
 /** Whom each agent acts for, by a caller who may do the same, and what it was granted. */
 const agents: Readonly<Partial<Record<CallerName, readonly [member: CallerName, scopes: readonly string[]]>>> = {
   agent: ["owner", ["account:read"]],
   "agent of payouts only": ["owner", ["payouts:read"]],
   "agent of the catalog only": ["owner", ["catalog:read"]],
   "platform admin's agent of the catalog only": ["platform admin", ["catalog:read"]],
-  "agent that sells": ["owner", ["listings:read", "listings:write"]],
-  "agent that sells for one whose email is not verified": ["member by Google", ["listings:read", "listings:write"]],
+  "agent that sells": ["owner", selling],
+  "agent that sells for one whose email is not verified": ["member by Google", selling],
 };
 
-/** An agent that lacks a scope its member could give it is told to ask for it, as one is told who is nobody. */
-export function statusOf({ fixture }: Bench, name: string, permission: string, scope: string | null) {
+/**
+ * An agent that lacks a scope its member could give it is told to ask for it, as one is told who is nobody. Any of
+ * the `wanted` ones will do.
+ */
+export function statusOf({ fixture }: Bench, name: string, permission: string, ...wanted: readonly string[]) {
   const { may } = fixture.callers[name as CallerName];
   if (may === null) return 401;
   const [member, scopes] = agents[name as CallerName] ?? [];
+  if (member === undefined || scopes === undefined) return 200;
   // Where no scope would do, there is none to ask for.
-  if (member === undefined || scopes === undefined || scope === null || scopes.includes(scope)) return 200;
+  if (wanted.length === 0 || wanted.some((scope) => scopes.includes(scope))) return 200;
   return fixture.callers[member].may?.includes(permission) ? 401 : 200;
 }
 

@@ -16,7 +16,7 @@ const its = { accountId: owner, catalogItemId: card };
 export async function everybody(bench: Bench) {
   const { fixture, compare } = bench;
   for (const [name, { headers, may }] of Object.entries(fixture.callers)) {
-    const status = statusOf(bench, name, "pricing.view", null);
+    const status = statusOf(bench, name, "pricing.view");
     for (const accountId of [owner, stranger]) {
       const what = `what to ask for a card of ${accountId} for ${name}`;
       const answers = await same(compare, what, status, call(recommend, { ...its, accountId }, headers));
