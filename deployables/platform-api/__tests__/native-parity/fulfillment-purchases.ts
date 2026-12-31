@@ -605,10 +605,11 @@ async function forgets(bench: Bench, names: readonly string[], orders: readonly 
 }
 /** Whoever died had the purchase for a while. */
 const lapses = (bench: Bench, order: string) =>
-  everywhere(bench, `UPDATE ${operations} SET claim_expires_at = $2 WHERE subject_id = $1 AND claim_token IS NOT NULL`, [
-    recordOf(order),
-    ago(hour),
-  ]);
+  everywhere(
+    bench,
+    `UPDATE ${operations} SET claim_expires_at = $2 WHERE subject_id = $1 AND claim_token IS NOT NULL`,
+    [recordOf(order), ago(hour)],
+  );
 const statusOf = async (bench: Bench, order: string) => {
   const { rows } = await bench.databases
     .on("native", context)
@@ -849,7 +850,8 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
     ELSE '{}'::jsonb END`;
   // The TypeScript API has asked for the refund of a label without its insurance already.
   const refund = "operation_kind <> 'purchase-usps-label' AND request_json ? 'orderReferences'";
-  const later = "status,lifecycle_generation,claim_token,claim_expires_at,provider_invoked,provider_result_json,completed_at";
+  const later =
+    "status,lifecycle_generation,claim_token,claim_expires_at,provider_invoked,provider_result_json,completed_at";
   for (const [in_, table, key, row] of [
     [context, "event_store_events", "stream_id, stream_version", quotes],
     [context, "event_store_streams", "stream_id", "to_jsonb(row)"],
