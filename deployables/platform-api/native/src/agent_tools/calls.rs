@@ -23,7 +23,8 @@ use chase_sets_event_store::{Pool, Trace, room};
 use chase_sets_identity_api::OPERATOR_UNKNOWN;
 use chase_sets_projection_runner::js::stringify;
 use corten::http::Method;
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::HashMap, sync::Arc};
 
 /// What the contexts offer.
@@ -163,7 +164,7 @@ impl Calls {
             identity: hosted.database(crate::config::IDENTITY),
             natives,
             audit: Audit::new(streams.clone()),
-            kept: Kept(streams.clone()),
+            kept: Kept(streams.database().clone()),
             places: Places {
                 streams,
                 most: most.expect("the host does not start with others"),
@@ -282,17 +283,23 @@ impl Calls {
         let key = (offer.keeper == Some(Keeper::Platform))
             .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
         if let Some(key) = &key {
-            match self.kept.reserve(key).await? {
-                Found::Free => {}
-                Found::Answered(told) => {
-                    keep(Outcome::Allowed, Some(AGAIN.into()), None);
-                    return Ok(told);
-                }
+            let refused = match self.kept.reserve(key).await? {
+                Found::Free => None,
+                Found::Answered(answer) => match result_in(&answer) {
+                    Some(result) => {
+                        keep(Outcome::Allowed, Some(AGAIN.into()), None);
+                        return Ok(Told::Result(result));
+                    }
+                    None => Some(kept::UNKNOWN),
+                },
                 Found::InProgress => return Ok(Told::refusal(kept::IN_PROGRESS)),
-                Found::Refused(why) => {
-                    keep(Outcome::Denied, Some(why.into()), None);
-                    return Ok(Told::refusal(why));
-                }
+                Found::Conflict => Some(kept::OTHER_ARGUMENTS),
+                Found::Unknown => Some(kept::UNKNOWN),
+                Found::TooOld => Some(kept::TOO_OLD),
+            };
+            if let Some(why) = refused {
+                keep(Outcome::Denied, Some(why.into()), None);
+                return Ok(Told::refusal(why));
             }
         }
         let principal = Principal {
@@ -315,7 +322,8 @@ impl Calls {
         let ended = ended(ran, called, Told::refusal, offer.keeper).await;
         if let Ok(ended) = &ended {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
-                self.kept.complete(&offer.name, key, told).await;
+                let answer = format!(r#"{{"jsonrpc":"2.0","id":null,"result":{told}}}"#);
+                self.kept.complete(&offer.name, key, &answer).await;
             }
             keep(ended.outcome, ended.reason.clone(), None);
         }
@@ -442,6 +450,17 @@ impl Calls {
     async fn run(&self, offer: &Offer, call: ToolCall) -> Result<Value, Stopped> {
         logged(offer, self.native(offer).runs.clone().run(call).await)
     }
+}
+
+/// What a call came to, in the answer that was kept of it.
+fn result_in(answer: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Answer<'a> {
+        #[serde(borrow)]
+        result: &'a RawValue,
+    }
+    let answer: Answer<'_> = serde_json::from_str(answer).ok()?;
+    Some(answer.result.get().to_owned())
 }
 
 fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {

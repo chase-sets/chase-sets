@@ -244,12 +244,20 @@ impl Hosted {
 
 /// The parts of a request's path a rule's `{names}` stand for.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Params(Vec<(&'static str, String)>);
+pub struct Params {
+    path: String,
+    named: Vec<(&'static str, String)>,
+}
 
 impl Params {
+    /// The whole path as it was sent, for whoever signed it.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// Empty for a name the rule's path does not have.
     pub fn get(&self, name: &str) -> &str {
-        self.0
+        self.named
             .iter()
             .find(|(key, _)| *key == name)
             .map_or("", |(_, value)| value)
@@ -268,7 +276,10 @@ impl Rule {
                 let name = wanted.strip_prefix('{')?.strip_suffix('}')?;
                 Some((name, text(given)))
             });
-        Params(named.collect())
+        Params {
+            named: named.collect(),
+            path: path.to_owned(),
+        }
     }
 
     /// Whether this caller may go on, and what is said if not.

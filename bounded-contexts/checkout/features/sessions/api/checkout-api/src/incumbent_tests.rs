@@ -824,6 +824,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             AGENTS,
+            "  const expiredWrite: ",
+            "\n  // A lookup alone",
+            0x3368_fe71_97ae_bca2,
+        ),
+        (
+            AGENTS,
+            "  const closed = () =>",
+            "\n  const handlers = {",
+            0x6093_6d88_d503_1e69,
+        ),
+        (
+            AGENTS,
+            "    update_checkout: handler(",
+            "\n  return {\n    restHandlers",
+            0xf58f_4b62_fb28_2326,
+        ),
+        (
+            AGENTS,
+            "async function normalizeLineItems(",
+            "\nfunction checkoutContinueUrl(",
+            0x9019_923c_9fa8_2d7f,
+        ),
+        (
+            AGENTS,
+            "function assertHandoffLive(",
+            "\n}\n",
+            0x57cd_4006_87c2_fc81,
+        ),
+        (
+            AGENTS,
+            "function readObject(",
+            "\nfunction validationError(",
+            0xf1a8_7ef1_d07f_371f,
+        ),
+        (
+            AGENTS,
             "function validationError(",
             "",
             0xab85_d06d_c910_9d28,

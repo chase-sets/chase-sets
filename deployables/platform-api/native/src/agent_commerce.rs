@@ -1,14 +1,16 @@
-//! What an agent that shops asks at `/ucp/v1` without changing anything. Its platform has to be one this
-//! business can talk to, which is settled before the context that knows the answer is asked.
+//! What an agent that shops asks at `/ucp/v1`. Its platform has to be one this business can talk to, which is
+//! settled before the context that knows the answer is asked.
 //! README.md says what stays with the TypeScript API.
 
 #[cfg(test)]
 mod incumbent_tests;
 mod profiles;
+mod signed;
 mod validity;
+mod writes;
 
 use crate::{
-    agent_tools::{LONGEST, from_a_page, optional},
+    agent_tools::{LONGEST, from_a_page, grants::Grants, grants_rule, kept::Kept, optional},
     config::{IDENTITY, PLATFORM_CONTROL},
 };
 use chase_sets_agent_documents_api::{
@@ -22,7 +24,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_auth_webhook_dispatch_runner::send::Sender;
-use chase_sets_checkout_api::agents::{self as checkouts, AgentCheckouts};
+use chase_sets_checkout_api::agents::{self as checkouts, AgentCheckouts, Untold};
 use chase_sets_discovery_api::agents::{self as catalog, AgentCatalog};
 use chase_sets_event_store::{Pool, room};
 use chase_sets_ordering_api::agents::{self as orders, AgentOrders};
@@ -33,6 +35,8 @@ use profiles::{Profiles, Unresolved};
 use serde_json::Value;
 use std::sync::Arc;
 use url::Url;
+use writes::{CANCEL, COMPLETE, CREATE, Counters, Platform, UPDATE};
+pub use writes::{SETTINGS as CHANGES, window};
 
 /// The mount. It is no bounded context and has no database of its own.
 pub const NAME: &str = "agent-commerce";
@@ -42,50 +46,95 @@ const PROFILE: &str = "/ucp/v1";
 pub const SEARCH: &str = "/ucp/v1/catalog/search";
 const LOOKUP: &str = "/ucp/v1/catalog/lookup";
 const PRODUCT: &str = "/ucp/v1/catalog/product";
+const CHECKOUTS: &str = "/ucp/v1/checkout-sessions";
 const CHECKOUT: &str = "/ucp/v1/checkout-sessions/{id}";
+const COMPLETED: &str = "/ucp/v1/checkout-sessions/{id}/complete";
+const CANCELLED: &str = "/ucp/v1/checkout-sessions/{id}/cancel";
 const ORDER: &str = "/ucp/v1/orders/{id}";
 
 /// What it takes to ask for something: `UCP_MCP_TOOLS`.
 struct Operation {
+    method: Method,
     path: &'static str,
     name: &'static str,
     /// What the agent's platform and this business both have to have.
     capability: &'static str,
     /// Whether an agent may ask that names no platform.
     is_open: bool,
+    /// Whether its platform has to sign it.
+    is_change: bool,
 }
 
-const OPERATIONS: [Operation; 5] = [
+const ABOUT_CHECKOUTS: &str = "dev.ucp.shopping.checkout";
+
+const fn reads(
+    method: Method,
+    path: &'static str,
+    name: &'static str,
+    capability: &'static str,
+    is_open: bool,
+) -> Operation {
     Operation {
-        path: SEARCH,
-        name: "search_catalog",
-        capability: "dev.ucp.shopping.catalog.search",
-        is_open: true,
-    },
+        method,
+        path,
+        name,
+        capability,
+        is_open,
+        is_change: false,
+    }
+}
+
+const fn changes(method: Method, path: &'static str, name: &'static str) -> Operation {
     Operation {
-        path: LOOKUP,
-        name: "lookup_catalog",
-        capability: "dev.ucp.shopping.catalog.lookup",
-        is_open: true,
-    },
-    Operation {
-        path: PRODUCT,
-        name: "get_product",
-        capability: "dev.ucp.shopping.catalog.lookup",
-        is_open: true,
-    },
-    Operation {
-        path: CHECKOUT,
-        name: "get_checkout",
-        capability: "dev.ucp.shopping.checkout",
+        method,
+        path,
+        name,
+        capability: ABOUT_CHECKOUTS,
         is_open: false,
-    },
-    Operation {
-        path: ORDER,
-        name: "get_order",
-        capability: "dev.ucp.shopping.order",
-        is_open: false,
-    },
+        is_change: true,
+    }
+}
+
+const OPERATIONS: [Operation; 9] = [
+    reads(
+        Method::POST,
+        SEARCH,
+        "search_catalog",
+        "dev.ucp.shopping.catalog.search",
+        true,
+    ),
+    reads(
+        Method::POST,
+        LOOKUP,
+        "lookup_catalog",
+        "dev.ucp.shopping.catalog.lookup",
+        true,
+    ),
+    reads(
+        Method::POST,
+        PRODUCT,
+        "get_product",
+        "dev.ucp.shopping.catalog.lookup",
+        true,
+    ),
+    reads(
+        Method::GET,
+        CHECKOUT,
+        "get_checkout",
+        ABOUT_CHECKOUTS,
+        false,
+    ),
+    reads(
+        Method::GET,
+        ORDER,
+        "get_order",
+        "dev.ucp.shopping.order",
+        false,
+    ),
+    changes(Method::POST, CHECKOUTS, CREATE),
+    changes(Method::PUT, CHECKOUT, UPDATE),
+    changes(Method::POST, COMPLETED, COMPLETE),
+    changes(Method::POST, CANCELLED, CANCEL),
 ];
 
 const TOO_MANY: &str = "Too many new agent profiles were named from this address. Retry later.";
@@ -93,25 +142,32 @@ const TOO_MANY: &str = "Too many new agent profiles were named from this address
 /// Under which profile an agent was granted what it may do.
 const GRANTED: &str = "SELECT platform_profile_url FROM identity_linked_platform_authorizations WHERE authorization_id = $1";
 
-const fn larger(path: &'static str) -> Relayed {
+const fn larger(method: Method, path: &'static str) -> Relayed {
     Relayed {
-        method: Method::POST,
+        method,
         path,
         asked: Some(Asked::Larger(LONGEST)),
     }
 }
 
 /// What each part of the answers has to be told.
-const PARTS: [&[Setting]; 5] = [
+const PARTS: [&[Setting]; 6] = [
     documents::SETTINGS,
     catalog::SETTINGS,
     checkouts::SETTINGS,
     orders::SETTINGS,
     profiles::SETTINGS,
+    CHANGES,
 ];
 
-const COUNT: usize =
-    PARTS[0].len() + PARTS[1].len() + PARTS[2].len() + PARTS[3].len() + PARTS[4].len();
+const COUNT: usize = {
+    let (mut count, mut at) = (0, 0);
+    while at < PARTS.len() {
+        count += PARTS[at].len();
+        at += 1;
+    }
+    count
+};
 
 const SETTINGS: [Setting; COUNT] = {
     let mut all = [PARTS[0][0]; COUNT];
@@ -144,29 +200,49 @@ pub static CONTEXT: Context = Context {
             optional(Method::POST, PRODUCT),
             optional(Method::GET, CHECKOUT),
             optional(Method::GET, ORDER),
+            optional(Method::POST, CHECKOUTS),
+            optional(Method::PUT, CHECKOUT),
+            optional(Method::POST, COMPLETED),
+            optional(Method::POST, CANCELLED),
         ],
         relayed: &[
             from_a_page(Method::GET, PROFILE, "origin"),
             from_a_page(Method::POST, SEARCH, "origin"),
             from_a_page(Method::POST, SEARCH, "sec-fetch-site"),
-            larger(SEARCH),
+            larger(Method::POST, SEARCH),
             from_a_page(Method::POST, LOOKUP, "origin"),
             from_a_page(Method::POST, LOOKUP, "sec-fetch-site"),
-            larger(LOOKUP),
+            larger(Method::POST, LOOKUP),
             from_a_page(Method::POST, PRODUCT, "origin"),
             from_a_page(Method::POST, PRODUCT, "sec-fetch-site"),
-            larger(PRODUCT),
+            larger(Method::POST, PRODUCT),
             from_a_page(Method::GET, CHECKOUT, "origin"),
             from_a_page(Method::GET, ORDER, "origin"),
+            from_a_page(Method::POST, CHECKOUTS, "origin"),
+            from_a_page(Method::POST, CHECKOUTS, "sec-fetch-site"),
+            larger(Method::POST, CHECKOUTS),
+            from_a_page(Method::PUT, CHECKOUT, "origin"),
+            from_a_page(Method::PUT, CHECKOUT, "sec-fetch-site"),
+            larger(Method::PUT, CHECKOUT),
+            from_a_page(Method::POST, COMPLETED, "origin"),
+            from_a_page(Method::POST, COMPLETED, "sec-fetch-site"),
+            larger(Method::POST, COMPLETED),
+            from_a_page(Method::POST, CANCELLED, "origin"),
+            from_a_page(Method::POST, CANCELLED, "sec-fetch-site"),
+            larger(Method::POST, CANCELLED),
         ],
         projections: &[],
     },
-    // What a checkout would come to takes a policy of Commercial Terms.
+    // What a checkout would come to takes a policy of Commercial Terms. One that is begun or cancelled takes
+    // what Checkout's own routes read.
     reads: &[
         "discovery",
         "checkout",
         "ordering",
         "commercial-terms",
+        "inventory",
+        "marketplace",
+        IDENTITY,
         PLATFORM_CONTROL,
     ],
     settings: &SETTINGS,
@@ -182,6 +258,11 @@ struct AgentCommerce {
     identity: Pool,
     trusts_forwarded: bool,
     operations: Counter<u64>,
+    changes: Counters,
+    grants: Grants,
+    kept: Kept,
+    /// How far the time of a signature may be from now, in milliseconds.
+    window: f64,
 }
 
 /// Why an agent's platform and this business do not come together.
@@ -283,7 +364,7 @@ impl AgentCommerce {
             checkouts: AgentCheckouts::new(hosted),
             orders: AgentOrders::new(hosted),
             profiles: Profiles::new(
-                control,
+                control.clone(),
                 Sender::new(),
                 profiles::for_one(|name| hosted.setting(name)),
             ),
@@ -292,69 +373,70 @@ impl AgentCommerce {
             operations: global::meter("@chase-sets/observability")
                 .u64_counter("chase_sets_ucp_operations_total")
                 .build(),
+            changes: Counters::new(),
+            grants: Grants::new(
+                grants_rule(|name| hosted.setting(name))
+                    .expect("the host does not start with another"),
+            ),
+            kept: Kept(control),
+            window: window(|name| hosted.setting(name))
+                .expect("the host does not start with another"),
         }
     }
 
-    /// `negotiateUcpRequest`
+    /// `negotiateUcpRequest`: what the named platform tells of itself, if they come together.
     async fn negotiate(
         &self,
         named: Result<Option<(&str, Url)>, Refused>,
         operation: &Operation,
         caller: &str,
         grant: Option<&str>,
-    ) -> Result<Result<(), Refused>, Failed> {
+    ) -> Result<Result<Option<Arc<Value>>, Refused>, Failed> {
         let address = match named {
             Ok(Some((address, _))) => address,
-            Ok(None) if operation.is_open => return Ok(Ok(())),
+            Ok(None) if operation.is_open => return Ok(Ok(None)),
             Ok(None) => return Ok(Err(Unresolved::Address.into())),
             Err(refused) => return Ok(Err(refused)),
         };
         let spoken = match self.profiles.resolve(address, caller).await {
-            Ok(profile) => speaks(&profile, operation.capability),
+            Ok(profile) => speaks(&profile, operation.capability).map(|()| profile),
             Err(why) => Err(why.into()),
         };
-        if let (Ok(()), Some(grant)) = (&spoken, grant) {
+        if let (Ok(_), Some(grant)) = (&spoken, grant) {
             let granted = rows::all(&self.identity, GRANTED, &[Bind::Text(grant)]).await?;
             let is_same = |row: &serde_json::Map<_, _>| row["platform_profile_url"] == address;
             if !granted.first().is_some_and(is_same) {
                 return Ok(Err(refused(StatusCode::FORBIDDEN, "profile_mismatch")));
             }
         }
-        Ok(spoken)
+        Ok(spoken.map(Some))
     }
 
     /// `get_checkout`. Whatever goes wrong, its agent is told so in the form of the protocol.
     async fn checkout(&self, id: &str, caller: Option<&Caller>, own: &str) -> Value {
-        let found = match self.checkouts.find(id, caller).await {
-            Ok(found) => found,
-            Err(told) => return told,
+        let told = async {
+            let found = self.checkouts.find(id, caller).await?;
+            self.tell(&found, None, own).await
         };
-        let buyer = found.buyer();
-        let purchases = match self.orders.purchases(&found.orders(), buyer).await {
-            Ok(purchases) => purchases,
-            Err(why) => return checkouts::failed(&why),
-        };
-        let mut preview = None;
-        if let Some(body) = found.asks() {
-            preview = match self.orders.preview(&body, buyer).await {
-                Ok(Some(preview)) => Some(preview),
-                Ok(None) => return checkouts::refused(),
-                Err(why) => return checkouts::failed(&why),
-            };
-        }
-        let told = self
-            .checkouts
-            .told(&found, &purchases, preview.as_ref(), own);
-        told.await
+        told.await.unwrap_or_else(Untold::told)
     }
 
+    fn completed(&self, operation: &'static str, status: &'static str) {
+        let labels = [
+            ("transport", "rest"),
+            ("operation", operation),
+            ("status", status),
+        ];
+        let labels = labels.map(|(name, value)| KeyValue::new(name, value));
+        self.operations.add(1, &labels);
+    }
     async fn shop(
         &self,
         operation: &Operation,
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
-        // It stores nothing of its caller's, so whatever is left to the TypeScript API may go there.
+        // What is left to the TypeScript API goes there before anything of its caller's is stored.
         room::changes_only_databases();
         let Some(own) = origin::of(|name| call.header(name), self.trusts_forwarded) else {
             let read = call.body.read().await;
@@ -362,6 +444,8 @@ impl AgentCommerce {
         };
         let header = call.header("ucp-agent");
         let named = named(header.as_deref());
+        let named_as = named.as_ref().ok().and_then(Option::as_ref);
+        let named_as = named_as.map(|(address, _)| *address);
         let host = named.as_ref().ok().and_then(Option::as_ref);
         let host = host.and_then(|(_, url)| url.host_str()).map(str::to_owned);
         let grant = acting
@@ -369,14 +453,18 @@ impl AgentCommerce {
             .and_then(|acting| acting.grant_id.as_deref());
         let caller = call.address();
         let settled = self.negotiate(named, operation, &caller, grant).await?;
-        if let Err(Refused { status, code, wait }) = settled {
-            let labels = [
-                ("transport", "rest"),
-                ("operation", operation.name),
-                ("status", "error"),
-            ];
-            let labels = labels.map(|(name, value)| KeyValue::new(name, value));
-            self.operations.add(1, &labels);
+        let refused = match settled {
+            Ok(profile) if operation.is_change => {
+                let platform = Platform {
+                    address: named_as.unwrap_or_default(),
+                    profile: profile.as_deref().unwrap_or(&Value::Null),
+                };
+                return (self.change(operation, call, acting.as_ref(), platform, &own)).await;
+            }
+            settled => settled.err(),
+        };
+        if let Some(Refused { status, code, wait }) = refused {
+            self.completed(operation.name, "error");
             tracing::warn!(
                 r#type = "ucp.negotiation.rejected",
                 transport = "rest",
@@ -437,7 +525,8 @@ impl Answers for AgentCommerce {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            match OPERATIONS.iter().find(|one| one.path == rule.path) {
+            let mut known = OPERATIONS.iter();
+            match known.find(|one| one.path == rule.path && one.method == rule.method) {
                 Some(operation) => self.shop(operation, call, acting).await,
                 None => {
                     let profile = self.documents.profile(|name| call.header(name));

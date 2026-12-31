@@ -155,6 +155,7 @@ dependencies = [
 name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-event-store",

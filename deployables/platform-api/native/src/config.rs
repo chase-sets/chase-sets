@@ -493,6 +493,8 @@ impl Config {
             .map_err(ConfigRefused::NotPositive)?;
         grants_rule(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        agent_commerce::window(|name| settings.get(name).map(String::as_str))
+            .map_err(ConfigRefused::NotPositive)?;
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
@@ -1042,9 +1044,15 @@ mod tests {
 
     #[test]
     fn the_places_for_agents_are_positive_numbers() {
-        for name in crate::agent_tools::SETTINGS {
+        const OPEN: (&str, &str) = ("CHASE_SETS_CHECKOUT_CLOSED", "false");
+        // The last of the changes' settings is how old a signature may be.
+        let ages = agent_commerce::CHANGES
+            .last()
+            .map(|last| (AGENT_COMMERCE, last.name));
+        let places = crate::agent_tools::SETTINGS.map(|name| (AGENT_TOOLS, name));
+        for (mount, name) in places.into_iter().chain(ages) {
             for (told, is_good) in [("3", true), ("0", false), ("-1", false), ("many", false)] {
-                let vars = [&NATIVE[..], &[(CONTEXTS, AGENT_TOOLS), (name, told)]].concat();
+                let vars = [&NATIVE[..], &[(CONTEXTS, mount), OPEN, (name, told)]].concat();
                 let var = |name: &str| {
                     let found = vars.iter().rfind(|(key, _)| *key == name);
                     found.map(|(_, value)| (*value).to_owned())

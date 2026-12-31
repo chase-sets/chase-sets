@@ -424,6 +424,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             MARKET_QUERIES,
+            "export async function getDiscoveryPublicListingById(",
+            "\n}\n",
+            0x2589_94f9_063a_333c,
+        ),
+        (
+            MARKET_QUERIES,
             "export const DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE",
             "",
             0xc167_f11f_0463_4d82,

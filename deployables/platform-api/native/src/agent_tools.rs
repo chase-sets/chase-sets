@@ -2,15 +2,15 @@
 //! Every other call and read of a resource is left to the TypeScript API, which has the handlers.
 //! README.md says who sees what, and what is answered here.
 
-mod admission;
+pub(crate) mod admission;
 mod audit;
 mod calls;
 mod catalog;
 mod confirmation;
-mod grants;
+pub(crate) mod grants;
 #[cfg(test)]
 mod incumbent_tests;
-mod kept;
+pub(crate) mod kept;
 mod places;
 mod protocol;
 mod schema;

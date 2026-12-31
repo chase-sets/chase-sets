@@ -2,13 +2,15 @@
 //! session told of as cancelled, so none is left behind that nobody would let go.
 
 use crate::{
+    Row,
     cart_state::event,
     others::{Others, heard},
     session_change::{Chooser, INVALID, with_commits},
     session_state::{NOT_FOUND, State, Stop, says},
 };
 use chase_sets_api_mounts::{Answer, Caller, Failed, coerce};
-use chase_sets_event_store::{NewEvent, now};
+use chase_sets_event_store::{NewEvent, Stored, now};
+use chase_sets_inventory_api::for_checkout::Holds;
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -21,9 +23,17 @@ pub(crate) const OFFERED: &str =
 pub(crate) const UNCERTAIN: &str =
     "Inventory reservation result is uncertain; check the original attempt before continuing.";
 
+/// A session that is cancelled now.
+pub(crate) struct Ended {
+    pub session: Row,
+    is_new: bool,
+    released: Vec<String>,
+    stored: Vec<Stored>,
+}
+
 pub async fn cancel(who: &Chooser<'_>, caller: &Caller, others: &Others) -> Result<Answer, Failed> {
-    match cancelled(who, caller, others).await {
-        Ok(told) => Ok(Answer::ok(told)),
+    match cancelled(who, caller, &others.holds).await {
+        Ok(ended) => Ok(Answer::ok(ended.told(who.session))),
         Err(Stop::Failed(failed)) => Err(failed),
         Err(Stop::Refused { code, message }) => Ok(if code == NOT_CANCELLABLE {
             Answer::error(StatusCode::CONFLICT, code, &message)
@@ -35,19 +45,24 @@ pub async fn cancel(who: &Chooser<'_>, caller: &Caller, others: &Others) -> Resu
     }
 }
 
-async fn cancelled(who: &Chooser<'_>, caller: &Caller, others: &Others) -> Result<Value, Stop> {
+/// `cancelCheckout`
+pub(crate) async fn cancelled(
+    who: &Chooser<'_>,
+    caller: &Caller,
+    holds: &Holds,
+) -> Result<Ended, Stop> {
     let state = {
         let mut db = who.db.session().await.map_err(Failed::from)?;
         who.state(&mut db).await?.0
     };
     let session = state.row()?;
     if says(state.get("cancelledAt")) {
-        return Ok(told(
-            who,
-            "already-cancelled",
-            session.get("cancelled_at"),
-            &[],
-        ));
+        return Ok(Ended {
+            session,
+            is_new: false,
+            released: Vec::new(),
+            stored: Vec::new(),
+        });
     }
     if says(state.get("paymentId")) || is_ordered(&state)? || says(state.get("submittedOfferId")) {
         return Err(Stop::refused(NOT_CANCELLABLE, TOO_FAR));
@@ -56,7 +71,7 @@ async fn cancelled(who: &Chooser<'_>, caller: &Caller, others: &Others) -> Resul
     for hold in active(&state)? {
         let hold = hold.as_str().ok_or_else(unread)?;
         let trace = who.context.trace.clone();
-        let answer = others.holds.release(caller, trace, who.session, hold).await;
+        let answer = holds.release(caller, trace, who.session, hold).await;
         let answer = answer.map_err(|failed| {
             // The buyer asks again, and finds what became of it.
             tracing::warn!(
@@ -74,17 +89,29 @@ async fn cancelled(who: &Chooser<'_>, caller: &Caller, others: &Others) -> Resul
         released.push(told.transpose()?.unwrap_or_else(|| hold.to_owned()));
     }
     let (session, stored) = who.change(|state| decided(state, &now())).await?;
-    let told = told(who, "cancelled", session.get("cancelled_at"), &released);
-    Ok(with_commits(told, &stored))
+    Ok(Ended {
+        session,
+        is_new: true,
+        released,
+        stored,
+    })
 }
 
-fn told(who: &Chooser<'_>, status: &str, at: Option<&Value>, released: &[String]) -> Value {
-    json!({
-        "session_id": who.session,
-        "status": status,
-        "cancelled_at": at,
-        "released_reservation_ids": released,
-    })
+impl Ended {
+    fn told(self, session: &str) -> Value {
+        let status = if self.is_new {
+            "cancelled"
+        } else {
+            "already-cancelled"
+        };
+        let told = json!({
+            "session_id": session,
+            "status": status,
+            "cancelled_at": self.session.get("cancelled_at"),
+            "released_reservation_ids": self.released,
+        });
+        with_commits(told, &self.stored)
+    }
 }
 
 /// `CancelCheckoutSession` of `decideCheckoutSession`. One that was cancelled meanwhile stays as it is.
