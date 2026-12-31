@@ -1400,6 +1400,7 @@ describe("guest Buy Now freshness probe", () => {
         promotionDecision: "abort",
         failureReason: "guest-entry-stalled-at-readiness",
         readyLatencyMs: null,
+        failureMessage: "Guest entry committed the Checkout readiness document.",
       },
     ]);
   });
@@ -2299,6 +2300,7 @@ describe("guest Buy Now freshness probe", () => {
         promotionDecision: "abort",
         failureReason: SETUP_STAGE_PROJECTION_LAG_FAILURE_REASON,
         readyLatencyMs: null,
+        failureMessage: expect.stringContaining("did not reach identity position 46060"),
       },
       {
         attempt: 2,
