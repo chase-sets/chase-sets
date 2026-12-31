@@ -307,7 +307,7 @@ export async function runs(bench: Bench) {
 const before = (table: string): Caught => ({ table, on: `BEFORE INSERT ON ${table}`, when: "true" });
 const [jobs, events, units] = tables as [string, string, string];
 
-/** The job is stored with its first event or not at all. Its pieces of work are stored after it, on either host. */
+/** The job, its first event and its pieces of work are stored together or not at all, on either host. */
 export async function runsThatFail(bench: Bench) {
   const { compare, at, databases } = bench;
   const ask = at(run, operator, { method: "POST", body: { limit: 2 } });
@@ -317,24 +317,25 @@ export async function runsThatFail(bench: Bench) {
     when: "true",
     kind: "CONSTRAINT",
   };
-  for (const [name, write, right] of [
-    ["no event", before(events), [0, 0, 0]],
-    ["no work", before(units), [1, 1, 0]],
+  for (const [name, write] of [
+    ["no event", before(events)],
+    ["no work", before(units)],
   ] as const) {
     const undo = await Promise.all(sides.map((side) => trap(databases.on(side, "settlement"), true, write)));
-    await adds(bench, `a run that stores ${name}`, right, () => compare.same(`a run that stores ${name}`, 500, ask));
+    await adds(bench, `a run that stores ${name}`, [0, 0, 0], () => compare.same(`a run that stores ${name}`, 500, ask));
     for (const drop of undo) await drop();
   }
   for (const [name, write, isStored, right] of [
     ["before its event is written", before(events), false, [0, 0, 0]],
-    ["as it is committed", committed, true, [1, 1, 0]],
-    ["before its work is written", before(units), false, [1, 1, 0]],
+    ["before its work is written", before(units), false, [0, 0, 0]],
+    ["as it is committed", committed, true, [1, 1, 2]],
   ] as const) {
     await adds(bench, name, right, () => strike(bench, "settlement", name, ask, write, isStored), ["native"]);
-    // The other side comes to the same where its database refuses the write behind it.
-    const undo = await trap(databases.on("typescript", "settlement"), true, isStored ? before(units) : write);
-    await adds(bench, name, right, () => compare.alone(name, "typescript", ask, "front", 500), ["typescript"]);
-    await undo();
+    // The other side comes to the same where its database refuses the write, or takes the whole of it.
+    const undo = isStored ? null : await trap(databases.on("typescript", "settlement"), true, write);
+    const status = isStored ? 202 : 500;
+    await adds(bench, name, right, () => compare.alone(name, "typescript", ask, "front", status), ["typescript"]);
+    await undo?.();
     await compare.same(`${name}, again`, 202, ask);
   }
 }
