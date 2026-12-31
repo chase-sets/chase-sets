@@ -186,30 +186,106 @@ export class WorkerLeaseLostError extends Error {
   }
 }
 
+export type LeaseRenewal = Readonly<{
+  /** False after `stop`, and once the lease was lost or its confirmed time ran out. */
+  isHeld: () => boolean;
+  /** Renews at once, or waits for the renewal already sent. It never rejects: a failure reaches `onLost`. */
+  renewNow: () => Promise<void>;
+  stop: () => void;
+}>;
+
+/**
+ * Renews a lease or claim until `stop`, and calls `onLost` once if a renewal is refused, fails, or
+ * gives no answer before the time last confirmed runs out.
+ *
+ * The database may extend a lease long before its answer arrives, so each confirmed time counts from
+ * before the renewal was sent. An answer that comes too late does not give the lease back.
+ */
+export function keepLeaseRenewed(
+  input: Readonly<{
+    ttlMs: number;
+    renewIntervalMs: number;
+    /** `performance.now()` from before the request that last confirmed the lease. */
+    confirmedAtMs: number;
+    renew: () => Promise<boolean>;
+    onLost: (error?: unknown) => void;
+  }>,
+): LeaseRenewal {
+  let held = true;
+  let confirmedUntilMs = 0;
+  let renewing: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const stop = () => {
+    held = false;
+    clearTimeout(timer);
+  };
+  const lose = (error?: unknown) => {
+    if (!held) return;
+    stop();
+    input.onLost(error);
+  };
+  // Reads the clock itself, because a busy process runs its timers late.
+  const isHeld = () => {
+    if (performance.now() >= confirmedUntilMs) lose();
+    return held;
+  };
+  const runAt = (atMs: number, run: () => void) => {
+    clearTimeout(timer);
+    timer = setTimeout(run, Math.max(0, atMs - performance.now()));
+    timer.unref?.();
+  };
+  const confirm = (sentAtMs: number) => {
+    confirmedUntilMs = sentAtMs + input.ttlMs;
+    runAt(sentAtMs + input.renewIntervalMs, () => void renewNow());
+  };
+  const renew = async () => {
+    const sentAtMs = performance.now();
+    runAt(confirmedUntilMs, () => lose());
+    try {
+      if (!(await input.renew())) {
+        lose();
+      } else if (isHeld()) {
+        confirm(sentAtMs);
+      }
+    } catch (error) {
+      lose(error);
+    } finally {
+      renewing = undefined;
+    }
+  };
+  const renewNow = () => (renewing ??= renew());
+
+  confirm(input.confirmedAtMs);
+  return { isHeld, renewNow, stop };
+}
+
 export async function tryRunWithRenewedLease<T>(
   controlPlane: WorkerLeasePort,
   input: RunWithRenewedLeaseInput,
   work: (context: ProjectionRunContext) => Promise<T>,
 ): Promise<Readonly<{ acquired: true; result: T }> | Readonly<{ acquired: false }>> {
-  const lease = await acquireLeaseWithinTimeout(controlPlane, input);
-  if (!lease) {
+  const acquired = await acquireLeaseWithinTimeout(controlPlane, input);
+  if (!acquired) {
     return { acquired: false };
   }
 
-  let leaseActive = true;
+  const { lease, sentAtMs } = acquired;
   const abortController = new AbortController();
-  let renewalTimer: ReturnType<typeof setInterval> | undefined;
-  const stopRenewing = () => {
-    leaseActive = false;
-    clearInterval(renewalTimer);
-  };
+  const renewal = keepLeaseRenewed({
+    ttlMs: input.ttlMs,
+    renewIntervalMs: input.renewIntervalMs,
+    confirmedAtMs: sentAtMs,
+    renew: () => controlPlane.renewLease(lease, input.ttlMs),
+    onLost: () => abortController.abort(),
+  });
   // Chain the held lease off any upstream signal (the operation execution
   // deadline) so an in-flight abort stops lease renewal at once rather than up
   // to one `shouldAbort` poll interval later. Without this a timed-out
   // operation keeps renewing the shared `projection-group:<name>` lease while
   // its leaked work settles, starving the scheduled group runner.
   const abortLease = () => {
-    stopRenewing();
+    renewal.stop();
     abortController.abort();
   };
   if (input.signal?.aborted) {
@@ -218,44 +294,10 @@ export async function tryRunWithRenewedLease<T>(
     input.signal?.addEventListener("abort", abortLease, { once: true });
   }
   const throwIfLeaseLost = () => {
-    if (!leaseActive || abortController.signal.aborted) {
+    if (!renewal.isHeld() || abortController.signal.aborted) {
       throw new WorkerLeaseLostError(lease.leaseName);
     }
   };
-  let renewalInFlight = false;
-  let missedRenewalTick = false;
-  const resetRenewalTimer = () => {
-    clearInterval(renewalTimer);
-    renewalTimer = setInterval(() => void renew(), input.renewIntervalMs);
-    renewalTimer.unref?.();
-  };
-  const renew = async () => {
-    if (!leaseActive) return;
-    if (renewalInFlight) {
-      missedRenewalTick = true;
-      return;
-    }
-    renewalInFlight = true;
-    try {
-      if (!(await controlPlane.renewLease(lease, input.ttlMs))) {
-        abortLease();
-        return;
-      }
-    } catch {
-      abortLease();
-      return;
-    } finally {
-      renewalInFlight = false;
-    }
-    // Postgres extends the lease before the reply reaches us. Catch up on a
-    // missed tick now and time the next tick from that follow-up renewal.
-    if (leaseActive && missedRenewalTick) {
-      missedRenewalTick = false;
-      resetRenewalTimer();
-      void renew();
-    }
-  };
-  if (leaseActive) resetRenewalTimer();
   const abortPollTimer =
     input.shouldAbort && input.abortPollIntervalMs && input.abortPollIntervalMs > 0
       ? setInterval(() => {
@@ -282,7 +324,7 @@ export async function tryRunWithRenewedLease<T>(
     });
     return { acquired: true, result };
   } finally {
-    stopRenewing();
+    renewal.stop();
     if (abortPollTimer) {
       clearInterval(abortPollTimer);
     }
@@ -305,11 +347,12 @@ export async function tryRunWithRenewedLease<T>(
 async function acquireLeaseWithinTimeout(
   controlPlane: WorkerLeasePort,
   input: RunWithRenewedLeaseInput,
-): Promise<PlatformLease | null> {
+): Promise<Readonly<{ lease: PlatformLease; sentAtMs: number }> | null> {
   const acquireDeadline = Date.now() + Math.max(0, Math.floor(input.acquireTimeoutMs ?? 0));
   const retryIntervalMs = Math.max(50, Math.floor(input.acquireRetryIntervalMs ?? 500));
 
   for (;;) {
+    const sentAtMs = performance.now();
     const lease = await controlPlane.acquireLease({
       leaseName: input.leaseName,
       ownerId: input.ownerId,
@@ -317,7 +360,7 @@ async function acquireLeaseWithinTimeout(
       metadata: input.metadata,
     });
     if (lease) {
-      return lease;
+      return { lease, sentAtMs };
     }
 
     const remainingMs = acquireDeadline - Date.now();

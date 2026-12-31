@@ -12,7 +12,7 @@ pub(crate) mod stock;
 
 use crate::{
     Row,
-    others::{Others, said},
+    others::{Others, refusal},
     receipts::Receipts,
     session_address::{self, Sent},
     session_change::{Chooser, INVALID, Way},
@@ -187,6 +187,9 @@ impl Confirming<'_> {
             session = swept;
         }
         if let Some(told) = self.told_again(&session, run) {
+            return Ok(told);
+        }
+        if is_ordered && let Some(told) = self.paid_already(run).await? {
             return Ok(told);
         }
         if !is_ordered {
@@ -474,7 +477,10 @@ impl Confirming<'_> {
                 if is_pending(status, &body) {
                     return with(conflict(PENDING, REVIEW_AGAIN), &run.receipts);
                 }
-                said(status, &body)
+                match refusal(status, &body) {
+                    Stop::Refused { code, message } => (code, message),
+                    Stop::Failed(failed) => return Err(failed),
+                }
             }
         };
         self.signals.refused(code, self.actor);

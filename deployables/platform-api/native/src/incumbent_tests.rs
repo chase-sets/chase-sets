@@ -7,6 +7,7 @@ const APP: &str = include_str!("../../src/app.ts");
 const CONFIG: &str = include_str!("../../src/config.ts");
 const MAIN: &str = include_str!("../../src/main.ts");
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
+const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
 const WAKES: &str =
     include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
 
@@ -99,6 +100,31 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n\n",
             ),
             0x29f8_72f5_4a30_758b,
+        ),
+        // The metrics of freshness.rs and of the event store in observe.rs.
+        (
+            part(
+                OBSERVABILITY,
+                "export function projectionFreshnessAuditMetricRecords(",
+                "\nexport function projectionInlineApplyOutcomeMetricRecord(",
+            ),
+            0xcfcf_1332_0019_033b,
+        ),
+        (
+            part(
+                OBSERVABILITY,
+                "const projectionFreshnessEvaluationCounter =",
+                "\nconst projectionFreshnessWakeRequestCounter =",
+            ),
+            0x96e5_3de7_d4c1_3ab4,
+        ),
+        (
+            part(
+                OBSERVABILITY,
+                "async function observeOperation<T>(",
+                "\n}\n",
+            ),
+            0x62ee_7444_0443_1134,
         ),
         (
             part(

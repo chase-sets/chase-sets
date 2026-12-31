@@ -9,6 +9,7 @@ use crate::{
     passwords,
     secrets::{Compared, Passwords},
     strength::{Weakness, weakness},
+    switched_off::{self, Added},
 };
 use chase_sets_api_mounts::{
     Answer, Commits, Failed, Hosted, Limit,
@@ -224,10 +225,15 @@ pub async fn change(
         Some(stored) => stored.id.clone(),
         None => create_id("crd"),
     };
+    if let Some(weak) = weakness(new).filter(|_| !is_done) {
+        return Ok(Refused::Weak(weak).into());
+    }
+    let own = (asker.user, Some(session));
+    let added = switched_off::added(changes, identity, own, "password").await?;
+    if added == Added::Refused {
+        return Ok(Refused::Recent.into());
+    }
     if !is_done {
-        if let Some(weak) = weakness(new) {
-            return Ok(Refused::Weak(weak).into());
-        }
         let mine = match turn.take() {
             Some(mine) => mine,
             None => match passwords.turn().await? {
@@ -248,7 +254,8 @@ pub async fn change(
     let ended = others::end(changes, asker.user, Which::But(session)).await?;
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let known = ForAuth::new(identity, changes.marketplace, trace, &theirs);
-    known.attach_password(asker.user, &id).await?;
+    let turns_on = added == Added::TurnsOn;
+    known.attach_password(asker.user, &id, turns_on).await?;
     changes.commits.put_first(&theirs);
     Ok(Answer::ok(json!({ "endedSessionCount": ended })))
 }

@@ -328,6 +328,7 @@ refused, as above.
 | That wallet cannot be read | 503 | `account_close_wallet_unavailable` |
 | Another consent counts for the same subject and policy | 409 | `consent_superseded`, or `conflict` where another was first |
 | Another person has the e-mail address or phone | 409 | `contact_method_in_use` |
+| It would leave the person no way to sign in | 409 | `last_sign_in_method` |
 | The invitation, the membership, the consent, the key or the account or person it is for is nobody's | 404 | `not_found` |
 
 1. An account's id is `acc_` and up to 128 letters, digits, `_` and `-`. One without a `displayName` is shown under
@@ -344,12 +345,22 @@ refused, as above.
    and the one for consents are believed when an event is stored as they are for a change with a key.
 8. Nobody can sign in to a closed account, so one is closed only once its wallet is empty. What is in it is asked of
    Settlement first, from the wallet's own events, so money of a moment ago counts. An active hold, a refund to a card
-   that has money set aside, a lost dispute and a report that is still to be recorded are not finished. Settlement is
+   that has money set aside, a lost dispute, a report that is still to be recorded and a failed payout whose
+   money is not back yet are not finished. A payout that took money out of the wallet is on its way until its row in
+   `settlement_payout_pages` says that it arrived or failed, and also while it has no row. Settlement is
    not held up meanwhile: money that arrives after the look stays in the wallet, where Money Health shows it.
    `platform-admin` closes an account whatever its wallet holds for `policy-violation`, `fulfillment-failure`,
    `payment-risk` and `identity-verification`, and then the wallet is not asked for.
 9. An invitation has the id the body gives it. One nobody answered can be sent again and cancelled also after
    its time has passed.
+10. A way to sign in that somebody else switched off is turned on again by `platform-admin` alone, and is 403 for the
+    person. What they switched off themselves they turn on again. One that was never turned on can be switched off
+    too: both are recorded then, because a history has no end without a beginning.
+11. Nobody switches off the last way that lets them in, and nobody at all that of somebody who is `platform-admin` in
+    any account. A password counts while it is on and set, a passkey while it is on and one is left, a code while it is on
+    and a phone is proved, a link by e-mail while an address is proved, and a login while one is linked, unless
+    somebody switched it off. When somebody else changes the person at the same time it is decided again, up to five
+    times.
 
 Where this differs from the TypeScript:
 
@@ -362,7 +373,8 @@ Where this differs from the TypeScript:
    time without a zone.
 6. Whoever waited over 2 seconds for a history is told as anybody who was second. The TypeScript says that a retry may
    help.
-7. A wallet in another currency than US dollars is one that cannot be read. There is none.
+7. A wallet in another currency than US dollars is one that cannot be read, and so is one with an entry that does not
+   say whether it is of a payout. There is none.
 
 ## How somebody wants pages shown
 
@@ -399,8 +411,8 @@ The four texts are the terms of service, the privacy policy, the seller agreemen
    authority. The body is `{}`. A text that is not in force is 409 `invalid_transition`, and one that somebody else
    changed meanwhile `activation_concurrency_conflict`.
 3. Neither a guest nor the system agrees to anything: 403 `consent_shared_principal_forbidden`.
-4. A history of a text that cannot be read is 503 `activation_unavailable`. The TypeScript names in some cases what is
-   wrong with it, with 409.
+4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
+   `history_too_long`. Nothing is stored then.
 
 ## What an account may do beyond its role
 
@@ -473,30 +485,32 @@ Auth keeps of it.
    hash of what was proved, so the same proof registers the same person however often it is sent, and makes up for what
    is missing of them. That they are registered is one more event, after that transaction. The account of somebody whom
    Auth says a wave of the waitlist let in is that of a founder for 60 days from then on, once.
-8. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
+8. A way to sign in that somebody switched off stays off, whatever Auth records of it, and nothing is said of that. Only
+   somebody signed in by another way who adds it anew turns it on.
+9. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
    look alike. One that is not taken after all is let go. One the host left behind when it died stays with the proof it
    was held for, which takes it again. The row holds what was proved. No event, failure or log does.
-9. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
+10. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
    page still sends the empty list back that `registration_consent.rs` signed for it: with HMAC-SHA256, by the key of the
    setting `REGISTRATION_CONSENT_SIGNING_SECRET`, or one made of `PLATFORM_INTERNAL_AUTH_SECRET` as the TypeScript
    API makes it. Auth's routes hand both over. It is compared with every key we have,
    in the same time. A list that names a policy all the same registers nobody.
-10. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
+11. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.
-11. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
+12. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
    that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
-   not so yet.
-12. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
+   not so yet. The last of these is the system's and switches nothing off for the person.
+13. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
    the membership and the attempt, all as they were at one moment. It is nothing where one of them does not agree with
    the others, whatever the reason. Without an attempt the person is whoever registered with the address, or has it in
    `identity_user_emails`.
-13. An invitation is accepted in one transaction: that it was, the membership, and what the attempt was, in a stream of its
+14. An invitation is accepted in one transaction: that it was, the membership, and what the attempt was, in a stream of its
    own, `identity.invitation-acceptance-<id>`. Nothing is stored where the person or the account changed since they were
    read. That is tried once more. The same attempt again stores nothing and is told the same. That somebody has
    joined is one more event, after that transaction, and is not made up for where it is lost.
-14. The host reads the streams of an attempt as they are. The TypeScript also refuses one of another tenant, or one that is
+15. The host reads the streams of an attempt as they are. The TypeScript also refuses one of another tenant, or one that is
    longer than any attempt can be. Nothing writes such a one.
-15. A guest at checkout has an account before they are anybody. `guests.rs` stores the account, the person and the membership as
+16. A guest at checkout has an account before they are anybody. `guests.rs` stores the account, the person and the membership as
    its owner, each in a transaction of its own and under a new id every time it is asked. So what was stored before a
    step that fails stays, and lets nobody in. That a guest has become somebody is one more event, once for the account and
    the person, and is not made up for where it is lost. Whether somebody else has the address is Auth's to ask.
@@ -539,8 +553,8 @@ To change anything it needs:
 5. To make a person and to say where one is reached, `SELECT` on `identity_user_emails` and `identity_user_phones`.
 6. To make a key, make it anew and revoke it, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
    `identity_api_key_secrets`.
-7. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events` and
-   `settlement_wallet_funding_kept_facts`.
+7. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events`,
+   `settlement_wallet_funding_kept_facts` and `settlement_payout_pages`.
 
 ## What it refuses and what it keeps
 

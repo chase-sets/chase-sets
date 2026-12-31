@@ -47,13 +47,18 @@ import {
 } from "../bounded-context-runtime/subscription-store";
 import {
   bootstrapPlatformControlPlane,
+  createDueScheduledRunnersRead,
   createPostgresEvidenceWindowRegistration,
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
   reapStaleProjectionOperations,
 } from "./control-plane";
 import { createPostgresDurableJobStore, durableJobSchemaSql } from "./durable-job-store";
-import { createPostgresDurableJobWorkUnitStore, durableJobWorkUnitSchemaSql } from "./durable-job-work-units";
+import {
+  createPostgresDurableJobWorkUnitStore,
+  durableJobWorkUnitSchemaSql,
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
+} from "./durable-job-work-units";
 import { createPostgresUcpIdempotencyStore } from "./ucp";
 import { createProjectionWakeSchedulerRunners } from "./projection-wake-scheduler";
 import {
@@ -554,6 +559,117 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(await next()).toBe("none_available");
   });
 
+  describe("a work unit whose claims keep running out", () => {
+    const words = "The fixture's unit failed.";
+    const oneAtATime = {
+      claimOwnerId: "worker_a",
+      claimTtlMs: 30_000,
+      workflowMaxActiveClaims: 1,
+      jobMaxActiveClaims: 1,
+    };
+    const ask = async (jobId: string, unitIds: readonly string[]) => {
+      const { jobStore, unitStore } = importStores(pools.platform);
+      await jobStore.enqueue({ jobId, jobKind: "import", payload: { task: "sync" }, progress: { completed: 0 } });
+      await unitStore.enqueue({ jobId, units: unitIds.map((unitId) => ({ unitId, payload: { item: unitId } })) });
+    };
+    /** Claims the next unit `times` over, as workers that each die with it, and returns what each claim counted. */
+    const loseClaims = async (times: number) => {
+      const { unitStore } = importStores(pools.platform);
+      const counted: string[] = [];
+      for (let lost = 0; lost < times; lost += 1) {
+        const claim = (await unitStore.claimNext(oneAtATime)).claim!;
+        expect(claim.unit).toMatchObject({ unitId: "unit_1_deadly", claimToken: claim.claimToken });
+        expect(claim.lostClaims).toBe(lost);
+        expect(() => refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, words)).not.toThrow();
+        counted.push(claim.claimToken.replace(/^[^~]*/u, ""));
+        // As when the time of the claim has passed.
+        await pools.platform.query(
+          "UPDATE test_durable_job_work_units SET claimed_until = now() - interval '1 second' WHERE state = 'running'",
+        );
+      }
+      return counted;
+    };
+
+    it("has the claim after ten that ran out in a row refused, and leaves the unit's end to its workflow", async () => {
+      const { jobStore, unitStore } = importStores(pools.platform);
+      await ask("job_deadly", ["unit_1_deadly", "unit_2_after"]);
+
+      expect(await loseClaims(10)).toEqual(["", "~1", "~2", "~3", "~4", "~5", "~6", "~7", "~8", "~9"]);
+
+      // The store fails nothing itself: the eleventh claim is of the same unit, and says what came before it.
+      const eleventh = (await unitStore.claimNext(oneAtATime)).claim!;
+      expect(eleventh).toMatchObject({ lostClaims: 10, unit: { unitId: "unit_1_deadly", attemptCount: 11 } });
+      expect(eleventh.claimToken.endsWith("~10")).toBe(true);
+      expect(() => refuseDurableJobWorkUnitWhoseClaimsRanOut(eleventh, words)).toThrow(words);
+      // Its workflow then ends it as it ends any unit that failed, and the rest of the job is claimed next.
+      expect(
+        await unitStore.recordTerminal({
+          jobId: "job_deadly",
+          unitId: "unit_1_deadly",
+          claimOwnerId: eleventh.claimOwnerId,
+          claimToken: eleventh.claimToken,
+          state: "failed",
+          errorMessage: words,
+          parentProgress: { completed: 1 },
+        }),
+      ).toBe("recorded");
+      const after = (await unitStore.claimNext(oneAtATime)).claim!;
+      expect(after).toMatchObject({ lostClaims: 0, unit: { unitId: "unit_2_after", attemptCount: 1 } });
+      expect(after.claimToken).not.toContain("~");
+      expect(await jobStore.get("job_deadly")).toMatchObject({ status: "running", errorMessage: null });
+    });
+
+    it("starts the count over for a unit that a stopping worker gave back", async () => {
+      const { unitStore } = importStores(pools.platform);
+      await ask("job_long", ["unit_1_deadly"]);
+
+      // Nine workers died with it, and the tenth was stopped for a deploy.
+      expect((await loseClaims(9)).at(-1)).toBe("~8");
+      const stopped = (await unitStore.claimNext(oneAtATime)).claim!;
+      expect(stopped).toMatchObject({ lostClaims: 9 });
+      expect(
+        await unitStore.releaseClaim({
+          jobId: "job_long",
+          unitId: "unit_1_deadly",
+          claimOwnerId: stopped.claimOwnerId,
+          claimToken: stopped.claimToken,
+        }),
+      ).toBe(true);
+
+      // So ten more may die with it before the next claim is refused.
+      expect(await loseClaims(10)).toEqual(["", "~1", "~2", "~3", "~4", "~5", "~6", "~7", "~8", "~9"]);
+      const refused = (await unitStore.claimNext(oneAtATime)).claim!;
+      expect(refused).toMatchObject({ lostClaims: 10, unit: { attemptCount: 21 } });
+      await unitStore.recordTerminal({
+        jobId: "job_long",
+        unitId: "unit_1_deadly",
+        claimOwnerId: refused.claimOwnerId,
+        claimToken: refused.claimToken,
+        state: "failed",
+        errorMessage: words,
+        parentProgress: { completed: 1 },
+        completeJob: true,
+      });
+
+      // One that is given back every time is never failed for it.
+      await ask("job_deploys", ["unit_1_deadly"]);
+      for (let deploy = 0; deploy < 12; deploy += 1) {
+        const claim = (await unitStore.claimNext(oneAtATime)).claim!;
+        expect(claim).toMatchObject({ lostClaims: 0, job: { jobId: "job_deploys" } });
+        expect(claim.claimToken).not.toContain("~");
+        expect(
+          await unitStore.releaseClaim({
+            jobId: "job_deploys",
+            unitId: "unit_1_deadly",
+            claimOwnerId: claim.claimOwnerId,
+            claimToken: claim.claimToken,
+          }),
+        ).toBe(true);
+      }
+      expect(await unitStore.listForJob("job_deploys")).toMatchObject([{ state: "queued", attemptCount: 12 }]);
+    });
+  });
+
   it("claims past the units that other transactions hold", async () => {
     const jobStore = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(
       pools.platform,
@@ -728,6 +844,25 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(stolen?.ownerId).toBe("worker_c");
     expect(BigInt(stolen?.fencingToken ?? "0")).toBeGreaterThan(BigInt(firstLease.fencingToken));
     await expect(controlPlane.renewLease(firstLease, 30_000)).resolves.toBe(false);
+  });
+
+  it("reads which scheduled runners are due, the latest first, without those another worker holds", async () => {
+    await pools.platform.query(
+      `INSERT INTO platform_scheduled_runners (runner_name, interval_ms, next_run_at, updated_at)
+       SELECT name, 60000, now() + make_interval(secs => seconds), now()
+       FROM (VALUES ('late', -5), ('later', -600), ('held', -900), ('mine', -30), ('lapsed', -20), ('rests', 30))
+         AS rows (name, seconds)`,
+    );
+    await pools.platform.query(
+      `INSERT INTO platform_control_leases (lease_name, owner_id, fencing_token, expires_at, acquired_at, renewed_at)
+       SELECT 'native-job:' || name, owner, 1, now() + make_interval(secs => seconds), now(), now()
+       FROM (VALUES ('held', 'worker-b', 30), ('mine', 'worker-a', 30), ('lapsed', 'worker-b', -1))
+         AS rows (name, owner, seconds)`,
+    );
+    const names = ["late", "rests", "held", "never-ran", "mine", "lapsed", "later"];
+    const runners = names.map((name) => ({ name, leaseName: `native-job:${name}` }));
+    const read = createDueScheduledRunnersRead(pools.platform, "worker-a", runners);
+    await expect(read()).resolves.toEqual(["never-ran", "later", "mine", "lapsed", "late"]);
   });
 
   it("keeps the scheduled group lease fenced while every operation runner contends", async () => {

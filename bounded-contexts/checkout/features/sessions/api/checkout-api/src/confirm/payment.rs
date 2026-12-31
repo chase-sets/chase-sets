@@ -12,7 +12,7 @@ use crate::{
     Row,
     cart_state::event,
     receipts::Receipts,
-    session_change::INVALID,
+    session_change::{INVALID, OVERTAKEN},
     session_state::{State, Stop, says},
     signals::Actor,
 };
@@ -46,6 +46,47 @@ pub(crate) const NO_ORDERS: &str = "Orders must be created before payment starts
 pub(crate) const OFFERED: &str = "Purchase intent does not start payment during checkout.";
 
 impl Confirming<'_> {
+    /// `readCheckoutPaymentStartThroughPayments` and `recordStartedPayment`: an earlier confirmation may have had
+    /// the payment started without this checkout hearing of it. Payments knows it by the checkout, and then nothing
+    /// is asked for again. The card or method of that confirmation is not known here, so none is kept with it.
+    pub(super) async fn paid_already(&self, run: &mut Run) -> Result<Option<Answer>, Halt> {
+        let headers: Vec<_> = self
+            .receipt
+            .as_deref()
+            .map(|receipt| (READ_AFTER_WRITE, receipt))
+            .into_iter()
+            .collect();
+        let question = Question {
+            path: &[self.who.session],
+            headers: &headers,
+            ..Question::default()
+        };
+        // Whatever else is said, Payments decides it again when it is asked to start the payment.
+        let told = self.others.payment_start.ask(&self.asker, question).await;
+        let told = told.ok().filter(|told| told.status.is_success());
+        let told = told.filter(|told| told.body["state"] == "recorded");
+        let Some(id) = told.and_then(|told| told.body["paymentId"].as_str().map(str::to_owned))
+        else {
+            return Ok(None);
+        };
+        let decide = |state: &State| decided(state, &id, None, &now());
+        let recorded = match self.who.change(decide).await {
+            // Another confirmation noted it at the same moment, and it is kept once.
+            Err(Stop::Refused { code, .. }) if code == OVERTAKEN => self.who.change(decide).await,
+            recorded => recorded,
+        };
+        let (session, stored) = recorded?;
+        run.receipts.add(&Receipts::of_stored(&stored));
+        self.signals.paying(&session, self.actor, false);
+        let told = json!({
+            "payment_id": session.get("payment_id"),
+            "order_ids": session.get("order_ids"),
+            "status": "confirmed",
+            "session": session,
+        });
+        Ok(Some(Answer::ok(run.receipts.onto(told))))
+    }
+
     /// `written` is what Ordering stored, where the orders were made just now.
     pub(super) async fn paid(
         &self,
@@ -79,7 +120,7 @@ impl Confirming<'_> {
         let id = payment["payment_id"].as_str();
         let id = id.ok_or_else(|| Failed("a payment has no name".into()))?;
         let hash = asked.payment_hash();
-        let decide = |state: &State| decided(state, id, &hash, &now());
+        let decide = |state: &State| decided(state, id, Some(&hash), &now());
         let (session_now, stored) = self.who.change(decide).await?;
         run.receipts.add(&Receipts::of_stored(&stored));
         self.signals.paying(&session_now, self.actor, true);
@@ -234,7 +275,12 @@ fn may_be_ready_soon(told: &Told, waited: Duration) -> bool {
 }
 
 /// `RecordPaymentStarted` of `decideCheckoutSession`
-fn decided(state: &State, id: &str, hash: &str, at: &str) -> Result<Option<NewEvent>, Stop> {
+fn decided(
+    state: &State,
+    id: &str,
+    hash: Option<&str>,
+    at: &str,
+) -> Result<Option<NewEvent>, Stop> {
     let from = state.get("sourceType");
     for (is_so, message) in [
         (state.get("cancelledAt") != Some(&Value::Null), CANCELLED),
@@ -248,12 +294,11 @@ fn decided(state: &State, id: &str, hash: &str, at: &str) -> Result<Option<NewEv
     if says(state.get("paymentId")) {
         return Ok(None);
     }
-    let data = json!({
-        "sessionId": state.get("sessionId"),
-        "paymentId": id,
-        "paymentHash": hash,
-        "recordedAt": at,
-    });
+    let mut data = json!({ "sessionId": state.get("sessionId"), "paymentId": id });
+    if let Some(hash) = hash {
+        data["paymentHash"] = hash.into();
+    }
+    data["recordedAt"] = at.into();
     Ok(Some(event("checkout.session.payment-started", data)))
 }
 
@@ -332,7 +377,12 @@ mod tests {
     fn a_payment_is_recorded_once() {
         let orders = json!({ "orderIds": ["ord_1"], "recordedAt": "T3" });
         let mut state = session("buy-now", &[("orders-created", orders)]);
-        let started = decided(&state, "pay_1", "h", "T9").unwrap().unwrap();
+        let found = decided(&state, "pay_1", None, "T9").unwrap().unwrap();
+        assert_eq!(
+            found.payload.to_string(),
+            r#"{"sessionId":"chk_1","paymentId":"pay_1","recordedAt":"T9"}"#
+        );
+        let started = decided(&state, "pay_1", Some("h"), "T9").unwrap().unwrap();
         assert_eq!(started.kind, "checkout.session.payment-started");
         assert_eq!(
             started.payload.to_string(),
@@ -342,13 +392,15 @@ mod tests {
         state
             .take("checkout.session.payment-started", data)
             .unwrap();
-        assert!(decided(&state, "pay_2", "h", "T9").unwrap().is_none());
+        for hash in [Some("h"), None] {
+            assert!(decided(&state, "pay_2", hash, "T9").unwrap().is_none());
+        }
         let cancelled = json!({ "cancelledAt": "T2", "releasedReservationIds": [] });
         for (state, message) in [
             (session("buy-now", &[]), NO_ORDERS),
             (session("buy-now", &[("cancelled", cancelled)]), CANCELLED),
         ] {
-            let told = decided(&state, "pay_1", "h", "T9").err();
+            let told = decided(&state, "pay_1", Some("h"), "T9").err();
             assert_eq!(told, Some(Stop::refused(INVALID, message)));
         }
     }

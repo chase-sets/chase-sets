@@ -42,6 +42,7 @@ mod registration_consent;
 mod reports;
 mod routes;
 mod shapes;
+mod switched_off;
 mod user_commands;
 mod users;
 mod wallet;
@@ -49,6 +50,7 @@ mod wallet;
 pub use display::primary_email;
 pub use history::{Membership, is_operator, membership, operates};
 pub use routes::CONTEXT;
+pub use switched_off::{SwitchedOff, switched_off};
 
 use chase_sets_api_mounts::{Answer, Failed, rows};
 use http::{HeaderValue, StatusCode, header};

@@ -107,6 +107,8 @@ Browse to Buy Cart:
 
 The cart, checkout, Sell List, offer and seller listing reads return an item's title and subtitle without its printing. `GET /api/marketplace/items/card-variants?catalogItemIds={id},{id}` returns the `card_variant` of 1 to 250 items; an item that is not a card, or that Discovery does not show, is left out. It is the printing Catalog has now, so do not use it to say what an order was placed for.
 
+`GET /api/marketplace/items/cards/sets?catalogItemIds={id},{id}&title={title}` tells which of the cards a search found is the one a listing's title means. `items` has the language, set name, set codes, size and release year of 1 to 50 public items, with what Catalog does not know left as null; the size is the count printed after a card's number. `title_sets` has the sets whose whole name the title has. The title may be left out.
+
 Buy Cart to checkout:
 
 1. `GET /api/marketplace/account/cart`
@@ -117,6 +119,8 @@ Buy Cart to checkout:
 6. `GET /api/marketplace/account/payments/{id}`
 
 An offer's checkout session (`sourceType` `offer-intent`) always ships standard: starting it with another shipping option, or selecting one in step 3 or step 5, is refused.
+
+When the orders already have another active payment, step 5 answers `400 active_payment_exists_for_order_set` and starts no other. The answer does not name that payment. Sending step 5 again with another payment method is refused in the same way while it stays active.
 
 Cancel checkout: before step 5 creates orders, the session owner can `POST /api/marketplace/account/checkout-sessions/{sessionId}/cancel` to release every held item; a repeat answers `already-cancelled` and releases nothing. After orders exist the route answers `409 checkout_session_not_cancellable`, and the holds are released by cancelling the purchase.
 

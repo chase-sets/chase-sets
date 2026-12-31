@@ -565,13 +565,13 @@ impl Routes {
                 allowed(is_admin || caller.user_id == id)?;
                 let body = json_of(body).await?;
                 let way = body["authMethod"].as_str();
-                user_commands::sign_in_by(&commands, id, way, true).await
+                user_commands::sign_in_by(&commands, id, way, is_admin).await
             }
             WAY => {
                 let id = user()?;
                 allowed(is_admin || caller.user_id == id)?;
                 let way = Some(params.get("authMethod"));
-                user_commands::sign_in_by(&commands, id, way, false).await
+                user_commands::sign_in_no_more_by(&commands, id, way).await
             }
             SUSPEND_USER | REACTIVATE_USER => {
                 let id = user()?;

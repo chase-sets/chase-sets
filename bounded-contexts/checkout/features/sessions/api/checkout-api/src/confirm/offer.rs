@@ -17,8 +17,6 @@ use serde_json::{Value, json};
 
 pub(crate) const NO_ADDRESS: &str =
     "Shipping destination is required before checkout can place purchase intent.";
-pub(crate) const NO_LINE: &str = "Purchase intent requires one checkout line.";
-pub(crate) const NO_PRICE: &str = "Purchase intent requires a complete Offer amount and currency.";
 /// What Marketplace says of one it has already.
 pub(crate) const KNOWN: &str = "Offer has already been submitted.";
 /// The least a name of an attempt has.
@@ -80,20 +78,21 @@ fn is_known(status: StatusCode, body: &Value) -> bool {
     status == StatusCode::BAD_REQUEST && message.is_some_and(|message| message.contains(KNOWN))
 }
 
-/// What Marketplace is asked for.
+/// What Marketplace is asked for. No checkout that began as an Offer lacks its line or its price, so where one is
+/// missing the checkout cannot be read.
 fn asked(session: &Row, id: &str) -> Result<Value, Halt> {
-    let refused = |message: &str| Halt::refused(INVALID, message);
+    let unread = |what: &str| Failed(format!("a checkout for an Offer has no {what}"));
     let address = session.get("shipping_address");
     let address = address.filter(|address| says(Some(address)));
-    let address = address.ok_or_else(|| refused(NO_ADDRESS))?;
+    let address = address.ok_or_else(|| Halt::refused(INVALID, NO_ADDRESS))?;
     let line = listed(session, "lines").first();
-    let line = line.ok_or_else(|| refused(NO_LINE))?;
+    let line = line.ok_or_else(|| unread("line"))?;
     let text = |name: &str| js::trim(line[name].as_str().unwrap_or_default());
     let amount = text("offerPriceAmount");
     let currency = text("offerPriceCurrencyCode").to_uppercase();
     let is_currency = currency.len() == 3 && currency.bytes().all(|byte| byte.is_ascii_uppercase());
     if amount.is_empty() || !is_currency {
-        return Err(refused(NO_PRICE));
+        return Err(unread("price").into());
     }
     let mut body = json!({
         "offerId": id,
@@ -186,8 +185,7 @@ mod tests {
             json!({ "offerPriceAmount": "5.00" }),
         ] {
             let told = asked(&row(line.clone()), "off_1").unwrap_err();
-            let is_it = matches!(&told, Halt::Refused { message, .. } if message == NO_PRICE);
-            assert!(is_it, "{line}");
+            assert!(matches!(told, Halt::Failed(_)), "{line}");
         }
     }
 

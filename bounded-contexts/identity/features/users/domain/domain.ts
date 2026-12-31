@@ -92,6 +92,12 @@ export type EnableAuthMethodCommand = Readonly<{
   authMethod: AuthMethodKey;
 }>;
 
+/** Records that somebody switched a method off, whether or not it was ever recorded as enabled. */
+export type SwitchOffAuthMethodCommand = Readonly<{
+  type: "SwitchOffAuthMethod";
+  authMethod: AuthMethodKey;
+}>;
+
 export type DisableAuthMethodCommand = Readonly<{
   type: "DisableAuthMethod";
   authMethod: AuthMethodKey;
@@ -125,6 +131,7 @@ export type UserCommand =
   | VerifyContactMethodCommand
   | EnableAuthMethodCommand
   | DisableAuthMethodCommand
+  | SwitchOffAuthMethodCommand
   | AttachPasswordCredentialCommand
   | RegisterPasskeyCredentialCommand
   | LinkSocialLoginCommand
@@ -300,6 +307,17 @@ export const decideUser: AggregateDecider<UserState, UserCommand, UserEvent> = (
           data: { authMethod: command.authMethod },
         },
       ];
+    case "SwitchOffAuthMethod": {
+      requireCreatedUser(state);
+      const { authMethod } = command;
+      // Readers of a User's history refuse a method that is disabled without having been enabled.
+      return [
+        ...(state.authMethods.includes(authMethod)
+          ? []
+          : [{ type: "identity.user.auth-method-enabled" as const, data: { authMethod } }]),
+        { type: "identity.user.auth-method-disabled", data: { authMethod } },
+      ];
+    }
     case "AttachPasswordCredential":
       requireCreatedUser(state);
       // A retried registration re-sends its reserved credential id; the

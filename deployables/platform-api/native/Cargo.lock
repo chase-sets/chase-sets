@@ -389,6 +389,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "unicode-normalization",
  "url",
 ]
 
@@ -758,6 +759,7 @@ dependencies = [
  "chase-sets-identity-account-state",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
+ "opentelemetry",
  "serde_json",
 ]
 

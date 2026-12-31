@@ -9,11 +9,23 @@ import {
   termsOfServicePolicyArtifact,
   type TermsOfServiceSubjectId,
 } from "./terms-of-service";
+import { isConsentActivatable } from "./policy-artifact";
 import { unratifiedArbitrationDraftingDifferences } from "./arbitration-drafting-differences";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../../../..");
 
 describe("Terms drift reconciliation", () => {
+  it("records the ratified liability floor and fee basis without putting the text into effect", () => {
+    const section = termsSection("disclaimers-and-liability-limits");
+    expect(section.draftText).toContain(
+      "the greater of the marketplace fees you paid Chase Sets in the twelve months before the claim, or US$100",
+    );
+    expect(section.draftText).not.toMatch(/\[LIABILITY-CAP-FLOOR-AMOUNT\]|on the transaction giving rise/);
+    expect(section.reviewManifest.decisionRefs).toContain(4388);
+    expect(section.reviewStatus).toBe("owner-approved");
+    expect(evaluateTermsOfServicePublicationReadiness(termsOfServicePolicyArtifact).ready).toBe(false);
+  });
+
   it("records the ratified legal-notice email without resolving counsel's governing-law review", () => {
     const section = termsSection("governing-law-and-forum");
     expect(section.draftText).toContain("US, or to legal@chasesets.com.");
@@ -26,7 +38,7 @@ describe("Terms drift reconciliation", () => {
     );
     expect(section.reviewManifest.openQuestions.join(" ")).toContain("confirm no change");
     expect(JSON.stringify(section.reviewManifest)).not.toMatch(/\[NOTICE-EMAIL\]|pending|missing|counsel-owned/);
-    expect(section.reviewStatus).toBe("counsel-required");
+    expect(section.reviewStatus).toBe("owner-approved");
   });
 
   it("distinguishes ruled Prepaid Balance from promotional Marketplace Credit", () => {
@@ -319,10 +331,10 @@ function userContentNoticeErrors(draftText: string): readonly string[] {
   const errors: string[] = [];
   if (
     !draftText.includes(
-      "may act on a valid DMCA copyright notice sent to the designated agent identified in Chase Sets' published Help Center",
+      "may act on a valid DMCA copyright notice sent to the DMCA contact named in Chase Sets' published Help Center",
     )
   ) {
-    errors.push("DMCA copyright notices must route to the designated agent");
+    errors.push("DMCA copyright notices must route to the published DMCA contact");
   }
   if (!draftText.includes("any other valid intellectual-property complaint sent to the notice address")) {
     errors.push("other intellectual-property complaints must route to the notice address");
@@ -331,9 +343,9 @@ function userContentNoticeErrors(draftText: string): readonly string[] {
   return errors;
 }
 
-/** The listings subject's draft text, byte-identical to its text before the open question was added. */
+/** The listings subject's whole text in v2. */
 const listingsDraftFixture =
-  "A seller creates a Listing describing an item for sale. A buyer may purchase a Listing directly at checkout or submit an Offer that the seller may accept, counter, or decline. A binding sale contract between buyer and seller forms when Chase Sets' Ordering service records the Order, following direct-purchase checkout or Offer acceptance, a distinct and earlier step from payment capture, and the sale remains subject to the applicable cancellation, payment, and fulfillment terms described in these Terms and Chase Sets' published Help Center, including the buyer's limited self-service cancellation window before shipment. Chase Sets is not a party to the resulting sale contract and does not guarantee that a Listing or Offer is available, accurate, or free of error; sellers are solely responsible for honoring accepted Offers and completed purchases.";
+  "A seller creates a Listing describing an item for sale. A buyer may purchase a Listing directly at checkout or submit an Offer, which a seller may accept or decline; declining hides the Offer from that seller only and does not end it for other sellers. A binding sale contract between buyer and seller forms when Chase Sets' Ordering service records the Order, following direct-purchase checkout or Offer acceptance, a distinct and earlier step from payment capture, and the sale remains subject to the applicable cancellation, payment, and fulfillment terms described in these Terms and Chase Sets' published Help Center, including the buyer's limited self-service cancellation window, which ends when the seller starts packing. Chase Sets is not a party to the resulting sale contract and does not guarantee that a Listing or Offer is available, accurate, or free of error; sellers are solely responsible for honoring accepted Offers and completed purchases.";
 
 const marketFollowingGlossaryRef = "bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target";
 
@@ -490,11 +502,11 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     expect(article!.text).toContain("Send DMCA notices for Chase Sets to the designated contact");
 
     const dmcaToNoticeAddress = section.draftText.replace(
-      "the designated agent identified in Chase Sets' published Help Center",
+      "the DMCA contact named in Chase Sets' published Help Center",
       "the notice address in the governing-law-and-forum subject below",
     );
     expect(userContentNoticeErrors(dmcaToNoticeAddress)).toEqual([
-      "DMCA copyright notices must route to the designated agent",
+      "DMCA copyright notices must route to the published DMCA contact",
       "DMCA notice routed to the notice address",
     ]);
   });
@@ -586,9 +598,9 @@ const agentBoundarySentenceTable = [
     sectionId: "electronic-agents-and-automated-access",
     label: "Agent Connector Terms incorporation and conflict rule",
     before:
-      "Automated or agent access to Chase Sets is governed by the Agent Connector Terms (chasesets.com/agent-terms) in addition to these Terms; where the two conflict on automated-access-specific subjects, the Agent Connector Terms control.",
+      "Once the Agent Connector Terms (chasesets.com/agent-terms) take effect, they govern automated or agent access to Chase Sets in addition to these Terms; where the two conflict on automated-access-specific subjects, the Agent Connector Terms control.",
     after:
-      "Automated or agent access to Chase Sets is governed by the Agent Connector Terms (chasesets.com/agent-terms) in addition to these Terms; where the two conflict on automated-access-specific subjects, the Agent Connector Terms control.",
+      "Once the Agent Connector Terms (chasesets.com/agent-terms) take effect, they govern automated or agent access to Chase Sets in addition to these Terms; where the two conflict on automated-access-specific subjects, the Agent Connector Terms control.",
   },
   {
     sectionId: "eligibility-and-accounts",
@@ -655,12 +667,13 @@ describe("Terms of Service policy artifact", () => {
   it("is a versioned, linkable, locale-specific artifact aligned to the canonical consent key", () => {
     expect(termsOfServicePolicyArtifact.metadata).toMatchObject({
       policyKey: "terms-of-service",
-      version: "v1",
+      version: "v2",
       locale: "en",
       href: "/terms",
-      publicationStatus: "counsel-review-required",
+      publicationStatus: "approved-not-in-effect",
       effectiveAt: null,
       counselApprovalReference: null,
+      ownerApprovalReference: "todd-ruling-4388-6115402920",
     });
   });
 
@@ -692,7 +705,7 @@ describe("Terms of Service policy artifact", () => {
     expect(termsOfServicePolicyArtifact.sections.map((section) => section.id)).toEqual(
       requiredTermsOfServiceSubjectIds,
     );
-    expect(termsOfServicePolicyArtifact.sections.every((section) => section.reviewStatus === "counsel-required")).toBe(
+    expect(termsOfServicePolicyArtifact.sections.every((section) => section.reviewStatus === "owner-approved")).toBe(
       true,
     );
   });
@@ -719,34 +732,72 @@ describe("Terms of Service policy artifact", () => {
     }
   });
 
-  it("keeps fees, windows, and caps as policy references instead of prose numbers, other than the ratified arbitration mechanics", () => {
+  it("keeps operational fees, windows, and caps as policy references, not prose numbers", () => {
     const exemptFromNoProseNumberRule: readonly TermsOfServiceSubjectId[] = ["dispute-resolution-with-platform"];
 
     for (const section of termsOfServicePolicyArtifact.sections) {
       if (exemptFromNoProseNumberRule.includes(section.id)) {
         continue;
       }
-      expect(section.draftText).not.toMatch(/\$\d/);
-      expect(section.draftText).not.toMatch(/\d+(\.\d+)?\s?%/);
+      const operationalCopy =
+        section.id === "disclaimers-and-liability-limits"
+          ? section.draftText.replace("in the twelve months before the claim, or US$100.", "")
+          : section.draftText;
+      expect(operationalCopy).not.toMatch(/\$\d/);
+      expect(operationalCopy).not.toMatch(/\d+(\.\d+)?\s?%/);
     }
   });
 
-  it("fails the publication gate while counsel copy, approval, effective date, and rollout limits remain pending", () => {
-    const readiness = evaluateTermsOfServicePublicationReadiness(termsOfServicePolicyArtifact);
-
-    expect(readiness.ready).toBe(false);
-    expect(readiness.errors).toEqual(
-      expect.arrayContaining([
+  it("is approved by the owner and lacks only the step that puts it into effect", () => {
+    expect(evaluateTermsOfServicePublicationReadiness(termsOfServicePolicyArtifact)).toEqual({
+      ready: false,
+      errors: [
         "Terms of Service publication status must be published.",
         "Terms of Service publication requires an effective ISO timestamp.",
-        "Terms of Service publication requires a non-placeholder counsel approval reference.",
-        "Terms of Service publication requires at least one reviewed rollout jurisdiction or product limit.",
-      ]),
-    );
-    expect(readiness.errors.filter((error) => error.includes("requires counsel-approved copy"))).toHaveLength(
-      requiredTermsOfServiceSubjectIds.length,
-    );
-    expect(readiness.errors.filter((error) => error.includes("requires non-empty operative copy"))).toHaveLength(0);
+      ],
+    });
+  });
+
+  it("never says or implies that a lawyer approved it", () => {
+    const { title, description, metadata, sections } = termsOfServicePolicyArtifact;
+    expect(metadata.counselApprovalReference).toBeNull();
+    expect(sections.map((section) => section.reviewStatus)).not.toContain("counsel-approved");
+    for (const text of [title, description, ...sections.map((section) => section.draftText)]) {
+      expect(text).not.toMatch(/(?:counsel|lawyer|attorney|legal)[- ](?:approved|reviewed|review)/i);
+    }
+  });
+
+  it("marks every subject where v2 takes the cautious reading", () => {
+    const marked = termsOfServicePolicyArtifact.sections
+      .filter((section) => section.reviewManifest.openQuestions[0]?.startsWith("Cautious default for v2: "))
+      .map((section) => section.id);
+    expect(marked).toEqual([
+      "cash-equivalent-and-marketplace-credit",
+      "history-notice-and-disputes",
+      "effective-date-notice-and-acceptance",
+      "listings-offers-and-contract-formation",
+      "conduct-and-policy-incorporation",
+      "user-content-license",
+      "electronic-agents-and-automated-access",
+      "electronic-communications-and-esign",
+      "disclaimers-and-liability-limits",
+      "changes-notice-and-acceptance",
+    ]);
+  });
+
+  it("promises nothing the product does not do", () => {
+    const text = termsOfServicePolicyArtifact.sections.map((section) => section.draftText).join("\n");
+    for (const claim of [
+      "accept, counter, or decline",
+      "before shipment",
+      "notifies you of a material revision",
+      "designated agent",
+      "right to receive a paper copy",
+      "withdraw electronic-delivery consent",
+      "optional authenticity-check service",
+    ]) {
+      expect(text).not.toContain(claim);
+    }
   });
 
   it("accepts a fully reviewed publication without changing the required subject taxonomy", () => {
@@ -857,7 +908,7 @@ describe("authorized-agent responsibility and access boundary", () => {
       expect(claimRef, `${sectionId} must mirror ${claimId} in its review manifest`).toBeDefined();
       expect(claimRef?.productTruthRefs).toEqual([]);
       expect(section.reviewManifest.openQuestions.length).toBeGreaterThan(0);
-      expect(section.reviewStatus).toBe("counsel-required");
+      expect(section.reviewStatus).toBe("owner-approved");
     }
   });
 
@@ -981,12 +1032,8 @@ describe("authorized-agent responsibility and access boundary", () => {
     ).toHaveLength(1);
   });
 
-  it("keeps the artifact non-effective, non-activatable, and counsel-review-required", () => {
-    expect(termsOfServicePolicyArtifact.metadata).toMatchObject({
-      publicationStatus: "counsel-review-required",
-      effectiveAt: null,
-      counselApprovalReference: null,
-    });
-    expect(evaluateTermsOfServicePublicationReadiness(termsOfServicePolicyArtifact).ready).toBe(false);
+  it("keeps the approved artifact non-effective and non-activatable", () => {
+    expect(termsOfServicePolicyArtifact.metadata.effectiveAt).toBeNull();
+    expect(isConsentActivatable(termsOfServicePolicyArtifact, requiredTermsOfServiceSubjectIds)).toBe(false);
   });
 });

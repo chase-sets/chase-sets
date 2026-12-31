@@ -856,10 +856,9 @@ const claimed: Caught = {
 /** An order is held, or cannot be looked at, once its purchase is stored. Then the carrier is not asked. */
 export async function overtaken(bench: Bench) {
   const { compare, databases, carriers } = bench;
-  for (const [what, on, begins, ends, status, reason, word, later] of [
+  for (const [what, begins, ends, status, reason, word, later] of [
     [
       "a dispute that came after the purchase was stored",
-      sides,
       (n: number, side: Side) => dispute(bench, n, "open", [side]),
       (n: number) => isWon(bench, n),
       409,
@@ -869,9 +868,8 @@ export async function overtaken(bench: Bench) {
     ],
     [
       "a dispute nobody could look for after the purchase was stored",
-      ["native"] as const,
       (_: number, side: Side) => databases.on(side, context).query(`ALTER TABLE ${holds} RENAME TO parity_away`),
-      () => databases.on("native", context).query(`ALTER TABLE parity_away RENAME TO ${holds}`),
+      (_: number, side: Side) => databases.on(side, context).query(`ALTER TABLE parity_away RENAME TO ${holds}`),
       400,
       "failed-before-carrier",
       "before it reached the carrier",
@@ -882,8 +880,8 @@ export async function overtaken(bench: Bench) {
     const request = buy(bench, n);
     const own = digest(used, accounts.owner);
     const next = buy(bench, n);
-    for (const side of on) {
-      const name = on.length > 1 ? `${what}, ${side}` : what;
+    for (const side of sides) {
+      const name = `${what}, ${side}`;
       const database = databases.on(side, context);
       const asks = () => JSON.stringify(carriers![side].asked().map(({ act }) => act));
       // The TypeScript API looks before it says that it asks the carrier, and the native host after that.
@@ -899,7 +897,7 @@ export async function overtaken(bench: Bench) {
         compare.note(name, text.includes(word) ? null : text);
       } finally {
         await drop();
-        await ends(n);
+        await ends(n, side);
       }
       const { rows } = await database.query(
         `SELECT status, closed_reason, provider_invoked, completed_at IS NOT NULL AS is_over,

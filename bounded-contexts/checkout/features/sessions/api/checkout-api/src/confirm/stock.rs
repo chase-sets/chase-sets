@@ -33,7 +33,6 @@ const TAKEN: &str = "checkout_reservation_unavailable";
 /// `MAX_LINE_QUANTITY`
 const MOST: i64 = 2_147_483_647;
 
-pub(crate) const NOT_HELD: &str = "Checkout stock could not be held.";
 pub(crate) const CANCELLED: &str = "Cancelled checkout sessions cannot reserve inventory.";
 pub(crate) const ORDERED: &str = "Checkout reservations cannot change after orders are created.";
 pub(crate) const OFFERED: &str = "Purchase intent does not reserve checkout inventory.";
@@ -272,7 +271,7 @@ impl Confirming<'_> {
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned);
         }
-        Err(Halt::refused(INVALID, NOT_HELD))
+        Err(Halt::refused(INVALID, UNCERTAIN))
     }
 
     /// The hold a try is known to have made: `getMutationAttempt`.

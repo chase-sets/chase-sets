@@ -535,8 +535,7 @@ export async function failures(bench: Bench) {
     ["as Stripe's page is recorded", false, committing(attached), true, 200, 1],
     ["before the card is sent", true, sends, false, 409, 0],
     ["before the card's payment is recorded", true, inserted(attached), false, 409, 1],
-    // The card has paid the order, so there is nothing left to pay. The TypeScript says the same, as above.
-    ["as the card's payment is recorded", true, committing(attached), true, 400, 1],
+    ["as the card's payment is recorded", true, committing(attached), true, 200, 1],
   ] as const) {
     const opened = await open(bench);
     const orders = await kindsOf(bench, "ordering", "ordering.order.created");
@@ -602,7 +601,7 @@ export async function relayed(bench: Bench) {
   await same(bench, name);
 }
 
-/** A card is paid and Checkout cannot note it, at either side. Whoever confirms again is told the same by both. */
+/** A payment starts and Checkout cannot note it, at either side. Whoever confirms again is told of that payment. */
 export async function unnoted(bench: Bench) {
   const { compare, databases } = bench;
   await ready(bench);
@@ -612,8 +611,8 @@ export async function unnoted(bench: Bench) {
     for (const side of sides) await databases.on(side, "checkout").query(sql);
   };
   for (const [name, more, status] of [
-    ["a page that is not noted", {}, 200],
-    ["a card that is not noted", { confirmationTokenId }, 400],
+    ["a page that is not noted", {}, 500],
+    ["a card that is not noted", { confirmationTokenId }, 409],
   ] as const) {
     const opened = await open(bench);
     stripeOf(bench).answers([], makes());
@@ -625,16 +624,11 @@ export async function unnoted(bench: Bench) {
       CREATE FUNCTION parity_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'parity'; END $$;
       CREATE TRIGGER parity_fails BEFORE INSERT ON event_store_events FOR EACH ROW
         WHEN (NEW.event_type = 'checkout.session.payment-started') EXECUTE FUNCTION parity_fails()`);
-    await working(bench, async () => {
-      if (status === 400) return void (await compare.same(name, 409, ask));
-      // The words for a failure of the host's own differ, as the README has it.
-      await compare.alone(name, "typescript", ask, "front", 400);
-      await compare.alone(name, "native", ask, "front", 500);
-    });
+    await working(bench, () => compare.same(name, status, ask));
     await everywhere("DROP TRIGGER parity_fails ON event_store_events; DROP FUNCTION parity_fails()");
     expected(bench, name, payments(bench).length, 1);
     for (const door of ["front", "back"] as const)
-      await working(bench, () => compare.same(`${name}, again, ${door}`, status, ask, { door }));
+      await working(bench, () => compare.same(`${name}, again, ${door}`, 200, ask, { door }));
     expected(bench, `${name}, again`, payments(bench).length, 1);
     await same(bench, name);
   }

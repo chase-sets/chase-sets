@@ -239,12 +239,23 @@ fn requirements(t: ShipmentsMsg, p: Pilot, s: &ShipmentDetail) -> Vec<String> {
     needs
 }
 
+/// Why a disputed payment keeps a shipment from being packed or shipped, for its seller: a title and
+/// what it means. None when nothing holds it.
+pub(super) fn held(p: Pilot, hold: Option<&str>) -> Option<(&'static str, &'static str)> {
+    hold.map(|hold| match hold {
+        "lost" => (p.shipment_held_lost_title(), p.shipment_held_lost()),
+        _ => (p.shipment_held_open_title(), p.shipment_held_open()),
+    })
+}
+
 /// The one sentence under a shipment's status: what is happening, or what the reader does next.
 fn said(clock: Clock, p: Pilot, s: &ShipmentDetail, side: Side, next: Option<ShipmentAction>) -> Option<String> {
     let words = match (side, s.status.as_str()) {
         // The plan leads with these two only when the order behind the shipment was cancelled.
         (Side::Seller, _) if next == Some(ShipmentAction::VoidLabel) => p.shipment_said_order_cancelled_label(),
         (Side::Seller, _) if next == Some(ShipmentAction::CancelShipment) => p.shipment_said_order_cancelled(),
+        // It can't be packed or labelled now, and why is said right under this.
+        (Side::Seller, "awaiting-package" | "packing" | "awaiting-label") if s.payment_hold.is_some() => return None,
         (Side::Buyer, "awaiting-package") => p.shipment_said_buyer_awaiting_package(),
         (Side::Buyer, "packing") => p.shipment_said_buyer_packing(),
         (Side::Buyer, "awaiting-label") => p.shipment_said_buyer_awaiting_label(),
@@ -386,6 +397,9 @@ fn Now<'a>(
     let slip = crate::packing_slips::href(&s.shipment_id);
     let track = tracking_page(s);
     let sentence = said(clock, p, s, screen.side, next);
+    // Once the order is cancelled there is nothing to wait for: the label is voided and the shipment closed.
+    let closing = matches!(next, Some(ShipmentAction::VoidLabel | ShipmentAction::CancelShipment));
+    let held = held(p, s.payment_hold.as_deref()).filter(|_| !closing);
     let names = [p.shipment_steps_packing(), p.shipment_steps_shipping(), p.shipment_steps_delivery()];
     let progress: Vec<Step<'_>> = finished(&s.status)
         .into_iter()
@@ -415,6 +429,12 @@ fn Now<'a>(
                     <p>{sentence}</p>
                 }
             </div>
+            if let Some((title, text)) = held {
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{title}</strong>
+                    <p>{text}</p>
+                </Alert>
+            }
             if !progress.is_empty() {
                 <Steps label={p.shipment_steps_title()} layout={StepsLayout::Row} steps={&progress} />
             }

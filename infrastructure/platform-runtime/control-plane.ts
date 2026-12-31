@@ -665,7 +665,11 @@ export type WorkerQuiesceCohortSnapshot = Readonly<{
   snapshotAt: string;
   /** The latest recorded quiesce of the worker kind, or null when none was ever recorded. */
   quiescedAt: string | null;
-  /** Every retained heartbeat of the worker kind, whatever its age. */
+  /**
+   * Every worker of the kind that started or heartbeated since the quiesce, whatever its age, and every
+   * older one that owns an unexpired lease. `metadata.consumedEventTypes` lists only the asked event types
+   * it reported, and is absent where the worker reported none in a list.
+   */
   workers: readonly Record<string, unknown>[];
   /** The owner of every unexpired lease. */
   leaseOwnerIds: readonly string[];
@@ -678,10 +682,15 @@ type WorkerQuiesceCohortQueryRow = Readonly<{
   lease_owner_ids: unknown;
 }>;
 
-/** The latest quiesce of `workerKind` with every heartbeat of that kind and every unexpired lease owner. */
+/**
+ * The latest quiesce of `workerKind` with the workers of that kind that decide whether `eventTypes` are read,
+ * and every unexpired lease owner. Heartbeats are kept for days and each lists hundreds of event types, so
+ * the database leaves out what cannot matter: this runs once for each command it admits.
+ */
 export async function readWorkerQuiesceCohort(
   db: PgQueryable,
   workerKind: string,
+  eventTypes: readonly string[],
 ): Promise<WorkerQuiesceCohortSnapshot> {
   const result = await db.query<WorkerQuiesceCohortQueryRow>(
     `SELECT
@@ -689,9 +698,41 @@ export async function readWorkerQuiesceCohort(
        (SELECT quiesced_at FROM platform_worker_quiesces WHERE worker_kind = $1) AS quiesced_at,
        COALESCE(
          (
-           SELECT jsonb_agg(to_jsonb(heartbeat) ORDER BY heartbeat.started_at, heartbeat.worker_id)
+           SELECT jsonb_agg(
+             jsonb_build_object(
+               'worker_id', heartbeat.worker_id,
+               'started_at', heartbeat.started_at,
+               'heartbeat_at', heartbeat.heartbeat_at,
+               'metadata', CASE
+                 WHEN jsonb_typeof(heartbeat.metadata -> 'consumedEventTypes') = 'array' THEN jsonb_build_object(
+                   'consumedEventTypes',
+                   (
+                     SELECT COALESCE(jsonb_agg(consumed.event_type), '[]'::jsonb)
+                     FROM jsonb_array_elements(heartbeat.metadata -> 'consumedEventTypes') AS consumed (event_type)
+                     WHERE consumed.event_type <@ $2::jsonb
+                   )
+                 )
+                 ELSE '{}'::jsonb
+               END
+             )
+             ORDER BY heartbeat.started_at, heartbeat.worker_id
+           )
            FROM platform_worker_heartbeats AS heartbeat
            WHERE heartbeat.worker_kind = $1
+             AND (
+               (
+                 date_trunc('milliseconds', GREATEST(heartbeat.started_at, heartbeat.heartbeat_at)) < (
+                   SELECT date_trunc('milliseconds', quiesced_at)
+                   FROM platform_worker_quiesces
+                   WHERE worker_kind = $1
+                 )
+               ) IS NOT TRUE
+               OR heartbeat.worker_id IN (
+                 SELECT lease.owner_id
+                 FROM platform_control_leases AS lease
+                 WHERE lease.expires_at > now()
+               )
+             )
          ),
          '[]'::jsonb
        ) AS workers,
@@ -703,7 +744,7 @@ export async function readWorkerQuiesceCohort(
          ),
          '[]'::jsonb
        ) AS lease_owner_ids`,
-    [workerKind],
+    [workerKind, JSON.stringify(eventTypes)],
   );
   const row = result.rows[0];
   if (!row) {
@@ -917,6 +958,47 @@ export function createScheduledRunnerDueProbe(db: PgQueryable) {
       [runnerName],
     );
     return result.rows.length === 0;
+  };
+}
+
+/**
+ * Which of these scheduled runners are due by the database clock, the one that has been due
+ * longest first; one never enrolled is due before those. One whose lease another owner holds
+ * is that owner's to run and is left out. A read that takes longer than `limitMs` fails, and the
+ * next one waits for it instead of taking another connection.
+ */
+export function createDueScheduledRunnersRead(
+  db: PgQueryable,
+  ownerId: string,
+  runners: readonly Readonly<{ name: string; leaseName: string }>[],
+  limitMs = 5_000,
+) {
+  const names = runners.map(({ name }) => name);
+  const leaseNames = runners.map(({ leaseName }) => leaseName);
+  const read = async (): Promise<readonly string[]> => {
+    const result = await db.query<{ name: string }>(
+      `SELECT listed.name
+       FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS listed (name, lease_name, place)
+       LEFT JOIN platform_scheduled_runners AS scheduled ON scheduled.runner_name = listed.name
+       WHERE (scheduled.next_run_at IS NULL OR scheduled.next_run_at <= now())
+         AND NOT EXISTS (
+           SELECT 1 FROM platform_control_leases AS held
+           WHERE held.lease_name = listed.lease_name AND held.owner_id <> $3 AND held.expires_at > now()
+         )
+       ORDER BY scheduled.next_run_at NULLS FIRST, listed.place`,
+      [names, leaseNames, ownerId],
+    );
+    return result.rows.map(({ name }) => name);
+  };
+  let reading: Promise<readonly string[]> | undefined;
+  return async (): Promise<readonly string[]> => {
+    reading ??= read().finally(() => (reading = undefined));
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      limit = setTimeout(() => reject(new Error("The due runners were not read in time.")), limitMs);
+      limit.unref?.();
+    });
+    return Promise.race([reading, late]).finally(() => clearTimeout(limit));
   };
 }
 

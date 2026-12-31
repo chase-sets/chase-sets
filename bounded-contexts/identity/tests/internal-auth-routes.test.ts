@@ -183,6 +183,10 @@ describe("identity internal auth routes", () => {
       expect.objectContaining({
         streamId: "identity.user-usr_1",
         command: { type: "DisableAuthMethod", authMethod: "passkey" },
+        // Nobody switched it off, whoever removed the passkey.
+        context: expect.objectContaining({
+          audit: expect.objectContaining({ performedByUserId: "usr_identity_system" }),
+        }),
       }),
     );
   });

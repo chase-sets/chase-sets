@@ -96,7 +96,7 @@ describe("DB duration completion bounds", () => {
     },
   );
 
-  it.each(["api", "api-1", "api-2", "other-1", "other-2", "other-3"])(
+  it.each(["api", "api-1", "api-2", "other-1", "other-2", "other-3", "other-4"])(
     "bounds a run whose only DB job is %s",
     async (group) => {
       const only = run();

@@ -164,7 +164,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
           channel_connector_liveness_authority,platform_policy_documents,channel_sync_runs,channel_sync_run_rows,channels_connection_facts,
           channels_connection_publication_settings,channels_listing_publication_facts,channels_seller_availability_facts,
           channels_inventory_item_facts,channels_inventory_hold_facts,channels_catalog_item_category_facts,
-          channels_external_catalog_item_reference_facts,channels_external_product_reference_facts,channels_channel_listing_links
+          channels_external_catalog_item_reference_facts,channels_external_product_reference_facts,channels_channel_listing_links,
+          event_subscription_applications,event_subscription_checkpoints,event_projection_blocked_streams
           TO live_exports_target_writer;
         GRANT SELECT,INSERT,UPDATE ON channel_live_export_consumer,channel_outbound_lanes,channel_outbound_operations,
           channels_inventory_allocation_facts,event_store_streams TO live_exports_target_writer;
@@ -1346,6 +1347,33 @@ it.skipIf(!config)(
         await retired("m");
         console.info("m: changes nobody confirmed");
 
+        // A listing whose creation Channels has yet to act on manages its row too, and is only sent
+        // what takes it down. What came of that is recorded, and the rest still waits.
+        await connected("y", { reads: false });
+        await publishes("y");
+        for (const [n, id] of ["y-fewer", "y-more"].entries()) {
+          await listing("y", id);
+          await placed("y", String(1001 + n), "card-" + id);
+          await inChannels(
+            `INSERT INTO event_subscription_applications
+              (projection_key,event_id,stream_id,stream_version,global_position,event_type,status,started_at,updated_at)
+              VALUES ('channel-marketplace-publication-facts:marketplace:v1','evt_'||$1::text,'marketplace.listing-'||$1::text,1,1,
+                'marketplace.listing.created','applied',$2,$2)`,
+            [id, ago(95)],
+          );
+        }
+        await stocked("y-fewer", 1);
+        await sent("y", "first", live(ago(90), { sku: "1001" }, { sku: "1002" }));
+        await linkAgain("y-linked");
+        await stopped("y", ago(80), ["y-fewer"]);
+        await stocked("y-fewer", 3);
+        await sent("y", "later", live(ago(70), { sku: "1001", quantity: "1" }, { sku: "1002" }));
+        await again("y-recorded");
+        note("y-lanes", await lanes("y"), await links("y"));
+        await projected();
+        await retired("y");
+        console.info("y: listings whose creation waits");
+
         // A listing with a newer change goes on to that one, at once unless its last may still show.
         // One without a row of its own, and one whose row is gone, are sent again. A sold-out row
         // shows a removal.
@@ -2260,6 +2288,9 @@ const RECEIPTS: readonly string[] = [
   "m-third-lanes=m-cheaper desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed stopped, m-fewer desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed stopped, m-gone desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed stopped, m-late desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:succeeded, m-shown desired-state:update:2:succeeded, m-waiting desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed stopped",
   "m-day-later=ran 4 4 4 | processed 4 | ",
   "m-day-later-lanes=m-cheaper desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:pending, m-fewer desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:pending, m-gone desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:pending, m-late desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:succeeded, m-shown desired-state:update:2:succeeded, m-waiting desired-state:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:failed+reconciliation-repair:update:2:pending",
+  "y-linked=ran 2 2 3 | processed 3 | existing-managed y-fewer tcgplayer:12:product:1001:9:Near Mint, desired-state-changed y-fewer update, existing-managed y-more tcgplayer:12:product:1002:9:Near Mint",
+  "y-recorded=ran 2 2 2 | processed 2 | publication-recorded y-fewer",
+  'y-lanes=y-fewer desired-state:update:2:succeeded | y-fewer tcgplayer:12:product:1001:9:Near Mint pending, y-more tcgplayer:12:product:1002:9:Near Mint blocked ["provider-scope-not-current"]',
   "n-linked=ran 2 2 9 | processed 9 | 16 events",
   "n-published=ran 3 3 3 | processed 3 | publication-recorded n-gone, publication-recorded n-out",
   "n-older=ran 0 0 0 | processed 0 | desired-state-changed n-out delist, desired-state-changed n-gone delist, desired-state-changed n-new publish",
@@ -2329,34 +2360,34 @@ const RECEIPTS: readonly string[] = [
   "u-slow=ran 4 3 2",
   "u-slow-reads=nothing | 1:1+2:1 noted 0 read | nothing | u1 engaged 4 4/4 | u1 u-a released, u1 u-b released, u1 u-c engaged 3, u1 u-d engaged 3",
   "u-rest=ran 4 4 4 | processed 6",
-  "u-rest-reads=187 queued 1 rows | 1:1+2:1+3:1+4:1 noted 0 read 187 | 1:1 noted 0 read 188 | u1 released 4 4/2 | u1 u-a released, u1 u-b released, u1 u-c released, u1 u-d released",
+  "u-rest-reads=189 queued 1 rows | 1:1+2:1+3:1+4:1 noted 0 read 189 | 1:1 noted 0 read 190 | u1 released 4 4/2 | u1 u-a released, u1 u-b released, u1 u-c released, u1 u-d released",
   "u-late=ran 2 1 0 snapshots.u-late:record-unavailable",
-  "u-late-reads=2102 matching claim 0 | nothing | 1:1 noted 189 read | u2 engaged 0 1/1 | u2 u-held engaged 3",
+  "u-late-reads=2102 matching claim 0 | nothing | 1:1 noted 191 read | u2 engaged 0 1/1 | u2 u-held engaged 3",
   "u-later=ran 3 3 1 | processed 2",
-  "u-later-reads=2102 matching claim 0 | 189 queued 1 rows | 1:1 noted 189 read 189 | u2 released 4 1/1 | u2 u-held released",
+  "u-later-reads=2102 matching claim 0 | 191 queued 1 rows | 1:1 noted 191 read 191 | u2 released 4 1/1 | u2 u-held released",
   "u-stuck=ran 4 2 1 snapshots.u-stuck:record-unavailable | nothing | 1:1 noted 0 read | nothing | nothing | u3 u-back released",
-  "u-waiting=ran 3 2 1 snapshots.u-stuck:record-unavailable | nothing | 1:1 noted 0 read | 191 queued 1 rows | 1:1 noted 0 read 191 | u3 u-back released",
-  "u-answered=ran 1 1 0 | processed 3 | 190 queued 1 rows | 1:1 noted 0 read 190 | 191 queued 1 rows | 1:1 noted 0 read 191 | u3 u-back released",
+  "u-waiting=ran 3 2 1 snapshots.u-stuck:record-unavailable | nothing | 1:1 noted 0 read | 193 queued 1 rows | 1:1 noted 0 read 193 | u3 u-back released",
+  "u-answered=ran 1 1 0 | processed 3 | 192 queued 1 rows | 1:1 noted 0 read 192 | 193 queued 1 rows | 1:1 noted 0 read 193 | u3 u-back released",
   "v-linked=ran 2 2 3 | processed 3 | 46 events",
   "v-together=desired-state-changed v-new update, desired-state-changed v-too update, existing-managed v-new tcgplayer:12:product:1003:9:Near Mint, existing-managed v-too tcgplayer:12:product:1004:9:Near Mint, publication-recorded v-shown",
   "v-together-reads=v-fewer desired-state:update:2:failed+reconciliation-repair:update:2:pending, v-new desired-state:update:2:pending, v-shown desired-state:update:2:succeeded, v-too desired-state:update:2:pending | v-fewer tcgplayer:12:product:1002:9:Near Mint pending, v-new tcgplayer:12:product:1003:9:Near Mint pending, v-shown tcgplayer:12:product:1001:9:Near Mint published, v-too tcgplayer:12:product:1004:9:Near Mint pending",
-  "v-reads=1001 matched claim 0, 1002 matched claim 0, 1003 matched claim 0, 1004 matched claim 0 | 192 replaced failed 2 rows, 195 queued 4 rows | 1:2+2:4+3:4+4:4 noted 0 read 195",
-  "v-reads=2201 matching claim 0, 2205 matching claim 0 | 197 queued 2 rows | 1:2+2:2 noted 197 read 197",
+  "v-reads=1001 matched claim 0, 1002 matched claim 0, 1003 matched claim 0, 1004 matched claim 0 | 194 replaced failed 2 rows, 197 queued 4 rows | 1:2+2:4+3:4+4:4 noted 0 read 197",
   "v-reads=2201 matching claim 0, 2205 matching claim 0 | 199 queued 2 rows | 1:2+2:2 noted 199 read 199",
+  "v-reads=2201 matching claim 0, 2205 matching claim 0 | 201 queued 2 rows | 1:2+2:2 noted 201 read 201",
   "w-ended=ran 5 5 1 | processed 1 | connected w, connected w-ended, disconnected w-ended",
-  "w-ended-reads=2301 matching claim 0 | 201 queued 1 rows | noted 201 read 201",
+  "w-ended-reads=2301 matching claim 0 | 203 queued 1 rows | noted 203 read 203",
   "w-ending=ran 2 1 0 snapshots.w:record-refused | failed: The connection ended while its snapshot was stored. | disconnected w",
-  "w-ending-reads=2302 matching claim 0 | 200 queued 1 rows | 1:1 noted 202 read 200",
+  "w-ending-reads=2302 matching claim 0 | 202 queued 1 rows | 1:1 noted 204 read 202",
   "w-later=ran 1 1 0 | processed 0 | ",
-  "w-later-reads=2302 matching claim 0 | 200 replaced failed 1 rows, 202 queued 1 rows | 1:1 noted 202 read 202",
+  "w-later-reads=2302 matching claim 0 | 202 replaced failed 1 rows, 204 queued 1 rows | 1:1 noted 204 read 204",
   "x-twenty=ran 60 21 1 sku-links.x00:record-refused sku-links.x01:record-refused sku-links.x02:record-refused sku-links.x03:record-refused sku-links.x04:record-refused sku-links.x05:record-refused sku-links.x06:record-refused sku-links.x07:record-refused sku-links.x08:record-refused sku-links.x09:record-refused sku-links.x10:record-refused sku-links.x11:record-refused sku-links.x12:record-refused sku-links.x13:record-refused sku-links.x14:record-refused sku-links.x15:record-refused sku-links.x16:record-refused sku-links.x17:record-refused sku-links.x18:record-refused sku-links.x19:record-refused snapshots.x00:record-refused snapshots.x01:record-refused snapshots.x02:record-refused snapshots.x03:record-refused snapshots.x04:record-refused snapshots.x05:record-refused snapshots.x06:record-refused snapshots.x07:record-refused snapshots.x08:record-refused snapshots.x09:record-refused snapshots.x10:record-refused snapshots.x11:record-refused snapshots.x12:record-refused snapshots.x13:record-refused snapshots.x14:record-refused snapshots.x15:record-refused snapshots.x16:record-refused snapshots.x17:record-refused snapshots.x18:record-refused | failed: refused by the fixture | ",
-  "x-twenty-reads=nothing | nothing | 1:1 noted 0 read | nothing | nothing | noted 0 read | nothing | 223 queued 1 rows | 1:1 noted 0 read 223",
+  "x-twenty-reads=nothing | nothing | 1:1 noted 0 read | nothing | nothing | noted 0 read | nothing | 225 queued 1 rows | 1:1 noted 0 read 225",
   "x-other=ran 41 3 1 sku-links.x00:record-refused sku-links.x01:record-refused sku-links.x02:record-refused sku-links.x03:record-refused sku-links.x04:record-refused sku-links.x05:record-refused sku-links.x06:record-refused sku-links.x07:record-refused sku-links.x08:record-refused sku-links.x09:record-refused sku-links.x10:record-refused sku-links.x11:record-refused sku-links.x12:record-refused sku-links.x13:record-refused sku-links.x14:record-refused sku-links.x15:record-refused sku-links.x16:record-refused sku-links.x17:record-refused sku-links.x18:record-refused snapshots.x00:record-refused snapshots.x01:record-refused snapshots.x02:record-refused snapshots.x03:record-refused snapshots.x04:record-refused snapshots.x05:record-refused snapshots.x06:record-refused snapshots.x07:record-refused snapshots.x08:record-refused snapshots.x09:record-refused snapshots.x10:record-refused snapshots.x11:record-refused snapshots.x12:record-refused snapshots.x13:record-refused snapshots.x14:record-refused snapshots.x15:record-refused snapshots.x16:record-refused snapshots.x17:record-refused snapshots.x18:record-refused | failed: refused by the fixture | ",
-  "x-other-reads=nothing | nothing | 1:1 noted 0 read | nothing | 222 queued 1 rows | 1:1 noted 0 read 222 | 2401 matching claim 0 | 223 queued 1 rows | 1:1 noted 223 read 223",
+  "x-other-reads=nothing | nothing | 1:1 noted 0 read | nothing | 224 queued 1 rows | 1:1 noted 0 read 224 | 2401 matching claim 0 | 225 queued 1 rows | 1:1 noted 225 read 225",
   "x-mended=ran 39 39 0 | processed 0 | ",
-  "x-mended-reads=2401 matching claim 0 | 203 queued 1 rows | 1:1 noted 203 read 203 | 2401 matching claim 0 | 222 queued 1 rows | 1:1 noted 222 read 222 | 2401 matching claim 0 | 223 queued 1 rows | 1:1 noted 223 read 223",
+  "x-mended-reads=2401 matching claim 0 | 205 queued 1 rows | 1:1 noted 205 read 205 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0 | 225 queued 1 rows | 1:1 noted 225 read 225",
   "x-unkept=ran 4 2 1 sku-links.x00:record-refused snapshots.x00:record-refused | failed: refused by the fixture | ",
-  "x-unkept-reads=2401 matching claim 0 | 203 queued 1 rows | 1:1 noted 203 read 203 | 2401 matching claim 0 | 222 queued 1 rows | 1:1 noted 222 read 222 | 2401 matching claim 0, 2402 matching claim 0 | 223 replaced failed 1 rows, 225 queued 1 rows | 1:1+2:1 noted 225 read 225",
+  "x-unkept-reads=2401 matching claim 0 | 205 queued 1 rows | 1:1 noted 205 read 205 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0, 2402 matching claim 0 | 225 replaced failed 1 rows, 227 queued 1 rows | 1:1+2:1 noted 227 read 227",
   "x-kept=ran 2 2 1 | processed 1 | ",
-  "x-kept-reads=2401 matching claim 0, 2402 matching claim 0 | 203 replaced failed 1 rows, 224 queued 1 rows | 1:1+2:1 noted 224 read 224 | 2401 matching claim 0 | 222 queued 1 rows | 1:1 noted 222 read 222 | 2401 matching claim 0, 2402 matching claim 0 | 223 replaced failed 1 rows, 225 queued 1 rows | 1:1+2:1 noted 225 read 225",
+  "x-kept-reads=2401 matching claim 0, 2402 matching claim 0 | 205 replaced failed 1 rows, 226 queued 1 rows | 1:1+2:1 noted 226 read 226 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0, 2402 matching claim 0 | 225 replaced failed 1 rows, 227 queued 1 rows | 1:1+2:1 noted 227 read 227",
 ];

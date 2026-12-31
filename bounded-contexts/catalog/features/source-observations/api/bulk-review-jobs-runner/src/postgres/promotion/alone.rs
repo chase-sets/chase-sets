@@ -2,12 +2,13 @@
 //! observation, the other names it found, and the pictures of its Item.
 use super::{Catalog, Context, Error, Fault, Handler, ToSql, get};
 use crate::promotion::{
-    aliases::{self, Alias, ITEM},
+    aliases::{self, Alias, ITEM, Name},
     apply::alone::{self, Observation},
     list,
     profile::Version,
     source::Revision,
 };
+use chase_sets_catalog_admin_item_runner::identity;
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 use tokio_postgres::Row;
@@ -49,6 +50,13 @@ const ALIASES: &str = "SELECT candidate.target_kind, candidate.target_key, candi
      LIMIT 1000";
 const OF_ITEM: &str = "SELECT alias_hash FROM catalog_item_aliases
      WHERE catalog_item_id = $1 AND review_status IN ('accepted', 'auto-accepted')";
+/// `listPublishableCatalogItemAliases`
+const NAMES: &str =
+    "SELECT alias_hash, source_category, review_status, alias_text, normalized_alias_text,
+            alias_language_code, alias_type, confidence
+     FROM catalog_item_aliases
+     WHERE catalog_item_id = $1 AND review_status IN ('accepted', 'auto-accepted')
+     ORDER BY alias_type ASC, normalized_alias_text ASC";
 const OF_RECORD: &str = "SELECT alias_hash FROM catalog_reference_record_aliases
      WHERE reference_record_id = $1 AND review_status IN ('accepted', 'auto-accepted')";
 /// The first statement of `upsertSourceObservationAliasCandidates`.
@@ -168,7 +176,7 @@ pub async fn keep_aliases(
         targets.entry(place).or_insert(get(&row, 8)?);
     }
     let kept = aliases::kept(found, &targets).map_err(|_| Error::State)?;
-    let mut catalog = Catalog::new(handler, context);
+    let mut catalog = Catalog { handler, context };
     for (alias, before) in kept {
         let stored = aliases::Rows::keep(&mut catalog, &alias, &before, observed_at).await;
         stored.map_err(|fault| match fault {
@@ -181,7 +189,7 @@ pub async fn keep_aliases(
 
 impl aliases::Rows for Catalog<'_, '_> {
     async fn aliases(&mut self, observation: &str) -> Result<Vec<Alias>, Fault> {
-        let rows = self.read(ALIASES, &[&observation]).await?;
+        let rows = self.handler.rows(ALIASES, &[&observation]).await?;
         let aliases: Result<_, Error> = rows.iter().map(alias).collect();
         Ok(aliases?)
     }
@@ -189,6 +197,26 @@ impl aliases::Rows for Catalog<'_, '_> {
     async fn published(&mut self, kind: &str, id: &str) -> Result<Vec<String>, Fault> {
         let sql = if kind == ITEM { OF_ITEM } else { OF_RECORD };
         self.ids(sql, &[&id]).await
+    }
+
+    async fn names(&mut self, item: &str) -> Result<Vec<Name>, Fault> {
+        let rows = self.handler.rows(NAMES, &[&item]).await?;
+        let read = |row| {
+            Ok(Name {
+                hash: get(row, 0)?,
+                category: get(row, 1)?,
+                review: get(row, 2)?,
+                alias: identity::Alias {
+                    text: get(row, 3)?,
+                    normalized: get(row, 4)?,
+                    language: get(row, 5)?,
+                    kind: get(row, 6)?,
+                    confidence: get(row, 7)?,
+                },
+            })
+        };
+        let names: Result<_, Error> = rows.iter().map(read).collect();
+        Ok(names?)
     }
 
     async fn target(&mut self, alias: &Alias) -> Result<Option<String>, Fault> {
@@ -240,14 +268,14 @@ impl aliases::Rows for Catalog<'_, '_> {
             &now,
             &before,
         ];
-        self.run(KEEP, &binds).await?;
+        self.handler.run(KEEP, &binds).await?;
         Ok(())
     }
 }
 
 impl alone::Rows for Catalog<'_, '_> {
     async fn observation(&mut self, id: &str) -> Result<Option<Observation>, Fault> {
-        let rows = self.read(OBSERVATION, &[&id]).await?;
+        let rows = self.handler.rows(OBSERVATION, &[&id]).await?;
         let Some(row) = rows.first() else {
             return Ok(None);
         };
@@ -256,13 +284,13 @@ impl alone::Rows for Catalog<'_, '_> {
 
     async fn contract(&mut self, of: &Version) -> Result<Value, Fault> {
         let binds: [&(dyn ToSql + Sync); 3] = [&of.provider, &of.key, &of.version];
-        let rows = self.read(CONTRACT, &binds).await?;
+        let rows = self.handler.rows(CONTRACT, &binds).await?;
         let contract = rows.first().map(|row| get::<Option<Value>>(row, 0));
         Ok(contract.transpose()?.flatten().unwrap_or_default())
     }
 
     async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Fault> {
-        let rows = self.read(PICTURES, &[&item]).await?;
+        let rows = self.handler.rows(PICTURES, &[&item]).await?;
         let sets = rows.first().map(|row| get::<Option<Value>>(row, 0));
         let sets = serde_json::json!({ "sets": sets.transpose()?.flatten() });
         let own = list(&sets, "sets").iter();

@@ -423,6 +423,18 @@ impl Link {
         self.desired.iter().find(|d| d.sequence == sequence)
     }
 
+    /// The newest desired state, whether or not the link still manages the listing
+    /// it was for.
+    pub fn last_desired(&self) -> Option<&Desired> {
+        self.last_sequence.and_then(|sequence| self.at(sequence))
+    }
+
+    /// Whether anything was asked of the channel since the link last stopped
+    /// managing a listing the seller had.
+    pub fn asked(&self) -> bool {
+        self.last.is_some()
+    }
+
     /// `validateLink`: what a composition asks of a link that exists.
     pub fn bounds(&self, connection: &str) -> Result<(), Stop> {
         let Some(ids) = &self.ids else {
@@ -582,8 +594,7 @@ impl Link {
             return None;
         }
         if exists && self.state == State::Published && intent != DELIST {
-            let current = self.last_sequence.and_then(|sequence| self.at(sequence));
-            let current = current.filter(|desired| desired.intent != DELIST);
+            let current = self.last_desired().filter(|d| d.intent != DELIST);
             if current.is_some_and(|d| canonical(&d.content) == canonical(&content)) {
                 return None;
             }

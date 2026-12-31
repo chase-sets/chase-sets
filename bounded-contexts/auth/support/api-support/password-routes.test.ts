@@ -34,6 +34,10 @@ vi.mock("../auth-support/store", async () => ({
   upgradePasswordCredentialHash: mockUpgradePasswordCredentialHash,
 }));
 
+vi.mock("@chase-sets/identity/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@chase-sets/identity/server")>()),
+  createIdentityAuthRequestClient: () => ({ readContactProof: async () => ({ proven: true, contactMethods: [] }) }),
+}));
 vi.mock("../runtime-support/services", () => ({
   revokeSession: mockRevokeSession,
   startInteractiveAuth: mockStartInteractiveAuth,

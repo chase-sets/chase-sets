@@ -112,8 +112,10 @@ import {
   createProjectionGroupRunnerName,
   createWorkerRunnerLeaseName,
   DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
+  keepLeaseRenewed,
   tryRunWithRenewedLease,
   WorkerLeaseLostError,
+  type LeaseRenewal,
   type RunWithRenewedLeaseInput,
   type WorkerLeasePort,
 } from "./worker-lease";
@@ -268,6 +270,7 @@ type WorkerHostPools = Readonly<
 >;
 
 const DEFAULT_WORKER_STATUS_HEARTBEAT_INTERVAL_MS = 60_000;
+const PROJECTION_CLEANUP_INTERVAL_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_TIMEOUT_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS = 7_200_000;
 const DEFAULT_PROJECTION_OPERATION_CLAIM_TTL_MS = 120_000;
@@ -336,6 +339,9 @@ function isRetryableProjectionOperationError(error: unknown): boolean {
 
 export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./worker-jobs";
 
+/** How long a loop that is told which runners are due waits for one of them before it starts the next. */
+const DUE_RUNNER_START_LIMIT_MS = 5_000;
+
 type WorkerRunnerLoopOptions = Readonly<{
   workerId: string;
   controlPlane: PlatformControlPlane;
@@ -373,6 +379,14 @@ type WorkerRunnerLoopOptions = Readonly<{
    * sharing its slot. Turns are counted, so a loop with no work still polls.
    */
   skipIdleWaitAfterWork?: boolean;
+  /**
+   * Reads which runners are due, in the order in which they are to start. Then only those
+   * are started, one after another: the next one once the run before it has ended or is only
+   * `waiting`. So many can wait at the same time, and still no more than one of them uses a
+   * pooled connection to get there, unless one has not got there within some seconds. While it
+   * cannot be read, every runner is started and finds out by itself.
+   */
+  dueRunners?: () => Promise<readonly string[]>;
   observer?: WorkerRuntimeObserver;
   onError?: (error: unknown, runner: WorkerRunner) => void;
 }>;
@@ -408,9 +422,7 @@ type HeldRunnerLease = {
   leaseName: string;
   lease: PlatformLease;
   abortController: AbortController;
-  leaseActive: boolean;
-  renewalInFlight: boolean;
-  renewalTimer: ReturnType<typeof setInterval> | null;
+  renewal: LeaseRenewal;
   activeRunCount: number;
   lastPassSucceeded: boolean;
   releaseAfterActiveRun: boolean;
@@ -541,8 +553,10 @@ export function collectWorkerRunners(
         onCheckpointsReset,
       }),
     ),
-    createSubscriptionLedgerCompactionRunner(runtime),
-    createProjectionGenerationRetentionRunner(runtime),
+    createProjectionCleanupRunner("projection-ledger-compaction", () => compactRuntimeSubscriptionLedgers(runtime)),
+    createProjectionCleanupRunner("projection-generation-retention", () =>
+      cleanupRuntimeProjectionGenerations(runtime),
+    ),
   ];
 }
 
@@ -1245,12 +1259,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     scheduleAfterRelease = false,
     reason: WorkerHolderLifecycleReason = "stop",
   ): Promise<void> => {
-    heldLease.leaseActive = false;
+    heldLease.renewal.stop();
     heldLease.abortController.abort();
-    if (heldLease.renewalTimer) {
-      clearInterval(heldLease.renewalTimer);
-      heldLease.renewalTimer = null;
-    }
 
     if (!heldLease.releasePromise) {
       heldLease.releasePromise = options.controlPlane.releaseLease(heldLease.lease).finally(() => {
@@ -1298,21 +1308,12 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     return (
       park !== undefined &&
       now < park.parkUntil &&
-      !heldRunnerLeases.get(createWorkerRunnerLeaseName(runner))?.leaseActive
+      !heldRunnerLeases.get(createWorkerRunnerLeaseName(runner))?.renewal.isHeld()
     );
   };
 
   const dropHeldRunnerLeaseAfterRenewalFailure = (heldLease: HeldRunnerLease, error?: unknown): void => {
-    if (!heldLease.leaseActive) {
-      return;
-    }
-
-    heldLease.leaseActive = false;
     heldLease.abortController.abort();
-    if (heldLease.renewalTimer) {
-      clearInterval(heldLease.renewalTimer);
-      heldLease.renewalTimer = null;
-    }
     notifyHolderLifecycle(heldLease.runner, holderLifecycleEvent(heldLease, { phase: "lost", reason: "renewal-loss" }));
     options.observer?.leaseRenewFailed?.({
       ...leaseEvent(options.workerId, heldLease.runner, heldLease.lease),
@@ -1328,34 +1329,10 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     });
   };
 
-  const startLeaseRenewal = (heldLease: HeldRunnerLease): void => {
-    heldLease.renewalTimer = setInterval(() => {
-      if (heldLease.renewalInFlight || !heldLease.leaseActive) {
-        return;
-      }
-
-      heldLease.renewalInFlight = true;
-      void options.controlPlane
-        .renewLease(heldLease.lease, options.leaseTtlMs)
-        .then((renewed) => {
-          if (!renewed) {
-            dropHeldRunnerLeaseAfterRenewalFailure(heldLease);
-          }
-        })
-        .catch((error: unknown) => {
-          dropHeldRunnerLeaseAfterRenewalFailure(heldLease, error);
-        })
-        .finally(() => {
-          heldLease.renewalInFlight = false;
-        });
-    }, options.leaseRenewIntervalMs);
-    heldLease.renewalTimer.unref?.();
-  };
-
   const acquireHeldRunnerLease = async (runner: WorkerRunner): Promise<HeldRunnerLease | null> => {
     const leaseName = createWorkerRunnerLeaseName(runner);
     const existingLease = heldRunnerLeases.get(leaseName);
-    if (existingLease?.leaseActive && !existingLease.abortController.signal.aborted) {
+    if (existingLease?.renewal.isHeld() && !existingLease.abortController.signal.aborted) {
       return existingLease;
     }
     if (existingLease) {
@@ -1364,6 +1341,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
 
     if (blocksNewProjectionAcquisition(runner, Date.now())) return null;
 
+    const sentAtMs = performance.now();
     const lease = await options.controlPlane.acquireLease({
       leaseName,
       ownerId: options.workerId,
@@ -1386,9 +1364,13 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       leaseName,
       lease,
       abortController: new AbortController(),
-      leaseActive: true,
-      renewalInFlight: false,
-      renewalTimer: null,
+      renewal: keepLeaseRenewed({
+        ttlMs: options.leaseTtlMs,
+        renewIntervalMs: options.leaseRenewIntervalMs,
+        confirmedAtMs: sentAtMs,
+        renew: () => options.controlPlane.renewLease(lease, options.leaseTtlMs),
+        onLost: (error) => dropHeldRunnerLeaseAfterRenewalFailure(heldLease, error),
+      }),
       activeRunCount: 0,
       releaseAfterActiveRun: false,
       lastPassSucceeded: true,
@@ -1398,7 +1380,6 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       terminalEventEmitted: false,
     };
     heldRunnerLeases.set(leaseName, heldLease);
-    startLeaseRenewal(heldLease);
     notifyHolderLifecycle(runner, holderLifecycleEvent(heldLease, { phase: "acquired" }));
     return heldLease;
   };
@@ -1411,7 +1392,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     timer.unref?.();
   };
 
-  const startRunner = (runner: WorkerRunner, slotPool: "reserved" | "shared") => {
+  /** `started`: the run has ended or is only waiting. */
+  const startRunner = (runner: WorkerRunner, slotPool: "reserved" | "shared", started?: () => void) => {
     const runAbortController = new AbortController();
     let completedResult: ProjectorRunResult | undefined;
     let leaseAcquired = false;
@@ -1441,6 +1423,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           statusPublishState,
           notifyHolderLifecycle,
           () => leaseYieldRequested(runner.name),
+          started,
         );
       })
       .then((outcome) => {
@@ -1544,7 +1527,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           turnsWithoutIdleWait -= 1;
           queueImmediateSchedule();
         }
-      });
+      })
+      .finally(started);
     active.add(promise);
     activeAbortControllers.set(promise, runAbortController);
     activeRunnerNames.add(runner.name);
@@ -1620,8 +1604,47 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     priorityRefreshTimer.unref?.();
   };
 
+  const dueCandidates = new Map(options.runners.map((runner) => [runner.name, runner]));
+  let startingDue = false;
+  let readDueAgain = false;
+  const startDueRunners = async (dueRunners: () => Promise<readonly string[]>): Promise<void> => {
+    if (startingDue) {
+      readDueAgain = true;
+      return;
+    }
+    startingDue = true;
+    if (timer) clearTimeout(timer);
+    const due = await dueRunners().catch(() => [...dueCandidates.keys()]);
+    for (const name of due) {
+      if (stopped || activeSharedSlotCount >= sharedRunnerSlots) break;
+      const runner = dueCandidates.get(name);
+      const eligibleAt = failedRunnerBackoffs.get(name)?.eligibleAt ?? 0;
+      if (!runner || activeRunnerNames.has(name) || eligibleAt > Date.now()) continue;
+      // One that hangs, on a lock say, keeps its slot but not the others from starting.
+      await new Promise<void>((next) => {
+        const limit = setTimeout(next, DUE_RUNNER_START_LIMIT_MS);
+        limit.unref?.();
+        startRunner(runner, "shared", () => {
+          clearTimeout(limit);
+          next();
+        });
+      });
+    }
+    startingDue = false;
+    if (stopped) return;
+    scheduleTimer();
+    if (readDueAgain) {
+      readDueAgain = false;
+      queueImmediateSchedule();
+    }
+  };
+
   const schedule = () => {
     if (stopped) {
+      return;
+    }
+    if (options.dueRunners) {
+      void startDueRunners(options.dueRunners);
       return;
     }
 
@@ -1675,7 +1698,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       }
 
       for (const heldLease of retainedProjectionLeases) {
-        if (activeRunnerNames.has(heldLease.runner.name) || !heldLease.leaseActive) {
+        if (activeRunnerNames.has(heldLease.runner.name) || !heldLease.renewal.isHeld()) {
           retainedProjectionLeases.delete(heldLease);
           continue;
         }
@@ -1726,7 +1749,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       pendingProjectionWakes.set(runnerName, park);
 
       const heldLease = [...heldRunnerLeases.values()].find(
-        (candidate) => candidate.runner.name === runnerName && candidate.leaseActive,
+        (candidate) => candidate.runner.name === runnerName && candidate.renewal.isHeld(),
       );
       if (activeRunnerNames.has(runnerName)) {
         requestedLeaseYields.add(runnerName);
@@ -1826,7 +1849,7 @@ function selectNextRunner(
       continue;
     }
     const failedBackoff = failedRunnerBackoffs.get(runner.name);
-    if (failedBackoff && failedBackoff.eligibleAt > now) {
+    if ((failedBackoff && failedBackoff.eligibleAt > now) || (runner.notBefore?.() ?? 0) > now) {
       continue;
     }
 
@@ -1952,6 +1975,7 @@ async function runLeasedRunner(
   statusPublishState?: WorkerStatusPublishState,
   notifyHolderLifecycle?: (runner: WorkerRunner, event: WorkerHolderLifecycleEvent) => void,
   leaseYieldRequested?: () => boolean,
+  waiting?: () => void,
 ): Promise<LeasedRunnerOutcome> {
   if (runSignal?.aborted) {
     return { leaseAcquired: true };
@@ -1973,7 +1997,7 @@ async function runLeasedRunner(
     heldLease.abortController.signal.addEventListener("abort", abortForLeaseLoss, { once: true });
   }
   const stoppedCooperatively = () => runSignal?.aborted === true && abortController.signal.aborted;
-  const heldLeaseLost = () => !heldLease.leaseActive || heldLease.abortController.signal.aborted;
+  const heldLeaseLost = () => !heldLease.renewal.isHeld() || heldLease.abortController.signal.aborted;
   const throwIfLeaseLost = () => {
     if (heldLeaseLost() || abortController.signal.aborted) {
       throw new WorkerLeaseLostError(lease.leaseName);
@@ -2012,6 +2036,7 @@ async function runLeasedRunner(
       idleInTransactionSessionTimeoutMs:
         options.projectionTransactionIdleTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
       throwIfLeaseLost,
+      ...(waiting ? { waiting } : {}),
     };
     notifyHolderLifecycle?.(runner, holderLifecycleEvent(heldLease, { phase: "run-start", passSeq }));
     try {
@@ -2418,6 +2443,7 @@ function createProjectionOperationWorkerRunner(
           ...operation.progress,
           state: "running",
         };
+        const claimSentAtMs = performance.now();
         await requireProjectionOperationClaim(
           options.controlPlane.recordProjectionOperationProgress({
             operationId: operation.operationId,
@@ -2435,6 +2461,7 @@ function createProjectionOperationWorkerRunner(
           ownerId,
           runnerName,
           runningProgress,
+          claimSentAtMs,
           context,
         );
         await requireProjectionOperationClaim(
@@ -2545,6 +2572,7 @@ async function runProjectionOperationWithRenewedClaim(
   ownerId: string,
   runnerName: string,
   progress: Record<string, unknown>,
+  claimSentAtMs: number,
   runnerContext?: ProjectionRunContext,
 ): Promise<void> {
   const fencingToken = operation.claimFencingToken;
@@ -2552,53 +2580,32 @@ async function runProjectionOperationWithRenewedClaim(
     throw new Error(`Projection operation '${operation.operationId}' is missing its claim fencing token.`);
   }
 
-  let claimActive = true;
   const abortController = new AbortController();
-  const abortFromParent = () => {
-    claimActive = false;
-    abortController.abort();
-  };
+  const abortFromParent = () => abortController.abort();
   runnerContext?.signal?.addEventListener("abort", abortFromParent, { once: true });
 
   const throwIfOperationClaimLost = () => {
     runnerContext?.throwIfLeaseLost?.();
-    if (!claimActive || abortController.signal.aborted) {
+    if (!claim.isHeld() || abortController.signal.aborted) {
       throw new ProjectionOperationInterruptedError(`Projection operation '${operation.operationId}' claim was lost.`);
     }
   };
-  const renewOperationClaim = async () => {
-    throwIfOperationClaimLost();
-    const renewed = await options.controlPlane.recordProjectionOperationProgress({
-      operationId: operation.operationId,
-      ownerId,
-      fencingToken,
-      claimTtlMs: options.claimTtlMs,
-      progress,
-    });
-    if (!renewed) {
-      claimActive = false;
-      abortController.abort();
-      throw new ProjectionOperationInterruptedError(`Projection operation '${operation.operationId}' claim was lost.`);
-    }
-  };
-
-  const renewIntervalMs = Math.max(1_000, Math.min(options.leaseRenewIntervalMs, Math.floor(options.claimTtlMs / 3)));
-  let renewalInFlight = false;
-  const renewalTimer = setInterval(() => {
-    if (renewalInFlight) {
-      return;
-    }
-    renewalInFlight = true;
-    void renewOperationClaim()
-      .catch(() => {
-        claimActive = false;
-        abortController.abort();
-      })
-      .finally(() => {
-        renewalInFlight = false;
+  const claim = keepLeaseRenewed({
+    ttlMs: options.claimTtlMs,
+    renewIntervalMs: Math.max(1_000, Math.min(options.leaseRenewIntervalMs, Math.floor(options.claimTtlMs / 3))),
+    confirmedAtMs: claimSentAtMs,
+    renew: async () => {
+      throwIfOperationClaimLost();
+      return options.controlPlane.recordProjectionOperationProgress({
+        operationId: operation.operationId,
+        ownerId,
+        fencingToken,
+        claimTtlMs: options.claimTtlMs,
+        progress,
       });
-  }, renewIntervalMs);
-  renewalTimer.unref?.();
+    },
+    onLost: () => abortController.abort(),
+  });
 
   const operationContext: ProjectionRunContext = {
     ...runnerContext,
@@ -2627,7 +2634,6 @@ async function runProjectionOperationWithRenewedClaim(
       workPromise,
       new Promise<never>((_, reject) => {
         timeoutTimer = setTimeout(() => {
-          claimActive = false;
           abortController.abort();
           reject(new ProjectionOperationTimedOutError(operation.operationId, operationTimeoutMs));
         }, operationTimeoutMs);
@@ -2639,7 +2645,7 @@ async function runProjectionOperationWithRenewedClaim(
     if (timeoutTimer) {
       clearTimeout(timeoutTimer);
     }
-    clearInterval(renewalTimer);
+    claim.stop();
     runnerContext?.signal?.removeEventListener("abort", abortFromParent);
     abortController.abort();
   }
@@ -3011,34 +3017,22 @@ async function requireProjectionOperationClaim(succeeded: Promise<boolean> | boo
   }
 }
 
-function createSubscriptionLedgerCompactionRunner(runtime: WorkerHostRuntime): WorkerRunner {
+/**
+ * Cleanup at the worker's start and then every ten minutes. It handles everything that is due in one round, so it
+ * reports nothing processed: the loop would otherwise begin its next round at once. A failed round is tried again
+ * after the loop's own backoff.
+ */
+function createProjectionCleanupRunner(name: string, cleanUp: () => Promise<unknown>): WorkerRunner {
+  let dueAt = 0;
   return {
-    name: "projection-ledger-compaction",
+    name,
     kind: "job",
     priority: () => 0,
+    notBefore: () => dueAt,
     runOnce: async () => {
-      const compacted = await compactRuntimeSubscriptionLedgers(runtime);
-      return {
-        processed: compacted,
-        lastGlobalPosition: ZERO_GLOBAL_POSITION,
-        state: "caught-up",
-      };
-    },
-  };
-}
-
-function createProjectionGenerationRetentionRunner(runtime: WorkerHostRuntime): WorkerRunner {
-  return {
-    name: "projection-generation-retention",
-    kind: "job",
-    priority: () => 0,
-    runOnce: async () => {
-      const cleaned = await cleanupRuntimeProjectionGenerations(runtime);
-      return {
-        processed: cleaned,
-        lastGlobalPosition: ZERO_GLOBAL_POSITION,
-        state: "caught-up",
-      };
+      await cleanUp();
+      dueAt = Date.now() + PROJECTION_CLEANUP_INTERVAL_MS;
+      return { processed: 0, lastGlobalPosition: ZERO_GLOBAL_POSITION, state: "caught-up" };
     },
   };
 }

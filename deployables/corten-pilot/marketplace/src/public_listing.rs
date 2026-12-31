@@ -286,7 +286,7 @@ pub(crate) async fn buy(
             Some(status) if status.is_client_error() => {
                 refuse(error.refusal().map_or_else(|| p.listing_buy_refused().to_owned(), str::to_owned)).await
             }
-            _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+            _ => refuse(crate::checkout_start::not_started(&req, &error)).await,
         },
     }
 }

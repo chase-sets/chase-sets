@@ -5,7 +5,10 @@ import {
   createDurableJobProgressCheckpoint,
   isDurableJobHandoffError,
 } from "@chase-sets/platform-runtime/durable-job-store";
-import { type DurableJobWorkUnitRecord } from "@chase-sets/platform-runtime/durable-job-work-units";
+import {
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
+  type DurableJobWorkUnitRecord,
+} from "@chase-sets/platform-runtime/durable-job-work-units";
 import { stoppedByWorker } from "@chase-sets/platform-runtime/worker-stop";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -794,6 +797,7 @@ export function createSourceObservationIntegrationJobRuntime({
       laneName?: string | null;
     } & SourceObservationJobRunContext,
   ): Promise<number> {
+    const claimedAtMs = performance.now();
     const claimResult = await integrationWorkUnitStore.claimNext({
       claimOwnerId: input.claimOwnerId,
       claimTtlMs: input.claimTtlMs,
@@ -811,6 +815,7 @@ export function createSourceObservationIntegrationJobRuntime({
     const context = claim.job.eventContext;
     try {
       throwIfJobRunCancelled(input);
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, "Source Observation integration reapply failed.");
       if (!context) {
         throw new Error("Source Observation integration job is missing event context.");
       }
@@ -818,6 +823,7 @@ export function createSourceObservationIntegrationJobRuntime({
         signal: input.signal,
         throwIfLeaseLost: input.throwIfLeaseLost,
         claimTtlMs: input.claimTtlMs,
+        claimedAtMs,
       });
       const itemResult = await runProviderSendJob(deps, job.jobId, () =>
         reapplyObservationIds({

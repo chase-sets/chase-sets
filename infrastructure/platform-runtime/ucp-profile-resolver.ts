@@ -2,6 +2,7 @@ import type { LookupAddress } from "node:dns";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createConfiguredInMemoryRateLimiter, recordRateLimitExceeded } from "@chase-sets/http/rate-limit";
 import {
   acceptsOutboundUrl,
   pinnedRequestOptions,
@@ -12,6 +13,12 @@ import {
 const TIMEOUT_MS = 5000;
 const BODY_LIMIT = 128 * 1024;
 const TTL_MS = 300_000;
+const STARTS_PER_MINUTE = 60;
+const CALLER_LIMIT_SURFACE = "ucp.profile-fetch.ip";
+const CALLER_LIMIT = { max: 10, windowMs: 60_000 };
+/** Kept profiles are at most 128 KiB each, so this also bounds what the table takes up. */
+const KEPT_LIMIT = 1_000;
+const EXPIRED_BATCH = 100;
 
 export type UcpPlatformProfile = Readonly<Record<string, unknown>> &
   Readonly<{
@@ -23,10 +30,14 @@ export type UcpPlatformProfile = Readonly<Record<string, unknown>> &
     }>;
   }>;
 export type UcpProfileFailureCode = "invalid_profile_url" | "profile_unreachable" | "profile_malformed";
-export type UcpProfileResolution =
+type FetchedProfile =
   | Readonly<{ ok: true; profile: UcpPlatformProfile }>
   | Readonly<{ ok: false; code: UcpProfileFailureCode }>;
-export type UcpProfileResolver = (profileUrl: string) => Promise<UcpProfileResolution>;
+export type UcpProfileResolution =
+  | FetchedProfile
+  | Readonly<{ ok: false; code: "rate_limited"; retryAfterSeconds: number }>;
+/** The request says who asks: fetches it starts count for its client address. */
+export type UcpProfileResolver = (profileUrl: string, request: Request) => Promise<UcpProfileResolution>;
 type UcpProfileRequest = (...args: Parameters<typeof httpsRequest>) => ReturnType<typeof httpsRequest>;
 export type UcpProfileResolverOptions = Readonly<{
   db: PgQueryable;
@@ -197,7 +208,7 @@ function fetchPinnedProfile(url: URL, address: LookupAddress, signal: AbortSigna
   });
 }
 
-async function readProfile(response: Response, signal: AbortSignal): Promise<UcpProfileResolution> {
+async function readProfile(response: Response, signal: AbortSignal): Promise<FetchedProfile> {
   if (signal.aborted) {
     await response.body?.cancel();
     return { ok: false, code: "profile_unreachable" };
@@ -249,6 +260,15 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
   let activeResolutions = 0;
   const starts: number[] = [];
   const now = () => options.now?.() ?? new Date();
+  const callers = createConfiguredInMemoryRateLimiter(CALLER_LIMIT_SURFACE, CALLER_LIMIT, {
+    now: () => now().getTime(),
+  });
+  // Negotiation and signature checks ask for the same profile, and one request should count once.
+  const answered = new WeakMap<Request, Readonly<{ href: string; resolution: UcpProfileResolution }>>();
+  function startsUsedUp() {
+    while (starts.length && starts[0] <= now().getTime() - 60_000) starts.shift();
+    return starts.length >= STARTS_PER_MINUTE;
+  }
   const testLoopback = (url: URL) =>
     Boolean(options.fetch && !options.lookup && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
   function failure(code: UcpProfileFailureCode, host: string): UcpProfileResolution {
@@ -274,9 +294,6 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
       result = await Promise.race([
         timeout,
         (async (): Promise<UcpProfileResolution> => {
-          const instant = now().getTime();
-          while (starts.length && starts[0] <= instant - 60_000) starts.shift();
-          if (starts.length >= 60) return failure("profile_unreachable", url.hostname);
           let address: LookupAddress | null;
           try {
             address = await resolveOutboundDestination(url, {
@@ -289,8 +306,7 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
           controller.signal.throwIfAborted();
           if (!address) return failure("invalid_profile_url", url.hostname);
           // Recheck after DNS: parallel resolutions may have started in the meantime.
-          while (starts.length && starts[0] <= now().getTime() - 60_000) starts.shift();
-          if (starts.length >= 60) return failure("profile_unreachable", url.hostname);
+          if (startsUsedUp()) return failure("profile_unreachable", url.hostname);
           starts.push(now().getTime());
           const response = options.fetch
             ? await options.fetch(url.href, {
@@ -313,35 +329,46 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
       clearTimeout(timer!);
     }
     if (!result.ok) return result;
-    const fetchedAt = now();
     try {
-      await options.db.query(
-        `INSERT INTO platform_ucp_agent_profiles (profile_url, profile, fetched_at, expires_at, last_error, updated_at)
-         VALUES ($1, $2::jsonb, $3::timestamptz, $4::timestamptz, NULL, now())
-         ON CONFLICT (profile_url) DO UPDATE SET profile = EXCLUDED.profile, fetched_at = EXCLUDED.fetched_at,
-         expires_at = EXCLUDED.expires_at, last_error = NULL, updated_at = EXCLUDED.updated_at`,
-        [
-          url.href,
-          JSON.stringify(result.profile),
-          fetchedAt.toISOString(),
-          new Date(fetchedAt.getTime() + TTL_MS).toISOString(),
-        ],
-      );
+      await keep(url, result.profile);
     } catch {
       return failure("profile_unreachable", url.hostname);
     }
     return result;
   }
-  return async (profileUrl) => {
-    let url: URL;
-    try {
-      url = new URL(profileUrl);
-    } catch {
-      return Promise.resolve(failure("invalid_profile_url", ""));
-    }
-    if (!acceptsOutboundUrl(url, { allowLoopback: testLoopback(url) })) {
-      return Promise.resolve(failure("invalid_profile_url", url.hostname));
-    }
+  async function keep(url: URL, profile: UcpPlatformProfile) {
+    const fetchedAt = now();
+    // A full table of profiles in use keeps them all: this one is answered and fetched again next time.
+    await options.db.query(
+      `INSERT INTO platform_ucp_agent_profiles (profile_url, profile, fetched_at, expires_at, last_error, updated_at)
+       SELECT $1::text, $2::jsonb, $3::timestamptz, $4::timestamptz, NULL, now()
+       WHERE (SELECT count(*) FROM platform_ucp_agent_profiles
+              WHERE expires_at > $3::timestamptz AND profile_url <> $1::text) < $5::integer
+       ON CONFLICT (profile_url) DO UPDATE SET profile = EXCLUDED.profile, fetched_at = EXCLUDED.fetched_at,
+       expires_at = EXCLUDED.expires_at, last_error = NULL, updated_at = EXCLUDED.updated_at`,
+      [
+        url.href,
+        JSON.stringify(profile),
+        fetchedAt.toISOString(),
+        new Date(fetchedAt.getTime() + TTL_MS).toISOString(),
+        KEPT_LIMIT,
+      ],
+    );
+    // Its own statement, and never waiting for a lock: a renewal of an expired profile goes first.
+    await options.db.query(
+      `WITH expired AS MATERIALIZED (
+         SELECT profile_url FROM platform_ucp_agent_profiles
+         WHERE expires_at <= $1::timestamptz
+         ORDER BY expires_at
+         LIMIT $2
+         FOR UPDATE SKIP LOCKED
+       )
+       DELETE FROM platform_ucp_agent_profiles AS kept USING expired
+       WHERE kept.profile_url = expired.profile_url`,
+      [fetchedAt.toISOString(), EXPIRED_BATCH],
+    );
+  }
+  async function resolveFor(url: URL, request: Request): Promise<UcpProfileResolution> {
     const existing = inFlight.get(url.href);
     if (existing) return existing;
     try {
@@ -358,9 +385,33 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
     }
     const shared = inFlight.get(url.href);
     if (shared) return shared;
-    if (activeResolutions >= 4 || inFlight.size >= 4) return failure("profile_unreachable", url.hostname);
+    const caller = callers.peek(request);
+    if (caller.limited) {
+      recordRateLimitExceeded(CALLER_LIMIT_SURFACE);
+      return { ok: false, code: "rate_limited", retryAfterSeconds: caller.retryAfterSeconds };
+    }
+    if (activeResolutions >= 4 || inFlight.size >= 4 || startsUsedUp()) {
+      return failure("profile_unreachable", url.hostname);
+    }
+    callers.check(request);
     const pending = resolve(url).finally(() => inFlight.delete(url.href));
     inFlight.set(url.href, pending);
     return pending;
+  }
+  return async (profileUrl, request) => {
+    let url: URL;
+    try {
+      url = new URL(profileUrl);
+    } catch {
+      return failure("invalid_profile_url", "");
+    }
+    if (!acceptsOutboundUrl(url, { allowLoopback: testLoopback(url) })) {
+      return failure("invalid_profile_url", url.hostname);
+    }
+    const earlier = answered.get(request);
+    if (earlier?.href === url.href) return earlier.resolution;
+    const resolution = await resolveFor(url, request);
+    answered.set(request, { href: url.href, resolution });
+    return resolution;
   };
 }

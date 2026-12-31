@@ -13,6 +13,7 @@ use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
 };
+use opentelemetry::{KeyValue, global};
 use serde_json::Value;
 
 /// `DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS`
@@ -102,24 +103,59 @@ fn refused_time(error: DbError, at: &str) -> Stop {
     Stop::Refused(format!("{told}: \"{at}\""))
 }
 
+/// `failOnActivePolicyOverlap`. An alert is raised by the first one.
+fn overlap(kind: &'static str, told: String) -> Stop {
+    let labels = overlap_labels(kind).map(|(name, value)| KeyValue::new(name, value));
+    global::meter("@chase-sets/observability")
+        .u64_counter("chase_sets_post_write_consistency_events_total")
+        .build()
+        .add(1, &labels);
+    Stop::Refused(told)
+}
+
+/// `postWriteConsistencyEventAttributes` of it.
+fn overlap_labels(kind: &'static str) -> [(&'static str, &'static str); 16] {
+    [
+        ("type", "post-write.consistency"),
+        ("context", "commercial-terms"),
+        ("surface", "commercial-terms-resolution"),
+        ("strategy", "active-policy-overlap-detection"),
+        ("outcome", "reconciliation"),
+        ("route_id", "none"),
+        ("route_template", "none"),
+        ("correction_source", kind),
+        ("actor_mode", "none"),
+        ("recovery_action", "none"),
+        ("freshness_outcome", "none"),
+        ("source_context", "none"),
+        ("projection", "none"),
+        ("read_model_table", "none"),
+        ("fallback_id", "none"),
+        ("fallback_category", "none"),
+    ]
+}
+
 async fn in_force(
     db: &Pool,
     policy: &str,
     at: &str,
-    overlapping: impl Fn() -> String,
+    overlapping: impl Fn() -> Stop,
 ) -> Result<Option<Terms>, Stop> {
     let params: [Param<'_>; 2] = [(&policy, Type::TEXT), (&at, Type::TEXT)];
     let rows = rows(db, IN_FORCE, &params).await;
     let rows = rows.map_err(|error| refused_time(error, at))?;
     if rows.len() > 1 {
-        return Err(Stop::Refused(overlapping()));
+        return Err(overlapping());
     }
     Ok(rows.first().map(Terms::read).transpose()?)
 }
 
 /// `getActiveSchedule`
 async fn schedule(db: &Pool, at: &str) -> Result<Option<Terms>, Stop> {
-    let overlapping = || "Overlapping active marketplace sales fee schedules were found.".into();
+    let overlapping = || {
+        let told = "Overlapping active marketplace sales fee schedules were found.";
+        overlap("overlapping-active-schedules", told.into())
+    };
     in_force(db, Policy::Marketplace.key(), at, overlapping).await
 }
 
@@ -250,7 +286,8 @@ pub async fn resolve(
     let schedule = schedule(db, at).await?;
     let policy = agreement_policy(id)?;
     let agreement = in_force(db, &policy, at, || {
-        format!("Overlapping active commercial agreements were found for account {id}.")
+        let told = format!("Overlapping active commercial agreements were found for account {id}.");
+        overlap("overlapping-active-agreements", told)
     });
     let agreement = agreement.await?;
     if schedule.is_none() && agreement.is_none() {

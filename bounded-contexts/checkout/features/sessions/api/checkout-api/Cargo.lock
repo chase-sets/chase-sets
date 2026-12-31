@@ -233,6 +233,7 @@ dependencies = [
  "chase-sets-identity-account-state",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
+ "opentelemetry",
  "serde_json",
 ]
 

@@ -457,28 +457,6 @@
     },
     {
       "file": "bounded-contexts/identity/api.ts",
-      "symbol": "enablePasswordCredentialForAuth",
-      "sink": "services.users.commandHandler",
-      "ordinal": 2,
-      "keys": ["user"],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/api.ts::enablePasswordCredentialForAuth",
-      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
-      "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
-    },
-    {
-      "file": "bounded-contexts/identity/api.ts",
-      "symbol": "enableSmsCodeForAuth",
-      "sink": "services.users.commandHandler",
-      "ordinal": 1,
-      "keys": ["user"],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/api.ts::enableSmsCodeForAuth",
-      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
-      "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
-    },
-    {
-      "file": "bounded-contexts/identity/api.ts",
       "symbol": "grantGuestAccountForAuth",
       "sink": "services.memberships.commandHandler",
       "ordinal": 1,
@@ -502,17 +480,6 @@
       "symbol": "registerPasskeyCredentialForAuth",
       "sink": "services.users.commandHandler",
       "ordinal": 1,
-      "keys": ["user"],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/api.ts::registerPasskeyCredentialForAuth",
-      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
-      "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
-    },
-    {
-      "file": "bounded-contexts/identity/api.ts",
-      "symbol": "registerPasskeyCredentialForAuth",
-      "sink": "services.users.commandHandler",
-      "ordinal": 2,
       "keys": ["user"],
       "disposition": "excluded",
       "sourceSymbol": "bounded-contexts/identity/api.ts::registerPasskeyCredentialForAuth",
@@ -1229,17 +1196,6 @@
     },
     {
       "file": "bounded-contexts/identity/features/users/api/mcp.ts",
-      "symbol": "createUserMcpHandlers > disableUserAuthMethod",
-      "sink": "services.commandHandler",
-      "ordinal": 1,
-      "keys": ["user"],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/features/users/api/mcp.ts::createUserMcpHandlers > disableUserAuthMethod",
-      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
-      "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
-    },
-    {
-      "file": "bounded-contexts/identity/features/users/api/mcp.ts",
       "symbol": "createUserMcpHandlers > enableUserAuthMethod",
       "sink": "services.commandHandler",
       "ordinal": 1,
@@ -1363,15 +1319,6 @@
       "enrollment": "bounded-contexts/identity/features/account-management/api/fences.ts::createIdentityMutationPersistence > attempt > append"
     },
     {
-      "file": "bounded-contexts/identity/features/users/api/route.ts",
-      "symbol": "userRoutes",
-      "sink": "services.commandHandler",
-      "ordinal": 8,
-      "keys": ["user"],
-      "disposition": "enrolled",
-      "enrollment": "bounded-contexts/identity/features/account-management/api/fences.ts::createIdentityMutationPersistence > attempt > append"
-    },
-    {
       "file": "bounded-contexts/identity/features/users/api/runtime.ts",
       "symbol": "createUserRuntime",
       "sink": "createAggregateCommandHandler",
@@ -1388,6 +1335,28 @@
       "keys": ["user"],
       "disposition": "excluded",
       "sourceSymbol": "bounded-contexts/identity/features/users/api/social-login-ownership.ts::catchUpSocialLoginOwnership",
+      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
+      "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
+    },
+    {
+      "file": "bounded-contexts/identity/features/users/api/switched-off-methods.ts",
+      "symbol": "enableAuthMethodUnlessSwitchedOff",
+      "sink": "users.commandHandler",
+      "ordinal": 1,
+      "keys": ["user"],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/identity/features/users/api/switched-off-methods.ts::enableAuthMethodUnlessSwitchedOff",
+      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
+      "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
+    },
+    {
+      "file": "bounded-contexts/identity/features/users/api/switched-off-methods.ts",
+      "symbol": "switchOffAuthMethod",
+      "sink": "users.commandHandler",
+      "ordinal": 1,
+      "keys": ["user"],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/identity/features/users/api/switched-off-methods.ts::switchOffAuthMethod",
       "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
       "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
     },

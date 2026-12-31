@@ -256,7 +256,7 @@ pub const POLICY: &str = r#"{
         "buyerAcknowledgment": "none",
         "certificateNumber": {
           "minimumDigits": 7,
-          "maximumDigits": 10
+          "maximumDigits": 13
         }
       }
     },
@@ -298,4 +298,4 @@ pub const POLICY: &str = r#"{
 }"#;
 
 /// `listingEvidencePolicyHash` of it.
-pub const HASH: &str = "sha256:88a0ec07e468b3356bd64799c24d4d00ea4226d3d892b5f30e577d11a8d693f3";
+pub const HASH: &str = "sha256:63808fc74a25c83de47d5af9006823bb604ba7cbec64697cfef58733a8ccf434";

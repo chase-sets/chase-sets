@@ -4,6 +4,8 @@ use crate::places::Places;
 use serde_json::json;
 use tokio::time::sleep;
 
+#[path = "early_turn_tests.rs"]
+mod early_turns;
 #[path = "second_turn_tests.rs"]
 mod second_turns;
 
@@ -102,6 +104,10 @@ struct World {
     moving: Cell<Duration>,
     /// Group b waits for the checkpoint of c.
     awaiting: Cell<bool>,
+    /// Where that has to be for b to apply anything.
+    until: Cell<Option<i64>>,
+    /// b's pass fails as `waiting`, after it applied the events before that one.
+    refused: Cell<bool>,
     /// What the next runs of a group answer instead of applying everything.
     runs: RefCell<Vec<(usize, RunReply)>>,
     steps: RefCell<Vec<(usize, Step)>>,
@@ -148,6 +154,8 @@ impl World {
             waiting: Cell::new(None),
             moving: Cell::new(Duration::from_millis(5)),
             awaiting: Cell::new(false),
+            until: Cell::new(None),
+            refused: Cell::new(false),
             runs: RefCell::default(),
             steps: RefCell::default(),
             took: Cell::new(Duration::from_millis(10)),
@@ -223,6 +231,11 @@ impl World {
         let mut head = self.heads.borrow()[group(i).members[0].source];
         let token = self.next_token();
         let mut stored = self.stored.borrow_mut();
+        let awaited = stored[2].members[0].position;
+        let held = self
+            .until
+            .get()
+            .filter(|until| i == 1 && awaited < Some(*until));
         let member = &mut stored[i].members[0];
         if self.pages.get() == Some(i) {
             head = head.min(member.position.unwrap_or(0) + 1);
@@ -230,6 +243,14 @@ impl World {
         let waits = self.waiting.get() == Some(i);
         if waits {
             head = (head - 1).max(member.position.unwrap_or(0));
+        }
+        if let Some(until) = held {
+            let own = member.position.unwrap_or(0);
+            head = if self.refused.get() {
+                head.min(until - 1).max(own)
+            } else {
+                own
+            };
         }
         let processed = head - member.position.unwrap_or(0);
         if processed > 0 {
@@ -245,7 +266,7 @@ impl World {
                 checkpoint: head,
                 processed: processed.unsigned_abs(),
             })],
-            waits,
+            waits: waits || held.is_some(),
         }
     }
 
@@ -410,7 +431,11 @@ impl Host for World {
             Some(at) => runs.remove(at).1,
             None => {
                 drop(runs);
-                RunReply::Ran(self.apply(i, "native-1"))
+                let ran = self.apply(i, "native-1");
+                if ran.waits && self.refused.get() {
+                    return RunReply::Failed(Cause::Waiting);
+                }
+                RunReply::Ran(ran)
             }
         }
     }
@@ -1479,6 +1504,50 @@ async fn a_checkpoint_at_zero_gets_its_marker_back() {
         seconds(3).await;
         assert_eq!(world.count("restore a"), 1);
         assert_eq!(world.count("run a"), 0);
+    })
+    .await;
+}
+
+/// Its version was raised, so no pass has saved the new checkpoint yet.
+#[tokio::test(start_paused = true)]
+async fn a_group_without_a_checkpoint_passes_from_the_first_event() {
+    let new = || {
+        let mut stored = active(5);
+        stored.members[0] = StoredMember::default();
+        stored
+    };
+    let world = World::new();
+    world.stored.borrow_mut()[1] = new();
+    during(&world, async |_| {
+        seconds(3).await;
+        let log = world.noted();
+        for line in [
+            "restore b",
+            "run b",
+            "publish b 5 \"caught-up\"",
+            "ready b 5",
+        ] {
+            assert_eq!(log.iter().filter(|l| *l == line).count(), 1, "{log:?}");
+        }
+        assert_eq!(world.stored.borrow()[1].members[0].position, Some(5));
+    })
+    .await;
+
+    // Events it does not handle do not bring its first checkpoint without a pass.
+    let world = World::new();
+    for at in 1..=5 {
+        world.kinds.borrow_mut().push(("two", at, "other"));
+    }
+    during(&world, async |_| {
+        seconds(3).await;
+        world.noted();
+        let mut rebuilt = new();
+        rebuilt.active = Some(2);
+        world.stored.borrow_mut()[1] = rebuilt;
+        seconds(3).await;
+        let log = world.noted();
+        assert!(log.contains(&"run b".to_owned()), "{log:?}");
+        assert!(!log.iter().any(|l| l.starts_with("move b")), "{log:?}");
     })
     .await;
 }

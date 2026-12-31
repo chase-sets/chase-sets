@@ -157,14 +157,18 @@ again, to either host, goes on from there and does nothing twice.
 5. Ordering makes the orders from what the preview says and the holds. If an earlier confirmation already has holds,
    Ordering is asked first which orders it made. The orders are stored on the checkout with a plan of the cart lines
    to take out, and those lines go next. If that fails it is 400, and sending it again goes on with the carts.
-6. Payments starts the payment of those orders, from the fees and the total the buyer was shown. While Payments does
+6. If the orders were there already, Payments is asked first whether it has a payment for this checkout, which an
+   earlier confirmation may not have heard of. If it has, that one is stored on the checkout and told as confirmed,
+   and no other is started. What it was paid with is not known then, so no hash of it is kept.
+7. Payments starts the payment of those orders, from the fees and the total the buyer was shown. While Payments does
    not know the orders yet, it is asked again up to 24 times, half a second apart, and 15 seconds at most where
    its own reads wait. After that it is 409 `payment_start_pending`. A quote that has changed is 409
    `payment_quote_required`.
-7. Payments stores its attempt under one key for each checkout before it asks Stripe, and an attempt whose outcome
+8. Payments stores its attempt under one key for each checkout before it asks Stripe, and an attempt whose outcome
    nobody knows is never started again. The buyer is then told 409 `payment_start_ambiguous` or
    `payment_creation_in_progress`. If a card was taken and the checkout could not store its payment, the answer is
    `payment_start_ambiguous` too, and the log has `checkout.payment-start-unrecorded` with the id of the checkout.
+   Sent again, it finds that payment as in step 6.
 
 What each step stored is in `commitMetadata` of the answer, so that the next page can wait for it.
 
@@ -230,7 +234,7 @@ READMEs list, even where the environment does not name them:
    [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
    from Commercial Terms and Identity.
 5. A confirmation, by the routes of Inventory, Ordering, Marketplace and Payments that hold stock, make and find
-   orders, make an Offer and start a payment. They are asked in this process as the buyer, with the same permissions,
+   orders, make an Offer, and find and start a payment. They are asked in this process as the buyer, with the same permissions,
    limits and refusals as over HTTP, and are not relayed.
 6. Whether a guest can be reached, by
    [Auth](../../../../../auth/support/runtime-support/auth-api/README.md).
@@ -277,23 +281,26 @@ READMEs list, even where the environment does not name them:
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
     allowed at that point, and has the hash it was stored with, if it has one. The TypeScript route says 400
     of it.
-15. A checkout with an event nobody knows is 500 where it is shown. So is a choice for a checkout whose events
-    cannot be read, or that the database does not take. The TypeScript routes say 400 of each.
+15. A checkout with an event nobody knows is 500 where it is shown. The TypeScript route says 400 of it. A choice
+    for a checkout whose events cannot be read, or that the database does not take, is 500 on both.
 16. A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API,
     as the host's README says. It may then be counted by both. One that finds no connection is told to come
     again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
     a cart that could not be looked up may be told as closed.
-17. Beginning a checkout, its preview and its cancellation answer 500 where a database does not answer. Of
-    another context's the TypeScript route says 400. Where a hold may or may not be gone, both say 400.
+17. Whatever begins or changes a checkout is 400 or 409 only for a refusal: one of Checkout's own, or one that
+    another context answered with 400 to 499 other than 408, or with one of the codes in `src/others.rs`. A refusal
+    without words has words of its own here. All else is 500, says nothing of the cause and is logged, on both. A
+    value in a request that JavaScript cannot read is such a failure too. Where a hold may or may not be gone, both
+    say 400, and the log says why.
 18. What a cart costs delivered is asked for 3 seconds. After that the cart is told with `quote-timeout`. No
     refusal of Ordering or Payments fails the read: the answer says what is missing.
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
     The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
     then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
-20. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
+20. An address that is too long for an event is 400 `payload_too_large` here. The TypeScript route says 500.
 21. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
-22. A confirmation that meets a failure of its own, as rule 15 and 17 have it, is 500 here and 400 there. Both leave
-    what was stored, and it can be sent again.
+22. A confirmation that meets a failure, as rule 17 has it, is 500 on both. Both leave what was stored, and it can be
+    sent again.
 23. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
     on to its end. Sent again it is told what became of it, or that the payment is in progress.
 24. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript

@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state,
     confirm::{self, offer, orders, payment, stock},
-    list_change, list_confirmation, list_lines, list_review, offer_match, payments, readiness,
-    routes, sell_list, session_address, session_cancel, session_change, session_preview,
+    list_change, list_confirmation, list_lines, list_review, offer_match, others, payments,
+    readiness, routes, sell_list, session_address, session_cancel, session_change, session_preview,
     session_start, session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
@@ -621,31 +621,31 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorBody(",
             "\nconst savedCheckoutInstrumentUnavailableCode",
-            0xe038_d0c9_8cbe_d50c,
+            0xb9ec_f881_21cf_3b47,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/shipping-option\"",
             "\n  });\n",
-            0xb790_154f_d49e_61ec,
+            0xaa72_96d8_0523_8c80,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/authenticity-check-opt-in\"",
             "\n  });\n",
-            0xdeaf_5859_314f_65a6,
+            0x6249_0703_1882_d7ba,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/optimization-goal\"",
             "\n  });\n",
-            0xff30_d443_a672_54a8,
+            0xc50f_f8bb_fbbc_dafc,
         ),
         (
             SESSION_ROUTES,
             "function errorCode(",
             "\n}\n",
-            0x8b89_03de_1edd_a016,
+            0x734e_e80e_1cfc_aef8,
         ),
         (
             SESSION_RUNTIME,
@@ -1017,7 +1017,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions\", async (c) => {",
             "\n  });\n",
-            0x575c_1399_e8f2_2c2d,
+            0x7f78_1405_11a8_03e6,
         ),
         (
             SESSION_ROUTES,
@@ -1053,7 +1053,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "  app.post(\"/checkout-sessions/:sessionId/shipping-address\",",
             "\n  });\n",
-            0x26e0_dbdb_e967_c32b,
+            0x2f89_1b1b_d328_4287,
         ),
         (
             SESSION_RUNTIME,
@@ -1101,13 +1101,13 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/fulfillment-preview\"",
             "\n  });\n",
-            0x2728_1142_369b_37b8,
+            0xdd04_85fa_c7e1_984c,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/cancel\"",
             "\n  });\n",
-            0xc0e2_6faa_804d_eacd,
+            0xfd98_d774_6b96_36f7,
         ),
         (
             SESSION_ENTRY,
@@ -1137,7 +1137,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0xf18d_3921_3579_fc0b,
+            0x2480_da2f_cdfd_610b,
         ),
         (
             CONFIRMING,
@@ -1185,7 +1185,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_DOMAIN,
             "function normalizeFulfillmentPreviewSnapshot(",
             "\nfunction normalizeShippingAddress(",
-            0x4cf5_8030_28ae_095f,
+            0x4dd9_ef19_2a78_c263,
         ),
         (
             SESSION_DOMAIN,
@@ -1317,7 +1317,19 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/confirm\", async (c) => {",
             "",
-            0xea14_8b07_ce02_8df2,
+            0xd95d_9082_b3dc_ff22,
+        ),
+        (
+            SESSION_ROUTES,
+            "async function recordStartedPayment(",
+            "\n}\n",
+            0xc558_f702_18b6_460a,
+        ),
+        (
+            CONFIRMING,
+            "export async function readCheckoutPaymentStartThroughPayments(",
+            "\n}\n",
+            0xa626_66d4_4e69_6d5c,
         ),
         (
             SESSION_ROUTES,
@@ -1371,19 +1383,19 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "function parseOrderIds(",
             "\nasync function recoverCheckoutInventoryWrite<",
-            0x1227_e6a3_92c4_e340,
+            0x813f_2e59_409d_8428,
         ),
         (
             CONFIRMING,
             "const checkoutHoldPlacementLimit",
             "\nexport async function releaseCheckoutInventoryReservations(",
-            0x4ee6_e185_5fe1_7e5c,
+            0x22b4_3ae1_4cf1_f572,
         ),
         (
             CONFIRMING,
             "export async function createCheckoutPaymentThroughPayments(",
             "",
-            0xdc8f_1971_7dfe_ffe1,
+            0x63c2_1281_1fc2_2d61,
         ),
         (
             BINDING,
@@ -2114,12 +2126,24 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"checkout.routes.checkoutSession.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
-    let key = "checkout.support.request.checkout.closed.until.public.launch";
-    let line = format!(
-        "\"{key}\": \"{}\",",
-        chase_sets_api_mounts::launch::NOT_OPEN
+    said("sessions.api.route.request.failed", others::WORDLESS);
+    said(
+        "sessions.api.route.changed.meanwhile",
+        session_change::CHANGED,
     );
-    assert_eq!(words.matches(&line).count(), 1);
+    for (key, told) in [
+        (
+            "request.checkout.closed.until.public.launch",
+            chase_sets_api_mounts::launch::NOT_OPEN,
+        ),
+        (
+            "requestSupport.checkoutConfirmation.stock.unconfirmed",
+            session_cancel::UNCERTAIN,
+        ),
+    ] {
+        let line = format!("\"checkout.support.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     for (source, word) in [
         (SESSION_READ, sessions::STALE),
         (SESSION_READ, sessions::REGROUPED),
@@ -2164,7 +2188,6 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::NO_PRICE),
         (SESSION_DOMAIN, session_start::REGROUPED),
         (SESSION_RUNTIME, session_cancel::TOO_FAR),
-        (CONFIRMING, session_cancel::UNCERTAIN),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),
         (SESSION_DOMAIN, session_cancel::OFFERED),
@@ -2191,8 +2214,6 @@ fn a_caller_reads_the_same_words() {
         (SESSION_ROUTES, confirm::NO_INSTRUMENTS),
         (SWEEPING, confirm::UNSWEPT),
         (CONFIRMING, offer::NO_ADDRESS),
-        (CONFIRMING, offer::NO_LINE),
-        (CONFIRMING, offer::NO_PRICE),
         (CONFIRMING, offer::KNOWN),
         (SESSION_DOMAIN, offer::CANCELLED),
         (SESSION_DOMAIN, offer::UNADDRESSED),
@@ -2213,7 +2234,6 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, payment::CANCELLED),
         (SESSION_DOMAIN, payment::NO_ORDERS),
         (SESSION_DOMAIN, payment::OFFERED),
-        (CONFIRMING, stock::NOT_HELD),
         (SESSION_DOMAIN, stock::CANCELLED),
         (SESSION_DOMAIN, stock::ORDERED),
         (SESSION_DOMAIN, stock::OFFERED),

@@ -9,8 +9,9 @@ use crate::{
     candidate::{self, Actor},
     observation,
     promotion::{
-        Entry, Refusal,
+        Correction, Entry, Refusal,
         apply::{self, Step, Store, Told, alone as single},
+        artwork,
         discovery::Reads,
         duplicate::{Items, Level, Print, PrintsOf},
         keys::{Key, Pair},
@@ -21,7 +22,11 @@ use crate::{
         session::Write,
     },
 };
-use chase_sets_catalog_admin_item_runner::{history::Item, identity::Identity, postgres::resolve};
+use chase_sets_catalog_admin_item_runner::{
+    history::Item,
+    identity::{Alias, Identity},
+    postgres::{resolve, resolve_behind},
+};
 use chase_sets_catalog_set_keys as set_keys;
 use chase_sets_projection_runner::postgres::{
     Error, Handler,
@@ -38,12 +43,13 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::time::{sleep, timeout};
-use tokio_postgres::types::{ToSql, Type};
+use tokio_postgres::{
+    Row as Answer,
+    types::{ToSql, Type},
+};
 
 mod alone;
-mod statements;
 pub use alone::{OBSERVATION, keep_aliases, observation};
-use statements::Statements;
 #[cfg(test)]
 mod tests;
 
@@ -59,6 +65,34 @@ const PAUSES: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(1
 /// five seconds of the pass, and ten are for the steps after that call.
 const ROOM: Duration = Duration::from_secs(55);
 
+/// What `english-print-rarity-source.ts` reads of a stored card.
+macro_rules! cards {
+    ($select:literal, $which:literal) => {
+        concat!(
+            $select,
+            " observation_id, external_key, source_record_hash, source_payload->>'id',
+                normalized->>'expansionId', source_payload->>'localId',
+                source_payload#>'{set,cardCount,official}',
+                source_payload#>'{set,cardCount,total}',
+                source_payload->>'category', source_payload->>'illustrator',
+                normalized->>'rarity', source_payload->'hp', source_payload->'retreat',
+                source_payload->'attacks'
+             FROM catalog_source_observations WHERE ",
+            $which
+        )
+    };
+}
+const TCGDEX_CARD: &str = cards!("SELECT", "observation_id = $1 AND source_record_hash = $2");
+/// Every printing of a card is stored with the whole card: the one with the card's own key speaks
+/// for it.
+const TCGDEX_CARDS: &str = cards!(
+    "SELECT DISTINCT ON (source_payload->>'id')",
+    "provider_key = 'tcgdex'
+       AND language_code = 'en'
+       AND status <> 'rejected'
+       AND normalized->>'expansionId' = ANY($1::text[])
+     ORDER BY source_payload->>'id', length(external_key), external_key"
+);
 const PARTS: &str = "SELECT payload->'encodedPayload'
      FROM event_store_events
      WHERE stream_id = $1 AND stream_version >= $2 AND stream_version < $2 + $3
@@ -242,7 +276,6 @@ impl apply::Fault for Fault {
 pub struct Catalog<'a, 'h> {
     handler: &'a mut Handler<'h>,
     context: &'a Context,
-    statements: Statements,
 }
 
 /// What became of the reference data of an observation.
@@ -265,7 +298,7 @@ pub async fn provide(
     profile: &Value,
     normalized: &Value,
 ) -> Result<Provided, Error> {
-    let mut catalog = Catalog::new(handler, context);
+    let mut catalog = Catalog { handler, context };
     let mut hierarchy = Hierarchy::new(&mut catalog, true);
     let found = hierarchy.resolve(profile, normalized, "").await;
     match (hierarchy.pause, found) {
@@ -287,14 +320,14 @@ impl Catalog<'_, '_> {
         sql: &'static str,
         binds: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<String>, Fault> {
-        let rows = self.read(sql, binds).await?;
+        let rows = self.handler.rows(sql, binds).await?;
         let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
         Ok(ids?)
     }
 
     async fn own(&self, keys: &BTreeSet<String>) -> Result<(), Fault> {
         for key in keys {
-            self.read(OWNER_LOCK, &[key]).await?;
+            self.handler.rows(OWNER_LOCK, &[key]).await?;
         }
         Ok(())
     }
@@ -317,8 +350,8 @@ impl Catalog<'_, '_> {
         }
         self.own(&keys).await?;
         let streams: Vec<_> = writes.iter().map(|write| write.stream.as_str()).collect();
-        self.run(HOLD_HEADS, &[&streams, &now()?]).await?;
-        let heads = self.read(READ_HEADS, &[&streams]).await?;
+        self.handler.run(HOLD_HEADS, &[&streams, &now()?]).await?;
+        let heads = self.handler.rows(READ_HEADS, &[&streams]).await?;
         if heads.len() != writes.len() {
             return Err(Error::Database.into());
         }
@@ -389,7 +422,7 @@ impl Asks for Catalog<'_, '_> {
         binds: &[(&(dyn ToSql + Sync), Type)],
     ) -> Result<Vec<tokio_postgres::Row>, Fault> {
         let binds: Vec<_> = binds.iter().map(|(bind, _)| *bind).collect();
-        Ok(self.read(sql, &binds).await?)
+        Ok(self.handler.rows(sql, &binds).await?)
     }
 }
 
@@ -419,7 +452,7 @@ impl Records for Catalog<'_, '_> {
         open: bool,
     ) -> Result<Vec<(String, Value)>, Fault> {
         let binds: [&(dyn ToSql + Sync); 4] = [&of, &attribute, &value, &open];
-        let rows = self.read(ATTRIBUTED, &binds).await?;
+        let rows = self.handler.rows(ATTRIBUTED, &binds).await?;
         let read: Result<_, Error> = rows.iter().map(attributes).collect();
         Ok(read?)
     }
@@ -455,7 +488,7 @@ impl set_keys::Reads for Catalog<'_, '_> {
             .iter()
             .map(|bind| bind as &(dyn ToSql + Sync))
             .collect();
-        let rows = self.read(sql, &binds).await?;
+        let rows = self.handler.rows(sql, &binds).await?;
         let rows: Result<_, Error> = rows
             .iter()
             .map(|row| Ok(get::<Option<Value>>(row, 0)?.unwrap_or_default()))
@@ -466,7 +499,7 @@ impl set_keys::Reads for Catalog<'_, '_> {
     /// One after another, as a handler sends no message of several.
     async fn batch(&mut self, sql: &'static str) -> Result<(), Fault> {
         for statement in sql.split(';') {
-            self.run(statement, &[]).await?;
+            self.handler.run(statement, &[]).await?;
         }
         Ok(())
     }
@@ -516,7 +549,7 @@ impl Items for Catalog<'_, '_> {
             art,
         } = asked;
         let binds: [&(dyn ToSql + Sync); 5] = [&items, &provider, &item, &link, &art];
-        let rows = self.read(PRINTS, &binds).await?;
+        let rows = self.handler.rows(PRINTS, &binds).await?;
         let read: Result<_, Error> = rows.iter().map(print).collect();
         Ok(read?)
     }
@@ -528,7 +561,7 @@ impl Ids for Catalog<'_, '_> {
     async fn active(&mut self, keys: &[(Table, &str)]) -> Result<Vec<Option<String>>, Fault> {
         let (tables, keys): (Vec<_>, Vec<_>) =
             keys.iter().map(|(table, key)| (table.name(), *key)).unzip();
-        let rows = self.read(ACTIVE, &[&tables, &keys]).await?;
+        let rows = self.handler.rows(ACTIVE, &[&tables, &keys]).await?;
         let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
         Ok(ids?)
     }
@@ -548,12 +581,12 @@ impl Store for Catalog<'_, '_> {
     }
 
     async fn versions(&mut self, provider: &str) -> Result<Vec<Version>, Fault> {
-        let rows = self.read(VERSIONS, &[&small(provider)]).await?;
+        let rows = self.handler.rows(VERSIONS, &[&small(provider)]).await?;
         rows.iter().map(version).collect()
     }
 
     async fn hold(&mut self) -> Result<(), Fault> {
-        self.run(HOLD, &[]).await?;
+        self.handler.run(HOLD, &[]).await?;
         Ok(())
     }
 
@@ -564,7 +597,7 @@ impl Store for Catalog<'_, '_> {
         parts: usize,
     ) -> Result<Vec<Value>, Fault> {
         let (from, parts) = (count(from)?, count(parts)?);
-        let rows = self.read(PARTS, &[&stream, &from, &parts]).await?;
+        let rows = self.handler.rows(PARTS, &[&stream, &from, &parts]).await?;
         let read = |row| Ok(get::<Option<Value>>(row, 0)?.unwrap_or_default());
         let read: Result<_, Error> = rows.iter().map(read).collect();
         Ok(read?)
@@ -573,6 +606,10 @@ impl Store for Catalog<'_, '_> {
     async fn identity(&mut self, item: &Item) -> Result<Identity, Fault> {
         let resolved = resolve(&*self.handler, std::slice::from_ref(item)).await?;
         Ok(resolved.into_iter().next().ok_or(Error::State)?)
+    }
+
+    async fn behind(&mut self, item: &Item, alias: Option<&Alias>) -> Result<Identity, Fault> {
+        Ok(resolve_behind(&*self.handler, item, alias).await?)
     }
 
     async fn reserve(&mut self, item: &str, categories: &[&str]) -> Result<(), Fault> {
@@ -591,12 +628,12 @@ impl Store for Catalog<'_, '_> {
 
     /// Whoever looks again once a stream moved holds none of them. It may wait for other appends.
     async fn write(&mut self, writes: &[Write]) -> Result<bool, Fault> {
-        self.run(LOCKING, &[]).await?;
+        self.handler.run(LOCKING, &[]).await?;
         let is_as_decided = self.lock(writes).await?;
         if !is_as_decided {
-            self.run(UNLOCKED, &[]).await?;
+            self.handler.run(UNLOCKED, &[]).await?;
         }
-        self.run(LOCKED, &[]).await?;
+        self.handler.run(LOCKED, &[]).await?;
         if !is_as_decided {
             return Ok(false);
         }
@@ -614,8 +651,8 @@ impl Store for Catalog<'_, '_> {
         Ok(true)
     }
 
-    async fn correct(&mut self, write: &Write, candidate: &str) -> Result<bool, Fault> {
-        let metadata = json!({ "correctedByCandidateId": candidate });
+    async fn correct(&mut self, write: &Write, why: &Correction) -> Result<bool, Fault> {
+        let metadata = why.metadata();
         let events = decided(write)?;
         let append = self.handler.append_with(
             self.context,
@@ -627,6 +664,37 @@ impl Store for Catalog<'_, '_> {
         append.await?;
         Ok(true)
     }
+
+    async fn tcgdex_card(&mut self, id: &str, hash: &str) -> Result<Option<artwork::Card>, Fault> {
+        let rows = self.handler.rows(TCGDEX_CARD, &[&id, &hash]).await?;
+        Ok(rows.first().map(card).transpose()?)
+    }
+
+    async fn tcgdex_cards(&mut self, sets: &[&str]) -> Result<Vec<artwork::Card>, Fault> {
+        let rows = self.handler.rows(TCGDEX_CARDS, &[&sets]).await?;
+        let cards: Result<_, Error> = rows.iter().map(card).collect();
+        Ok(cards?)
+    }
+}
+
+fn card(row: &Answer) -> Result<artwork::Card, Error> {
+    let value = |at| get::<Option<Value>>(row, at).map(Option::unwrap_or_default);
+    Ok(artwork::Card {
+        observation: get(row, 0)?,
+        external: get(row, 1)?,
+        hash: get(row, 2)?,
+        id: get(row, 3)?,
+        set: get(row, 4)?,
+        number: get(row, 5)?,
+        official: value(6)?,
+        total: value(7)?,
+        category: get(row, 8)?,
+        illustrator: get(row, 9)?,
+        rarity: get(row, 10)?,
+        hp: value(11)?,
+        retreat: value(12)?,
+        attacks: value(13)?,
+    })
 }
 
 /// A lane whose units promote observations or bring promoted ones up to date, and what its jobs say
@@ -894,7 +962,10 @@ impl Asked {
         let (true, Ok(context)) = (self.of.is_promotion(), &self.context) else {
             return Ok(None);
         };
-        let mut catalog = Catalog::new(&mut *held, context);
+        let mut catalog = Catalog {
+            handler: &mut *held,
+            context,
+        };
         let told = single::recovered(&mut catalog, &self.id);
         Ok(told.await.map_err(stored)?)
     }
@@ -915,7 +986,10 @@ impl Asked {
         if rest.is_none() && settings.windows && !bound(held, &self.job).await? {
             return self.end(lane, held, self.failed(UNBOUND)).await;
         }
-        let mut catalog = Catalog::new(&mut *held, context);
+        let mut catalog = Catalog {
+            handler: &mut *held,
+            context,
+        };
         let rest = rest.as_deref().cloned();
         let step = match &self.of {
             Of::Candidate { reason } => {

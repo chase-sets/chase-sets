@@ -3,6 +3,7 @@ import type { SourceObservationRouteServices } from "../route";
 import { buildApp, context, mutableProfileStore, viewOnlyActor } from "./route-test-harness";
 import {
   buildDailyMergeCandidateQuery,
+  catalogPrimaryWorkbenchSurfaceParts,
   catalogSyncScopeFromReadModel,
   MAX_SOURCE_OPTION_CONTINUATION_PAGES,
 } from "../admin/primary-workbench-surface-read";
@@ -52,6 +53,18 @@ async function getJson(app: ReturnType<typeof buildApp>, path: string) {
   const response = await app.request(path);
   expect(response.status, path).toBe(200);
   return response.json();
+}
+
+/** The parts a surface sends, as JSON tells them: nothing else of the read model leaves the API. */
+function sentParts(
+  surface: keyof typeof catalogPrimaryWorkbenchSurfaceParts,
+  readModel: CatalogPrimaryWorkbenchReadModel,
+) {
+  return JSON.parse(
+    JSON.stringify(
+      Object.fromEntries(catalogPrimaryWorkbenchSurfaceParts[surface].map((part) => [part, readModel[part]])),
+    ),
+  );
 }
 
 beforeEach(() => {
@@ -198,8 +211,8 @@ describe("Catalog entity audit demand", () => {
     expect(services.listSourceObservations).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 25, offset: undefined }),
     );
-    expect(evidence.readModel.profileAuthoring.availableProfiles).toEqual([]);
-    expect(evidence.readModel.lifecycleRecovery.recentAuditEvents).toEqual([]);
+    expect(evidence.readModel).not.toHaveProperty("profileAuthoring");
+    expect(evidence.readModel).not.toHaveProperty("lifecycleRecovery");
   });
 
   it("degrades failed audit inputs without failing the host and exposes no denied records", async () => {
@@ -989,7 +1002,7 @@ describe("Catalog primary workbench surface routes", () => {
           surfacePath("health", "/catalog/providers/tcgdex"),
         );
         expect(body.providerRefreshSchedules).toBeNull();
-        expect(body.readModel.schemaVersion).toBeTruthy();
+        expect(body.readModel.generatedAt).toBe(NOW);
         expect(JSON.stringify(body)).not.toContain(marker);
       }
       expect(JSON.stringify([...errorLog.mock.calls, ...warnLog.mock.calls])).not.toContain(marker);
@@ -1009,11 +1022,11 @@ describe("Catalog primary workbench surface routes", () => {
       buildApp(surfaceServices(), mutableProfileStore(), providerActor(), list),
       surfacePath(surface, location),
     );
-    expect(body).toMatchObject({ providerRefreshSchedules: [], operatorSession: false, operatorSessionActorKey: null });
+    expect(body).toMatchObject({ providerRefreshSchedules: [], operatorSession: false });
     expect(list).not.toHaveBeenCalled();
   });
 
-  it("admits the platform admin with view alone and keys actor changes without grant data", async () => {
+  it("admits the platform admin with view alone and tells nothing about the actor", async () => {
     for (const [userId, membershipId, permissions] of [
       ["user-a", "membership-a", ["catalog.view"]],
       ["user-b", "membership-a", ["catalog.view", "catalog.manage"]],
@@ -1023,7 +1036,8 @@ describe("Catalog primary workbench surface routes", () => {
         buildApp(surfaceServices(), mutableProfileStore(), { ...providerActor(), userId, membershipId, permissions }),
         surfacePath("health", "/catalog/providers/tcgplayer?providerKey=tcgdex"),
       );
-      expect(body).toMatchObject({ operatorSession: true, operatorSessionActorKey: `${userId}:${membershipId}` });
+      expect(body.operatorSession).toBe(true);
+      expect(JSON.stringify(body)).not.toContain(membershipId);
       expect(JSON.stringify(body)).not.toContain("synthetic-grant-secret");
     }
   });
@@ -1048,7 +1062,7 @@ describe("Catalog primary workbench surface routes", () => {
         `/catalog/providers/${provider}?roleKey=platform-admin&userId=forged&membershipId=forged&providerKey=tcgplayer`,
       ),
     );
-    expect(body).toMatchObject({ operatorSession: false, operatorSessionActorKey: null });
+    expect(body.operatorSession).toBe(false);
   });
 
   it.each([
@@ -1078,15 +1092,11 @@ describe("Catalog primary workbench surface routes", () => {
       surfacePath("daily", `/catalog/integrations?providerKey=tcgdex&section=${section}`),
     );
     expect(body.readModel.flow.openStage).toBe(openStage);
-    expect(body.readModel.flow.openStageWithHeldPreview).toBe(openStage);
-    expect(body.readModel.flow.stages).toEqual(body.readModel.flow.stagesByOpenStage[openStage]);
-    for (const selected of ["run-sync", "review-changes", "create-items"]) {
-      expect(body.readModel.flow.stagesByOpenStage[selected].map((stage: { key: string }) => stage.key)).toEqual([
-        "run-sync",
-        "review-changes",
-        "create-items",
-      ]);
-    }
+    expect(body.readModel.flow.stages.map((stage: { key: string }) => stage.key)).toEqual([
+      "run-sync",
+      "review-changes",
+      "create-items",
+    ]);
     expect(services.listSourceObservations).toHaveBeenCalledTimes(1);
   });
 
@@ -1101,7 +1111,7 @@ describe("Catalog primary workbench surface routes", () => {
       surfacePath("daily", "/catalog/integrations"),
     );
     expect(body.readModel.dailyStatus).toEqual({ governance: null, health: "degraded" });
-    expect(body.readModel.flow.openStageWithHeldPreview).toBe("create-items");
+    expect(body.readModel.flow.openStage).toBe("review-changes");
     expect(body.readModel.readiness.freshness).not.toBe("fresh");
     expect(body.readModelFailures.length).toBeGreaterThan(0);
   });
@@ -1136,7 +1146,7 @@ describe("Catalog primary workbench surface routes", () => {
     });
 
     expect(body.readModelFailures).toEqual([]);
-    expect(body.readModel).toEqual(JSON.parse(JSON.stringify(expected)));
+    expect(body.readModel).toEqual(sentParts(surface as "governance" | "health", expected));
   });
 
   it("composes the daily surface the admin loader composed from the per-projection routes", async () => {
@@ -1171,7 +1181,7 @@ describe("Catalog primary workbench surface routes", () => {
     });
 
     expect(body.readModelFailures).toEqual([]);
-    expect(body.readModel).toEqual(JSON.parse(JSON.stringify(expected)));
+    expect(body.readModel).toEqual(sentParts("daily", expected));
     expect(services.listSourceObservations).not.toHaveBeenCalled();
   });
 
@@ -1550,7 +1560,7 @@ describe("Catalog primary workbench surface fail-soft projections", () => {
     const body = await getJson(app, surfacePath("daily", dailyLocation));
 
     expect(body.readModelFailures).toContain(failure);
-    expect(body.readModel.schemaVersion).toBeTruthy();
+    expect(body.readModel.routeContext.providerKey).toBe("tcgdex");
   });
 
   it("names failed provider profiles instead of reading them as empty", async () => {

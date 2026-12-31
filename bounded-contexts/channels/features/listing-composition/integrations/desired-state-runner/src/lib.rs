@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+pub mod awaiting;
 pub mod compose;
 pub mod link;
 pub mod outbound;
@@ -181,6 +182,8 @@ pub fn written_by(kind: &str) -> Option<&'static str> {
 }
 
 const LISTING_STREAM: &str = "marketplace.listing-";
+/// The event a listing is composed from for the first time.
+pub(crate) const CREATED: &str = "marketplace.listing.created";
 /// `CATALOG_ITEM_STREAM_PREFIX`.
 pub(crate) const CATALOG_ITEM_STREAM: &str = "catalog.item-";
 
@@ -192,7 +195,7 @@ pub fn work(row: &Fact) -> Result<Work, Stop> {
         kind if kind.starts_with("marketplace.listing.") => {
             let named = data.get("listingId").and_then(Value::as_str);
             Work::Listing(match named {
-                Some(listing) if kind == "marketplace.listing.created" => listing.into(),
+                Some(listing) if kind == CREATED => listing.into(),
                 // `streamId.replace` drops the first occurrence, wherever it is.
                 _ => row.stream.replacen(LISTING_STREAM, "", 1),
             })
@@ -201,8 +204,7 @@ pub fn work(row: &Fact) -> Result<Work, Stop> {
             Work::Account(id("accountId")?)
         }
         kind if kind.starts_with("catalog.catalog-item.") => {
-            let item = row.stream.strip_prefix(CATALOG_ITEM_STREAM);
-            Work::CatalogItem(item.ok_or(Stop::Poison)?.into())
+            Work::CatalogItem(of_stream(&row.stream, CATALOG_ITEM_STREAM)?.into())
         }
         "inventory.channel-stock-allocation.set" => Work::Allocation(id("inventoryItemId")?),
         "inventory.item.created" | "inventory.item.adjusted" | "inventory.hold.placed" => {
@@ -215,6 +217,11 @@ pub fn work(row: &Fact) -> Result<Work, Stop> {
         kind if kind.starts_with("channels.") => Work::Connection(id("connectionId")?),
         _ => Work::Nothing,
     })
+}
+
+/// `extractIdFromStreamId`.
+pub(crate) fn of_stream<'a>(stream: &'a str, prefix: &str) -> Result<&'a str, Stop> {
+    stream.strip_prefix(prefix).ok_or(Stop::Poison)
 }
 
 /// `String(value)` of a scalar. An object or an array would become text no
