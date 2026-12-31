@@ -130,11 +130,14 @@ export function registerListingPhotoViewTests() {
       const { server, writes } = listingApi();
       await withLocalMarketplace(page, server, async (origin) => {
         await page.goto(origin + listing);
-        const form = page.locator("form").filter({ has: page.getByRole("heading", { name: "Say what your photos show" }) });
+        const form = page
+          .locator("form")
+          .filter({ has: page.getByRole("heading", { name: "Say what your photos show" }) });
         const shows = form.getByLabel("What this photo shows");
         const error = "Another photo is chosen for the same view, so nothing was saved.";
         await expect(shows).toHaveCount(3);
-        for (const index of [0, 1, 2]) await expect(shows.nth(index).locator("option:checked")).toHaveText("Something else");
+        for (const index of [0, 1, 2])
+          await expect(shows.nth(index).locator("option:checked")).toHaveText("Something else");
         await fits(page);
 
         await shows.nth(0).selectOption({ label: "Front" });
