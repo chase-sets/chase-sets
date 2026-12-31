@@ -1619,17 +1619,17 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
       deferredAt: "2026-12-16T00:00:00.000Z",
     } as const;
 
-    async function arrangeReviewed(decision: typeof promote | typeof defer) {
-      const harness = createPersistenceHarness([primary, sibling]);
+    async function arrangeReviewed(decision: typeof promote | typeof defer, card = primary) {
+      const harness = createPersistenceHarness([card, sibling]);
       const runtime = createSourceObservationMergeCandidateRuntime({
         deps: harness.deps,
         profileVersions: staticCatalogProviderIntegrationProfileVersions,
       });
-      await recordSourceObservation(harness, primary);
+      await recordSourceObservation(harness, card);
       await recordSourceObservation(harness, sibling);
-      await runtime.persistCatalogMergeCandidatesFromObservations([primary, sibling], context);
+      await runtime.persistCatalogMergeCandidatesFromObservations([card, sibling], context);
       harness.project();
-      const reviewedId = oracleCandidates([primary])[0]!.candidateId;
+      const reviewedId = oracleCandidates([card])[0]!.candidateId;
       const siblingId = oracleCandidates([sibling])[0]!.candidateId;
       const reviewedStream = catalogMergeCandidateStreamId(reviewedId);
       await appendCandidateDecision(harness, reviewedStream, decision);
@@ -1672,6 +1672,92 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
       ).toMatchObject({ name: "Charizard ex (corrected)" });
       expect(candidateStreamIds(harness)).toHaveLength(2);
       expectNoDuplicateMembers(harness);
+    });
+
+    describe("and names a marketplace product", () => {
+      const product = { providerKey: "tcgplayer", externalKey: "product:foil-only" };
+      const itemId = "cat_synthetic_finish";
+      const withProducts = (row: typeof primary, ...references: (typeof product)[]) => ({
+        ...row,
+        source_record_hash: `${row.source_record_hash}-${references.length}`,
+        normalized: { ...pokemonFacts(row), externalCatalogItemReferences: references },
+      });
+      async function arrangeOnItem() {
+        const arranged = await arrangeReviewed(promote, withProducts(primary));
+        const { harness, reviewedId, reviewedStream } = arranged;
+        const { snapshot } = harness.states().find((state) => state.id === reviewedId)!;
+        const planFingerprint = `sha256:${"a".repeat(64)}`;
+        const work = { approvalVersion: 1, jobId: "job_synthetic", unitId: "unit_synthetic", catalogItemId: itemId };
+        await appendCandidateDecision(harness, reviewedStream, {
+          type: "PlanCatalogMergeCandidatePromotion",
+          plan: {
+            ...work,
+            mode: "create",
+            targetBaseline: { streamVersion: 0, status: null },
+            identityFingerprint: snapshot!.identityFingerprint,
+            membership: snapshot!.membership,
+            profiles: [
+              {
+                providerKey: primary.provider_key,
+                profileKey: primary.source_profile_key,
+                profileVersion: primary.source_profile_version,
+              },
+            ],
+            catalogMapping: { fields: [{ fieldPath: "catalogItem.cardVariant", fieldId: "card-variant" }] },
+            referenceRecordIds: {},
+            assetPlan: null,
+            commands: [{ type: "CreateCatalogItem" }],
+            planFingerprint,
+          } as never,
+          plannedAt: "2026-12-16T00:00:01.000Z",
+        });
+        await appendCandidateDecision(harness, reviewedStream, {
+          type: "RecordCatalogMergeCandidatePromotionApplied",
+          application: { ...work, appliedMode: "create", planFingerprint },
+          appliedAt: "2026-12-16T00:00:02.000Z",
+        });
+        harness.project();
+        let version = 0;
+        async function setFinish(value: string) {
+          await harness.deps.eventStore.appendToStream({
+            streamId: `catalog.item-${itemId}`,
+            expectedVersion: version,
+            context,
+            events: [
+              { eventType: "catalog.catalog-item.field-value-set", payload: { fieldId: "card-variant", value } },
+            ],
+          });
+          version += 1;
+        }
+        await setFinish(pokemonFacts(primary).cardVariantLabel);
+        const linkedBy = async (row: typeof primary) =>
+          (await arranged.reimport([row, renamedSibling])).reviewedCatalogItemReferenceRefreshes;
+        return { reviewedId, setFinish, linkedBy };
+      }
+      const linked = (candidateId: string) => [{ candidateId, catalogItemId: itemId, references: [product] }];
+
+      it("links it only once the Catalog Item has that finish", async () => {
+        const { reviewedId, setFinish, linkedBy } = await arrangeOnItem();
+        const foilOnly = withProducts(reKeyed, product);
+        expect(await linkedBy(foilOnly)).toEqual([]);
+        await setFinish("Holofoil");
+        expect(await linkedBy(foilOnly)).toEqual(linked(reviewedId));
+      });
+
+      it("does not link it to an Item whose finish an operator chose", async () => {
+        const { setFinish, linkedBy } = await arrangeOnItem();
+        await setFinish("Cosmos Foil");
+        expect(await linkedBy(withProducts(reKeyed, product))).toEqual([]);
+      });
+
+      it("does not link the approved finish's product while the Item is corrected to another", async () => {
+        const { reviewedId, setFinish, linkedBy } = await arrangeOnItem();
+        await setFinish("Holofoil");
+        const standard = withProducts({ ...primary, sync_run_id: "job_sync_2" }, product);
+        expect(await linkedBy(standard)).toEqual([]);
+        await setFinish(pokemonFacts(primary).cardVariantLabel);
+        expect(await linkedBy(standard)).toEqual(linked(reviewedId));
+      });
     });
 
     it("leaves out a new record of the finish the reviewed card holds, and says so", async () => {
