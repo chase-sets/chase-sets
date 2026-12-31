@@ -67,6 +67,13 @@ const disputed: Event = [
   },
 ];
 
+/** What a payout of 12.21 and its fee took out of the wallet, or what puts it back. */
+const paid = (direction: "credit" | "debit", from = 1): readonly Event[] => [
+  entry(from, direction, "12.21", { kind: "payout", payoutId: id("pyo", 1) }),
+  entry(from + 1, direction, "0.29", { kind: "payout-fee", payoutId: id("pyo", 1) }),
+];
+const sold = entry(9, "credit", "12.50");
+
 /** An account's wallet is what these events say, whatever it was before. */
 async function holds({ databases }: Bench, of: string, events: readonly Event[]) {
   const streamId = `settlement.wallet-${of}`;
@@ -145,8 +152,37 @@ export async function ended(bench: Bench) {
   await same(bench, "closed while the wallet cannot be read", 503, close(own, undefined, "owner"));
   await everywhere(`ALTER TABLE ${away}_away RENAME TO ${away}`);
 
+  // A payout has left the balance: without a page, with one that says where it is, and once it is put back.
+  const page = async (accountId: string, status: string) => {
+    await everywhere("DELETE FROM settlement_payout_pages");
+    for (const side of sides)
+      await insert(databases.on(side, "settlement"), "settlement_payout_pages", {
+        payout_id: id("pyo", 1),
+        account_id: accountId,
+        amount: "12.21",
+        currency_code: "usd",
+        status,
+        requested_at: when,
+        updated_at: when,
+      });
+  };
+  const onItsWay =
+    "closed yet. A payout is still on its way to the bank. The account can be closed once it has arrived.";
+  await holds(bench, own, [opened, sold, ...paid("debit")]);
+  await said("closed over a payout without a page", "owner", undefined, [`${onItsWay}"`]);
+  await page(own, "in-transit");
+  await said("closed over a payout on its way", "owner", undefined, [`${onItsWay}"`]);
+  await said("closed over a payout on its way, by staff", staff, why("seller-requested"), [onItsWay]);
+  await page(own, "failed");
+  await said("closed over a payout that failed", "owner", undefined, [
+    "closed yet. A payment, refund or dispute isn't",
+  ]);
+  await holds(bench, own, [opened, sold, ...paid("debit"), ...paid("credit", 3)]);
+  await said("closed over a payout that is put back", "owner", undefined, ["yet. The wallet has $12.50 from sales"]);
+
   const [empty, spent, owing, left] = [id("acc", 330), id("acc", 331), id("acc", 332), id("acc", 333)];
-  for (const accountId of [empty, spent, owing, left]) {
+  const arrived = id("acc", 334);
+  for (const accountId of [empty, spent, owing, left, arrived]) {
     const made = does(bench, all, { accountId, name: "", accountType: "personal", displayName: "Closing" });
     await same(bench, `${accountId} is made`, 201, made, { version: 1, is: "active" });
   }
@@ -169,6 +205,10 @@ export async function ended(bench: Bench) {
   await same(bench, "suspended first", 200, does(bench, `${one(spent)}/suspend`), suspended, "back");
   await same(bench, "a suspended account whose wallet is empty", 200, close(spent, {}), closed(3), "back");
 
+  await holds(bench, arrived, [opened, sold, ...paid("debit")]);
+  await page(arrived, "completed");
+  await same(bench, "an account whose payout arrived, closed", 200, close(arrived), closed(2));
+
   await holds(bench, owing, [opened, entry(1, "debit", "3.00", { kind: "refund" })]);
   const reference = { kind: "support-request", supportRequestId: id("sup", 6) };
   await relied(bench, `account/${owing}`);
@@ -185,5 +225,5 @@ export async function ended(bench: Bench) {
   await same(bench, "closed for enforcement without a look at the wallet", 200, broken, closed(2), "back");
   await everywhere(`ALTER TABLE ${away}_away RENAME TO ${away}`);
   await bench.sync();
-  for (const of of [empty, spent, owing, left]) await compare.same(`${of} after all`, 200, at(one(of), staff));
+  for (const of of [empty, spent, owing, left, arrived]) await compare.same(`${of} after all`, 200, at(one(of), staff));
 }
