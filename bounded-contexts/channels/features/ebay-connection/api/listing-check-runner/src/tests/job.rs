@@ -88,9 +88,9 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
     );
     assert_eq!((budget::APP_CALLS, budget::CALLS), (2000, 33));
     assert_eq!(budget::WINDOW_SECONDS, 24.0 * 60.0 * 60.0);
-    assert_eq!(spent(1967, 11, 12), None);
-    assert_eq!(spent(1967, 12, 12), Some(Spent::Seller));
-    assert_eq!(spent(1968, 12, 12), Some(Spent::App));
+    assert_eq!(spent(1967, 33, 11, 12), None);
+    assert_eq!(spent(1967, 33, 12, 12), Some(Spent::Seller));
+    assert_eq!(spent(1968, 33, 12, 12), Some(Spent::App));
 }
 
 #[test]

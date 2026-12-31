@@ -64,6 +64,7 @@ discovery-projections = [
     "dep:chase-sets-channels-ebay-listing-check-runner",
     "dep:chase-sets-channels-ebay-listing-comparison-runner",
     "dep:chase-sets-channels-ebay-listing-label-runner",
+    "dep:chase-sets-channels-ebay-listing-photos-runner",
     "dep:chase-sets-channels-ebay-listing-stock-runner",
     "dep:chase-sets-channels-ebay-orders-runner",
     "dep:chase-sets-channels-ebay-receipt-expiry-runner",
@@ -359,6 +360,7 @@ chase-sets-channels-ebay-deletion-consumer-runner = { path = "../../../bounded-c
 chase-sets-channels-ebay-listing-check-runner = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/listing-check-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-listing-comparison-runner = { path = "../../../bounded-contexts/channels/features/ebay-publication/api/listing-comparison-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-listing-label-runner = { path = "../../../bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner", features = ["native-postgres"], optional = true }
+chase-sets-channels-ebay-listing-photos-runner = { path = "../../../bounded-contexts/channels/features/ebay-listing-photos/api/listing-photos-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-listing-stock-runner = { path = "../../../bounded-contexts/channels/features/ebay-listing-stock/api/listing-stock-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-orders-runner = { path = "../../../bounded-contexts/channels/features/ebay-orders/api/orders-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-receipt-expiry-runner = { path = "../../../bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner", features = ["native-postgres"], optional = true }
