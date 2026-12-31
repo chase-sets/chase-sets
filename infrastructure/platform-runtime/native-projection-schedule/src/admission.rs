@@ -156,7 +156,8 @@ impl<'a, L: Leases> Admission<'a, L> {
             if !turn.beside || self.join().await {
                 break turn;
             }
-            // Nobody else comes in either, so it is first in line for the lease of its own.
+            // Nobody else comes in either. It keeps its place, behind a job that has waited
+            // longer, and takes the lease itself when its turn comes.
             self.places.open(false);
         };
         let took = !turn.beside;
@@ -349,6 +350,9 @@ impl<'a, L: Leases> Admission<'a, L> {
 #[cfg(test)]
 #[path = "beside_tests.rs"]
 mod beside_tests;
+#[cfg(test)]
+#[path = "jobs_tests.rs"]
+mod jobs_tests;
 #[cfg(test)]
 #[path = "admission_tests.rs"]
 mod tests;
