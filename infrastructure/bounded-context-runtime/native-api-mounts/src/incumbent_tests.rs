@@ -157,7 +157,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function findPendingProjectionFreshness(",
                 "\nfunction recordReadConsistencyAudit(",
             ),
-            0x5272_57de_d6d8_0b05,
+            0xadb9_40b4_410f_d6fb,
         ),
         (
             part(API_MOUNTS, "function createRouteTuningMatcher(", "\n}\n"),

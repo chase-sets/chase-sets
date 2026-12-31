@@ -19,6 +19,7 @@ import type { DiscoveryItemsServices } from "../support/item-support/runtime";
 function buildItems(overrides: Partial<DiscoveryItemsServices> = {}): DiscoveryItemsServices {
   return {
     market: {} as DiscoveryItemsServices["market"],
+    cardSets: {} as DiscoveryItemsServices["cardSets"],
     search: {
       suggestItems: vi.fn(async () => []),
       searchItems: vi.fn(async () => ({

@@ -383,7 +383,7 @@ export class Comparison {
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
         const [one, other] = [left, right].map((value) => {
-          const text = header === "location" ? place(value) : headerText(header, value);
+          const text = headerText(header, header === "location" ? place(value) : value);
           return counts ? counted(header, text) : text;
         });
         const difference = this.twins.difference(one!, other!);

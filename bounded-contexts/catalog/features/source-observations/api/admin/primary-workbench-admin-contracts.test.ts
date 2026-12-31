@@ -10,9 +10,7 @@ import {
   catalogPrimaryWorkbenchActions,
   catalogPrimaryWorkbenchBlockers,
   catalogPrimaryWorkbenchContractVersion,
-  catalogPrimaryWorkbenchDeploySkewPolicies,
   catalogPrimaryWorkbenchDownstreamContracts,
-  catalogPrimaryWorkbenchInstrumentationDimensions,
   catalogPrimaryWorkbenchProviderTransportCategories,
   catalogPrimaryWorkbenchRetirementPolicy,
   catalogPrimaryWorkbenchSections,
@@ -29,7 +27,6 @@ import type {
   CatalogPrimaryWorkbenchActionReadModel,
   CatalogPrimaryWorkbenchPromotionCommandPreview,
   CatalogPrimaryWorkbenchSecurityPrivacyReadModel,
-  CatalogPrimaryWorkbenchInstrumentationReadModel,
   CatalogPrimaryWorkbenchActionState,
   CatalogPrimaryWorkbenchCommandKey,
   CatalogPrimaryWorkbenchCopyKey,
@@ -41,8 +38,6 @@ import type {
   CatalogPrimaryWorkbenchInstrumentationDimension,
   CatalogPrimaryWorkbenchSectionContract,
   CatalogPrimaryWorkbenchBlockerContract,
-  CatalogPrimaryWorkbenchDeploySkewMode,
-  CatalogPrimaryWorkbenchDeploySkewPolicy,
   CatalogPrimaryWorkbenchDownstreamContract,
   CatalogPrimaryWorkbenchDownstreamIssueKey,
   CatalogPrimaryWorkbenchRetirementPolicy,
@@ -83,7 +78,6 @@ import type {
   CatalogPrimaryWorkbenchPromotionIdentityDiagnostic,
   CatalogPrimaryWorkbenchPromotionOutcomeCountKey,
   CatalogPrimaryWorkbenchPromotionPreviewReadModel,
-  CatalogPrimaryWorkbenchPromotionProfileSemantics,
   CatalogPrimaryWorkbenchPromotionResultReadModel,
   CatalogPrimaryWorkbenchPromotionScopeKind,
   CatalogPrimaryWorkbenchPromotionStaleProtectionKey,
@@ -98,10 +92,8 @@ import type {
   CatalogPrimaryWorkbenchProfileCloneDraftReadModel,
   CatalogPrimaryWorkbenchProfileImmutableFact,
   CatalogPrimaryWorkbenchProfileImmutableFactKey,
-  CatalogPrimaryWorkbenchProfileImportScopeControl,
   CatalogPrimaryWorkbenchProfileLifecycleRestriction,
   CatalogPrimaryWorkbenchProfileLifecycleRestrictionCode,
-  CatalogPrimaryWorkbenchProfileMappingRow,
   CatalogPrimaryWorkbenchProfileOption,
   CatalogPrimaryWorkbenchProfileOptionQueryDetail,
   CatalogPrimaryWorkbenchProfileOverview,
@@ -341,11 +333,6 @@ describe("Catalog primary workbench admin contracts", () => {
           promotionPreviewId: null,
           returnPath: "/catalog/integrations",
         },
-        deploySkew: catalogPrimaryWorkbenchDeploySkewPolicies[0],
-        instrumentation: {
-          dimensions: catalogPrimaryWorkbenchInstrumentationDimensions,
-          redactionSafe: true,
-        },
       }),
     ).toThrow("Primary workbench security/privacy fields are required and must fail closed when missing.");
     expect(() =>
@@ -374,75 +361,14 @@ describe("Catalog primary workbench admin contracts", () => {
           auditEvidenceUrl: null,
         },
         healthTriage: healthTriageFixture(),
-        deploySkew: catalogPrimaryWorkbenchDeploySkewPolicies[0],
         securityPrivacy: {
           redactionApplied: true,
           governedDataClasses: [],
           unsafeEvidenceBlocked: false,
           missingSecurityFieldsBlocker: "security-privacy-blocked",
-        },
-        instrumentation: {
-          dimensions: catalogPrimaryWorkbenchInstrumentationDimensions,
-          redactionSafe: true,
         },
       }),
     ).toThrow("Unknown primary workbench blocker category 'provider-is-sad' must fail closed.");
-    expect(() =>
-      validateCatalogPrimaryWorkbenchReadModelContract({
-        schemaVersion: catalogPrimaryWorkbenchContractVersion,
-        routeContext: {
-          section: "import-to-promotion",
-          providerKey: "tcgdex",
-          unitKey: "tcgdex:pokemon:single-card:source-observation-import",
-          importScope: "changed",
-          profileVersion: "2026.06.04",
-          sourceObservationFilters: {},
-          selectedObservationIds: [],
-          reviewOffset: null,
-          reviewLimit: null,
-          jobId: null,
-          promotionPreviewId: null,
-          returnPath: "/catalog/integrations",
-        },
-        deploySkew: catalogPrimaryWorkbenchDeploySkewPolicies[1],
-        securityPrivacy: {
-          redactionApplied: true,
-          governedDataClasses: [],
-          unsafeEvidenceBlocked: false,
-          missingSecurityFieldsBlocker: "security-privacy-blocked",
-        },
-        instrumentation: {
-          dimensions: catalogPrimaryWorkbenchInstrumentationDimensions,
-          redactionSafe: true,
-        },
-      }),
-    ).toThrow("Primary workbench deploy-skew policy is unsupported and must fail closed.");
-  });
-
-  it("defines fail-closed deploy-skew policy without legacy fallbacks", () => {
-    expect(catalogPrimaryWorkbenchDeploySkewPolicies).toEqual([
-      expect.objectContaining({ mode: "current", supported: true }),
-      expect.objectContaining({
-        mode: "old-ui-new-api",
-        supported: false,
-        failClosedBlocker: "deploy-skew-unsupported-version",
-      }),
-      expect.objectContaining({
-        mode: "new-ui-old-api",
-        supported: false,
-        failClosedBlocker: "deploy-skew-unsupported-version",
-      }),
-    ]);
-    expect(catalogPrimaryWorkbenchDeploySkewPolicies.flatMap((policy) => policy.forbiddenFallbacks)).toEqual(
-      expect.arrayContaining([
-        "legacy provider selector",
-        "retired admin module coupling",
-        "raw JSON broad patch",
-        "silent active-profile fallback",
-        "support-only legacy route",
-        "compatibility redirect",
-      ]),
-    );
   });
 
   it("defines retirement as complete removal across code, documentation, evidence, and operator surfaces", () => {
@@ -619,7 +545,6 @@ describe("Catalog primary workbench admin contracts", () => {
     expect(downstreamIssues).toEqual([
       "#1033",
       "#1034",
-      "#1035",
       "#1036",
       "#1037",
       "#1041",
@@ -658,26 +583,6 @@ describe("Catalog primary workbench admin contracts", () => {
       connectorSourceVersion: null,
       sourceMappingFingerprint: "sha256:mapping",
     } as const;
-    const savedFilters: CatalogPrimaryWorkbenchReadModel["sourceObservationReview"]["savedFilters"] = [
-      {
-        key: "ready-for-promotion",
-        label: "Eligible for promotion",
-        filters: { providerKey: "tcgdex" },
-        count: 1,
-      },
-      {
-        key: "new-observations",
-        label: "New observations",
-        filters: { providerKey: "tcgdex", status: "observed" },
-        count: 2,
-      },
-      {
-        key: "changed-since-last-pull",
-        label: "Changed observations",
-        filters: { providerKey: "tcgdex", status: "changed" },
-        count: 1,
-      },
-    ];
     const readModel = {
       schemaVersion: catalogPrimaryWorkbenchContractVersion,
       generatedAt: "2026-06-09T00:00:00.000Z",
@@ -1153,18 +1058,6 @@ describe("Catalog primary workbench admin contracts", () => {
           status: "planned",
           href: "/catalog/integrations?providerKey=tcgdex&profileVersion=2026.06.04&section=profile-work",
         },
-        availableProfiles: [
-          {
-            providerKey: "tcgdex",
-            profileKey: "tcgdex-pokemon-card",
-            profileVersion: "2026.06.04",
-            displayName: "TCGdex Pokemon cards",
-            lifecycle: "active",
-            active: true,
-            status: "planned",
-            href: "/catalog/integrations?providerKey=tcgdex&profileVersion=2026.06.04&section=profile-work",
-          },
-        ],
         returnToPrimaryHref:
           "/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex%3Apokemon%3Asingle-card%3Asource-observation-import&importScope=changed&profileVersion=2026.06.04&selectedObservationIds=obs_001&jobId=job_001&promotionPreviewId=preview_001&section=workbench&filter.status=changed",
         sectionGroups: [
@@ -1205,8 +1098,6 @@ describe("Catalog primary workbench admin contracts", () => {
               },
             ],
             optionQueries: [],
-            importScopeControls: [],
-            mappingRows: [],
             diagnostics: [],
             semanticChangeCount: 0,
             readinessCheckCount: 0,
@@ -1320,7 +1211,6 @@ describe("Catalog primary workbench admin contracts", () => {
               "/catalog/integrations?providerKey=tcgdex&jobId=job_001&section=source-observation-review",
             auditEvidenceUrl:
               "/catalog/integrations?section=evidence&providerKey=tcgdex&jobId=job_001&returnPath=%2Fcatalog%2Fintegrations%3FproviderKey%3Dtcgdex%26jobId%3Djob_001%26section%3Dworkbench",
-            observationLinks: ["obs_001"],
             result: null,
             blockers: [],
           },
@@ -1345,7 +1235,6 @@ describe("Catalog primary workbench admin contracts", () => {
           { key: "providerKey", label: "Provider", value: "tcgdex", serverApplied: true },
           { key: "status", label: "Status", value: "changed", serverApplied: true },
         ],
-        savedFilters,
         statusFilters: (["all", "observed", "eligible", "promoted", "rejected"] as const).map((value) => ({
           value,
           count: 1,
@@ -1360,11 +1249,6 @@ describe("Catalog primary workbench admin contracts", () => {
           previousCursor: null,
           previousHref: null,
           nextHref: null,
-        },
-        bulkSelection: {
-          selectedCount: 1,
-          eligibleSelectedCount: 1,
-          actions: ["observation.promote", "observation.reject", "observation.defer"],
         },
         rows: [
           {
@@ -1561,15 +1445,6 @@ describe("Catalog primary workbench admin contracts", () => {
           filterSummary: ["Provider: tcgdex", "Status: changed"],
           partialFailureMode: "per-observation",
         },
-        dispositions: {
-          eligible: 1,
-          skipped: 0,
-          blocked: 0,
-          conflicting: 0,
-          destructive: 0,
-          "stale-preview": 0,
-          "confirmation-required": 1,
-        },
         outcomeCounts: {
           eligible: 1,
           blocked: 0,
@@ -1589,30 +1464,6 @@ describe("Catalog primary workbench admin contracts", () => {
           rejectsWhenChanged: ["observations", "profile-version", "rollout-state", "permissions", "command-inputs"],
           staleReasons: [],
           overlappingActionBlockers: [],
-        },
-        reviewDecisions: {
-          reject: {
-            reasonRequired: true,
-            partialFailureMode: "failed-observations-remain-in-scope",
-            auditEvidenceRequired: true,
-          },
-          defer: {
-            stateChange: "keeps-observation-in-review",
-            returnsToReviewWhen: "next-provider-import-or-filter-reset",
-            auditEvidenceRequired: true,
-          },
-        },
-        profileWorkflows: {
-          reapply: {
-            profileSemantics: "current-active-profile",
-            target: "promoted-observations",
-            profileVersion: "2026.06.04",
-          },
-          replay: {
-            profileSemantics: "original-source-profile-version",
-            target: "source-observation-evidence",
-            profileVersion: "2026.06.04",
-          },
         },
         blockers: [],
       },
@@ -1650,24 +1501,17 @@ describe("Catalog primary workbench admin contracts", () => {
         ],
       },
       dailyStatus: { governance: null, health: "degraded" },
-      deploySkew: catalogPrimaryWorkbenchDeploySkewPolicies[0],
       securityPrivacy: {
         redactionApplied: true,
         governedDataClasses: ["audit-evidence", "dry-run-output-evidence"],
         unsafeEvidenceBlocked: false,
         missingSecurityFieldsBlocker: "security-privacy-blocked",
       },
-      instrumentation: {
-        dimensions: catalogPrimaryWorkbenchInstrumentationDimensions,
-        redactionSafe: true,
-      },
     } satisfies CatalogPrimaryWorkbenchReadModel;
 
     validateCatalogPrimaryWorkbenchReadModelContract(readModel);
 
     expect(readModel.readiness.providerTransport).toEqual(["rate-limit", "partial-data"]);
-    expect(readModel.promotionPreview.dispositions["confirmation-required"]).toBe(1);
-    expect(readModel.instrumentation.dimensions).toContain("route_context_preserved");
 
     const unsafeObservabilityLinkModel = structuredClone(readModel) as unknown as {
       governanceControls: {
@@ -1693,7 +1537,6 @@ describe("Catalog primary workbench admin contracts", () => {
     for (const flow of [
       undefined,
       { ...base.flow, openStage: "legacy" },
-      { ...base.flow, stagesByOpenStage: {} },
       { ...base.flow, stages: [{ key: "run-sync", state: "legacy" }] },
     ]) {
       expect(() =>
@@ -1897,7 +1740,7 @@ describe("Catalog primary workbench admin contracts", () => {
         ),
       ),
     );
-    expect(functionOwners.size).toBe(27);
+    expect(functionOwners.size).toBe(26);
 
     const facadeSource = readAdminSource(facadeFile);
     expect(facadeSource).not.toMatch(/^export\s*\*/m);
@@ -1910,8 +1753,8 @@ describe("Catalog primary workbench admin contracts", () => {
         .trim(),
     ).toBe("");
     const reexports = facadeReexports(facadeSource);
-    expect(reexports.filter((entry) => !entry.typeOnly).flatMap((entry) => entry.names)).toHaveLength(13);
-    expect(reexports.filter((entry) => entry.typeOnly).flatMap((entry) => entry.names)).toHaveLength(113);
+    expect(reexports.filter((entry) => !entry.typeOnly).flatMap((entry) => entry.names)).toHaveLength(12);
+    expect(reexports.filter((entry) => entry.typeOnly).flatMap((entry) => entry.names)).toHaveLength(107);
     expect(
       reexports
         .flatMap(({ typeOnly, names, from }) => names.map((name) => `${typeOnly ? "type " : ""}${name} <- ${from}`))
@@ -1935,7 +1778,7 @@ describe("Catalog primary workbench admin contracts", () => {
       }
     }
     expect(thrownMessages).toEqual(baselineThrownMessages);
-    expect(Object.values(baselineThrownMessages).flat()).toHaveLength(182);
+    expect(Object.values(baselineThrownMessages).flat()).toHaveLength(169);
     expect(Object.values(baselineThrownMessages).filter((messages) => messages.length > 0)).toHaveLength(19);
 
     // The base composite omits only the optional promotion result, which the composer accepts.
@@ -2069,7 +1912,7 @@ describe("Catalog primary workbench admin contracts", () => {
     const runtimeKeys = workbenchOwners()
       .flatMap((owner) => workbenchOwnerCensus[owner].values)
       .sort();
-    expect(runtimeKeys).toHaveLength(13);
+    expect(runtimeKeys).toHaveLength(12);
     expect(Object.keys(workbenchFacade).sort()).toEqual(runtimeKeys);
     expect(Object.keys(outerWorkbenchFacade).sort()).toEqual(runtimeKeys);
 
@@ -3152,9 +2995,7 @@ function dailyFlowFixture(): CatalogPrimaryWorkbenchReadModel["flow"] {
   ];
   return {
     openStage: "review-changes",
-    openStageWithHeldPreview: "create-items",
     stages,
-    stagesByOpenStage: { "run-sync": stages, "review-changes": stages, "create-items": stages },
   };
 }
 
@@ -3182,11 +3023,6 @@ function minimalWorkbenchComposite(): Partial<CatalogPrimaryWorkbenchReadModel> 
       governedDataClasses: [],
       unsafeEvidenceBlocked: false,
       missingSecurityFieldsBlocker: "security-privacy-blocked",
-    },
-    deploySkew: catalogPrimaryWorkbenchDeploySkewPolicies[0],
-    instrumentation: {
-      dimensions: catalogPrimaryWorkbenchInstrumentationDimensions,
-      redactionSafe: true,
     },
     healthTriage: healthTriageFixture(),
     importJobs: { jobs: [] },
@@ -3227,14 +3063,6 @@ function minimalWorkbenchComposite(): Partial<CatalogPrimaryWorkbenchReadModel> 
         rejectsWhenChanged: ["observations", "profile-version", "rollout-state", "permissions", "command-inputs"],
         overlappingActionBlockers: [],
       },
-      reviewDecisions: {
-        reject: { reasonRequired: true },
-        defer: { stateChange: "keeps-observation-in-review" },
-      },
-      profileWorkflows: {
-        reapply: { profileSemantics: "current-active-profile" },
-        replay: { profileSemantics: "original-source-profile-version" },
-      },
     },
     profileAuthoring: {
       status: "missing-profile",
@@ -3267,7 +3095,6 @@ const workbenchOwnerCensus: Readonly<Record<WorkbenchOwner, WorkbenchOwnerCensus
       "CatalogPrimaryWorkbenchFlowReadModel",
       "CatalogPrimaryWorkbenchDailyStatusReadModel",
       "CatalogPrimaryWorkbenchSecurityPrivacyReadModel",
-      "CatalogPrimaryWorkbenchInstrumentationReadModel",
       "CatalogPrimaryWorkbenchActionState",
       "CatalogPrimaryWorkbenchBlockerCategory",
       "CatalogPrimaryWorkbenchCommandKey",
@@ -3294,8 +3121,6 @@ const workbenchOwnerCensus: Readonly<Record<WorkbenchOwner, WorkbenchOwnerCensus
     types: [
       "CatalogPrimaryWorkbenchSectionContract",
       "CatalogPrimaryWorkbenchBlockerContract",
-      "CatalogPrimaryWorkbenchDeploySkewMode",
-      "CatalogPrimaryWorkbenchDeploySkewPolicy",
       "CatalogPrimaryWorkbenchDownstreamContract",
       "CatalogPrimaryWorkbenchDownstreamIssueKey",
       "CatalogPrimaryWorkbenchRetirementPolicy",
@@ -3304,12 +3129,11 @@ const workbenchOwnerCensus: Readonly<Record<WorkbenchOwner, WorkbenchOwnerCensus
       "catalogPrimaryWorkbenchSections",
       "catalogPrimaryWorkbenchActions",
       "catalogPrimaryWorkbenchBlockers",
-      "catalogPrimaryWorkbenchDeploySkewPolicies",
       "catalogPrimaryWorkbenchDownstreamContracts",
       "catalogPrimaryWorkbenchInstrumentationDimensions",
       "catalogPrimaryWorkbenchRetirementPolicy",
     ],
-    functions: ["section", "action", "blocker", "deploySkew", "downstream"],
+    functions: ["section", "action", "blocker", "downstream"],
     siblingExports: [],
   },
   "selection-contracts": {
@@ -3373,7 +3197,6 @@ const workbenchOwnerCensus: Readonly<Record<WorkbenchOwner, WorkbenchOwnerCensus
       "CatalogPrimaryWorkbenchPromotionIdentityDiagnostic",
       "CatalogPrimaryWorkbenchPromotionOutcomeCountKey",
       "CatalogPrimaryWorkbenchPromotionPreviewReadModel",
-      "CatalogPrimaryWorkbenchPromotionProfileSemantics",
       "CatalogPrimaryWorkbenchPromotionResultReadModel",
       "CatalogPrimaryWorkbenchPromotionScopeKind",
       "CatalogPrimaryWorkbenchPromotionStaleProtectionKey",
@@ -3405,10 +3228,8 @@ const workbenchOwnerCensus: Readonly<Record<WorkbenchOwner, WorkbenchOwnerCensus
       "CatalogPrimaryWorkbenchProfileCloneDraftReadModel",
       "CatalogPrimaryWorkbenchProfileImmutableFact",
       "CatalogPrimaryWorkbenchProfileImmutableFactKey",
-      "CatalogPrimaryWorkbenchProfileImportScopeControl",
       "CatalogPrimaryWorkbenchProfileLifecycleRestriction",
       "CatalogPrimaryWorkbenchProfileLifecycleRestrictionCode",
-      "CatalogPrimaryWorkbenchProfileMappingRow",
       "CatalogPrimaryWorkbenchProfileOption",
       "CatalogPrimaryWorkbenchProfileOptionQueryDetail",
       "CatalogPrimaryWorkbenchProfileOverview",
@@ -3592,15 +3413,9 @@ const baselineThrownMessages: Readonly<Record<string, readonly string[]>> = {
     "Primary workbench profile section ${workspace.sectionKey} must expose guided controls.",
     "Primary workbench profile section ${workspace.sectionKey} must not expose raw JSON controls.",
     "Primary workbench profile section ${workspace.sectionKey} option-query details are required.",
-    "Primary workbench profile section ${workspace.sectionKey} import-scope controls are required.",
-    "Primary workbench profile section ${workspace.sectionKey} mapping rows are required.",
     "Primary workbench profile section ${workspace.sectionKey} option queries must expose canonical query metadata.",
     "Primary workbench profile section ${workspace.sectionKey} option queries must expose output mappings.",
     "Primary workbench profile section ${workspace.sectionKey} option-query cache state must be explainable.",
-    "Primary workbench profile section ${workspace.sectionKey} import-scope controls must name the scope.",
-    "Primary workbench profile section ${workspace.sectionKey} unavailable import scopes need a reason.",
-    "Primary workbench profile section ${workspace.sectionKey} mapping rows must expose row metadata.",
-    "Primary workbench profile section ${workspace.sectionKey} mapping rows must support diagnostics and long paths.",
     "Primary workbench profile section ${workspace.sectionKey} stale state must be explicit.",
     "Primary workbench profile section ${workspace.sectionKey} save outcome must be explicit.",
   ],
@@ -3615,10 +3430,6 @@ const baselineThrownMessages: Readonly<Record<string, readonly string[]>> = {
     "Primary workbench promotion outcome count '${key}' is required.",
     "Primary workbench promotion execution safeguards must include idempotency and double-submit protection.",
     "Primary workbench promotion execution must reject stale ${staleProtection} previews.",
-    "Primary workbench rejection decisions must require a reason.",
-    "Primary workbench defer decisions must preserve review return semantics.",
-    "Primary workbench reapply must use current active profile semantics.",
-    "Primary workbench replay must use original source profile version semantics.",
   ],
   assertPrimaryWorkbenchPromotionResult: [
     "Primary workbench promotion results require durable outcome identity and timing.",
@@ -3675,7 +3486,6 @@ const baselineThrownMessages: Readonly<Record<string, readonly string[]>> = {
     "Primary workbench validation readiness must not expose raw JSON workflow copy.",
   ],
   blocker: [],
-  deploySkew: [],
   downstream: [],
   isSafePrimaryWorkbenchObservabilityLink: [],
   isSafePrimaryWorkbenchReturnPath: [],
@@ -3684,9 +3494,6 @@ const baselineThrownMessages: Readonly<Record<string, readonly string[]>> = {
     "Primary workbench schema version mismatch must fail closed.",
     "Primary workbench route context is required for context preservation.",
     "Primary workbench security/privacy fields are required and must fail closed when missing.",
-    "Primary workbench deploy-skew policy is required.",
-    "Primary workbench deploy-skew policy is unsupported and must fail closed.",
-    "Primary workbench instrumentation must be redaction-safe.",
     "Primary workbench daily flow answers must be complete and valid.",
     "Primary workbench daily status answers must be complete and valid.",
     "Primary workbench review navigation answers must be complete and safe.",

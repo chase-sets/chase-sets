@@ -643,6 +643,7 @@ describe("TCGdex client", () => {
       variantsDetailed?: readonly unknown[];
       localId?: string;
       image?: string;
+      officialCardCount?: number;
     }) => {
       const localId = input.localId ?? "45";
       const card = {
@@ -652,13 +653,13 @@ describe("TCGdex client", () => {
         name: "Rhydon",
         category: "Pokemon",
         rarity: input.rarity,
-        set: { id: input.setId, name: input.setId },
+        set: { id: input.setId, name: input.setId, cardCount: { official: input.officialCardCount } },
         variants: input.variants,
         variants_detailed: input.variantsDetailed,
       };
       const responses = new Map<string, unknown>([
         [
-          `https://api.tcgdex.net/v2/en/sets/${input.setId}`,
+          `https://api.tcgdex.net/v2/en/sets/${input.setId.toLowerCase()}`,
           { id: input.setId, name: input.setId, cards: [{ id: card.id, localId: card.localId, name: card.name }] },
         ],
         [`https://api.tcgdex.net/v2/en/cards/${card.id}`, card],
@@ -692,6 +693,30 @@ describe("TCGdex client", () => {
 
       expect(rated?.normalized.rarity).toBe("Uncommon");
       expect(unrated?.normalized.rarity ?? null).toBeNull();
+    });
+
+    it.each([
+      ["S12a", "048", 172, "No rarity mark"],
+      ["tk-ex-latia", "1", 10, "No rarity mark"],
+      // Above the printed count, an ACE SPEC card, and a number that is not one of the count's.
+      ["SV8a", "207", 187, null],
+      ["SV7", "094", 102, null],
+      ["xy8", "146a", 162, null],
+      ["SV7", "094", undefined, null],
+    ])("never takes the word None as a rarity: %s %s of %s", async (setId, localId, officialCardCount, rarity) => {
+      const input = { setId, localId, officialCardCount, variants: { normal: true } };
+      const [observation] = await importCard({ ...input, rarity: "None" });
+
+      expect(observation?.normalized.rarity ?? null).toBe(rarity);
+      expect(observation?.sourcePayload).toMatchObject({ rarity: "None" });
+      // A rarity TCGdex names is kept, whatever the card's number.
+      expect((await importCard({ ...input, rarity: "Rare" }))[0]?.normalized.rarity).toBe("Rare");
+    });
+
+    it("gives a promo without a rarity the rarity Promo", async () => {
+      const [observation] = await importCard({ setId: "svp", rarity: "None", variants: { normal: true } });
+
+      expect(observation?.normalized.rarity).toBe("Promo");
     });
 
     it("leaves out a reverse foil from an expansion printed without them", async () => {

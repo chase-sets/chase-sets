@@ -17,7 +17,7 @@ import { ConnectorPairingError, type ConnectorAuthority, type ConnectorIdentity 
 import type { ConnectorPolicy } from "../domain/policy";
 import { decodeServedConnectorPolicy, deriveServedPolicyIdentity } from "../domain/served-policy-identity";
 import { recordConnectorHeartbeat } from "../read-model/liveness";
-import { changeDispatchWindow, historyReadLast } from "../read-model/dispatch-window";
+import { changeDispatchWindow, earlierPairingHoldsWindow, historyReadLast } from "../read-model/dispatch-window";
 import {
   assertConnectorClaim,
   assertConnectorInbound,
@@ -317,7 +317,17 @@ export function createConnectorTransport(
               ...(raisesWait ? { raisesWait } : {}),
               ...(salesFirst ? { unseenWaits: true } : {}),
             });
-      const capabilities = value.capabilities ?? [];
+      let capabilities = value.capabilities ?? [];
+      const isWriteBack = (kind: ConnectorClaimCapability) =>
+        kind === "tcgplayer-tracking-writeback" || kind === "tcgplayer-ship-without-tracking";
+      // A tracking update whose lease ends counts as possibly sent. One given out while the browser paired before still
+      // holds the window could end that way without ever starting, so it waits in the queue instead.
+      if (
+        reads &&
+        capabilities.some(isWriteBack) &&
+        (await earlierPairingHoldsWindow(deps.db, input.connectionId, admission.pairingId, now()))
+      )
+        capabilities = capabilities.filter((kind) => !isWriteBack(kind));
       let reservation = await reserve(
         ordersTurn
           ? capabilities.filter((kind) => kind !== "publish" && kind !== "update" && kind !== "tcgplayer-live-export")

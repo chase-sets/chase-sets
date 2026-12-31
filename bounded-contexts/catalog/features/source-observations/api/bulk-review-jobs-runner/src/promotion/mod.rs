@@ -1,11 +1,12 @@
 //! The promotion of a scope's approved merge candidates: each becomes one Catalog Item,
 //! or joins the one that is already its card. `promotion/catalog-merge-candidate-application.ts`.
 use chase_sets_projection_runner::js;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub mod aliases;
 pub mod apply;
 pub mod approval;
+pub mod artwork;
 pub mod author;
 pub mod binding;
 mod casing;
@@ -90,8 +91,36 @@ impl From<&str> for Refusal {
 pub struct Entry {
     pub kind: String,
     pub payload: Value,
-    /// The candidate whose later evidence corrected a value with it.
-    pub corrects: Option<String>,
+    /// Why an applied candidate added it.
+    pub corrects: Option<Correction>,
+}
+
+/// Why an applied candidate writes to its Item again: the later evidence of its own records, or the
+/// English print of its card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Correction {
+    pub candidate: String,
+    /// The observation of that print, its external key and the hash of its record.
+    pub english: Option<[String; 3]>,
+}
+
+impl Correction {
+    pub fn of(candidate: &str) -> Self {
+        Self {
+            candidate: candidate.to_owned(),
+            english: None,
+        }
+    }
+
+    pub fn metadata(&self) -> Value {
+        let mut metadata = json!({ "correctedByCandidateId": self.candidate });
+        if let Some([observation, external, hash]) = &self.english {
+            metadata["rarityFromEnglishObservationId"] = observation.as_str().into();
+            metadata["rarityFromEnglishExternalKey"] = external.as_str().into();
+            metadata["rarityFromEnglishRecordHash"] = hash.as_str().into();
+        }
+        metadata
+    }
 }
 
 /// `isDeepStrictEqual` of two values as they are stored: neither the order of members nor how a

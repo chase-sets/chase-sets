@@ -37,7 +37,7 @@ const inEvents = (milliseconds: number) => ago(milliseconds).replace("456Z", "Z"
 
 /** None of it may be logged. */
 const secrets: string[] = [];
-const password = () => {
+export const password = () => {
   const secret = `Joined ${randomBytes(18).toString("base64url")}`;
   secrets.push(secret);
   return secret;
@@ -57,7 +57,7 @@ type Invitation = Readonly<{ invitationId: string; token: string; email: string 
 
 let invitations = 700;
 /** Somebody is invited to an account of its own, and sent a link. */
-async function invite({ databases }: Bench, how: How = {}): Promise<Invitation> {
+export async function invite({ databases }: Bench, how: How = {}): Promise<Invitation> {
   const n = (invitations += 1);
   const { account = id("acc", 3_000 + n), email = `${ours}${n}@example.test`, role = "viewer" } = how;
   const invitationId = id("ivt", n);
@@ -84,7 +84,7 @@ async function invite({ databases }: Bench, how: How = {}): Promise<Invitation> 
 }
 
 /** Somebody whom Identity finds by their address. */
-async function known(bench: Bench, how: Parameters<typeof person>[1] = {}): Promise<Person> {
+export async function known(bench: Bench, how: Parameters<typeof person>[1] = {}): Promise<Person> {
   const who = await person(bench, how);
   for (const side of sides) {
     const db = bench.databases.on(side, "identity");
@@ -103,12 +103,17 @@ async function known(bench: Bench, how: Parameters<typeof person>[1] = {}): Prom
 type Headers = Readonly<Record<string, string>>;
 /** An attempt, as a page of ours sends it time and again until it is told what came of it. */
 type Attempt = Readonly<{ attemptId: string; body: (side: Side) => object; headers?: Headers }>;
-const by = ({ invitationId, token }: Invitation, secret: string, more: object = {}, headers?: Headers): Attempt => {
+export const by = (
+  { invitationId, token }: Invitation,
+  secret: string,
+  more: object = {},
+  headers?: Headers,
+): Attempt => {
   const attemptId = randomUUID();
   return { attemptId, body: () => ({ attemptId, invitationId, token, password: secret, ...more }), headers };
 };
 /** With a passkey the browser made for it. */
-async function byKey(bench: Bench, name: string, one: Invitation, email = one.email, making?: Making) {
+export async function byKey(bench: Bench, name: string, one: Invitation, email = one.email, making?: Making) {
   const passkey = newPasskey(false);
   secrets.push(passkey.external, passkey.key);
   const asking = post(bench, "/passkeys/challenge", { purpose: "passkey-register", email });
@@ -131,7 +136,7 @@ const send =
       body: body(side),
       headers: { "idempotency-key": attemptId, ...at, ...headers },
     });
-const accept = (bench: Bench, one: Attempt, at?: Headers) => send(bench, path, one, at);
+export const accept = (bench: Bench, one: Attempt, at?: Headers) => send(bench, path, one, at);
 
 /** How much of an attempt is stored. */
 async function went({ compare, databases }: Bench, name: string, { attemptId }: Attempt, wanted: number) {

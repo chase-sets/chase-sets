@@ -38,7 +38,14 @@ function mcpRequest(arguments_: Record<string, unknown>, requestActor: ResolvedA
   };
 }
 
-const emptyWallet = { currencyCode: "usd", available: "0.00", pending: "0.00", prepaid: "0.00", unfinished: false };
+const emptyWallet = {
+  currencyCode: "usd",
+  available: "0.00",
+  pending: "0.00",
+  prepaid: "0.00",
+  unfinished: false,
+  payoutUnderWay: false,
+};
 
 function services(): AccountServices {
   const commandHandler = vi.fn(async ({ command }: { command: { type: string } }) => ({

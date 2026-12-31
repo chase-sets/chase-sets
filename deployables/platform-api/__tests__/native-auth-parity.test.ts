@@ -18,6 +18,7 @@ const accepting = () => import("./native-parity/auth-accepting");
 const codes = () => import("./native-parity/auth-codes");
 const links = () => import("./native-parity/auth-links");
 const companies = () => import("./native-parity/auth-companies");
+const switchedOff = () => import("./native-parity/auth-switched-off");
 const guards = () => import("./native-parity/auth-guards");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
@@ -114,6 +115,10 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "another company": async () => (await companies()).anotherCompany,
   "logins that are lost": async () => (await companies()).lostLogins,
   "a host without a company's secret": async () => (await companies()).withoutASecret,
+  "a way that is switched off": async () => (await switchedOff()).lettingNobodyIn,
+  "adding a way that is switched off": async () => (await switchedOff()).addingOneAgain,
+  "a way that is switched off beside a passkey": async () => (await switchedOff()).besideAPasskey,
+  "whoever cannot be asked for": async () => (await switchedOff()).askedInVain,
   "agents whose end is recorded": async () => (await codes()).recordedEnds,
   "routes with a guard of their own": async () => (await guards()).guarded,
   "relayed requests": async () => (await changes()).relayed,
