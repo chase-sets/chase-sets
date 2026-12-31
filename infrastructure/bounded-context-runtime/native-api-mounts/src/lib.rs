@@ -159,7 +159,8 @@ pub struct Context {
     pub answers: fn(&Hosted) -> Arc<dyn Answers>,
 }
 
-/// A variable of the environment that a context's handlers read. None holds a secret.
+/// A variable of the environment that a context's handlers read. It may be a secret, so no
+/// value of one is logged or told.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Setting {
     pub name: &'static str,

@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 
 /// `remedyEffectKinds`, the order a remedy lists its effects in.
-const EFFECT_KINDS: [&str; 8] = [
+pub const EFFECT_KINDS: [&str; 8] = [
     "coverage-reservation",
     "return-label-available",
     "carrier-accepted",
