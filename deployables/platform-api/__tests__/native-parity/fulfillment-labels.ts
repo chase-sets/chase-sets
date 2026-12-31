@@ -603,31 +603,32 @@ export async function unfinished(bench: Bench) {
   }
 }
 
+const holds = "fulfillment_payment_dispute_holds";
+/** The buyer's bank disputes the payment of a shipment's order. */
+async function dispute({ databases }: Bench, n: number, state: "inquiry" | "open" | "won" | "lost", on: readonly Side[] = sides) {
+  for (const side of on)
+    await insert(databases.on(side, context), holds, {
+      provider_dispute_id: `parity-label-${n}`,
+      payment_id: id("pay", n),
+      order_ids: `{${id("ord", n)}}`,
+      state,
+      amount: "12.00",
+      disputed_at: state === "inquiry" ? null : ago(day),
+      reported_at: ago(day),
+      ended_at: state === "won" || state === "lost" ? ago(0) : null,
+    });
+}
+const isWon = (bench: Bench, n: number) =>
+  everywhere(bench, `UPDATE ${holds} SET state = 'won', ended_at = now() WHERE provider_dispute_id = $1`, [
+    `parity-label-${n}`,
+  ]);
+
 /** Orders whose buyer's bank disputed the payment. No label is bought for one, and one it has may be given back. */
 export async function disputed(bench: Bench) {
-  const { compare, databases } = bench;
-  const dispute = async (n: number, state: "inquiry" | "open" | "won" | "lost") => {
-    for (const side of sides)
-      await insert(databases.on(side, context), "fulfillment_payment_dispute_holds", {
-        provider_dispute_id: `parity-label-${n}`,
-        payment_id: id("pay", n),
-        order_ids: `{${id("ord", n)}}`,
-        state,
-        amount: "12.00",
-        disputed_at: state === "inquiry" ? null : ago(day),
-        reported_at: ago(day),
-        ended_at: state === "won" || state === "lost" ? ago(0) : null,
-      });
-  };
-  const ends = (n: number) =>
-    everywhere(
-      bench,
-      "UPDATE fulfillment_payment_dispute_holds SET state = 'won', ended_at = now() WHERE provider_dispute_id = $1",
-      [`parity-label-${n}`],
-    );
+  const { compare } = bench;
   for (const state of ["open", "lost"] as const) {
     const n = await ready(bench);
-    await dispute(n, state);
+    await dispute(bench, n, state);
     const request = buy(bench, n);
     for (const door of doors) {
       const { native } = await compare.same(`a label for an order that is ${state}`, 409, request, { door });
@@ -636,23 +637,23 @@ export async function disputed(bench: Bench) {
     askedFor(bench, `a label for an order that is ${state}`, []);
     // What is wrong with the request itself is told first.
     await compare.same(`another sender for an order that is ${state}`, 400, buy(bench, n, addressed("sender")));
-    await ends(n);
+    await isWon(bench, n);
     await compare.same(`a label for an order that was ${state} and won`, 200, request);
     askedFor(bench, `a label for an order that was ${state} and won`, all);
   }
   const asked = await ready(bench);
-  await dispute(asked, "inquiry");
+  await dispute(bench, asked, "inquiry");
   const early = buy(bench, asked);
   await compare.same("a label for an order the bank asks about", 200, early);
   askedFor(bench, "a label for an order the bank asks about", all);
   await everywhere(
     bench,
-    "UPDATE fulfillment_payment_dispute_holds SET state = 'open', disputed_at = now() WHERE provider_dispute_id = $1",
+    `UPDATE ${holds} SET state = 'open', disputed_at = now() WHERE provider_dispute_id = $1`,
     [`parity-label-${asked}`],
   );
   await again(bench, "a label that was bought before the dispute", 200, early);
   const kept = await sold(bench);
-  await dispute(kept, "open");
+  await dispute(bench, kept, "open");
   await compare.same("a label that is given back during a dispute", 200, giveBack(bench, kept));
   looked(bench);
 }
@@ -839,6 +840,70 @@ export async function cut(bench: Bench) {
     const left = what === "purchase" ? buy(bench, other) : giveBack(bench, other);
     await leaves(bench, moved("provider-succeeded"), left, 1);
     looked(bench);
+  }
+}
+
+/** An order is held, or cannot be looked at, once its purchase is stored. The native host then asks no carrier. */
+export async function overtaken(bench: Bench) {
+  const { compare, databases, carriers } = bench;
+  const native = databases.on("native", context);
+  const asks = () => JSON.stringify(carriers!.native.asked().map(({ act }) => act));
+  for (const [name, begins, ends, status, reason, word, later] of [
+    [
+      "a dispute that came after the purchase was stored",
+      (n: number) => dispute(bench, n, "open", ["native"]),
+      (n: number) => isWon(bench, n),
+      409,
+      "payment-disputed",
+      "payment_disputed",
+      "payment was disputed first",
+    ],
+    [
+      "a dispute nobody could look for after the purchase was stored",
+      () => native.query(`ALTER TABLE ${holds} RENAME TO parity_away`),
+      () => native.query(`ALTER TABLE parity_away RENAME TO ${holds}`),
+      400,
+      null,
+      "on our side",
+      "before it reached the carrier",
+    ],
+  ] as const) {
+    const n = await ready(bench);
+    const request = buy(bench, n);
+    const own = digest(used, accounts.owner);
+    const drop = await trap(native, false, moved("invoking"));
+    let answer: Promise<Readonly<{ text: string }>> | undefined;
+    try {
+      await holding(native, async (caught) => {
+        answer = compare.alone(name, "native", request, "front", status);
+        await caught();
+        await begins(n);
+      });
+      const { text } = await answer!;
+      compare.note(name, text.includes(word) ? null : text);
+    } finally {
+      await drop();
+      await ends(n);
+    }
+    const { rows } = await native.query(
+      `SELECT status, closed_reason, provider_invoked, completed_at IS NOT NULL AS is_over,
+         (SELECT current_version::integer FROM event_store_streams WHERE stream_id = $2) AS version
+       FROM ${operations} WHERE key_digest = $1`,
+      [own, ofStream(n)],
+    );
+    const left = { status: "failed-safe", closed_reason: reason, provider_invoked: false, is_over: true };
+    const kept = JSON.stringify([{ ...left, version: packed.length + 1 }]);
+    compare.note(name, JSON.stringify(rows) === kept ? null : JSON.stringify(rows));
+    for (const door of doors) {
+      const { text } = await compare.alone(`${name}, again`, "native", request, door, 400);
+      compare.note(`${name}, again`, text.includes(later) ? null : text);
+    }
+    const asked = asks();
+    compare.note(name, asked === "[]" ? null : `asked ${asked}`);
+    // The label is free for a new purchase.
+    await compare.alone(`${name}, and a new purchase`, "native", buy(bench, n), "front", 200);
+    const now = asks();
+    compare.note(`${name}, and a new purchase`, now === JSON.stringify(all) ? null : `asked ${now}`);
   }
 }
 

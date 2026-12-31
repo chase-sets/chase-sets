@@ -307,6 +307,9 @@ impl Maker<'_> {
             Reserved::New(claim) => claim,
             Reserved::Earlier(earlier) => return self.bought_before(*earlier).await,
         };
+        if let Err(held) = is_free(self.db, shipment.order()).await {
+            return Err(self.unasked(&claim, held).await);
+        }
         let key = provider_key(&self.digest);
         let label = match carrier::purchase(self.easypost, &key, &wanted.request).await {
             Ok(label) => label.at(Kind::Purchase, &now()),
@@ -510,7 +513,7 @@ impl Maker<'_> {
         Err(Stop::told(TAKEN))
     }
 
-    /// Moves the operation on from `invoking` once the carrier answered. No other request can.
+    /// Moves the operation on from `invoking`. No other request can.
     async fn answered(&self, claim: &Claim, to: &Move<'_>) -> Result<Moved, Stop> {
         let patience = Patience::new();
         loop {
@@ -659,6 +662,22 @@ impl Maker<'_> {
             Ok(true) => Stop::Told(words.to_owned().into()),
             Ok(false) => self.unknown(claim, "claim-lost", "purchase").await,
             Err(stop) => stop,
+        }
+    }
+
+    /// Ends a purchase whose order was held, or could not be looked at, after its operation was stored. The
+    /// carrier was not asked, and the reconciliation ends one it finds held the same way.
+    async fn unasked(&self, claim: &Claim, stop: Stop) -> Stop {
+        let at = now();
+        let to = Move {
+            invoked: Some(false),
+            why: matches!(stop, Stop::Disputed(_)).then_some(PAYMENT_DISPUTED),
+            completed: Some(&at),
+            ..Move::to(FAILED)
+        };
+        match self.answered(claim, &to).await {
+            Ok(_) => stop,
+            Err(failed) => failed,
         }
     }
 
