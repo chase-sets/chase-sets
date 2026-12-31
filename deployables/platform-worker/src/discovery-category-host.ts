@@ -715,7 +715,13 @@ export function categoryHostEnvironment(
   prepaidBalance?: boolean,
   ebayListings?: NativeEbayListings,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
-  schedule?: Readonly<{ socket: string; ownerId: string; apart: readonly string[]; controlUrl: string }>,
+  schedule?: Readonly<{
+    socket: string;
+    ownerId: string;
+    apart: readonly string[];
+    deliveries: readonly string[];
+    controlUrl: string;
+  }>,
   catalogPictures?: NativePictures,
   listingPictures?: NativePictures,
 ) {

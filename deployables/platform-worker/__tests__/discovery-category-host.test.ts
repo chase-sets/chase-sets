@@ -5100,7 +5100,7 @@ describe("platform-worker category host wiring", () => {
     expect(flat).toContain(
       "nativeJobSchedule?jobRunners.dispatch.filter((runner)=>!isHosted(runner)):jobRunners.dispatch,",
     );
-    expect(flat).toContain("APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobSchedule?[]:apartJobRunners,1,");
+    expect(flat).toContain("APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobSchedule?[]:apartJobRunners,1),");
   });
 
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
