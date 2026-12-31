@@ -464,10 +464,12 @@ export async function relayed(bench: Bench) {
   says(bench, corrected);
   await bench.restart({ EASYPOST_API_KEY: "" });
   const key = keyOf("ad-rel");
-  await same(bench, "an address elsewhere", 400, add(bench, key), undecided);
-  await same(bench, "an address elsewhere, chosen", 200, add(bench, key, { ...home, ...suggest }), isNew);
+  const goes = (name: string, status: number, body: unknown, expected: Partial<Told>) =>
+    same(bench, name, status, add(bench, key, body), expected, "front", true);
+  await goes("an address elsewhere", 400, home, undecided);
+  await goes("an address elsewhere, chosen", 200, { ...home, ...suggest }, isNew);
   await same(bench, "what came of it here", 200, look(bench, key, creating), isOld);
-  await commands.same(bench, "an address elsewhere without a key", 409, add(bench, null));
+  await bench.compare.same("an address elsewhere without a key", 409, add(bench, null), { relayed: true });
   asked(bench, "an address elsewhere", 3);
   await bench.restart();
   await same(bench, "an address elsewhere, again here", 200, add(bench, key, { ...home, ...suggest }), isOld);
