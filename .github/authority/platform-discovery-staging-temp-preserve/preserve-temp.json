@@ -1,7 +1,0 @@
-{
-  "name:Run the protected staging preservation transaction": {
-    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops",
-    "SPACES_ACCESS_ID": "spaces-evidence",
-    "SPACES_SECRET_KEY": "spaces-evidence"
-  }
-}
