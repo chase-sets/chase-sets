@@ -235,6 +235,17 @@ describe("Corten admin staging deployment", () => {
       productionArgs.slice(productionArgs.indexOf("--values") + 2),
     );
     expect(production.some((item) => item.kind === "Deployment" && item.metadata.name === name)).toBe(true);
+    // Every sign-in asks Identity over HTTP, so nobody could sign in, to admin either, if the API did not know its own
+    // address.
+    const api = "chase-sets-platform-chase-sets-platform-platform-api";
+    for (const [environment, manifests] of Object.entries({ staging: staged, production })) {
+      const { containers } = manifests.find(({ kind, metadata }) => kind === "Deployment" && metadata.name === api).spec
+        .template.spec;
+      const origins = containers.flatMap(({ env = [] }) =>
+        env.filter(({ name }) => name === "CHASE_SETS_INTERNAL_API_ORIGIN"),
+      );
+      expect(origins, environment).toContainEqual({ name: "CHASE_SETS_INTERNAL_API_ORIGIN", value: `http://${api}:8080` });
+    }
     expect(JSON.stringify(production)).not.toContain("admin-corten.staging.chasesets.com");
     // #13285: ingress-nginx refuses bodies over 1 MB, which refused a 15.5 MB TCGplayer export. Only the routes that
     // take files accept more, on every host serving them, and no host and path belongs to two Ingresses.
