@@ -640,6 +640,54 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     ]);
   });
 
+  it("fails the import at the row whose claims kept running out and leaves that row's stock alone", async () => {
+    const { inventory, batchId } = await checkRows("add", [
+      { rowNumber: 2, catalogItemId: "cat_before", quantity: 2 },
+      { rowNumber: 3, catalogItemId: "cat_deadly", quantity: 3 },
+      { rowNumber: 4, catalogItemId: "cat_after", quantity: 4 },
+    ]);
+    const { jobId } = await commitRows(inventory, batchId);
+    // Nine workers in a row died with the first row and ten with the second.
+    await pools.inventory.query(
+      "UPDATE inventory_import_batch_jobs SET status = 'running', started_at = created_at WHERE job_id = $1",
+      [jobId],
+    );
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_work_units
+       SET state = 'running', attempt_count = 10, claim_owner_id = 'lost-worker',
+           claim_token = 'durable-job-claim_lost~' || CASE payload->>'rowNumber' WHEN '3' THEN 9 ELSE 8 END,
+           claimed_until = now() - interval '1 hour'
+       WHERE job_id = $1 AND payload->>'rowNumber' IN ('2', '3')`,
+      [jobId],
+    );
+
+    while ((await inventory.importBatches.processNextImportBatchJob(claim)) > 0);
+    await drainInventory(inventory);
+
+    // An import stops at a row that cannot be imported, as it does for any row that fails without a reason.
+    const failed = "import_job_failed_reconciliation_required";
+    expect(await inventory.importBatches.getImportBatchJob(jobId)).toMatchObject({
+      status: "failed",
+      errorMessage: failed,
+    });
+    expect(await stockByCard()).toEqual({ cat_before: 2 });
+    const units = await pools.inventory.query(
+      `SELECT payload->>'rowNumber' AS row, state, error_message, attempt_count FROM inventory_import_batch_work_units
+       WHERE job_id = $1 ORDER BY 1`,
+      [jobId],
+    );
+    expect(units.rows).toEqual([
+      { row: "2", state: "completed", error_message: null, attempt_count: 11 },
+      { row: "3", state: "failed", error_message: failed, attempt_count: 11 },
+      { row: "4", state: "queued", error_message: null, attempt_count: 0 },
+    ]);
+    expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows).toMatchObject([
+      { status: "committed" },
+      { status: "accepted" },
+      { status: "accepted" },
+    ]);
+  });
+
   describe("an item whose stock changed since the stock list was updated", () => {
     const unreadable =
       "We can't read this item's stock history, so its stock can't change. This row was not imported. Contact support.";
