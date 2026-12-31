@@ -247,8 +247,7 @@ access their READMEs list, even where the environment does not name them:
     The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
     then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
 20. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
-21. A request about an address that is not answered after 30 seconds is 503, as the host's README
-    says, and may still store it. To send it again is safe.
+21. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
 
 ## Proof
 
