@@ -22,7 +22,11 @@ import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { ResolvedActor } from "@chase-sets/auth-context";
-import { decideEvidenceAccess, isRefusedForAnyCase, type EvidenceAccessAction } from "../domain/evidence-access-policy";
+import {
+  decideEvidenceAccess,
+  isRecordedEvidenceAccess,
+  type EvidenceAccessAction,
+} from "../domain/evidence-access-policy";
 import { createEvidenceAccessAudit, EvidenceAccessError, type EvidenceAccessAuditPage } from "./evidence-access-audit";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
@@ -1025,7 +1029,9 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     if (!supportRequestIdPattern.test(supportRequestId)) throw new EvidenceAccessError(404);
     let state = initialSupportRequestState;
     let authorityUnavailable = false;
-    if (!isRefusedForAnyCase(action, actor)) {
+    // Nothing is read or stored for a caller nobody knows. For anyone else the case is read even when the answer does
+    // not depend on it, because only an existing case has an access audit to record a refusal in.
+    if (actor) {
       try {
         const events = await readCompleteStream(deps.eventStore, {
           streamId: `support.support-request-${supportRequestId}`,
@@ -1041,10 +1047,12 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       authorityUnavailable && decision.status !== 401 && decision.status !== 403
         ? { ...decision, decision: "denied" as const, reason: "authority-unavailable" as const, status: 503 as const }
         : decision;
-    try {
-      await evidenceAudit.record(supportRequestId, action, actor, access);
-    } catch {
-      throw new EvidenceAccessError(503);
+    if (isRecordedEvidenceAccess(actor, state)) {
+      try {
+        await evidenceAudit.record(supportRequestId, action, actor, access);
+      } catch {
+        throw new EvidenceAccessError(503);
+      }
     }
     if (access.status !== 200) throw new EvidenceAccessError(access.status);
     return state;
