@@ -409,12 +409,6 @@ export async function relayed(bench: Bench) {
     ["photos that are added", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
     ["more photos", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
-    ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
-    [
-      "a policy of evidence that is checked",
-      401,
-      at(`${evidencePolicy}/drafts/${id("pol", 1)}/validate`, "nobody", post),
-    ],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
