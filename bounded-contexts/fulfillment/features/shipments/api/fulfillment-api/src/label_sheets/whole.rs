@@ -1,5 +1,6 @@
 //! Whether an image is whole, before any of it is decoded: `label-image.ts`.
 
+use super::pdf::Caller;
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 
 /// `maxLabelImagePoints`: a page of letter paper has 34 million at 600 to the inch.
@@ -179,7 +180,7 @@ impl Png {
 }
 
 /// `wholePng`, which leaves out what is only a note about the picture.
-pub fn png(bytes: &[u8]) -> Option<Png> {
+pub fn png(bytes: &[u8], caller: &Caller) -> Option<Png> {
     if !bytes.starts_with(SIGNATURE) {
         return None;
     }
@@ -215,7 +216,7 @@ pub fn png(bytes: &[u8]) -> Option<Png> {
             (b"IHDR", _) | (_, None) => return None,
             (b"PLTE", _) => palette = Some(chunk.said),
             (b"tRNS", _) => has_clear = true,
-            (b"IDAT", Some((_, picture))) => picture.take(chunk.said)?,
+            (b"IDAT", Some((_, picture))) => picture.take(chunk.said, caller)?,
             (b"IEND", _) => break,
             _ => {}
         }
@@ -259,8 +260,11 @@ impl Picture {
     }
 
     /// None for what does not unpack to exactly the picture, or not to what its checksum says.
-    fn take(&mut self, mut packed: &[u8]) -> Option<()> {
+    fn take(&mut self, mut packed: &[u8], caller: &Caller) -> Option<()> {
         while !self.is_whole {
+            if caller.has_left() {
+                return None;
+            }
             let (read, written) = (self.stream.total_in(), self.stream.total_out());
             let status = self
                 .stream

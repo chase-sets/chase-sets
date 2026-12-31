@@ -1,7 +1,7 @@
 //! Labels that are images, as a PDF shows them.
 
 use super::{
-    pdf::Missed,
+    pdf::{Caller, Missed},
     whole::{self, Header, Png},
 };
 use flate2::{Compression, write::ZlibEncoder};
@@ -74,9 +74,10 @@ impl From<png::DecodingError> for Missed {
     }
 }
 
-/// Damaged is what is no whole PNG, one that moves, and one that is larger than any label.
-pub fn png(bytes: &[u8]) -> Result<Image<'static>, Missed> {
-    let png = whole::png(bytes).ok_or(Missed::Damaged)?;
+/// Damaged is what is no whole PNG, one that moves, and one that is larger than any label. Nobody hears what one
+/// is whose caller has left.
+pub fn png(bytes: &[u8], caller: &Caller) -> Result<Image<'static>, Missed> {
+    let png = whole::png(bytes, caller).ok_or(Missed::Damaged)?;
     if png.header.is_shown_as_it_is() {
         return as_it_is(png);
     }
@@ -114,11 +115,11 @@ pub fn png(bytes: &[u8]) -> Result<Image<'static>, Missed> {
         let mut all = vec![0; reader.output_buffer_size().ok_or(Missed::Unread)?];
         let frame = reader.next_frame(&mut all)?;
         for row in all[..frame.buffer_size()].chunks(frame.line_size) {
-            shown.take(row)?;
+            shown.take(row, caller)?;
         }
     } else {
         while let Some(row) = reader.next_row()? {
-            shown.take(row.data())?;
+            shown.take(row.data(), caller)?;
         }
     }
     let alpha = shown.alpha.finish()?.bytes;
@@ -213,7 +214,10 @@ struct Points {
 }
 
 impl Points {
-    fn take(&mut self, row: &[u8]) -> io::Result<()> {
+    fn take(&mut self, row: &[u8], caller: &Caller) -> io::Result<()> {
+        if caller.has_left() {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         if !self.has_alpha {
             return self.points.write_all(row);
         }

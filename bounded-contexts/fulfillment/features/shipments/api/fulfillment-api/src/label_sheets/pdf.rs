@@ -11,6 +11,10 @@ use std::{
     collections::HashMap,
     io::{self, Write},
     mem,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The most pages one sheet has.
@@ -94,6 +98,26 @@ impl From<io::Error> for Unreadable {
     }
 }
 
+/// Whether anybody still waits for a sheet. A label is drawn where nothing can stop it from outside, so it asks
+/// this again and again.
+#[derive(Clone, Debug, Default)]
+pub struct Caller(Arc<AtomicBool>);
+
+impl Caller {
+    pub fn has_left(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Says so once it is dropped.
+pub struct Waits(pub Caller);
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        self.0.0.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     Pdf,
@@ -145,6 +169,7 @@ fn most_of(bytes: &[u8]) -> usize {
 /// A sheet as it grows. Each label is a part of the file by itself, so none is moved when the next one comes.
 pub struct Sheet {
     size: Size,
+    caller: Caller,
     parts: Vec<Vec<u8>>,
     /// How long those are.
     before: usize,
@@ -160,9 +185,10 @@ const PAGES: usize = 2;
 const INFO: usize = 3;
 
 impl Sheet {
-    pub fn new(size: Size) -> Self {
+    pub fn new(size: Size, caller: Caller) -> Self {
         let mut sheet = Self {
             size,
+            caller,
             parts: Vec::new(),
             before: 0,
             file: Vec::new(),
@@ -223,7 +249,7 @@ impl Sheet {
         self.file.reserve_exact(kind.growth(bytes));
         match kind {
             Kind::Pdf => self.document(bytes)?,
-            Kind::Png => self.image(images::png(bytes)?)?,
+            Kind::Png => self.image(images::png(bytes, &self.caller)?)?,
             Kind::Jpeg => self.image(images::jpeg(bytes)?)?,
         }
         self.close();
@@ -231,7 +257,8 @@ impl Sheet {
     }
 
     fn document(&mut self, bytes: &[u8]) -> Result<(), Unreadable> {
-        let document = Document::read(bytes).ok_or(Unreadable)?;
+        let caller = self.caller.clone();
+        let document = Document::read(bytes, &caller).ok_or(Unreadable)?;
         let left = MOST_PAGES - self.pages.len();
         let pages = document.pages(left).ok_or(Unreadable)?;
         let mut copies = Copies {

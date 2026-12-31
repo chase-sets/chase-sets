@@ -403,8 +403,9 @@ stored it.
    copy of it, and its answer has no `Content-Length`. The most a request may have is the room for large answers,
    32 MiB of a host with 128. A sheet that needs more is left to the TypeScript API. With a larger room the same code
    makes larger sheets, up to the 32 MiB of labels.
-8. When a caller leaves, the label that is being drawn is drawn to its end, outside the host's count. The limits
-   of 5 are what bounds that.
+8. A label is drawn on a thread of its own, which nothing stops from outside. So it looks whether its caller has
+   left at each object, piece of a picture and row, and ends there. Only what one such step takes is still held
+   after the request's room was given back.
 
 ## Where a channel's order ships
 

@@ -23,7 +23,7 @@ use chase_sets_easypost::{
 use chase_sets_event_store::room;
 use futures_util::future::try_join_all;
 use http::{HeaderName, HeaderValue, StatusCode, header};
-use pdf::{Kind, Missed, Sheet, Size};
+use pdf::{Caller, Kind, Missed, Sheet, Size, Waits};
 use serde_json::Value;
 use tokio::task::spawn_blocking;
 
@@ -138,7 +138,8 @@ fn unread_by(error: chase_sets_easypost::Error) -> Stop {
 /// Every label at these addresses, in this order, as the parts of one file.
 async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<Vec<u8>>, Stop> {
     let mut taken = Taken::default();
-    let mut sheet = Sheet::new(size);
+    let waits = Waits(Caller::default());
+    let mut sheet = Sheet::new(size, waits.0.clone());
     let mut all = 0;
     for urls in urls.chunks(AT_ONCE) {
         let documents = read(easypost, urls, &mut taken).await?;

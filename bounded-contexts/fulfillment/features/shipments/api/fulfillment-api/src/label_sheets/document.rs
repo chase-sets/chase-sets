@@ -4,6 +4,7 @@
 //! they should be is believed. None is made into values: each stays the bytes it is. So what reading takes
 //! is bounded by the numbers below and not by what a document says of itself.
 
+use super::pdf::Caller;
 use flate2::read::ZlibDecoder;
 use std::{
     cell::Cell,
@@ -325,6 +326,7 @@ struct Stored {
 
 pub struct Document<'a> {
     file: &'a [u8],
+    caller: &'a Caller,
     packed: Vec<Vec<u8>>,
     /// How much more those may say.
     left: usize,
@@ -362,11 +364,13 @@ pub enum Contents<'a> {
 }
 
 impl<'a> Document<'a> {
-    /// None for what is no PDF, for one with a password, and for one that says more than is read.
-    pub fn read(file: &'a [u8]) -> Option<Self> {
+    /// None for what is no PDF, for one with a password, and for one that says more than is read. So is any once
+    /// its caller has left, here and in what is asked of it later.
+    pub fn read(file: &'a [u8], caller: &'a Caller) -> Option<Self> {
         u32::try_from(file.len()).ok()?;
         let mut document = Self {
             file,
+            caller,
             packed: Vec::new(),
             left: PACKED,
             objects: HashMap::new(),
@@ -424,7 +428,7 @@ impl<'a> Document<'a> {
 
     fn finds(&mut self) -> Option<()> {
         self.found += 1;
-        (self.found <= MOST_OBJECTS).then_some(())
+        (self.found <= MOST_OBJECTS && !self.caller.has_left()).then_some(())
     }
 
     /// The last of a number counts.
@@ -504,7 +508,7 @@ impl<'a> Document<'a> {
     fn spends(&self, bytes: usize) -> Option<()> {
         let left = self.again.get().saturating_sub(bytes);
         self.again.set(left);
-        (left > 0).then_some(())
+        (left > 0 && !self.caller.has_left()).then_some(())
     }
 
     /// What a value is, where it stands by itself too. What stands there is no reference again.

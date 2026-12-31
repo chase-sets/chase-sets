@@ -1,6 +1,6 @@
 use super::*;
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
-use std::io::Read;
+use std::{io::Read, sync::LazyLock};
 
 /// A PDF of these objects, numbered from 1. Its end names the first as the catalog.
 fn file(objects: &[&str]) -> Vec<u8> {
@@ -20,6 +20,16 @@ const FONT: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Note (4
 
 fn label() -> Vec<u8> {
     file(&[CATALOG, TREE, PAGE, DRAWN, FONT])
+}
+
+/// Its caller waits.
+fn read_of(file: &[u8]) -> Option<Document<'_>> {
+    static CALLER: LazyLock<Caller> = LazyLock::new(Caller::default);
+    Document::read(file, &CALLER)
+}
+
+fn png_read(file: &[u8]) -> Result<Image<'static>, Missed> {
+    images::png(file, &Caller::default())
 }
 
 fn packed(said: &[u8]) -> Vec<u8> {
@@ -46,7 +56,7 @@ fn bytes(objects: &[&[u8]], end: &str) -> Vec<u8> {
 }
 
 fn sheet_of(size: Size, documents: &[&[u8]]) -> Result<Vec<u8>, Missed> {
-    let mut sheet = Sheet::new(size);
+    let mut sheet = Sheet::new(size, Caller::default());
     for document in documents {
         let kind = Kind::of(document).ok_or(Missed::Damaged)?;
         let before = sheet.len();
@@ -62,7 +72,7 @@ fn sheet_of(size: Size, documents: &[&[u8]]) -> Result<Vec<u8>, Missed> {
 
 /// What is drawn on each page of a sheet, as this reads any PDF, with the page's sides and what it draws.
 fn drawn(sheet: &[u8]) -> Vec<(String, String)> {
-    let document = Document::read(sheet).unwrap();
+    let document = read_of(sheet).unwrap();
     let pages = document.pages(MOST_PAGES).unwrap();
     let pages = pages.iter().map(|page| {
         let [left, bottom, right, top] = page.edges;
@@ -179,7 +189,7 @@ fn what_is_packed_is_read() {
     read.extend_from_slice(last);
     read.extend(b"\nendobj\n");
     let sheet = sheet_of(Size::Parcel, &[&read]).unwrap();
-    let document = Document::read(&sheet).unwrap();
+    let document = read_of(&sheet).unwrap();
     let forms = (1..20).filter_map(|id| document.object((id, 0)));
     let forms: Vec<_> = forms
         .filter(|object| text(object.said).contains("/Form"))
@@ -279,20 +289,20 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
     // Compressed a thousandfold, as what is drawn and as objects.
     assert!(sheet_of(Size::Parcel, &[&bomb(vec![b' '; 100 << 20], "")]).is_err());
     let all = vec![b' '; 100 << 20];
-    assert!(Document::read(&bomb(all, "/Type /ObjStm /N 1 /First 9")).is_none());
+    assert!(read_of(&bomb(all, "/Type /ObjStm /N 1 /First 9")).is_none());
     // Many objects that all begin in one long list: each ends where the next begins, so none is long.
     let heads: String = (10..5_010).map(|id| format!("{id} 0 ")).collect();
     let list = format!("[{}]", "0 ".repeat(100_000));
     let about = format!("/Type /ObjStm /N 5000 /First {}", heads.len());
     let read = bomb(format!("{heads}{list}").into_bytes(), &about);
-    assert!(Document::read(&read).is_some());
+    assert!(read_of(&read).is_some());
     // A length that stands in such a stream is not looked up there, and the stream ends where it says.
     let content = packed(&vec![b'['; 100 << 20]);
     let about = "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode";
     let far = "<< /Length 6 0 R >>\nstream\nq Q\nendstream";
     let parts = [CATALOG, TREE, PAGE, far, FONT];
     let read = [file(&parts), b"9 0 obj ".to_vec(), stream(about, &content)].concat();
-    assert!(Document::read(&read).is_none());
+    assert!(read_of(&read).is_none());
     assert!(text(&sheet_of(Size::Parcel, &[&file(&parts)]).unwrap()).contains("\nq Q\n"));
     // All streams of objects together say no more than one may, and so do all that pages are made of.
     let some = |many: usize| {
@@ -304,8 +314,8 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
         });
         [label(), more.collect()].concat()
     };
-    assert!(Document::read(&some(2)).is_some());
-    assert!(Document::read(&some(3)).is_none());
+    assert!(read_of(&some(2)).is_some());
+    assert!(read_of(&some(3)).is_none());
     let times = |many: usize| {
         let page = PAGE.replace("4 0 R", &format!("[{}]", "4 0 R ".repeat(many)));
         let drawn = stream("/Filter /FlateDecode", &packed(&vec![b' '; 1 << 20]));
@@ -323,7 +333,7 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
     // More objects than a label has.
     let many: String = (10..30_010).map(|id| format!("{id} 0 ")).collect();
     let about = format!("/Type /ObjStm /N 30000 /First {}", many.len());
-    assert!(Document::read(&bomb(format!("{many}0").into_bytes(), &about)).is_none());
+    assert!(read_of(&bomb(format!("{many}0").into_bytes(), &about)).is_none());
 
     // Deeper than any value goes, and never ending.
     let deep = |many: usize| format!("{}{}", "[".repeat(many), "]".repeat(many));
@@ -338,7 +348,7 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
         [label(), many.into_bytes()].concat()
     };
     for what in ["[", "<<", "(", "<", "<< /Length 5 >> stream", "1 2 3"] {
-        let _ = Document::read(&open(what));
+        let _ = read_of(&open(what));
     }
 
     // Every page draws the same, which a sheet has once for each.
@@ -378,10 +388,10 @@ fn a_document_that_leads_to_the_same_again_and_again_is_given_up() {
     // Streams that all say they end before one long gap, under one number.
     let gaps = "9 0 obj << /Length 9 >> stream\n".repeat(15_000) + &" ".repeat(4 << 20);
     let read = [label(), gaps.into_bytes()].concat();
-    let _ = Document::read(&read);
+    let _ = read_of(&read);
     // More of them than a label has objects.
     let again = "9 0 obj null endobj ".repeat(20_001);
-    assert!(Document::read(&[label(), again.into_bytes()].concat()).is_none());
+    assert!(read_of(&[label(), again.into_bytes()].concat()).is_none());
     // Pages that all have their sides from one long list, or what is drawn from one that says much.
     let long = format!("[0 0 288 432 {}]", "0 ".repeat(2_000_000));
     let kids: String = (10..210).map(|id| format!("{id} 0 R ")).collect();
@@ -422,7 +432,7 @@ fn objects_that_are_packed_oddly_are_no_document() {
         );
         let all = packed(format!("{heads}{said}").as_bytes());
         let more = [b"9 0 obj ", &stream(&about, &all)[..]].concat();
-        Document::read(&[label(), more].concat())
+        read_of(&[label(), more].concat())
     };
     assert!(of("20 0 21 5 ", "null null").is_some());
     // Two that begin at one place, and a text that ends behind what is there.
@@ -439,9 +449,38 @@ fn a_page_that_is_there_twice_is_not_left_out() {
 }
 
 #[test]
+fn a_label_is_let_go_once_its_caller_has_left() {
+    let points = vec![0x7f; 4 * 8 * 8];
+    // One that is shown as it is packed, and one that is packed again.
+    let plain = image(
+        png::ColorType::Rgb,
+        png::BitDepth::Eight,
+        [8, 8],
+        &points[..192],
+    );
+    let clear = image(png::ColorType::Rgba, png::BitDepth::Eight, [8, 8], &points);
+    for file in [&label(), &plain, &clear] {
+        let caller = Caller::default();
+        let kind = Kind::of(file).unwrap();
+        let waits = Waits(caller.clone());
+        let mut sheet = Sheet::new(Size::Parcel, caller.clone());
+        assert_eq!(sheet.add(kind, file), Ok(()));
+        drop(waits);
+        assert!(sheet.add(kind, file).is_err(), "{kind:?}");
+    }
+    // In the middle of one as well.
+    let caller = Caller::default();
+    let file = label();
+    let document = Document::read(&file, &caller).unwrap();
+    assert!(document.pages(1).is_some());
+    drop(Waits(caller.clone()));
+    assert!(document.pages(1).is_none());
+}
+
+#[test]
 fn a_sheet_has_so_many_pages_and_no_more() {
     let label = label();
-    let mut sheet = Sheet::new(Size::Parcel);
+    let mut sheet = Sheet::new(Size::Parcel, Caller::default());
     for _ in 0..MOST_PAGES {
         sheet.add(Kind::Pdf, &label).unwrap();
     }
@@ -495,7 +534,7 @@ fn png_of(sides: [u32; 2], [depth, kind, passes]: [u8; 3], chunks: &[&[u8]]) -> 
 
 #[track_caller]
 fn is_damaged(file: &[u8]) {
-    assert_eq!(images::png(file).err(), Some(Missed::Damaged));
+    assert_eq!(png_read(file).err(), Some(Missed::Damaged));
 }
 
 #[test]
@@ -525,7 +564,7 @@ fn an_image_is_shown_as_it_was_packed() {
             (points, file)
         };
         let (points, file) = of(1);
-        let shown = images::png(&file).unwrap();
+        let shown = png_read(&file).unwrap();
         assert_eq!((shown.width, shown.height, shown.bits), (5, 2, depth));
         assert_eq!(shown.color, color);
         assert_eq!(shown.content, points);
@@ -536,13 +575,13 @@ fn an_image_is_shown_as_it_was_packed() {
              << /Predictor 15 /Colors {values} /BitsPerComponent {depth} /Columns 5 >>"
         )));
         // There is no sixth way.
-        assert_eq!(images::png(&of(5).1).err(), Some(Missed::Unread));
+        assert_eq!(png_read(&of(5).1).err(), Some(Missed::Unread));
     }
     // More colors than its points can name, and one that is cut off.
     let points = chunk(b"IDAT", &packed(&[0; 4]));
     for colors in [&[0; 9][..], &[0; 5], &[], &[0; 3 * 1_000]] {
         let file = png_of([5, 2], [1, 3, 0], &[&chunk(b"PLTE", colors), &points]);
-        assert_eq!(images::png(&file).err(), Some(Missed::Unread));
+        assert_eq!(png_read(&file).err(), Some(Missed::Unread));
     }
 }
 
@@ -552,7 +591,7 @@ fn a_color_that_is_clear_is_not_printed() {
     let clear = chunk(b"tRNS", &[0]);
     let points = chunk(b"IDAT", &packed(&[0, 0b0100_0000]));
     let file = png_of([2, 1], [1, 3, 0], &[&palette, &clear, &points]);
-    let shown = images::png(&file).unwrap();
+    let shown = png_read(&file).unwrap();
     assert_eq!(
         (&*shown.color, &*shown.filter),
         ("/DeviceRGB", "/FlateDecode")
@@ -591,7 +630,7 @@ fn an_image_is_drawn_with_what_is_seen_of_it() {
         ),
     ] {
         let file = image(kind, depth, [2, 2], &points);
-        let shown = images::png(&file).unwrap();
+        let shown = png_read(&file).unwrap();
         assert_eq!((shown.width, shown.height), (2, 2));
         assert_eq!(shown.color, color);
         assert_eq!(unpacked(&shown.content), right, "{kind:?} {depth:?}");
@@ -626,7 +665,7 @@ fn every_kind_of_png_is_as_long_as_it_says() {
             let points = chunk(b"IDAT", &packed(&vec![0; length]));
             png_of([5, 3], shape, &[others, &points])
         };
-        let shown = images::png(&of(length)).unwrap();
+        let shown = png_read(&of(length)).unwrap();
         assert_eq!((shown.width, shown.height), (5, 3), "{shape:?}");
         is_damaged(&of(length - 1));
         is_damaged(&of(length + 1));
@@ -646,7 +685,7 @@ fn a_png_that_is_cut_off_or_changed_is_damaged() {
     let points = packed(&rows());
     let gray = |chunks: &[&[u8]]| png_of([60, 90], [8, 0, 0], chunks);
     let whole = gray(&[&chunk(b"IDAT", &points)]);
-    let shown = images::png(&whole).unwrap();
+    let shown = png_read(&whole).unwrap();
     assert_eq!(unpacked(&shown.content), rows());
     for cut in 0..whole.len() {
         is_damaged(&whole[..cut]);
@@ -672,7 +711,7 @@ fn a_png_that_is_cut_off_or_changed_is_damaged() {
     let still = chunk(b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]);
     let mut noted = gray(&[&note, &still, &pieces]);
     noted.extend_from_slice(b"and more behind its end");
-    assert_eq!(images::png(&noted).unwrap().content, shown.content);
+    assert_eq!(png_read(&noted).unwrap().content, shown.content);
     for frames in [&[0, 0, 0, 2, 0, 0, 0, 0][..], &[0, 0, 0]] {
         is_damaged(&gray(&[&chunk(b"acTL", frames), &chunk(b"IDAT", &points)]));
     }
@@ -730,7 +769,7 @@ fn a_png_counts_for_what_is_kept_of_it() {
         [8, 6, 0],
         &[&chunk(b"IDAT", &packed(&steep))],
     );
-    assert_eq!(images::png(&file).err(), Some(Missed::Unread));
+    assert_eq!(png_read(&file).err(), Some(Missed::Unread));
 }
 
 const SCAN: [u8; 15] = [0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 1, 2, 3, 0xff, 0xd9];
