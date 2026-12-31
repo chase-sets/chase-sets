@@ -554,7 +554,7 @@ export const doksProductionNativeJobs = [
   "durable-jobs.retention",
   "work-signals.cleanup",
   // Publishes, retires, edits or removes the Catalog records an operator chose. No such job may be open while a
-  // release lists it or hands it back: the other runtime starts it over.
+  // release lists it or hands it back: the other runtime starts a retiring or editing job over.
   "job:catalog.authoring-bulk-jobs.lane-1",
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
