@@ -4113,6 +4113,7 @@ const launchPsaRule = LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules.find(
 )!;
 const psaOption = launchPsaRule.selector.options[0]!;
 const aceOption = { dimensionId: psaOption.dimensionId, optionId: "chc_seed_grading_company_ace" };
+const cgcOption = { dimensionId: psaOption.dimensionId, optionId: "chc_seed_grading_company_cgc" };
 
 describe("a snapshot create takes Graded Item Details and the selection from Inventory, not from the request", () => {
   const LOCATION_WRITE = "INSERT INTO marketplace_supply_locations";
@@ -4562,6 +4563,34 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
     },
   );
 
+  it.each([
+    ["1".repeat(6), false],
+    ["1".repeat(7), true],
+    ["1".repeat(10), true],
+    ["1".repeat(13), true],
+    ["1".repeat(14), false],
+  ])("takes the CGC number %s from stock and from the seller by the launch format", async (number, holds) => {
+    const f = createFixture(async () =>
+      recordedInventoryItem({
+        gradedCard: { ...psa, gradingCompany: "CGC", certificationNumber: number },
+        selectedOptions: [cgcOption],
+      }),
+    );
+    const draft = { ...importDraft, selectedOptions: [cgcOption] };
+    await f.services.createBatchDraftListingFromInventorySnapshot({ ...draft, importRowId: "imr_1" }, context);
+    const typed = f.services.setListingCertificationNumber(
+      listingTestCommand("listing.set-certification-number", {
+        listingId: draft.listingIdOverride,
+        accountId: "acc_seller",
+        certificationNumber: number,
+      }),
+      context,
+    );
+    if (holds) await typed;
+    else await expect(typed).rejects.toThrow("CGC certification numbers must use 7 to 13 digits.");
+    const [created] = await f.eventStore.readStream({ streamId: `marketplace.listing-${draft.listingIdOverride}` });
+    expect(created?.payload.gradedCard).toMatchObject({ certificationNumber: holds ? number : null });
+  });
   it.each([psa, null])(
     "uses Inventory grading (%j) and the import message selection on the draft",
     async (gradedCard) => {
