@@ -157,7 +157,6 @@ export async function changed(bench: Bench) {
     "pages wanted another way",
     200,
     put(wanted, "owner", { colorMode: "light" }, { "Idempotency-Key": id("att", 1) }),
-    relayed,
   );
   // What somebody said last counts before it is applied.
   const { native: soon } = await compare.same("pages wanted another way, at once", 200, at(wanted, "owner"));
@@ -198,7 +197,7 @@ export async function changed(bench: Bench) {
   await compare.same("an invitation that is cancelled", 200, cancel);
   const quiet = `${keys}/${key["old, by its stream"]}`;
   const revoke = at(`${quiet}/revoke`, "owner", { method: "POST", body: {} });
-  await compare.same("a key that is revoked", 200, revoke, relayed);
+  await compare.same("a key that is revoked", 200, revoke);
   const cancelled = '"status":"cancelled"';
   const title = "an invitation as its stream has it";
   const { native: ahead } = await compare.same(title, 200, at(asked, "owner"));
@@ -262,13 +261,8 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["a key that is made", 401, at(keys, "nobody", post)],
-    ["a key that is made anew", 404, at(`${keys}/${key.nobody}/rotate`, "owner", post)],
-    ["a key that is revoked", 403, at(`${keys}/${key["made anew since"]}/revoke`, "stranger", post)],
     ["what came of another change", 200, at(`${attempts}?action=create`, "owner")],
-    ["what came of a key", 200, at(`${attempts}?target=x&action=revoke-api-key`, "owner")],
     ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
-    ["pages wanted another way", 401, at(wanted, "nobody", { method: "PUT", body: {} })],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${shown}/`, "owner")],
@@ -320,12 +314,17 @@ export async function stored(bench: Bench) {
         FROM event_configuration_guard_history ORDER BY role, key, sequence`,
     );
   await chained(bench, sides, closed);
+  const proofs = await databases.on("native", "identity").query<{
+    proof: string;
+  }>("SELECT payload->>'secretHash' AS proof FROM event_store_events WHERE payload ? 'secretHash'");
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/identity/accounts/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     const told = [...names, ...shops, ...strangers, complaint, accounts.owner, "example.test"];
+    const isTold = /key_[0-9a-f]{36}/u.test(text) || proofs.rows.some(({ proof }) => text.includes(proof));
+    compare.note(name, isTold ? "hold what a program signs in with, or what proves it" : null);
     for (const secret of [...fixture.secrets, ...told])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }

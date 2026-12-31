@@ -697,6 +697,50 @@ describe("Stripe payment processor gateway", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    { category: "card", types: ["card", "link"] },
+    { category: "bank-account", types: ["us_bank_account"] },
+    // Recorded before the category was: sent again exactly as it was sent the first time.
+    { category: undefined, types: [] },
+  ] as const)("names the types a saved method can have: $category", async ({ category, types }) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ id: "pi_saved", object: "payment_intent", status: "processing" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createStripePaymentProcessorGateway({
+      secretKey: "sk_test",
+      publishableKey: "pk_test",
+      webhookSecret: "whsec_test",
+      apiBaseUrl: "https://stripe.test",
+    });
+
+    await gateway.createPaymentSession({
+      paymentId: "pay_saved" as never,
+      buyerAccountId: "acc_buyer" as never,
+      orderIds: ["ord_saved" as never],
+      amount: "12.34",
+      currencyCode: "usd",
+      paymentMethodCategory: category ?? "bank-account",
+      description: "Saved payment",
+      savedCheckoutInstrument: {
+        instrumentId: "sci_saved",
+        providerReference: "pm_saved",
+        providerCustomerReference: "cus_123",
+        confirmationExperience: "trusted-payment-step",
+        ...(category ? { paymentMethodCategory: category } : {}),
+      },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("https://stripe.test/v1/payment_intents");
+    const form = formSnapshot(init.body);
+    expect(form).toMatchObject({ payment_method: "pm_saved", confirm: "true" });
+    expect(Object.entries(form).filter(([name]) => name.includes("payment_method_types"))).toEqual(
+      types.map((type, index) => [`allowed_payment_method_types[${index}]`, type]),
+    );
+    vi.unstubAllGlobals();
+  });
+
   it("bounds order id metadata for many-order Checkout Session create requests", async () => {
     const fetchMock = vi.fn(
       async () =>

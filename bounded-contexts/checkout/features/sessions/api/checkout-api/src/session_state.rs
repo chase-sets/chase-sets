@@ -4,7 +4,7 @@ use crate::Row;
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_store::Stored;
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 pub const NOT_FOUND: &str = "Checkout session not found.";
 const INVALID_PLAN: &str = "Invalid retained cart cleanup plan.";
@@ -20,9 +20,16 @@ pub enum Stop {
     /// `CheckoutDomainError`
     Refused {
         code: &'static str,
-        message: &'static str,
+        message: Cow<'static, str>,
     },
     Failed(Failed),
+}
+
+impl Stop {
+    pub fn refused(code: &'static str, message: impl Into<Cow<'static, str>>) -> Self {
+        let message = message.into();
+        Self::Refused { code, message }
+    }
 }
 
 impl From<Failed> for Stop {
@@ -32,8 +39,7 @@ impl From<Failed> for Stop {
 }
 
 fn invalid(message: &'static str) -> Stop {
-    let code = INVALID;
-    Stop::Refused { code, message }
+    Stop::refused(INVALID, message)
 }
 
 fn unread() -> Stop {

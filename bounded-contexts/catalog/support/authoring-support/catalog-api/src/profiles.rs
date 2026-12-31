@@ -389,12 +389,33 @@ fn audit(before: &Value, caller: &Caller, now: &str) -> Value {
     })
 }
 
+async fn rollback(db: &Pool, named: &Named<'_>) -> Result<Value, Stop> {
+    put_in_force(db, named, |_, _| Ok(())).await
+}
+
+/// `activateCatalogProviderProfileVersionForReview`. `check` is asked about the version and all those
+/// of its provider, which nobody else changes until the version is the active one.
+pub async fn activate(
+    db: &Pool,
+    caller: &Caller,
+    named: &Named<'_>,
+    check: impl FnOnce(&Version, &[Version]) -> Result<(), Stop> + Send,
+) -> Result<Value, Stop> {
+    unhindered(db, caller, named).await?;
+    put_in_force(db, named, check).await
+}
+
 /// `activateCatalogProviderIntegrationProfileVersion`: the version becomes the active one in place of
 /// those that take in the same.
-async fn rollback(db: &Pool, named: &Named<'_>) -> Result<Value, Stop> {
+async fn put_in_force(
+    db: &Pool,
+    named: &Named<'_>,
+    check: impl FnOnce(&Version, &[Version]) -> Result<(), Stop> + Send,
+) -> Result<Value, Stop> {
     let Open(mut db) = Open::begin(db).await?;
     let versions = read(&held(&mut db, named.provider).await?)?;
     let before = named.among(&versions)?;
+    check(&before, &versions)?;
     let target = before.clone().at("active");
     let faults = faults(&target)?;
     if !faults.is_empty() {

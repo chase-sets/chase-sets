@@ -107,7 +107,7 @@ name the context's changes and reads among them:
 2. What waits at the seller's desk, which asks other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
 4. A new listing that comes as a form, as one with photos does.
-5. A photo that is added to a listing or put in the place of another.
+5. A photo that is added to a listing or put in the place of another, and what several photos show, named at once.
 6. A listing's target price, and that it goes on sale on a channel.
 7. What is asked of a policy of evidence before it is in force, and that it is refused or comes into force.
 8. That a text of consent to the payment of offers comes into force.
@@ -335,6 +335,19 @@ How many drafts one address may send, 30 in ten minutes, and how often it may as
 times in ten minutes, is for the rate limit policy to change.
 
 Each host counts for itself, so an account whose requests are split may send as many to each.
+
+## What Checkout asks
+
+The review of a Sell List shows what each offer would pay its seller, and whether the listing has the photos it was
+published for. Checkout's native routes ask `for_checkout.rs`, as the TypeScript asks through the ports of its host.
+It is the work of `GET /account/offers/matches/{offerId}/terms-preview` with the same refusals, and stores nothing. They
+work it out there even where the environment does not name `marketplace`. It needs `SELECT` in Marketplace on
+`marketplace_account_pages`, `marketplace_listing_pages`, `marketplace_offer_pages`,
+`marketplace_offer_seller_declines`, `marketplace_buyer_offer_policy_pages`,
+`marketplace_buyer_offer_policy_memberships`, `marketplace_managed_offer_audit`,
+`marketplace_seller_listing_availability_pages`, `marketplace_supply_items`, `marketplace_supply_holds`,
+`event_store_events` and `event_store_streams`, in Commercial Terms on `commercial_terms_account_pages` and
+`platform_policy_documents`, and in Identity on `event_store_events`.
 
 ## Database access
 

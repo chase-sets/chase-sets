@@ -41,13 +41,23 @@ pub const LIVE_EXPORTS_DUE: &str = r#"SELECT connection.connection_id FROM chann
      WHERE connection.status = 'active' AND connection.provider_key = 'tcgplayer'
        AND ($3::text IS NULL OR connection.connection_id > $3)
        AND (schedule.connection_id IS NULL OR (schedule.next_due_at <= $1 AND schedule.last_scheduled_at <= $2)
-         OR (EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
+         OR ((EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
       WHERE waiting.connection_id = connection.connection_id AND waiting.blocked_operation_id IS NOT NULL
         AND waiting.blocked_reason = 'outcome-unknown'
         AND waiting.blocked_at <= $1::timestamptz - interval '300 seconds'
         AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
           WHERE newer.connection_id = waiting.connection_id AND newer.status <> 'failed'
             AND newer.enqueued_at >= waiting.blocked_at + interval '300 seconds'))
+    OR EXISTS (SELECT 1 FROM channel_outbound_operations AS held
+      JOIN channel_sync_run_rows AS moved ON moved.channel_listing_id = held.channel_listing_id
+        AND moved.member_kind <> 'refused'
+      JOIN channel_sync_runs AS run ON run.run_id = moved.run_id AND run.connection_id = held.connection_id
+        AND run.move_attempted_at IS NOT NULL
+      WHERE held.connection_id = connection.connection_id AND held.status = 'pending'
+        AND held.last_rejection_code = 'staged-liveSnapshot'
+        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
+          WHERE newer.connection_id = held.connection_id AND newer.status <> 'failed'
+            AND newer.enqueued_at >= run.move_attempted_at)))
     AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS recent
       WHERE recent.connection_id = connection.connection_id
         AND recent.enqueued_at > $1::timestamptz - interval '1800 seconds')))
@@ -63,13 +73,23 @@ pub const LIVE_EXPORT_PAIRING: &str = r#"SELECT pairing_id FROM channel_connecto
 pub const LIVE_EXPORT_SCHEDULE: &str = r#"SELECT generation, next_due_at, last_scheduled_at, revision
     FROM channel_live_export_schedules WHERE connection_id = $1 FOR UPDATE"#;
 /// `liveExportWantedSql` of one connection.
-pub const LIVE_EXPORT_WANTED: &str = r#"SELECT (EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
+pub const LIVE_EXPORT_WANTED: &str = r#"SELECT ((EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
       WHERE waiting.connection_id = $1::text AND waiting.blocked_operation_id IS NOT NULL
         AND waiting.blocked_reason = 'outcome-unknown'
         AND waiting.blocked_at <= $2::timestamptz - interval '300 seconds'
         AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
           WHERE newer.connection_id = waiting.connection_id AND newer.status <> 'failed'
             AND newer.enqueued_at >= waiting.blocked_at + interval '300 seconds'))
+    OR EXISTS (SELECT 1 FROM channel_outbound_operations AS held
+      JOIN channel_sync_run_rows AS moved ON moved.channel_listing_id = held.channel_listing_id
+        AND moved.member_kind <> 'refused'
+      JOIN channel_sync_runs AS run ON run.run_id = moved.run_id AND run.connection_id = held.connection_id
+        AND run.move_attempted_at IS NOT NULL
+      WHERE held.connection_id = $1::text AND held.status = 'pending'
+        AND held.last_rejection_code = 'staged-liveSnapshot'
+        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
+          WHERE newer.connection_id = held.connection_id AND newer.status <> 'failed'
+            AND newer.enqueued_at >= run.move_attempted_at)))
     AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS recent
       WHERE recent.connection_id = $1::text
         AND recent.enqueued_at > $2::timestamptz - interval '1800 seconds')) AS wanted"#;
@@ -161,6 +181,40 @@ pub const RESERVATION_MEMBERS: &str = r#"SELECT operation_id, connection_id, cha
 pub const BOUND_RUN: &str = "SELECT run_id,revision,reservation_id,claimant_kind,claimant_id,lease_expires_at,state,basis_kind,
        upload_attempted_at,move_attempted_at,live_readback,member_count,member_digest
      FROM channel_sync_runs WHERE reservation_id=$1 FOR UPDATE";
+/// The same before anything is locked, whose members never change.
+pub const RUN_TO_END: &str = "SELECT run_id,revision,reservation_id,claimant_kind,claimant_id,lease_expires_at,state,basis_kind,
+       upload_attempted_at,move_attempted_at,live_readback,member_count,member_digest
+     FROM channel_sync_runs WHERE reservation_id=$1";
+/// `reportClaimedOperationOutcomes`: how the reservation ended, if it has.
+pub const SETTLED: &str = r#"SELECT claimant,outcomes,run_settlement FROM channel_outbound_reservation_settlements
+           WHERE reservation_id=$1 FOR UPDATE"#;
+/// `reportClaimedOperationOutcomes`: the in-flight members, and which of them went out below
+/// the quantity that is wanted.
+pub const REPORTED_MEMBERS: &str = r#"SELECT operation_id, connection_id, channel_listing_id, listing_id, operation_kind, operation_origin,
+  listing_revision, source_desired_state_sequence, payload, payload_digest, status, revision,
+  attempt_id, claim_generation, claimant_kind, claim_owner_id, reservation_id, claimed_until,
+  attempt_count, next_attempt_at, last_rejection_code, terminal_reason, link_write_state,
+  source_event_id, source_stream_id, source_stream_version, source_global_position,
+  source_desired_state_hash, source_occurred_at, enqueued_at, first_claimed_at, terminal_at, staged_hold_count,
+             COALESCE(sent_claim_generation = claim_generation, false) AS raise_waits
+           FROM channel_outbound_operations
+           WHERE reservation_id = $1 AND status = 'in-flight'
+           ORDER BY operation_id
+           FOR UPDATE"#;
+/// Whether the reservation holds work that no run is made of.
+pub const REPORTED_OTHERS: &str = "SELECT EXISTS (SELECT 1 FROM channel_order_pull_operations WHERE reservation_id=$1 AND status='in-flight')
+       OR EXISTS (SELECT 1 FROM channel_live_export_operations WHERE reservation_id=$1 AND status='in-flight')
+       OR EXISTS (SELECT 1 FROM channel_tracking_writeback_operations WHERE reservation_id=$1 AND status='in-flight') AS held";
+/// `keepWaitingRaise`: the price is out, and the higher quantity still waits.
+pub const RAISE_WAITS: &str = r#"UPDATE channel_outbound_operations AS operation
+     SET status='pending',revision=revision+1,attempt_id=NULL,claimant_kind=NULL,claim_owner_id=NULL,
+         reservation_id=NULL,claimed_until=NULL,next_attempt_at=$5,last_rejection_code=$6,staged_hold_count=0,
+         shown_quantity=(sent_payload#>>'{draft,quantity}')::integer,
+         shown_price_amount_minor=(sent_payload#>>'{draft,price,amountMinor}')::bigint,shown_at=$5
+     WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3 AND claim_generation=$4
+       AND NOT EXISTS (SELECT 1 FROM channel_outbound_operations AS newer
+         WHERE newer.connection_id=operation.connection_id AND newer.channel_listing_id=operation.channel_listing_id
+           AND newer.status='pending')"#;
 /// `readRunOriginContext`: who began the run.
 pub const RUN_ORIGIN: &str = r#"SELECT event.tenant_id,event.performed_by_user_id,event.for_account_id,
             event.trace_id,event.span_id,event.parent_span_id,event.trace_state

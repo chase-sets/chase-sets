@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { syntheticSeller, withLocalMarketplace } from "./local-marketplace";
+import { press } from "./press";
 import { onCortenMarketplace, onDeployedMarketplace } from "./system";
 
 const root = "/api/marketplace/account/sales/channel-postage/";
@@ -525,36 +526,6 @@ async function withPostage(
 ) {
   const { server, charges, expire } = postageApi(options);
   await withLocalMarketplace(page, server, (origin) => run(origin, charges, expire));
-}
-
-// Presses a control once its page has come to rest: loaded, with its fonts, and the control twice in the same place
-// with nothing over it. Without a script Playwright can't try a click again on a control it found moving or covered:
-// it pauses with a timer in the page, which never ends there, so the click would wait until the test's time is up.
-// The waiting is done from here instead, and the control is still clicked once.
-async function press(target: Locator) {
-  await target.waitFor();
-  await target.page().waitForLoadState("load");
-  let before = "";
-  await expect
-    .poll(
-      async () => {
-        const now = await target.evaluate((el) => {
-          const place = () => {
-            const { x, y, width, height } = el.getClientRects()[0] ?? el.getBoundingClientRect();
-            const top = document.elementFromPoint(x + width / 2, y + height / 2);
-            return top !== null && el.contains(top) ? [x, y, width, height].join(" ") : "";
-          };
-          if (!place()) el.scrollIntoView({ block: "center", behavior: "instant" });
-          return document.fonts.status === "loaded" ? place() : "";
-        });
-        const still = now !== "" && now === before;
-        before = now;
-        return still;
-      },
-      { message: "the control is moving or under another element", intervals: [50] },
-    )
-    .toBe(true);
-  await target.click();
 }
 
 // The page's own status line; the layout's live region for announcements stays empty here.

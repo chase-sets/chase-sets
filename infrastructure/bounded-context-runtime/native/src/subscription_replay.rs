@@ -6,6 +6,9 @@ use chase_sets_event_core_postgres_read_model::{
     ReadEventStoreHeadError, read_gap_safe_event_store_head,
 };
 
+use crate::subscription_page_transaction::{
+    PageOutcome, PageSpan, attempt_page, defer_known_if_blocked,
+};
 use crate::{
     ApplicationError, ApplicationFailureKind, ApplicationLease, AppliedSubscriptionEvent,
     ApplySubscriptionEventCause, ApplySubscriptionEventError, CheckpointOperation,
@@ -152,6 +155,9 @@ pub struct ApplySubscriptionPageSettings<'a> {
 pub enum SubscriptionHandlerFailureKind {
     Permanent,
     Transient,
+    /// Transient, for an event that waits for another projection: another try in the same
+    /// pass would find that no further.
+    Waiting,
     TransactionBudgetExceeded,
     /// The pass ran out of time, which says nothing about the event: it is
     /// neither recorded nor aged, and a later pass applies it from the start.
@@ -213,6 +219,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             lease_active,
             should_apply,
             classify,
+            Reached::nothing_after(self.replay.after_global_position()),
             async |_, db, row, lease, active| {
                 apply_matched_subscription_event(
                     db,
@@ -240,9 +247,6 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         mut should_apply: impl FnMut(&T) -> bool,
         mut classify: impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
     ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
-        use crate::subscription_page_transaction::{
-            PageOutcome, attempt_page, defer_known_if_blocked,
-        };
         if self.events.len() > settings.checkpoint_stride.get() {
             return self
                 .apply_individually(
@@ -264,6 +268,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             key,
             &self.events,
             settings,
+            PageSpan::Whole,
             &mut lease_active,
             &mut should_apply,
             &mut classify,
@@ -271,13 +276,11 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         .await?
         {
             PageOutcome::Committed { incomplete, done } => {
-                let (position, processed) = match incomplete {
-                    Some(refreshed) => (start, refreshed.max(1)),
-                    None => (
-                        self.events[done - 1].application_identity().global_position,
-                        done as u64,
-                    ),
-                };
+                let mut reached = Reached::nothing_after(start);
+                match incomplete {
+                    Some(refreshed) => reached.processed = refreshed.max(1),
+                    None => reached.through(&self.events[..done]),
+                }
                 return self
                     .finish(
                         db,
@@ -285,9 +288,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
                         clock,
                         now_ms,
                         lease_active,
-                        position,
-                        start,
-                        processed,
+                        reached,
                         incomplete.is_some(),
                         done < self.events.len(),
                     )
@@ -303,23 +304,169 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             lease_active,
             should_apply,
             classify,
-            async |index, db, row, lease, mut active| {
-                if known.as_ref().is_some_and(|(i, _)| *i == index) {
-                    if defer_known_if_blocked(db, key, row, &mut active).await? {
-                        return Ok(MatchedSubscriptionEvent::Deferred);
-                    }
-                    let (_, err) = known.take().unwrap();
-                    return Err(MatchedSubscriptionEventError::Application(
-                        ApplySubscriptionEventError {
-                            cause: ApplySubscriptionEventCause::Handler(err),
-                            rollback_failure: None,
-                        },
-                    ));
-                }
-                apply_matched_subscription_event(db, key, row, settings.policy, lease, active).await
+            Reached::nothing_after(start),
+            async |index, db, row, lease, active| {
+                apply_or_fail(
+                    &mut known,
+                    index,
+                    db,
+                    key,
+                    row,
+                    settings.policy,
+                    lease,
+                    active,
+                )
+                .await
             },
         )
         .await
+    }
+
+    /// For reactions whose handlers only read and append. A transaction applies events
+    /// in order and ends right after the first that appended something, so it holds at
+    /// most one such event, as its last, and any number of others. The checkpoint
+    /// follows each transaction. Once an event fails, those before it are applied
+    /// again without it, its failure is recorded as `apply_individually` does, and
+    /// whatever the pass still applies after it has a transaction of its own.
+    pub async fn apply_to_outputs<D: crate::SubscriptionBatchTarget<T>>(
+        self,
+        db: &mut D,
+        settings: ApplySubscriptionPageSettings<'_>,
+        clock: &mut IdleCheckpointClock,
+        now_ms: impl FnMut() -> i64,
+        mut lease_active: impl FnMut() -> bool,
+        mut should_apply: impl FnMut(&T) -> bool,
+        mut classify: impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
+    ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
+        self.validate(settings, lease_active())?;
+        let key = self.replay.key;
+        let mut reached = Reached::nothing_after(self.replay.after_global_position());
+        // The event that failed, by its place in the page, and why.
+        let mut known: Option<(usize, D::Error)> = None;
+        loop {
+            let from = reached.events;
+            let until = known.as_ref().map_or(self.events.len(), |(at, _)| *at);
+            if from == until {
+                break;
+            }
+            if from > 0 && !db.may_start(false) {
+                return self
+                    .finish(
+                        db,
+                        settings,
+                        clock,
+                        now_ms,
+                        lease_active,
+                        reached,
+                        false,
+                        true,
+                    )
+                    .await;
+            }
+            let outcome = attempt_page(
+                db,
+                key,
+                &self.events[from..until],
+                settings,
+                PageSpan::ToOutput,
+                &mut lease_active,
+                &mut should_apply,
+                &mut classify,
+            );
+            match outcome.await? {
+                PageOutcome::Committed {
+                    incomplete: Some(refreshed),
+                    ..
+                } => {
+                    reached.processed = reached.processed.saturating_add(refreshed.max(1));
+                    return self
+                        .finish(
+                            db,
+                            settings,
+                            clock,
+                            now_ms,
+                            lease_active,
+                            reached,
+                            true,
+                            false,
+                        )
+                        .await;
+                }
+                PageOutcome::Committed { done, .. } => {
+                    reached.through(&self.events[from..from + done]);
+                    self.save(db, settings, &mut lease_active, &mut reached)
+                        .await?;
+                }
+                // Another event than the first time, or none that is to blame: the rest
+                // of the page has a transaction for each event.
+                PageOutcome::Individual { .. } if known.is_some() => {
+                    known = None;
+                    break;
+                }
+                PageOutcome::Individual {
+                    known: Some((at, e)),
+                } => known = Some((from + at, e)),
+                PageOutcome::Individual { known: None } => break,
+            }
+        }
+        if reached.events == self.events.len() {
+            return self
+                .finish(
+                    db,
+                    settings,
+                    clock,
+                    now_ms,
+                    lease_active,
+                    reached,
+                    false,
+                    false,
+                )
+                .await;
+        }
+        self.individual_rows(
+            db,
+            settings,
+            clock,
+            now_ms,
+            lease_active,
+            should_apply,
+            classify,
+            reached,
+            async |index, db, row, lease, active| {
+                apply_or_fail(
+                    &mut known,
+                    index,
+                    db,
+                    key,
+                    row,
+                    settings.policy,
+                    lease,
+                    active,
+                )
+                .await
+            },
+        )
+        .await
+    }
+
+    /// Saves the checkpoint of what stands.
+    async fn save<D: SubscriptionPageTarget<T>>(
+        &self,
+        db: &mut D,
+        settings: ApplySubscriptionPageSettings<'_>,
+        lease_active: &mut impl FnMut() -> bool,
+        reached: &mut Reached,
+    ) -> Result<(), ApplySubscriptionPageError<D::Error>> {
+        use ApplySubscriptionPageError::{Checkpoint, InvalidCheckpointIdentity};
+        settings
+            .lease
+            .writer(self.replay.key, reached.position)
+            .ok_or(InvalidCheckpointIdentity)?
+            .persist(lease_active, async |op| db.write_checkpoint(op).await)
+            .await
+            .map_err(Checkpoint)?;
+        reached.checkpointed = reached.position;
+        Ok(())
     }
 
     fn validate<E>(
@@ -361,6 +508,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         mut lease_active: A,
         mut should_apply: impl FnMut(&T) -> bool,
         mut classify: impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
+        mut reached: Reached,
         mut apply: impl AsyncFnMut(
             usize,
             &mut D,
@@ -372,18 +520,15 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             MatchedSubscriptionEventError<D::Error>,
         >,
     ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
-        use ApplySubscriptionPageError::{Checkpoint, Event, InvalidCheckpointIdentity, LeaseLost};
+        use ApplySubscriptionPageError::{Event, LeaseLost};
         let start = self.replay.after_global_position();
         let key = self.replay.key;
         let lease = settings.lease;
-        let mut position = start;
-        let mut checkpointed = start;
-        let mut processed = 0u64;
         let mut since_checkpoint = 0;
         let mut cascade_in_progress = false;
-        let mut started = false;
+        let mut started = reached.events > 0;
         let mut cut = false;
-        for (index, row) in self.events.iter().enumerate() {
+        for (index, row) in self.events.iter().enumerate().skip(reached.events) {
             if !lease_active() {
                 return Err(LeaseLost);
             }
@@ -408,13 +553,15 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
                     Ok(MatchedSubscriptionEvent::Application(
                         AppliedSubscriptionEvent::CascadeIncomplete { refreshed },
                     )) => {
-                        processed = processed.saturating_add(refreshed.max(1));
+                        reached.processed = reached.processed.saturating_add(refreshed.max(1));
                         cascade_in_progress = true;
                         break;
                     }
                     Ok(_) => {}
                     // What the events before it did stands, as at the end of a page.
-                    Err(error) if position != start && out_of_time(&error, &mut classify) => {
+                    Err(error)
+                        if reached.position != start && out_of_time(&error, &mut classify) =>
+                    {
                         cut = true;
                         break;
                     }
@@ -439,32 +586,20 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
                             )
                             .await?;
                         if !advance {
-                            if position != checkpointed {
-                                lease
-                                    .writer(key, position)
-                                    .ok_or(InvalidCheckpointIdentity)?
-                                    .persist(&mut lease_active, async |op| {
-                                        db.write_checkpoint(op).await
-                                    })
-                                    .await
-                                    .map_err(Checkpoint)?;
+                            if reached.position != reached.checkpointed {
+                                self.save(db, settings, &mut lease_active, &mut reached)
+                                    .await?;
                             }
                             return Err(Event(error));
                         }
                     }
                 }
             }
-            position = row.application_identity().global_position;
-            processed = processed.saturating_add(1);
+            reached.through(std::slice::from_ref(row));
             since_checkpoint += 1;
             if since_checkpoint == settings.checkpoint_stride.get() {
-                lease
-                    .writer(key, position)
-                    .ok_or(InvalidCheckpointIdentity)?
-                    .persist(&mut lease_active, async |op| db.write_checkpoint(op).await)
-                    .await
-                    .map_err(Checkpoint)?;
-                checkpointed = position;
+                self.save(db, settings, &mut lease_active, &mut reached)
+                    .await?;
                 since_checkpoint = 0;
             }
         }
@@ -474,9 +609,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             clock,
             now_ms,
             lease_active,
-            position,
-            checkpointed,
-            processed,
+            reached,
             cascade_in_progress,
             cut,
         )
@@ -490,36 +623,28 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         clock: &mut IdleCheckpointClock,
         now_ms: impl FnMut() -> i64,
         mut lease_active: impl FnMut() -> bool,
-        mut position: i64,
-        mut checkpointed: i64,
-        processed: u64,
+        mut reached: Reached,
         cascade_in_progress: bool,
         cut: bool,
     ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
-        use ApplySubscriptionPageError::{Checkpoint, InvalidCheckpointIdentity, LeaseLost, Tail};
+        use ApplySubscriptionPageError::{LeaseLost, Tail};
         let lease = settings.lease;
-        let key = self.replay.key;
         let start = self.replay.after_global_position();
         let page_is_short = self.events.len() < usize::from(self.limit);
         if !lease_active() {
             return Err(LeaseLost);
         }
-        if position != checkpointed {
-            lease
-                .writer(key, position)
-                .ok_or(InvalidCheckpointIdentity)?
-                .persist(&mut lease_active, async |op| db.write_checkpoint(op).await)
-                .await
-                .map_err(Checkpoint)?;
-            checkpointed = position;
+        if reached.position != reached.checkpointed {
+            self.save(db, settings, &mut lease_active, &mut reached)
+                .await?;
         }
         if page_is_short
             && !cascade_in_progress
             && !cut
-            && position < self.replay.source_head.global_position()
+            && reached.position < self.replay.source_head.global_position()
         {
             let tail = IdleSubscriptionReplay(PreparedSubscriptionReplay {
-                stored_checkpoint: Some(position),
+                stored_checkpoint: Some(reached.position),
                 ..self.replay
             });
             let settled = tail
@@ -533,19 +658,75 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
                 )
                 .await
                 .map_err(Tail)?;
-            position = settled.last_global_position;
+            reached.position = settled.last_global_position;
             if settled.checkpoint_persisted {
-                checkpointed = position;
+                reached.checkpointed = reached.position;
             }
         }
         Ok(AppliedSubscriptionPage {
-            processed,
+            processed: reached.processed,
             checkpoint_before_pass: start,
-            last_global_position: position,
-            last_checkpointed_global_position: checkpointed,
+            last_global_position: reached.position,
+            last_checkpointed_global_position: reached.checkpointed,
             cascade_in_progress,
         })
     }
+}
+
+/// How far into its page a pass has come.
+#[derive(Clone, Copy)]
+struct Reached {
+    /// The events that stand.
+    events: usize,
+    position: i64,
+    checkpointed: i64,
+    /// What the pass reports: these events, and the rows of a cascade it cut.
+    processed: u64,
+}
+
+impl Reached {
+    fn nothing_after(position: i64) -> Self {
+        Self {
+            events: 0,
+            position,
+            checkpointed: position,
+            processed: 0,
+        }
+    }
+
+    /// These events, the next of the page, stand too.
+    fn through<T: SubscriptionEvent>(&mut self, events: &[T]) {
+        let Some(last) = events.last() else { return };
+        self.events += events.len();
+        self.position = last.application_identity().global_position;
+        self.processed = self.processed.saturating_add(events.len() as u64);
+    }
+}
+
+/// Applies an event alone, unless it is the one whose failure is `known`: that one ends
+/// with it, or is deferred when its stream has been blocked meanwhile.
+async fn apply_or_fail<T: SubscriptionEvent, D: crate::SubscriptionBatchTarget<T>>(
+    known: &mut Option<(usize, D::Error)>,
+    index: usize,
+    db: &mut D,
+    key: &str,
+    row: &T,
+    policy: SubscriptionErrorPolicy,
+    lease: ApplicationLease<'_>,
+    mut active: &mut impl FnMut() -> bool,
+) -> Result<MatchedSubscriptionEvent, MatchedSubscriptionEventError<D::Error>> {
+    let Some((_, error)) = known.take_if(|(at, _)| *at == index) else {
+        return apply_matched_subscription_event(db, key, row, policy, lease, active).await;
+    };
+    if defer_known_if_blocked(db, key, row, &mut active).await? {
+        return Ok(MatchedSubscriptionEvent::Deferred);
+    }
+    Err(MatchedSubscriptionEventError::Application(
+        ApplySubscriptionEventError {
+            cause: ApplySubscriptionEventCause::Handler(error),
+            rollback_failure: None,
+        },
+    ))
 }
 
 /// Whether an event ended only because the pass ran out of time, with nothing of

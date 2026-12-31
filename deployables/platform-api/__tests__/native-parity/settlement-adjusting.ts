@@ -8,6 +8,7 @@ import { accounts, id, insert, type CallerName } from "./callers";
 import { readable, type Answer, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
+import { joins, parts, whileUnknown } from "./settlement-members";
 import { tellWallet, walletOf } from "./settlement-wallets";
 import { ago, day, hour, minute } from "./times";
 import { deaths, times, writesIn } from "./writes";
@@ -58,12 +59,13 @@ const good: Line = {
 
 const founded = new Set<string>();
 /** Somebody who may do as the operator does, for this account, and who signed in so long ago. */
-async function signedIn(
-  { databases }: Bench,
+export async function signedIn(
+  bench: Bench,
   n: number,
   since: number,
   account: `acc_${string}` = accounts.platform,
 ): Promise<Headers> {
+  const { databases } = bench;
   const secret = `session_${randomBytes(24).toString("base64url")}`;
   const [user, sessionId] = [id("usr", n), id("ses", 1_000 + n)];
   const email = `member-${n}@example.test`;
@@ -72,6 +74,7 @@ async function signedIn(
   const streamId = `auth.session-${sessionId}`;
   const isNew = account !== accounts.platform && !founded.has(account);
   founded.add(account);
+  await joins(bench, n, account);
   for (const side of sides) {
     const db = databases.on(side, "auth");
     if (isNew)
@@ -132,9 +135,9 @@ const person = (n: number, account?: `acc_${string}`) => (bench: Bench) => {
   return known;
 };
 type Person = ReturnType<typeof person>;
-/** Two who approve what the operator asked for, and two who are signed in to an account of their own. */
+/** Two who approve what the operator asked for, two signed in to an account of their own, and one who has it besides. */
 const [other, another] = [person(21), person(25)];
-const [staff, colleague] = [person(26, wallets.staff), person(27, wallets.staff)];
+const [staff, colleague, member] = [person(26, wallets.staff), person(27, wallets.staff), person(28)];
 
 const post = ({ at }: Bench, path: string, body: unknown, headers: Headers = {}): Ask =>
   at(`${base}${path}`, operator, { method: "POST", body, headers });
@@ -539,18 +542,88 @@ export async function elevated(bench: Bench) {
   is(bench, "why two approved it", reasons, ["high-value", "negative-balance"]);
   balances(bench, "much of what there was by two", both.native, ["500.97", "-99.03"]);
 
-  // Nobody adjusts what is their own, whoever else is asked.
+  // Nobody adjusts what is their own, whichever account they are signed in to.
   const blocked = (code: string) => ["conflict", code];
-  const own = await asked(bench, "their own", { targetAccountId: accounts.platform });
-  for (const who of [other, staff])
-    await refused(bench, "their own approved", 409, await approve(bench, own, who), blocked("self_benefiting_blocked"));
-  await compare.same("their own rejected", 200, await reject(bench, own));
-  const theirs = await asked(bench, "money of staff", { targetAccountId: wallets.staff, amount: "9.00" });
-  const ofOwn = blocked("approver_account_blocked");
-  await refused(bench, "money of staff approved by one of them", 409, await approve(bench, theirs, staff), ofOwn);
+  const [forOwn, ofOwn] = [blocked("self_benefiting_blocked"), blocked("approver_account_blocked")];
+  const headers = await member(bench);
+  await joins(bench, 28, wallets.staff);
+  await joins(bench, 28, wallets.union, "revoked");
+  await refused(bench, "their own", 409, create(bench, { targetAccountId: accounts.platform }), forOwn);
+  const money = { targetAccountId: wallets.staff, amount: "9.00" };
+  for (const [name, who] of [
+    ["one of them", await staff(bench)],
+    ["one who has it besides", headers],
+  ] as const)
+    await refused(bench, `money of staff asked for by ${name}`, 409, create(bench, money, who), forOwn);
+  const theirs = await asked(bench, "money of staff", money);
+  for (const [name, who] of [
+    ["one of them", staff],
+    ["one who has it besides", member],
+  ] as const) {
+    await refused(bench, `money of staff approved by ${name}`, 409, await approve(bench, theirs, who), ofOwn);
+    const no = post(bench, `/${theirs}/reject`, {}, await who(bench));
+    await refused(bench, `money of staff rejected by ${name}`, 409, no, ofOwn);
+  }
   await compare.same("money of staff approved", 200, await approve(bench, theirs));
-  const ofStaff = post(bench, `/${theirs}/reverse`, {}, await colleague(bench));
-  await refused(bench, "money of staff taken back by one of them", 409, ofStaff, blocked("self_benefiting_blocked"));
+  await unchanged(bench, "money of staff approved again by one of them", 200, await approve(bench, theirs, member));
+  for (const [name, who] of [
+    ["one of them", await colleague(bench)],
+    ["one who has it besides", headers],
+  ] as const) {
+    const back = post(bench, `/${theirs}/reverse`, {}, who);
+    await refused(bench, `money of staff taken back by ${name}`, 409, back, forOwn);
+  }
+  await asked(bench, "money of an account they left", { targetAccountId: wallets.union, amount: "1.00" }, headers);
+
+  // Whoever joins the account after they asked is still answered what they asked, and has no say in it.
+  const before = { targetAccountId: wallets.high, amount: "2.00" };
+  const early = await asked(bench, "asked for before they joined", before, headers);
+  await joins(bench, 28, wallets.high);
+  await unchanged(bench, "asked for again after they joined", 201, create(bench, before, headers));
+  await compare.same("approved after they joined", 409, await approve(bench, early, member));
+  const notTheirs = "A Wallet Adjustment cannot be rejected by its requester.";
+  await told(bench, "rejected after they joined", post(bench, `/${early}/reject`, {}, headers), notTheirs);
+  await parts(bench, 28, wallets.high);
+  await bench.sync();
+}
+
+/** Nobody decides about money while it is not known whether it is theirs. */
+export async function unknown(bench: Bench) {
+  const { compare } = bench;
+  const headers = await another(bench);
+  const unread = ["operator_accounts_unavailable"];
+  const spent = { targetAccountId: wallets.union, amount: "3.00" };
+  const posted = await asked(bench, "one that is posted before", spent);
+  await compare.same("one that is posted before, approved", 200, await approve(bench, posted));
+  const open = await asked(bench, "one that is open", { ...spent, amount: "4.00" });
+  const ofStaff = await asked(bench, "one of staff that is open", { targetAccountId: wallets.staff, amount: "4.00" });
+  let n = 5;
+  await whileUnknown(bench, 25, async (why, isKnown) => {
+    if (isKnown) return;
+    const change = { ...spent, amount: `${(n += 1)}.00` };
+    await refused(bench, `a request ${why}`, 503, create(bench, change, headers), unread);
+    await refused(bench, `an approval ${why}`, 503, await approve(bench, open, another), unread);
+    const no = post(bench, `/${open}/reject`, {}, headers);
+    await refused(bench, `a rejection ${why}`, 503, no, unread);
+    await refused(bench, `a reversal ${why}`, 503, post(bench, `/${posted}/reverse`, {}, headers), unread);
+    // What is done is told all the same.
+    await unchanged(bench, `an approval again ${why}`, 200, await approve(bench, posted, another));
+    await look(bench, `a look ${why}`, change, headers);
+    const own = create(bench, { targetAccountId: accounts.platform }, headers);
+    await refused(bench, `their own ${why}`, 409, own, ["conflict", "self_benefiting_blocked"]);
+  });
+  await compare.same("a rejection when it is known", 200, post(bench, `/${open}/reject`, {}, headers));
+
+  // Whoever is signed in to the account may not ask, and a rejection is looked up for them too.
+  const theirs = await staff(bench);
+  await whileUnknown(bench, 26, async (why, isKnown) => {
+    const codes = isKnown ? ["conflict", "approver_account_blocked"] : unread;
+    const no = post(bench, `/${ofStaff}/reject`, {}, theirs);
+    await refused(bench, `a rejection by staff ${why}`, isKnown ? 409 : 503, no, codes);
+    const yes = await approve(bench, ofStaff, staff);
+    await refused(bench, `an approval by staff ${why}`, 409, yes, ["conflict", "approver_account_blocked"]);
+  });
+  await compare.same("one of staff that was open", 200, await reject(bench, ofStaff));
   await bench.sync();
 }
 
@@ -566,6 +639,28 @@ async function history({ databases }: Bench, stream: string, after: number, even
       } as unknown as EventStoreContext,
       events: events.map(([eventType, payload]) => ({ eventType, payload: payload as Record<string, string> })),
     });
+}
+
+const streamOf = (one: string) => `settlement.wallet-adjustment-${one}`;
+/** One of their own, which an earlier release let the operator ask for. */
+async function older(bench: Bench, n: number, change: Line, more: readonly [string, Line][] = []) {
+  const one = id("wad", n);
+  const request = {
+    adjustmentId: one,
+    ...good,
+    currencyCode: "usd",
+    explanation: null,
+    evidenceReferences: [],
+    reversalOfAdjustmentId: null,
+    requestedBy: id("usr", 9),
+    requestedAt: ago(minute),
+    selfBenefiting: true,
+    ...change,
+  };
+  await history(bench, streamOf(one), 0, [[requested, request], ...more]);
+  await align(bench);
+  await bench.sync();
+  return one;
 }
 
 /** An earlier release stored an approval, its entry and its posting one after the other, and could stop between. */
@@ -587,7 +682,6 @@ export async function unfinished(bench: Bench) {
       ...change,
     },
   ];
-  const streamOf = (one: string) => `settlement.wallet-adjustment-${one}`;
   const of = (amount: string, change: Line = {}): Line => ({ targetAccountId: wallets.unfinished, amount, ...change });
   const half = async (name: string, change: Line, given: Line = {}) => {
     const one = await asked(bench, name, change);
@@ -600,7 +694,9 @@ export async function unfinished(bench: Bench) {
   const debit = await half("one that there is too little for", of("100.01", { direction: "debit" }));
   const overdraws = { createsOrIncreasesNegativeBalance: true };
   const allowed = await half("one that may overdraw", of("150.00", { direction: "debit" }), overdraws);
-  const own = await half("their own that was approved", { targetAccountId: accounts.platform, amount: "8.00" });
+  const mine = { targetAccountId: accounts.platform };
+  const waiting = await older(bench, 951, mine);
+  const own = await older(bench, 952, mine, [approval(id("wad", 952))]);
   const ofStaff = await half("money of staff that was approved", { targetAccountId: wallets.staff, amount: "8.00" });
   await told(bench, "finished by who asked", post(bench, `/${credit}/approve`, {}), notByWhoAsked);
   const onlyRejected = "Only a requested Wallet Adjustment can be rejected.";
@@ -615,8 +711,15 @@ export async function unfinished(bench: Bench) {
   const over = await compare.same("one that may overdraw", 200, await approve(bench, allowed));
   balances(bench, "one that may overdraw", over.native, ["100.00", "-50.00"]);
   const blocked = (code: string) => ["conflict", code];
-  const mine = await approve(bench, own);
-  await refused(bench, "their own that was approved", 409, mine, blocked("self_benefiting_blocked"));
+  for (const [name, one] of [
+    ["waits", waiting],
+    ["was approved", own],
+  ] as const) {
+    const theirOwn = await approve(bench, one, staff);
+    await refused(bench, `their own that ${name}`, 409, theirOwn, blocked("self_benefiting_blocked"));
+  }
+  const rejected = post(bench, `/${waiting}/reject`, {}, await staff(bench));
+  await compare.same("their own that waits, rejected", 200, rejected);
   const theirs = await approve(bench, ofStaff, staff);
   await refused(bench, "money of staff by one of them", 409, theirs, blocked("approver_account_blocked"));
 
@@ -734,7 +837,7 @@ export async function guarded(bench: Bench) {
   await compare.same("some of it posted", 200, await approve(bench, some));
   const waits = await asked(bench, "some that is only asked for", limited("30.00"));
   const limit = "wallet_adjustment_limit_exceeded";
-  const tight = { ...roomy, perAccountWindowMaxAmount: "100.00", perAccountWindowMaxCount: 5, windowHours: 1 };
+  const tight = { ...roomy, perAccountWindowMaxAmount: "100.00", perAccountWindowMaxCount: 6, windowHours: 1 };
   await set(bench, "limits", tight);
   const [amount, count] = ["per-account-window-max-amount", "per-account-window-max-count"];
   await refused(bench, "more than its share", 429, create(bench, limited("10.01")), [limit, amount]);
@@ -745,9 +848,8 @@ export async function guarded(bench: Bench) {
   await refused(bench, "more than was given back", 429, create(bench, limited("30.01")), [limit, amount]);
   // In other words, because the same question is still the one that was rejected.
   await asked(bench, "all that was given back", { ...limited("30.00"), explanation: "Again." });
-  const own = { targetAccountId: accounts.platform };
-  await asked(bench, "their own counts for nothing", { ...own, amount: "99.00" });
-  await asked(bench, "their own counts for nothing, twice", { ...own, amount: "98.00" });
+  // Nobody may approve one of their own, so its amount takes nothing from the share. It is one more request.
+  await older(bench, 953, limited("99.00"));
   await compare.same("a debit counts as well", 200, await reject(bench, last));
   await asked(bench, "a debit in the place of a credit", { ...limited("10.00"), direction: "debit" });
   await refused(bench, "once more", 429, create(bench, limited("1.00")), [limit, amount, count]);

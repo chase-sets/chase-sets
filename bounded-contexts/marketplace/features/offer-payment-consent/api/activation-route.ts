@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import { resolveRecentAuthenticationStatus } from "@chase-sets/auth-context";
 import { EventStreamTooLongError } from "@chase-sets/event-core/complete-stream";
-import { ConsentActivationAuthorityError } from "@chase-sets/platform-policy/consent-activation-authority";
+import {
+  ConsentActivationAuthorityError,
+  ConsentActivationHistoryError,
+} from "@chase-sets/platform-policy/consent-activation-authority";
 import { ConsentActivationDocumentError, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { hasPermission } from "@chase-sets/platform-runtime/auth";
 import type { DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
@@ -50,6 +53,10 @@ export function createOfferPaymentConsentActivationRoutes(
   const allowsPending = options.deploymentEnvironment === "test" || options.deploymentEnvironment === "staging";
 
   app.onError((error, c) => {
+    if (error instanceof ConsentActivationHistoryError) {
+      console.error("consent_activation_history_unreadable", { code: error.code });
+      return c.json({ error: { code: "activation_unavailable" } }, 503);
+    }
     if (error instanceof ConsentActivationDocumentError || error instanceof ConsentActivationAuthorityError) {
       return c.json({ error: { code: error.code } }, 409);
     }

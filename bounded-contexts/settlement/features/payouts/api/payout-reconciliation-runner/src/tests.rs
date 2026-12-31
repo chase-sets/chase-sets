@@ -438,6 +438,20 @@ fn a_failed_payout_leaves_the_count_of_the_month_it_was_requested_in() {
     let expected = [started(json!(["pay_0", "pay_1"])), released.clone()];
     assert_eq!(release(&[], &["pay_0", "pay_0", "pay_1"]), expected);
     assert_eq!(release(&[], &["pay_0"]), [started(json!(["pay_0"]))]);
+    // One more counts, once, and whether it is the only one is what its month says.
+    let count = |history: &[Fact], counted: &[&str]| {
+        let counted = counted.iter().map(|id| id.to_string()).collect();
+        let month = Month::read(history).unwrap();
+        month.count("acc_1", "pay_1", counted, AT)
+    };
+    let more = json!({ "accountId": "acc_1", "payoutId": "pay_1", "requestedAt": AT });
+    let more = (COUNTED, more);
+    assert_eq!(count(&gone, &["pay_0"]), (true, vec![more.clone()]));
+    assert_eq!(count(&known[..], &[]), (false, vec![]));
+    let begun = |ids| vec![started(ids), more.clone()];
+    assert_eq!(count(&[], &[]), (true, begun(json!([]))));
+    let expected = (false, begun(json!(["pay_0"])));
+    assert_eq!(count(&[], &["pay_0", "pay_0"]), expected);
     // The first baseline stands.
     let twice = [baseline(json!([])), baseline(json!(["pay_1"]))];
     assert_eq!(release(&twice, &[]), []);

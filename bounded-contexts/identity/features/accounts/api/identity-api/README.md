@@ -1,18 +1,20 @@
 # Identity API
 
-Eighteen reads: what a caller is shown as, how they want pages shown, what they agreed to, their account,
-its shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the
-keys programs sign in with, who has access to what, and how many founder numbers are taken. Beside them eleven
-changes, and what came of each: a person's own name, the names of an account, the address it usually has things
-sent to, an address it gives up, an invitation that is made, sent again or cancelled, a member's role, a
-membership that is revoked or reinstated, and a consent that is taken back. Also what somebody reports about the
-profile of an account, and commands, which take no key: the same eleven changes, and an account that is made,
-suspended, given back or closed, a badge it is given or loses, a person who is made, suspended or given back, where they
-are reached, that this is proved, how they may sign in, a membership that is made, and an invitation that is
-declined. They are for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
-tables and write the same events and receipts, so requests may be split between them.
+Twenty reads: what a caller is shown as, how they want pages shown, what they agreed to, their account, its
+shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the keys
+programs sign in with, who has access to what, how many founder numbers are taken, whether a caller agreed to
+the terms of service, and whether an account may do something beyond its role. Beside them fourteen changes, and
+what came of each: a person's own name, the names of an account, the address it usually has things sent to, an
+address it gives up, an invitation that is made, sent again or cancelled, a member's role, a membership that is
+revoked or reinstated, a consent that is taken back, and a key a program signs in with that is made, made anew
+or revoked. Also what somebody reports about the profile of an account, and commands, which take no key: the
+same fourteen changes, and an account that is made, suspended, given back or closed, a badge it is given or
+loses, a person who is made, suspended or given back, where they are reached, that this is proved, how they may
+sign in, a membership that is made, and an invitation that is declined. And how somebody wants pages shown from
+now on, which text of a consent is in force, and what an account may do beyond its role. They are for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay,
+and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same tables and write the same
+events and receipts, so requests may be split between them.
 
 | Route | Handler |
 | --- | --- |
@@ -34,6 +36,8 @@ tables and write the same events and receipts, so requests may be split between 
 | `GET /api/identity/access-hub/accounts/{accountId}` | `hub.rs` |
 | `GET /api/identity/access-hub/users/{userId}/account` | `hub.rs` |
 | `GET /api/public/identity/founders-cohort` | `cohort.rs` |
+| `GET /api/identity/consents/terms-of-service` | `activation.rs` |
+| `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}` | `capabilities.rs` |
 | `PUT /api/identity/users/{id}` | `changes.rs`, and without `Idempotency-Key` `user_commands.rs` |
 | `PUT /api/identity/accounts/{id}` | `changes.rs`, and without one `account_commands.rs` |
 | `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default` | `changes.rs`, and without one `addresses.rs` |
@@ -45,6 +49,9 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/memberships/{id}/revoke` | `changes.rs`, and without one `memberships.rs` |
 | `POST /api/identity/memberships/{id}/reinstate` | `changes.rs`, and without one `memberships.rs` |
 | `POST /api/identity/consents/{id}/withdraw` | `changes.rs`, and without one `consents.rs` |
+| `POST /api/identity/api-keys` | `changes.rs`, and without one `api_key_changes.rs` |
+| `POST /api/identity/api-keys/{id}/rotate` | `changes.rs`, and without one `api_key_changes.rs` |
+| `POST /api/identity/api-keys/{id}/revoke` | `changes.rs`, and without one `api_key_changes.rs` |
 | `GET /api/identity/account-management/attempts`, for an `action` that is one of these | `changes.rs` |
 | `POST /api/identity/accounts/{accountId}/profile-reports` | `reports.rs` |
 | `POST /api/identity/accounts` | `account_commands.rs` |
@@ -62,17 +69,23 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/users/{id}/reactivate` | `user_commands.rs` |
 | `POST /api/identity/memberships` | `memberships.rs` |
 | `POST /api/identity/invitations/{id}/decline` | `invitations.rs` |
+| `PUT /api/identity/preferences` | `preference_changes.rs` |
+| `POST /api/identity/consents/terms-of-service/accept` | `activation.rs` |
+| `POST /api/identity/admin/consents/{policyKey}/activate` | `activation.rs` |
+| `POST /api/identity/admin/consents/{policyKey}/deactivate` | `activation.rs` |
+| `POST /api/identity/account-capabilities/grant` | `capabilities.rs` |
+| `POST /api/identity/account-capabilities/revoke` | `capabilities.rs` |
 
 The host relays the rest:
 
-1. Every other write: adding or changing an address, how somebody wants pages shown, giving a consent and which text of one is in force, what an account may do beyond its role, and making a key,
-   making it anew and revoking it.
+1. Adding an address and changing one, for which the address provider is asked.
 2. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
 3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
    TypeScript API knows. One nobody knows is answered here.
-4. `GET /api/identity/consents/terms-of-service`.
-5. `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}`, with the grant and revoke it belongs to.
+4. `PUT /api/identity/preferences` with a language or a time zone that is not in the lists of
+   `preference_changes.rs`, whole and before anything is stored.
+5. `POST /api/identity/api-keys/resolve`.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
@@ -117,10 +130,10 @@ and the question after it are answered by the same host.
 10. The founders' count holds no account. It is told to every caller with a session or a grant, and to
     nobody without: `anonymousRoutes` in `context.json` does not name it.
 
-What proves a key is never read. It is in `identity_api_key_secrets`, on which the host's login needs nothing,
-and in the key's stream, of which only the kind, the time and the author of its events are read. A key is
-known by its first twelve characters. A test holds the columns that are read, and that no statement for keys or
-the hub names that table or what an event says.
+None of these reads what proves a key. That is in `identity_api_key_secrets`, and in the key's stream, of which
+only the kind, the time and the author of its events are read here. A key is known by its first twelve characters.
+A test holds the columns that are read, and that no statement for reading keys or the hub names that table or what
+an event says.
 
 Who is a platform administrator is decided in one place, `Acting::is_platform_admin` of `native-api-mounts`,
 from what the host resolved for the request: a member with that role who signed in. An agent acts for the
@@ -135,6 +148,7 @@ the same request again, or asks `attempts` what came of it.
    addresses of an account need `accounts.manage`, and an invitation and a membership need `memberships.manage`.
    All of them are those of the account the caller acts for, whatever their role. A consent is for who gave it.
    One they gave for an account needs `accounts.manage` or `security.manage` there as well, or `platform-admin`.
+   A key a program signs in with needs `security.manage`, and is made, made anew and revoked by whose it is.
 2. The key counts for the caller's user, account and tenant. Its receipt has a stream of its own, whose name
    is a digest of those four, so the key itself is stored nowhere.
 3. The change and its receipt are stored in one transaction, so there is never one without the other. The
@@ -198,13 +212,26 @@ A consent has rules of its own:
    consent.
 5. The body is not looked at.
 
+A key a program signs in with has rules of its own:
+
+1. The host makes the secret of 18 random bytes and tells it once, to the request that makes the key or makes it
+   anew. The same request again, and `attempts`, say `committed-secret-unrecoverable` instead: whoever lost that
+   answer makes the key anew with another `Idempotency-Key`.
+2. Only the SHA-256 digest of the secret is stored, in the key's stream and in `identity_api_key_secrets`, together
+   with its first twelve characters. The row there, the events and the receipt are stored in one transaction.
+3. The secret and its digest are in no log and no failure.
+4. The id of a new key is made of the attempt. `userId` may be left out, and so may the name.
+5. What was made anew or revoked opens nothing from then on. A revoked key is not made anew, and revoking it once
+   more stores a receipt and no event.
+6. No page is named that waits for a new key or one made anew.
+
 | What came of it | Status of a change | Answer |
 | --- | --- | --- |
 | It is stored, now (`newlyCommitted`) or by an earlier request with the key | 200 | `committed`, with the receipt, the version now, and a page that waits for it |
 | The key was used for another request of the same kind | 409 | `conflict`, `attempt-hash-conflict` |
 | Another change was first, or held on to the history for over 2 seconds, or Marketplace has not said that it takes no more grants for a membership | 409 | `conflict`, `owner-version-conflict` |
-| The person was never made; the account was never made or is closed; the address is not one of the account's, or was given up and is to be used; the invitation was never made or came to another end; the role is above the caller's, or for a member who was revoked | 409 | `conflict`, `owner-state-conflict` |
-| The invitation is over, or no longer waits and is sent again; the account it is for has no history; a member is to be reinstated who was never revoked | 409 | `conflict`, `conflict` |
+| The person was never made; the account was never made or is closed; the address is not one of the account's, or was given up and is to be used; the invitation was never made or came to another end; the role is above the caller's, or for a member who was revoked; the key to be revoked was never made | 409 | `conflict`, `owner-state-conflict` |
+| The invitation is over, or no longer waits and is sent again; the account it is for has no history; a member is to be reinstated who was never revoked; a key is to be made anew that was never made or was revoked | 409 | `conflict`, `conflict` |
 | The account would have no owner | 409 | `conflict`, `last-active-owner` |
 | Another consent counts for the same subject and policy | 409 | `conflict`, `current-consent` |
 | The body is not such a request | 400 | `not-recorded`, `validation-failed` |
@@ -216,7 +243,7 @@ A consent has rules of its own:
 
 `attempts` answers 200 whatever came of it: `committed`, `indeterminate`, or `not-recorded` when there is no such
 receipt, the question is not whole, or it is not the caller's to ask. Only `action` and `target`, once each, make
-a whole question, and for `create-invitation` there is no `target`.
+a whole question, and for `create-invitation` and `create-api-key` there is no `target`.
 
 A transaction waits up to 2 seconds for a lock, and a statement in it runs up to 5. A caller who leaves does not
 end a change that was begun. Where this differs from the TypeScript:
@@ -249,7 +276,8 @@ UUID, `reason`, one of seven, and `details`, up to 1,000 UTF-16 units or `null`.
 
 A command takes no key, so it is carried out once for each request that finds it can be. It reads the history of
 what it is about, decides, and stores one event at the version it decided on, in one transaction with nothing else.
-Who loses the answer reads what is there now.
+Of a key that is made or made anew there are two events, and what is kept of its secret is stored with them. Who
+loses the answer reads what is there now, and makes a key anew whose secret was in it.
 
 | Who may | What |
 | --- | --- |
@@ -260,7 +288,7 @@ Who loses the answer reads what is there now.
 | `platform-admin`, and the person with `security.manage` | Says how that person may sign in |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes a membership, in a role that is not above their own, and declines an invitation |
 
-The eleven changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
+The fourteen changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
 refused, as above.
 
 | Who may | What |
@@ -269,6 +297,7 @@ refused, as above.
 | `platform-admin`, and whoever has `accounts.manage` in the account | Changes the names of an account, chooses its usual address and gives one up |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes, sends again and cancels an invitation, and changes, ends and gives back a membership. No role above their own, before or after |
 | Who gave it, for an account only while they still manage it | Takes back a consent |
+| `platform-admin`, and the person with `security.manage` | Makes a key for that person, makes it anew and revokes it |
 
 | What came of it | Status | Answer |
 | --- | --- | --- |
@@ -281,7 +310,7 @@ refused, as above.
 | That wallet cannot be read | 503 | `account_close_wallet_unavailable` |
 | Another consent counts for the same subject and policy | 409 | `consent_superseded`, or `conflict` where another was first |
 | Another person has the e-mail address or phone | 409 | `contact_method_in_use` |
-| The invitation, the membership, the consent or the account it is for is nobody's | 404 | `not_found` |
+| The invitation, the membership, the consent, the key or the account or person it is for is nobody's | 404 | `not_found` |
 
 1. An account's id is `acc_` and up to 128 letters, digits, `_` and `-`. One without a `displayName` is shown under
    its `name`.
@@ -293,7 +322,7 @@ refused, as above.
    membership that changes with a key. A command for an account or a membership holds the account's lock.
 6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent
    taken back already are 200 and store nothing. Any other change that is so already is 400.
-7. Whose a membership, an invitation or a consent is, is looked up in its row first. The projection for memberships
+7. Whose a membership, an invitation, a consent or a key is, is looked up in its row first. The projection for memberships
    and the one for consents are believed when an event is stored as they are for a change with a key.
 8. Nobody can sign in to a closed account, so one is closed only once its wallet is empty. What is in it is asked of
    Settlement first, from the wallet's own events, so money of a moment ago counts. An active hold, a refund to a card
@@ -316,6 +345,83 @@ Where this differs from the TypeScript:
 6. Whoever waited over 2 seconds for a history is told as anybody who was second. The TypeScript says that a retry may
    help.
 7. A wallet in another currency than US dollars is one that cannot be read. There is none.
+
+## How somebody wants pages shown
+
+`PUT /preferences` names one or more of `colorMode`, `density`, `locale`, `reducedMotion` and `timeZone`, and
+nothing else. It takes an `Idempotency-Key` of 1 to 128 visible ASCII characters, which is stored as a digest.
+
+1. What somebody said and the receipt of the request are stored in one transaction. What is so already stores a
+   receipt and no other event.
+2. The same request again is told what came of it, once the history proves the receipt, and what the preferences
+   are by then.
+3. `locale` and `timeZone` are stored in the one form there is of each. This host knows 34 languages and 43 time
+   zones that are written in that form already. A request with any other goes to the TypeScript API, whose Node
+   knows the form.
+4. The answer sets the cookie `chase_sets_color_mode` for 400 days. It is `Secure` for every site but a local one
+   that is asked without TLS. Which site that is, the proxy says where `CHASE_SETS_TRUST_FORWARDED_HEADERS` is `true`.
+
+| What came of it | Status | Answer |
+| --- | --- | --- |
+| It is stored, now or by an earlier request with the key (`replayed`) | 200 | `updated` or `unchanged`, with the receipt and the preferences now |
+| The key was used for another request, or others were first twice | 409 | `preference_write_conflict`, with the preferences now |
+| There is no such key, or it is not such a request | 400 | `validation_failed` |
+| The history or the receipt cannot be read or proves nothing | 500 | The TypeScript answers 400 |
+
+## Which text is in force
+
+A consent text is put in force by whoever has `platform-policy.manage` and signed in no more than 15 minutes ago.
+The four texts are the terms of service, the privacy policy, the seller agreement and the payments terms.
+
+1. No text is published yet that somebody can agree to. So `activate` is 409 `publication_not_activatable` for every
+   request that is whole, agreeing to the terms of service is 409 `terms_of_service_not_active`, and
+   `GET /consents/terms-of-service` names no version that is required. A test fails when one of the four can be agreed
+   to: both changes have to be written here first.
+2. `deactivate` takes a text out of force with an event at the version it decided on, and tells the whole of its
+   authority. The body is `{}`. A text that is not in force is 409 `invalid_transition`, and one that somebody else
+   changed meanwhile `activation_concurrency_conflict`.
+3. Neither a guest nor the system agrees to anything: 403 `consent_shared_principal_forbidden`.
+4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
+   `history_too_long`. Nothing is stored then.
+
+## What an account may do beyond its role
+
+There is one such thing, `support.evidence.any-case`, which Platform Operations declares. Those who may give it are named
+in `SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON`, for one environment and one deployment. Without the setting,
+or with one that is not whole and meant for this deployment, nobody may.
+
+1. A request names `accountId`, `capabilityKey` and `expectedVersion`, the version whoever asks last saw. It needs a
+   person who is named, who signed in no more than 15 minutes ago, and an account of the caller's tenant.
+2. Every request of somebody who is signed in, and whose body could be read, leaves an event of its attempt, with what
+   came of it. Where it cannot be stored, nothing is given.
+3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
+   nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
+   which holds only while the record is the same. The TypeScript records who may when it starts, and this host at the
+   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well.
+4. The same request again is 200 with `appended` false.
+5. Only `platform-admin` in a session reads whether an account has it. That answer is kept in no cache.
+
+| What came of it | Status | Code |
+| --- | --- | --- |
+| It is not such a request | 400 | `invalid_assignment_input` |
+| An agent, a guest or a key asks | 403 | `human_session_required` |
+| The setting does not name them | 403 | `administration_authority_required` |
+| They signed in longer ago | 403 | `recent_authentication_required` |
+| It is another thing | 403 | `invalid_capability_key` |
+| The account is not there or another tenant's | 403, and 404 for the read | `target_account_outside_tenant`, `account_not_found` |
+| Another change was first | 409 | `assignment_concurrency_conflict` |
+| What is recorded of who may cannot be read, or says something else at the same revision | 503 | `authority_unavailable` |
+| `expectedVersion` is not the version now, or nobody can say | 503 | `assignment_unavailable` |
+
+## Settings
+
+None is needed for the host to start.
+
+| Setting | What it is for |
+| --- | --- |
+| `SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON` | Who may say what an account may do beyond its role |
+| `CHASE_SETS_DEPLOYMENT_INSTANCE`, `CHASE_SETS_IMPLEMENTATION_SHA`, `DEPLOYMENT_ENVIRONMENT` or `NODE_ENV` | Whether that is meant for this deployment, and which release says so |
+| `CHASE_SETS_TRUST_FORWARDED_HEADERS` | Whether the proxy says which site was asked |
 
 ## What Auth records here
 
@@ -413,7 +519,9 @@ To change anything it needs:
    The login for `DATABASE_URL_MARKETPLACE` needs those three as well. To suspend an account or a person, to give
    one back or to close an account it needs the same three in both.
 5. To make a person and to say where one is reached, `SELECT` on `identity_user_emails` and `identity_user_phones`.
-6. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events` and
+6. To make a key, make it anew and revoke it, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `identity_api_key_secrets`.
+7. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events` and
    `settlement_wallet_funding_kept_facts`.
 
 ## What it refuses and what it keeps

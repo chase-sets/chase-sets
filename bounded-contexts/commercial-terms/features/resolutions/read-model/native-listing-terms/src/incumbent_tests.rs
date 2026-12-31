@@ -35,6 +35,12 @@ fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
             RESOLVED,
+            "function failOnActivePolicyOverlap(",
+            FUNCTION,
+            0x4f5e_77e4_0cf4_1881,
+        ),
+        (
+            RESOLVED,
             "async function getProjectedAccount(",
             FUNCTION,
             0xcb01_1383_124a_c235,

@@ -289,6 +289,8 @@ export type PaymentCreationRecipe = Readonly<{
     confirmationExperience: "trusted-payment-step" | "off-session-token";
     consentId: string | null;
     agentGrantId: string | null;
+    /** Absent on payments whose request named no types. They are sent again without them. */
+    paymentMethodCategory?: "card" | "bank-account";
   }> | null;
   marketplaceRiskMetadata: Readonly<Record<string, string | number | boolean | null>>;
 }>;

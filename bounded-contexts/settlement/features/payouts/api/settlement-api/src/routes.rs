@@ -7,21 +7,26 @@ use crate::{
     adjustments::{self, Asked},
     asking, attention, collections, health,
     holds::{self, Decision},
-    jobs, kept, milliseconds, operations,
+    jobs, kept, milliseconds,
+    onboarding::{self, Applicant},
+    operations,
     operator::Operator,
     page, payouts,
     policies::{self, Policy},
     prepaid, preview, readiness, reconciliation,
     reported::Books,
+    request::{self, Requester},
     setup::Seller,
-    status, wallet,
+    status, support_holds, wallet,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
-    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
+    Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
+    Mount, Page, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
+    proofs,
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, now, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
+use chase_sets_projection_runner::js;
 use chase_sets_stripe::Stripe;
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -46,11 +51,19 @@ const JOB_EVENTS: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}/ev
 const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
 const FORECAST: &str = "/api/settlement/payouts/platform-balance-forecast";
 const MONEY: &str = "/api/settlement/money-health";
+/// Where a seller is shown Stripe's forms for their payout account.
+const BEGIN: &str = "/api/settlement/payout-setup/embedded-session";
+const MANAGE: &str = "/api/settlement/payout-setup/account-management-embedded-session";
+const NOTIFY: &str = "/api/settlement/payout-setup/notification-banner-session";
+const REFRESH: &str = "/api/settlement/payout-setup/refresh";
 const PROVIDER: &str = "/api/settlement/provider-health";
 /// Where Stripe reports payouts and payout accounts. The host leaves it to the TypeScript API unless it was also
 /// told how those reports are signed ([`Stripe::hearing`]).
 pub const WEBHOOK: &str = "/api/settlement/provider/money-movement/webhooks";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
+const SUPPORT_HOLDS: &str = "/api/settlement/accounts/{accountId}/support-holds";
+const RELEASE: &str =
+    "/api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release";
 const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
 const ADJUSTMENT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}";
 const REPORT: &str = "/api/settlement/wallet-adjustments/reconciliation";
@@ -80,9 +93,18 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::GET, MONEY),
     (Method::GET, PROVIDER),
     (Method::POST, QUOTE),
+    (Method::POST, PAYOUTS),
+    (Method::POST, BEGIN),
+    (Method::POST, MANAGE),
+    (Method::POST, NOTIFY),
+    (Method::POST, REFRESH),
 ];
 
-/// The accounts that were closed are in its database.
+/// Those of them that belong to a proof of Stripe while one is under way, which is then the TypeScript API's. Where the
+/// account there is one for tests they need [the database](proofs::CONTROL) that says so.
+pub const SESSIONS: [&str; 3] = [BEGIN, MANAGE, NOTIFY];
+
+/// The accounts that were closed and those an operator belongs to are in its database.
 const IDENTITY: &str = "identity";
 
 /// Where the money that accounts add by card waits for a person.
@@ -143,13 +165,24 @@ const fn reconcile(path: &'static str) -> Rule {
     change(Method::POST, path, RECONCILE)
 }
 
-const fn decide(method: Method) -> Rule {
+const fn decide(method: Method, path: &'static str) -> Rule {
     Rule {
         method,
-        path: HOLD,
+        path,
         access: Access::Permission(HOLDS),
         refusals: UNSAID,
         waits: Waits::None,
+    }
+}
+
+/// Of holds, which two permissions open.
+const fn of_holds(path: &'static str) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access: Access::SignedIn,
+        refusals: UNSAID,
+        waits: Waits::All,
     }
 }
 
@@ -173,7 +206,7 @@ const fn of_adjustments(path: &'static str) -> Rule {
 fn own_permission(path: &str) -> Option<&'static str> {
     match path {
         UNFINISHED | RUNS | JOB | JOB_EVENTS | FORECAST | MONEY | PROVIDER => Some(RECONCILE),
-        HOLD => Some(HOLDS),
+        HOLD | SUPPORT_HOLDS => Some(HOLDS),
         _ => None,
     }
 }
@@ -207,6 +240,11 @@ pub static CONTEXT: Context = Context {
             own(TIMELINE, Waits::All),
             own(QUICK_AMOUNTS, PAYOUT_PAGES),
             change(Method::POST, QUOTE, "payouts.request"),
+            change(Method::POST, PAYOUTS, "payouts.request"),
+            change(Method::POST, BEGIN, "payouts.setup"),
+            change(Method::POST, MANAGE, "payouts.setup"),
+            change(Method::POST, NOTIFY, "payouts.view"),
+            change(Method::POST, REFRESH, "payouts.setup"),
             read(UNFINISHED, Access::SignedIn, PAYOUT_PAGES),
             read(RUNS, Access::SignedIn, Waits::All),
             reconcile(RUN),
@@ -223,15 +261,11 @@ pub static CONTEXT: Context = Context {
                 refusals: UNSAID,
                 waits: Waits::None,
             },
-            Rule {
-                method: Method::GET,
-                path: HOLD,
-                access: Access::SignedIn,
-                refusals: UNSAID,
-                waits: Waits::All,
-            },
-            decide(Method::POST),
-            decide(Method::DELETE),
+            of_holds(HOLD),
+            decide(Method::POST, HOLD),
+            decide(Method::DELETE, HOLD),
+            of_holds(SUPPORT_HOLDS),
+            decide(Method::POST, RELEASE),
             of_adjustments(ADJUSTMENTS),
             of_adjustments(ADJUSTMENT),
             of_adjustments(REPORT),
@@ -289,6 +323,7 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     settlement: Pool,
     identity: Pool,
+    control: Option<Pool>,
     payments: Pool,
     is_prepaid_on: bool,
 }
@@ -298,6 +333,7 @@ impl Routes {
         Self {
             settlement: hosted.database(NAME),
             identity: hosted.database(IDENTITY),
+            control: hosted.known_database(proofs::CONTROL),
             payments: hosted.database(PAYMENTS),
             is_prepaid_on: hosted.setting(PREPAID_BALANCE) == Some("true"),
         }
@@ -376,6 +412,9 @@ impl Routes {
             MONEY => health::money(pool, &self.identity, stripe()?, of).await?,
             PROVIDER => health::provider(),
             HOLD => holds::read(&mut pool.session().await?, given("accountId")).await?,
+            SUPPORT_HOLDS => {
+                support_holds::all(&mut pool.session().await?, given("accountId")).await?
+            }
             ADJUSTMENTS => {
                 let asked = Asked::among_all(query)?;
                 adjustments::all(&mut pool.session().await?, &asked).await?
@@ -423,6 +462,19 @@ impl Routes {
     }
 }
 
+/// Leaves a change to the TypeScript API. Its body was read, nothing was stored for it and nobody else was asked.
+fn left() -> Answer {
+    changes_only_databases();
+    Answer::relayed()
+}
+
+/// Whether answering it may change something at Stripe or be told by it, so that no other host answers it as well.
+fn asks_stripe(rule: &Rule) -> bool {
+    let mut asking = ASKING_STRIPE.iter();
+    rule.path == WEBHOOK
+        || asking.any(|(method, path)| rule.method == *method && rule.path == *path)
+}
+
 /// The account these routes are here for.
 fn stripe() -> Result<&'static Stripe, Failed> {
     chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
@@ -450,30 +502,115 @@ impl Routes {
     }
 }
 
+/// Under whose name something is stored.
+fn context(caller: &Caller, call: &Call) -> chase_sets_event_store::Context {
+    chase_sets_event_store::Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace: call.trace.clone(),
+    }
+}
+
 impl Routes {
     /// What a payout would cost a seller, and what is in its way.
     async fn quote(&self, call: Call) -> Result<Answer, Stop> {
         let caller = call.signed_in()?.clone();
-        let maker = documents::Maker::new(&caller, call.trace.clone(), call.commits.clone());
+        let (context, commits) = (context(&caller, &call), call.commits.clone());
         let body = call.body.read().await?;
         let body = coerce::parse(&body)
             .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
         let seller = Seller {
-            db: &self.settlement,
-            stripe: stripe()?,
             account: &caller.account_id,
-            maker: &maker,
+            books: self.books(&context, &commits)?,
         };
         let asked = preview::Amount::read(&body)?;
         Ok(Answer::ok(seller.preview(&asked).await?))
+    }
+
+    /// Pays a seller out.
+    async fn pay_out(&self, call: Call) -> Result<Answer, Stop> {
+        let caller = call.signed_in()?.clone();
+        let (context, commits) = (context(&caller, &call), call.commits.clone());
+        let key = call.header("idempotency-key");
+        let body = call.body.read().await?;
+        let body = coerce::parse(&body)
+            .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
+        let asked = request::Asked::read(&body, key.as_deref())?;
+        let books = self.books(&context, &commits)?;
+        let seller = Seller {
+            account: &caller.account_id,
+            books,
+        };
+        Requester { seller, books }.request(&asked).await
+    }
+
+    /// Where Stripe's money is written down, in the name of `context`.
+    fn books<'a>(
+        &'a self,
+        context: &'a chase_sets_event_store::Context,
+        commits: &'a Commits,
+    ) -> Result<Books<'a>, Failed> {
+        Ok(Books {
+            db: &self.settlement,
+            stripe: stripe()?,
+            context,
+            commits,
+        })
+    }
+
+    /// Has a seller's payout account made, shown or looked at again.
+    async fn set_up(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Stop> {
+        let caller = call.signed_in()?.clone();
+        let (context, commits) = (context(&caller, &call), call.commits.clone());
+        let applicant = Applicant {
+            seller: Seller {
+                account: &caller.account_id,
+                books: self.books(&context, &commits)?,
+            },
+            control: self.control.as_ref(),
+        };
+        let is_a_refresh = rule.path == REFRESH;
+        if !is_a_refresh && applicant.is_proving().await {
+            call.body.read().await?;
+            return Ok(left());
+        }
+        match rule.path {
+            MANAGE => return applicant.manage(acting.as_ref()).await,
+            NOTIFY => return applicant.notify().await,
+            _ => {}
+        }
+        let body = asking::body(call.body).await?;
+        let email = self.email(&caller.user_id).await;
+        let asked = onboarding::Asked::read(&body, email, is_a_refresh)?;
+        if is_a_refresh {
+            applicant.refresh(&asked).await
+        } else {
+            applicant.begin(&asked).await
+        }
+    }
+
+    /// `resolveCurrentActorPrimaryEmail`: nobody waits for an address that cannot be read.
+    async fn email(&self, user: &str) -> Option<String> {
+        let email = chase_sets_identity_api::primary_email(&self.identity, user).await;
+        let email = email.unwrap_or_else(|_| {
+            tracing::warn!("Where a seller is reached could not be read.");
+            None
+        })?;
+        let email = js::trim(&email);
+        (!email.is_empty()).then(|| email.to_owned())
     }
 
     /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
     async fn hear(&self, call: Call) -> Result<Answer, Stop> {
         let signature = call.header("stripe-signature");
         let body = call.body.read().await?;
-        let stripe = stripe()?;
-        let secrets = stripe
+        let secrets = stripe()?
             .connect()
             .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
         let context = chase_sets_event_store::Context {
@@ -482,19 +619,14 @@ impl Routes {
             for_account_id: "acc_identity_system".into(),
             trace: None,
         };
-        let books = Books {
-            db: &self.settlement,
-            stripe,
-            context: &context,
-            commits: &call.commits,
-        };
+        let books = self.books(&context, &call.commits)?;
         Ok(books.hear(secrets, &body, signature.as_deref()).await)
     }
 
     /// What an operator does about payouts, about accounts that owe money, and about facts that wait to be
     /// applied to a wallet.
     async fn operate(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
-        let operator = Operator::of(&call, self.settlement.clone())?;
+        let operator = Operator::of(&call, self.settlement.clone(), self.identity.clone())?;
         if matches!(rule.path, SET_ASIDE | PUT_BACK) {
             let reason = kept::reason(call.body).await?;
             let event = call.params.get("eventId");
@@ -514,6 +646,13 @@ impl Routes {
                 };
                 let account = call.params.get("accountId");
                 operator.hold(account, decision, &body).await
+            }
+            RELEASE => {
+                let (account, request) = (
+                    call.params.get("accountId"),
+                    call.params.get("supportRequestId"),
+                );
+                operator.release_support_hold(account, request, &body).await
             }
             RUN => {
                 let limit = jobs::limit(&body)
@@ -537,7 +676,7 @@ impl Routes {
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Stop> {
-        let adjuster = Adjuster::of(&call, self.settlement.clone())?;
+        let adjuster = Adjuster::of(&call, self.settlement.clone(), self.identity.clone())?;
         if matches!(rule.path, ADJUSTMENTS | APPROVE | REVERSE) {
             adjuster.step_up(acting.as_ref()).await?;
         }
@@ -591,6 +730,9 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
+            if rule.method != Method::GET && !asks_stripe(rule) {
+                changes_only_databases();
+            }
             let policy = match rule.path {
                 CLEARANCES | CLEARANCE => Some(Policy::Clearance),
                 BOUNDS | BOUND => Some(Policy::Bounds),
@@ -602,7 +744,9 @@ impl Answers for Routes {
             let told = match (&rule.method, rule.path) {
                 (&Method::GET, _) => self.handle(rule, call).await,
                 (_, QUOTE) => self.quote(call).await,
+                (_, PAYOUTS) => self.pay_out(call).await,
                 (_, WEBHOOK) => self.hear(call).await,
+                (_, BEGIN | MANAGE | NOTIFY | REFRESH) => self.set_up(rule, call, acting).await,
                 (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {
                     self.adjust(rule, call, acting).await
                 }
@@ -631,7 +775,7 @@ mod tests {
         query: &str,
         permissions: &[&'static str],
     ) -> Result<Answer, Failed> {
-        let body = r#"{"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
+        let body = r#"{"holdVersion":1,"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
         asked(rule, path, query, permissions, body).await
     }
 
@@ -683,7 +827,8 @@ mod tests {
     /// The path of a rule with ids its handler takes.
     fn filled(rule: &Rule) -> String {
         rule.path
-            .replace("{accountId}", "acc_1")
+            .replace("{accountId}", "acc_2")
+            .replace("{supportRequestId}", "sup_1")
             .replace("{adjustmentId}", "wad_1")
             .replace("{reference}", "WAD-1")
             .replace("{jobId}", "job_1")
@@ -697,8 +842,13 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = answered(rule, &filled(rule), "", &[EVERY_ACCOUNT]).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            // The first tells what is always so.
-            assert_eq!(told.is_ok(), rule.path == PROVIDER, "{}", rule.path);
+            // The first tells what is always so. Whose accounts an operator decides about is asked before
+            // anything else, and nobody can say here.
+            let is_unread = |told: &Answer| told.status == StatusCode::SERVICE_UNAVAILABLE;
+            let decides = rule.path == HOLD && rule.method != Method::GET;
+            assert_eq!(told.as_ref().is_ok_and(is_unread), decides, "{}", rule.path);
+            let is_told = decides || rule.path == PROVIDER;
+            assert_eq!(told.is_ok(), is_told, "{}", rule.path);
         }
     }
 
@@ -767,6 +917,7 @@ mod tests {
                 (MONEY, "payouts.reconcile"),
                 (PROVIDER, "payouts.reconcile"),
                 (HOLD, "payout-review-holds.manage"),
+                (SUPPORT_HOLDS, "payout-review-holds.manage"),
             ]
         );
     }

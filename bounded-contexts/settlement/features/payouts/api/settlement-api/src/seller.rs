@@ -63,12 +63,11 @@ pub fn payout(mut payout: Value) -> Value {
     );
     let told = told.map(str::to_owned);
     payout["failure_reason"] = told.into();
-    for provider in [
-        "provider_failure_code",
-        "provider_failure_message",
-        "retry_reason",
-    ] {
+    for provider in ["provider_failure_code", "provider_failure_message"] {
         payout[provider] = Value::Null;
+    }
+    if let Some(retry) = payout.get_mut("retry_reason") {
+        *retry = Value::Null;
     }
     payout
 }

@@ -5,7 +5,7 @@ export const moneyStatusLabels = {
   "payout-setup-incomplete": "Finish payout setup before you request a payout.",
   "payout-setup-refresh-required": "Check your payout setup again before you request a payout.",
   "payout-destination-cooling-period":
-    "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
+    "Your payout destination changed recently. You can request a payout once the waiting period ends.",
   "provider-requirements-open": "Finish the payout details Stripe asks for before you request a payout.",
   "no-available-wallet-balance": "Your available balance is zero.",
   "payout-request-permission-required": "Your role on this account doesn't include requesting payouts.",

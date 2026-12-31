@@ -551,8 +551,8 @@ export async function relayed(bench: Bench) {
     ],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
     [
-      "a way of reading that is made from nothing",
-      400,
+      "a way of reading that is made, which nobody offers",
+      404,
       at("/source-observations/provider-profiles", admin, { method: "POST", body: "[]" }),
     ],
     ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],

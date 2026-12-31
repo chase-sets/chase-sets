@@ -1,15 +1,19 @@
 mod repair;
 
+use crate::awaiting::{self, Shown};
 use crate::compose::{
     self, Buffer, Composed, Connection, EBAY, Facts, Listing, Quantity, Reference, Settings, Stock,
+    TCGPLAYER,
 };
-use crate::link::{self, Link, Report, Verdict};
+use crate::link::{self, Link, Price, Report, Verdict};
 use crate::policy::{self, Candidate};
 use crate::run::{self, LIMIT, Run, Scope};
 use crate::shape::{bounded, is_digest, normal, safe};
 use crate::{
-    CATALOG, CATALOG_ORDER, CHANNELS, CHANNELS_ORDER, INVENTORY, INVENTORY_ORDER, MARKETPLACE,
-    MARKETPLACE_ORDER, Stop, Work, allocation, id, outbound, work, written_by,
+    CATALOG, CATALOG_FACTS_KEY, CATALOG_ITEM_STREAM, CATALOG_KEY, CATALOG_ORDER, CHANNELS,
+    CHANNELS_ORDER, CREATED, INVENTORY, INVENTORY_ORDER, LISTING_STREAM, MARKETPLACE,
+    MARKETPLACE_FACTS_KEY, MARKETPLACE_KEY, MARKETPLACE_ORDER, Stop, Work, allocation, id,
+    of_stream, outbound, work, written_by,
 };
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
@@ -28,7 +32,7 @@ use chrono::{DateTime, Datelike, Utc};
 pub(crate) use repair::{CURRENT, EXPECTED, LATEST, REPAIR, REPUSH};
 pub use repair::{Wanted, enqueue_repair, enqueue_repush, wanted, wanted_after};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio_postgres::{
@@ -160,6 +164,67 @@ pub(crate) const ENQUEUE: &str = "INSERT INTO channel_outbound_operations (
 pub(crate) const STOPPED: &str = "SELECT 1 FROM event_projection_blocked_streams
      WHERE projection_key = $1 AND stream_id = $2 AND state IN ('blocked', 'retrying')
        AND first_blocked_global_position <= $3::bigint";
+/// How far the facts of the checkpoint `$2` are written down, by its recovery
+/// marker too.
+macro_rules! applied_through {
+    () => {
+        "COALESCE((SELECT LEAST(checkpoint.last_global_position,marker.last_global_position)
+         FROM event_subscription_checkpoints AS checkpoint
+         JOIN event_projection_recovery_markers AS marker
+           ON marker.projection_kind='subscription' AND marker.projection_key=checkpoint.checkpoint_key
+         WHERE checkpoint.checkpoint_key=$2),0)"
+    };
+}
+#[cfg(test)]
+pub(crate) const APPLIED_THROUGH: &str = applied_through!();
+/// `isListed`: whether any seller has a listing of the Catalog Item.
+pub(crate) const LISTED: &str =
+    "SELECT 1 FROM channels_listing_publication_facts WHERE catalog_item_id=$1 LIMIT 1";
+pub(crate) const LISTING_ITEM: &str =
+    "SELECT catalog_item_id FROM channels_listing_publication_facts WHERE listing_id=$1";
+/// The last event of a Catalog Item this group was done with that the facts have not
+/// written down.
+pub(crate) const PASSED: &str = concat!(
+    "SELECT event_id,event_type,global_position::text,stream_version::text FROM event_subscription_applications
+     WHERE projection_key=$1 AND stream_id=$3 AND global_position>LEAST(
+       ",
+    applied_through!(),
+    ",
+       (SELECT first_blocked_global_position-1 FROM event_projection_blocked_streams
+        WHERE projection_key=$2 AND stream_id=$3 AND state IN ('blocked','retrying')))
+     ORDER BY global_position DESC LIMIT 1"
+);
+/// Whether the ledger may no longer hold what `PASSED` looks for.
+pub(crate) const TRIMMED: &str = concat!(
+    "SELECT 1 WHERE ",
+    applied_through!(),
+    "<
+         (SELECT min(global_position) FROM event_subscription_applications WHERE projection_key=$1)"
+);
+/// `isWrittenDown`: whether the item's facts hold a version, or a later one.
+pub(crate) const WRITTEN_DOWN: &str = "SELECT 1 FROM (
+       SELECT catalog_item_stream_version AS version FROM channels_catalog_item_category_facts WHERE catalog_item_id=$1
+       UNION ALL
+       SELECT reference_stream_version FROM channels_external_product_reference_facts WHERE catalog_item_id=$1
+       UNION ALL
+       SELECT reference_stream_version FROM channels_external_catalog_item_reference_facts WHERE catalog_item_id=$1
+     ) AS fact WHERE version>=$2::bigint LIMIT 1";
+/// `readListingsAwaitingCreation`.
+pub(crate) const AWAITING: &str = "SELECT stream_id FROM event_subscription_applications
+     WHERE projection_key=$1 AND stream_id=ANY($3::text[])
+       AND event_type='marketplace.listing.created' AND status='applied'
+       AND global_position>COALESCE(
+         (SELECT last_global_position FROM event_subscription_checkpoints WHERE checkpoint_key=$2),0)
+     UNION
+     SELECT stream_id FROM event_projection_blocked_streams
+     WHERE projection_key=$2 AND stream_id=ANY($3::text[]) AND state IN ('blocked','retrying')
+       AND first_blocked_stream_version=1";
+/// `readShownTcgplayerOffer`.
+pub(crate) const SHOWN: &str =
+    "SELECT total_quantity,price_amount_minor,currency FROM channel_inventory_snapshot_rows
+     WHERE external_key=$2 AND condition_identity=$3 AND snapshot_id=(
+       SELECT snapshot_id FROM channel_inventory_snapshots WHERE connection_id=$1 AND surface='live'
+       ORDER BY snapshot_generation DESC LIMIT 1)";
 /// Holds a link's stream until the transaction ends.
 const HEAD: &str =
     "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
@@ -340,7 +405,8 @@ pub async fn link_existing(
     if events.is_empty() {
         return Ok(false);
     }
-    events.extend(session.decide(connection, listing, &link).await?);
+    let awaits = session.awaits(listing).await?;
+    events.extend(session.decide(connection, listing, &link, awaits).await?);
     session.write(&stream, loaded, events).await?;
     Ok(true)
 }
@@ -380,7 +446,9 @@ pub async fn record_outcome(
     link.evolve(link::RECORDED, &event).map_err(stopped)?;
     let mut events = vec![(link::RECORDED, event)];
     if recompose && let Some([_, _, listing]) = link.ids.clone() {
-        events.extend(session.decide(connection, &listing, &link).await?);
+        let awaits = session.awaits(&listing).await?;
+        let decided = session.decide(connection, &listing, &link, awaits);
+        events.extend(decided.await?);
     }
     session.write(&stream, loaded, events).await?;
     Ok(true)
@@ -425,8 +493,20 @@ async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
     if !row.payload.is_object() {
         return Err(stopped(Stop::Data));
     }
+    // Nothing is composed from a Catalog Item no listing sells, so this group is done
+    // with its changes at once. A listing created meanwhile waits for them.
+    if row.kind.starts_with("catalog.") {
+        let item = of_stream(&row.stream, CATALOG_ITEM_STREAM).map_err(stopped)?;
+        if handler.rows(LISTED, &[&item]).await?.is_empty() {
+            return Ok(());
+        }
+    }
     if let Some(facts) = written_by(&row.kind) {
-        written(handler, facts, row).await?;
+        let event = (row.id.as_str(), row.stream.as_str(), row.position);
+        written(handler, facts, event).await?;
+    }
+    if row.kind == CREATED {
+        passed(handler, &row.stream).await?;
     }
     let work = work(row).map_err(stopped)?;
     let mut session = Session::new(handler, None);
@@ -434,7 +514,9 @@ async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         Work::Nothing => Ok(()),
         Work::Listing(listing) => {
             for connection in session.ids(LISTING_CONNECTIONS, listing).await? {
-                session.compose(&connection, listing).await?;
+                id(&connection).map_err(stopped)?;
+                id(listing).map_err(stopped)?;
+                session.compose(&connection, listing, false).await?;
             }
             Ok(())
         }
@@ -464,22 +546,67 @@ async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
     }
 }
 
-/// `requireProjectionAppliedEvent`: that the group which writes this change down has
-/// applied it. One that is only behind is waited for. One that has stopped on the
-/// stream does not catch up by itself, so the stream stops here too and the others
-/// go on.
-async fn written(handler: &Handler<'_>, facts: &str, row: &Fact) -> Result<(), Error> {
-    if handler.target_projection_applied(facts).await? {
+/// `requireProjectionAppliedEvent`: that the group which writes a change down has
+/// applied the event with this id, stream and position. One that is only behind is
+/// waited for. One that has stopped on the stream does not catch up by itself, so the
+/// stream stops here too and the others go on.
+async fn written(
+    handler: &Handler<'_>,
+    facts: &str,
+    (event, stream, position): (&str, &str, i64),
+) -> Result<(), Error> {
+    let applied = handler.target_projection_applied_event(facts, event, stream, position);
+    if applied.await? {
         return Ok(());
     }
-    let statement = handler.prepare(STOPPED).await?;
-    let found = handler
-        .query(&statement, &[&facts, &row.stream, &row.position])
-        .await?;
+    let found = handler.rows(STOPPED, &[&facts, &stream, &position]).await?;
     if found.is_empty() {
         return Err(Error::Waiting);
     }
     Err(Error::Handler)
+}
+
+/// `requirePassedCatalogEvents`: waits for the changes of a new listing's Catalog Item
+/// that this group was done with while nobody sold it. Later ones find the listing. This
+/// holds only because the group's sources run one after the other.
+async fn passed(handler: &Handler<'_>, created: &str) -> Result<(), Error> {
+    let listing = of_stream(created, LISTING_STREAM).map_err(stopped)?;
+    let found = handler.rows(LISTING_ITEM, &[&listing]).await?;
+    let Some(row) = found.first() else {
+        return Ok(());
+    };
+    let item: &str = get(row, "catalog_item_id")?;
+    let stream = format!("{CATALOG_ITEM_STREAM}{item}");
+    let keys: [&(dyn ToSql + Sync); 3] = [&CATALOG_KEY, &CATALOG_FACTS_KEY, &stream];
+    let last = handler.rows(PASSED, &keys).await?;
+    let Some(last) = last.first() else {
+        // The ledger keeps only its newest part. Where the facts are further behind, an
+        // item without any may have had one.
+        let trimmed = handler.rows(TRIMMED, &keys[..2]).await?;
+        if trimmed.is_empty() || written_down(handler, item, 0).await? {
+            return Ok(());
+        }
+        return Err(Error::Waiting);
+    };
+    let number = |name| {
+        let text: &str = get(last, name)?;
+        text.parse::<i64>().map_err(|_| Error::State)
+    };
+    if written_down(handler, item, number("stream_version")?).await? {
+        return Ok(());
+    }
+    let event = (
+        get(last, "event_id")?,
+        stream.as_str(),
+        number("global_position")?,
+    );
+    written(handler, CATALOG_FACTS_KEY, event).await
+}
+
+/// While the facts are written again from the start, those of most items are still there.
+async fn written_down(handler: &Handler<'_>, item: &str, version: i64) -> Result<bool, Error> {
+    let found = handler.rows(WRITTEN_DOWN, &[&item, &version]).await?;
+    Ok(!found.is_empty())
 }
 
 impl<'s, 'h> Session<'s, 'h> {
@@ -623,8 +750,10 @@ impl<'s, 'h> Session<'s, 'h> {
             .collect::<Result<Vec<String>, _>>()?;
         let remaining = page.len() > LIMIT;
         page.truncate(LIMIT);
+        let awaiting = self.awaiting(&page).await?;
         for listing in &page {
-            self.compose(connection, listing).await?;
+            let awaits = awaiting.contains(listing);
+            self.compose(connection, listing, awaits).await?;
         }
         if remaining {
             let payload = run.drained(name, &page);
@@ -639,10 +768,39 @@ impl<'s, 'h> Session<'s, 'h> {
             .await
     }
 
-    /// `recordChannelListingDesiredState`.
-    async fn compose(&mut self, connection: &str, listing: &str) -> Result<(), Error> {
-        id(connection).map_err(stopped)?;
-        id(listing).map_err(stopped)?;
+    /// `readListingsAwaitingCreation`: which of these listings this group has not
+    /// composed for the first time. Their creation is written down, but this group has
+    /// yet to handle it, or stopped on it.
+    async fn awaiting(&mut self, listings: &[String]) -> Result<HashSet<String>, Error> {
+        if listings.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let streams = listings.iter().map(|id| format!("{LISTING_STREAM}{id}"));
+        let streams: Vec<String> = streams.collect();
+        let values: [&(dyn ToSql + Sync); 3] = [&MARKETPLACE_FACTS_KEY, &MARKETPLACE_KEY, &streams];
+        let found = self.rows(AWAITING, &values).await?;
+        let listing = |row: &Row| {
+            let stream: &str = get(row, "stream_id")?;
+            let id = of_stream(stream, LISTING_STREAM).map_err(stopped)?;
+            Ok(id.to_owned())
+        };
+        found.iter().map(listing).collect()
+    }
+
+    /// The same of one listing.
+    async fn awaits(&mut self, listing: &str) -> Result<bool, Error> {
+        let awaiting = self.awaiting(&[listing.to_owned()]).await?;
+        Ok(!awaiting.is_empty())
+    }
+
+    /// `recordDesiredState`. `awaits` is whether the listing's creation is still ahead
+    /// of this group.
+    async fn compose(
+        &mut self,
+        connection: &str,
+        listing: &str,
+        awaits: bool,
+    ) -> Result<(), Error> {
         let named = compose::channel_listing(connection, listing);
         if let Some(row) = self.rows(COLLISION, &[&named]).await?.first()
             && (get::<&str>(row, "connection_id")? != connection
@@ -652,7 +810,7 @@ impl<'s, 'h> Session<'s, 'h> {
         }
         let stream = link::stream(&named);
         let link = self.link(&stream).await?;
-        match self.decide(connection, listing, &link).await? {
+        match self.decide(connection, listing, &link, awaits).await? {
             Some((kind, payload)) => self.append(&stream, link.version, kind, payload).await,
             None => Ok(()),
         }
@@ -688,13 +846,14 @@ impl<'s, 'h> Session<'s, 'h> {
     }
 
     /// `decideDesiredState`: the event that says what the listing should show
-    /// now. None when its link says so already, or when the connection has no
-    /// facts here.
+    /// now. None when its link says so already, when the connection has no facts
+    /// here, or when that waits for the listing's creation.
     async fn decide(
         &mut self,
         connection: &str,
         listing: &str,
         link: &Link,
+        awaits: bool,
     ) -> Result<Option<(&'static str, Value)>, Error> {
         let Some(channel) = self.channel(connection).await? else {
             return Ok(None);
@@ -729,11 +888,42 @@ impl<'s, 'h> Session<'s, 'h> {
             current,
             link,
         };
-        let composed: Composed = compose::compose(&facts).map_err(stopped)?;
+        let mut composed: Composed = compose::compose(&facts).map_err(stopped)?;
+        if awaits {
+            let shown = match &link.external_listing {
+                Some(external) if seller.provider == TCGPLAYER => {
+                    self.shown(connection, external).await?
+                }
+                _ => None,
+            };
+            let Some(sent) = awaiting::compose(link, found.as_ref(), composed, shown) else {
+                return Ok(None);
+            };
+            composed = sent;
+        }
         let revision = found.as_ref().map_or(0, |found| found.revision);
         let named = compose::channel_listing(connection, listing);
         let ids = [connection, named.as_str(), listing];
         Ok(link.decide(ids, revision, composed))
+    }
+
+    /// `readShownTcgplayerOffer`: what the newest export of a seller's TCGplayer
+    /// inventory says of a listing. None where it names no such listing.
+    async fn shown(&mut self, connection: &str, external: &str) -> Result<Option<Shown>, Error> {
+        let Some((key, condition)) = awaiting::parse(external) else {
+            return Ok(None);
+        };
+        let condition = condition.unwrap_or_default();
+        let found = self.rows(SHOWN, &[&connection, &key, &condition]).await?;
+        let Some(row) = found.first() else {
+            return Ok(None);
+        };
+        let amount: Option<i64> = get(row, "price_amount_minor")?;
+        let currency: String = get(row, "currency")?;
+        Ok(Some(Shown {
+            quantity: get::<i32>(row, "total_quantity")?.into(),
+            price: amount.map(|amount| Price { amount, currency }),
+        }))
     }
 
     async fn channel(&mut self, id: &str) -> Result<Option<Arc<Channel>>, Error> {

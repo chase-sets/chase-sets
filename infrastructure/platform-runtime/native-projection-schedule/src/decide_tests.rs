@@ -83,6 +83,86 @@ fn an_active_group_with_its_markers_serves() {
     assert_eq!(stored.standing(&group), Standing::Serving { generation: 2 });
 }
 
+/// A raised version or an added source gives an active group a checkpoint no pass has saved.
+#[test]
+fn a_subscription_without_a_checkpoint_starts_at_the_first_event() {
+    let new = StoredMember::default();
+    assert!(new.zero_marker_missing() && !new.lost() && !new.sound());
+    let marked = StoredMember {
+        marker: Some(0),
+        ..StoredMember::default()
+    };
+    assert!(!marked.zero_marker_missing() && !marked.lost() && !marked.sound());
+    let resets = [Reset::Truncate, Reset::Cutover, Reset::Other];
+    for (member, reset) in [new, marked]
+        .iter()
+        .flat_map(|m| resets.map(|reset| (m, reset)))
+    {
+        for (mut group, stored, heads) in [
+            (group(1), serving(vec![member.clone()]), vec![6]),
+            (
+                group(2),
+                serving(vec![at(7, 3), member.clone()]),
+                vec![7, 6],
+            ),
+        ] {
+            group.reset = reset;
+            assert_eq!(stored.standing(&group), Standing::Serving { generation: 2 });
+            let next = Seen::default().next(&group, &stored, &heads, false);
+            assert_eq!(next, Next::Pass);
+        }
+    }
+}
+
+#[test]
+fn a_checkpoint_that_went_missing_is_refused() {
+    let group = group(1);
+    let mut seen = Seen::default();
+    seen.next(&group, &serving(vec![at(7, 3)]), &[7], true);
+    let gone = serving(vec![StoredMember::default()]);
+    assert_eq!(seen.next(&group, &gone, &[7], true), Next::Refuse);
+
+    // Also one that had not moved yet.
+    let before = serving(vec![at(0, 3)]);
+    let mut seen = Seen::default();
+    seen.next(&group, &before, &[0], true);
+    assert_eq!(
+        seen.confirm(&group, &before, &ran(4, &[(0, 0)]), &gone),
+        Confirmed::Refused
+    );
+}
+
+#[test]
+fn the_first_pass_of_a_subscription_is_confirmed_by_the_checkpoint_it_saved() {
+    let mut group = group(2);
+    group.members[1].cascade_budget = 50;
+    let marked = StoredMember {
+        marker: Some(0),
+        ..StoredMember::default()
+    };
+    let before = serving(vec![at(7, 3), StoredMember::default()]);
+    let mut seen = Seen::default();
+    seen.next(&group, &before, &[7, 9], true);
+    let confirmed = |run: Ran, second: StoredMember| {
+        let after = serving(vec![at(7, 3), second]);
+        seen.clone().confirm(&group, &before, &run, &after)
+    };
+    let applied = |processed| Confirmed::Applied { processed };
+    let both = |checkpoint, processed| ran(4, &[(7, 0), (checkpoint, processed)]);
+    assert_eq!(confirmed(both(9, 5), at(9, 4)), applied(5));
+    // A source without events, and an event that is still being applied.
+    assert_eq!(confirmed(both(0, 0), at(0, 4)), applied(0));
+    assert_eq!(confirmed(both(0, 50), marked.clone()), applied(50));
+    let mut first_only = both(0, 0);
+    first_only.members[1] = None;
+    assert_eq!(confirmed(first_only.clone(), marked.clone()), applied(0));
+
+    assert_eq!(confirmed(both(9, 5), marked), Confirmed::Refused);
+    assert_eq!(confirmed(both(9, 60), at(9, 4)), Confirmed::Refused);
+    assert_eq!(confirmed(both(9, 5), at(9, 3)), Confirmed::Refused);
+    assert_eq!(confirmed(first_only, at(9, 4)), Confirmed::Refused);
+}
+
 #[test]
 fn a_new_a_crashed_and_an_older_group_recover() {
     let group = group(1);
@@ -179,11 +259,14 @@ fn damaged_rows_are_refused() {
             target_revision: None,
             ..rebuilding(vec![at(7, 3)])
         },
-        // No checkpoint, and a marker past it.
-        serving(vec![StoredMember::default()]),
+        // A marker past the checkpoint, and one whose checkpoint is gone.
         serving(vec![StoredMember {
             marker: Some(8),
             ..at(7, 3)
+        }]),
+        serving(vec![StoredMember {
+            marker: Some(7),
+            ..StoredMember::default()
         }]),
         serving(vec![at(7, 3), at(7, 3)]),
     ] {

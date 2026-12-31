@@ -1,10 +1,11 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import type { PlatformApiContextName } from "../../src/config";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { sides, type Side } from "./databases";
-import { ready } from "./settlement-changes";
+import { ready, recordedAs } from "./settlement-changes";
 import { failed, payout } from "./settlement-fixtures";
 import { asks, balance, plenty, preview, stripeOf, usd } from "./settlement-stripe";
 import type { Reply } from "./stripe";
@@ -27,9 +28,9 @@ const asked = (amount: unknown): Row => ({ amount });
 const ten = asked("10.00");
 /** The words of a refusal at Stripe, which nobody is told and nobody logs. */
 export const words = "parity-stripe-words";
-export const refusal = (status: number): Reply => ({
+export const refusal = (status: number, code = "parity"): Reply => ({
   status,
-  body: { error: { code: "parity", message: `${words} ${reference}`, type: "invalid_request_error" } },
+  body: { error: { code, message: `${words} ${reference}`, type: "invalid_request_error" } },
 });
 
 const on = ({ databases }: Bench, side: Side) => databases.on(side, "settlement");
@@ -65,13 +66,18 @@ async function has(bench: Bench, wallet: Row = {}, readiness: Row = {}) {
 }
 
 /** Stores events at the end of a stream, on both sides. */
-export async function tell(bench: Bench, streamId: string, events: readonly (readonly [string, JsonObject])[]) {
+export async function tell(
+  bench: Bench,
+  streamId: string,
+  events: readonly (readonly [string, JsonObject])[],
+  of: PlatformApiContextName = "settlement",
+) {
   const context = {
     tenantId: "tnt_identity",
     audit: { performedByUserId: id("usr", 9), forAccountId: account },
   } as unknown as EventStoreContext;
   for (const side of sides) {
-    const db = on(bench, side);
+    const db = bench.databases.on(side, of);
     const { rows } = await db.query<{ version: number }>(
       "SELECT count(*)::int AS version FROM event_store_events WHERE stream_id = $1",
       [streamId],
@@ -83,6 +89,25 @@ export async function tell(bench: Bench, streamId: string, events: readonly (rea
       events: events.map(([eventType, payload]) => ({ eventType, payload })),
     });
   }
+}
+
+/** What the setup of an account says of itself in its own stream. */
+export const recorded = (bench: Bench, page: Row) =>
+  tell(bench, `settlement.payout-readiness-${String(page.account_id)}`, [
+    ["settlement.payout-readiness.recorded", recordedAs(page)],
+  ]);
+
+/** Both sides tell a seller the same, and in so many ways where that is said. */
+export async function letters(bench: Bench, name: string, account: string, times?: number) {
+  const are = await bench.compare.rows(
+    `${name}: letters`,
+    (side) => on(bench, side),
+    // A write that was given up has taken a number of the sequence. The name of a letter has a time in it.
+    `SELECT (to_jsonb(row) - 'outbox_id' ||
+        jsonb_build_object('delivery_id', replace(delivery_id, '%3A', ':')))::text AS row
+      FROM notification_outbox row WHERE idempotency_key LIKE '%${account}%' ORDER BY delivery_id`,
+  );
+  bench.compare.note(name, times === undefined || are === times ? null : `told ${are} times, not ${times}`);
 }
 
 /** What a payout would cost now, and why it cannot be asked for. */
@@ -507,13 +532,29 @@ export async function checked(bench: Bench) {
       (side) => on(bench, side),
       `SELECT to_jsonb(row)::text AS row FROM event_store_events row WHERE stream_id = '${setup}' ORDER BY stream_version`,
     );
-  let events = 0;
-  const looks = async (name: string, reply: Reply, expected: readonly string[], adds: boolean, change: Row = {}) => {
+  const forgotten = async () => {
+    for (const table of ["event_store_events", "event_store_streams"])
+      await everywhere(bench, `DELETE FROM ${table} WHERE stream_id = $1`, [setup]);
+  };
+  const looks = async (
+    name: string,
+    reply: Reply,
+    expected: readonly string[],
+    adds: boolean,
+    change: Row = {},
+    told = 0,
+  ) => {
+    const isKnown = change.payout_destination_fingerprint !== undefined;
+    await forgotten();
     await has(bench, {}, { ...long, ...change });
+    // Where payouts went before is what the setup's own stream says.
+    if (isKnown) await recorded(bench, { ...ready, payout_destination_changed_at: ago(2 * day), ...change });
+    await everywhere(bench, "DELETE FROM notification_outbox");
     await quoted(bench, name, expected, { replies: [plenty, reply] });
-    events += adds ? 1 : 0;
+    const events = Number(isKnown) + Number(adds);
     const are = await stored(name);
     compare.note(name, are === events ? null : `stored ${are} events, not ${events}`);
+    await letters(bench, name, account, told);
   };
 
   for (const api of ["v2", "v1"] as const) {
@@ -551,9 +592,8 @@ export async function checked(bench: Bench) {
       ],
     },
   };
-  await looks("another bank account", { body: another }, ["payout-destination-cooling-period"], true, {
-    payout_destination_fingerprint: same,
-  });
+  const moved = ["payout-destination-cooling-period"];
+  await looks("another bank account", { body: another }, moved, true, { payout_destination_fingerprint: same }, 2);
   await looks("no bank account", { body: { ...own, external_accounts: null, email: null } }, [], true, {
     payout_destination_fingerprint: same,
   });
@@ -566,8 +606,9 @@ export async function checked(bench: Bench) {
   await has(bench);
   await quoted(bench, "looked at lately", []);
 
-  // Many at once: each asks once for the balance and once for the account, and stores what it was told or says
-  // that it has to be looked at again.
+  // Many at once: each asks for the balance, and for the account until nobody else stored it in between. Of five the
+  // last has been overtaken four times at most.
+  await forgotten();
   await has(bench, {}, long);
   const stripe = stripeOf(bench);
   stripe.answers([], (path) => (path === "/v1/balance" ? plenty : { body: own }));
@@ -577,17 +618,15 @@ export async function checked(bench: Bench) {
       Array.from({ length: 5 }, () => compare.alone("many at once", side, ask, "front", 200)),
     );
     const reasons = many.map((answer) => answer.json<Quote>().unavailable_reasons.join());
-    const right = reasons.filter((reason) => reason === "").length;
-    if (reasons.some((reason) => reason !== "" && reason !== refresh[0]))
-      compare.note(side, `says ${reasons.join(" ")}`);
+    if (reasons.some((reason) => reason !== "")) compare.note(side, `says ${reasons.join(" ")}`);
     const { rows } = await on(bench, side).query<{ events: number }>(
       "SELECT count(*)::int AS events FROM event_store_events WHERE stream_id = $1",
       [setup],
     );
-    const now = rows[0]!.events - events;
-    compare.note(`many at once on ${side}`, right > 0 && now === right ? null : `stored ${now} for ${right} answers`);
+    const { events } = rows[0]!;
+    compare.note(`many at once on ${side}`, events === many.length ? null : `stored ${events} events`);
     const times = stripe.asked()[side].length;
-    compare.note(`many at once on ${side}`, times === 10 ? null : `asked Stripe ${times} times`);
+    compare.note(`many at once on ${side}`, times >= 10 && times <= 30 ? null : `asked Stripe ${times} times`);
   }
 
   for (const text of [bench.hosts.logs(), bench.hosts.exported()])

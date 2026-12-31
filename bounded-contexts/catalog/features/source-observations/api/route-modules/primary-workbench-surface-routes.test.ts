@@ -43,6 +43,11 @@ import {
 
 const POKEMON_UNIT = "tcgplayer:pokemon:single-card:source-observation-import";
 
+async function scopePage(services: SourceObservationRouteServices) {
+  const items = [...(await services.listIntegrationScopes({}))];
+  return { items, total: items.length, count: items.length };
+}
+
 async function getJson(app: ReturnType<typeof buildApp>, path: string) {
   const response = await app.request(path);
   expect(response.status, path).toBe(200);
@@ -1111,12 +1116,13 @@ describe("Catalog primary workbench surface routes", () => {
     ["governance", "/catalog/integrations/governance"],
     ["health", "/catalog/integrations/health"],
   ])("composes the %s surface the admin loader composed from the per-projection routes", async (surface, location) => {
-    const app = buildApp(surfaceServices(), mutableProfileStore());
+    const services = surfaceServices();
+    const app = buildApp(services, mutableProfileStore());
 
     const body = await getJson(app, surfacePath(surface, location));
     const expected = buildCatalogPrimaryWorkbenchReadModelForSurface(surface as "governance" | "health", {
       requestUrl: new URL(location, "https://admin.example").toString(),
-      scopes: await getJson(app, "/source-observations/integration-scopes"),
+      scopes: await scopePage(services),
       profileReviews: await getJson(app, "/source-observations/provider-profiles"),
       controlPlaneOverview: await getJson(app, "/source-observations/integration-control-plane/overview"),
       profileAuthoringModel: null,
@@ -1142,7 +1148,7 @@ describe("Catalog primary workbench surface routes", () => {
     const routeContext = parseCatalogPrimaryWorkbenchRouteContext(new URL(location, "https://admin.example"));
     const expected = buildCatalogPrimaryWorkbenchReadModelForSurface("daily", {
       requestUrl: new URL(location, "https://admin.example").toString(),
-      scopes: await getJson(app, "/source-observations/integration-scopes"),
+      scopes: await scopePage(services),
       profileReviews: await getJson(app, "/source-observations/provider-profiles"),
       controlPlaneOverview: await getJson(
         app,

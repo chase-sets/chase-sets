@@ -171,7 +171,7 @@ pub use packing_page::{PackingLineId, PackingPage, PackingParts};
 pub use packing_slips_page::PackingSlipsPage;
 pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{NoticeNext, PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
-pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
+pub use payment_start_page::{PaymentStartHeld, PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
@@ -514,8 +514,9 @@ pub const PRICING_HEALTH: &[Component] = &[
     platform::ui::table::Table,
 ];
 /// The channel screens (`/account/channels`), with the folds their forms and explanations are in and
-/// the kit's Steps for a manual sync's.
-pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, Fold, platform::ui::steps::Steps];
+/// the kit's Steps for a manual sync's and its Dialog for the question before unpairing.
+pub const CHANNELS: &[Component] =
+    &[ChannelsPage, ListingDifferencesPage, Fold, platform::ui::dialog::Dialog, platform::ui::steps::Steps];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 

@@ -7,6 +7,7 @@ import { isSourceObservationIntegrationJobLifecycleCommandError } from "../runti
 import { CatalogSyncCreditLimitRequiredError } from "../source-observation-catalog-sync-run-runtime";
 import {
   isIntegrationJobValidationError,
+  namesReapplyObservations,
   parseCatalogSyncScope,
   parseIntegrationJobScope,
   parseReapplyProfileMode,
@@ -48,10 +49,22 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
       );
     }
     const action: SourceObservationIntegrationJobAction = actionValue;
+    const scope = parseIntegrationJobScope(body.scope);
+    if (action === "reapply" && !namesReapplyObservations(scope)) {
+      return c.json(
+        {
+          error: {
+            code: "selection_required",
+            message: t("catalog.features.sourceObservations.api.route.reapply.requires.selection.or.scope"),
+          },
+        },
+        400,
+      );
+    }
 
     const jobInput = {
       action,
-      scope: parseIntegrationJobScope(body.scope),
+      scope,
       ...(action === "reapply" ? { reapplyProfileMode: parseReapplyProfileMode(body.reapplyProfileMode) } : {}),
       context: c.get("context"),
     };
@@ -82,88 +95,6 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
     }
 
     return c.json(job, 202);
-  });
-
-  app.post("/integration-jobs/preview", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-job-read");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    const body = (await c.req.json().catch(() => ({}))) as {
-      action?: unknown;
-      scope?: unknown;
-    };
-    const actionValue = String(body.action ?? "import");
-    if (actionValue !== "import") {
-      return c.json(
-        {
-          error: {
-            code: "invalid_action",
-            message: t("catalog.features.sourceObservations.api.route.integration.job.invalid.action"),
-          },
-        },
-        400,
-      );
-    }
-
-    try {
-      const preview = await services.previewIntegrationImport({
-        scope: parseIntegrationJobScope(body.scope),
-        context: c.get("context"),
-      });
-      return c.json(preview);
-    } catch (error) {
-      if (error instanceof CatalogIntegrationRolloutControlError) {
-        return c.json(rolloutControlErrorResponse(error), 403);
-      }
-      if (!isIntegrationJobValidationError(error)) {
-        throw error;
-      }
-
-      return c.json(
-        {
-          error: {
-            code: "invalid_scope",
-            message: error.message,
-          },
-        },
-        400,
-      );
-    }
-  });
-
-  app.post("/catalog-sync-scope/preview", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-job-read");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    const body = (await c.req.json().catch(() => ({}))) as {
-      scope?: unknown;
-    };
-
-    try {
-      const preview = await services.previewCatalogSyncScope({
-        scope: parseCatalogSyncScope(body.scope),
-        context: c.get("context"),
-      });
-      return c.json(preview);
-    } catch (error) {
-      if (!isCatalogSyncScopeValidationError(error)) {
-        throw error;
-      }
-
-      return c.json(
-        {
-          error: {
-            code: "invalid_scope",
-            message: error instanceof Error ? error.message : "Catalog sync scope is invalid.",
-          },
-        },
-        400,
-      );
-    }
   });
 
   app.post("/catalog-sync-scope/state", async (c) => {

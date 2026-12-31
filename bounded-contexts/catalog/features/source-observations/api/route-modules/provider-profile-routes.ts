@@ -10,10 +10,7 @@ import {
   activateCatalogProviderProfileVersionForReview,
   CatalogProviderProfileActivationValidationError,
   cloneCatalogProviderProfileVersionForReview,
-  createCatalogProviderProfileVersionForReview,
   deprecateCatalogProviderProfileVersionForReview,
-  dryRunCatalogProviderProfileVersion,
-  getCatalogProviderProfileAuthoringModel,
   listCatalogProviderProfileVersionReviews,
   retireCatalogProviderProfileVersionForReview,
   rollbackCatalogProviderProfileVersionForReview,
@@ -28,8 +25,8 @@ import {
   type CatalogProviderIntegrationProfileVersionRecord,
   type CatalogProviderProfileVersionSelector,
 } from "../provider-integration-profiles";
-import type { CatalogIntegrationEngineServices, ProviderProfileAdminServices } from "../runtime";
-import { authoringAuditFromContext, isRecord, readJsonObject, toJsonValue } from "./route-helpers";
+import type { CatalogIntegrationEngineServices } from "../runtime";
+import { authoringAuditFromContext, isRecord, readJsonObject } from "./route-helpers";
 import {
   CatalogIntegrationRolloutControlError,
   rolloutControlErrorResponse,
@@ -37,9 +34,10 @@ import {
 } from "../governance/catalog-integration-rollout-controls";
 import { requireCatalogIntegrationControlPlanePermission } from "../admin/admin-control-plane-rbac";
 
-export type ProviderProfileRouteServices = ProviderProfileAdminServices &
-  Partial<Pick<CatalogIntegrationEngineServices, "previewDuplicatePreventionCandidates">> &
-  Pick<CatalogIntegrationEngineServices, "previewProviderProfileLifecycleImpact" | "listProfileLifecycleBlockingJobs"> &
+export type ProviderProfileRouteServices = Pick<
+  CatalogIntegrationEngineServices,
+  "previewProviderProfileLifecycleImpact" | "listProfileLifecycleBlockingJobs"
+> &
   Partial<Pick<CatalogIntegrationEngineServices, "assertCatalogIntegrationRolloutAllowed">>;
 
 export function providerProfileRoutes(
@@ -67,81 +65,6 @@ export function providerProfileRoutes(
 
     const items = profileVersions ? await listCatalogProviderProfileVersionReviews(profileVersions) : [];
     return c.json({ items, total: items.length, count: items.length });
-  });
-
-  app.post("/provider-profiles", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "provider-profile-author");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    if (!profileVersions) {
-      return c.json(
-        {
-          error: {
-            code: "profile_review_unavailable",
-            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
-          },
-        },
-        503,
-      );
-    }
-
-    const body = await readJsonObject(c);
-    if (body instanceof Response) {
-      return body;
-    }
-    try {
-      const result = await createCatalogProviderProfileVersionForReview({
-        store: profileVersions,
-        version: body.version as CatalogProviderIntegrationProfileVersionRecord,
-        audit: authoringAuditFromContext(c.get("context")),
-      });
-
-      return c.json(result, 201);
-    } catch (error) {
-      if (error instanceof CatalogProviderProfileVersionImmutableError) {
-        return immutableProfileVersionResponse(c, error);
-      }
-      throw error;
-    }
-  });
-
-  app.get("/provider-profiles/:providerKey/:profileVersion/authoring", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "provider-profile-read");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    if (!profileVersions) {
-      return c.json(
-        {
-          error: {
-            code: "profile_review_unavailable",
-            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
-          },
-        },
-        503,
-      );
-    }
-
-    try {
-      const result = await getCatalogProviderProfileAuthoringModel({
-        store: profileVersions,
-        providerKey: c.req.param("providerKey"),
-        profileVersion: c.req.param("profileVersion"),
-        ...profileVersionSelectorFromRequest(c),
-        selectedOptionSchema: await services.getSelectedOptionAuthoringSchema(),
-        promotionTargetSchema: await services.getPromotionTargetAuthoringSchema(),
-      });
-
-      return c.json(result);
-    } catch (error) {
-      if (error instanceof CatalogProviderProfileVersionNotFoundError) {
-        return c.json({ error: { code: error.code, message: error.message } }, 404);
-      }
-      throw error;
-    }
   });
 
   app.patch("/provider-profiles/:providerKey/:profileVersion/sections/:section", async (c) => {
@@ -233,52 +156,6 @@ export function providerProfileRoutes(
         400,
       );
     }
-  });
-
-  app.post("/provider-profiles/:providerKey/:profileVersion/dry-run", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "provider-profile-dry-run");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    if (!profileVersions) {
-      return c.json(
-        {
-          error: {
-            code: "profile_review_unavailable",
-            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
-          },
-        },
-        503,
-      );
-    }
-
-    const body = await readJsonObject(c);
-    if (body instanceof Response) {
-      return body;
-    }
-    const result = await dryRunCatalogProviderProfileVersion({
-      store: profileVersions,
-      providerKey: c.req.param("providerKey"),
-      profileVersion: c.req.param("profileVersion"),
-      ...profileVersionSelectorFromRequest(c),
-      payload: toJsonValue(body.payload),
-      observedAt: new Date(0).toISOString(),
-    });
-
-    const duplicatePreventionCandidatePreview = await services.previewDuplicatePreventionCandidates?.({
-      providerKey: c.req.param("providerKey"),
-      profileVersion: c.req.param("profileVersion"),
-      ...profileVersionSelectorFromRequest(c),
-      payload: toJsonValue(body.payload),
-      observedAt: new Date(0).toISOString(),
-    });
-
-    return c.json({
-      ...result,
-      duplicatePreventionCandidatePreview:
-        duplicatePreventionCandidatePreview ?? result.duplicatePreventionCandidatePreview,
-    });
   });
 
   app.get("/provider-profiles/:providerKey/:profileVersion/lifecycle-impact", async (c) => {

@@ -3,9 +3,9 @@
 //! it is made, and a Checkout Session. A second one is sent with the key and the body of
 //! the first, so Stripe answers it with what came of that one.
 use super::{
-    Error, Stripe,
+    Error, Fault, LATE, Stripe,
     payments::{FORM, Payment, checkout, payment},
-    whole,
+    read, whole,
 };
 use reqwest::{Url, header::CONTENT_TYPE};
 use serde_json::Value;
@@ -16,6 +16,22 @@ const SESSIONS: &str = "/v1/checkout/sessions";
 const DESCRIPTOR: &str = "CHASESETS";
 /// `STRIPE_METADATA_VALUE_MAX_LENGTH`, in UTF-16 units.
 const LONGEST: usize = 500;
+
+/// `boundedOrderIdsMetadataValue`: the orders that Stripe can keep, joined by commas, and whether those are all.
+pub(crate) fn named(orders: &[&str]) -> (String, bool) {
+    let mut value = String::new();
+    for (told, order) in orders.iter().enumerate() {
+        let next = match told {
+            0 => (*order).to_owned(),
+            _ => format!("{value},{order}"),
+        };
+        if next.encode_utf16().count() > LONGEST {
+            return (value, false);
+        }
+        value = next;
+    }
+    (value, true)
+}
 
 /// What a payment is created from (`CreateProcessorPaymentInput`).
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +65,9 @@ pub struct Saved<'a> {
     pub reference: Option<&'a str>,
     pub customer: Option<&'a str>,
     pub confirmation: &'a str,
+    /// `card` or `bank-account`. None for a payment that was recorded before this was, whose
+    /// request names no types.
+    pub category: Option<&'a str>,
 }
 
 /// A request as it goes to Stripe.
@@ -64,6 +83,12 @@ pub enum Created {
     Made(Box<Payment>),
     /// The card was declined, which makes no payment. The payment intent Stripe kept of it.
     Declined(String),
+    /// Stripe did not take this request, and never will. It may still have taken one before it.
+    NotTaken {
+        /// Whether Stripe says that the request itself is invalid and names no payment
+        /// (`isInvalidRequest`).
+        invalid: bool,
+    },
 }
 
 impl Stripe {
@@ -92,8 +117,21 @@ impl Stripe {
             402 => declined(&whole(reply).await?["error"])
                 .map(|intent| Created::Declined(intent.to_owned()))
                 .ok_or(Error::Refused(402)),
+            400 => Ok(Created::NotTaken {
+                invalid: is_invalid(&answer(reply).await?.unwrap_or_default()["error"]),
+            }),
             status => Err(Error::Refused(status)),
         }
+    }
+}
+
+/// Reads a reply to its end. None for one that is no JSON or was cut off, which the
+/// incumbent reads as nothing, and an error for one that took too long.
+async fn answer(reply: reqwest::Response) -> Result<Option<Value>, Error> {
+    match read(reply).await {
+        Ok(told) => Ok(Some(told)),
+        Err(Fault { error, class }) if class == LATE => Err(error),
+        Err(_) => Ok(None),
     }
 }
 
@@ -102,6 +140,17 @@ fn declined(error: &Value) -> Option<&str> {
     let intent = &error["payment_intent"];
     let kept = error["type"] == "card_error" && intent["status"] == "requires_payment_method";
     intent["id"].as_str().filter(|id| kept && is_intent(id))
+}
+
+/// `isInvalidRequest`. An error about an earlier request with the same key has another type.
+fn is_invalid(error: &Value) -> bool {
+    let names_a_payment = match &error["payment_intent"] {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(id) => !id.is_empty(),
+        Value::Number(id) => id.as_f64() != Some(0.0),
+        _ => true,
+    };
+    error["type"] == "invalid_request_error" && !names_a_payment
 }
 
 /// Whether `id` is a payment intent's: `^pi_[A-Za-z0-9]{1,253}$`.
@@ -140,6 +189,9 @@ impl NewPayment<'_> {
         form.set("currency", self.currency);
         form.given("customer", saved.customer.or(self.customer));
         form.set("payment_method", saved.reference.unwrap_or_default());
+        if let Some(category) = saved.category {
+            form.allow(category);
+        }
         form.set("confirm", "true");
         form.set("off_session", off_session);
         form.set("description", self.description);
@@ -160,19 +212,13 @@ impl NewPayment<'_> {
         const INNER: &str = "payment_intent_data[metadata]";
         let group = format!("payment:{}", self.payment_id);
         let back = self.return_url.map(str::trim).filter(|url| !url.is_empty());
-        let methods: &[&str] = match self.method {
-            "bank-account" => &["us_bank_account"],
-            _ => &["card", "link"],
-        };
         form.set("mode", "payment");
         form.set("ui_mode", "elements");
         form.set(
             "return_url",
             back.unwrap_or("http://localhost/account/payments"),
         );
-        for (at, method) in methods.iter().enumerate() {
-            form.set(format!("allowed_payment_method_types[{at}]"), *method);
-        }
+        form.allow(self.method);
         form.set("client_reference_id", self.payment_id);
         form.set("line_items[0][quantity]", "1");
         form.set("line_items[0][price_data][currency]", self.currency);
@@ -232,25 +278,13 @@ impl NewPayment<'_> {
 
     /// `paymentMetadataEntries`, without the purpose no payment for an order has.
     fn metadata(&self, prefix: &str, form: &mut Form) {
-        let mut orders = String::new();
-        let mut told = 0;
-        for order in self.order_ids {
-            let next = match told {
-                0 => (*order).to_owned(),
-                _ => format!("{orders},{order}"),
-            };
-            if next.encode_utf16().count() > LONGEST {
-                break;
-            }
-            orders = next;
-            told += 1;
-        }
+        let (orders, is_whole) = named(self.order_ids);
         let count = self.order_ids.len();
         form.set(format!("{prefix}[payment_id]"), self.payment_id);
         form.set(format!("{prefix}[buyer_account_id]"), self.buyer_account_id);
         form.set(format!("{prefix}[order_ids]"), orders);
         form.set(format!("{prefix}[order_count]"), count.to_string());
-        if told < count {
+        if !is_whole {
             form.set(format!("{prefix}[order_ids_truncated]"), "true");
         }
         form.set(format!("{prefix}[payment_method_category]"), self.method);
@@ -323,6 +357,17 @@ impl Form {
     fn given(&mut self, name: &str, value: Option<&str>) {
         if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
             self.set(name, value);
+        }
+    }
+
+    /// `allowedMethodTypes`: what an order can be paid with, by category.
+    fn allow(&mut self, category: &str) {
+        let types: &[&str] = match category {
+            "bank-account" => &["us_bank_account"],
+            _ => &["card", "link"],
+        };
+        for (at, kind) in types.iter().enumerate() {
+            self.set(format!("allowed_payment_method_types[{at}]"), *kind);
         }
     }
 

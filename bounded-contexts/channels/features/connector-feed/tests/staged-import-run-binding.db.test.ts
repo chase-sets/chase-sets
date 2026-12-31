@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
+import { channelProviderRegistry } from "../../publication-port/api/registry";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
@@ -23,8 +24,8 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
   // Every run here offers more than TCGplayer shows; held-raises.db.test.ts covers when that has to wait.
   beforeEach(() => h.allowRaises());
 
-  async function claim(): Promise<ClaimedOperationReservation> {
-    await h.enqueue("bound-listing");
+  async function claim(quantity?: number): Promise<ClaimedOperationReservation> {
+    await h.enqueue("bound-listing", undefined, "publish", quantity);
     const response = await h.request("claim", { capabilities: ["publish"] });
     expect(response.status).toBe(200);
     const work = (await response.json()).reservation as ClaimedOperationReservation | null;
@@ -340,6 +341,99 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     );
     expect((await h.request("report", forged)).status).toBe(200);
     expect((await runs())[0]).toMatchObject({ state: "application-unknown", live_readback: unproven });
+  });
+
+  it("sends a lower quantity soon after a move, once Live was read again for it", async () => {
+    const minutes = async (count: number) => {
+      for (let left = count; left > 0; left -= 10) {
+        vi.setSystemTime(Date.now() + Math.min(left, 10) * 60_000);
+        await h.refresh();
+      }
+    };
+    const schedule = () => h.services.outboundSync.scheduleDueLiveExports({ registry: channelProviderRegistry });
+    let generation = 0;
+    /** The extension reads Live, and what it read is stored. */
+    const readLive = async (quantity: number) => {
+      const asked = await h.request("claim", { capabilities: ["tcgplayer-live-export"] });
+      const { reservationId, operations } = (await asked.json()).reservation;
+      const [{ operationKind, operationId, attemptId, claimGeneration, exportId, payloadDigest }] = operations;
+      const capturedAt = new Date().toISOString();
+      const outcome = {
+        ...{ kind: "live-export-complete", exportId, fileSha256: "a".repeat(64), capturedAt, parsedRowCount: 1 },
+        externalReference: "synthetic-export",
+      };
+      const outcomes = [{ operationKind, operationId, attemptId, claimGeneration, exportId, payloadDigest, outcome }];
+      expect((await h.request("report", { reservationId, outcomes })).status).toBe(200);
+      generation += 1;
+      const snapshot = [`live_after_move_${generation}`, generation, target.connectionId, capturedAt];
+      await h.db.query(
+        `INSERT INTO channel_inventory_snapshots
+           (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
+         VALUES ($1,$2,$3,'tcgplayer','live',1,'unverified',$4,$4,'connector-captured')`,
+        snapshot,
+      );
+      await h.db.query(
+        `INSERT INTO channel_inventory_snapshot_rows
+           (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+            pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,captured_at,captured_at_source)
+         VALUES ($1,$2,$3,'tcgplayer','live',$5,'Near Mint',$6,0,'1.00',100,'USD','{}'::jsonb,2,$4,$4,'connector-captured')`,
+        [...snapshot, externalKey, quantity],
+      );
+    };
+    const liveBasis = async () =>
+      (
+        await readStagedLiveBasis(h.db, {
+          connectionId: target.connectionId,
+          at: new Date().toISOString(),
+          members: [{ channelListingId: "channel_bound-listing", externalListingId }],
+        })
+      ).get("channel_bound-listing")!.liveBasis;
+    const next = async (): Promise<ClaimedOperationReservation | null> =>
+      (await (await h.request("claim", { capabilities: ["publish"] })).json()).reservation;
+    const hold = async (work: ClaimedOperationReservation) => {
+      const held = { kind: "abandoned", reason: "staged-liveSnapshot" };
+      const outcomes = work.operations.map(({ operationId, attemptId, claimGeneration, desiredStateSequence }) => ({
+        ...{ operationId, attemptId, claimGeneration, desiredStateSequence },
+        outcome: held,
+      }));
+      expect((await h.request("report", { reservationId: work.reservationId, outcomes })).status).toBe(200);
+    };
+
+    expect(await schedule()).toBe(1);
+    await readLive(0);
+    await minutes(40);
+    await h.allowRaises();
+    // Three copies go on sale on TCGplayer.
+    const work = await claim(3);
+    const bound = binding(work, 0);
+    expect((await h.request("report", bound)).status).toBe(200);
+    const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
+    expect((await h.request("report", admission(work, runId))).status).toBe(200);
+    expect((await h.request("report", liveSettlement(work, runId, liveApplied))).status).toBe(200);
+    await minutes(1);
+    expect(await schedule()).toBe(0);
+
+    // One of them sells elsewhere. What was last read of Live is older than the move, so the extension can't tell
+    // what to take off and holds the change.
+    await h.enqueue("bound-listing", undefined, "publish", 2);
+    const lower = (await next())!;
+    expect(lower.operations[0]).toMatchObject({ listingId: "bound-listing", payload: { draft: { quantity: 2 } } });
+    expect(await liveBasis()).toEqual({ state: "stale" });
+    await hold(lower);
+    // Live is read again for it now, not at the next scheduled time.
+    expect(await schedule()).toBe(1);
+    await minutes(1);
+    expect(await next()).toBeNull();
+    await readLive(3);
+    // The change goes out with that read, without waiting out its hold.
+    const again = (await next())!;
+    expect(again.operations[0]).toMatchObject({ listingId: "bound-listing", payload: { draft: { quantity: 2 } } });
+    expect(await liveBasis()).toMatchObject({ state: "fresh", totalQuantity: 3 });
+    // Held once more for another reason, it asks for no further read: one follows each move.
+    await hold(again);
+    expect(await next()).toBeNull();
+    await minutes(40);
+    expect(await schedule()).toBe(0);
   });
 
   // Issue: https://github.com/chase-sets/chase-sets/issues/13387

@@ -343,7 +343,6 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["what is to be sent", 401, at("/account/sales/shipments", "nobody")],
     ["how channels ship", 401, at("/account/sales/channel-shipping-preferences", "nobody")],
-    ["what is left of a purchase", 401, at(`${purchase(1)}/cleanup-authority`, "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.purchases}/`, "owner")],
     ["policies with a slash at their end", 404, at(`${postage}/`, "platform admin")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.

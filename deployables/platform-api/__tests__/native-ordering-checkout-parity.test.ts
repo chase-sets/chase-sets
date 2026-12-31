@@ -14,6 +14,7 @@ describeParity(
     "other rates and another postage policy": async () => (await checkout()).rates,
     "hosts that die": async () => (await checkout()).failures,
     "many at once": async () => (await checkout()).races,
+    "a marketplace that is closed": async () => (await checkout()).closed,
     "everything stored": async () => (await checkout()).stored,
   },
 );

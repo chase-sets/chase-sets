@@ -1,9 +1,9 @@
 //! One transaction for each listing the run still holds.
-use crate::{Act, DARK, Pause, Receipt, Run, last, required};
+use crate::{Act, DARK, Pause, Receipt, Run, last};
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
     listing::{self, COMMITTED, Listing, PAUSED, REGISTERED, SOLD, STREAM, Status},
-    postgres::{CREATED, SUPPLY, evidence, published, refreshed},
+    postgres::{CREATED, SUPPLY, evidence, published, refreshed_once},
 };
 use chase_sets_projection_runner::{
     Fact,
@@ -19,6 +19,9 @@ use tokio_postgres::{
     Row,
     types::{FromSql, ToSql},
 };
+
+pub(crate) mod engage;
+pub use engage::{Found, Take, Unconfirmed, follow, leaves_any, moved, sale, take, unconfirmed};
 
 const MARKETPLACE: &str = "marketplace";
 
@@ -87,7 +90,8 @@ pub struct Recovered {
 }
 
 /// One listing the run holds.
-struct Clamp {
+#[derive(Debug)]
+pub struct Clamp {
     listing: String,
     observed: i64,
     /// The version it was paused at. None while the pause is unconfirmed.
@@ -137,13 +141,7 @@ pub async fn recover(
     }
     let held = steps
         .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
-            let Run {
-                account,
-                connection,
-                id,
-            } = run;
-            let counted = rows(handler, HELD, &[account, connection, id]).await?;
-            get(counted.first().ok_or(Error::State)?, 0)
+            held_by(handler, run).await
         })
         .await?;
     Ok(Recovered {
@@ -153,8 +151,19 @@ pub async fn recover(
     })
 }
 
+/// How many listings the run holds.
+pub async fn held_by(handler: &Handler<'_>, run: &Run<'_>) -> Result<i64, Error> {
+    let Run {
+        account,
+        connection,
+        id,
+    } = run;
+    let counted = rows(handler, HELD, &[account, connection, id]).await?;
+    get(counted.first().ok_or(Error::State)?, 0)
+}
+
 /// What the run holds, or none when a listing it was over is not the account's.
-async fn clamps(
+pub async fn clamps(
     handler: &Handler<'_>,
     run: &Run<'_>,
     listings: &[String],
@@ -174,7 +183,9 @@ async fn clamps(
     held.iter().map(clamp).collect::<Result<_, _>>().map(Some)
 }
 
-async fn put_back(
+/// Settles one listing the run holds. Its caller commits, or rolls back after an error, and does it
+/// once more when that was `Error::Unsettled` and the keys it met are settled.
+pub async fn put_back(
     handler: &mut Handler<'_>,
     context: &Context,
     run: &Run<'_>,
@@ -247,10 +258,8 @@ async fn put_back(
     if !listing.paused_for(DARK) {
         return Err(Error::State);
     }
-    // One that was refused before has them on record, and they are recorded once.
-    let hash = evidence.requirements["requirementHash"].as_str();
-    let refreshed =
-        (hash.is_none() || required(&history) != hash).then(|| refreshed(evidence.requirements));
+    // One that was refused before has them on record.
+    let refreshed = refreshed_once(&history, evidence.requirements);
     let room = if evidence.ready {
         room(handler, &listing, &history).await?
     } else {

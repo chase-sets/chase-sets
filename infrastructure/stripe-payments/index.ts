@@ -1505,6 +1505,11 @@ export function createStripePaymentProcessorGateway(
             input.savedCheckoutInstrument.providerCustomerReference ?? input.providerCustomerReference,
           ),
           payment_method: input.savedCheckoutInstrument.providerReference,
+          // Without a list, Stripe takes only what the account has turned on. A payment recorded before
+          // the category was has none, and is sent again as it was sent the first time.
+          ...(input.savedCheckoutInstrument.paymentMethodCategory
+            ? allowedMethodTypes(input.savedCheckoutInstrument.paymentMethodCategory)
+            : {}),
           confirm: "true",
           off_session: input.savedCheckoutInstrument.confirmationExperience === "off-session-token" ? "true" : "false",
           description: input.description,
@@ -1525,19 +1530,13 @@ export function createStripePaymentProcessorGateway(
       };
     }
     const paymentReturnUrl = normalizeOptionalText(input.returnUrl) ?? "http://localhost/account/payments";
-    const paymentMethodTypes = input.paymentMethodCategory === "bank-account" ? ["us_bank_account"] : ["card", "link"];
     return {
       endpoint: "/v1/checkout/sessions",
       body: toFormBody({
         mode: "payment",
         ui_mode: "elements",
         return_url: paymentReturnUrl,
-        ...Object.fromEntries(
-          paymentMethodTypes.map((paymentMethodType, index) => [
-            `allowed_payment_method_types[${index}]`,
-            paymentMethodType,
-          ]),
-        ),
+        ...allowedMethodTypes(input.paymentMethodCategory),
         client_reference_id: input.paymentId,
         "line_items[0][quantity]": "1",
         "line_items[0][price_data][currency]": input.currencyCode,
@@ -3034,6 +3033,13 @@ function methodToSave(
 // confirm it. Stripe reports the end of the setup, and only then is it a way to pay.
 function setupFinished(setup: StripeSetupIntentResponse): boolean {
   return setup.status === "succeeded";
+}
+
+/** What an order can be paid with, by category. Payments keeps a Link method as a card. */
+function allowedMethodTypes(category: CreateProcessorPaymentInput["paymentMethodCategory"]): Record<string, string> {
+  return category === "bank-account"
+    ? { "allowed_payment_method_types[0]": "us_bank_account" }
+    : { "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link" };
 }
 
 /**

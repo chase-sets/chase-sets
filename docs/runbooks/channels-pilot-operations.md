@@ -163,6 +163,12 @@ connection has a paired extension, and `dark` otherwise.
   downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
   as a manual inventory correction until the extension is paired again.
 
+To move the extension to another browser, the seller chooses Move to another browser
+on that page, then opens the page in the other browser and pairs it. Coverage is dark
+in between. An upload the old browser had started is recorded as unconfirmed when its
+lease ends (30 minutes by default), and its listings are sent again only after a read
+of the seller's Live inventory.
+
 Pausing covers every listing of the items in the file, also those the file does not
 name. It reads the listings' own history, not the listing pages, so it works while
 those pages are being rebuilt. If one listing's history can't be read, the others are
@@ -266,6 +272,18 @@ decoded (`killSwitch === null`), outbound work for every connection is held,
 not released. A malformed policy write is safe; a missing or corrupt policy
 read is not silently permissive.
 
+### Changes That Wait For A Read Of TCGplayer Live
+
+After Chase Sets moved a listing to Live, its next change needs a newer Live
+export to work out what to add or take off. The worker asks for that export as
+soon as a change waits for it, at most every 30 minutes for a connection and
+once after each move. The change goes out when the export has arrived. Orders
+waiting to ship are read first.
+
+If changes stay on hold with "Chase Sets needs a recent read of your TCGplayer
+Live inventory", check that the extension is open and signed in to TCGplayer,
+and that Live exports finish. Don't edit these rows.
+
 ### Quantities That Wait To Go Up On TCGplayer
 
 An automatic upload never raises a quantity on TCGplayer while Chase Sets can't
@@ -273,6 +291,11 @@ be sure that every sale there was taken out of stock. Lower quantities, delists
 and price changes go on. This is not a fault to clear by hand: a raise goes out
 by itself, usually within minutes of its cause ending and after 30 minutes at
 most while a paired extension checks in.
+
+The rule is checked when changes are handed out, before the upload and again
+before the move to Live. A run refused at that last check stays in Staged with
+all its changes, lower quantities too. They go on after the next read of Live,
+usually within half an hour.
 
 Count what waits, with a read-only query:
 

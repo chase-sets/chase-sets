@@ -1,7 +1,8 @@
-//! Puts back on sale the listings that an ended channel sync run still holds
-//! paused: `recover` of Marketplace's channel inbound clamp. Channels' live
-//! export job calls `postgres::recover`. The library has no lease, checkpoint or
-//! schedule of its own.
+//! Marketplace's channel inbound clamp. `recover` puts back on sale the listings
+//! that an ended channel sync run still holds paused, and `engage` pauses those
+//! of a run that begins. Channels' live export job calls `postgres::recover`, and
+//! its API the parts of both, one transaction each. The library has no lease,
+//! checkpoint or schedule of its own.
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
     listing::{Listing, PAUSED, PUBLISHED, REFRESHED},
@@ -92,7 +93,7 @@ fn is_dark(listing: &Listing) -> bool {
 
 impl Run<'_> {
     /// `validateInput`, with the listings the run was over.
-    fn takes(&self, listings: &[String]) -> bool {
+    pub fn takes(&self, listings: &[String]) -> bool {
         let bounded = |id: &str| (1..=ID_MAX).contains(&js::length(id));
         let mut seen = HashSet::with_capacity(listings.len());
         (1..=LISTINGS_MAX).contains(&listings.len())
@@ -223,13 +224,6 @@ impl Attempt {
             .and_then(|event| event.id.strip_prefix(self.prefix.as_str()))
             .is_some_and(|rest| rest.starts_with(':'))
     }
-}
-
-/// The hash of the evidence requirements a listing has on record.
-fn required(history: &[Fact]) -> Option<&str> {
-    let records = |event: &&Fact| [CREATED, REFRESHED].contains(&event.kind.as_str());
-    let recorded = history.iter().rfind(records)?;
-    recorded.payload["evidenceRequirements"]["requirementHash"].as_str()
 }
 
 /// The version a complete stream is at.

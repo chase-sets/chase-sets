@@ -76,25 +76,30 @@ export function send(port: number, ask: Ask): Promise<Answer> {
 }
 
 const tokens =
-  /(?<id>\b(?:[a-z]+_)?[a-z]{2,6}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<listed>(?<=\binv_listing_stock_)[0-9a-f]{24}\b)|(?<trace>(?<=(?:_id|Id)": ?")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
+  /(?<id>\b(?:[a-z]+_)?[a-z]{2,6}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<secret>\bkey_(?:[0-9a-f]{36}|[0-9a-f]{8})\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<listed>(?<=\binv_listing_stock_)[0-9a-f]{24}\b)|(?<trace>(?<=(?:_id|Id)": ?")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const minute = 60 * 1_000;
 const hour = 60 * minute;
 const day = 24 * hour;
 const month = 30 * day;
+/** A consent is the only one whose id begins with a word of seven letters. */
+const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${tokens.source}`, "gu");
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
  * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
- * and keeps stock for 15 minutes and then for 5 more, and somebody is signed in for two weeks and has ten minutes to
- * choose an account and fifteen to use a link. A founder is one for sixty days. A time that only one side puts ahead
- * still differs, because the two may not be `apart`.
+ * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
+ * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
+ * hour, and fifteen to use a link. A founder is one for
+ * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
   0,
   5 * minute,
   10 * minute,
   15 * minute,
+  30 * minute,
+  hour,
   4 * hour,
   12 * hour,
   day,
@@ -109,14 +114,14 @@ const ahead = [
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 
-const kinds = ["id", "uuid", "hash", "listed", "trace", "time"] as const;
+const kinds = ["id", "secret", "uuid", "hash", "listed", "trace", "time"] as const;
 type Token = Readonly<{ kind: (typeof kinds)[number]; text: string }>;
 
 function split(text: string) {
   const plain: string[] = [];
   const found: Token[] = [];
   let end = 0;
-  for (const match of text.matchAll(tokens)) {
+  for (const match of text.matchAll(parts)) {
     plain.push(text.slice(end, match.index));
     found.push({ kind: kinds.find((kind) => match.groups?.[kind])!, text: match[0] });
     end = match.index + match[0].length;
@@ -125,12 +130,16 @@ function split(text: string) {
   return { plain, found };
 }
 
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+/** The part of what a program signs in with that it is known by. */
+const known = (secret: string) => secret.slice(0, 12);
+
 /**
  * Knows which of one side's minted ids stands for which of the other's.
  *
  * Two texts are the same when they are equal but for ids minted since the start, the hashes made of
- * them, random UUIDs, the ids of traces and spans, and times. An id has one twin for good, so an id
- * used in the wrong place is a difference.
+ * them, random UUIDs, the ids of traces and spans, what programs sign in with, and times. An id has one twin for
+ * good, so an id used in the wrong place is a difference.
  */
 export class Twins {
   readonly #since = Date.now() - 1_000;
@@ -171,6 +180,13 @@ export class Twins {
         if (left.text.slice(0, -26) !== right.text.slice(0, -26)) return told;
         if (!this.#mintedNow(left.text) || !this.#mintedNow(right.text)) return `${told}, and was not minted here`;
         minted ||= !left.text.startsWith("evt_");
+      } else if (left.kind === "secret") {
+        if (left.text.length !== right.text.length) return told;
+        minted = true;
+        if (left.text !== known(left.text)) {
+          this.pair(known(left.text), known(right.text));
+          this.pair(digest(left.text), digest(right.text));
+        }
       } else if (left.kind === "hash") {
         if (this.#there.get(left.text) !== right.text) hashed ??= told;
       } else if (left.kind === "listed") {
@@ -214,6 +230,9 @@ export const nativeHeaders: Readonly<Record<string, string>> = {
   "x-content-type-options": "nosniff",
 };
 
+/** What the TypeScript API lets a picture do that it shows. */
+const picturePolicy = "default-src 'none'; sandbox";
+
 /** `JSON.parse` as Node 21 and later have it, which tells how a value was written. */
 const parse = JSON.parse as (
   text: string,
@@ -226,6 +245,8 @@ const parse = JSON.parse as (
  */
 export function readable(text: string): string {
   const revive = (key: string, value: unknown, { source }: Readonly<{ source?: string }>) => {
+    // How long a claim still lasts, which goes on between two answers.
+    if (key === "leaseCountdownMs" && Number(value) > 0) return "some time left";
     if (typeof value === "number") return `number ${source}`;
     if (key === "nextCursor" && typeof value === "string")
       return parse(Buffer.from(value, "base64url").toString("utf8"), revive);
@@ -251,6 +272,9 @@ const headerText = (header: string, value: string) => {
   if (header === "chase-sets-commit-receipt") return readable(decodeURIComponent(value));
   return header === "location" || header === "set-cookie" ? carried(value) : value;
 };
+/** How many events of each kind a header names, for changes that either side stores in an order of its own. */
+const counted = (header: string, text: string) =>
+  header.startsWith("chase-sets-commit-") ? text.replace(/\b(evt|mla)_[0-9A-Za-z]+(?::\d+)?/gu, "$1") : text;
 
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
@@ -302,9 +326,10 @@ export class Comparison {
 
   /**
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
-   * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash an
-   * answer must hold, where it is of something each side said on its own, such as a time. `told` is
-   * the body to compare, for a list whose order the API leaves open.
+   * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash or hashes an
+   * answer must hold, where they are of something each side said on its own, such as a time. `told` is
+   * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
+   * `counts` looks only at how many events the headers name, where the rows are compared after it.
    */
   async same(
     name: string,
@@ -315,11 +340,15 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      place = (to) => to,
+      counts = false,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
-      hashOf?: (answer: Answer) => string | null;
+      hashOf?: (answer: Answer) => string | readonly string[] | null;
       told?: (answer: Answer) => string;
+      place?: (to: string) => string;
+      counts?: boolean;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -336,8 +365,8 @@ export class Comparison {
         name,
         `answered ${typescript.status} and ${native.status}, not ${status}: ${typescript.text.slice(0, 300)} | ${native.text.slice(0, 300)}`,
       );
-    const hashes = [hashOf?.(typescript), hashOf?.(native)] as const;
-    if (hashes[0] && hashes[1]) this.twins.pair(hashes[0], hashes[1]);
+    const [hashes, others] = [typescript, native].map((answer) => [hashOf?.(answer) ?? []].flat());
+    for (const [index, hash] of hashes!.entries()) if (others![index]) this.twins.pair(hash, others![index]);
     this.note(name, this.twins.difference(told(typescript), told(native)));
     const own = relayed ? {} : nativeHeaders;
     for (const header of new Set([
@@ -349,9 +378,15 @@ export class Comparison {
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       // The native host's server adds that an answer with a cookie is for one browser alone.
       if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;
+      // It writes one policy on all it answers, where the TypeScript API has another for a picture.
+      if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
-        const difference = this.twins.difference(headerText(header, left), headerText(header, right));
+        const [one, other] = [left, right].map((value) => {
+          const text = header === "location" ? place(value) : headerText(header, value);
+          return counts ? counted(header, text) : text;
+        });
+        const difference = this.twins.difference(one!, other!);
         this.note(name, difference && `header ${header}: ${difference}`);
       }
     }

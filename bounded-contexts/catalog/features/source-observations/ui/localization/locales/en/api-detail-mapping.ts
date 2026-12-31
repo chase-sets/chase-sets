@@ -32,8 +32,6 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
   "catalog.features.sourceObservations.api.route.integration.job.lifecycle.unsupported":
     "Integration job lifecycle command is not available for this job state.",
   "catalog.features.sourceObservations.api.route.integration.job.not.found": "Integration job was not found.",
-  "catalog.features.sourceObservations.api.route.telemetry.invalid.event":
-    "Unknown Catalog control plane telemetry event.",
   "catalog.features.sourceObservations.api.route.impact.profile.version.required":
     "Provider key and profile version are required for impact analysis.",
   "catalog.features.sourceObservations.api.route.impact.lifecycle.operation.invalid":
@@ -200,6 +198,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "Bulk rejection requires selected observations or an explicit review scope.",
   "catalog.features.sourceObservations.api.route.bulk.promotion.stale.preview":
     "Preview this promotion again: it is missing its preview, or the observations changed since that preview.",
+  "catalog.features.sourceObservations.api.route.reapply.requires.selection.or.scope":
+    "Reapplying requires selected observations or a scope that names some.",
   "catalog.features.sourceObservations.api.route.rejection.requires.reason": "Rejection requires a reason.",
   "catalog.features.sourceObservations.api.route.merge.candidate.promote.requires.reason":
     "Promotion requires a reason.",

@@ -317,7 +317,7 @@ describe("Certificate Number Formats of the launch policy", () => {
   it.each([
     ["psa", 8, 10],
     ["bgs", 8, 10],
-    ["cgc", 7, 10],
+    ["cgc", 7, 13],
     ["sgc", 6, 10],
   ] as const)("returns the %s range for a selection with that Option", (company, minimumDigits, maximumDigits) => {
     const result = evaluateListingEvidencePolicy(LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, gradedFacts(company), metadata);

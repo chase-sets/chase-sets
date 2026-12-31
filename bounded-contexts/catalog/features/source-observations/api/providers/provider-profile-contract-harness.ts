@@ -86,26 +86,14 @@ export async function validateCatalogProviderProfileFixtures(input: {
       );
     }
 
-    const cases = input.fixtureCases.filter((fixtureCase) => fixtureCaseMatchesVersion(fixtureCase, version));
-    const caseFlows = new Set(cases.map((fixtureCase) => fixtureCase.flow));
-
-    for (const flow of catalogProviderRequiredFixtureFlows) {
-      if (!caseFlows.has(flow)) {
-        failures.push(profileFailure(version, `fixtures.coveredFlows.${flow}`, `Missing fixture case for ${flow}.`));
-      }
-    }
-
-    for (const fixtureCase of cases) {
-      failures.push(
-        ...(await validateFixtureCase({
-          version,
-          fixtureCase,
-          store: profileStore(input.versions),
-          repositoryRoot: input.repositoryRoot,
-          observedAt: input.observedAt ?? "2026-06-03T00:00:00.000Z",
-        })),
-      );
-    }
+    failures.push(
+      ...(await validateFixtureCaseSets(fixtureCaseSetsForVersion(input.fixtureCases, version), {
+        version,
+        store: profileStore(input.versions),
+        repositoryRoot: input.repositoryRoot,
+        observedAt: input.observedAt ?? "2026-06-03T00:00:00.000Z",
+      })),
+    );
 
     results.push({
       providerKey: version.providerKey,
@@ -129,28 +117,74 @@ export function formatCatalogProviderProfileFixtureFailures(
     .join("\n");
 }
 
-async function validateFixtureCase(input: {
+type FixtureCaseRun = Readonly<{
   version: CatalogProviderIntegrationProfileVersionRecord;
-  fixtureCase: CatalogProviderProfileFixtureCase;
   store: CatalogProviderIntegrationProfileVersionStore;
   repositoryRoot: string;
   observedAt: string;
-}): Promise<readonly CatalogProviderProfileFixtureHarnessFailure[]> {
+}>;
+
+/** A version has to meet one set in full. When it meets none, the failures of the first are told. */
+async function validateFixtureCaseSets(
+  caseSets: readonly (readonly CatalogProviderProfileFixtureCase[])[],
+  run: FixtureCaseRun,
+): Promise<readonly CatalogProviderProfileFixtureHarnessFailure[]> {
+  const [first = [], ...others] = caseSets;
+  const failures = await validateFixtureCaseSet(first, run);
+  if (failures.length === 0) {
+    return failures;
+  }
+  for (const other of others) {
+    if ((await validateFixtureCaseSet(other, run)).length === 0) {
+      return [];
+    }
+  }
+  return failures;
+}
+
+async function validateFixtureCaseSet(
+  cases: readonly CatalogProviderProfileFixtureCase[],
+  run: FixtureCaseRun,
+): Promise<readonly CatalogProviderProfileFixtureHarnessFailure[]> {
+  const covered = new Set(cases.map((fixtureCase) => fixtureCase.flow));
+  const failures = catalogProviderRequiredFixtureFlows
+    .filter((flow) => !covered.has(flow))
+    .map((flow) => profileFailure(run.version, `fixtures.coveredFlows.${flow}`, `Missing fixture case for ${flow}.`));
+
+  for (const fixtureCase of cases) {
+    failures.push(...(await validateFixtureCase({ ...run, fixtureCase })));
+  }
+  return failures;
+}
+
+async function validateFixtureCase(
+  input: FixtureCaseRun & Readonly<{ fixtureCase: CatalogProviderProfileFixtureCase }>,
+): Promise<readonly CatalogProviderProfileFixtureHarnessFailure[]> {
   const failures: CatalogProviderProfileFixtureHarnessFailure[] = [];
   const payloadPath = path.join(
     input.repositoryRoot,
     input.version.fixtures.fixtureRoot,
     input.fixtureCase.payloadFile,
   );
-  const payload = JSON.parse(await readFile(payloadPath, "utf8")) as JsonValue;
+  const payload = await readFixturePayload(payloadPath);
+  if (payload === undefined) {
+    return [
+      caseFailure(
+        input.version,
+        input.fixtureCase,
+        "fixtures.fixtureRoot",
+        `The fixture ${input.fixtureCase.payloadFile} cannot be read there.`,
+      ),
+    ];
+  }
 
   failures.push(...secretFailures(input.version, input.fixtureCase, payload));
 
   const result = await dryRunCatalogProviderProfileVersion({
     store: input.store,
-    providerKey: input.fixtureCase.providerKey,
-    profileVersion: input.fixtureCase.profileVersion,
-    profileKey: input.fixtureCase.profileKey,
+    providerKey: input.version.providerKey,
+    profileVersion: input.version.profileVersion,
+    profileKey: input.version.profileKey,
     ingestionUnitKey: input.fixtureCase.ingestionUnitKey,
     payload,
     observedAt: input.observedAt,
@@ -558,6 +592,40 @@ function profileStore(
     countProfileVersionReferences: async () => 0,
   };
   return store;
+}
+
+/**
+ * The cases written for this version. A version without any, such as a clone, answers to those of its
+ * own profile. It does not record which version it was cloned from, so each version with cases counts as
+ * one set, the newest first.
+ */
+function fixtureCaseSetsForVersion(
+  fixtureCases: readonly CatalogProviderProfileFixtureCase[],
+  version: CatalogProviderIntegrationProfileVersionRecord,
+): readonly (readonly CatalogProviderProfileFixtureCase[])[] {
+  const own = fixtureCases.filter((fixtureCase) => fixtureCaseMatchesVersion(fixtureCase, version));
+  if (own.length > 0) {
+    return [own];
+  }
+
+  const ofProfile = fixtureCases.filter(
+    (fixtureCase) =>
+      Boolean(fixtureCase.profileKey?.trim()) &&
+      normalizeProviderKey(fixtureCase.providerKey) === normalizeProviderKey(version.providerKey) &&
+      selectorMatchesVersion(fixtureCase, version),
+  );
+  const versions = [...new Set(ofProfile.map((fixtureCase) => fixtureCase.profileVersion))].sort().reverse();
+  return versions.map((profileVersion) =>
+    ofProfile.filter((fixtureCase) => fixtureCase.profileVersion === profileVersion),
+  );
+}
+
+async function readFixturePayload(payloadPath: string): Promise<JsonValue | undefined> {
+  try {
+    return JSON.parse(await readFile(payloadPath, "utf8")) as JsonValue;
+  } catch {
+    return undefined;
+  }
 }
 
 function fixtureCaseMatchesVersion(
