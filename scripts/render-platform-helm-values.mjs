@@ -650,7 +650,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // host does not start.
 export const nativeApiContexts = {
   channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
-  checkout: ["ordering", "commercial-terms", "inventory", "marketplace"],
+  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
   collections: ["catalog"],
   discovery: [],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],

@@ -7,7 +7,9 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, found, list_change, list_confirmation, offer_match,
+    cart_merge, found, list_change, list_confirmation,
+    list_review::{self, Reviewer},
+    list_screen, offer_match,
     others::Others,
     payments,
     readiness::Decisions,
@@ -53,6 +55,9 @@ const LIST: &str = "/api/marketplace/account/sell-list";
 const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
 const MATCH: &str = "/api/marketplace/account/sell-list/offer-matches/{offerId}";
+/// What the list comes to: each line with its terms, and whether it can be confirmed.
+const REVIEW: &str = "/api/marketplace/account/sell-list/composite-review";
+const GUEST_REVIEW: &str = "/api/marketplace/guest/sell-list/composite-review";
 const GUEST_LIST: &str = "/api/marketplace/guest/sell-list";
 const LIST_COMMANDS: &str = "/api/marketplace/account/sell-list/commands";
 const LIST_REMOVE: &str = "/api/marketplace/account/sell-list/{lineId}/remove";
@@ -218,6 +223,18 @@ pub static CONTEXT: Context = Context {
             asked(LIST, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_COMMANDS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_REMOVE, Access::SignedIn, Some(SIGNED_OUT)),
+            signed_in(
+                REVIEW,
+                Waits::On(&[
+                    "checkout.sell-list-projection",
+                    "checkout.offer-standing-projection",
+                    "checkout-marketplace-listing-options-projection",
+                    "checkout-seller-accounts-projection",
+                    "checkout-inventory-supply-projection",
+                    "checkout-catalog-item-projection",
+                ]),
+            ),
+            guest(GUEST_REVIEW, Waits::On(&["checkout.sell-list-projection"])),
             signed_in(READINESS, Waits::All),
             signed_in(ADDRESSES, Waits::All),
             signed_in(MATCH, Waits::All),
@@ -265,8 +282,15 @@ pub static CONTEXT: Context = Context {
             "checkout.payment-affordance-projection": "payments" "v1";
         },
     },
-    // Ordering's preview is made from the first two and Checkout's own, a hold is let go in the others.
-    reads: &["ordering", "commercial-terms", "inventory", "marketplace"],
+    // Ordering's preview is made from the first two and Checkout's own, and a hold is let go in the next two.
+    // What a sale comes to is Marketplace's to say, by Commercial Terms and who the seller is.
+    reads: &[
+        "ordering",
+        "commercial-terms",
+        "inventory",
+        "marketplace",
+        "identity",
+    ],
     settings: &[
         Setting {
             name: PUBLISHABLE_KEY,
@@ -370,6 +394,10 @@ impl Routes {
                 return self.judged(&owner, None, Actor::Guest, call.body).await;
             }
             GUEST_LIST => return sell_list::guest(db, owner(&call, LIST_OWNER).as_deref()).await,
+            GUEST_REVIEW => {
+                let owner = owner(&call, LIST_OWNER);
+                return list_review::guest(&self.reviewer(), owner.as_deref()).await;
+            }
             GUEST_ATTEMPT => {
                 let Some(owner) = attempt_owner(&call) else {
                     return Ok(unnamed());
@@ -417,6 +445,13 @@ impl Routes {
                 }))
             }
             LIST => sell_list::account(db, account).await,
+            REVIEW => {
+                let compares = call.query.get("includeStandardComparison") == Some("true");
+                let path = call.query.get("sellListPath");
+                let path = path.filter(|path| *path == list_screen::DESK_PATH);
+                let path = path.unwrap_or(list_screen::USUAL_PATH);
+                list_review::account(&self.reviewer(), account, compares, path).await
+            }
             READINESS => sell_list::payout_readiness(db, account).await,
             ADDRESSES => sell_list::ship_from_addresses(db, account).await,
             MATCH => offer_match::read(db, account, named("offerId")).await,
@@ -437,6 +472,13 @@ impl Routes {
             SESSION => self.session(account, named("sessionId"), actor).await,
             ATTEMPT => attempts::lookup(db, account, named("attemptId"), &call.query).await,
             _ => Err(unhandled()),
+        }
+    }
+
+    fn reviewer(&self) -> Reviewer<'_> {
+        Reviewer {
+            db: &self.db,
+            quotes: &self.others.quotes,
         }
     }
 
@@ -773,7 +815,7 @@ fn forbidden(message: &str) -> Answer {
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
 fn refused_to_a_guest(path: &str, kind: Option<&str>) -> Option<&'static str> {
     match path {
-        LIST | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
+        LIST | REVIEW | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
         QUOTE => Some(FORBIDDEN),
         ATTEMPT if kind != Some(ENTRY) => Some(FORBIDDEN),
         _ => None,

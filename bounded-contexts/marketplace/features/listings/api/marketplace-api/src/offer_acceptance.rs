@@ -81,18 +81,47 @@ pub async fn preview(
     let listing = query.get("listingId").unwrap_or_default();
     match quoted(db, terms, seller, id, listing).await {
         Ok(quote) => Ok(Answer::ok(quote)),
-        Err(stop) => refused(stop),
+        Err(why) => refused(why.into()),
+    }
+}
+
+/// Why an acceptance has no price.
+pub enum Unpriced {
+    Stopped(Stop),
+    /// It is for sale, and the terms of its seller do not say what it costs.
+    Unquoted(Unquoted),
+}
+
+impl From<Unpriced> for Stop {
+    fn from(why: Unpriced) -> Self {
+        match why {
+            Unpriced::Stopped(stop) => stop,
+            Unpriced::Unquoted(Unquoted::Fee) => Self::Refused(BELOW_FEE),
+            Unpriced::Unquoted(Unquoted::Stopped(stop)) => previews::unresolved(stop).into(),
+        }
+    }
+}
+
+impl From<Stop> for Unpriced {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<Failed> for Unpriced {
+    fn from(failed: Failed) -> Self {
+        Self::Stopped(failed.into())
     }
 }
 
 /// `quoteOfferAcceptanceTerms`
-async fn quoted(
+pub async fn quoted(
     db: &Pool,
     terms: &Terms,
     seller: &str,
     id: &str,
     listing: &str,
-) -> Result<Value, Stop> {
+) -> Result<Value, Unpriced> {
     let id = named(id, "off_", "offerId")?;
     let listing = named(listing, "lst_", "listingId")?;
     known(id, listing)?;
@@ -109,12 +138,11 @@ async fn quoted(
 }
 
 /// `quoteMarketplaceTerms`
-async fn priced(terms: &Terms, seller: &str, price: &str) -> Result<Value, Stop> {
+pub async fn priced(terms: &Terms, seller: &str, price: &str) -> Result<Value, Unpriced> {
     let at = now();
     match terms::resolve(&terms.db, Some(&terms.accounts), seller, price, &at).await {
         Ok(resolved) => Ok(previews::quote(&resolved, &at)),
-        Err(Unquoted::Fee) => Err(Stop::Refused(BELOW_FEE)),
-        Err(Unquoted::Stopped(stop)) => Err(previews::unresolved(stop).into()),
+        Err(why) => Err(Unpriced::Unquoted(why)),
     }
 }
 
@@ -341,7 +369,8 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
     if taken.any(|taken| !taken.is_empty() && !datetime(taken)) {
         return Err(Stop::Refused(TAKEN_WHEN));
     }
-    let mut quote = priced(market.terms, seller, &offer.price).await?;
+    let quote = priced(market.terms, seller, &offer.price).await;
+    let mut quote = quote.map_err(Stop::from)?;
     let version = listed.facts.len();
     if policy.is_some() {
         quote = held(quote, &asked.id, facts.len(), &asked.listing, version);
