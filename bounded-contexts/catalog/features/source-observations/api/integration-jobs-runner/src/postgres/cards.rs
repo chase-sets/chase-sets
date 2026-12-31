@@ -259,7 +259,6 @@ impl Imports {
     }
 
     /// What is at an address, asked for once.
-
     async fn read_text(&self, url: &str, left: &mut Left) -> Result<String, Unread> {
         let provider = &self.settings.tcgdex;
         let read = provider.read(url, left.bytes, left.until, |_| false);
