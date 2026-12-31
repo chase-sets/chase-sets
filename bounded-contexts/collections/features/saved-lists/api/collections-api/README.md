@@ -31,7 +31,8 @@ on where it stopped.
 ## Database access
 
 The host reads `DATABASE_URL_COLLECTIONS` and `DATABASE_URL_CATALOG`, besides what every context
-needs, and `DATABASE_URL_PRICING`, where it needs `SELECT` on `event_store_events` for the waits. In Collections its login needs:
+needs, and `DATABASE_URL_PRICING`, where it needs `SELECT` on `event_store_events` and `USAGE` on
+`event_store_events_global_position_seq` for the waits. In Collections its login needs:
 
 1. `SELECT` on `collections_catalog_dimension_options`, `collections_catalog_dimensions`,
    `collections_catalog_items`, `collections_saved_list_lines`,

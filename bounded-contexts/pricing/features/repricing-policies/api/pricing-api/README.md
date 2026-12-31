@@ -169,6 +169,9 @@ It also reads three databases of other contexts:
    category is Catalog's own.
 3. `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages` and
    `platform_policy_documents`: what a seller is charged is Commercial Terms' own.
+4. `DATABASE_URL_AUTHENTICITY`, where its login needs `SELECT` on `event_store_events` and `USAGE` on
+   `event_store_events_global_position_seq`: the waits look there for the events of a change that Pricing
+   handles.
 
 ## What it refuses and what it keeps
 

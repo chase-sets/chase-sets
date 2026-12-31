@@ -154,8 +154,8 @@ With a key for Stripe it also needs `SELECT` on `identity_accounts` there, for t
 `/money-health`, and on `identity_users`, for where a seller is reached. With one for Stripe's test
 mode it needs `SELECT` on `evidence_window` in the platform's own database.
 
-In `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_INVENTORY` it needs `SELECT` on `event_store_events`, for the
-waits.
+In `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_INVENTORY` it needs, for the waits, `SELECT` on
+`event_store_events` and `USAGE` on `event_store_events_global_position_seq`.
 
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence

@@ -255,7 +255,8 @@ For the other changes of saved methods it needs, besides what the choice needs:
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
 `settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, in Identity on
 `identity_accounts` and `event_store_events`, and in Ordering and Fulfillment on
-`event_store_events`, which only the waits read, to tell which events of a change Payments handles.
+`event_store_events`, which only the waits read, to tell which events of a change Payments handles. For
+them it needs `USAGE` on `event_store_events_global_position_seq` in each.
 
 ## What it refuses and what it keeps
 

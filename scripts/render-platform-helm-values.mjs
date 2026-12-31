@@ -671,7 +671,7 @@ export const nativeApiContexts = {
   ],
   payments: ["commercial-terms", "settlement", "identity", "ordering", "fulfillment"],
   "platform-operations": [],
-  pricing: ["catalog", "marketplace", "commercial-terms"],
+  pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
   settlement: ["identity", "payments", "marketplace", "inventory"],
 };

@@ -198,7 +198,8 @@ For the changes it needs besides:
 
 In Marketplace, Checkout, Inventory, Fulfillment, Catalog, Payments and Settlement it needs `SELECT` on
 `event_store_events`, and in Commercial Terms on `platform_policy_documents`. Of the last four of the seven only
-the waits read, to tell which events of a change Ordering handles.
+the waits read, to tell which events of a change Ordering handles, and for them it needs `USAGE` on
+`event_store_events_global_position_seq` in each.
 
 ## What it refuses and what it keeps
 
