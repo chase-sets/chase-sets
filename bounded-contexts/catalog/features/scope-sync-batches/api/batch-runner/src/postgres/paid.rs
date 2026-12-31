@@ -300,7 +300,7 @@ async fn latest(
 ) -> Result<LatestObservation, Error> {
     let [slot, key] = query.bindings();
     let rows = handler.rows(&SQL.debit, &[&slot, &key]).await?;
-    let read = |row: &Row| {
+    let read = |row: &Row| -> Result<LatestDebit, Error> {
         let result = at::<Option<String>>(row, 1)?.map(RawValue::from_string);
         Ok(LatestDebit {
             event_id: at(row, 0)?,
