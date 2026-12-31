@@ -32,7 +32,8 @@ describe("channel-catalog-reference-stream-identity", () => {
     expect(subscribed).toContain("catalog.catalog-item.external-catalog-item-reference-linked");
     expect(Object.keys(buildChannelCatalogFactsProjectionHandlers(db)).sort()).toEqual(subscribed);
     const reaction = contextManifest.eventReactions.find(
-      (entry) => entry.sourceContextName === "catalog" && entry.reactionName === "channel-listing-desired-state-reaction",
+      (entry) =>
+        entry.sourceContextName === "catalog" && entry.reactionName === "channel-listing-desired-state-reaction",
     );
     expect(reaction?.eventTypes).toBeDefined();
     expect(Object.keys(buildChannelCatalogDesiredStateReactionHandlers(db, compositionServices([]))).sort()).toEqual(

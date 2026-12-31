@@ -74,7 +74,9 @@ describe("channel-subscription-order-fence", () => {
       const projectionEvents = subscriptions[index]!.eventTypes ?? [];
       const reactionEvents =
         index === 1
-          ? projectionEvents.filter((eventType) => !["catalog.category.created", "catalog.category.revised"].includes(eventType))
+          ? projectionEvents.filter(
+              (eventType) => !["catalog.category.created", "catalog.category.revised"].includes(eventType),
+            )
           : projectionEvents;
       expect(reactions[index]!.eventTypes).toEqual(reactionEvents);
     }
