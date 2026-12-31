@@ -335,6 +335,7 @@ export async function refusedAccepting(bench: Bench) {
     ],
     ["one to an account that is suspended", { accountThen: [["suspended", {}]] }],
     ["one to an account that is closed", { accountThen: [["closed", {}]] }],
+    ["one for a role nobody is invited to", { role: "platform-admin" }],
   ];
   for (const [name, how, change] of noLinks) {
     const one = await invite(bench, how);
@@ -347,7 +348,6 @@ export async function refusedAccepting(bench: Bench) {
   for (const [name, how, change] of [
     ["no password", {}, { password: undefined }],
     ["an empty password", {}, { password: "" }],
-    ["a role nobody is invited to", { role: "platform-admin" }, {}],
     ["a passkey beside a password", {}, { externalCredentialId: "a" }],
     ["something to sign that is none", {}, { challengeId: "x y" }],
   ] as const satisfies readonly (readonly [string, How, object])[]) {
@@ -387,7 +387,7 @@ export async function refusedAccepting(bench: Bench) {
   const begun = by(first, password());
   await lets(bench, "the first of two", begun);
   const moved = { ...begun, body: () => ({ ...by(next, secret).body("native"), attemptId: begun.attemptId }) };
-  await refused(bench, "the same attempt for another", 409, conflict, accept(bench, moved));
+  await refused(bench, "the same attempt for another", 503, ambiguous, accept(bench, moved));
   await is(bench, "the same attempt for another, asked", "ambiguous", send(bench, asksWhat, moved));
   const [key, asked] = [await byKey(bench, "another way", first), begun.attemptId];
   const otherWay = { attemptId: asked, body: (side: Side) => ({ ...key.body(side), attemptId: asked }) };
