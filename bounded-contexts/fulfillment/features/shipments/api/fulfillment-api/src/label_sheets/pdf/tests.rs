@@ -290,12 +290,17 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
     assert!(sheet_of(Size::Parcel, &[&bomb(vec![b' '; 100 << 20], "")]).is_err());
     let all = vec![b' '; 100 << 20];
     assert!(read_of(&bomb(all, "/Type /ObjStm /N 1 /First 9")).is_none());
-    // Many objects that all begin in one long list: each ends where the next begins, so none is long.
-    let heads: String = (10..5_010).map(|id| format!("{id} 0 ")).collect();
-    let list = format!("[{}]", "0 ".repeat(100_000));
-    let about = format!("/Type /ObjStm /N 5000 /First {}", heads.len());
-    let read = bomb(format!("{heads}{list}").into_bytes(), &about);
-    assert!(read_of(&read).is_some());
+    // Many objects that begin in one long list: each ends where the next begins, so none is long. Where all
+    // begin at one place, none is read.
+    for apart in [2, 0] {
+        let heads: String = (0..5_000)
+            .map(|at| format!("{} {} ", 10 + at, at * apart))
+            .collect();
+        let list = format!("[{}]", "0 ".repeat(100_000));
+        let about = format!("/Type /ObjStm /N 5000 /First {}", heads.len());
+        let read = bomb(format!("{heads}{list}").into_bytes(), &about);
+        assert_eq!(read_of(&read).is_some(), apart > 0);
+    }
     // A length that stands in such a stream is not looked up there, and the stream ends where it says.
     let content = packed(&vec![b'['; 100 << 20]);
     let about = "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode";
