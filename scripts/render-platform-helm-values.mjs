@@ -692,15 +692,22 @@ export const nativeApiStagingExcept = [
   "settlement:writes",
 ];
 
-// Those production's host answers. It starts with three whose reads no page needs to take a payment or to
-// ship an order, and every write a context has or gains stays with the TypeScript API. Taking one out of
-// both hands it back.
+// Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
+// one out of both hands it back.
 export const nativeApiProductionContexts = {
   collections: nativeApiContexts.collections,
   notifications: nativeApiContexts.notifications,
+  ordering: nativeApiContexts.ordering,
+  payments: nativeApiContexts.payments,
   settlement: nativeApiContexts.settlement,
 };
-export const nativeApiProductionExcept = ["collections:writes", "notifications:writes", "settlement:writes"];
+export const nativeApiProductionExcept = [
+  "collections:writes",
+  "notifications:writes",
+  "ordering:writes",
+  "payments:writes",
+  "settlement:writes",
+];
 
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];

@@ -234,8 +234,10 @@ describe("the platform API's native host in its pod", () => {
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
-      PLATFORM_API_NATIVE_CONTEXTS: { value: "collections,notifications,settlement" },
-      PLATFORM_API_NATIVE_EXCEPT: { value: "collections:writes,notifications:writes,settlement:writes" },
+      PLATFORM_API_NATIVE_CONTEXTS: { value: "collections,notifications,ordering,payments,settlement" },
+      PLATFORM_API_NATIVE_EXCEPT: {
+        value: "collections:writes,notifications:writes,ordering:writes,payments:writes,settlement:writes",
+      },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
     });
     expect(native.DATABASE_URL_SETTLEMENT.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_SETTLEMENT");
@@ -288,10 +290,11 @@ describe("the platform API's native host in its pod", () => {
     );
   });
 
+  const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];
   const ofSomeContexts = ["CATALOG_ASSET_PUBLIC_BASE_URL", "DISCOVERY_SEARCH_EMBEDDINGS", "STRIPE_PUBLISHABLE_KEY"];
   it.each([
     ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts],
-    ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, []],
+    ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, ofOrders],
     ["preview", nativeApiContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
   ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build, some) => {
     const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
