@@ -267,19 +267,6 @@ export async function handedOver(bench: Bench) {
     updated_at: then,
   });
   await says("money for a balance, by its name at Stripe", succeeded(n, { metadata: null }), "handler-failure");
-  // Only Stripe knows that this intent is for a balance, so both hosts ask it, one after the other.
-  n += 1;
-  stripe.answers([], askedFor(n, ofFunding(n)));
-  await bench.compare.same("a dispute of money for a balance", 400, delivery(disputed(n)), { relayed: true });
-  const { typescript: behind, native: here } = stripe.asked();
-  const is = here.map(({ path }) => path).join();
-  const own = `/v1/payment_intents/${namesOf(n).intent}`;
-  bench.compare.note("a dispute of money for a balance", is.startsWith(own) ? null : `asked for ${is}`);
-  bench.compare.note(
-    "a dispute of money for a balance",
-    JSON.stringify(here.slice(1)) === JSON.stringify(behind) ? null : "was not left as it came",
-  );
-  await stored(bench, "a dispute of money for a balance", n);
 }
 
 /** A host that does not know how Stripe signs leaves its reports to the TypeScript API. */

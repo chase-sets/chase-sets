@@ -6,6 +6,7 @@ const refunds = () => import("./native-parity/payments-webhook-refunds");
 const refundRaces = () => import("./native-parity/payments-webhook-refund-races");
 const intents = () => import("./native-parity/payments-webhook-intents");
 const races = () => import("./native-parity/payments-webhook-races");
+const balances = () => import("./native-parity/payments-webhook-balances");
 
 describeParity("the native host hears Stripe for Payments", async () => (await hearing()).paymentsHears, {
   "who sent it": async () => (await hearing()).signatures,
@@ -19,6 +20,7 @@ describeParity("the native host hears Stripe for Payments", async () => (await h
   "refunds that Stripe did not make": async () => (await refunds()).undone,
   "warnings of a fraud": async () => (await refunds()).warnings,
   "what is told by a payment intent": async () => (await intents()).intents,
+  "disputes of money added to a balance": async () => (await balances()).balances,
   "refunds that are cut short": async () => (await refundRaces()).interruptions,
   "many refunds at once": async () => (await refundRaces()).crowds,
   "cards that are declined": async () => (await told()).declines,

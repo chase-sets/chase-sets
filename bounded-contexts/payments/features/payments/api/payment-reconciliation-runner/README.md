@@ -136,7 +136,8 @@ Settlement therefore never change together.
 
 ## Evidence and cutover
 
-`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job
+`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job, as the Payments API
+builds it for the worker (`payments_reconciliation_runner_parity`, an example there),
 against the incumbent over copies of the deployed Payments and Settlement schemas, with one stand-in for
 Stripe on the same machine. It compares every row of every table, the facts, the run row, the
 schedule, and every request with its key, body and API version. It covers payments that
@@ -144,7 +145,7 @@ settled, failed, are under way, were cancelled, do not match or are unknown to S
 Stripe that refuses, hangs up, answers nonsense or takes too long; webhooks that arrive
 during a call; creations of every kind; refunds of every kind and detached methods; passes that are killed
 before and after each database, or lose their lease; two workers at once; open evidence
-windows; and handover in both directions. What the two do differently is run natively alone.
+windows; disputes whose report never arrived; and handover in both directions. What the two do differently is run natively alone.
 
 Nothing here was tried against Stripe itself. The stand-in filters Checkout Sessions by their
 time of creation as the job expects. If Stripe answered with none, a payment whose 15 minutes
