@@ -2,7 +2,9 @@ import { metrics, trace, type Span } from "@opentelemetry/api";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHonoObservabilityMiddleware, httpRouteLabel } from "./index";
 
-const routes = (...paths: readonly string[]) => paths.map((path) => ({ path }));
+/** Middleware is registered for every method, a route here for `GET`. */
+const routes = (...paths: readonly string[]) =>
+  paths.map((path) => ({ method: path.endsWith("*") ? "ALL" : "GET", path }));
 
 describe("the route label of a request", () => {
   it("is the route's pattern, never the path that was asked for", () => {
@@ -26,9 +28,13 @@ describe("the route label of a request", () => {
     expect(httpRouteLabel(routes("/*", "/api/items/similar", "/api/items/:id"))).toBe("/api/items/similar");
   });
 
-  it("is one fixed value when only middleware for many paths matched", () => {
+  it("is one fixed value when only middleware matched", () => {
     expect(httpRouteLabel(routes("*", "/api/*", "/api/marketplace/*"))).toBe("unmatched");
     expect(httpRouteLabel([])).toBe("unmatched");
+  });
+
+  it("is the pattern of a handler of one method that answers many paths", () => {
+    expect(httpRouteLabel([...routes("*"), { method: "GET", path: "/catalog-assets/*" }])).toBe("/catalog-assets/*");
   });
 });
 

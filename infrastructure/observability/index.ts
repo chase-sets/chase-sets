@@ -955,16 +955,19 @@ export async function fetchWithOriginOnlyTrace(request: Request): Promise<Respon
 }
 
 /** A route the router matched for a request, as `matchedRoutes` of `hono/route` gives it. */
-type MatchedHttpRoute = Readonly<{ path: string }>;
+type MatchedHttpRoute = Readonly<{ method: string; path: string }>;
 
 /**
  * The route a request is counted, traced and logged under: the pattern of the first matched route that is
  * not for many paths, with every parameter as `:id`, which is how the native API host writes the same
- * route. The path that was asked for is never part of it, so a request that only such middleware matched
- * has one fixed label.
+ * route. Failing that it is the pattern of a handler of one method for many paths, such as one that serves
+ * files. The path that was asked for is never part of it, so a request that only middleware matched, which
+ * is for every method, has one fixed label.
  */
 export function httpRouteLabel(matched: readonly MatchedHttpRoute[]): string {
-  const template = matched.find((route) => !route.path.includes("*"))?.path;
+  const template = (
+    matched.find((route) => !route.path.includes("*")) ?? matched.find((route) => route.method !== "ALL")
+  )?.path;
   if (template === undefined) {
     return "unmatched";
   }
