@@ -17,6 +17,7 @@ pub mod instant;
 pub mod job_events;
 mod limits;
 pub mod money;
+pub mod origin;
 mod page;
 pub mod product_selection;
 mod query;
@@ -159,7 +160,8 @@ pub struct Context {
     pub answers: fn(&Hosted) -> Arc<dyn Answers>,
 }
 
-/// A variable of the environment that a context's handlers read. None holds a secret.
+/// A variable of the environment that a context's handlers read. One may be a secret, so the host shows
+/// only their names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Setting {
     pub name: &'static str,

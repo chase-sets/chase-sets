@@ -11,6 +11,7 @@ import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
@@ -25,6 +26,7 @@ import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } f
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { emailWebhooks, startSns, twilioToken } from "./webhook-providers";
 
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
@@ -100,6 +102,8 @@ export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiCon
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       searchEmbeddingConfig,
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
+      emailWebhookGateway: emailWebhooks,
+      mobileMessageWebhookGateway: createTwilioMessagingWebhookGateway({ authToken: twilioToken }),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -250,6 +254,7 @@ export async function nativeHosts(
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
   const collector = await startCollector();
+  const sns = contexts === "notification-webhooks" ? await startSns() : undefined;
   const addresses = databases.nativeUrls(proxy.port, certificates.caA);
   const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
@@ -277,6 +282,9 @@ export async function nativeHosts(
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
         // It has to be told this. Others go by what the TypeScript API was told: nothing.
         ...(contexts.split(",").includes("realtime") ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" } : {}),
+        MOBILE_MESSAGING_PROVIDER: "twilio",
+        TWILIO_AUTH_TOKEN: twilioToken,
+        ...(sns ? { SNS_STAND_IN_ORIGIN: sns.url } : {}),
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),

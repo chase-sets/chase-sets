@@ -1,4 +1,5 @@
-//! The notification center and preference routes of the platform API, for its native host.
+//! The notification center and preference routes of the platform API, and those providers call, for its
+//! native host.
 //! README.md says what each route answers.
 
 mod feed;
@@ -6,6 +7,7 @@ mod feed;
 mod incumbent_tests;
 mod preferences;
 mod routes;
+pub mod webhooks;
 
 pub use routes::CONTEXT;
 

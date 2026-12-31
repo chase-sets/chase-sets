@@ -209,7 +209,10 @@ misspelled hand-back cannot pass for one.
 11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
    its own ("What agents find" below). It finds the built widgets in the `build` directory of
    `deployables/agent-apps`, from where the process is started, as the TypeScript API does.
-12. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+12. The settings of the mount `notification-webhooks`, one of them a secret:
+   [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
+   It uses the database of `notifications`. Its log and error texts hold only the names of settings.
+13. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
