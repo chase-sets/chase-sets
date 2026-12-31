@@ -95,18 +95,19 @@ cards without a number take a turn all of its 40 seconds fails for that and does
 
 ### When TCGdex cannot answer
 
-A set or a card is asked for again after a status of 429, 502, 503 or 504, and where the connection was
-refused or ended before the whole answer came. Anything else is the answer at once, and so is a list of
-sets. An English name is asked for as step 5 says.
+A list of sets, a set or a card is asked for again after a status of 429, 502, 503, 504 or 520 to 524,
+and where the connection was refused or ended before the whole answer came. Anything else is the answer
+at once. An English name is asked for as step 5 says.
 
 1. The pauses are 1, 4 and 15 seconds, so an address is asked for four times at most. `Retry-After`, in
    seconds or as a date, makes a pause longer. TCGdex is not asked again if it wants more than 30 seconds.
 2. All pauses of a set together are 120 seconds at most. After that, or after the fourth time, the set
-   fails with the last answer.
+   fails with the last answer. The list has 120 seconds of its own while the job works on one set, and
+   the job fails with its last answer.
 3. The claim is renewed every two seconds of a pause. A job or a worker that is stopped ends it.
 4. A pause that does not fit into the 40 seconds of a turn ends the turn, which keeps what it read and
    its attempt. The next turn waits for the rest of the pause, asks nobody and ends, and the one after
-   goes on. A turn that waited does not fail the set for having recorded no card.
+   goes on. A turn that waited, for the list too, does not fail the set for having recorded no card.
 5. The worker keeps how often and how long it waited between the turns, in memory. One that takes the
    job over begins to count anew, so it may ask up to four times more. A job that is cancelled in such
    a pause and asked for once more goes on counting.

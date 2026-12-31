@@ -11,17 +11,20 @@ const PAUSES: [Duration; 3] = [
 ];
 /// A provider that asks for a longer pause is not asked again.
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
-/// All pauses of one set together, so that a provider that is down for long fails it.
+/// All pauses of one set together, and of the list of sets while that set is worked on, so that a
+/// provider that is down for long fails it.
 const MOST: Duration = Duration::from_secs(120);
 /// How often a wait renews the claim, and so learns that the job or the worker was stopped.
 const STILL: Duration = Duration::from_secs(2);
 
-/// What a set has waited so far. A pause may outlast the time a turn may read, so the worker keeps
-/// this until the next one. It is gone with the worker, and the next asks as often again.
+/// What a set or the job's list of sets has waited so far. A pause may outlast the time a turn may
+/// read, so the worker keeps this until the next one. It is gone with the worker, and the next asks as
+/// often again.
 #[derive(Default)]
 pub(super) struct Patience {
     job: String,
-    set: String,
+    /// The set, or none for the list.
+    set: Option<String>,
     waited: Duration,
     /// The addresses that could not be read yet, and how many pauses each had.
     pauses: HashMap<String, usize>,
@@ -30,10 +33,10 @@ pub(super) struct Patience {
 }
 
 impl Patience {
-    fn new(job: &str, set: &str) -> Self {
+    fn new(job: &str, set: Option<&str>) -> Self {
         Self {
             job: job.to_owned(),
-            set: set.to_owned(),
+            set: set.map(str::to_owned),
             ..Self::default()
         }
     }
@@ -41,7 +44,7 @@ impl Patience {
     /// When to ask for the address again, or none where what came of it is the answer.
     pub(super) fn after(&mut self, url: &str, unread: Unread, now: Instant) -> Option<Instant> {
         let asked = match unread {
-            Unread::Refused(429 | 502 | 503 | 504, asked) => asked,
+            Unread::Refused(429 | 502..=504 | 520..=524, asked) => asked,
             Unread::Unreached(_) | Unread::Cut(..) => Duration::ZERO,
             _ => return None,
         };
@@ -75,7 +78,7 @@ pub(super) async fn wait(claim: &mut Claim<'_, '_>, until: Instant) -> Result<()
 }
 
 impl Imports {
-    fn patience(&self) -> MutexGuard<'_, Option<Patience>> {
+    fn patience(&self) -> MutexGuard<'_, Vec<Patience>> {
         let kept = self.settings.patience.lock();
         kept.unwrap_or_else(PoisonError::into_inner)
     }
@@ -84,11 +87,11 @@ impl Imports {
     /// all its time to read.
     pub(super) async fn wait_out(&self, claim: &mut Claim<'_, '_>) -> Result<(), Halt> {
         let job = &claim.job().id;
-        let until = self.patience().as_ref().and_then(|kept| {
-            let until = kept.until.filter(|until| *until > Instant::now());
-            until.filter(|_| kept.job == *job)
-        });
-        match until {
+        let kept = self.patience();
+        let of_job = kept.iter().filter(|kept| kept.job == *job);
+        let until = of_job.filter_map(|kept| kept.until).max();
+        drop(kept);
+        match until.filter(|until| *until > Instant::now()) {
             None => Ok(()),
             Some(until) => {
                 wait(claim, until).await?;
@@ -97,15 +100,24 @@ impl Imports {
         }
     }
 
-    /// What earlier turns left of the set.
-    pub(super) fn patience_of(&self, job: &str, set: &str) -> Patience {
-        let kept = self.patience().take();
-        let kept = kept.filter(|kept| kept.job == job && kept.set == set);
-        kept.unwrap_or_else(|| Patience::new(job, set))
+    /// What earlier turns left of the set, or of the list. What another job left is dropped.
+    pub(super) fn patience_of(&self, job: &str, set: Option<&str>) -> Patience {
+        let mut kept = self.patience();
+        kept.retain(|kept| kept.job == job);
+        let at = kept.iter().position(|kept| kept.set.as_deref() == set);
+        match at {
+            Some(at) => kept.swap_remove(at),
+            None => Patience::new(job, set),
+        }
     }
 
     pub(super) fn keep_patience(&self, patience: Patience) {
-        *self.patience() = Some(patience);
+        self.patience().push(patience);
+    }
+
+    /// The set has its outcome, and the next one all its time to wait.
+    pub(super) fn forget_patience(&self) {
+        self.patience().clear();
     }
 }
 
@@ -124,11 +136,13 @@ mod tests {
             Unread::Refused(502, NONE),
             Unread::Refused(503, NONE),
             Unread::Refused(504, NONE),
+            Unread::Refused(520, NONE),
+            Unread::Refused(524, NONE),
             Unread::Unreached(None),
             Unread::Unreached(Some("ECONNREFUSED")),
             Unread::Cut(200, None),
         ] {
-            let mut set = Patience::new("job", "sv1");
+            let mut set = Patience::new("job", Some("sv1"));
             let pauses = [1, 4, 15].map(|seconds| Some(now + S * seconds));
             assert_eq!([0; 3].map(|_| set.after("a", passing, now)), pauses);
             assert_eq!(set.after("a", passing, now), None, "{passing:?}");
@@ -141,11 +155,13 @@ mod tests {
             Unread::Refused(404, NONE),
             Unread::Refused(408, NONE),
             Unread::Refused(500, S),
+            Unread::Refused(519, NONE),
+            Unread::Refused(525, NONE),
             Unread::Unasked,
             Unread::Endless,
             Unread::Late,
         ] {
-            let mut set = Patience::new("job", "sv1");
+            let mut set = Patience::new("job", Some("sv1"));
             assert_eq!(set.after("a", last, now), None, "{last:?}");
         }
     }
@@ -154,7 +170,7 @@ mod tests {
     fn a_provider_has_the_pause_it_asks_for_up_to_30_seconds_and_a_set_120_in_all() {
         let now = Instant::now();
         let busy = |seconds| Unread::Refused(503, S * seconds);
-        let mut set = Patience::new("job", "sv1");
+        let mut set = Patience::new("job", Some("sv1"));
         assert_eq!(set.after("a", busy(31), now), None);
         assert_eq!(set.after("a", busy(0), now), Some(now + S));
         assert_eq!(set.after("a", busy(3), now), Some(now + S * 4));

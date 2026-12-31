@@ -82,7 +82,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processProviderAdapterIntegrationImportJobTurn(",
             "\n  }\n",
-            0x435d_1202_023d_c777,
+            0x7356_935b_36f0_a4e7,
         ),
         (
             IMPORTS,
@@ -100,7 +100,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function resolveProviderAdapterImportTargets(",
             "\n  }\n",
-            0x8a0c_16df_3c92_e4b9,
+            0x211f_177b_7e53_7fef,
         ),
         (
             IMPORTS,
@@ -405,7 +405,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "export async function fetchTcgdexSetObservationPayloads(",
             "\n/** An id+name pair",
-            0x7690_5f81_733c_3058,
+            0x6613_7b8f_95bc_3dde,
         ),
         (
             TCGDEX_CLIENT,
@@ -423,9 +423,9 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function fetchJson<",
             "\nfunction requireTcgdexConnector(",
-            0x0856_ea56_8be3_4ceb,
+            0x1adb_1fde_cc78_8355,
         ),
-        (PATIENT, "", "patient-provider-read", 0xee92_8971_5e11_4ade),
+        (PATIENT, "", "patient-provider-read", 0xd8d7_df76_5bdc_ae88),
         (
             TCGDEX_CLIENT,
             "/** An id+name pair",
@@ -436,13 +436,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "export async function fetchTcgdexExpansionOptions(",
             "\nasync function toObservations(",
-            0x882d_4c61_a926_d5c3,
+            0xcdb7_3b80_09a0_4ea5,
         ),
         (
             TCGDEX,
             "  if (optionKind === \"expansions\"",
             "\n  }\n",
-            0xcc5a_55f8_b04c_af65,
+            0xa795_a06a_47ad_ea4f,
         ),
         (
             TCGDEX,
@@ -484,7 +484,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function listProviderImportTargetOptions(",
             "\n  }\n",
-            0x433e_c02f_019f_cd95,
+            0x5d41_a2b1_09f7_d39c,
         ),
         (
             TCGDEX_CLIENT,

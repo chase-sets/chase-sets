@@ -163,7 +163,7 @@ pub struct Settings {
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
     /// from one pass to the next.
-    patience: Arc<Mutex<Option<Patience>>>,
+    patience: Arc<Mutex<Vec<Patience>>>,
 }
 
 impl Settings {
@@ -317,6 +317,8 @@ struct Pace {
     /// did.
     again: Cell<usize>,
     has_tired: Cell<bool>,
+    /// Whether it waited for the provider's list of sets.
+    has_waited: Cell<bool>,
 }
 
 impl Pace {
@@ -326,6 +328,7 @@ impl Pace {
             has_written: Cell::new(false),
             again: Cell::new(0),
             has_tired: Cell::new(false),
+            has_waited: Cell::new(false),
         }
     }
 
@@ -452,6 +455,7 @@ impl Imports {
             }
             Err(halt) => return Err(halt),
         };
+        self.forget_patience();
         outcomes.push(outcome.value(&version.provider, &target.language, &target.id));
         if left.len() == 1 {
             return complete(claim, requested, &outcomes).await;

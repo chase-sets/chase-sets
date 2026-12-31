@@ -444,6 +444,10 @@ export async function setsOfTcgdex(bench: Bench) {
     "not-there": {},
     busy: { [at("sets")]: { status: 503 } },
     "hung-up": { [at("sets")]: { hangsUp: true } },
+    "busy-once": {
+      ...some,
+      [at("sets")]: { ...listing(named("sv1"))[at("sets")]!, before: [refuses(520), refuses(429, "2")] },
+    },
   };
   for (const [what, world] of Object.entries(lists)) {
     provider.says(world);
