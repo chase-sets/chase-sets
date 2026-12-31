@@ -17,6 +17,7 @@ import {
   getPurchase,
   getSale,
   listAcceptedOfferOrders,
+  listOrdersHeldAfterLostDispute,
   listOrdersPastPaymentDeadline,
   listPendingPaymentOrdersPastDeadline,
   listPurchases,
@@ -317,6 +318,51 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     expect(all.total).toBe(3);
     await expect(listOrdersPastPaymentDeadline(db, { ...params, limit: 2 })).resolves.toMatchObject({
       items: [{ order_id: "ord_b" }, { order_id: "ord_c" }],
+      total: "unknown",
+    });
+  });
+
+  it("lists the unshipped orders whose payment was lost in a dispute for operators, oldest outcome first", async () => {
+    const db = pools.ordering;
+    const orders = ["ord_packed", "ord_new", "ord_shipped", "ord_open", "ord_won", "ord_cancelled", "ord_recent"];
+    for (const orderId of orders) {
+      await insertOrderPage(db, { orderId, buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
+    }
+    await db.query(
+      `UPDATE ordering_order_pages SET display_reference = 'ORD-' || order_id,
+         status = CASE order_id WHEN 'ord_cancelled' THEN 'cancelled' ELSE 'ready-for-fulfillment' END`,
+    );
+    await db.query(
+      `INSERT INTO ordering_fulfillment_cancellation_inputs (
+         order_id, shipment_id, shipment_status, package_status, created_at, updated_at
+       ) VALUES ('ord_packed', 'shp_1', 'label-attached', 'ready', now(), now()),
+                ('ord_shipped', 'shp_2', 'dispatched', 'ready', now(), now())`,
+    );
+    await db.query(
+      `INSERT INTO ordering_order_payment_disputes (
+         order_id, provider_dispute_id, payment_id, state, opened_at, reported_at, ended_at
+       )
+       SELECT order_id, 'dp_1', 'pay_' || order_id, CASE order_id WHEN 'ord_won' THEN 'won' ELSE 'lost' END,
+         '2026-03-01T00:00:00Z'::timestamptz, '2026-03-31T00:00:00Z'::timestamptz,
+         CASE order_id WHEN 'ord_new' THEN '2026-03-30T00:00:00Z' WHEN 'ord_recent' THEN '2026-03-31T01:00:00.001Z'
+           ELSE '2026-03-31T01:00:00Z' END::timestamptz
+       FROM ordering_order_pages`,
+    );
+    await db.query(
+      `INSERT INTO ordering_order_payment_disputes (order_id, provider_dispute_id, payment_id, state, opened_at, reported_at)
+       VALUES ('ord_open', 'dp_2', 'pay_ord_open', 'open', now(), now())`,
+    );
+
+    const params = { lostBefore: "2026-03-31T01:00:00.000Z", limit: 2 };
+    await expect(listOrdersHeldAfterLostDispute(db, params)).resolves.toEqual({
+      items: [
+        { order_id: "ord_new", display_reference: "ORD-ord_new", dispute_lost_at: "2026-03-30T00:00:00.000Z" },
+        { order_id: "ord_packed", display_reference: "ORD-ord_packed", dispute_lost_at: "2026-03-31T01:00:00.000Z" },
+      ],
+      total: 2,
+    });
+    await expect(listOrdersHeldAfterLostDispute(db, { ...params, limit: 1 })).resolves.toMatchObject({
+      items: [{ order_id: "ord_new" }],
       total: "unknown",
     });
   });

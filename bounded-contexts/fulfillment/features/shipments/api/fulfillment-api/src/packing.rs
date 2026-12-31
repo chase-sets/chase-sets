@@ -65,6 +65,19 @@ impl Command {
         }
     }
 
+    /// Whether it takes the parcel further, which a dispute of the payment does not allow.
+    pub fn goes_on(&self) -> bool {
+        matches!(
+            self,
+            Self::Start
+                | Self::Confirm(_)
+                | Self::SetQuantity(..)
+                | Self::Pack(_)
+                | Self::Dispatch
+                | Self::Deliver
+        )
+    }
+
     /// The line it is about.
     pub fn target(&self) -> Option<&str> {
         match self {
@@ -169,6 +182,8 @@ pub struct Parcel {
     tracking: Option<Value>,
     /// Whether its order was cancelled while it was being packed.
     is_called_off: bool,
+    /// Whether it was sent, whatever became of it since.
+    has_left: bool,
 }
 
 impl Parcel {
@@ -201,7 +216,9 @@ impl Parcel {
                 self.is_packed = false;
                 self.tracking = Some(Value::Null);
                 self.is_called_off = false;
+                self.has_left = false;
             }
+            "fulfillment.shipment.dispatched" => self.has_left = true,
             CONFLICT => self.is_called_off |= data["origin"] == "order-cancelled",
             "fulfillment.shipment.packing-started" => self.is_packed = false,
             "fulfillment.shipment.package-prepared" => self.is_packed = true,
@@ -235,6 +252,13 @@ impl Parcel {
     pub fn is_held(&self) -> bool {
         let phase = self.lifecycle.admissions().phase();
         matches!(phase, Some(Phase::Reserved | Phase::Committed))
+    }
+
+    /// The order a dispute of its payment can hold here: none once the parcel has left or was cancelled.
+    pub fn held_order(&self) -> Option<&str> {
+        let is_here = !self.has_left && self.status() != Some("cancelled");
+        let order = self.lifecycle.order().and_then(Value::as_str);
+        order.filter(|order| is_here && !order.is_empty())
     }
 
     pub fn is_called_off(&self) -> bool {
@@ -576,6 +600,37 @@ mod tests {
         Command::Except {
             kind: kind.into(),
             notes: Some(" late ".into()),
+        }
+    }
+
+    #[test]
+    fn a_dispute_holds_a_parcel_until_it_left_or_was_cancelled() {
+        for (steps, is_held) in [
+            (vec![], true),
+            (
+                vec![plain("packing-started"), plain("exception-raised")],
+                true,
+            ),
+            (vec![plain("label-attached"), plain("delivered")], true),
+            (vec![plain("dispatched")], false),
+            (vec![plain("dispatched"), plain("exception-raised")], false),
+            (vec![plain("cancelled")], false),
+        ] {
+            let held = parcel(&steps);
+            assert_eq!(held.held_order(), is_held.then_some("ord_1"), "{steps:?}");
+        }
+        for (change, goes_on) in [
+            (Command::Start, true),
+            (Command::Confirm("spl_1".into()), true),
+            (Command::SetQuantity("spl_1".into(), 1.0), true),
+            (Command::Unconfirm("spl_1".into()), false),
+            (Command::Pack(1.0), true),
+            (Command::Dispatch, true),
+            (Command::Deliver, true),
+            (Command::Cancel, false),
+            (except("other"), false),
+        ] {
+            assert_eq!(change.goes_on(), goes_on);
         }
     }
 
