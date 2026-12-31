@@ -210,6 +210,42 @@ describeDb("A shipment whose payment is disputed", () => {
     });
   });
 
+  it.each(["open", "lost"] as const)("buys no label when a dispute is %s before the carrier is asked", async (state) => {
+    const { services, types } = await shipment(...pack);
+    const events = await types();
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    // The dispute is stored right after the purchase is, so the first look at the hold found none.
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
+      const result = await query(...args);
+      if (String(args[0]).includes("INSERT INTO fulfillment_postage_label_operations")) {
+        spy.mockRestore();
+        await dispute(state);
+      }
+      return result;
+    }) as never);
+    const buy = (mutationAttemptId: string) =>
+      services.purchaseUspsLabel({ ...seller, ...parcel, mutationAttemptId }, context);
+    const key = randomUUID();
+    try {
+      await expect(buy(key)).rejects.toThrow(PaymentDisputedError);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(purchaseUspsLabel).not.toHaveBeenCalled();
+    const operations = await pool.query(
+      "SELECT status, closed_reason, provider_invoked FROM fulfillment_postage_label_operations",
+    );
+    expect(operations.rows).toEqual([
+      { status: "failed-safe", closed_reason: "payment-disputed", provider_invoked: false },
+    ]);
+    expect(await types()).toEqual(events);
+    // The same request is told why, and a new one can buy once the dispute is won.
+    await expect(buy(key)).rejects.toThrow("the order's payment was disputed first");
+    await dispute("won");
+    await expect(buy(randomUUID())).resolves.toMatchObject({ trackingIdentifier: "tracking" });
+    expect(purchaseUspsLabel).toHaveBeenCalledOnce();
+  });
+
   it("is not held by an inquiry, by another order's dispute, or after it shipped", async () => {
     const { services } = await shipment(start);
     await dispute("inquiry");
