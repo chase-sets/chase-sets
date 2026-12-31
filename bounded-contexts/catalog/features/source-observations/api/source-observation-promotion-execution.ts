@@ -36,6 +36,7 @@ import {
   namesOnlyUnknownPictures,
   normalizeLorcanaImageAsset,
   normalizePromotionImageAsset,
+  type FindExistingPicture,
   normalizeProductAssetSet,
   productAssetShape,
   remakeProductAssetVariants,
@@ -127,7 +128,11 @@ export async function createCatalogDraftFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const picture = pictureToPlan(input, "create", await preparePromotionPicture(input));
+  const picture = pictureToPlan(
+    input,
+    "create",
+    await preparePromotionPicture({ ...input, findPlanned: plannedPictures(input.targetSession, "create") }),
+  );
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -222,7 +227,11 @@ export async function refreshCatalogItemFromObservation(input: {
   const picture: ReturnType<typeof pictureToPlan> =
     targetSession && showsOperatorPicture(targetSession.targetId, targetSession.evidence)
       ? { productAssetSet: null, picturePlan: "kept" }
-      : pictureToPlan(input, "refresh", await preparePromotionPicture(input));
+      : pictureToPlan(
+          input,
+          "refresh",
+          await preparePromotionPicture({ ...input, findPlanned: plannedPictures(targetSession, "refresh") }),
+        );
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -660,6 +669,11 @@ function boundPicture(
   return null;
 }
 
+function plannedPictures(session: PromotionTargetSession | undefined, mode: "create" | "refresh") {
+  return (sourceHash: string) =>
+    session ? boundPicture(session, mode, (picture) => picture.sourceHash === sourceHash) : null;
+}
+
 /** An Item's own picture with its sizes made again from its stored source. No provider is asked. */
 export async function remakePromotedPicture(input: {
   deps: CatalogRuntimeDeps;
@@ -725,8 +739,15 @@ async function storePromotionProductAssetSet(input: {
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   currentProductAssetSets?: readonly ProductAssetSet[];
+  findPlanned?: (sourceHash: string) => ProductAssetSet | null;
 }): Promise<ProductAssetSet | null> {
   const shape = productAssetShape(input.normalized.kind);
+  const findExisting: FindExistingPicture = async (sourceHash) =>
+    (input.currentProductAssetSets
+      ? input.currentProductAssetSets.find((set) => set.sourceHash === sourceHash)
+      : await findStoredProductAssetSetBySourceHash(input.deps.db, input.catalogItemId, sourceHash)) ??
+    input.findPlanned?.(sourceHash) ??
+    null;
   if (input.productAssetSource) {
     const existing = await findStoredProductAssetSetBySourceHash(
       input.deps.db,
@@ -778,6 +799,7 @@ async function storePromotionProductAssetSet(input: {
       storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
       fetcher: globalThis.fetch,
       assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
+      findExisting,
     });
   }
 
@@ -792,10 +814,7 @@ async function storePromotionProductAssetSet(input: {
     storageBaseKey,
     fetcher: globalThis.fetch,
     assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
-    findExisting: (sourceHash) =>
-      input.currentProductAssetSets
-        ? (input.currentProductAssetSets.find((set) => set.sourceHash === sourceHash) ?? null)
-        : findStoredProductAssetSetBySourceHash(input.deps.db, input.catalogItemId, sourceHash),
+    findExisting,
   });
 }
 
