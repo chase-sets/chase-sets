@@ -400,7 +400,8 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       expect(differences(before, await picture(db))).toEqual([]);
     }
     await db.query("DELETE FROM event_store_streams");
-    await db.query(`INSERT INTO ${ledger} SELECT $1, $2, now()`, [
+    await db.query("SELECT setval('event_store_events_global_position_seq', 1, false)");
+    await db.query(`INSERT INTO ${ledger} SELECT $1::text, $2::text, now()`, [
       id,
       exported.get(name)!.migrations.find((migration) => migration.id === id)!.description,
     ]);

@@ -55,6 +55,10 @@ GROUP BY activity.pid, activity.usename, activity.state, activity.wait_event_typ
 ORDER BY activity.xact_start NULLS LAST
 LIMIT 5"#;
 
+/// Waits for a session that is still at work here. Its key is another one than the bootstrap's own lock, which
+/// one of these databases holds in a session of its own.
+const ALONE_SQL: &str = "SELECT pg_advisory_lock(hashtextextended('chase_sets_schema_bootstrap_work:' || current_database(), 0))";
+
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 const LONGEST_DELAY: Duration = Duration::from_secs(15);
 
@@ -190,6 +194,8 @@ impl Run<'_> {
             .execute(&format!("SET lock_timeout TO '{table_lock}ms'"))
             .await
             .map_err(&failed)?;
+        // A server works on a statement to its end, also when the bootstrap that sent it is gone.
+        session.execute(ALONE_SQL).await.map_err(&failed)?;
 
         let ledger = self.ledger().await.map_err(&failed)?;
         let has_event = self.has_event().await.map_err(&failed)?;

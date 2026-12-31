@@ -19,11 +19,12 @@ as the program that reads it.
 2. The control plane comes first, then the contexts in the file's order, one after another with one session each.
 3. Each time it applies the schema that may be repeated, then each migration that the ledger
    `bounded_context_schema_migrations` lacks, statement by statement, and then its ledger row.
-4. An index that a concurrent build left invalid is dropped and built again. A migration is recorded only when its index is
+4. A session that a killed bootstrap left at work in a database is waited for, as is a locked table.
+5. An index that a concurrent build left invalid is dropped and built again. A migration is recorded only when its index is
    valid.
-5. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300
+6. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300
    seconds. The log names the sessions that hold table locks.
-6. When the whole schema is there, its digest is stored in `bounded_context_schema_versions`. The table keeps every digest
+7. When the whole schema is there, its digest is stored in `bounded_context_schema_versions`. The table keeps every digest
    the database ever had, so a process can wait for the one of its own file.
 
 ## Migrations that run TypeScript
