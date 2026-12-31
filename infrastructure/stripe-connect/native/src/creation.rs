@@ -17,6 +17,22 @@ const DESCRIPTOR: &str = "CHASESETS";
 /// `STRIPE_METADATA_VALUE_MAX_LENGTH`, in UTF-16 units.
 const LONGEST: usize = 500;
 
+/// `boundedOrderIdsMetadataValue`: the orders that Stripe can keep, joined by commas, and whether those are all.
+pub(crate) fn named(orders: &[&str]) -> (String, bool) {
+    let mut value = String::new();
+    for (told, order) in orders.iter().enumerate() {
+        let next = match told {
+            0 => (*order).to_owned(),
+            _ => format!("{value},{order}"),
+        };
+        if next.encode_utf16().count() > LONGEST {
+            return (value, false);
+        }
+        value = next;
+    }
+    (value, true)
+}
+
 /// What a payment is created from (`CreateProcessorPaymentInput`).
 #[derive(Debug, Clone, Copy)]
 pub struct NewPayment<'a> {
@@ -232,25 +248,13 @@ impl NewPayment<'_> {
 
     /// `paymentMetadataEntries`, without the purpose no payment for an order has.
     fn metadata(&self, prefix: &str, form: &mut Form) {
-        let mut orders = String::new();
-        let mut told = 0;
-        for order in self.order_ids {
-            let next = match told {
-                0 => (*order).to_owned(),
-                _ => format!("{orders},{order}"),
-            };
-            if next.encode_utf16().count() > LONGEST {
-                break;
-            }
-            orders = next;
-            told += 1;
-        }
+        let (orders, is_whole) = named(self.order_ids);
         let count = self.order_ids.len();
         form.set(format!("{prefix}[payment_id]"), self.payment_id);
         form.set(format!("{prefix}[buyer_account_id]"), self.buyer_account_id);
         form.set(format!("{prefix}[order_ids]"), orders);
         form.set(format!("{prefix}[order_count]"), count.to_string());
-        if told < count {
+        if !is_whole {
             form.set(format!("{prefix}[order_ids_truncated]"), "true");
         }
         form.set(format!("{prefix}[payment_method_category]"), self.method);

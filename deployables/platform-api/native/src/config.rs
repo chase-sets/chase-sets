@@ -10,7 +10,7 @@ use crate::{
     wakes::Wakes,
 };
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience, Relayed};
+use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
@@ -62,11 +62,17 @@ const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 /// Which of Stripe's interfaces the payout accounts are kept with, as the TypeScript API is told it.
 const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
-const ASKING_STRIPE: &[&[(Method, &str)]] = &[chase_sets_settlement_api::ASKING_STRIPE];
+const ASKING_STRIPE: &[&[(Method, &str)]] = &[
+    chase_sets_settlement_api::ASKING_STRIPE,
+    chase_sets_payments_api::ASKING_STRIPE,
+];
 /// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
 /// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
 const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
 const CONNECT_SECRETS_BEFORE: &str = "STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS";
+/// The same of its reports of payments.
+const PAYMENTS_SECRET: &str = "STRIPE_WEBHOOK_SECRET";
+const PAYMENTS_SECRETS_BEFORE: &str = "STRIPE_WEBHOOK_SECRET_PREVIOUS";
 /// The same of requests that are set apart by what they ask.
 const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
@@ -333,14 +339,21 @@ impl Config {
                     Some(name) => AccountsApi::named(&name).ok_or(StripeRefused::Accounts)?,
                 };
                 let stripe = stripe(&key, base.as_deref(), publishable.as_deref(), is_production)?;
-                let stripe = stripe.with_accounts(accounts);
-                let Some(secret) = set(CONNECT_SECRET) else {
-                    return Ok(stripe);
+                let mut stripe = stripe.with_accounts(accounts);
+                let secrets = |now, before| {
+                    let now = set(now)?;
+                    let before = set(before).unwrap_or_default();
+                    let before = before.split(',').map(str::trim);
+                    let secrets = before.filter(|secret| !secret.is_empty());
+                    Some(Secrets::new(std::iter::once(&*now).chain(secrets)))
                 };
-                let before = set(CONNECT_SECRETS_BEFORE).unwrap_or_default();
-                let before = before.split(',').map(str::trim);
-                let secrets = before.filter(|secret| !secret.is_empty());
-                Ok(stripe.hearing(Secrets::new(std::iter::once(&*secret).chain(secrets))))
+                if let Some(connect) = secrets(CONNECT_SECRET, CONNECT_SECRETS_BEFORE) {
+                    stripe = stripe.hearing(connect);
+                }
+                if let Some(payments) = secrets(PAYMENTS_SECRET, PAYMENTS_SECRETS_BEFORE) {
+                    stripe = stripe.hearing_payments(payments);
+                }
+                Ok(stripe)
             })
             .transpose()
             .map_err(ConfigRefused::Stripe)?;
@@ -356,6 +369,20 @@ impl Config {
 
         if stripe.as_ref().and_then(Stripe::connect).is_none() {
             ownership.hand_back(&Method::POST, chase_sets_settlement_api::WEBHOOK);
+        }
+        if stripe.as_ref().and_then(Stripe::payments).is_none() {
+            ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
+        }
+
+        let mut proofs = None;
+        if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
+            proofs = set(CONTROL);
+            if proofs.is_none() {
+                ownership.hand_back(&Method::POST, chase_sets_payments_api::SETUPS);
+                for path in chase_sets_settlement_api::SESSIONS {
+                    ownership.hand_back(&Method::POST, path);
+                }
+            }
         }
 
         // The connector still refuses every server but the preview's own.
@@ -421,6 +448,9 @@ impl Config {
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
+            }
+            if let Some(url) = proofs {
+                urls.insert(PROOFS, verified(url));
             }
         }
         let mut settings = HashMap::new();
@@ -506,6 +536,7 @@ mod tests {
     };
 
     const RELAYED: (&str, &str) = (UPSTREAM, "http://platform-api:8080");
+    const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
     const NATIVE: [(&str, &str); 5] = [
         RELAYED,
         (CONTEXTS, "saved-lists"),
@@ -846,7 +877,6 @@ mod tests {
 
     #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
-        const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
             let all = "catalog,discovery,inventory,pricing,realtime,settlement";
             let set = [

@@ -97,7 +97,13 @@ const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
  * then reads none of these for that, so giving it the key is what turns those requests on.
  */
 const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
-const stripe = ["STRIPE_PUBLISHABLE_KEY", "STRIPE_CONNECT_ACCOUNTS_API", "STRIPE_CONNECT_WEBHOOK_SECRET"];
+const stripe = [
+  "STRIPE_PUBLISHABLE_KEY",
+  "STRIPE_CONNECT_ACCOUNTS_API",
+  "STRIPE_CONNECT_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {

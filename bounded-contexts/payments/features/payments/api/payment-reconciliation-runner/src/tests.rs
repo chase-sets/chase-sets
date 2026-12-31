@@ -1136,8 +1136,12 @@ fn why_a_refund_was_not_made_is_said_in_the_incumbent_s_words() {
         "Refund rfd_1 was refused by the payment processor and needs manual review: no reason was recorded."
     );
     assert_eq!(
-        refund::undone("rfd_1", "failed", Some("lost_or_stolen_card")),
+        refund::undone("rfd_1", "failed", Some("lost_or_stolen_card"), false),
         "Refund rfd_1 was accepted by the payment processor, which then failed it (lost_or_stolen_card). It did not reach the buyer and needs manual review."
+    );
+    assert_eq!(
+        refund::undone("rfd_1", "cancelled", None, true),
+        "Refund rfd_1 was recorded as issued and the payment processor then cancelled it. It did not reach the buyer and needs manual review."
     );
     let runtime = include_str!("../../../../refunds/api/runtime.ts");
     for words in [

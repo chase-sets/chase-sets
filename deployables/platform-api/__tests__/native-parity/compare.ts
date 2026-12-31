@@ -82,6 +82,8 @@ const minute = 60 * 1_000;
 const hour = 60 * minute;
 const day = 24 * hour;
 const month = 30 * day;
+/** A consent is the only one whose id begins with a word of seven letters. */
+const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${tokens.source}`, "gu");
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
  * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
@@ -116,7 +118,7 @@ function split(text: string) {
   const plain: string[] = [];
   const found: Token[] = [];
   let end = 0;
-  for (const match of text.matchAll(tokens)) {
+  for (const match of text.matchAll(parts)) {
     plain.push(text.slice(end, match.index));
     found.push({ kind: kinds.find((kind) => match.groups?.[kind])!, text: match[0] });
     end = match.index + match[0].length;

@@ -226,7 +226,8 @@ a context taken out takes its exceptions with it.
    accounts are kept with, `v1` or `v2`, and `v2` unless it is set. It has to be what the TypeScript API is told.
    `STRIPE_CONNECT_WEBHOOK_SECRET`: what Stripe signs its reports of payouts and payout accounts with. Without it
    they stay with the TypeScript API. `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: the secrets before it, with commas
-   between them, for as long as Stripe still signs with one of them.
+   between them, for as long as Stripe still signs with one of them. `STRIPE_WEBHOOK_SECRET` and
+   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods.
 13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
     `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
