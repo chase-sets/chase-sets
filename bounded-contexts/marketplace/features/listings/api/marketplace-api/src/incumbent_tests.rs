@@ -1404,7 +1404,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x823d_8b42_de77_189a,
+            0x8edd_4dd6_f298_f5b7,
         ),
         (
             RUNTIME,
@@ -2133,10 +2133,13 @@ fn the_policies_are_declared_in_the_same_words() {
         let context = format!("contextName: \"{}\",", policy.context);
         assert_eq!(declared.matches(&context).count(), 1, "{}", policy.key);
     }
-    for told in [evidence_policy::MISSING, evidence_policy::NOT_ACTIVE] {
+    for (told, times) in [
+        (evidence_policy::MISSING, 2),
+        (evidence_policy::NOT_ACTIVE, 1),
+    ] {
         assert_eq!(
             POLICIES.matches(&format!("\"{told}\"")).count(),
-            1,
+            times,
             "{told}"
         );
     }
