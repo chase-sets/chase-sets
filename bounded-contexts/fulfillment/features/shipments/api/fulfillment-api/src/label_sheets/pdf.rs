@@ -19,6 +19,8 @@ pub const MOST_PAGES: usize = 250;
 const CONTENT: usize = 4 * 1024 * 1024;
 /// What an object takes beside what it says, its line in the table at the end included.
 const HEAD: usize = 100;
+/// The most that the page of an image and what says how it is stored take.
+const PLACED: usize = 4 * 1024;
 /// How much larger than its document what is taken of it may be, for a small one.
 const SPARE: usize = 256 * 1024;
 
@@ -109,7 +111,7 @@ impl Kind {
         match self {
             Self::Pdf => READING + CONTENT + most_of(bytes),
             Self::Png => images::png_cost(bytes),
-            Self::Jpeg => bytes.len(),
+            Self::Jpeg => bytes.len() + PLACED,
         }
     }
 }

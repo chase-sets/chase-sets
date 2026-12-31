@@ -192,18 +192,25 @@ fn what_is_packed_is_read() {
 #[test]
 fn a_stream_ends_where_it_does_whatever_it_says() {
     let ends = [
-        ("7", "7 >>\nstream\nq (a) Q\nendstream"),
-        ("9999999", "7 >>\nstream\nq (a) Q\nendstream"),
-        ("-1", "7 >>\nstream\nq (a) Q\nendstream"),
-        ("6 0 R", "7 >>\nstream\nq (a) Q\nendstream"),
+        ("7", "q (a) Q"),
+        ("9999999", "q (a) Q"),
+        ("-1", "q (a) Q"),
+        ("6 0 R", "q (a) Q"),
         // The line's end belongs to what is drawn when it says so.
-        ("9", "9 >>\nstream\nq (a) Q\r\n\nendstream"),
+        ("9", "q (a) Q\r\n"),
     ];
     for (length, right) in ends {
         let drawn = format!("<< /Length {length} >>\nstream\r\nq (a) Q\r\nendstream");
         let read = file(&[CATALOG, TREE, PAGE, &drawn, FONT]);
         let sheet = text(&sheet_of(Size::Parcel, &[&read]).unwrap());
-        assert!(sheet.contains(&format!("/Length {right}")), "{length}");
+        assert!(
+            sheet.contains(&format!("/Length {} ", right.len())),
+            "{length}"
+        );
+        assert!(
+            sheet.contains(&format!("\nstream\n{right}\nendstream")),
+            "{length}"
+        );
     }
 }
 
@@ -288,7 +295,7 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
         let content = packed(&[&b"50 0 "[..], &vec![b' '; 900_000]].concat());
         let about = "/Type /ObjStm /N 1 /First 5 /Filter /FlateDecode";
         let more = (0..many).flat_map(|id| {
-            let head = format!("{} 0 obj ", 60 + id).into_bytes();
+            let head = format!("\n{} 0 obj ", 60 + id).into_bytes();
             [head, stream(about, &content)].concat()
         });
         [label(), more.collect()].concat()
@@ -471,7 +478,7 @@ fn an_image_is_drawn_with_what_is_seen_of_it() {
     let file = image(Rgba, Eight, [4, 2], &[9; 32]);
     let sheet = sheet_of(Size::Parcel, &[&file]).unwrap();
     // It lies the other way than the page, and is as large as one point each way until it is drawn.
-    assert_eq!(drawn(&sheet)[0].1, "q 0 288 -144 0 216 72 cm /L Do Q");
+    assert_eq!(drawn(&sheet)[0].1, "q 0 432 -216 0 252 0 cm /L Do Q");
     assert!(text(&sheet).contains("/SMask"));
     // One that ends early would be printed with half of its bars.
     for cut in [30, file.len() / 2, file.len() - 14] {
