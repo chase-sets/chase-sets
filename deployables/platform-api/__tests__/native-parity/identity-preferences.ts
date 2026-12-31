@@ -5,6 +5,7 @@ import { id, type CallerName } from "./callers";
 import { trap } from "./collections-failures";
 import type { Ask, Door } from "./compare";
 import type { Side } from "./databases";
+import { publicHost } from "./hosts";
 import { blocking, broken, inserted, waiting } from "./identity-attempts";
 import { wanted } from "./identity-reads";
 import { crowded, deaths, writesIn } from "./writes";
@@ -73,7 +74,7 @@ export async function refused(bench: Bench) {
     ["one that is right beside one that is not", "none", { locale: "tlh", density: "x" }],
   ] as const) {
     // What this host cannot tell from a language it does not know, the other one refuses.
-    const relayed = name.endsWith("that is none");
+    const relayed = name.endsWith("that is none") || name === "no language";
     await told(bench, `pages wanted with ${name}`, 400, put(bench, key, body), 0, { relayed });
   }
   for (const [name, caller] of Object.entries(bench.fixture.callers)) {
@@ -156,7 +157,7 @@ export async function changed(bench: Bench) {
         {},
         { host: "localhost:3000" },
         { host: "[::1]:3000", "x-forwarded-proto": "https" },
-        { host: "shop.example.test", "x-forwarded-proto": "http" },
+        { host: publicHost, "x-forwarded-proto": "http" },
         { host: "localhost", "x-forwarded-host": "shop.example.com, inner", "x-forwarded-proto": "HTTPS, http" },
         { "x-forwarded-host": "127.0.0.1:80" },
       ].entries())
@@ -198,7 +199,7 @@ export async function died(bench: Bench) {
   for (const [n, kind] of [updated, tried].entries()) {
     const undo = await trap(databases.on("native", "identity"), true, inserted(kind));
     const before = await stored(bench);
-    await compare.alone(`pages from a database without ${kind}`, "native", ask(0), "front", 500);
+    await compare.alone(`pages from a database without ${kind}`, "native", ask(n * 2), "front", 500);
     compare.note(
       `pages from a database without ${kind}`,
       (await stored(bench)) === before ? null : "are stored in part",

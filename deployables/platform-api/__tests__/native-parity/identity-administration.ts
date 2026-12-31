@@ -336,7 +336,8 @@ const whole = {
 
 /** Says of a text on both sides that it is in force, after so many events. */
 async function enforce({ databases }: Bench, one: Text, after = 0) {
-  const at = ago(day);
+  // Neither host reads a history whose times have more than milliseconds.
+  const at = new Date(ago(day)).toISOString();
   const activation = { version: "v1", documentId: "pol_parity", activatedAt: at, actorUserId: id("usr", 9) };
   const registration = { contextName: "identity", schemaSummary: "parity", registeredAt: at };
   const events: (readonly [string, JsonObject])[] = [["activated", { policyKey: keyOf(one), activation }]];
