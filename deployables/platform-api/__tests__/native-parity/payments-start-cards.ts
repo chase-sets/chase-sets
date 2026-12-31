@@ -56,6 +56,8 @@ const standings = [
   ],
   ["that waits for a method", { status: "requires_payment_method" }, "pending-confirmation"],
   ["without a secret", { status: "requires_action", client_secret: null }, "pending-confirmation"],
+  ["of another amount", { amount: 1, amount_received: 1 }, null],
+  ["in another currency", { currency: "eur" }, null],
 ] as const satisfies readonly (readonly [string, Row, string | null])[];
 const late: Says = (path, body, side) => ({ ...makes()(path, body, side), after: 11_000 });
 

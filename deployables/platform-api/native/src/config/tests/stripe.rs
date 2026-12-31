@@ -5,7 +5,11 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
     const TEST: &str = "sk_test_fixture";
     const LIVE: &str = "sk_live_fixture";
     let told = |more: &[(&str, &str)]| {
-        let vars = [&NATIVE[..], &[(CONTEXTS, "settlement,payments")], more].concat();
+        let own = [
+            (CONTEXTS, "settlement,payments"),
+            ("CHASE_SETS_CHECKOUT_CLOSED", "false"),
+        ];
+        let vars = [&NATIVE[..], &own, more].concat();
         let var = |name: &str| {
             let mut set = vars.iter().rev();
             let found = set.find(|(key, _)| *key == name);

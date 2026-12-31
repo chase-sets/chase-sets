@@ -271,14 +271,13 @@ export async function races(bench: Bench) {
   await gaps(bench);
 }
 
-/** Without an account at Stripe all of it is left to the TypeScript API, and without the proofs the forms are. */
+/** Without an account at Stripe all of it is left to the TypeScript API. */
 export async function handedBack(bench: Bench) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
-  for (const [name, settings, formsOnly] of [
-    ["no database of proofs", { PLATFORM_CONTROL_DATABASE_URL: "" }, true],
-    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }, false],
-    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "settlement:writes" }, false],
+  for (const [name, settings] of [
+    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
+    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "settlement:writes" }],
   ] as const) {
     await bench.restart(settings);
     await signedIn(bench, 0);
@@ -292,7 +291,7 @@ export async function handedBack(bench: Bench) {
       await align(bench);
       stripe.answers([], says);
       const ask: Ask = post(bench, path);
-      await compare.same(`${path} with ${name}`, status, ask, { relayed: !(formsOnly && path === refresh) });
+      await compare.same(`${path} with ${name}`, status, ask, { relayed: true });
       compare.note(`${path} with ${name}`, stripe.difference(replies, { twins: compare.twins }));
       await same(bench, `${path} with ${name}`);
     }

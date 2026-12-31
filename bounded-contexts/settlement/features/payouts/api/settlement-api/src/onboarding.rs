@@ -15,7 +15,7 @@ use crate::{
     signals::Signal,
 };
 use chase_sets_api_mounts::{Acting, Answer};
-use chase_sets_event_store::{Pool, create_id, now};
+use chase_sets_event_store::{create_id, now};
 use chase_sets_projection_runner::js;
 use chase_sets_stripe::{
     Error,

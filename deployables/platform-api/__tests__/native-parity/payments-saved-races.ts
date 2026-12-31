@@ -321,7 +321,7 @@ export async function handedBack(bench: Bench) {
   await everywhere(bench, `DELETE FROM ${instruments}`);
   await hasCustomerAlready(bench);
   const stripe = stripeOf(bench);
-  let n = 900;
+  let n = 950;
   for (const [name, settings] of [
     ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
     ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }],

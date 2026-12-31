@@ -189,8 +189,8 @@ export async function closing(bench: Bench) {
     ["that Stripe fails to tell of", () => () => ({ status: 500, body: { error: {} } }), 409, 1],
     ["that Stripe does not know", () => () => ({ status: 404, body: { error: {} } }), 409, 1],
     ["that is under way", () => keeping({ intent: { status: "processing" } }), 409, 1],
-    ["of another amount", () => keeping({ intent: { status: "canceled", amount: 1 } }), 409, 1],
-    ["in another currency", () => keeping({ intent: { status: "canceled", currency: "eur" } }), 409, 1],
+    ["of another amount", () => keeping({ intent: { status: "canceled", amount: 1 } }), 201, 2],
+    ["in another currency", () => keeping({ intent: { status: "canceled", currency: "eur" } }), 201, 2],
     ["of another name", () => keeping({ intent: { status: "canceled", id: "pi_other" } }), 409, 1],
     [
       "of another payment",

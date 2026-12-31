@@ -107,15 +107,16 @@ export async function interruptions(bench: Bench) {
     await again(name, status, ask, asked, status === 409 ? ambiguous : undefined);
   }
 
-  for (const [name, body, says] of [
-    ["a payment", {}, makes()],
-    ["a saved card", await keeps(bench), makes()],
-    ["a new card", newCard(), withCard()],
+  for (const [name, body, says, events] of [
+    ["a payment", {}, makes(), 3],
+    // These are paid at once.
+    ["a saved card", await keeps(bench), makes(), 4],
+    ["a new card", newCard(), withCard(), 4],
   ] as const) {
     const { ask } = await paying(bench, body);
     stripe.answers([], says);
     const write: Caught = attaches[1];
-    await leaves(bench, write, ask, 2, 201);
+    await leaves(bench, write, ask, events, 201);
     await again(`${name} that nobody waited for`, 201, ask, 1);
   }
   await gaps(bench);

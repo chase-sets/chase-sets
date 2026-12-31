@@ -290,7 +290,7 @@ const reservationOf = (n: number, change: Row = {}): Row => {
   return {
     payment_id: own.payment,
     buyer_account_id: own.account,
-    order_set_key: own.order,
+    order_set_key: JSON.stringify([own.order]),
     order_ids: [own.order],
     source_context: "checkout",
     source_reference_id: session(n),

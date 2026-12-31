@@ -50,7 +50,7 @@ export const intentOf = (name: string, amount: number, change: Row = {}): Row =>
   amount,
   amount_received: change.status === undefined || change.status === "succeeded" ? amount : 0,
   currency: "usd",
-  client_secret: `parity-secret-${name}`,
+  client_secret: `pi_${name}.parity-secret`,
   latest_charge: null,
   last_payment_error: null,
   metadata: { payment_id: `pay_${name}` },
@@ -63,7 +63,7 @@ export const pageOf = (name: string, amount: number, change: Row = {}): Row => (
   payment_status: "unpaid",
   amount_total: amount,
   currency: "usd",
-  client_secret: `parity-secret-${name}`,
+  client_secret: `cs_test_${name}.parity-secret`,
   url: null,
   payment_intent: null,
   client_reference_id: `pay_${name}`,
@@ -119,8 +119,6 @@ export const unclear: readonly (readonly [string, Says])[] = [
     always({ status: 400, body: { error: { type: "idempotency_error", message: "2 Market St" } } }),
   ],
   ["another's payment", makes({ metadata: {} })],
-  ["another amount", makes({ amount: 1, amount_total: 1, amount_received: 1 })],
-  ["another currency", makes({ currency: "eur" })],
   ["something else", makes({ object: "parity" })],
 ];
 
@@ -315,7 +313,6 @@ export async function refusals(bench: Bench) {
     await refuses("with another fee", "fee_quote_stale", { marketplaceCheckoutFeeQuoteFingerprint: "x" }, 409);
     await refuses("by bank at a card's fee", "fee_quote_stale", { paymentMethodCategory: "bank-account" }, 409);
     await refuses("from the balance", "validation_failed", { paymentMethodCategory: "platform-credit" });
-    await refuses("from the balance in part", "validation_failed", { requestedBalanceCreditAmount: "1.00" });
     await refuses("with a method nobody has", "validation_failed", { savedCheckoutInstrumentId: saved(999) });
     for (const [name, code, order] of [
       ["for an order nobody made", "order_input_not_ready", 9_999],
@@ -367,6 +364,7 @@ export async function pages(bench: Bench) {
     ["with names of space", { sourceContext: " ", sourceReferenceId: " " }, {}],
     ["with numbers for names", { sourceContext: 1, sourceReferenceId: 2 }, {}],
     ["in capitals", { currencyCode: " USD " }, {}],
+    ["with more credit than there is", { requestedBalanceCreditAmount: "1.00" }, {}],
     ["that is saved", { savePaymentMethodForFuture: true }, {}],
     ["that is saved for a word", { savePaymentMethodForFuture: "no" }, {}],
     ["by bank account that is saved", { savePaymentMethodForFuture: true }, { method: "bank-account" }],
@@ -447,10 +445,11 @@ export async function replies(bench: Bench) {
   await ready(bench);
   for (const [name, change, status] of [
     ["that was paid at once", { status: "complete", payment_status: "paid" }, "captured"],
-    ["that is over", { status: "expired" }, "cancelled"],
     ["that was sent", { status: "complete" }, "pending-confirmation"],
     ["without a secret", { client_secret: null }, "pending-confirmation"],
     ["with an address", { url: "https://pay.example.test/go" }, "pending-confirmation"],
+    ["of another amount", { amount_total: 1 }, "pending-confirmation"],
+    ["in another currency", { currency: "eur" }, "pending-confirmation"],
   ] as const) {
     const { ask } = await paying(bench);
     const { native } = await does(bench, `a page ${name}`, 201, ask, { says: makes(change), times: 1 });
@@ -459,6 +458,7 @@ export async function replies(bench: Bench) {
   }
   for (const [name, says] of [
     ...unclear,
+    ["a page that is over", makes({ status: "expired" })],
     ["a name that is none", makes({ id: "parity" })],
     ["a refusal", always(invalid)],
     ["an answer that is too late", (path, body, side) => ({ ...makes()(path, body, side), after: 11_000 })],
