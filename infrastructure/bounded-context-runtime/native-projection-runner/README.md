@@ -103,7 +103,11 @@ what it needs for each fact and holds nothing itself.
   The page rolls back and its events run again, each with statements of its own. No event is
   quarantined for it.
 
-A job prepares its statements each time.
+A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run` prepare a
+text of the program once in the process, to learn what its parameters are, and then send it with them
+in one round trip. It goes unnamed, so nothing of it stays on a session behind a pooler. If a migration
+changed what the statement needs, the work ends as `Error::Database` once in each process, which
+counts as an attempt like any other, and the statement is prepared anew the next time.
 
 ## Work a fact leaves to its stream's next one
 
@@ -195,7 +199,8 @@ lanes use.
   reservations are settled on the same attempt, that work an error stopped is tried again
   after its wait and fails once it was tried too often, that parked claims go on or are
   given back, that units and whole jobs are claimed in the order the lane names, that jobs
-  no unit is left to end are ended, and that nothing is written for a
+  no unit is left to end are ended, that a statement whose parameter a migration changed is
+  refused once and then goes through, and that nothing is written for a
   claim another lane took or a job an operator ended. Where the TypeScript job stores have the
   same operation, it compares the rows, events and notifications of both.
 - `../../platform-runtime/pass-deadline-native-runner-parity.db.test.ts` runs two small groups

@@ -93,7 +93,8 @@
   border-color: transparent;
   background: var(--color-surface-2);
 }
-.card > p {
+.card > p,
+.fold-body > p {
   margin: 0;
   overflow-wrap: anywhere;
 }
