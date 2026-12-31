@@ -53,7 +53,6 @@ function buildApp(
         : {
             kind: "available",
             observeBuyerOrderCleanupAuthority: observe,
-            observeEvidenceWindowSourceCleanupAuthority: vi.fn(),
           },
   } as unknown as OrderingOrderServices;
 
