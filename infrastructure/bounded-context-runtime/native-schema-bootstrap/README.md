@@ -55,7 +55,8 @@ leaves an empty database as the step would, its rows included. The export fails 
 ledger the file does not have. It goes on after a database that cannot be read.
 
 1. The server refuses every write of its sessions. It takes no advisory lock, and waits at most 5 seconds for a
-   connection or a statement, and 20 seconds for all databases.
+   connection, and the server ends a statement after 5. All databases together have 20 seconds, so one whose server
+   falls silent after the connection can use them up; the last line then says how many were asked.
 2. `chase-sets-platform-api schema-look before|after <file>` runs it in the bootstrap Job where
    `CHASE_SETS_NATIVE_SCHEMA_LOOK` is `true`: once before the TypeScript bootstrap begins, once when it is done. The image
    has the file at `/usr/local/share/chase-sets/schema.json`, and the bootstrap first compares it with its own modules.
