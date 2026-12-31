@@ -210,11 +210,13 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-stripe",
+ "futures-util",
  "http",
  "serde_json",
  "sha2",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

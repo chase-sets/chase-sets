@@ -10,7 +10,7 @@ use crate::{
     wakes::Wakes,
 };
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience, Relayed};
+use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_stripe::{Stripe, accounts::AccountsApi, key_kind, webhooks::Secrets};
@@ -55,7 +55,10 @@ const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 /// Which of Stripe's interfaces the payout accounts are kept with, as the TypeScript API is told it.
 const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
-const ASKING_STRIPE: &[&[(Method, &str)]] = &[chase_sets_settlement_api::ASKING_STRIPE];
+const ASKING_STRIPE: &[&[(Method, &str)]] = &[
+    chase_sets_settlement_api::ASKING_STRIPE,
+    chase_sets_payments_api::ASKING_STRIPE,
+];
 /// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
 /// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
 const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
@@ -322,6 +325,17 @@ impl Config {
             ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
         }
 
+        let mut proofs = None;
+        if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
+            proofs = set(CONTROL);
+            if proofs.is_none() {
+                ownership.hand_back(&Method::POST, chase_sets_payments_api::SETUPS);
+                for path in chase_sets_settlement_api::SESSIONS {
+                    ownership.hand_back(&Method::POST, path);
+                }
+            }
+        }
+
         // The connector still refuses every server but the preview's own.
         let is_preview = environment.as_deref() == Some("preview");
         let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
@@ -383,6 +397,9 @@ impl Config {
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
+            }
+            if let Some(url) = proofs {
+                urls.insert(PROOFS, verified(url));
             }
         }
         let mut settings = HashMap::new();
@@ -463,6 +480,7 @@ mod tests {
     };
 
     const RELAYED: (&str, &str) = (UPSTREAM, "http://platform-api:8080");
+    const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
     const NATIVE: [(&str, &str); 5] = [
         RELAYED,
         (CONTEXTS, "saved-lists"),
@@ -682,7 +700,6 @@ mod tests {
 
     #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
-        const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
             let all = "catalog,discovery,pricing,realtime,settlement";
             let set = [
@@ -809,8 +826,16 @@ mod tests {
                     .as_ref()
                     .is_none_or(|stripe| stripe.accounts() == accounts)
             );
+            let proven = told(&[&more[..], &[(CONTROL, URL)]].concat()).unwrap();
+            let is_live = more.contains(&(STRIPE_KEY, LIVE));
             for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
-                assert_eq!(is_native(&config, method, path), has_account, "{path}");
+                assert_eq!(is_native(&proven, method, path), has_account, "{path}");
+                // Proofs of Stripe's test mode have to be known of.
+                let needs_proofs = *path == chase_sets_payments_api::SETUPS
+                    || chase_sets_settlement_api::SESSIONS.contains(path);
+                let is_known = is_live || !needs_proofs;
+                let here = has_account && is_known;
+                assert_eq!(is_native(&config, method, path), here, "{path}");
             }
             let payment = "/api/marketplace/account/payments/pay_1";
             let asked = |query| {

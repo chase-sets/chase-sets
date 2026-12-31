@@ -9,6 +9,7 @@ use tokio::{
 mod creation;
 mod disputes;
 mod events;
+mod onboarding;
 mod payouts;
 mod refunds;
 mod standing;

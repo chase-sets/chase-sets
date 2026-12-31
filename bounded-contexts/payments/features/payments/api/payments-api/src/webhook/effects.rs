@@ -51,7 +51,7 @@ WHERE operation_key = $1
 
 /// `enqueueWebhookProviderOperation` keeps one of these under its key, in the transaction of the delivery.
 #[derive(Debug)]
-pub(super) enum Effect {
+pub(crate) enum Effect {
     /// Takes the method of a revoked grant from its customer.
     Detach { key: String },
     /// Gives back what is left of a payment that Stripe warned was a fraud.
@@ -60,7 +60,7 @@ pub(super) enum Effect {
 
 /// A refund as it was reserved.
 #[derive(Debug)]
-pub(super) struct Wanted {
+pub(crate) struct Wanted {
     pub refund: String,
     pub payment: String,
     pub orders: Vec<String>,
@@ -84,7 +84,8 @@ impl Effect {
     }
 }
 
-pub(super) async fn attempt(db: &Pool, stripe: &Stripe, effect: &Effect) {
+/// Without an error: what fails is logged, and done later.
+pub(crate) async fn attempt(db: &Pool, stripe: &Stripe, effect: &Effect) {
     if let Err(trouble) = attempted(db, stripe, effect).await {
         tracing::warn!(
             r#type = "payments.webhook-operation.left",
@@ -110,7 +111,7 @@ async fn attempted(db: &Pool, stripe: &Stripe, effect: &Effect) -> Result<(), Tr
     let reference = match effect {
         Effect::Detach { .. } => {
             if stripe.attached(&target).await? {
-                stripe.detach(&target, &wire_key).await?;
+                stripe.detach(&target, Some(&wire_key)).await?;
             }
             target
         }

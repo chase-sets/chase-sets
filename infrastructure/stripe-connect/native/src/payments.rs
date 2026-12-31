@@ -245,10 +245,17 @@ impl Stripe {
     }
 
     /// Takes the payment method `reference` from its customer
-    /// (`detachSavedPaymentMethod`). Whether it still belongs to one.
-    pub async fn detach(&self, reference: &str, idempotency_key: &str) -> Result<bool, Error> {
-        let detach = self.commanding(&["payment_methods", reference, "detach"])?;
-        let detach = detach.header("Idempotency-Key", idempotency_key);
+    /// (`detachSavedPaymentMethod`). Whether it still belongs to one. Its owner's own removal has no key: it is
+    /// never sent again.
+    pub async fn detach(
+        &self,
+        reference: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<bool, Error> {
+        let mut detach = self.commanding(&["payment_methods", reference, "detach"])?;
+        if let Some(key) = idempotency_key {
+            detach = detach.header("Idempotency-Key", key);
+        }
         attached(&self.send(detach).await?)
     }
 

@@ -6,9 +6,8 @@ use super::{
     DONE, IGNORED, Told, Trouble, Work,
     course::{Held, facts, history_is_of},
     effects::{Effect, Wanted},
-    name_of,
 };
-use crate::payments::MOST_EVENTS;
+use crate::{keeping::name_of, payments::MOST_EVENTS};
 use chase_sets_api_mounts::money;
 use chase_sets_event_store::{Param, Type, column, create_id, now, read_stream};
 use chase_sets_payments_payment_outcome_runner::refund as outcome;

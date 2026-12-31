@@ -161,6 +161,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-identity-account-state"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-reported-content-facts",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-identity-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-identity-account-state",
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "http",
+ "icu_normalizer",
+ "icu_properties",
+ "serde_json",
+ "sha2",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-managed-postgres"
 version = "0.1.0"
 dependencies = [
@@ -214,11 +239,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-settlement-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",

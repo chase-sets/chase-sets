@@ -11,12 +11,12 @@
 mod asides;
 mod course;
 pub mod declines;
-mod effects;
+pub(crate) mod effects;
 mod intents;
 mod refunds;
 mod saved;
 
-use crate::NAME;
+use crate::{NAME, keeping};
 use chase_sets_api_mounts::{
     Answer, Commits, Failed, Limit,
     reports::{Class, Ingested, Unclear, now_in_seconds, occurred_at},
@@ -45,7 +45,6 @@ const FUNDING: &str =
 /// How the id of a payment into a balance begins.
 const FUNDED: &str = "wfp_";
 
-const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const MARK: &str = "SAVEPOINT payment_webhook_processing";
 const BACK: &str = "ROLLBACK TO SAVEPOINT payment_webhook_processing";
 
@@ -377,13 +376,6 @@ impl Ear<'_> {
     }
 }
 
-/// What is named after something at Stripe.
-fn name_of(prefix: &str, reference: &str) -> String {
-    let words = reference.split(|c: char| !c.is_ascii_alphanumeric());
-    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
-    format!("{prefix}_{}", words.join("_"))
-}
-
 async fn is_of_a_funding(db: &mut Session, reference: &str) -> Result<bool, Trouble> {
     let rows = db.query(FUNDING, &[(&reference, Type::TEXT)]).await?;
     Ok(!rows.is_empty())
@@ -411,9 +403,7 @@ struct Work<'a> {
 impl Work<'_> {
     /// Held until the transaction ends, by everybody who changes what has this name.
     async fn lock(&mut self, name: &str) -> Result<(), Trouble> {
-        let name = format!("payments:{name}");
-        self.db.query(LOCK, &[(&name, Type::TEXT)]).await?;
-        Ok(())
+        Ok(keeping::lock(self.db, name).await?)
     }
 
     async fn happen(&mut self) -> Result<Told, Trouble> {
@@ -479,17 +469,6 @@ mod tests {
             let object = json!({ "id": "x_1", "payment_intent": "pi_1", "type": "card" });
             let happened = delivery(kind, &object).event.happened;
             assert_eq!(may_be_funding(happened), may_be, "{kind}");
-        }
-    }
-
-    #[test]
-    fn what_is_named_after_stripe_s_name_has_only_letters_and_digits() {
-        for (reference, name) in [
-            ("pm_1ABC", "sci_pm_1ABC"),
-            ("pm-1..2", "sci_pm_1_2"),
-            ("_pm_1_", "sci_pm_1"),
-        ] {
-            assert_eq!(name_of("sci", reference), name);
         }
     }
 

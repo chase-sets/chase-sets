@@ -1017,10 +1017,12 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-stripe",
+ "futures-util",
  "http",
  "serde_json",
  "sha2 0.11.3",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1294,6 +1296,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",

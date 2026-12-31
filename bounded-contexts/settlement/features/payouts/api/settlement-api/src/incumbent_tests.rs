@@ -56,6 +56,8 @@ const ADJUSTMENT_REPORT: &str =
 const READINESS_ROUTES: &str = include_str!("../../../../payout-readiness/api/route.ts");
 const READINESS_QUERIES: &str = include_str!("../../../../payout-readiness/read-model/queries.ts");
 const SETUP_PROGRESS: &str = include_str!("../../../../payout-readiness/domain/setup-progress.ts");
+const SELLER_EMAIL: &str =
+    include_str!("../../../../payout-readiness/api/request-support/identity-current-actor.ts");
 const READINESS_RUNTIME: &str = include_str!("../../../../payout-readiness/api/runtime.ts");
 const READINESS_DOMAIN: &str = include_str!("../../../../payout-readiness/domain/domain.ts");
 const PAYOUT: &str = include_str!("../../../domain/domain.ts");
@@ -668,6 +670,60 @@ fn the_typescript_is_the_one_this_follows() {
             0x8d81_5675_dd45_e486,
         ),
         (
+            SELLER_EMAIL,
+            "export async function resolveCurrentActorPrimaryEmail(",
+            "",
+            0x3c05_92af_7fd2_59e7,
+        ),
+        (
+            READINESS_ROUTES,
+            "function accountManagementErrorBody(",
+            "\n}\n",
+            0x3dde_61ef_039b_3c6b,
+        ),
+        (
+            READINESS_ROUTES,
+            "async function contactEmailFromRequest(",
+            "\n}\n",
+            0x551b_67b9_af02_4c24,
+        ),
+        (
+            READINESS_ROUTES,
+            "  app.post(\"/payout-setup/embedded-session\"",
+            "\n  return app;\n",
+            0x2b04_160d_641f_9cdd,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  function recentlyAuthenticated(",
+            "\n  }\n",
+            0x5586_68d1_a89a_1af4,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createPayoutSetupSession(",
+            "\n    async createHostedPayoutSetupLink(",
+            0xef20_550b_b827_eba7,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createPayoutAccountManagementSession(",
+            "\n    async refreshProviderReadiness(",
+            0x280e_84fa_da4a_9d22,
+        ),
+        (
+            STRIPE,
+            "function expiresAtFromStripeTimestamp(",
+            "\n}\n",
+            0x649d_235b_753b_9c9e,
+        ),
+        (
+            STRIPE,
+            "  async function configureOnDemandPayouts(",
+            "\n    async createPayoutSetupLink(",
+            0x0e52_942e_0ebf_3aa3,
+        ),
+        (
             READINESS_RUNTIME,
             "function readinessStatus(",
             "\nexport function createPayoutReadinessRuntime(",
@@ -730,14 +786,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             STRIPE,
             "  function createAccountsV1Strategy(",
-            "\n    return {\n",
-            0x7978_676f_f023_4894,
+            "\n  }\n",
+            0xa74e_cb5d_48bb_d8d5,
         ),
         (
             STRIPE,
             "  function createAccountsV2Strategy(",
-            "\n    return {\n",
-            0x1b39_d270_8cab_a072,
+            "\n  }\n",
+            0x9a1a_adee_c29d_f756,
         ),
         (
             STRIPE,
@@ -1310,15 +1366,11 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 13] = [
+const LEFT: [&str; 9] = [
     "GET /accounts/{accountId}/support-holds",
     "GET /wallet/prepaid/attention",
     "GET /wallet/staging-proof-credits/{accountId}",
     "POST /accounts/{accountId}/support-holds/{supportRequestId}/release",
-    "POST /payout-setup/account-management-embedded-session",
-    "POST /payout-setup/embedded-session",
-    "POST /payout-setup/notification-banner-session",
-    "POST /payout-setup/refresh",
     "POST /payouts",
     "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",

@@ -64,6 +64,7 @@ mod incumbent_tests;
 mod jobs;
 mod kept;
 mod notice;
+mod onboarding;
 mod operations;
 mod operator;
 mod page;
@@ -83,7 +84,7 @@ mod status;
 mod wallet;
 mod webhook;
 
-pub use routes::{ASKING_STRIPE, CONTEXT, WEBHOOK};
+pub use routes::{ASKING_STRIPE, CONTEXT, SESSIONS, WEBHOOK};
 
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, Param, Row, Session, column};

@@ -27,6 +27,7 @@ mod routes;
 mod shapes;
 mod users;
 
+pub use display::primary_email;
 pub use history::{Membership, membership};
 pub use routes::CONTEXT;
 

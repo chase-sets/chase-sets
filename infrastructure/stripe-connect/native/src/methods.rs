@@ -27,9 +27,7 @@ const KEPT: [&str; 3] = ["card", "us_bank_account", "link"];
 impl Stripe {
     /// The payment method `reference`. None if it is of a kind that is not kept.
     pub async fn method(&self, reference: &str) -> Result<Option<Method>, Error> {
-        let method = self.read(&["payment_methods", reference]).await?;
-        let is_kept = method["type"].as_str().is_some_and(|of| KEPT.contains(&of));
-        is_kept.then(|| read(&method)).transpose()
+        kept(&self.read(&["payment_methods", reference]).await?)
     }
 
     /// The payment method that paid the payment intent `reference`, if there is one to keep
@@ -56,6 +54,12 @@ impl Stripe {
             None => Ok(None),
         }
     }
+}
+
+/// `methodToSave`, of what is known to be set up.
+pub(crate) fn kept(method: &Value) -> Result<Option<Method>, Error> {
+    let is_kept = method["type"].as_str().is_some_and(|of| KEPT.contains(&of));
+    is_kept.then(|| read(method)).transpose()
 }
 
 /// `mapSavedPaymentMethod`

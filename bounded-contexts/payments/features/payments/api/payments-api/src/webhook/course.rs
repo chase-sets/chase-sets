@@ -7,9 +7,11 @@ use super::{
     context,
     intents::FIND,
     is_named_by_intent, is_of_a_funding,
-    saved::{CONSENT, Saving},
 };
-use crate::payments::MOST_EVENTS;
+use crate::{
+    keeping::{CONSENT, Saving},
+    payments::MOST_EVENTS,
+};
 use chase_sets_api_mounts::reports::Class;
 use chase_sets_event_store::{
     Append, Expected, NewEvent, Param, Session, Stored, Type, append, column, read_stream,
@@ -603,7 +605,6 @@ impl Work<'_> {
             consent_text: Some(event.consent_text.as_deref().unwrap_or(CONSENT)),
             action: "payment-consent-saved",
         };
-        // What it asks of Stripe for a grant that was revoked is left to the reconciliation of payments, as there.
         self.save(method, saving).await?;
         self.publish(buyer).await
     }

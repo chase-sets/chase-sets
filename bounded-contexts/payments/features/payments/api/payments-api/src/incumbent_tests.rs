@@ -2,7 +2,9 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, affordances, checkout, chosen, fees, fold, orders, payments, routes};
+use crate::{
+    CONTEXT, affordances, changes, checkout, fees, fold, keeping, orders, payments, routes, setups,
+};
 use chase_sets_api_mounts::{Asked, Waits};
 use http::Method;
 use serde_json::Value;
@@ -969,6 +971,132 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0xd821_53e4_859b_a81f,
         ),
+        (
+            ROUTES,
+            "function savedCheckoutSetupSessionSnapshot(",
+            "\n}\n",
+            0x68a1_70cd_93d6_28db,
+        ),
+        (
+            ROUTES,
+            "\"/payment-methods/setup-sessions\",\n      jsonInput",
+            "\n    )\n",
+            0xce75_46d6_dc5d_2fd6,
+        ),
+        (
+            ROUTES,
+            ".post(\"/payment-methods/setup-sessions/:processorSetupReference/reconcile\"",
+            "\n    })\n",
+            0x0fd2_267f_1003_1103,
+        ),
+        (
+            ROUTES,
+            "\"/payment-methods/:instrumentId/remove\",\n      jsonInput",
+            "\n    )\n",
+            0x524d_ff90_9158_7260,
+        ),
+        (
+            ROUTES,
+            ".post(\"/payment-methods/reconcile\"",
+            "\n    })\n",
+            0x45b3_156e_220e_6792,
+        ),
+        (
+            RUNTIME,
+            "export function normalizeSavedCheckoutSetupReturnUrl(",
+            "\n}\n",
+            0xc105_fcc1_f941_287f,
+        ),
+        (
+            RUNTIME,
+            "function processorAttemptFailure(",
+            "\n}\n",
+            0x02fc_6088_2779_8c9d,
+        ),
+        (
+            RUNTIME,
+            "async function ensureProviderCustomer(",
+            "\n}\n",
+            0x4dea_dd6a_f1e1_b45a,
+        ),
+        (
+            RUNTIME,
+            "    createSavedCheckoutSetupSession: (params, context) =>",
+            "\n      }),\n",
+            0x8978_2175_aab1_8c12,
+        ),
+        (
+            RUNTIME,
+            "    async reconcileSavedCheckoutSetupSession(params, context) {",
+            "\n    },\n",
+            0xf457_7e7e_da53_2d00,
+        ),
+        (
+            RUNTIME,
+            "    removeSavedCheckoutInstrument: (params, context) =>",
+            "\n      }),\n",
+            0x5f53_4154_00a9_9d3e,
+        ),
+        (
+            RUNTIME,
+            "    async reconcileSavedCheckoutInstruments(params, context) {",
+            "\n    },\n",
+            0x2bbe_2e7c_721c_067f,
+        ),
+        (
+            RUNTIME,
+            "async function lookUpSavedPaymentMethods(",
+            "\n}\n",
+            0x9ea7_bc47_4333_7b24,
+        ),
+        (
+            QUERIES,
+            "export async function upsertProviderCustomer(",
+            "\n}\n",
+            0x7576_0e52_dea5_df0e,
+        ),
+        (
+            QUERIES,
+            "export async function recordSavedCheckoutSetupSession(",
+            "\n}\n",
+            0xf8e1_e114_3eb7_4c3c,
+        ),
+        (
+            QUERIES,
+            "export async function getSavedCheckoutSetupSessionBySetupReference(",
+            "\n}\n",
+            0x32c2_7b84_49e1_f64f,
+        ),
+        (
+            STRIPE,
+            "    async createCustomer(",
+            "\n    },\n",
+            0xcdb2_50ce_0217_0115,
+        ),
+        (
+            STRIPE,
+            "    async createSetupSession(",
+            "\n    },\n",
+            0x4b3c_35ad_966e_6b73,
+        ),
+        (
+            STRIPE,
+            "    async retrieveSetupSessionResult(",
+            "\n    },\n",
+            0x73a6_bb00_62a3_6f28,
+        ),
+        (
+            STRIPE,
+            "    async detachSavedPaymentMethod(",
+            "\n    },\n",
+            0xdb68_b4f4_c9d1_1936,
+        ),
+        (
+            STRIPE,
+            "  async function retrievePaymentMethod(",
+            "\n  }\n",
+            0xc103_d4ed_29ae_ca83,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -1092,21 +1220,38 @@ fn a_checkout_is_refused_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The changes of these routes that are made here, and what the payment provider reports. Every other one asks the
-/// provider, or may.
-const CHANGES: [&str; 2] = [
+/// The changes of these routes that are made here, and what the payment provider reports. Every other one is of a
+/// payment, a refund or a balance.
+const CHANGES: [&str; 6] = [
     "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
+    "POST /api/marketplace/account/payment-methods/reconcile",
+    "POST /api/marketplace/account/payment-methods/setup-sessions",
+    "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
     "POST /api/payments/provider/webhooks",
 ];
 
 #[test]
-fn the_changes_here_are_the_ones_that_ask_no_provider() {
+fn the_changes_here_are_those_of_saved_methods() {
     let rules = CONTEXT.mount.rules.iter();
     let changes = rules.filter(|rule| rule.method != Method::GET);
     let changes: Vec<String> = changes
         .map(|rule| format!("{} {}", rule.method, rule.path))
         .collect();
     assert_eq!(changes, CHANGES);
+    // All but the first of them have the provider asked. Its reports have a setting of their own.
+    let asking = routes::ASKING_STRIPE.iter();
+    let asking: Vec<String> = asking
+        .map(|(method, path)| format!("{method} {path}"))
+        .collect();
+    assert_eq!(asking, CHANGES[1..5]);
+    let offered = part(
+        ROUTES,
+        "export function createAccountPaymentRoutes(",
+        "\n}\n",
+    );
+    let offered: String = offered.split_whitespace().collect();
+    assert_eq!(offered.matches(".post(\"/payment-methods/").count(), 5);
 }
 
 /// The paths a function registers a `GET` for under an account, with its parameters as a rule
@@ -1287,19 +1432,27 @@ fn a_caller_reads_the_same_words() {
     }
     said("payment.not.found", payments::NOT_FOUND);
     said("payment.not.found.2", payments::NOT_FOUND);
-    said("saved.payment.method.not.found", chosen::NOT_FOUND);
+    said("saved.payment.method.not.found", changes::NOT_FOUND);
+    said("saved.payment.method.not.found.2", changes::NOT_FOUND);
+    said("request.failed", setups::FAILED);
+    assert!(RECOVERY.contains(keeping::CONSENT));
     let words = WORDS.replace('\r', "");
     for (key, told) in [
-        ("account.changed", chosen::OTHER_ACCOUNT),
-        ("attempt.conflict", chosen::CONFLICT),
-        ("attempt.unconfirmed", chosen::UNCONFIRMED),
+        ("account.changed", changes::OTHER_ACCOUNT),
+        ("attempt.conflict", changes::CONFLICT),
+        ("attempt.unconfirmed", changes::UNCONFIRMED),
     ] {
         let line = format!(
             "  \"payments.features.payments.api.route.saved.payment.method.{key}\":\n    \"{told}\",\n"
         );
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
-    for told in [chosen::NO_ATTEMPT, chosen::NO_METHOD] {
+    for told in [
+        changes::NO_ATTEMPT,
+        changes::NO_METHOD,
+        setups::BAD_RETURN,
+        setups::NO_SETUP,
+    ] {
         assert!(RUNTIME.contains(&format!("\"{told}\"")), "{told}");
     }
     let published = format!("eventType: \"{}\",", affordances::PUBLISHED);

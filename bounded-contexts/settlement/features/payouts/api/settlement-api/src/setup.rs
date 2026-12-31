@@ -38,7 +38,7 @@ pub struct Seller<'a> {
 
 /// Why a setup could not be checked.
 #[derive(Debug, PartialEq, Eq)]
-enum Trouble {
+pub enum Trouble {
     Stripe(Error),
     /// Stripe has another account for its owner.
     Owner,
@@ -92,7 +92,7 @@ pub fn category(error: Error) -> String {
 
 impl Trouble {
     /// `setupFailureCategory`
-    fn category(self) -> String {
+    pub fn category(&self) -> String {
         let known = match self {
             Self::Owner => "provider_account_owner_mismatch",
             Self::Moved | Self::Stripe(Error::Refused(400 | 409)) => "provider_validation",
@@ -100,7 +100,7 @@ impl Trouble {
             Self::Stripe(Error::Refused(429)) => "provider_rate_limited",
             Self::Stripe(Error::Refused(500..)) => "provider_unavailable",
             Self::Stripe(Error::Unreachable) => "provider_timeout",
-            Self::Stripe(error) => return category(error),
+            Self::Stripe(error) => return category(*error),
             Self::Other => "internal",
         };
         known.into()
@@ -119,13 +119,13 @@ fn has_moved(told: &Account, own: &Readiness) -> bool {
     before.is_some() && now.is_some() && before != now
 }
 
-/// `payoutDestinationChange`: what is stored beside what Stripe said, by what was on record before.
-fn kept(told: &Account, own: &Readiness, at: &str) -> Kept {
+/// `payoutDestinationChange`: what is stored beside what Stripe said, by what was on record before. `given` is the
+/// address the seller has now. One without a letter is none, and is not made up for by the one on record.
+fn kept(told: &Account, own: &Readiness, given: Option<&str>, at: &str) -> Kept {
     let text = |name: &str| own.get(name).as_str().map(str::to_owned);
     Kept {
         contact_email: told.contact_email.clone().or_else(|| {
-            let email = text("contact_email")?;
-            let email = js::trim(&email);
+            let email = js::trim(given.or(own.get("contact_email").as_str())?);
             (!email.is_empty()).then(|| email.to_owned())
         }),
         destination: told
@@ -143,31 +143,42 @@ fn kept(told: &Account, own: &Readiness, at: &str) -> Kept {
 /// Whether what Stripe said is of the account that is on record, and that one the seller's: `retrieveOwnReadiness`
 /// and `canonicalProviderReference`.
 fn is_own(told: &Account, account: &str, reference: &str) -> Result<(), Trouble> {
-    if told.owner.as_ref().is_some_and(|owner| owner != account) {
-        Err(Trouble::Owner)
-    } else if told.reference == reference {
-        Ok(())
-    } else {
+    if told.reference != reference {
         Err(Trouble::Moved)
+    } else {
+        is_sellers(told, account, Some(reference))
     }
+}
+
+/// `requireProviderAccountOwner`: an account at Stripe that names nobody is the seller's when they have it on record.
+pub fn is_sellers(told: &Account, account: &str, recorded: Option<&str>) -> Result<(), Trouble> {
+    let is_theirs = match &told.owner {
+        Some(owner) => owner == account,
+        None => recorded == Some(&*told.reference),
+    };
+    is_theirs.then_some(()).ok_or(Trouble::Owner)
 }
 
 impl Seller<'_> {
     /// How the setup is now, or None when that could not be found out or stored. `known` is what the caller was
     /// told before: the account at Stripe has to be the same as then.
     pub async fn check(&self, known: &Readiness) -> Option<Readiness> {
-        match self.checked(known).await {
+        self.counted(self.checked(known).await).ok()
+    }
+
+    /// Counts what came of asking Stripe how the setup is.
+    pub fn counted(&self, told: Result<Readiness, Trouble>) -> Result<Readiness, Trouble> {
+        match &told {
             Ok(now) => {
                 let status = now.get("status").as_str();
                 Signal::SetupChecked.record_with(Some(self.account), None, status);
-                Some(now)
             }
             Err(trouble) => {
                 let category = trouble.category();
                 Signal::SetupNotChecked.record(Some(self.account), Some(&category));
-                None
             }
         }
+        told
     }
 
     async fn checked(&self, known: &Readiness) -> Result<Readiness, Trouble> {
@@ -177,19 +188,37 @@ impl Seller<'_> {
         if known.provider_account() != Some(reference) {
             return Err(Trouble::Moved);
         }
-        let answer = self.stripe.account(reference).await?;
-        let told = Account::read(&answer, self.stripe.accounts())
-            .map_err(|_| Trouble::Stripe(Error::Unreadable))?;
+        let told = self.ask(reference).await?;
         is_own(&told, self.account, reference)?;
+        self.keep(&told, reference, &own, None).await
+    }
 
+    /// How Stripe says the payout account `reference` is.
+    pub async fn ask(&self, reference: &str) -> Result<Account, Trouble> {
+        let answer = self.stripe.account(reference).await?;
+        Account::read(&answer, self.stripe.accounts())
+            .map_err(|_| Trouble::Stripe(Error::Unreadable))
+    }
+
+    /// Stores what Stripe says of the seller's payout account, which it was asked for as `reference`. `own` is what was
+    /// on record when the request came.
+    pub async fn keep(
+        &self,
+        told: &Account,
+        reference: &str,
+        own: &Readiness,
+        given: Option<&str>,
+    ) -> Result<Readiness, Trouble> {
         let at = now();
-        let kept = kept(&told, &own, &at);
+        let kept = kept(told, own, given, &at);
         let stream = readiness::stream(self.account);
         let history = documents::history(self.db, &stream).await?;
         let previous = status(&history)?;
+        let mut payload = told.fact(self.account, previous, &kept, &at);
+        payload["providerReference"] = reference.into();
         let event = NewEvent {
             kind: RECORDED,
-            payload: told.fact(self.account, previous, &kept, &at),
+            payload,
             metadata: Value::Null,
         };
         let events = [(stream.as_str(), history.len(), event)];
@@ -199,7 +228,7 @@ impl Seller<'_> {
 }
 
 /// `ownRecordedReadiness`: the page, or the account's own events while the page names no account at Stripe.
-async fn own(db: &Pool, account: &str) -> Result<Readiness, Trouble> {
+pub async fn own(db: &Pool, account: &str) -> Result<Readiness, Trouble> {
     let page = readiness::read(&mut db.session().await?, account).await?;
     if page.provider_account().is_some() {
         return Ok(page);
@@ -247,7 +276,7 @@ impl Books<'_> {
             return Ok(false);
         }
 
-        let kept = kept(told, &own, at);
+        let kept = kept(told, &own, None, at);
         let has_moved = has_moved(told, &own);
         let stream = readiness::stream(account);
         let history = documents::history(self.db, &stream)
@@ -328,12 +357,39 @@ mod tests {
             (Some("acc_1"), "acct_1", Ok(())),
             (None, "acct_1", Ok(())),
             (Some("acc_2"), "acct_1", Err(Trouble::Owner)),
-            (Some("acc_2"), "acct_2", Err(Trouble::Owner)),
+            (Some("acc_2"), "acct_2", Err(Trouble::Moved)),
             (Some("acc_1"), "acct_2", Err(Trouble::Moved)),
             (None, "acct_2", Err(Trouble::Moved)),
         ] {
             assert_eq!(is_own(&told(owner, None), "acc_1", reference), right);
         }
+        // One that was just made, or that a page was shown for.
+        for (owner, recorded, right) in [
+            (Some("acc_1"), None, Ok(())),
+            (Some("acc_1"), Some("acct_2"), Ok(())),
+            (None, Some("acct_1"), Ok(())),
+            (None, Some("acct_2"), Err(Trouble::Owner)),
+            (None, None, Err(Trouble::Owner)),
+            (Some("acc_2"), Some("acct_1"), Err(Trouble::Owner)),
+        ] {
+            assert_eq!(is_sellers(&told(owner, None), "acc_1", recorded), right);
+        }
+    }
+
+    #[test]
+    fn a_seller_is_reached_where_stripe_says_then_where_they_are_now() {
+        let own = Readiness::example(json!({ "contact_email": " old@example.test " }));
+        let mut told = told(None, None);
+        let email = |told: &Account, given| kept(told, &own, given, "now").contact_email;
+        assert_eq!(email(&told, None).as_deref(), Some("old@example.test"));
+        assert_eq!(
+            email(&told, Some(" a@b.test ")).as_deref(),
+            Some("a@b.test")
+        );
+        assert_eq!(email(&told, Some(" ")), None);
+        told.contact_email = Some("stripe@example.test".into());
+        let known = email(&told, Some("a@b.test"));
+        assert_eq!(known.as_deref(), Some("stripe@example.test"));
     }
 
     #[test]
@@ -353,7 +409,7 @@ mod tests {
             (json!(" "), Some("2"), Some(card("2")), "then"),
             (Value::Null, None, None, "then"),
         ] {
-            let kept = kept(&told(None, last4), &own(before), "now");
+            let kept = kept(&told(None, last4), &own(before), None, "now");
             assert_eq!(kept.destination, after);
             assert_eq!(kept.destination_changed_at.as_deref(), Some(changed_at));
             assert_eq!(kept.contact_email.as_deref(), Some("a@example.test"));

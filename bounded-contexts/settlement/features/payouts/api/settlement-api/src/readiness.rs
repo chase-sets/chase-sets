@@ -276,6 +276,13 @@ impl Readiness {
         }))
     }
 
+    /// `withPayoutSetupDecision`
+    pub fn decided(&self) -> Value {
+        let mut told = fields(self.0.clone());
+        told.extend(self.decision());
+        told.into()
+    }
+
     /// `GET /payout-readiness`
     pub fn with_decision(self, now: i64) -> Result<Value, DbError> {
         let mut told = fields(self.0.clone());

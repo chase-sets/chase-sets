@@ -1,7 +1,7 @@
 # Settlement API
 
 Twenty-eight reads of wallets, payouts and payout setup under `/api/settlement`, what a payout would
-cost, the two policies behind them with four changes, the five requests that adjust a wallet, six more
+cost, how a seller's payout account is set up, the two policies behind them with four changes, the five requests that adjust a wallet, six more
 things operators do about wallets and payouts, and what Stripe reports by itself, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
@@ -23,6 +23,10 @@ Stripe](#what-asks-stripe) stay with TypeScript until the host has a key for it.
 | `POST /wallet/negative-balances/evaluate-collections`      | `collections.rs`    |
 | `GET /payout-readiness`                                    | `readiness.rs`      |
 | `GET /payout-setup/progress`                               | `readiness.rs`      |
+| `POST /payout-setup/embedded-session`                      | `onboarding.rs`     |
+| `POST /payout-setup/account-management-embedded-session`   | `onboarding.rs`     |
+| `POST /payout-setup/notification-banner-session`           | `onboarding.rs`     |
+| `POST /payout-setup/refresh`                               | `onboarding.rs`     |
 | `GET /payouts`                                             | `payouts.rs`        |
 | `GET /payouts/{id}`                                        | `payouts.rs`        |
 | `GET /payouts/{id}/timeline`                               | `payouts.rs`        |
@@ -66,7 +70,7 @@ An adjustment is read from a body in `asking.rs`, decided in `adjustment.rs` and
 policies in `rules.rs`. The wallet it moves money in is folded and decided by
 [`fulfillment-source-runner`](../../../wallets/integrations/fulfillment-source/fulfillment-source-runner).
 `signals.rs` counts and logs what was done, as the TypeScript does. A seller's payout account is read from what
-Stripe says in `account.rs`, and looked at again in `setup.rs`. What Stripe reports is read in `webhook.rs` and
+Stripe says in `account.rs`, looked at again and stored in `setup.rs`, and made and shown in `onboarding.rs`. What Stripe reports is read in `webhook.rs` and
 taken in by `reported.rs`, with the rules of
 [`payout-reconciliation-runner`](../payout-reconciliation-runner), which asks Stripe about the same payouts.
 `notice.rs` tells a seller that their payouts go somewhere else.
@@ -74,7 +78,9 @@ taken in by `reported.rs`, with the rules of
 The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
 1. The routes of [What asks Stripe](#what-asks-stripe), unless the host has a key for it, and
-   [what Stripe reports](#what-stripe-reports), unless it also knows how that is signed.
+   [what Stripe reports](#what-stripe-reports), unless it also knows how that is signed. With a key for Stripe's
+   test mode the three requests for a form of Stripe's also need `PLATFORM_CONTROL_DATABASE_URL`, where proofs are
+   registered.
 2. `/payouts/reconciliation/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 3. `/wallet/staging-proof-credits/{accountId}` is for staging only.
@@ -94,7 +100,8 @@ The host relays every other request under `/api/settlement`: the other changes, 
    need `payouts.reconcile`, whichever account they are of. So does a run, which looks at the payouts of
    the account its operator is signed in to.
 3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
-   the first.
+   the first. Payout setup is begun, managed and refreshed with `payouts.setup`, and what Stripe still wants to
+   know is shown with `payouts.view`, always for the session's account.
 4. Every read under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account. A
    preview and a request need `wallet-adjustments.create`, an approval and a rejection
    `wallet-adjustments.approve`, and a reversal `wallet-adjustments.reverse`. Whoever requests,
@@ -123,7 +130,8 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
 With a key for Stripe it also needs `SELECT` on `identity_accounts` in `DATABASE_URL_IDENTITY`, for the
-closed accounts of `/money-health`.
+closed accounts of `/money-health`, and on `identity_users` and `event_store_events` there, for where a seller
+is reached. With one for Stripe's test mode it needs `SELECT` on `evidence_window` in the platform's own database.
 
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
@@ -201,6 +209,29 @@ Of what a payout would cost:
 5. Stored rows, a policy or a month that cannot be read are 500, where the TypeScript answers 400.
 6. Another bank account or card than before starts the day in which no payout may be asked for. No log holds the
    id Stripe gave the account.
+
+Of a seller's payout account:
+
+1. Which account at Stripe is a seller's comes from their own record alone: their page, or their own events while the
+   page names none. Where there is none, one is made for them. Every request to make it has the same idempotency key
+   and, for the same address, the same words, so asking again after a lost answer finds the account that was made. Its
+   name is stored before a form for it is asked for, and from then on that account is used.
+2. An account that names another owner at Stripe is refused, and so is a first one that names nobody. An account
+   that names nobody counts for the seller who has it on record. An id in the body of a refresh can only confirm the
+   one on record: another one is 400, and Stripe is not asked.
+3. The seller's address is the one Identity shows them, or else `contactEmail` of the body. Stripe is told of it
+   before a form is shown. An address that Identity cannot read is as none, and no log holds one.
+4. How the account is, as Stripe says it, is appended to the seller's own stream at the version that was read, once
+   for a refresh, and before and after the address is told for a form. Another writer who was first is a refusal, and
+   it is safe to ask again.
+5. A form is shown by a secret that Stripe gives out, which is answered and neither stored nor logged. Each has an
+   idempotency key of its own.
+6. Whoever changes their account in Stripe's form has to have signed in within 15 minutes. Otherwise it is 400
+   `step_up_required`, whether they have an account or not. An agent never signed in.
+7. While a proof of Stripe's test mode is under way, or when that cannot be found out, a request for a form is left to
+   the TypeScript API. One that began before the proof did is 400. A refresh shows no form and is answered here.
+8. Everything that fails is 400 `validation_failed` with one sentence, which says neither what Stripe said nor what
+   failed. The log and the count say which kind it was. No connection to the database waits for Stripe.
 
 Of a kept fact, which is a report from Payments that could not be applied to a wallet yet:
 
@@ -325,6 +356,7 @@ compares the status, headers and body of each answer. `native-settlement-stripe-
 for what asks Stripe, with a stand-in for it on each side, and compares every request the two send: its order, method,
 path, body and headers, but for those in which a client tells of itself, of its connection and of its trace.
 `native-settlement-webhook-parity.test.ts` signs what Stripe would report, sends it to both, and compares
-everything that is stored as well. They are run like the one for
+everything that is stored as well. `native-settlement-setup-parity.test.ts` sets payout accounts up on both, by
+each of Stripe's two interfaces for accounts. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

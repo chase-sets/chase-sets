@@ -10,9 +10,11 @@ pub mod creation;
 pub mod disputes;
 pub mod events;
 pub mod methods;
+pub mod onboarding;
 pub mod payments;
 pub mod payouts;
 pub mod refunds;
+pub mod setups;
 #[cfg(test)]
 mod tests;
 pub mod webhooks;

@@ -1,9 +1,10 @@
 //! What an account pays: its payments, the orders it is about to pay and what that costs, its saved
-//! payment methods with the one it pays with, and what it added to its balance, for the platform
+//! payment methods with every change of them, and what it added to its balance, for the platform
 //! API's native host. README.md lists the routes and the database access they need.
 
 mod affordances;
 mod attempts;
+mod changes;
 mod checkout;
 mod chosen;
 mod fees;
@@ -11,13 +12,17 @@ mod fold;
 mod funding;
 #[cfg(test)]
 mod incumbent_tests;
+mod keeping;
 mod methods;
 mod orders;
 mod payments;
+mod refreshed;
+mod removed;
 mod routes;
+mod setups;
 mod webhook;
 
-pub use routes::{ASKED_OF_STRIPE, CONTEXT, WEBHOOK};
+pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, SETUPS, WEBHOOK};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};

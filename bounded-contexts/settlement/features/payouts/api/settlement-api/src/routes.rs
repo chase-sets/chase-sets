@@ -7,7 +7,9 @@ use crate::{
     adjustments::{self, Asked},
     asking, collections, health,
     holds::{self, Decision},
-    jobs, kept, milliseconds, operations,
+    jobs, kept, milliseconds,
+    onboarding::{self, Applicant},
+    operations,
     operator::Operator,
     page, payouts,
     policies::{self, Policy},
@@ -18,10 +20,11 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
-    Projection, Refusals, Rule, Subscription, Waits, coerce, job_events,
+    Projection, Refusals, Rule, Subscription, Waits, coerce, job_events, proofs,
 };
 use chase_sets_event_store::{Pool, now};
 use chase_sets_policy_documents::{self as documents, reads};
+use chase_sets_projection_runner::js;
 use chase_sets_stripe::Stripe;
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -46,6 +49,11 @@ const JOB_EVENTS: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}/ev
 const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
 const FORECAST: &str = "/api/settlement/payouts/platform-balance-forecast";
 const MONEY: &str = "/api/settlement/money-health";
+/// Where a seller is shown Stripe's forms for their payout account.
+const BEGIN: &str = "/api/settlement/payout-setup/embedded-session";
+const MANAGE: &str = "/api/settlement/payout-setup/account-management-embedded-session";
+const NOTIFY: &str = "/api/settlement/payout-setup/notification-banner-session";
+const REFRESH: &str = "/api/settlement/payout-setup/refresh";
 const PROVIDER: &str = "/api/settlement/provider-health";
 /// Where Stripe reports payouts and payout accounts. The host leaves it to the TypeScript API unless it was also
 /// told how those reports are signed ([`Stripe::hearing`]).
@@ -79,7 +87,15 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::GET, MONEY),
     (Method::GET, PROVIDER),
     (Method::POST, QUOTE),
+    (Method::POST, BEGIN),
+    (Method::POST, MANAGE),
+    (Method::POST, NOTIFY),
+    (Method::POST, REFRESH),
 ];
+
+/// Those of them that belong to a proof of Stripe while one is under way, which is then the TypeScript API's. Where the
+/// account there is one for tests they need [the database](proofs::CONTROL) that says so.
+pub const SESSIONS: [&str; 3] = [BEGIN, MANAGE, NOTIFY];
 
 /// The accounts that were closed are in its database.
 const IDENTITY: &str = "identity";
@@ -200,6 +216,10 @@ pub static CONTEXT: Context = Context {
             own(TIMELINE, Waits::All),
             own(QUICK_AMOUNTS, PAYOUT_PAGES),
             change(Method::POST, QUOTE, "payouts.request"),
+            change(Method::POST, BEGIN, "payouts.setup"),
+            change(Method::POST, MANAGE, "payouts.setup"),
+            change(Method::POST, NOTIFY, "payouts.view"),
+            change(Method::POST, REFRESH, "payouts.setup"),
             read(UNFINISHED, Access::SignedIn, PAYOUT_PAGES),
             read(RUNS, Access::SignedIn, Waits::All),
             reconcile(RUN),
@@ -278,6 +298,7 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     settlement: Pool,
     identity: Pool,
+    control: Option<Pool>,
 }
 
 impl Routes {
@@ -285,6 +306,7 @@ impl Routes {
         Self {
             settlement: hosted.database(NAME),
             identity: hosted.database(IDENTITY),
+            control: hosted.known_database(proofs::CONTROL),
         }
     }
 
@@ -448,6 +470,54 @@ impl Routes {
         Ok(Answer::ok(seller.preview(&asked).await?))
     }
 
+    /// Has a seller's payout account made, shown or looked at again.
+    async fn set_up(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Stop> {
+        let caller = call.signed_in()?.clone();
+        let maker = documents::Maker::new(&caller, call.trace.clone(), call.commits.clone());
+        let applicant = Applicant {
+            seller: Seller {
+                db: &self.settlement,
+                stripe: stripe()?,
+                account: &caller.account_id,
+                maker: &maker,
+            },
+            control: self.control.as_ref(),
+        };
+        let is_a_refresh = rule.path == REFRESH;
+        if !is_a_refresh && applicant.is_proving().await {
+            return Ok(Answer::relayed());
+        }
+        match rule.path {
+            MANAGE => return applicant.manage(acting.as_ref()).await,
+            NOTIFY => return applicant.notify().await,
+            _ => {}
+        }
+        let body = asking::body(call.body).await?;
+        let email = self.email(&caller.user_id).await;
+        let asked = onboarding::Asked::read(&body, email, is_a_refresh)?;
+        if is_a_refresh {
+            applicant.refresh(&asked).await
+        } else {
+            applicant.begin(&asked).await
+        }
+    }
+
+    /// `resolveCurrentActorPrimaryEmail`: nobody waits for an address that cannot be read.
+    async fn email(&self, user: &str) -> Option<String> {
+        let email = chase_sets_identity_api::primary_email(&self.identity, user).await;
+        let email = email.unwrap_or_else(|_| {
+            tracing::warn!("Where a seller is reached could not be read.");
+            None
+        })?;
+        let email = js::trim(&email);
+        (!email.is_empty()).then(|| email.to_owned())
+    }
+
     /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
     async fn hear(&self, call: Call) -> Result<Answer, Stop> {
         let signature = call.header("stripe-signature");
@@ -583,6 +653,7 @@ impl Answers for Routes {
                 (&Method::GET, _) => self.handle(rule, call).await,
                 (_, QUOTE) => self.quote(call).await,
                 (_, WEBHOOK) => self.hear(call).await,
+                (_, BEGIN | MANAGE | NOTIFY | REFRESH) => self.set_up(rule, call, acting).await,
                 (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {
                     self.adjust(rule, call, acting).await
                 }

@@ -1,12 +1,12 @@
 # Payments API
 
-Twelve reads of what an account pays and one change, under `/api/marketplace/account`, and
-[what Stripe reports](#what-stripe-reports) of payments, for the
+Twelve reads of what an account pays and five changes of its saved methods, under
+`/api/marketplace/account`, and [what Stripe reports](#what-stripe-reports) of payments, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same
 tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with
-`payments:writes` leaves the change and the reports to the TypeScript API. Only one read
-[asks Stripe](#what-asks-stripe), and only on a host that has a key for it.
+`payments:writes` leaves the changes and the reports to the TypeScript API. One read and
+four of the changes [ask Stripe](#what-asks-stripe), and only on a host that has a key for it.
 
 | Route | Handler |
 | --- | --- |
@@ -23,10 +23,14 @@ tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_E
 | `GET /account/wallet-fundings` | `funding.rs` |
 | `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
 | `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
+| `POST /account/payment-methods/{instrumentId}/remove` | `removed.rs` |
+| `POST /account/payment-methods/reconcile` | `refreshed.rs` |
+| `POST /account/payment-methods/setup-sessions` | `setups.rs` |
+| `POST /account/payment-methods/setup-sessions/{processorSetupReference}/reconcile` | `setups.rs` |
 | `POST /api/payments/provider/webhooks` | `webhook.rs` |
 
-The host relays the rest: every other write, a payment read with `readProcessorStatus=1` unless the host has
-a key for Stripe, `wallet-fundings/availability`, which needs settings this host is not given, and
+The host relays the rest: every other write, a payment read with `readProcessorStatus=1` and the last four
+changes of saved methods unless the host has a key for Stripe, `wallet-fundings/availability`, which needs settings this host is not given, and
 [some of what Stripe reports](#what-stripe-reports).
 
 ## Who may read what
@@ -38,32 +42,52 @@ a key for Stripe, `wallet-fundings/availability`, which needs settings this host
 3. What confirms a payment with the provider is told only while the payment can be confirmed.
 4. The provider's references for a saved method are never told. Checkout is offered only the methods it
    can use, without what the page that manages them shows besides.
-5. Choosing the method an account pays with needs `orders.manage`, also for an agent. The body names the
-   account the caller was shown, and another one is 409 `account_changed`.
+5. Changing the saved methods needs `orders.manage`, also for an agent. To choose or remove one, or to set
+   another up, the body names the account the caller was shown, and another one is 409 `account_changed`.
 
-## The method an account pays with
+## Changes of saved methods
 
-1. The caller gives each change an id, a random UUID in small letters. The change has a stream of its
+1. The caller gives each choice, removal and setup an id, a random UUID in small letters. The change has a stream of its
    own, `payments.saved-checkout-instrument-attempt-<hash>`, with one event when it is begun and one when
    it is done. `attempts.rs` names it as `runtime.ts` does, so either host answers for what the other did.
-2. The rows, the note in `payments_saved_checkout_instrument_audit`, what is published of the methods and
-   the end of the change are one transaction. It holds the locks of the change and of the account's
+2. For a choice, the rows, the note in `payments_saved_checkout_instrument_audit`, what is published of the
+   methods and the end of the change are one transaction. It holds the locks of the change and of the account's
    methods, which everybody takes who changes either.
-3. The same change again is answered with the method as it is now. The same id for another method, or by
+3. The same choice or removal again is answered with the method as it is now. The same id for another method, or by
    another actor, is 409 `attempt_conflict`. A method that is removed or another account's is 404.
 4. Whatever fails is 503 `attempt_unconfirmed`, because the change may have been made. The same request
-   again tells, and makes it if it was not.
-5. `payments.checkout-affordances-published` carries all of the account's methods. Where they are more
+   again tells, and makes a choice if it was not.
+5. A removal has Stripe detach the method once, without a key. Only the request that began it asks, so the
+   same one again is 503 until the method is seen as removed here. The removal is stored and then told to
+   others, each under the account's lock. A method that was removed already is told to others again, and
+   Stripe is not asked.
+6. A setup makes the account's customer at Stripe, if it has none, and a setup intent for a card or a bank
+   account. Both have keys of their own. Only the request that began it asks, and the same one again gets the
+   setup that was stored, or 503 when none was. The page that is left for afterwards has to be one of the site
+   the request came to. Stripe is not told of it, because the account stays on our page.
+7. What came of a setup is asked by its name at Stripe or by ours. One of another account is `null`, like one
+   that saved nothing. The method is saved with what its owner agreed to, in one transaction with what is told
+   of it. Every failure is 400 `validation_failed`. The TypeScript puts the failure's own words there. Here
+   they are only logged.
+8. A refresh asks Stripe for every method that is not removed, up to eight at once. The TypeScript asks for all
+   of them at once. Each is stored in a transaction that reads it again, so one that was removed meanwhile stays
+   removed. When Stripe does not answer for one, the others are stored and the request is 500.
+9. While a proof of Stripe's test mode is under way, a setup is left to the TypeScript API, which names what it
+   makes there after that proof. If one begins between that look and a request to Stripe, the request is not
+   sent and the answer is 400.
+10. `payments.checkout-affordances-published` carries all of the account's methods. Where they are more
    than one event holds, there are several, and each has as many as fit of those that can still be used.
    Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
    same time into both.
 
 ## What asks Stripe
 
-`GET /account/payments/{id}?readProcessorStatus=1` is answered here only with a secret key for the platform's
-account, `NATIVE_STRIPE_SECRET_KEY`. Without one it stays with the TypeScript API, and the same read without the
-question is native either way. The [host's README](../../../../../../deployables/platform-api/native/README.md)
-says which keys it takes.
+`GET /account/payments/{id}?readProcessorStatus=1` and every change of saved methods but the choice of one are
+answered here only with a secret key for the platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay
+with the TypeScript API, and the same read without the question is native either way. With a key for Stripe's test
+mode a setup also needs `PLATFORM_CONTROL_DATABASE_URL`, where proofs are registered. Without it a setup stays with
+the TypeScript API. The [host's README](../../../../../../deployables/platform-api/native/README.md)
+says which keys it takes. Of the read:
 
 1. Stripe is asked for a payment its buyer may still have to do something for: one that Checkout confirmed
    without a form of Stripe's, and one by bank account that is not confirmed yet. Any other is told as it is
@@ -140,6 +164,7 @@ Without either it leaves every report to the TypeScript API.
 3. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
+4. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: `true` where the proxy in front says which site a browser asked for.
 
 ## Database access
 
@@ -154,7 +179,7 @@ The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS` and
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
    `event_subscription_checkpoints`.
 
-For the change it needs besides:
+For the choice of a method it needs besides:
 
 1. `UPDATE` on `payments_saved_checkout_instruments`, and `SELECT` and `INSERT` on
    `payments_saved_checkout_instrument_audit`.
@@ -171,6 +196,13 @@ For what Stripe reports it needs besides:
 4. `SELECT` on `payments_payment_orders`, `payments_provider_customers` and `payments_revoked_agent_grants`.
 5. `SELECT` and `UPDATE` on `payments_order_cancellation_refund_effects` and `payments_support_refund_effects`, and
    `SELECT` and `INSERT` on `payments_reconciliation_runs`.
+
+For the other changes of saved methods it needs, besides what the choice needs:
+
+1. `INSERT` on `payments_saved_checkout_instruments`.
+2. `SELECT`, `INSERT` and `UPDATE` on `payments_provider_customers`, `payments_saved_checkout_setup_sessions`,
+   `payments_provider_operations` and `payments_work_claims`.
+3. `SELECT` on `payments_revoked_agent_grants`, and on `evidence_window` in the platform's own database.
 
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Settlement on
 `settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`.
@@ -212,3 +244,5 @@ on a cluster of its own.
 and compares every request the two send.
 `native-payments-webhook-parity.test.ts` sends both the same reports, late, twice and many at once, and compares what
 each stores as well. A host dies or loses a right while it stores one, and Stripe answers late, badly or not at all.
+`native-payments-saved-parity.test.ts` does the same for the changes of saved methods. A removal, a setup and a refresh
+are asked for many times at once, wait for each other and are cut short, and Stripe is asked for each no more than once.

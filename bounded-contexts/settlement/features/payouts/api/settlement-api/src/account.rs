@@ -6,14 +6,11 @@ use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
 };
-use chase_sets_stripe::accounts::AccountsApi;
+use chase_sets_stripe::{accounts::AccountsApi, onboarding::OWNER};
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use icu_locale_core::locale;
 use serde_json::{Value, json};
 use std::{cmp::Ordering, sync::LazyLock};
-
-/// Where Stripe keeps whose account it is: `OWNER_METADATA_KEY`.
-const OWNER: &str = "chase_sets_account_id";
 
 /// The answer is not one that can be understood.
 #[derive(Debug, PartialEq, Eq)]
@@ -227,20 +224,35 @@ fn posture(controller: &Value) -> impl Iterator<Item = &'static str> {
 /// The last time there is in JavaScript, in milliseconds.
 const LAST: f64 = 8.64e15;
 
-/// `requirementDeadline`: seconds, or a time as text. One that is no time is none.
+/// `requirementDeadline`: one that is no time is none.
 fn deadline(requirements: &Value) -> Result<Option<String>, Unreadable> {
     let time = or(
         &requirements["summary"]["minimum_deadline"]["time"],
         &requirements["current_deadline"],
     );
-    let seconds = match time {
+    let ms = milliseconds(time)?.filter(|ms| ms.abs() <= LAST);
+    Ok(ms.and_then(|ms| time::iso(ms.trunc() as i64)))
+}
+
+/// `expiresAtFromStripeTimestamp`: one past the last time there is cannot be told.
+pub fn expiry(time: &Value) -> Result<Option<String>, Unreadable> {
+    match milliseconds(time)? {
+        None => Ok(None),
+        Some(ms) if ms.abs() <= LAST => Ok(time::iso(ms.trunc() as i64)),
+        Some(_) => Err(Unreadable),
+    }
+}
+
+/// A time in seconds, or as text.
+fn milliseconds(time: &Value) -> Result<Option<f64>, Unreadable> {
+    let seconds: Option<f64> = match time {
         Value::Null => return Ok(None),
         Value::Number(seconds) => seconds.as_f64(),
         Value::String(text) if text.is_empty() => return Ok(None),
         Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => text.parse().ok(),
         Value::String(text) => {
             return match time::parse(text) {
-                Parsed::Ms(ms) => Ok(time::iso(ms)),
+                Parsed::Ms(ms) => Ok(Some(ms as f64)),
                 Parsed::NaN => Ok(None),
                 Parsed::Unknown => Err(Unreadable),
             };
@@ -248,8 +260,7 @@ fn deadline(requirements: &Value) -> Result<Option<String>, Unreadable> {
         _ => return Err(Unreadable),
     };
     let ms = seconds.ok_or(Unreadable)? * 1_000.0;
-    let is_a_time = ms.abs() <= LAST;
-    Ok(is_a_time.then(|| time::iso(ms.trunc() as i64)).flatten())
+    Ok(ms.is_finite().then_some(ms))
 }
 
 /// `payoutDestinationFingerprint`: of the one that is used unless another is asked for.
@@ -385,6 +396,11 @@ impl Account {
         } else {
             "pending"
         }
+    }
+
+    /// Whether Chase Sets, and not Stripe, asks its owner for what is missing.
+    pub fn is_asked_here(&self) -> bool {
+        self.requirements == "application"
     }
 
     /// `settlement.payout-readiness.recorded` of it.

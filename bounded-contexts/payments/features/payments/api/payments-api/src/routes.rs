@@ -6,12 +6,14 @@ use crate::{
     checkout::Checkout,
     chosen, fees, funding,
     methods::{self, View},
-    orders, payments,
+    orders, payments, refreshed, removed,
+    setups::Desk,
     webhook::{self, Ear},
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit, Mount,
-    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, proofs,
+    sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_marketplace_public_gallery::{
@@ -34,6 +36,23 @@ const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
 const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/default";
+const REMOVE: &str = "/api/marketplace/account/payment-methods/{instrumentId}/remove";
+const REFRESH: &str = "/api/marketplace/account/payment-methods/reconcile";
+/// Where the setup of another method begins. What is made at Stripe while a proof of its test mode is under way is left
+/// to the TypeScript API, so where the account there is one for tests this needs [the database](proofs::CONTROL) that
+/// says so.
+pub const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
+const SETUP_OVER: &str =
+    "/api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile";
+
+/// The changes that ask Stripe. The host answers them when it has an account there, and leaves them to the TypeScript
+/// API otherwise.
+pub const ASKING_STRIPE: &[(Method, &str)] = &[
+    (Method::POST, REMOVE),
+    (Method::POST, REFRESH),
+    (Method::POST, SETUPS),
+    (Method::POST, SETUP_OVER),
+];
 
 /// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
 /// leaves it to the TypeScript API otherwise.
@@ -83,6 +102,17 @@ const fn of_fundings(path: &'static str) -> Rule {
     }
 }
 
+/// A change of saved methods. It looks at what is there, and waits for nothing.
+const fn change(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Permission("orders.manage"),
+        refusals: REFUSALS,
+        waits: Waits::None,
+    }
+}
+
 const BUYER: Access = Access::Permission("orders.view");
 const BUYER_OR_GUEST: Access = Access::AnyOf(&["orders.view", "guest-checkout.manage"]);
 
@@ -126,14 +156,11 @@ pub static CONTEXT: Context = Context {
             read(TIMELINE, BUYER_OR_GUEST, Waits::All),
             of_fundings(FUNDINGS),
             of_fundings(FUNDING),
-            // It looks at what is there, and waits for nothing.
-            Rule {
-                method: Method::POST,
-                path: DEFAULT,
-                access: Access::Permission("orders.manage"),
-                refusals: REFUSALS,
-                waits: Waits::None,
-            },
+            change(DEFAULT),
+            change(REMOVE),
+            change(REFRESH),
+            change(SETUPS),
+            change(SETUP_OVER),
             Rule {
                 method: Method::POST,
                 path: WEBHOOK,
@@ -212,6 +239,7 @@ pub static CONTEXT: Context = Context {
             name: "CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_DISABLED",
             is_needed: false,
         },
+        TRUSTS_PROXY,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -220,6 +248,8 @@ struct Routes {
     payments: Pool,
     terms: Pool,
     settlement: Pool,
+    control: Option<Pool>,
+    sites: Sites,
     photos: Option<Base>,
     publishable_key: Option<String>,
     declines: Limit,
@@ -231,6 +261,8 @@ impl Routes {
             payments: hosted.database(NAME),
             terms: hosted.database(TERMS),
             settlement: hosted.database(SETTLEMENT),
+            control: hosted.known_database(proofs::CONTROL),
+            sites: Sites::of(hosted),
             photos: Base::configured(|name| hosted.setting(name)),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             declines: webhook::declines::USUAL
@@ -251,18 +283,31 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            if rule.path == DEFAULT {
-                return chosen::choose(&self.payments, call, acting.as_ref()).await;
+            let (db, acting) = (&self.payments, acting.as_ref());
+            match rule.path {
+                DEFAULT => chosen::choose(db, call, acting).await,
+                REMOVE => removed::remove(db, stripe()?, call, acting).await,
+                REFRESH => refreshed::refresh(db, stripe()?, call).await,
+                SETUPS => self.desk()?.begin(call, acting).await,
+                SETUP_OVER => self.desk()?.finish(call).await,
+                WEBHOOK => self.hear(call).await,
+                _ => self.handle(rule, call).await,
             }
-            if rule.path == WEBHOOK {
-                return self.hear(call).await;
-            }
-            self.handle(rule, call).await
         })
     }
 }
 
 impl Routes {
+    fn desk(&self) -> Result<Desk<'_>, Failed> {
+        Ok(Desk {
+            db: &self.payments,
+            control: self.control.as_ref(),
+            stripe: stripe()?,
+            sites: self.sites,
+            publishable_key: self.publishable_key.as_deref(),
+        })
+    }
+
     /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
     async fn hear(&self, call: Call) -> Result<Answer, Failed> {
         changes_only_databases();
@@ -328,6 +373,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::changes;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
     use http::{HeaderMap, StatusCode};
     use std::{collections::HashMap, time::Duration};
@@ -431,7 +477,7 @@ mod tests {
             r#""acc_1""#,
             r#"{"accountId":"acc_2","attemptId":"0f4c1b1e-7f1a-4a5e-9b1c-0123456789ab"}"#,
         ] {
-            let right = (409, chosen::OTHER_ACCOUNT.to_owned());
+            let right = (409, changes::OTHER_ACCOUNT.to_owned());
             assert_eq!(choose("sci_1", body).await, right, "{body}");
         }
         for body in [
@@ -440,13 +486,13 @@ mod tests {
             r#"{"accountId":"acc_1","attemptId":"0F4C1B1E-7F1A-4A5E-9B1C-0123456789AB"}"#,
         ] {
             // It is looked at before the method is.
-            let right = (400, chosen::NO_ATTEMPT.to_owned());
+            let right = (400, changes::NO_ATTEMPT.to_owned());
             assert_eq!(choose("%20", body).await, right, "{body}");
         }
         let whole = r#"{"accountId":"acc_1","attemptId":"0f4c1b1e-7f1a-4a5e-9b1c-0123456789ab"}"#;
-        let right = (400, chosen::NO_METHOD.to_owned());
+        let right = (400, changes::NO_METHOD.to_owned());
         assert_eq!(choose("%20", whole).await, right);
-        let right = (503, chosen::UNCONFIRMED.to_owned());
+        let right = (503, changes::UNCONFIRMED.to_owned());
         assert_eq!(choose("sci_1", whole).await, right);
     }
 

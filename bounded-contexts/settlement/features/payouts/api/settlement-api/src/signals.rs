@@ -26,6 +26,14 @@ pub enum Signal {
     /// Stripe was asked how a seller's payout account is, and what it said was stored.
     SetupChecked,
     SetupNotChecked,
+    /// A seller was shown Stripe's form for their payout account, or was not.
+    SetupShown,
+    SetupNotShown,
+    /// The same of the form that changes it.
+    ManagementShown,
+    ManagementNotShown,
+    /// The same of what Stripe still wants to know.
+    BannerNotShown,
     /// Stripe did not say what the platform has there.
     BalanceUnavailable,
     /// Stripe reported something that is not kept here, or that was taken in before.
@@ -62,6 +70,11 @@ impl Signal {
             Self::ProviderChecked => "provider-health-checked",
             Self::SetupChecked => "payout-readiness-refresh-succeeded",
             Self::SetupNotChecked => "payout-readiness-refresh-failed",
+            Self::SetupShown => "payout-setup-session-created",
+            Self::SetupNotShown => "payout-setup-session-failed",
+            Self::ManagementShown => "payout-account-management-session-created",
+            Self::ManagementNotShown => "payout-account-management-session-failed",
+            Self::BannerNotShown => "payout-notification-banner-session-failed",
             Self::BalanceUnavailable => "platform-balance-unavailable",
             Self::MoneyWebhookIgnored => "money-movement-webhook-ignored",
             Self::PayoutCompleted => "payout-completed",
@@ -81,6 +94,11 @@ impl Signal {
             Self::ProviderChecked
             | Self::SetupChecked
             | Self::SetupNotChecked
+            | Self::SetupShown
+            | Self::SetupNotShown
+            | Self::ManagementShown
+            | Self::ManagementNotShown
+            | Self::BannerNotShown
             | Self::BalanceUnavailable
             | Self::MoneyWebhookIgnored
             | Self::PayoutCompleted
@@ -91,6 +109,15 @@ impl Signal {
             | Self::SetupReportIgnored
             | Self::SetupReportRefused
             | Self::DestinationChanged => Some("stripe"),
+            _ => None,
+        }
+    }
+
+    /// Where a seller deals with their payout account.
+    const fn surface(self) -> Option<&'static str> {
+        match self {
+            Self::SetupShown | Self::SetupNotShown => Some("embedded-payout-setup"),
+            Self::ManagementShown | Self::ManagementNotShown => Some("embedded-account-management"),
             _ => None,
         }
     }
@@ -108,7 +135,7 @@ impl Signal {
         readiness: Option<&str>,
     ) {
         static OPERATIONS: OnceLock<Counter<u64>> = OnceLock::new();
-        let (kind, provider) = (self.kind(), self.provider());
+        let (kind, provider, surface) = (self.kind(), self.provider(), self.surface());
         let operations = OPERATIONS.get_or_init(|| {
             global::meter("@chase-sets/observability")
                 .u64_counter("chase_sets_settlement_operations_total")
@@ -119,7 +146,7 @@ impl Signal {
             &[
                 KeyValue::new("kind", kind),
                 KeyValue::new("provider", provider.unwrap_or("unknown")),
-                KeyValue::new("setup_surface", "none"),
+                KeyValue::new("setup_surface", surface.unwrap_or("none")),
                 KeyValue::new("safe_category", category.unwrap_or("none").to_owned()),
                 KeyValue::new(
                     "readiness_status",
@@ -132,6 +159,7 @@ impl Signal {
             kind,
             accountId = account,
             providerName = provider,
+            setupSurface = surface,
             safeCategory = category,
             readinessStatus = readiness,
             occurredAt = now(),
