@@ -4,6 +4,7 @@ import {
   composeModuleSchemaSql,
   createSubscriptionRunner,
   projectionDependencyWaitEventId,
+  resolveModuleProjectionGroups,
   type ContextSubscriptionRunner,
 } from "@chase-sets/bounded-context-runtime";
 import {
@@ -16,6 +17,7 @@ import {
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
 import { module as channelsModule } from "../../../index";
 import { createChannelListingCompositionRuntime } from "../api/runtime";
 import { createChannelCompositionProfileRegistry } from "../domain/canonical";
@@ -191,6 +193,98 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     expect(await wantedCount()).toBe(before);
   });
 
+  it("queues a publication and a sale while cards nobody lists are imported", async () => {
+    await onSale("one");
+    await list("two", { published: false });
+    await settle();
+    const pass = workerPass();
+    await pass();
+
+    // The import never pauses, and the group that writes Catalog's facts never gets to it.
+    await importCard("before");
+    await append("marketplace", "marketplace.listing-two", "marketplace.listing.published", {});
+    await append("inventory", "inventory.item-item-one", "inventory.item.adjusted", {
+      itemId: "item-one",
+      quantityDelta: -1,
+    });
+    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+    const waits: (string | null)[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      await importCard(`during-${index}`);
+      waits.push(await pass());
+    }
+
+    expect(await queued("two")).toEqual({ kind: "publish", quantity: 10 });
+    expect(await queued("one")).toMatchObject({ quantity: 9 });
+    expect(waits).toEqual([null, null, null, null]);
+  });
+
+  it("queues a sale while a change of a listed card waits for its facts", async () => {
+    await onSale("one");
+    const pass = workerPass();
+    await append("catalog", "catalog.item-card-one", "catalog.catalog-item.category-assigned", { categoryId: "more" });
+    await append("inventory", "inventory.item-item-one", "inventory.item.adjusted", {
+      itemId: "item-one",
+      quantityDelta: -1,
+    });
+    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+
+    expect(await pass()).not.toBeNull();
+    expect(await queued("one")).toMatchObject({ quantity: 9 });
+
+    await drain(facts);
+    expect(await pass()).toBeNull();
+    const runs = await pools.channels.query(
+      `SELECT payload->>'scopeKey' AS item FROM event_store_events
+       WHERE event_type='channels.channel-listing-reconciliation.run-enqueued' AND payload->>'scope'='catalog-item'`,
+    );
+    expect(runs.rows).toEqual([{ item: "card-one" }]);
+  });
+
+  it("sends a card listed while it is imported, once its facts are written down", async () => {
+    await connect();
+    await saveSettings();
+    await settle();
+    await list("new");
+    const pass = workerPass();
+    // Catalog's events of the card come before anybody is known to list it.
+    await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
+    await importCard("after");
+    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+    expect(await pass()).not.toBeNull();
+    expect(await wanted("new")).toBeNull();
+
+    await drain(facts);
+    await drain(reaction);
+    expect(await wanted("new")).toMatchObject({ quantity: 10, price: { amountMinor: 2_000 } });
+  });
+
+  it("stops a new listing whose card the facts stopped on, and sends it after both are retried", async () => {
+    await connect();
+    await saveSettings();
+    await settle();
+    await pools.channels.query(
+      "ALTER TABLE channels_catalog_item_category_facts ADD CONSTRAINT refuse_card CHECK (catalog_item_id <> 'card-new')",
+    );
+    await list("new");
+    await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
+    await importCard("after");
+    await settle();
+    expect(await stoppedStreams()).toEqual([
+      { projection_key: "channel-catalog-publication-facts:catalog:v1", stream_id: "catalog.item-card-new" },
+      { projection_key: `${REACTION}:marketplace:v1`, stream_id: "marketplace.listing-new" },
+    ]);
+
+    await pools.channels.query("ALTER TABLE channels_catalog_item_category_facts DROP CONSTRAINT refuse_card");
+    const retry = (runners: readonly ContextSubscriptionRunner[], source: ContextName, streamId: string) =>
+      runners.find((runner) => runner.sourceContextName === source)!.retryBlockedStream(streamId);
+    await retry(facts, "catalog", "catalog.item-card-new");
+    await retry(reaction, "marketplace", "marketplace.listing-new");
+    await drain(reaction);
+    expect(await wanted("new")).toMatchObject({ quantity: 10 });
+    expect(await stoppedStreams()).toEqual([]);
+  });
+
   function createRunners(): readonly ContextSubscriptionRunner[] {
     const eventStore = createPostgresEventStore({ pool: pools.channels });
     const services = {
@@ -211,6 +305,53 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
       .map((entry) =>
         createSubscriptionRunner("channels", pools.channels, pools[entry.sourceContextName as ContextName], entry),
       );
+  }
+
+  /** One pass of the reaction as the worker runs it. Answers what it waits for, or null. */
+  function workerPass(): () => Promise<string | null> {
+    const groups = (channelsModule.projectionGroups ?? []).filter((group) => group.projectionName === REACTION);
+    const [group] = resolveModuleProjectionGroups(
+      [
+        {
+          contextName: "channels",
+          pool: pools.channels,
+          services: {},
+          projectionHandlerSets: [],
+          module: {
+            ...channelsModule,
+            eventSubscriptions: [],
+            eventReactions: channelsModule.eventReactions?.filter((entry) => entry.reactionName === REACTION),
+            buildProjectionGroups: () => groups,
+          },
+        },
+      ],
+      reaction,
+    );
+    const worker = createProjectionGroupWorkerRunner(group!);
+    return async () => {
+      try {
+        await worker.runOnce();
+        return null;
+      } catch (error) {
+        const held = projectionDependencyWaitEventId(error);
+        if (held === null) throw error;
+        return held;
+      }
+    };
+  }
+  async function importCard(card: string) {
+    await append("catalog", `catalog.item-imported-${card}`, "catalog.catalog-item.category-assigned", {
+      categoryId: "cards",
+    });
+  }
+  /** What the listing's channel is to be sent next. */
+  async function queued(listing: string) {
+    const result = await pools.channels.query<{ kind: string; quantity: number | null }>(
+      `SELECT operation_kind AS kind, (payload->'draft'->>'quantity')::int AS quantity FROM channel_outbound_operations
+       WHERE listing_id=$1 ORDER BY source_desired_state_sequence DESC LIMIT 1`,
+      [listing],
+    );
+    return result.rows[0] ?? null;
   }
 
   /** What the two hosts did: the reaction does all it can with the event before the facts are written. */
