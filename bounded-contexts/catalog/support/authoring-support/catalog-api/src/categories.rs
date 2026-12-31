@@ -8,13 +8,18 @@ use crate::{
     table::Table,
     text, uses,
 };
-use serde_json::{Value, json};
+use chase_sets_projection_runner::js;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 paths!("/api/catalog/categories");
 pub const PREVIEW: &str = "/api/catalog/categories/bulk-lifecycle/preview";
 pub const CONFIRM: &str = "/api/catalog/categories/bulk-lifecycle/confirm";
 pub const NOT_FOUND: &str = "Category not found.";
+/// What a Category says about marketplaces, such as eBay's name for its game.
+const FACTS: &str = "marketplaceFacts";
+/// In UTF-16 units.
+const GAME_NAME: usize = 80;
 
 pub static TABLE: Table = Table {
     name: "catalog_admin_category_list_pages",
@@ -42,6 +47,8 @@ pub struct Category {
     parent: Option<String>,
     /// As it was sent. One that is not there or is null is None.
     display_order: Option<Value>,
+    /// None when nothing is said about them.
+    facts: Option<Value>,
 }
 
 impl Kind for Category {
@@ -58,8 +65,17 @@ impl Kind for Category {
         "status",
         "parentCategoryId",
         "displayOrder",
+        FACTS,
     ];
     const DRAFTS_END: bool = true;
+
+    /// One made without marketplace facts has none, and a revision that names none keeps them.
+    fn unsaid(said: &mut Map<String, Value>, before: Option<&Map<String, Value>>) {
+        if said.get(FACTS).is_none_or(Value::is_null) {
+            let kept = before.and_then(|before| before.get(FACTS)).cloned();
+            said.insert(FACTS.into(), kept.unwrap_or_else(|| json!({})));
+        }
+    }
 
     fn sent(body: &Value) -> Result<Self, Refused> {
         let name = text::localized(body.get("name"))?;
@@ -72,6 +88,7 @@ impl Kind for Category {
             name,
             description,
             display_order: sent::given(body, "displayOrder").cloned(),
+            facts: body.get(FACTS).map(facts).transpose()?,
         })
     }
 
@@ -116,7 +133,8 @@ impl Kind for Category {
         Ok(())
     }
 
-    /// A revision that names no place in the order keeps the one there is.
+    /// A revision that names no place in the order keeps the one there is. A new Category says
+    /// nothing of marketplaces when there is nothing to say.
     fn payload(self, now: Option<&Written<Self>>) -> Result<Value, Refused> {
         let place = self.display_order.as_ref().map(place).transpose()?;
         let place = match (place, now) {
@@ -133,8 +151,36 @@ impl Kind for Category {
         if let Some(place) = place {
             payload["displayOrder"] = place;
         }
+        let is_new = now.is_none();
+        if let Some(facts) = self.facts.filter(|facts| !is_new || *facts != json!({})) {
+            payload[FACTS] = facts;
+        }
         Ok(payload)
     }
+}
+
+/// `normalizeCategoryMarketplaceFacts`
+fn facts(sent: &Value) -> Result<Value, Refused> {
+    let known = |sent: &Value, name: &str, only: &str| {
+        let told = format!("{name} must be an object.");
+        let members = sent.as_object().ok_or(Refused(told))?;
+        let is_known = members.keys().all(|key| key == only);
+        must(is_known, &format!("{name} has an unknown field."))
+    };
+    known(sent, "marketplaceFacts", "ebay")?;
+    let Some(ebay) = sent.get("ebay") else {
+        return Ok(json!({}));
+    };
+    known(ebay, "marketplaceFacts.ebay", "gameName")?;
+    let name = ebay.get("gameName").and_then(Value::as_str);
+    let told = "marketplaceFacts.ebay.gameName must be text.";
+    let name = js::trim(name.ok_or_else(|| Refused(told.into()))?);
+    let fits = (1..=GAME_NAME).contains(&js::length(name));
+    must(
+        fits,
+        &format!("eBay game name must be 1-{GAME_NAME} characters."),
+    )?;
+    Ok(json!({ "ebay": { "gameName": name } }))
 }
 
 /// `categoryDisplayOrder`
@@ -173,10 +219,67 @@ mod tests {
         let create = Command::Create("ctg_1".into(), sent(json!({})).unwrap());
         let created = life.does(create).unwrap();
         assert_eq!(created["displayOrder"], 0);
+        assert_eq!(created.get(FACTS), None);
         assert_eq!(
             life.told(),
-            r#"{"id":"ctg_1","key":"Singles","name":{"defaultLocale":"en","values":{"en":"Singles"}},"description":{"defaultLocale":"en","values":{}},"status":"draft","parentCategoryId":"ctg_0","displayOrder":0}"#
+            r#"{"id":"ctg_1","key":"Singles","name":{"defaultLocale":"en","values":{"en":"Singles"}},"description":{"defaultLocale":"en","values":{}},"status":"draft","parentCategoryId":"ctg_0","displayOrder":0,"marketplaceFacts":{}}"#
         );
+    }
+
+    #[test]
+    fn a_category_keeps_what_ebay_calls_its_game_until_it_is_told_otherwise() {
+        let named = |name: &str| json!({ "ebay": { "gameName": name } });
+        let with = |facts: Value| sent(json!({ FACTS: facts })).unwrap();
+        let mut life = Life::<Category>(None);
+        let create = Command::Create("ctg_1".into(), with(named(" Flesh and Blood\n")));
+        let created = life.does(create).unwrap();
+        assert_eq!(created[FACTS], named("Flesh and Blood"));
+        // One that says nothing of it keeps it, and its event does not repeat it.
+        let next = sent(json!({})).unwrap();
+        let revised = life.does(Command::Revise(next)).unwrap();
+        assert_eq!(revised.get(FACTS), None);
+        let told = r#""marketplaceFacts":{"ebay":{"gameName":"Flesh and Blood"}}}"#;
+        assert!(life.told().ends_with(told), "{}", life.told());
+        let cleared = life.does(Command::Revise(with(json!({})))).unwrap();
+        assert_eq!(cleared[FACTS], json!({}));
+        assert!(life.told().ends_with(r#""marketplaceFacts":{}}"#));
+        let mut other = Life::<Category>(None);
+        let created = other.does(Command::Create("ctg_2".into(), with(json!({}))));
+        assert_eq!(created.unwrap().get(FACTS), None);
+    }
+
+    #[test]
+    fn marketplace_facts_are_ebays_name_for_the_game_and_nothing_else() {
+        let named = |name: &str| json!({ "ebay": { "gameName": name } });
+        for name in ["a".repeat(80), "\u{1f409}".repeat(40)] {
+            assert_eq!(facts(&named(&name)), Ok(named(&name)));
+        }
+        let size = "eBay game name must be 1-80 characters.";
+        let text = "marketplaceFacts.ebay.gameName must be text.";
+        for (given, told) in [
+            (json!(null), "marketplaceFacts must be an object."),
+            (json!([]), "marketplaceFacts must be an object."),
+            (json!("eBay"), "marketplaceFacts must be an object."),
+            (
+                json!({ "ebay": 1, "tcgplayer": {} }),
+                "marketplaceFacts has an unknown field.",
+            ),
+            (
+                json!({ "ebay": null }),
+                "marketplaceFacts.ebay must be an object.",
+            ),
+            (
+                json!({ "ebay": { "gameName": "a", "game": "b" } }),
+                "marketplaceFacts.ebay has an unknown field.",
+            ),
+            (json!({ "ebay": {} }), text),
+            (json!({ "ebay": { "gameName": 1 } }), text),
+            (named(" \u{feff}"), size),
+            (named(&"a".repeat(81)), size),
+            (named(&"\u{1f409}".repeat(41)), size),
+        ] {
+            assert_eq!(facts(&given), Err(Refused(told.into())), "{given}");
+        }
     }
 
     #[test]
