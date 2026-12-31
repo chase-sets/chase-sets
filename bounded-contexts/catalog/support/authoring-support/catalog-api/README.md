@@ -103,7 +103,7 @@ tells how ready each provider is, and whatever plans, starts or counts a batch o
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
 start of an import or of a sync and what either would do, the generation of merge candidates, the
 options of providers and the pages of the workbench. Of a profile version it includes making one from
-nothing, the page it is edited on, trying it out and activating it.
+nothing and activating it.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -252,9 +252,11 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
    and `optionIds`. `canonicalDimensionOrder` is a list of Dimension ids. `displayOrder` is a whole
    number of 32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
 4. A revision that leaves out `description` keeps a Component's, and empties that of any other kind.
-   One that names no `displayOrder` keeps the Category's. A Category is not its own parent, and its
-   parent is not below it. What each one is under is read from the streams, so two changes made at
-   the same moment do not see each other and can still close a loop.
+   One that names no `displayOrder` or no `marketplaceFacts` keeps the Category's, and `{}` empties
+   the latter. They are an object with nothing but `ebay`, which holds nothing but `gameName`, a text
+   of 1 to 80 UTF-16 units once trimmed. A Category is not its own parent, and its parent is not
+   below it. What each one is under is read from the streams, so two changes made at the same moment
+   do not see each other and can still close a loop.
 5. A Blueprint in use only takes `fields` that make a Field optional and change nothing else, and
    `dimensions` that allow more Options of its Dimensions and change nothing else. It is published
    once its order names each of its Dimensions and each allows an Option. One published before that

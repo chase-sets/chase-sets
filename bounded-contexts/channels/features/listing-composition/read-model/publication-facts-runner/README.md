@@ -6,7 +6,7 @@ channel listings, and its own publication state.
 
 | Group | Source | Version | Tables |
 | --- | --- | --- | --- |
-| `channel-catalog-publication-facts` | Catalog | 1 | item categories, external product references, external Catalog item references |
+| `channel-catalog-publication-facts` | Catalog | 2 | item categories, eBay's name for a category's game, external product references, external Catalog item references |
 | `channel-inventory-publication-facts` | Inventory | 2 | items, holds, channel stock allocations |
 | `channel-marketplace-publication-facts` | Marketplace | 1 | listings, seller availability |
 | `channel-owned-publication-state` | Channels | 1 | connections, publication and shipped message settings, mappings, Listing Links, reconciliation runs, publication operations |
@@ -35,7 +35,11 @@ node-postgres sends.
   kept rows writes nothing older and adds no quantity twice. A proposed mapping
   and a publication operation are kept only when their key is new.
 - The subscriptions filter by event type, not by stream prefix.
-- A Catalog fact outside a `catalog.item-` stream, a null selected option and
+- A category fact without the `marketplaceFacts` member leaves the category's
+  eBay game name as it is. One with it sets the name, or clears it where the
+  member holds no text for it.
+- A Catalog item fact outside a `catalog.item-` stream, a category revision
+  outside a `catalog.category-` stream, a null selected option and
   a certification number that is not a non-empty string throw in the
   incumbent and quarantine the stream, as here. So do absent or
   null settings, an absent or null shipped message or outcome, a null mapping
@@ -49,9 +53,10 @@ node-postgres sends.
 - A payload that is not an object stalls the group without writing, as the
   incumbent's page read refuses it itself.
 - An array or object where the incumbent binds a scalar stalls the group
-  without writing. The incumbent binds node-postgres's text for one, which no
-  current producer writes. Handing the group back to the incumbent passes the
-  fact.
+  without writing, the id of a created category included. The incumbent binds
+  a text of it: `String`'s for that id, node-postgres's for the others. No
+  current producer writes one. Handing the group back to the incumbent passes
+  the fact.
 
 ## Evidence and cutover
 

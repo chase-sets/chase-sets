@@ -65,32 +65,20 @@
     },
     {
       "type": "timeseries",
-      "title": "Primary journey events",
+      "title": "Import and promotion results",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "sum by (event, provider, read_model_freshness) (increase(chase_sets_catalog_control_plane_events_total{event=~\"catalog_control_plane.primary_workbench_viewed|catalog_control_plane.provider_scope_selected|catalog_control_plane.import_started|catalog_control_plane.import_completed|catalog_control_plane.import_failed|catalog_control_plane.observation_review_opened|catalog_control_plane.promotion_preview_opened|catalog_control_plane.promotion_completed|catalog_control_plane.promotion_failed\"}[1h]))",
+          "expr": "sum by (event, provider, read_model_freshness) (increase(chase_sets_catalog_control_plane_events_total{event=~\"catalog_control_plane.import_completed|catalog_control_plane.import_failed|catalog_control_plane.promotion_completed|catalog_control_plane.promotion_failed\"}[1h]))",
           "legendFormat": "{{event}} {{provider}} {{read_model_freshness}}"
         }
       ]
     },
     {
       "type": "timeseries",
-      "title": "Blockers and supporting detours",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "sum by (event, blocker_category, detour_target, detour_outcome) (increase(chase_sets_catalog_control_plane_events_total{event=~\"catalog_control_plane.blocker_hit|catalog_control_plane.supporting_workflow_detour_opened|catalog_control_plane.returned_to_primary_path\"}[1h]))",
-          "legendFormat": "{{event}} {{blocker_category}} {{detour_target}} {{detour_outcome}}"
-        }
-      ]
-    },
-    {
-      "type": "timeseries",
       "title": "Read-model freshness mix",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
@@ -102,7 +90,7 @@
     {
       "type": "logs",
       "title": "Catalog control-plane logs",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "Loki" },

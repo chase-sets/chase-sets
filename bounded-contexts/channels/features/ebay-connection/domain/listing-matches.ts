@@ -207,6 +207,8 @@ export function matchEbayListings(
   // A listing the Inventory API already reports is not also a legacy listing.
   const listed = new Set(offers.map((o) => o.listingId));
   const legacy = census.status === "complete" ? census.listings.filter((l) => !listed.has(l.listingId)) : [];
+  // The Inventory API can leave out a title, or give one that can't be shown. The search's is only shown in its place.
+  const titles = new Map(census.status === "complete" ? census.listings.map((l) => [l.listingId, l.title]) : []);
   const adopted = new Set(
     (prior?.adopted ?? []).filter((id) => listed.has(id) || legacy.some((l) => l.listingId === id)),
   );
@@ -237,7 +239,7 @@ export function matchEbayListings(
   const dismissed: string[] = [];
   const rows = offers.map((offer) => {
     const base = {
-      title: offer.title,
+      title: offer.title ?? titles.get(offer.listingId) ?? null,
       quantity: offer.quantity,
       priceUsd: offer.priceUsd,
       certificate: offer.certificate,

@@ -199,9 +199,6 @@ const PROMOTION_ROUTES: &str = include_str!(
 const IMPORT_ROUTES: &str = include_str!(
     "../../../../features/source-observations/api/route-modules/integration-job-routes.ts"
 );
-const TELEMETRY_ROUTES: &str = include_str!(
-    "../../../../features/source-observations/api/route-modules/control-plane-telemetry-routes.ts"
-);
 const WORKBENCH_ROUTES: &str = include_str!(
     "../../../../features/source-observations/api/route-modules/primary-workbench-surface-routes.ts"
 );
@@ -467,14 +464,14 @@ fn the_typescript_is_the_one_this_follows() {
             CATEGORIES,
             "export const initialCategoryState:",
             "\n};",
-            0xa9c5_28bb_692d_fd94,
+            0xca47_4620_fd65_c7c6,
         ),
-        (CATEGORIES, "const INT32_MIN", "", 0x39d5_6ee4_0cb4_a3bd),
+        (CATEGORIES, "const INT32_MIN", "", 0x0dbe_4ef1_7314_bfc3),
         (
             CATEGORY_ROUTES,
             "export function categoryRoutes(",
             "",
-            0xb7b6_8185_49ae_6721,
+            0x88c3_7112_4d8d_668d,
         ),
         (
             CATEGORY_RUNTIME,
@@ -1374,7 +1371,7 @@ fn the_typescript_is_the_one_this_follows() {
             OBSERVATION_ACCESS,
             "export const catalogIntegrationControlPlaneActionPolicies =",
             "",
-            0x6934_356f_caae_a621,
+            0x447a_4f92_33c6_83e5,
         ),
         (
             OBSERVATION_QUERIES,
@@ -2548,14 +2545,13 @@ const FEATURES: [(&str, &str, &str); 17] = [
 ];
 
 /// What the routes of source observations are put together from.
-const OBSERVATION_PARTS: [(&str, &str); 9] = [
+const OBSERVATION_PARTS: [(&str, &str); 8] = [
     ("providerOptionRoutes", OPTION_ROUTES),
     ("providerProfileRoutes", PROFILE_ROUTES),
     ("promotionReviewRoutes", PROMOTION_ROUTES),
     ("bulkReviewJobRoutes", BULK_JOB_ROUTES),
     ("integrationJobRoutes", IMPORT_ROUTES),
     ("catalogMergeCandidateRoutes", CANDIDATE_ROUTES),
-    ("controlPlaneTelemetryRoutes", TELEMETRY_ROUTES),
     ("primaryWorkbenchSurfaceRoutes", WORKBENCH_ROUTES),
     (
         "sourceObservationReadReviewRoutes",
@@ -2565,11 +2561,9 @@ const OBSERVATION_PARTS: [(&str, &str); 9] = [
 
 /// The reads of source observations that are left: what asks a provider or a setting of the API, and
 /// the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 9] = [
-    "/integration-scopes",
+const OBSERVATION_READS_LEFT: [&str; 7] = [
     "/integration-options",
     "/integration-control-plane/readiness",
-    "/provider-profiles/{providerKey}/{profileVersion}/authoring",
     "/workbench-surfaces/daily/import-preview",
     "/workbench-surfaces/daily/source-options",
     "/workbench-surfaces/{surface}",
@@ -2578,25 +2572,16 @@ const OBSERVATION_READS_LEFT: [&str; 9] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 14] = [
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 8] = [
     ("POST", "/{id}/promote"),
-    ("POST", "/bulk-promote"),
     ("POST", "/bulk-promote/jobs"),
     ("POST", "/bulk-promote/preview"),
-    ("POST", "/catalog-sync-scope/preview"),
     ("POST", "/catalog-sync-scope/runs"),
-    ("POST", "/control-plane-events"),
     ("POST", "/integration-jobs"),
-    ("POST", "/integration-jobs/preview"),
     ("POST", "/merge-candidates/generate"),
-    ("POST", "/provider-profiles"),
     (
         "POST",
         "/provider-profiles/{providerKey}/{profileVersion}/activate",
-    ),
-    (
-        "POST",
-        "/provider-profiles/{providerKey}/{profileVersion}/dry-run",
     ),
     ("POST", "/reapply"),
 ];
@@ -2619,7 +2604,7 @@ const LEFT: [(&str, &str); 4] = [
 ];
 
 /// What is left of the batches of sets: whatever plans one or counts what it would cost.
-const BATCHES_LEFT: [(&str, &str); 16] = [
+const BATCHES_LEFT: [(&str, &str); 14] = [
     ("POST", "/count-capture/baseline"),
     ("POST", "/count-capture/initial-notice"),
     ("POST", "/count-capture/usage"),
@@ -2630,11 +2615,9 @@ const BATCHES_LEFT: [(&str, &str); 16] = [
     ("POST", "/count-capture/pre-confirm"),
     ("POST", "/counts/quote"),
     ("POST", "/counts/acquire"),
-    ("GET", "/counts/spend"),
     ("GET", "/counts/quote/{quoteId}"),
     ("POST", "/resolve-held-sets"),
     ("POST", "/preview"),
-    ("POST", "/diagnostics/no-provider-send"),
     ("POST", "/confirm"),
 ];
 
