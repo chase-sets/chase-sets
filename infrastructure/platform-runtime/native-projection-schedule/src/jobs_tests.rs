@@ -10,12 +10,12 @@ const JOBS: [&str; 10] = [
 #[tokio::test(start_paused = true)]
 async fn after_a_job_a_group_that_waits_goes_before_the_other_jobs() {
     let mut asks: Vec<_> = JOBS.iter().map(|job| (*job, 0, 1)).collect();
-    // Both ask while the first job runs, and the second one again after its turn.
-    asks.extend([("cart", 0, 1), ("search", 0, 1), ("cart", 5, 1)]);
+    // Both ask while the first job runs, and the first one again while the third job does.
+    asks.extend([("cart", 0, 1), ("search", 0, 1), ("cart", 4, 1)]);
     assert_eq!(
         order(&asks).await,
         [
-            "job:0", "cart", "job:1", "search", "job:2", // Second 5.
+            "job:0", "cart", "job:1", "search", "job:2", // From second 4.
             "cart", "job:3", "job:4", "job:5", "job:6", "job:7", "job:8", "job:9",
         ]
     );
@@ -81,6 +81,10 @@ async fn jobs_that_wait_hold_no_lease_and_all_end_when_the_host_stops() {
     assert_eq!(ran, Admitted::Ran(()));
     let ended = (Admitted::Stopped, Duration::from_secs(12));
     let (a, b, c, d, e, f, g, h, i, j) = waited;
-    assert!([a, b, c, d, e, f, g, h, i, j].iter().all(|one| *one == ended));
+    assert!(
+        [a, b, c, d, e, f, g, h, i, j]
+            .iter()
+            .all(|one| *one == ended)
+    );
     assert!(!leases.held.get());
 }

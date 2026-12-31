@@ -242,7 +242,10 @@ impl Places {
             return Next::Behind;
         }
         // The schedule asks for the groups in their order, so while one waits no earlier will.
-        let asks = state.waiting.values().any(|asked| *asked == Asked::Schedule);
+        let asks = state
+            .waiting
+            .values()
+            .any(|asked| *asked == Asked::Schedule);
         let again = state.after_job && waiter.asked == Asked::Job;
         if !asks && state.coming.values().any(|place| again || *place < at.0) {
             return Next::HeldBack;

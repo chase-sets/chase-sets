@@ -349,8 +349,8 @@ impl<'a, L: Leases> Admission<'a, L> {
 #[path = "beside_tests.rs"]
 mod beside_tests;
 #[cfg(test)]
-#[path = "admission_tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "jobs_tests.rs"]
 mod jobs_tests;
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod tests;
