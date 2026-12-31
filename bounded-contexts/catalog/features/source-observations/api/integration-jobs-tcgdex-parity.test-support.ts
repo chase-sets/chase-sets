@@ -177,8 +177,7 @@ const corrected: Readonly<Record<string, readonly JsonObject[]>> = {
   ],
   svp: [unrated("048", 172), unrated("207", 187)],
 };
-const numbered = (set: string) =>
-  (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
+const numbered = (set: string) => (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
 
 /** A set in another language, and what English has at the same ids. */
 function translated(language: string): Record<string, Reply> {
