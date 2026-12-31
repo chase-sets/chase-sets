@@ -100,8 +100,6 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/wallet-adjustments/{adjustmentId}/reverse",
     "POST /api/settlement/wallet/negative-balances/evaluate-collections",
     "POST /api/settlement/wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
-    "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
-    "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
     "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
     "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
     "PUT /api/marketplace/admin/postage-policies/{id}",
