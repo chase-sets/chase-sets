@@ -7,6 +7,7 @@ use crate::{
     discovery::{Destination, Refusal, Surface},
     product::{Product, is_plain},
 };
+use chase_sets_api_mounts::coerce;
 use chase_sets_event_store::{DbError, Param, Row, Session, Type, column, create_id};
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -67,7 +68,7 @@ pub struct Guest {
 impl Guest {
     /// `readAnonymousOwnerId`. None for a header that is missing or names no guest.
     pub fn named(header: Option<String>) -> Option<Self> {
-        let id = header.filter(|id| is_plain(id) && id.starts_with("anon_"))?;
+        let id = header.filter(|id| is_plain(id) && coerce::is_guest(id))?;
         let told = js::stringify(&json!(["collections.anonymous-owner.v1", id]));
         Some(Self {
             fingerprint: digest("sha256:v1:", &told),
@@ -427,6 +428,7 @@ mod tests {
             None,
             Some(""),
             Some("usr_1"),
+            Some("anon_"),
             Some(" anon_1"),
             Some("anon_1\u{a0}"),
         ] {

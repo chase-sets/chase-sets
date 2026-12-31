@@ -21,7 +21,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/route.ts",
             include_str!("../../route.ts"),
-            0x290b_c065_0da0_2c33,
+            0x2d09_3841_172f_e604,
         ),
         (
             "saved-lists/api/query-route.ts",
@@ -41,12 +41,12 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/discovery-runtime.ts",
             include_str!("../../discovery-runtime.ts"),
-            0x26da_fc67_b929_79ce,
+            0xd569_0f6a_27cb_a505,
         ),
         (
             "saved-lists/api/recovery-runtime.ts",
             include_str!("../../recovery-runtime.ts"),
-            0x90b8_adfa_3fff_0417,
+            0x4b93_56bd_02bf_6f76,
         ),
         (
             "saved-lists/api/account-access.ts",
