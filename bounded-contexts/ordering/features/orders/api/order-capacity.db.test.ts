@@ -757,6 +757,132 @@ describeDb("ordering seller order capacity db", () => {
     expect(await snapshot()).toEqual(finished);
   });
 
+  /** Leaves what a checkout reserved behind, as a process does that stops before it saves the orders. */
+  async function stopCreation(checkoutSessionId: string, listingIds?: string[]) {
+    const db = stopAtOrder(1);
+    await expect(
+      runtime(createPostgresEventStore({ pool: db }), db).createOrdersFromCheckout(
+        checkout(checkoutSessionId, listingIds),
+        context,
+      ),
+    ).rejects.toThrow();
+  }
+
+  it("releases what a stopped creation reserved when its buyer never tries again", async () => {
+    await supply();
+    await supply("lst_b");
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    await stopCreation("chk_stopped", ["lst_a", "lst_b"]);
+    const stopped = await snapshot();
+    expect(stopped.capacity).toHaveLength(2);
+    expect(stopped.purchase).toHaveLength(2);
+
+    // Old enough for a retry, and too soon for this.
+    await pools.ordering.query(
+      "UPDATE ordering_order_source_claims SET updated_at = clock_timestamp() - interval '4 minutes'",
+    );
+    const none = { checked: 0, released: 0, kept: 0, failed: 0 };
+    await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
+    expect(await snapshot()).toEqual(stopped);
+
+    await ageSourceClaims();
+    const passes = await Promise.all([
+      runtime().releaseInterruptedOrderCreations({}, context),
+      runtime().releaseInterruptedOrderCreations({}, context),
+    ]);
+    expect(passes.map(({ failed }) => failed)).toEqual([0, 0]);
+    const unused = expect.objectContaining({ day_quantity: 0, customer_account_quantity: 0 });
+    expect(await snapshot()).toEqual({ orders: [], sources: [], capacity: [], purchase: [], usage: [unused, unused] });
+    for (const seller of ["acc_lst_a", "acc_lst_b"])
+      expect(await signalTypes(store, seller)).toEqual([
+        "ordering.seller-capacity.reached",
+        "ordering.seller-capacity.cleared",
+      ]);
+    await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
+
+    const other = { ...checkout("chk_other"), buyerAccountId: "acc_other" as AccountId };
+    expect((await runtime().createOrdersFromCheckout(other, context)).orderIds).toHaveLength(1);
+    const late = checkout("chk_stopped", ["lst_b"]);
+    expect((await runtime().createOrdersFromCheckout(late, context)).orderIds).toHaveLength(1);
+  });
+
+  it("releases nothing of a creation that still runs or that saved its orders", async () => {
+    await supply();
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    let entered!: () => void;
+    let resume!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const resumed = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const slow = {
+      ...store,
+      appendToStreamInTransaction: async (client: PgQueryable, input: Parameters<EventStore["appendToStream"]>[0]) => {
+        if (input.streamId.startsWith("ordering.order-")) {
+          entered();
+          await resumed;
+        } else await ageSourceClaims(client);
+        return store.appendToStreamInTransaction(client, input);
+      },
+    };
+    const kept = { checked: 1, released: 0, kept: 1, failed: 0 };
+    const pending = runtime(slow).createOrdersFromCheckout(checkout(), context);
+    await waiting;
+    try {
+      const before = await snapshot();
+      expect(before.capacity).toHaveLength(1);
+      await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(kept);
+      expect(await snapshot()).toEqual(before);
+    } finally {
+      resume();
+    }
+    expect((await pending).orderIds).toHaveLength(1);
+    const created = await snapshot();
+    expect(created.sources).toEqual([expect.objectContaining({ status: "created" })]);
+    await ageSourceClaims();
+    await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toMatchObject({ checked: 0 });
+
+    // Older code saved the orders before it finished the claim.
+    await pools.ordering.query("UPDATE ordering_order_source_claims SET status = 'pending'");
+    await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(kept);
+    expect(await snapshot()).toEqual({ ...created, sources: [{ ...created.sources[0]!, status: "pending" }] });
+  });
+
+  it("goes on after a stopped creation that cannot be released, and finishes it later", async () => {
+    for (const listingId of ["lst_a", "lst_b"]) {
+      await supply(listingId);
+      await stopCreation(`chk_${listingId}`, [listingId]);
+    }
+    await ageSourceClaims();
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    const failing = runtime({
+      ...store,
+      appendToStreamInTransaction: async (client: PgQueryable, input: Parameters<EventStore["appendToStream"]>[0]) => {
+        if (input.streamId === "ordering.seller-capacity-acc_lst_a") throw new Error("signal failed");
+        return store.appendToStreamInTransaction(client, input);
+      },
+    });
+    const one = { checked: 1, released: 0, kept: 0, failed: 0 };
+    await expect(failing.releaseInterruptedOrderCreations({ limit: 1 }, context)).resolves.toEqual({
+      ...one,
+      failed: 1,
+    });
+    await ageSourceClaims();
+    await expect(failing.releaseInterruptedOrderCreations({ limit: 1 }, context)).resolves.toEqual({
+      ...one,
+      released: 1,
+    });
+    expect((await snapshot()).sources).toEqual([
+      expect.objectContaining({ source_reference_id: "chk_lst_a", status: "compensating" }),
+    ]);
+
+    await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual({ ...one, released: 1 });
+    expect(await snapshot()).toMatchObject({ orders: [], sources: [], capacity: [], purchase: [] });
+    expect((await signalTypes(store)).at(-1)).toBe("ordering.seller-capacity.cleared");
+  });
+
   it.each([
     ["purchase limits", 1, 0, 0],
     ["seller capacity", 2, 1, 0],
