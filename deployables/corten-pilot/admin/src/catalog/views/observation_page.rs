@@ -100,7 +100,7 @@ pub fn observation_page<'a>(
                         <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
                             <p>{p.integrations_promote_one_under_way()}</p>
                             if let Some(again) = &again {
-                                <a class={small::outline()} href={again}>{p.integrations_promote_one_check()}</a>
+                                <p><a class={small::outline()} href={again}>{p.integrations_promote_one_check()}</a></p>
                             }
                         </Alert>
                     }

@@ -441,13 +441,15 @@ async function promotes(browser, width, theme, scripted) {
   await page.waitForURL("**/obs_product?*job=job_queued*");
   await expect(page.getByText("This observation is being promoted.")).toBeInViewport({ ratio: 1 });
   await expect(promote).toHaveCount(0);
+  const again = page.getByRole("link", { name: "Check again" });
+  assert.ok((await again.boundingBox()).width < 200, "the link is as wide as its words");
   await picture("started");
   // With a script the answer is a patch of the page, not a new one.
-  const [again] = await Promise.all([
+  const [answered] = await Promise.all([
     page.waitForResponse((answer) => new URL(answer.url()).searchParams.get("job") === "job_queued"),
-    page.getByRole("link", { name: "Check again" }).click(),
+    again.click(),
   ]);
-  assert.equal(again.status(), 200);
+  assert.equal(answered.status(), 200);
   await expect(page.getByText("This observation is being promoted.")).toBeVisible();
   await context.close();
   console.log("Promoted from its page:", width, theme, scripted ? "with a script" : "without a script");
