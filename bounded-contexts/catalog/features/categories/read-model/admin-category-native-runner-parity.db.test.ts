@@ -257,7 +257,7 @@ async function rows(db: PgQueryable) {
   const page = async (table: string) =>
     (
       await db.query(
-        `SELECT category_id,key,name_i18n::text AS name_i18n,name,description_i18n::text AS description_i18n,description,status,parent_category_id,parent_category::text AS parent_category,display_order,updated_at::text AS updated_at FROM ${table} ORDER BY category_id`,
+        `SELECT category_id,key,name_i18n::text AS name_i18n,name,description_i18n::text AS description_i18n,description,status,parent_category_id,parent_category::text AS parent_category,display_order,marketplace_facts::text AS marketplace_facts,updated_at::text AS updated_at FROM ${table} ORDER BY category_id`,
       )
     ).rows;
   return {
@@ -584,6 +584,34 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
+        // What is said of a category for marketplaces: named and then left alone,
+        // cleared, and in shapes no command writes. The replays below go over them.
+        const game = { ebay: { gameName: "Flesh and Blood" } };
+        await create("m_named", { marketplaceFacts: game });
+        await revise("m_named", { displayOrder: 4 });
+        await create("m_cleared", { marketplaceFacts: game });
+        await revise("m_cleared", { marketplaceFacts: {} });
+        await create("m_none");
+        await create("m_odd", { marketplaceFacts: ["x", { a: null }] });
+        await create("m_null", { marketplaceFacts: game });
+        await revise("m_null", { marketplaceFacts: null });
+        await sources();
+        note("m", await probe());
+        await ts();
+        await parity();
+        expect(
+          (await rows(native)).detail
+            .filter((r) => String(r.category_id).startsWith("m_"))
+            .map((r) => [r.category_id, r.marketplace_facts]),
+        ).toEqual([
+          ["m_cleared", "{}"],
+          ["m_named", '{"ebay": {"gameName": "Flesh and Blood"}}'],
+          ["m_none", "{}"],
+          ["m_null", "{}"],
+          ["m_odd", '["x", {"a": null}]'],
+        ]);
+        console.info("m: the pages show the category's marketplace facts");
+
         // A lost recovery marker makes the native step replay every fact over
         // the kept rows (the group owns no tables), which restores a page row
         // changed out of band from its category, as the incumbent's sync does.
@@ -709,19 +737,20 @@ const RECEIPTS = [
   "w-resume-incumbent=processed 1",
   "b-incumbent=1",
   "b-native=applied 14 1",
+  "m=applied 22 8",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 14 0",
+  "f-after=applied 22 0",
   "g-steps=reset,completed",
-  "g-after=applied 14 0",
+  "g-after=applied 22 0",
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 15 0",
+  "c-resume=applied 23 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 16 0",
+  "o-resume=applied 24 0",
   "e-steps=reset,recovery database error",
   "e-incumbent=completed",
   "e-incumbent=completed",

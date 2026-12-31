@@ -229,6 +229,10 @@ fn the_statements_and_bindings_are_the_incumbent_text() {
             "\n    [catalogItemId(event), data.categoryId, assigned, event.timing.recordedAt, event.streamVersion],\n".to_owned(),
         ),
         (
+            CATEGORY_FACT_SQL,
+            "\n    [\n      categoryId,\n      typeof gameName === \"string\" ? gameName : null,\n      event.timing.recordedAt,\n      event.streamVersion,\n      hasMarketplaceFacts,\n    ],\n  );\n}\n".to_owned(),
+        ),
+        (
             PRODUCT_REFERENCE_SQL,
             block("data.providerKey|data.externalKey|catalogItemId(event)|JSON.stringify(selectedOptions)|deriveChannelSelectedOptionKey(selectedOptions)|linkState"),
         ),
@@ -256,6 +260,9 @@ fn the_statements_and_bindings_are_the_incumbent_text() {
 #[test]
 fn the_dispatch_and_helpers_are_the_incumbent_text() {
     for pinned in [
+        "    \"catalog.category.created\": async (event) => projectCategoryFact(db, event, true),\n    \"catalog.category.revised\": async (event) => projectCategoryFact(db, event, false),\n",
+        "const CATALOG_CATEGORY_STREAM_PREFIX = \"catalog.category-\";\n",
+        "  const categoryId = created\n    ? String(record(event.data).categoryId)\n    : extractIdFromStreamId(event.streamId, CATALOG_CATEGORY_STREAM_PREFIX);\n  const data = record(event.data);\n  const hasMarketplaceFacts = Object.prototype.hasOwnProperty.call(data, \"marketplaceFacts\");\n  const facts = data.marketplaceFacts;\n  const ebay =\n    facts && typeof facts === \"object\" && !Array.isArray(facts) ? (facts as Record<string, unknown>).ebay : null;\n  const gameName =\n    ebay && typeof ebay === \"object\" && !Array.isArray(ebay) ? (ebay as Record<string, unknown>).gameName : null;\n",
         "    \"marketplace.listing.created\": async (event) => projectListingCreated(db, event),\n    \"marketplace.listing.price-updated\": async (event) => projectListingPrice(db, event),\n    \"marketplace.listing.quantity-cap-updated\": async (event) => projectListingQuantity(db, event),\n    \"marketplace.listing.certification-number-set\": async (event) => projectListingCertificationNumber(db, event),\n    \"marketplace.listing.published\": async (event) => projectListingStatus(db, event, \"active\", null),\n    \"marketplace.listing.paused\": async (event) =>\n      projectListingStatus(db, event, \"paused\", textOrNull(record(event.data).reason)),\n    \"marketplace.listing.auto-unlisted\": async (event) => projectListingStatus(db, event, \"auto-unlisted\", null),\n    // Removed by an operator rather than by reports: channels treat both as taken down.\n    \"marketplace.listing.operator-unlisted\": async (event) => projectListingStatus(db, event, \"auto-unlisted\", null),\n    \"marketplace.listing.withdrawn\": async (event) => projectListingStatus(db, event, \"withdrawn\", null),\n    \"marketplace.seller-listing-availability.disabled\": async (event) => projectAvailability(db, event, \"unavailable\"),\n    \"marketplace.seller-listing-availability.enabled\": async (event) => projectAvailability(db, event, \"available\"),\n  };\n",
         "    \"catalog.catalog-item.category-assigned\": async (event) => projectCategory(db, event, true),\n    \"catalog.catalog-item.category-removed\": async (event) => projectCategory(db, event, false),\n    \"catalog.catalog-item.external-product-reference-linked\": async (event) =>\n      projectProductReference(db, event, \"linked\"),\n    \"catalog.catalog-item.external-product-reference-unlinked\": async (event) =>\n      projectProductReference(db, event, \"unlinked\"),\n    \"catalog.catalog-item.external-catalog-item-reference-linked\": async (event) =>\n      projectCatalogReference(db, event, \"linked\"),\n    \"catalog.catalog-item.external-catalog-item-reference-unlinked\": async (event) =>\n      projectCatalogReference(db, event, \"unlinked\"),\n  };\n",
         "    \"inventory.channel-stock-allocation.set\": async (event) => projectChannelInventoryAllocationFact(db, event),\n    \"inventory.item.created\": async (event) => {\n",
@@ -343,6 +350,64 @@ fn a_catalog_fact_binds_its_item_and_reference() {
             )
         );
     }
+}
+
+#[test]
+fn a_category_fact_binds_the_name_ebay_has_for_its_game() {
+    let on = |stream: &str, kind: &str, payload| {
+        let planned = plan(Group::Catalog, &fact_on(stream, kind, payload));
+        planned.map(|planned| {
+            let [Statement { sql, values }] = <[Statement; 1]>::try_from(planned).unwrap();
+            assert_eq!(sql, CATEGORY_FACT_SQL);
+            assert_eq!(values[2..4], [s(AT), s("4")]);
+            [values[0].clone(), values[1].clone(), values[4].clone()]
+        })
+    };
+    let created = |payload| {
+        on(
+            "catalog.category-ctg_1",
+            "catalog.category.created",
+            payload,
+        )
+    };
+    let revised = |payload| {
+        on(
+            "catalog.category-ctg_1",
+            "catalog.category.revised",
+            payload,
+        )
+    };
+    for (facts, game) in [
+        (json!({"ebay": {"gameName": " Lorcana "}}), s(" Lorcana ")),
+        (json!({"ebay": {"gameName": ""}}), s("")),
+        (json!({"ebay": {"gameName": 7}}), None),
+        (json!({"ebay": {}}), None),
+        (json!({"ebay": ["gameName"]}), None),
+        (json!({"ebay": null}), None),
+        (json!({}), None),
+        (json!([{"ebay": {"gameName": "Lorcana"}}]), None),
+        (json!("ebay"), None),
+        (Value::Null, None),
+    ] {
+        let payload = json!({"categoryId": "ctg_2", "marketplaceFacts": facts});
+        let bound = |id: &str| Ok([s(id), game.clone(), s("true")]);
+        assert_eq!(created(payload.clone()), bound("ctg_2"));
+        assert_eq!(revised(payload), bound("ctg_1"));
+    }
+    // A fact that says nothing of marketplaces leaves the name there is.
+    for (payload, id) in [
+        (json!({"categoryId": 7}), "7"),
+        (json!({"categoryId": null}), "null"),
+        (json!({}), "undefined"),
+    ] {
+        assert_eq!(created(payload.clone()), Ok([s(id), None, s("false")]));
+        assert_eq!(revised(payload), Ok([s("ctg_1"), None, s("false")]));
+    }
+    let elsewhere = |kind| on("catalog.item-ctg_1", kind, json!({"categoryId": "ctg_2"}));
+    assert!(elsewhere("catalog.category.created").is_ok());
+    assert_eq!(elsewhere("catalog.category.revised"), Err(Stop::Poison));
+    let array = json!({"categoryId": ["ctg_2"]});
+    assert_eq!(created(array), Err(Stop::Coercion("categoryId")));
 }
 
 #[test]
