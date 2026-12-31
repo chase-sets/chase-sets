@@ -18,7 +18,7 @@ use chase_sets_api_mounts::{
     Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_easypost::{EasyPost, Mode};
-use chase_sets_event_store::{Pool, Trace};
+use chase_sets_event_store::{Pool, Trace, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
@@ -293,6 +293,11 @@ impl Routes {
         }
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
         if rule.method != Method::GET {
+            // The TypeScript API may take the request as long as nothing is stored. That it then asks about the
+            // address again does no harm.
+            if [ADDRESSES, PLACE].contains(&rule.path) {
+                changes_only_databases();
+            }
             let action = takes_a_key(rule.path).filter(|_| call.headers.contains_key(KEYED));
             if let Some(action) = action {
                 return self.change(action, call, &acting).await;

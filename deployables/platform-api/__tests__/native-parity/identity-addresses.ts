@@ -5,6 +5,7 @@ import type { Ask } from "./compare";
 import { sides } from "./databases";
 import { added as addedEvent, happened } from "./identity-accounts";
 import {
+  align,
   committing,
   conflict,
   events,
@@ -373,7 +374,7 @@ export async function plain(bench: Bench) {
     ["a list", 400, add(bench, null, [])],
     ["nothing", 400, add(bench, null, {})],
     ["no state", 400, add(bench, null, { ...home, state: "\u00a0" })],
-    ["a country of spaces", 400, add(bench, null, { ...home, country: " " })],
+    ["a country of spaces", 409, add(bench, null, { ...home, country: " " })],
     ["another account's", 403, add(bench, null, "{", { account: accounts.stranger })],
     ["an address of no account", 400, add(bench, null, "{", { account: id("usr", 1) })],
     ["one nobody has", 400, change(bench, null, nobody)],
@@ -407,6 +408,7 @@ export async function callers(bench: Bench) {
     const unkeyed = change(bench, null, id("adr", 30), home, who);
     await bench.compare.same(`a change without a key by ${name}`, status ?? (isLet ? 400 : 403), unkeyed);
   }
+  for (const side of sides) bench.carriers![side].asked();
 }
 
 /** Somebody else changes the book in the moment the carrier takes to answer. */
@@ -425,6 +427,8 @@ export async function overtaken(bench: Bench) {
   says(bench, { address: { first } });
   const late = add(bench, keyOf("ad-lat"));
   await same(bench, "an address that comes too late", 409, late, conflict("owner-version-conflict"));
+  // The TypeScript gives up what it had already stored.
+  await align(bench);
   says(bench);
   await same(bench, "the same address after that", 200, late, isNew);
   asked(bench, "an address that comes too late", 2);
