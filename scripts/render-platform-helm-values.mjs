@@ -674,7 +674,6 @@ export const nativeApiStagingExcept = [
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
-  "marketplace:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
