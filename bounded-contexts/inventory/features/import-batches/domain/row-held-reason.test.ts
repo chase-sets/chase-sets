@@ -19,6 +19,7 @@ describe("an import row's held reason", () => {
       "not-found-on-channel",
       "ignored",
       "matching",
+      "not-read",
     ];
     for (const hold of review) expect(importRowHeldReason(hold)).toBe("tcgplayer_listing_review");
     // Corrected on the row, so it stays an ordinary row error.

@@ -121,5 +121,6 @@ fn link(row: &Row) -> Result<Link, Error> {
         product: column(row, "product_id")?,
         choices: choices.as_ref().map(read_choices).unwrap_or_default(),
         readable: column::<Option<bool>>(row, "readable")? != Some(false),
+        unread: column(row, "unread")?,
     })
 }

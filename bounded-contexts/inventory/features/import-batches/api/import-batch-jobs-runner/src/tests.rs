@@ -202,8 +202,8 @@ fn the_rules_are_the_incumbent_text() {
             "export async function lockConnectorShadows",
             0x6d66_daa5_ca27_b267,
         ),
-        (GATE, "", "", 0xdd9d_c109_3a17_1b6f),
-        (COPY, "", "", 0xce2a_f9d8_4e5b_8d91),
+        (GATE, "", "", 0xb990_20a2_9e18_ca39),
+        (COPY, "", "", 0x19b9_2879_8118_64b6),
         (CARD, "", "", 0x89fe_755d_5c63_2644),
         (
             LINKS,
@@ -285,6 +285,9 @@ fn a_query_is_the_incumbent_one() {
     ] {
         assert!(flat(text).contains(&flat(sql)), "{sql}");
     }
+    // `isUnreadChannelSku`, whose number `COPY` holds.
+    let unread = "(state = 'matching' AND facts IS NULL AND attempts >= 8) AS unread";
+    assert!(statements::LINKS.contains(unread));
     // The incumbent puts these together from parts, so its whole text was hashed. Of
     // its links, all but the columns it reads.
     let links = &statements::LINKS[statements::LINKS.find("(state <> 'matching'").unwrap()..];
@@ -418,6 +421,10 @@ fn a_row_is_held_until_its_link_is_a_match() {
         readable,
         ..Link::default()
     };
+    let unread = |link| Link {
+        unread: true,
+        ..link
+    };
     for (link, reason) in [
         (
             Link {
@@ -435,6 +442,15 @@ fn a_row_is_held_until_its_link_is_a_match() {
         ),
         (link("matching", None, true), "matching"),
         (link("matching", None, false), "not-in-catalog"),
+        (unread(link("matching", None, true)), "not-read"),
+        (unread(link("matching", None, false)), "not-in-catalog"),
+        (
+            Link {
+                ignored: true,
+                ..unread(link("matching", None, true))
+            },
+            "ignored",
+        ),
         (link("needs-you", Some("choose-form"), true), "choose-form"),
         (
             link("needs-you", Some("something-new"), true),
@@ -471,8 +487,14 @@ fn a_match_admits_only_its_own_product() {
         readable: true,
         ..Link::default()
     };
-    let gate = Gate::of(&references, &[waiting]);
-    assert_eq!(refused(&gate, Some("cat_1"), Some("cat_1::")), Some(true));
+    let unread = Link {
+        unread: true,
+        ..waiting.clone()
+    };
+    for link in [waiting, unread] {
+        let gate = Gate::of(&references, &[link]);
+        assert_eq!(refused(&gate, Some("cat_1"), Some("cat_1::")), Some(true));
+    }
     assert_eq!(refused(&Gate::of(&references, &[]), None, None), None);
 }
 

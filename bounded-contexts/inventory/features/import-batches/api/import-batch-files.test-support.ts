@@ -191,6 +191,9 @@ const products: readonly (readonly [string, string, string, unknown])[] = [
   ["tcgplayer", "sku:5007", "cat_missing", []],
   // Its link is still being matched, and what the Catalog says of it can be read.
   ["tcgplayer", "sku:7008", "cat_sealed", []],
+  ["tcgplayer", "sku:7012", "cat_sealed", []],
+  ["tcgplayer", "sku:7013", "cat_sealed", []],
+  ["tcgplayer", "sku:7015", "cat_sealed", []],
   ["ebay", "listing:11001", "cat_card", near],
   ["ebay", "listing:11002", "cat_sealed", {}],
   ["ebay", "variation:12001", "cat_slab", graded],
@@ -283,6 +286,15 @@ const links: readonly (readonly [string, string, Data])[] = [
   ].map((reason, i) => [`${7031 + i}`, "excluded", { reason }] as const),
 ];
 export const linkedSkus = links.map(([sku]) => sku);
+/** Links that TCGplayer was asked about often, and the last that has nothing to ask it by. */
+const askedOften: typeof links = [
+  ["7012", "matching", { attempts: 7 }],
+  ["7013", "matching", { attempts: 8 }],
+  ["7014", "matching", { attempts: 8, facts: {} }],
+  ["7015", "matching", { attempts: 8, ignored: true }],
+  ["7016", "matching", { attempts: 8 }],
+];
+export const askedOftenSkus = askedOften.map(([sku]) => sku);
 
 /** What the rows of every case are matched to. */
 export async function stockCatalog({ insert, onBoth }: Pick<ImportJobs, "insert" | "onBoth">) {
@@ -318,7 +330,7 @@ export async function stockCatalog({ insert, onBoth }: Pick<ImportJobs, "insert"
         is_archived: storage_location_id === "loc_old",
       },
     });
-  for (const [sku_id, state, given] of links)
+  for (const [sku_id, state, given] of [...links, ...askedOften])
     await insert("inventory_channel_sku_links", {
       ...{ account_id: SELLER, provider_key: "tcgplayer", sku_id, connection_id: "conn_links", listing: {}, state },
       ...{ evidence_digest: "d".repeat(64), next_attempt_at: at, updated_at: at, ...given },
