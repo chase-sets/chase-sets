@@ -4,7 +4,7 @@
 //! that, also when it is refused.
 
 use crate::{attempts::digest_of, changes, owners::event};
-use chase_sets_api_mounts::{Acting, Answer, Body, Setting, coerce};
+use chase_sets_api_mounts::{Acting, Answer, Body, coerce};
 use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, append, append_all,
     create_id, read_recorded, read_stream,
@@ -891,6 +891,7 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: "platform-admin".into(),
             session_id: Some("ses_1".into()),
+            withheld: Vec::new(),
             grant_id: None,
             signed_in_at: Some("2026-12-28T00:00:00.000Z".into()),
             scopes: None,
