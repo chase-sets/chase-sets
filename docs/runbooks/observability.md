@@ -133,7 +133,7 @@ The platform deploy workflow defaults `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://
 
 Missing telemetry is an operations incident. Do not page customer-facing route owners until you determine whether the application signal is actually degraded or the observability pipeline is missing data. First check whether the affected service still serves traffic, then inspect the collector/backend health, then verify the deployable's `OBSERVABILITY_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_SERVICE_VERSION`, `DEPLOYMENT_ENVIRONMENT`, sampler settings, and resource attributes.
 
-Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels.
+Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels. The `route` label of the HTTP request metrics, spans and `http.request.completed` log lines is the pattern of the route that matched, with every parameter written `:id`; a request that no route matched is counted under `unmatched`.
 
 The Kubernetes collector also drops automatic-instrumentation `db.connection_string`, `db.statement`, `db.user`, `url.full`, `url.path`, `url.query`, and `user_agent.original` attributes from traces and logs before export. Use bounded `http.route`, service, deployment, and Kubernetes metadata for correlation instead.
 

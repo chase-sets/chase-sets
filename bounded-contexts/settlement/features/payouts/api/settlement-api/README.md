@@ -324,7 +324,9 @@ Of collections:
 3. A database that fails and a history nobody can read are 500, where the TypeScript answers 400 with the
    database's words. What the caller sent and the database cannot read is 400 in those words here too.
 
-Of a review hold:
+Of a review hold, whose rules are in
+[`native-payout-review-hold`](../../../wallets/api/native-payout-review-hold), with which the action on a risk alert
+places one too:
 
 1. An operator says why, in 1 to 500 characters, and may name a source. Without a reason, or with a source
    that is no text, it is 400 `validation_failed`. Who decided is kept with the event.

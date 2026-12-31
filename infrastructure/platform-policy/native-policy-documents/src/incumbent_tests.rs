@@ -81,6 +81,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x59c0_fcf4_4707_7651,
         ),
         (
+            RUNTIME,
+            "    async readPolicyDocumentState(",
+            "\n    },\n",
+            0x00d2_8a3c_5a49_dc43,
+        ),
+        (
             DEFINITION,
             "export function encodePolicyValue(",
             FUNCTION,
@@ -169,6 +175,30 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function readConsentActivationAuthority(",
             "\n}\n",
             0x77c5_f468_2d2d_6e9d,
+        ),
+        (
+            CONSENT,
+            "function activationVersionNumber(",
+            "\n    case \"DeactivateConsentPolicy\"",
+            0x865c_9899_0eeb_3b0a,
+        ),
+        (
+            DOCUMENTS,
+            "export const evolvePolicyDocument:",
+            "\n};\n",
+            0x34fb_91b2_4ff4_0ab7,
+        ),
+        (
+            RUNTIME,
+            "  async function readConsentActivation(",
+            "\n    activate: (definition",
+            0x4e23_f694_fefa_cbcf,
+        ),
+        (
+            RUNTIME,
+            "    async activateConsentPolicyVersion(",
+            "\n    },\n",
+            0x8466_2f11_61c2_3cf5,
         ),
         (
             REPLACEMENT,

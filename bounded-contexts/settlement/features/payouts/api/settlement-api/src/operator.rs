@@ -12,7 +12,7 @@ pub struct Operator {
     /// Each statement has a connection for itself alone.
     pub db: Pool,
     /// Knows which accounts are theirs.
-    identity: Pool,
+    pub identity: Pool,
     pub user: String,
     /// The account they are signed in to.
     pub account: String,
