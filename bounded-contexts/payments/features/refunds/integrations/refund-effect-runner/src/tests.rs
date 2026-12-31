@@ -324,7 +324,7 @@ fn while_the_bank_only_asks_a_refund_returns_all_of_it_or_waits() {
     assert_eq!(asked(&payment, "rfd_1", &all, 3000), Ok(false));
     assert_eq!(asked(&payment, "rfd_2", &all, 3000), Err(DisputeOpen));
 
-    for (reports, whole) in [
+    let told = [
         (vec![asks("dp_1"), asks("dp_2")], Ok(true)),
         // It became a dispute, also when its question is told of again after that.
         (
@@ -353,9 +353,10 @@ fn while_the_bank_only_asks_a_refund_returns_all_of_it_or_waits() {
             vec![inquired("dp_1", None, " warning_", 1)],
             Err(DisputeOpen),
         ),
-    ] {
-        let payment = paid(created(), reports.clone());
-        assert_eq!(asked(&payment, "rfd_1", &all, 3000), whole, "{reports:?}");
+    ];
+    for (at, (reports, whole)) in told.into_iter().enumerate() {
+        let payment = paid(created(), reports);
+        assert_eq!(asked(&payment, "rfd_1", &all, 3000), whole, "{at}");
     }
     // All of it is what earlier refunds left.
     let returned = json!({
