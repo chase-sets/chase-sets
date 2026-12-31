@@ -14,6 +14,7 @@ import {
   parseCircuitMarker,
   parseMergeGroupFailureSignaturesArgs,
   renderCircuitMarker,
+  renderCircuitSummary,
   thresholdForObservations,
   DEPLOY_STAGE_LIMIT_MINUTES,
   failedDeployJobs,
@@ -317,41 +318,86 @@ describe("delivery failure fingerprint normalization", () => {
       errorShape: "schema bootstrap command timed out after <number> ms",
     });
   });
-  it("gives every native copy that fell behind its TypeScript one named cause, and other native failures their own", () => {
-    const failure = (crate, ...tests) =>
+  describe("native crate failures", () => {
+    // Each entry is a crate path and its failed tests, laid out as the workflow step prints them.
+    const failures = (...crates) =>
       extractFailureSignatures(
         completeFailedStepLog(
           [
-            ...tests.map((name) => `test ${name} ... FAILED`),
-            "test tests::a_neighbour ... ok",
-            `Native crate tests failed in bounded-contexts/${crate}`,
+            ...crates.flatMap(([path, ...tests]) => [
+              `##[group]${path}`,
+              "test tests::a_neighbour ... ok",
+              ...tests.map((name) => `test ${name} ... FAILED`),
+              "##[endgroup]",
+            ]),
+            ...crates.map(([path]) => `Native crate tests failed in ${path}`),
           ].join("\n"),
         ),
         { ...FAILED_STEP_CONTEXT, jobName: "Native Crate Tests", stepName: "Test the selected native crates" },
-      )[0];
+      );
+    const pin = "incumbent_tests::the_typescript_is_the_one_this_follows";
+    const [drift] = failures(["bounded-contexts/ordering/api/ordering-api", pin]);
 
-    const drifted = [
-      failure("ordering/features/orders/api/ordering-api", "incumbent_tests::the_typescript_is_the_one_this_follows"),
-      failure("identity/features/accounts/api/identity-api", "incumbent_tests::every_read_is_here_or_left_on_purpose"),
-      failure("catalog/api/integration-jobs-runner", "tests::text::the_rules_are_the_incumbent_text"),
-      failure(
-        "marketplace/supply/listing-quantity-runner",
-        "tests::the_rules_are_the_incumbents_text",
-        "tests::the_replays_match_the_worker_graph_contract",
-      ),
-    ];
-    expect(new Set(drifted.map(({ signature }) => signature)).size).toBe(1);
-    expect(drifted[0]).toMatchObject({ rootCauseCode: "native-mirror-drift", failureClass: "test", blocking: true });
-    expect(drifted.at(-1).detail).toBe(
-      "listing-quantity-runner: the_replays_match_the_worker_graph_contract, the_rules_are_the_incumbents_text",
-    );
+    it("shares one signature between crates whose copies fell behind", () => {
+      const others = [
+        failures(["bounded-contexts/identity/api/identity-api", "tests::every_read_is_here_or_left_on_purpose"]),
+        failures(["bounded-contexts/catalog/integration-jobs-runner", "tests::text::the_rules_are_the_incumbent_text"]),
+      ];
+      expect(drift).toMatchObject({
+        rootCauseCode: "native-mirror-drift",
+        failureClass: "test",
+        blocking: true,
+        detail: "ordering-api: the_typescript_is_the_one_this_follows",
+      });
+      for (const signatures of others) {
+        expect(signatures.map(({ signature }) => signature)).toEqual([drift.signature]);
+      }
+    });
 
-    const other = failure("ordering/ordering-api", "tests::a_late_refund_is_kept");
-    expect(other).toMatchObject({ rootCauseCode: null, errorShape: "native tests failed: a_late_refund_is_kept" });
-    expect(other.signature).not.toBe(drifted[0].signature);
-    expect(failure("ordering/ordering-api", "tests::another_rule").signature).not.toBe(other.signature);
-    // A crate that does not compile names no test, so its last error line still identifies it.
-    expect(failure("ordering/ordering-api").rootCauseCode).toBe("unknown");
+    it("keeps ordinary failures and crates without a failed test visible beside a drift", () => {
+      const refund = ["bounded-contexts/ordering/api/ordering-api", "tests::a_late_refund_is_kept - should panic"];
+      const [alone, ...rest] = failures(refund);
+      expect(rest).toEqual([]);
+      expect(alone).toMatchObject({
+        rootCauseCode: null,
+        errorShape: "native tests failed: a_late_refund_is_kept",
+        failureClass: "test",
+      });
+
+      const sameCrate = failures([...refund, pin]);
+      expect(sameCrate.map(({ signature }) => signature)).toEqual([drift.signature, alone.signature]);
+      expect(sameCrate.map(({ detail }) => detail)).toEqual([
+        "ordering-api: the_typescript_is_the_one_this_follows",
+        "ordering-api: a_late_refund_is_kept",
+      ]);
+
+      const uncompiled = failures(["bounded-contexts/ordering/api/ordering-api", pin], ["infrastructure/broken-crate"]);
+      expect(uncompiled.map(({ detail }) => detail)).toEqual([
+        "ordering-api: the_typescript_is_the_one_this_follows",
+        "broken-crate: no failed test",
+      ]);
+      expect(uncompiled[1].signature).not.toBe(alone.signature);
+    });
+
+    it("reads a log without any failed test like every other job's", () => {
+      const signatures = failures(["infrastructure/broken-crate"]);
+      expect(signatures).toMatchObject([{ rootCauseCode: "unknown", failureClass: "infrastructure" }]);
+    });
+
+    it("keeps the detail short enough for a full circuit issue", () => {
+      const crates = Array.from({ length: 20 }, (_, index) => [`bounded-contexts/crate-number-${index}`, pin]);
+      const [{ detail }] = failures(...crates);
+      expect(detail).toHaveLength(120);
+
+      const observations = Array.from({ length: 100 }, (_, index) => ({
+        ...occurrence({ runId: 50_000_000_000 + index, jobId: 150_000_000_000 + index }),
+        candidateSha: String(index).padStart(40, "a"),
+        detail,
+      }));
+      const record = mergeCircuitRecord(null, drift, observations, "2026-07-17T12:00:00.000Z");
+      expect(record.observations).toHaveLength(100);
+      expect(renderCircuitSummary(record).length).toBeLessThan(60_000);
+    });
   });
 });
 
@@ -1435,9 +1481,11 @@ describe("GitHub event evaluation", () => {
       name: `Passed ${index}`,
       conclusion: "success",
     }));
+    const timedOut = { id: 3, name: "Unit Tests (1/2)", conclusion: "cancelled" };
     const nativeLog = completeFailedStepLog(
       [
         "test tests::noise ... ok\n".repeat(20_000),
+        "##[group]bounded-contexts/ordering/features/orders/api/ordering-api",
         "test incumbent_tests::the_typescript_is_the_one_this_follows ... FAILED",
         "Native crate tests failed in bounded-contexts/ordering/features/orders/api/ordering-api",
       ].join("\n"),
@@ -1492,6 +1540,9 @@ describe("GitHub event evaluation", () => {
     expect(both.circuits).toMatchObject([{ job: "Native Crate Tests", rootCauseCode: "native-mirror-drift" }]);
     expect(both.body).toContain("`ordering-api: the_typescript_is_the_one_this_follows`");
     expect((await circuits([...passed, required])).circuits).toMatchObject([{ job: "PR Required" }]);
+    // GitHub shows a job that ran out of time as cancelled, so only PR Required tells of it.
+    const beside = await circuits([...passed, native, timedOut, required]);
+    expect(beside.circuits.map(({ job }) => job)).toEqual(["Native Crate Tests", "PR Required"]);
   });
 
   describe("run identity", () => {

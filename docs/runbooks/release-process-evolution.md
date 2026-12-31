@@ -51,7 +51,7 @@ For Platform Deploy, a pass checks every finished attempt, so a failure still co
 
 A Platform Deploy run can succeed without deploying anything. The detector counts such a run when it decides that an old failure no longer matters; the P0 signal does not. The signal can then stay unknown until three later runs have deployed. That is deliberate: it never reads as a pass.
 
-In a merge group, `PR Required` is recorded only when no other job failed, because it fails whenever a job it needs does. A `Native Crate Tests` failure in a test that compares a native copy with its TypeScript has the root cause `native-mirror-drift`, one circuit for all crates; its evidence lines name the crate and tests of each run. Port the TypeScript change to that crate to fix it.
+In a merge group, `PR Required` is left out when a failed job already explains it. It is still recorded when it fails alone or when any job was cancelled, because GitHub shows a job that ran out of time as cancelled. A `Native Crate Tests` failure in a test whose name says that it compares a native copy with its TypeScript has the root cause `native-mirror-drift`. Its evidence lines name the crate and tests of each run. The name is only a hint: check first whether the TypeScript changed, and if it did, port the change to that crate. Other failed tests in the same log get a circuit of their own.
 
 No circuit stops a merge group or a release. A lane recovers by succeeding, so stopping the lane would also stop its recovery and the fix. Three consecutive successes in the affected lane, or a retry that passes a failed run, recover and close the circuit. To stop production releases during an incident, set the production release lock.
 

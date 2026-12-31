@@ -32,8 +32,10 @@ export const DEFAULT_MAX_LOG_BYTES = 128 * 1024;
 const NATIVE_CRATE_JOB = "Native Crate Tests";
 // One step tests every selected crate, so its log is far larger than other steps' logs.
 const NATIVE_CRATE_MAX_LOG_BYTES = 4 * 1024 * 1024;
-// Tests that compare a native copy with its TypeScript are named after it, in many variants.
+// Tests that compare a native copy with its TypeScript are usually named after it. The name is a hint, not proof.
 const NATIVE_MIRROR_TEST = /incumbent|typescript|this_follows|left_on_purpose/;
+// A circuit issue keeps up to 100 observations in a body that GitHub limits to 65,536 characters.
+const MAX_DETAIL_LENGTH = 120;
 export const ACTIVE_CIRCUIT_STATES = Object.freeze(["observed", "holding"]);
 export const DELIVERY_LANES = Object.freeze([
   "merge-group",
@@ -127,11 +129,31 @@ export function buildDeliveryFailureSignature(input) {
 export function extractFailureSignatures(log, context = {}) {
   const step = context.stepName || "unknown-step";
   const failedStepOutput = failedStepOutputFromLog(log, context);
-  const native = context.jobName === NATIVE_CRATE_JOB ? nativeCrateFailure(failedStepOutput) : null;
-  const test = failedStepOutput === null || native ? null : extractTestIdentity(failedStepOutput);
+  const signature = (identity, evidence) => {
+    const delivery = buildDeliveryFailureSignature({
+      lane: context.lane || "merge-group",
+      workflow: context.workflow || "Platform PR",
+      job: context.jobName,
+      step,
+      ...identity,
+    });
+    return {
+      ...delivery,
+      testName: delivery.testTitle,
+      assertionShape: delivery.errorShape,
+      jobName: delivery.job,
+      jobId: Number.isInteger(context.jobId) ? context.jobId : null,
+      ...evidence,
+    };
+  };
+  const native = context.jobName === NATIVE_CRATE_JOB ? nativeCrateFailures(failedStepOutput) : [];
+  if (native.length > 0) {
+    return native.map(({ detail, ...identity }) => signature(identity, { failureClass: "test", detail }));
+  }
+  const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
-  let rootCause = native;
-  if (test === null && native === null) {
+  let rootCause = null;
+  if (test === null) {
     const failedStep = {
       phase: context.lane || "unknown",
       steps: [{ name: step, componentName: context.jobName || "unknown-job", phase: "failure" }],
@@ -150,29 +172,19 @@ export function extractFailureSignatures(log, context = {}) {
       });
     }
   }
-  const delivery = buildDeliveryFailureSignature({
-    lane: context.lane || "merge-group",
-    workflow: context.workflow || "Platform PR",
-    job: context.jobName,
-    step,
-    testFile: test?.testFile,
-    testTitle: test?.testTitle,
-    rootCauseCode: rootCause?.rootCauseCode,
-    rootCauseSignature: rootCause?.rootCauseSignature,
-    providerReason: rootCause?.providerReason,
-    errorText: native?.errorText || test?.assertionShape || semanticError,
-    blocking: rootCause?.blocking ?? true,
-  });
   return [
-    {
-      ...delivery,
-      testName: delivery.testTitle,
-      assertionShape: test?.assertionShape ?? delivery.errorShape,
-      failureClass: test || native ? "test" : "infrastructure",
-      jobName: delivery.job,
-      jobId: Number.isInteger(context.jobId) ? context.jobId : null,
-      ...(native ? { detail: native.detail } : {}),
-    },
+    signature(
+      {
+        testFile: test?.testFile,
+        testTitle: test?.testTitle,
+        rootCauseCode: rootCause?.rootCauseCode,
+        rootCauseSignature: rootCause?.rootCauseSignature,
+        providerReason: rootCause?.providerReason,
+        errorText: test?.assertionShape || semanticError,
+        blocking: rootCause?.blocking ?? true,
+      },
+      { failureClass: test ? "test" : "infrastructure", ...(test ? { assertionShape: test.assertionShape } : {}) },
+    ),
   ];
 }
 
@@ -591,9 +603,11 @@ async function analyzeRun(options, run, recorded) {
   if (workflow !== "Platform Deploy") {
     const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
     const failed = jobs.filter(isFailedJob);
-    // PR Required fails whenever another job does. It is a failure of its own only when it fails alone.
+    // PR Required fails whenever another job does, so it is left out when a failed job already explains it. GitHub
+    // shows a job that ran out of time as cancelled. That job is not recorded itself, so PR Required then stays.
     const causes = failed.filter((job) => job.name !== "PR Required");
-    return [await analyzeAttempt(options, run, jobs, causes.length > 0 ? causes : failed)];
+    const explained = causes.length > 0 && !jobs.some((job) => job.conclusion === "cancelled");
+    return [await analyzeAttempt(options, run, jobs, explained ? causes : failed)];
   }
   const latest = run.run_attempt ?? 1;
   // An attempt that is still running may not have filed its incident yet. The next pass reads it.
@@ -650,7 +664,7 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
     // Later failed steps are usually evidence uploads that fail because the first one did.
     const failedStep = (job.steps ?? []).find((step) => stepEnds.includes(step.conclusion));
     const log = failedStep ? await fetchFailedStepLog(options, job, failedStep) : "";
-    const [extracted] = extractFailureSignatures(log, {
+    const signatures = extractFailureSignatures(log, {
       lane,
       workflow,
       jobName: job.name,
@@ -659,18 +673,20 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
       failedStepCompletedAt: failedStep?.completed_at,
       jobId: job.id,
     });
-    failures.push({
-      signature: extracted,
-      occurrence: {
-        runId: run.id,
-        runAttempt: run.run_attempt ?? 1,
-        observedAt: (workflow === "Platform Deploy" && job.completed_at) || observedAt,
-        url: runUrl,
-        candidateSha,
-        jobId: job.id,
-        ...(extracted.detail ? { detail: extracted.detail } : {}),
-      },
-    });
+    for (const signature of signatures) {
+      failures.push({
+        signature,
+        occurrence: {
+          runId: run.id,
+          runAttempt: run.run_attempt ?? 1,
+          observedAt: (workflow === "Platform Deploy" && job.completed_at) || observedAt,
+          url: runUrl,
+          candidateSha,
+          jobId: job.id,
+          ...(signature.detail ? { detail: signature.detail } : {}),
+        },
+      });
+    }
   }
   const successJobs = workflow === "Platform Deploy" ? currentPlatformDeployJobs(run, scopedJobs) : scopedJobs;
   const jobsByLane = Map.groupBy(successJobs, (job) => laneForJob(workflow, job.name));
@@ -1011,22 +1027,54 @@ export function buildWindow(checkedAt, windowDays = DEFAULT_WINDOW_DAYS) {
 }
 
 /**
- * A native copy that no longer matches its TypeScript is one recurring cause, whichever crate it
- * hits, so all such failures share one signature. The detail names the crate and tests of each run.
+ * Failed tests that compare a native copy with its TypeScript share one signature, so a cause that moves from crate
+ * to crate still shows as recurring. Every other failed test, and a crate that failed without one, gets an ordinary
+ * signature beside it. The detail names the crates and tests. A log that names no failed test returns nothing.
  */
-function nativeCrateFailure(output) {
-  const matches = (pattern) => [...String(output ?? "").matchAll(pattern)].map((match) => match[1]);
-  const tests = [...new Set(matches(/^test (\S+) \.\.\. FAILED$/gm).map((name) => name.split("::").at(-1)))].sort();
-  if (tests.length === 0) return null;
-  const crates = matches(/^Native crate tests failed in (\S+)$/gm).map((path) => path.split("/").at(-1));
-  const drifted = tests.some((name) => NATIVE_MIRROR_TEST.test(name));
-  return {
-    rootCauseCode: drifted ? "native-mirror-drift" : null,
-    errorText: drifted
-      ? "a native copy no longer matches the TypeScript it follows"
-      : `native tests failed: ${tests.join(", ")}`,
-    detail: boundedIdentifier(`${crates.join(", ") || "unknown crate"}: ${tests.join(", ")}`),
+function nativeCrateFailures(output) {
+  const testsByCrate = new Map();
+  const testsOf = (path) => {
+    if (!testsByCrate.has(path)) testsByCrate.set(path, new Set());
+    return testsByCrate.get(path);
   };
+  let current = "unknown crate";
+  for (const line of String(output ?? "").split(/\r?\n/)) {
+    current = line.match(/^##\[group\](\S+)$/)?.[1] ?? current;
+    const test = line.match(/^test (\S+)(?: - should panic)? \.\.\. FAILED$/)?.[1];
+    if (test) testsOf(current).add(test.split("::").at(-1));
+    const failedCrate = line.match(/^Native crate tests failed in (\S+)$/)?.[1];
+    if (failedCrate) testsOf(failedCrate);
+  }
+  const crates = [...testsByCrate].map(([path, tests]) => ({ name: path.split("/").at(-1), tests: [...tests].sort() }));
+  if (crates.every(({ tests }) => tests.length === 0)) return [];
+
+  const isMirror = (test) => NATIVE_MIRROR_TEST.test(test);
+  const detailOf = (entries) =>
+    boundedIdentifier(
+      entries.map(({ name, tests }) => `${name}: ${tests.join(", ") || "no failed test"}`).join("; "),
+    ).slice(0, MAX_DETAIL_LENGTH);
+  const mirrors = crates
+    .map(({ name, tests }) => ({ name, tests: tests.filter(isMirror) }))
+    .filter(({ tests }) => tests.length > 0);
+  const others = crates
+    .filter(({ tests }) => tests.length === 0 || !tests.every(isMirror))
+    .map(({ name, tests }) => ({ name, tests: tests.filter((test) => !isMirror(test)) }));
+  const failures = [];
+  if (mirrors.length > 0) {
+    failures.push({
+      rootCauseCode: "native-mirror-drift",
+      errorText: "a native copy no longer matches the TypeScript it follows",
+      detail: detailOf(mirrors),
+    });
+  }
+  if (others.length > 0) {
+    const names = others.flatMap(({ name, tests }) => (tests.length > 0 ? tests : [`${name} without a failed test`]));
+    failures.push({
+      errorText: `native tests failed: ${[...new Set(names)].sort().join(", ")}`,
+      detail: detailOf(others),
+    });
+  }
+  return failures;
 }
 
 function extractTestIdentity(log) {
