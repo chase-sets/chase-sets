@@ -398,8 +398,7 @@ or with one that is not whole and meant for this deployment, nobody may.
 3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
    nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
    which holds only while the record is the same. The TypeScript records who may when it starts, and this host at the
-   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well,
-   or a host with an older setting goes on with it until somebody makes a change at a newer one.
+   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well.
 4. The same request again is 200 with `appended` false.
 5. Only `platform-admin` in a session reads whether an account has it. That answer is kept in no cache.
 
