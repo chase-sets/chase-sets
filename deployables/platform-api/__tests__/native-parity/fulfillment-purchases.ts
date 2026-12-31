@@ -779,8 +779,10 @@ export async function paid(bench: Bench) {
   bench.carriers!.native.says({
     buy: { first: () => new Promise((resolve) => setTimeout(() => (resolve(), ended()), 32_000)) },
   });
-  await compare.alone(tardy, "native", slowly("native"), "front", 503);
-  const lost = await compare.alone(tardy, "typescript", slowly("typescript"), "front", 200);
+  const [lost] = await Promise.all([
+    compare.alone(tardy, "typescript", slowly("typescript"), "front", 200),
+    compare.alone(tardy, "native", slowly("native"), "front", 503),
+  ]);
   compare.note(tardy, statesOf(lost) === "checking" ? null : `is ${statesOf(lost)}`);
   await saleOver;
   acted(bench, tardy, sale(1));
