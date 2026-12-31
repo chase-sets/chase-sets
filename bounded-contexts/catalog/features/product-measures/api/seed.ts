@@ -24,6 +24,7 @@ const sealedGames = [
     blueprintId: blueprints.pokemonSealedProduct,
     packCategoryId: categories.boosterPacks,
     boxCategoryId: categories.boosterBoxes,
+    boxSize: {},
   },
   {
     game: "magic",
@@ -32,6 +33,7 @@ const sealedGames = [
     // Earlier imports put every Magic sealed product in Booster Packs, so that Category says nothing about size.
     packCategoryId: null,
     boxCategoryId: categories.magicBoosterBoxes,
+    boxSize: {},
   },
   {
     game: "one-piece",
@@ -39,6 +41,7 @@ const sealedGames = [
     blueprintId: blueprints.onePieceSealedProduct,
     packCategoryId: null,
     boxCategoryId: categories.onePieceBoosterBoxes,
+    boxSize: {},
   },
   {
     game: "lorcana",
@@ -46,6 +49,8 @@ const sealedGames = [
     blueprintId: blueprints.lorcanaSealedProduct,
     packCategoryId: null,
     boxCategoryId: categories.lorcanaBoosterBoxes,
+    // Ravensburger lists the 24 pack display at 3.9 x 20.7 x 12.7 cm (ravensburger.de, item 11090043, 2026-12-31).
+    boxSize: { unitLengthInches: 8.2, unitWidthInches: 5, unitHeightInches: 1.6 },
   },
   {
     game: "yugioh",
@@ -53,6 +58,7 @@ const sealedGames = [
     blueprintId: blueprints.yugiohSealedProduct,
     packCategoryId: null,
     boxCategoryId: null,
+    boxSize: {},
   },
 ] as const;
 
@@ -75,6 +81,27 @@ const boosterBox = {
   physicalFlags: ["rigid"],
   stackBehavior: "non-stackable",
   confidence: "conservative-estimate",
+} as const;
+
+/**
+ * Sizes the maker states: each side and the weight are the largest it lists for the products of that form, rounded up
+ * to a tenth. The listings, read on 2026-12-31, are in docs/product-measures.md. "provider" marks a size nobody here
+ * measured, so a measured one may take its place. A form whose maker states no size has none here.
+ */
+const makerSizes = {
+  magic: [
+    ["commander-deck", "Commander deck", 7.8, 7.6, 3.2, 12],
+    ["bundle", "bundle", 7.6, 6.5, 3.5, 23.2],
+    ["starter-kit", "starter kit", 7.7, 7.1, 2.1, 11.6],
+  ],
+  lorcana: [
+    ["starter-deck", "starter deck", 7.1, 3.9, 1.1, 6.7],
+    ["trove", "Illumineer's Trove", 6.3, 6.2, 4, 16.7],
+    ["gift-set", "gift set", 11.8, 9.1, 3.2, 10.2],
+  ],
+  pokemon: [],
+  "one-piece": [],
+  yugioh: [],
 } as const;
 
 /**
@@ -118,10 +145,10 @@ export function seededProductMeasureProfiles(): readonly ProductMeasureProfileIn
     });
   }
 
-  for (const { game, name, blueprintId, packCategoryId, boxCategoryId } of sealedGames) {
+  for (const { game, name, blueprintId, packCategoryId, boxCategoryId, boxSize } of sealedGames) {
     for (const [form, label, measure, categoryId] of [
       ["booster-pack", "booster pack", boosterPack, packCategoryId],
-      ["booster-box", "booster box", boosterBox, boxCategoryId],
+      ["booster-box", "booster box", { ...boosterBox, ...boxSize }, boxCategoryId],
     ] as const) {
       const profileId = `pmp_seed_${`${game}-${form}`.replaceAll("-", "_")}`;
       profiles.push({
@@ -142,6 +169,22 @@ export function seededProductMeasureProfiles(): readonly ProductMeasureProfileIn
         matchCategoryIds: [categoryId],
       });
     }
+    for (const [form, label, unitLengthInches, unitWidthInches, unitHeightInches, unitWeightOunces] of makerSizes[game])
+      profiles.push({
+        profileId: `pmp_seed_${`${game}-${form}`.replaceAll("-", "_")}`,
+        key: `${game}-${form}`,
+        name: `${name} ${label}`,
+        matchBlueprintId: blueprintId,
+        matchFieldValues: [{ fieldId: fields.sealedProductForm, value: form }],
+        precedence: 40,
+        unitLengthInches,
+        unitWidthInches,
+        unitHeightInches,
+        unitWeightOunces,
+        physicalFlags: ["rigid"],
+        stackBehavior: "non-stackable",
+        confidence: "provider",
+      });
   }
 
   profiles.push({
