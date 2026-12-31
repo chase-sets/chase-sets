@@ -42,10 +42,9 @@ const pictures = {
   open: picture("open", "image/jpeg", facilities.open),
 };
 /** What a body says of each of them. */
-export const evidence = Object.fromEntries(Object.entries(pictures).map(([name, { said }]) => [name, said])) as Record<
-  keyof typeof pictures,
-  Said
->;
+export const evidence = Object.fromEntries<Said>(
+  Object.entries(pictures).map(([name, { said }]) => [name, said]),
+) as Record<keyof typeof pictures, Said>;
 /** What is kept of those for which that is not what a body says. */
 const kept: Readonly<Partial<Record<keyof typeof pictures, Kept | null>>> = {
   plain: { body: pictures.plain.kept.body },
