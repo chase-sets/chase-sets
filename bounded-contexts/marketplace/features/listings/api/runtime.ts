@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { ListingItemDetailsLoadingError, MarketplaceListingDomainError } from "../domain/listing-error";
 import { t } from "@chase-sets/localization";
 import { createListingTargetRuntime } from "./target-runtime";
@@ -1004,7 +1005,7 @@ function normalizePriceAmount(value: unknown) {
 
 function normalizeAnonymousOwnerId(value: string) {
   const normalized = value.trim();
-  assert(normalized.startsWith("anon_"), "Anonymous listing draft owner is required.");
+  assert(isGuestOwnerId(normalized), "Anonymous listing draft owner is required.");
   return normalized;
 }
 
