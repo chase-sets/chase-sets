@@ -282,8 +282,8 @@ const asianPromoSetIds: ReadonlySet<string> = new Set(["S-P", "SV-P", "M-P"]);
 /**
  * Asian sets where TCGdex lacks the rarity of ACE SPEC cards or of the cards numbered above the
  * printed count, and marks those as ordinary. In Japanese both are foils: TCGdex has them as foils in
- * every other Scarlet & Violet expansion, and
- * https://bulbapedia.bulbagarden.net/wiki/Holofoil_(TCG) says so of rarities from Rare up.
+ * every other Scarlet & Violet expansion. https://bulbapedia.bulbagarden.net/wiki/Holofoil_(TCG) says
+ * most cards of Rare rarity and higher are foils.
  */
 const setIdsWithFoilsMarkedOrdinary: ReadonlySet<string> = new Set(["SV7", "SV7a", "SV8", "SV8a"]);
 
