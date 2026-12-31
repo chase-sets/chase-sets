@@ -613,52 +613,41 @@ async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<Deco
   const decoded = await sharp(body).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width: sourceWidth, height: sourceHeight, channels: sourceChannels } = decoded.info;
   const raw = { width: sourceWidth, height: sourceHeight, channels: sourceChannels };
-  const transparentTrim = canSkipTransparentTrim(decoded.data, sourceWidth, sourceHeight, sourceChannels)
-    ? { data: decoded.data, info: decoded.info }
-    : await sharp(decoded.data, { raw })
-        .trim({ background: transparent, threshold: TRIM_THRESHOLD })
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-  const { data: transparentData, info: transparentInfo } = transparentTrim;
-  const { width, height, channels } = transparentInfo;
-  const transparentProportions = Math.min(width, height) / Math.max(width, height);
-  if (transparentProportions >= CARD_PROPORTIONS.min && transparentProportions <= CARD_PROPORTIONS.max) {
-    cutCorners(transparentData, width, height, channels, cornerRadius * Math.min(width, height));
-    return { pixels: transparentData, width, height, channels };
-  }
-  const { data, info } = await sharp(decoded.data, { raw })
-    .trim({ threshold: TRIM_THRESHOLD })
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const proportions = Math.min(info.width, info.height) / Math.max(info.width, info.height);
-  if (proportions >= CARD_PROPORTIONS.min && proportions <= CARD_PROPORTIONS.max) {
-    cutCorners(data, info.width, info.height, info.channels, cornerRadius * Math.min(info.width, info.height));
-    return { pixels: data, width: info.width, height: info.height, channels: info.channels };
+  const padding = fillsItsFrame(decoded.data, raw) ? null : { background: transparent, threshold: TRIM_THRESHOLD };
+  for (const trim of [padding, { threshold: TRIM_THRESHOLD }]) {
+    const { data, info } = trim
+      ? await sharp(decoded.data, { raw }).trim(trim).raw().toBuffer({ resolveWithObject: true })
+      : decoded;
+    const { width, height, channels } = info;
+    const proportions = Math.min(width, height) / Math.max(width, height);
+    if (proportions < CARD_PROPORTIONS.min || proportions > CARD_PROPORTIONS.max) continue;
+    cutCorners(data, width, height, channels, cornerRadius * Math.min(width, height));
+    return { pixels: data, width, height, channels };
   }
   return null;
 }
 
 /**
- * libvips' trim uses a 3x3 median before finding its edge box. Four opaque 3x3
- * blocks centred on the source edges therefore leave a non-background pixel on
- * every edge, making the transparent trim box provably the whole source.
+ * Whether the middle of each edge is opaque, so that trimming transparent padding would cut nothing. The trim is
+ * the dearest step of a picture. It looks at the median of 3 x 3 pixels, so a block of that size has to be opaque.
  */
-function canSkipTransparentTrim(pixels: Buffer, width: number, height: number, channels: number): boolean {
-  if (width < 3 || height < 3 || channels < 4) return false;
-  const alphaAt = (x: number, y: number) => pixels[(y * width + x) * channels + channels - 1];
-  const middleX = Math.floor(width / 2);
-  const middleY = Math.floor(height / 2);
-  const blocks = [
-    [middleX - 1, 0],
-    [middleX - 1, height - 3],
-    [0, middleY - 1],
-    [width - 3, middleY - 1],
-  ] as const;
-  return blocks.every(([startX, startY]) =>
-    Array.from({ length: 3 }, (_, y) => Array.from({ length: 3 }, (_, x) => alphaAt(startX + x, startY + y))).every(
-      (row) => row.every((alpha) => alpha === 255),
-    ),
-  );
+export function fillsItsFrame(
+  pixels: Uint8Array,
+  { width, height, channels }: Readonly<{ width: number; height: number; channels: number }>,
+): boolean {
+  if (width < 3 || height < 3) return false;
+  const middleX = Math.floor((width - 3) / 2);
+  const middleY = Math.floor((height - 3) / 2);
+  const opaque = ([left, top]: readonly [number, number]) =>
+    [0, 1, 2].every((y) => [0, 1, 2].every((x) => pixels[((top + y) * width + left + x + 1) * channels - 1] === 255));
+  return (
+    [
+      [middleX, 0],
+      [middleX, height - 3],
+      [0, middleY],
+      [width - 3, middleY],
+    ] as const
+  ).every(opaque);
 }
 
 /** Only ever lowers a pixel's alpha, so corners a picture already has stay as they are. */

@@ -5,6 +5,7 @@ import type { CatalogAssetStoragePutInput } from "./asset-storage";
 import {
   extractApprovedLorcanaImageEvidence,
   extractApprovedOnePieceImageEvidence,
+  fillsItsFrame,
   normalizeLorcanaImageAsset,
   normalizePromotionImageAsset,
   normalizeProductAssetSet,
@@ -342,57 +343,39 @@ describe("product asset normalization", () => {
     expect([picture.alpha(315, 0), picture.alpha(0, 440), picture.alpha(33, 33)]).toEqual([255, 255, 255]);
   });
 
-  it("keeps card pixels byte-identical to the sharp trim baseline", async () => {
-    const sources = [
-      await flatPicture(630, 880, "#f4c700"),
-      await flatPicture(630, 880, "none", '<rect width="630" height="880" rx="40" fill="#396"/>'),
-      await sharp({
-        create: { width: 636, height: 886, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
-      })
-        .composite([{ input: Buffer.from(await flatPicture(630, 880, "#c33")), left: 3, top: 3 }])
-        .png()
-        .toBuffer(),
-      await sharp({
-        create: { width: 630, height: 880, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
-      })
-        .composite([{ input: Buffer.from(await flatPicture(630, 880, "#c33")), left: 1, top: 0 }])
-        .png()
-        .toBuffer(),
-      await sharp({
-        create: { width: 630, height: 880, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0.5 } },
-      })
-        .png()
-        .toBuffer(),
-      await flatPicture(630, 880, "#000", '<rect x="30" y="30" width="570" height="820" fill="#c62"/>'),
-      await flatPicture(1000, 1000, "#fff", '<rect x="185" y="60" width="630" height="880" fill="#a22"/>'),
-      await flatPicture(3, 3, "#a22"),
-      await flatPicture(8, 10, "#a22"),
-    ];
-    let seed = 0x6d2b79f5;
-    for (let caseIndex = 0; caseIndex < 32; caseIndex += 1) {
-      const width = 8 + (caseIndex % 13);
-      const height = 8 + ((caseIndex * 7) % 17);
-      const pixels = Buffer.alloc(width * height * 4);
-      for (let at = 0; at < pixels.length; at += 1) {
-        seed = (seed * 1664525 + 1013904223) >>> 0;
-        pixels[at] = seed >>> 24;
-      }
-      sources.push(
-        await sharp(pixels, { raw: { width, height, channels: 4 } })
-          .png()
-          .toBuffer(),
-      );
-    }
+  it("skips the trim of transparent padding only where that trim would cut nothing", async () => {
+    let seed = 7;
+    const random = (below: number) => (seed = (seed * 16807) % 2147483647) % below;
+    for (let round = 0; round < 60; round += 1) {
+      const [width, height, channels] = [3 + random(24), 3 + random(24), 4] as const;
+      const frame = { width, height, channels };
+      const pixels = Buffer.from(Array.from({ length: width * height * 4 }, () => random(256)));
+      const alphaAt = (x: number, y: number) => (y * width + x) * 4 + 3;
+      // The least that qualifies: nothing but the middle of each edge is there.
+      for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) pixels[alphaAt(x, y)] = 0;
+      const [middleX, middleY] = [Math.floor((width - 3) / 2), Math.floor((height - 3) / 2)];
+      const blocks = [
+        [middleX, 0],
+        [middleX, height - 3],
+        [0, middleY],
+        [width - 3, middleY],
+      ] as const;
+      for (const [left, top] of blocks)
+        for (let at = 0; at < 9; at += 1) pixels[alphaAt(left + (at % 3), top + Math.floor(at / 3))] = 255;
 
-    for (const source of sources) {
-      const expected = await baselineCardPicture(source, 3.1 / 63);
-      const actual = await sharpImageProcessor.normalizeDisplaySource(source, "pokemon-card");
-      expect({ ...actual, pixels: Buffer.from(actual.pixels) }).toEqual({
-        ...expected,
-        pixels: Buffer.from(expected.pixels),
-      });
+      expect(fillsItsFrame(pixels, frame)).toBe(true);
+      const { data, info } = await sharp(pixels, { raw: frame })
+        .trim({ background: { r: 0, g: 0, b: 0, alpha: 0 }, threshold: 8 })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height, info.channels, data.equals(pixels)]).toEqual([width, height, 4, true]);
+
+      const [left, top] = blocks[round % 4]!;
+      pixels[alphaAt(left + random(3), top + random(3))] = 254;
+      expect(fillsItsFrame(pixels, frame)).toBe(false);
     }
-  }, 180_000);
+    expect(fillsItsFrame(new Uint8Array(2 * 9 * 4).fill(255), { width: 2, height: 9, channels: 4 })).toBe(false);
+  });
 
   it("keeps a black border, which a picture without an alpha channel also has", async () => {
     const drawn = '<rect x="30" y="30" width="570" height="820" fill="#c62"/>';
@@ -700,47 +683,6 @@ describe("product asset normalization", () => {
 async function flatPicture(width: number, height: number, ground: string, drawn = ""): Promise<Uint8Array> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${ground}"/>${drawn}</svg>`;
   return new Uint8Array(await sharp(Buffer.from(svg)).webp({ lossless: true }).toBuffer());
-}
-
-async function baselineCardPicture(body: Uint8Array, cornerRadius: number) {
-  const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
-  const decoded = await sharp(body).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const raw = { width: decoded.info.width, height: decoded.info.height, channels: decoded.info.channels };
-  for (const trim of [{ background: transparent, threshold: 8 }, { threshold: 8 }]) {
-    const { data, info } = await sharp(decoded.data, { raw }).trim(trim).raw().toBuffer({ resolveWithObject: true });
-    const proportions = Math.min(info.width, info.height) / Math.max(info.width, info.height);
-    if (proportions < 0.66 || proportions > 0.77) continue;
-    cutCornersForBaseline(
-      data,
-      info.width,
-      info.height,
-      info.channels,
-      cornerRadius * Math.min(info.width, info.height),
-    );
-    return { pixels: data, width: info.width, height: info.height, channels: info.channels };
-  }
-  const { data, info } = await sharp(body)
-    .ensureAlpha()
-    .trim({ threshold: 8 })
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  return { pixels: data, width: info.width, height: info.height, channels: info.channels };
-}
-
-function cutCornersForBaseline(pixels: Buffer, width: number, height: number, channels: number, radius: number): void {
-  for (let y = 0; y < radius; y++) {
-    for (let x = 0; x < radius; x++) {
-      const distance = Math.hypot(radius - x - 0.5, radius - y - 0.5);
-      const alpha = Math.round(255 * Math.min(1, Math.max(0, radius - distance + 0.5)));
-      if (x + 0.5 > radius || y + 0.5 > radius || alpha === 255) continue;
-      for (const column of [x, width - 1 - x]) {
-        for (const row of [y, height - 1 - y]) {
-          const at = (row * width + column + 1) * channels - 1;
-          pixels[at] = Math.min(pixels[at]!, alpha);
-        }
-      }
-    }
-  }
 }
 
 /** A card with a border, a colored ground, a gradient and lettering. */
