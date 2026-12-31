@@ -116,6 +116,8 @@ fn next_title(t: SupportMsg, screen: &SupportScreen) -> String {
     }
     match screen.next_actor {
         Some(next) if next == screen.viewer_role => t.page_next_you().to_owned(),
+        // It has no deadline for now.
+        Some(Role::Seller) if request.seller_response_paused => t.page_status_waiting_on_seller().to_owned(),
         Some(Role::Support) => t.page_next_support().to_owned(),
         Some(Role::Buyer) => t.page_next_waiting(t.page_party_buyer()).to_string(),
         _ => t.page_next_waiting(t.page_party_seller()).to_string(),
@@ -186,6 +188,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
     let reference = if request.display_reference.is_empty() { &request.support_request_id } else { &request.display_reference };
     let said = &screen.said;
     let done = result(t, screen.action.as_deref());
+    let paused = !over && request.seller_response_paused && screen.next_actor == Some(Role::Seller);
     let actions = screen.offer_decision || !screen.responses.is_empty() || screen.review;
     html! {
         <header class={(HeadRow {}, Header)}>
@@ -240,6 +243,9 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                             </span>
                         </p>
                     }
+                    None if paused => {
+                        <p>{if acts { p.support_paused_yours() } else { p.support_paused_seller() }}</p>
+                    }
                     None => { <p class={Muted}>{t.deadline_none()}</p> }
                 }
             }
@@ -258,7 +264,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                 Some(ToDo::Review) => {
                     <p><a class={Link} href={SupportActionsTitleId.fragment()}>{t.page_review_submit()}</a></p>
                 }
-                None if !over && !acts => { <p>{&request.flow.automation_summary}</p> }
+                None if !over && !acts && !paused => { <p>{&request.flow.automation_summary}</p> }
                 None => { {()} }
             }
         </section>
