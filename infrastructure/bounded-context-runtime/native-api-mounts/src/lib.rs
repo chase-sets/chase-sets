@@ -8,6 +8,7 @@ mod commits;
 pub mod csv;
 mod feed;
 mod file;
+pub mod form;
 mod freshness;
 mod handled;
 #[cfg(test)]
