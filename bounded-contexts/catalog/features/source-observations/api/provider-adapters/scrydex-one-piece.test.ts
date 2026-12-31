@@ -810,7 +810,7 @@ describe("Scrydex One Piece provider adapter", () => {
     ["Romance Dawn Booster Box Case", "sealed-product"],
     ["Romance Dawn - Sleeved Booster Pack Case", "sealed-product"],
     ["Romance Dawn Promotion Pack", "sealed-product"],
-    ["Starter Deck 1: Straw Hat Crew", "deck"],
+    ["Starter Deck 1: Straw Hat Crew", "starter-deck"],
     ["Romance Dawn Bundle", "sealed-product"],
   ])("reads the form of a sealed product named %s as %s, whatever its Scrydex type", async (name, form) => {
     for (const type of ["Booster Pack", "Booster Box", undefined]) {
