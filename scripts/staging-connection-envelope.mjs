@@ -405,9 +405,17 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       nativeHostSource.includes(
         "Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries, Some(set) if set.apart.contains(&j.job.name()) => Admits::Long, _ => Admits::Turns,",
       ) &&
+      // It is told which those are by the same rules that count them here.
+      categoryHostSource.includes(
+        "const apart = jobs.map(({ name }) => name).filter(nativeJobRunsApart); const deliveries = apart.filter(nativeJobDelivers);",
+      ) &&
+      categoryHostSource.includes(
+        'env.DISCOVERY_SCHEDULE_APART = schedule.apart.join(","); env.DISCOVERY_SCHEDULE_DELIVERIES = schedule.deliveries.join(",");',
+      ) &&
       nativeHostSource.includes("Admits::Long | Admits::Deliveries if !is_own => Admits::Worker, admits => admits,") &&
+      nativeHostSource.includes("guarded.job(admits, pass).await") &&
       nativeGuardSource.includes(
-        "Admits::Turns => &guard.admission, Admits::Long => &guard.long, Admits::Deliveries => &guard.deliveries, Admits::Worker => return work.await,",
+        "Admits::Turns => &guard.admission, Admits::Long => &guard.long, Admits::Deliveries => &guard.deliveries, Admits::Worker => return work.await, }; match admission.pass(&self.asker, work).await {",
       ) &&
       categoryHostSource.includes(
         "const dispatchAdmission = createHostAdmission(leases, input.ownerId, { leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,",
