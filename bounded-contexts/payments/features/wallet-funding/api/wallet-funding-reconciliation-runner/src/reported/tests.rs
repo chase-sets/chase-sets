@@ -9,7 +9,7 @@ fn paid() -> Funding {
     )
 }
 
-fn dispute(id: Option<&str>, lifecycle: &'static str) -> Dispute<'_> {
+fn dispute<'a>(id: Option<&'a str>, lifecycle: &'static str) -> Dispute<'a> {
     Dispute {
         id,
         lifecycle,

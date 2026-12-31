@@ -6,7 +6,6 @@ use crate::{
     asked::{Wrong, rule},
     money, object,
     refund::{UNKNOWN, conflict},
-    text,
 };
 use chase_sets_payments_wallet_funding_runner::{DISPUTE_RECORDED, FRAUD_WARNING_RECORDED};
 use chase_sets_projection_runner::js;
