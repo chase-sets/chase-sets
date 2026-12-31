@@ -5,6 +5,7 @@ import type { EventStoreContext, ReadStreamInput, StoredEvent } from "@chase-set
 import { createPolicyCache, type PolicyDocumentCandidate } from "./cache";
 import {
   ConsentActivationAuthorityError,
+  ConsentActivationHistoryError,
   consentActivationAuthorityStreamId,
   consentActivationGuardAppendInput,
   CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX,
@@ -1243,6 +1244,78 @@ describe("poisoned authority history", () => {
     await expect(runtime.consentActivation.register(consentPolicy, context)).rejects.toMatchObject({
       name: "ConsentActivationAuthorityError",
       code: "policy_key_mismatch",
+    });
+  });
+
+  describe("under a command", () => {
+    const activated = "platform-policy.consent-activation-authority.activated";
+    const key = consentPolicy.policyKey;
+    const remove = (runtime: ReturnType<typeof createPolicyRuntime>) =>
+      runtime.consentActivation.deactivate(consentPolicy, { actorUserId: "usr_admin" }, context);
+    const activate = (runtime: ReturnType<typeof createPolicyRuntime>, version: string) =>
+      runtime.consentActivation.activate(
+        consentPolicy,
+        { version, documentId: `pol_${version}`, actorUserId: "usr_admin" },
+        context,
+      );
+
+    it.each([
+      ["an event of another key", activatedPayload(otherConsentPolicy.policyKey, "v1"), "policy_key_mismatch"],
+      ["a field too many", { ...activatedPayload(key, "v1"), extra: 1 }, "invalid_activation_envelope"],
+      ["no document", activatedPayload(key, "v1", { documentId: null }), "invalid_activation_envelope"],
+      ["a time that is none", activatedPayload(key, "v1", { activatedAt: "soon" }), "invalid_activation_envelope"],
+    ])("stores nothing after a stored activation with %s", async (_name, payload, code) => {
+      const { eventStore, runtime } = createHarness();
+      const { streamId } = await runtime.consentActivation.register(consentPolicy, context);
+      await appendRawAuthorityEvent(eventStore, key, activated, payload);
+      const stored = await eventStore.readStream({ streamId });
+
+      for (const change of [
+        () => runtime.consentActivation.register(consentPolicy, context),
+        () => activate(runtime, "v2"),
+        () => remove(runtime),
+      ]) {
+        const error = await change().catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(ConsentActivationHistoryError);
+        expect(error).toMatchObject({ code });
+      }
+      expect(await eventStore.readStream({ streamId })).toEqual(stored);
+    });
+
+    it("tells a command refused on a good history from a history it could not read", async () => {
+      const { runtime } = createHarness();
+      await runtime.consentActivation.register(consentPolicy, context);
+      const error = await remove(runtime).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ code: "invalid_transition" });
+      expect(error).not.toBeInstanceOf(ConsentActivationHistoryError);
+    });
+
+    it("stores nothing when the history grew after it was checked", async () => {
+      const { eventStore, runtime } = createHarness();
+      const { streamId } = await runtime.consentActivation.register(consentPolicy, context);
+      await activate(runtime, "v1");
+      let checked = false;
+      const raced = createPolicyRuntime({
+        db: emptyDb,
+        eventStore: {
+          ...eventStore,
+          readStream: async (input) => {
+            const events = await eventStore.readStream(input);
+            if (!checked) {
+              checked = true;
+              await appendRawAuthorityEvent(eventStore, key, "platform-policy.consent-activation-authority.replaced", {
+                ...activatedPayload(key, "v2"),
+                previousVersion: "v1",
+                extra: 1,
+              });
+            }
+            return events;
+          },
+        },
+      });
+
+      await expect(remove(raced)).rejects.toMatchObject({ code: "concurrency_conflict" });
+      expect(await eventStore.readStream({ streamId })).toHaveLength(3);
     });
   });
 

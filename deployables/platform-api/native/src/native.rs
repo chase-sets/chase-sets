@@ -4,6 +4,7 @@
 use crate::{
     config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
     errors, files,
+    freshness::Freshness,
     ownership::Owned,
     streams::{self, Reader, Streams, known},
 };
@@ -43,6 +44,7 @@ struct Shared {
     hosted: Option<Hosted>,
     actors: Option<Actors>,
     patience: Patience,
+    freshness: Freshness,
     /// None where no stream can be counted.
     streams: Option<Streams>,
     room: Room,
@@ -86,6 +88,7 @@ impl Native {
             hosted,
             actors,
             patience: config.patience,
+            freshness: Freshness::for_service(),
             streams: config.streams.as_ref().map(|control| {
                 let contexts = config.ownership.contexts().iter();
                 let names = contexts.map(|context| context.mount.name);
@@ -174,6 +177,10 @@ impl Native {
         let started = Instant::now();
         let looking = wait(mount, rule, &parts.headers, hosted, shared.patience);
         let (waited, found_no_connection) = room::looks(looking).await;
+        if let Some(audit) = &waited.audit {
+            let elapsed = started.elapsed();
+            (shared.freshness).record(mount, rule, &parts.headers, audit, elapsed);
+        }
         if waited.has_looked {
             let handled = waited.handled;
             let outcome = match &waited.outcome {
