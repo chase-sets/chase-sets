@@ -120,6 +120,9 @@ pub enum Asked {
     NoHeader(&'static str),
     /// The body is larger than so many bytes, or does not say how large it is.
     Larger(usize),
+    /// It may come from another site's page. Corten refuses a change that does before a route sees it, so
+    /// this is for a route whose own refusal differs, or that answers such a page.
+    Elsewhere,
 }
 
 impl Asked {
@@ -129,6 +132,10 @@ impl Asked {
             Self::Header(name) => headers.contains_key(name),
             Self::NoHeader(name) => !headers.contains_key(name),
             Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
+            Self::Elsewhere => match headers.get("sec-fetch-site") {
+                Some(site) => !matches!(site.as_bytes(), b"same-origin" | b"none"),
+                None => headers.contains_key(header::ORIGIN),
+            },
         }
     }
 }
@@ -804,6 +811,30 @@ mod tests {
                 is_larger,
                 "{length:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_page_of_another_site_is_told_by_what_the_browser_says() {
+        const PAGE: &str = "https://shop.example";
+        for (site, origin, is_elsewhere) in [
+            (None, None, false),
+            (None, Some(PAGE), true),
+            (None, Some(""), true),
+            (Some("same-origin"), Some(PAGE), false),
+            (Some("none"), Some(PAGE), false),
+            (Some("same-site"), Some(PAGE), true),
+            (Some("cross-site"), None, true),
+            (Some("SAME-ORIGIN"), None, true),
+        ] {
+            let mut headers = HeaderMap::new();
+            for (name, value) in [("sec-fetch-site", site), ("origin", origin)] {
+                if let Some(value) = value {
+                    headers.insert(name, HeaderValue::from_static(value));
+                }
+            }
+            let told = Asked::Elsewhere.by(None, &headers);
+            assert_eq!(told, is_elsewhere, "{site:?} {origin:?}");
         }
     }
 

@@ -15,7 +15,7 @@ const own = "/api/public/catalog/operator-session";
 const table = "catalog_operator_session_grants";
 const minute = 60_000;
 /** Where the callers' pages are: a name under `.test` is reached in plaintext. */
-const page: Headers = { origin: `http://${publicHost}` };
+const page: Headers = { origin: `http://${publicHost}`, "sec-fetch-site": "same-origin" };
 const minted: string[] = [];
 
 const status = ({ at }: Bench, caller: CallerName = admin): Ask => at("/operator-session", caller);
@@ -100,7 +100,10 @@ export async function everybody(bench: Bench) {
     const caller = fixture.callers[name];
     const read = refusal(caller, "catalog.view") ?? 200;
     await compare.same(`the grant there is, by ${name}`, read, status(bench, name));
-    await compare.same(`the head of it, by ${name}`, read, { ...status(bench, name), method: "HEAD" });
+    // The TypeScript API wants what a change wants of whoever asks for the head.
+    const head: Ask = { ...status(bench, name), method: "HEAD" };
+    if (read === 200) await compare.alone(`the head of it, by ${name}`, "native", head, "front", 200);
+    else await compare.same(`the head of it, by ${name}`, read, head);
     const change = refusal(caller, "catalog.manage") ?? 200;
     // Whoever may is refused for their membership, which has no stream yet.
     await compare.same(`a grant by ${name}`, change === 200 ? 403 : change, mint(bench, page, name));
@@ -158,9 +161,15 @@ export async function pages(bench: Bench) {
     ["another site", { ...page, "sec-fetch-site": "cross-site" }],
     ["the name a proxy gave", { origin: "https://shop.example", "x-forwarded-host": "shop.example" }],
   ] as const;
+  // A browser says where a page is. Without that word the native host leaves the request to the TypeScript API.
   for (const [name, headers] of refused)
     for (const ask of [mint, disconnect])
-      await compare.same(`${ask.name} with ${name}`, 403, ask(bench, headers as Headers));
+      for (const said of [{ "sec-fetch-site": "same-origin" }, {}])
+        await compare.same(
+          `${ask.name} with ${name}, ${Object.keys(said).length} words`,
+          403,
+          ask(bench, { ...said, ...headers }),
+        );
   for (const site of ["same-origin", "same-site", "none", "CROSS-SITE"])
     await compare.same(`the end from ${site}`, 200, disconnect(bench, { ...page, "sec-fetch-site": site }));
   await compare.same("a read from another site", 200, {
@@ -256,6 +265,19 @@ export async function strangers(bench: Bench) {
   await compare.same("a grant with spaces around it", 200, (side) =>
     unpair(undefined, bearing(`Bearer ${grants[side]}  `)),
   );
+  // The extension's requests come from no page, and one without its rights to this host from another site.
+  for (const site of ["none", "cross-site"]) {
+    const its = await make(bench, `a grant that is ended from ${site}`);
+    await compare.same(`the end of one's own from ${site}`, 200, (side) =>
+      unpair(its[side], {
+        headers: {
+          authorization: `Bearer ${its[side]}`,
+          origin: "chrome-extension://abcdefghijklmnop",
+          "sec-fetch-site": site,
+        },
+      }),
+    );
+  }
   // It is no way to the operators' own routes.
   const next = await make(bench, "a grant that is no session");
   for (const [method, path] of [

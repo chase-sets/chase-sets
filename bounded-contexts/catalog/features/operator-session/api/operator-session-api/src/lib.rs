@@ -7,8 +7,8 @@ mod incumbent_tests;
 mod turn;
 
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Hosted, Limit, Limiter, Mount,
-    PLATFORM_ADMIN, Refusals, Rule, Setting, Waits, origin,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Hosted, Limit, Limiter,
+    Mount, PLATFORM_ADMIN, Refusals, Relayed, Rule, Setting, Waits, origin,
 };
 use chase_sets_event_store::Pool;
 use http::{HeaderValue, Method, StatusCode, header};
@@ -28,8 +28,6 @@ const SESSION: &str = "/api/catalog/operator-session";
 const GRANT: &str = "/api/catalog/operator-session/grant";
 const OWN_GRANT: &str = "/api/public/catalog/operator-session/grant";
 
-const FORBIDDEN: &str = "Forbidden.";
-
 /// How long ago an operator may have signed in who changes something, in minutes.
 const RECENT: f64 = 10.0;
 const AT_ONCE: usize = 4;
@@ -40,16 +38,27 @@ const IN_ALL: Limit = Limit {
 };
 const OF_ONE: Limit = Limit { max: 6, ..IN_ALL };
 
-const fn operators(method: Method, path: &'static str, permission: &'static str) -> Rule {
+const NONE: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
+
+/// The handler refuses for itself, because no refusal may be kept either.
+const fn operators(method: Method, path: &'static str) -> Rule {
     Rule {
         method,
         path,
-        access: Access::Permission(permission),
-        refusals: Refusals {
-            signed_out: Some("Authentication required."),
-            forbidden: Some(FORBIDDEN),
-        },
+        access: Access::Optional,
+        refusals: NONE,
         waits: Waits::None,
+    }
+}
+
+const fn elsewhere(method: Method, path: &'static str) -> Relayed {
+    Relayed {
+        method,
+        path,
+        asked: Some(Asked::Elsewhere),
     }
 }
 
@@ -57,22 +66,23 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
-            operators(Method::GET, SESSION, "catalog.view"),
-            operators(Method::DELETE, SESSION, "catalog.manage"),
-            operators(Method::POST, GRANT, "catalog.manage"),
+            operators(Method::GET, SESSION),
+            operators(Method::DELETE, SESSION),
+            operators(Method::POST, GRANT),
             // The extension calls it, with the grant itself.
             Rule {
                 method: Method::DELETE,
                 path: OWN_GRANT,
                 access: Access::Open,
-                refusals: Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
+                refusals: NONE,
                 waits: Waits::None,
             },
         ],
-        relayed: &[],
+        relayed: &[
+            elsewhere(Method::DELETE, SESSION),
+            elsewhere(Method::POST, GRANT),
+            elsewhere(Method::DELETE, OWN_GRANT),
+        ],
         projections: &[],
     },
     reads: &[CATALOG],
@@ -182,14 +192,24 @@ impl OperatorSession {
     /// `operatorSessionAdminRoutes`: only operators of the platform, and for a change only from a page of
     /// this host, soon after they signed in.
     fn may(&self, rule: &Rule, call: &Call, acting: Option<&Acting>) -> Result<(), Refused> {
-        if acting.is_none_or(|acting| acting.role_key != PLATFORM_ADMIN) {
-            return Err(Refused(Answer::error(
-                StatusCode::FORBIDDEN,
-                "authorization_forbidden",
-                FORBIDDEN,
-            )));
+        let refused = |status, code, message| Err(Refused(Answer::error(status, code, message)));
+        let caller = call.caller.as_ref();
+        let Some(caller) = caller.filter(|caller| !caller.account_id.is_empty()) else {
+            let (code, message) = ("authentication_required", "Authentication required.");
+            return refused(StatusCode::UNAUTHORIZED, code, message);
+        };
+        let is_read = rule.method == Method::GET;
+        let needed = if is_read {
+            "catalog.view"
+        } else {
+            "catalog.manage"
+        };
+        let is_operator = acting.is_some_and(|acting| acting.role_key == PLATFORM_ADMIN);
+        if !is_operator || !caller.may(needed) {
+            let code = "authorization_forbidden";
+            return refused(StatusCode::FORBIDDEN, code, "Forbidden.");
         }
-        if rule.method == Method::GET {
+        if is_read {
             return Ok(());
         }
         let own = origin::of(|name| call.header(name), self.trusts_forwarded);

@@ -20,12 +20,15 @@ pages it reads in the operator's own browser, and sends it to the routes that st
 
 ## What it refuses and what it keeps
 
-1. Every answer of a handler has `Cache-Control: no-store`, a refusal too. One without a session, or without the
-   permission, is refused before that, as everywhere under `/api/catalog`.
+1. Every answer has `Cache-Control: no-store`, a refusal too. The handler therefore looks for the session and the
+   permission itself.
 2. A change comes from a page of the host it is sent to: `Origin` is the address the request was sent to, and
    `Sec-Fetch-Site` is not `cross-site`. Otherwise it is 403 `forbidden`. A proxy in front is believed about that
    address only with `CHASE_SETS_TRUST_FORWARDED_HEADERS`. A host with a character that no name or address of a
-   host has is never the same.
+   host has is never the same. Corten refuses a change that may come from another site's page in words of its own,
+   and before a route sees it. Such a request goes to the TypeScript API instead: one with `Sec-Fetch-Site` other
+   than `same-origin` or `none`, or with `Origin` and no `Sec-Fetch-Site`. The extension sends `none` where it has
+   the right to this host.
 3. A change needs a sign-in of the last ten minutes, or is 400 `step_up_required`. Agents have none.
 4. A grant is 32 random bytes, told once. Only its SHA-256 is stored. It ends after 30 days without use, and at
    most one is alive.
@@ -37,7 +40,8 @@ pages it reads in the operator's own browser, and sends it to the routes that st
 7. In each process, 120 requests a minute, 4 at once, and 6 a minute with one grant. More are 429 `rate-limited`
    with `Retry-After`.
 8. A change has no body. Anything in it is 400 `invalid-request`, and one that does not end in 5 seconds is 408.
-9. A read does not wait for projections, also when the request names a change. None of them writes these rows.
+9. `HEAD` is the read without its body. The TypeScript API wants for it what a change wants.
+10. A read does not wait for projections, also when the request names a change. None of them writes these rows.
 
 ## Database access
 
