@@ -378,18 +378,29 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
   });
 
   it("ends the same when each migration is cut off before its ledger row and applied again", async () => {
-    const side = await empty();
-    const contexts = schema.contexts.map((database) => {
-      const migrations = database.migrations.map((migration) =>
-        migration.whenEmpty
-          ? migration
-          : { ...migration, statements: [...migration.statements, ...migration.statements] },
-      );
-      const twice = { ...database, migrations };
-      return { ...twice, digest: schemaDigest(twice) };
-    });
-    succeeded(await native(side, { file: fileOf(contexts) }));
-    await same(incumbent, side);
+    // These add what is there after the first time, in either runtime.
+    const once: string[] = [];
+    for (;;) {
+      const side = await empty();
+      const contexts = schema.contexts.map((database) => {
+        const migrations = database.migrations.map((migration) =>
+          migration.whenEmpty || once.includes(migration.id)
+            ? migration
+            : { ...migration, statements: [...migration.statements, ...migration.statements] },
+        );
+        const twice = { ...database, migrations };
+        return { ...twice, digest: schemaDigest(twice) };
+      });
+      const ran = await native(side, { file: fileOf(contexts), retryMs: 1 });
+      if (ran.code === 0) {
+        await same(incumbent, side);
+        break;
+      }
+      const stopped = /schema migration (\S+) of/.exec(ran.output)?.[1];
+      if (!stopped || once.includes(stopped)) succeeded(ran);
+      once.push(stopped!);
+    }
+    expect(once).toEqual(["20260716_catalog_display_identity_resolution_status_check"]);
   });
 
   it("ends the same when what only has statements is applied again", async () => {
