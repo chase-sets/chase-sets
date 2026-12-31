@@ -373,19 +373,20 @@ For authenticated payout-flow checks, set one of:
 
 If a bearer token or cookie is not already available, the smoke test can sign in
 with `SMOKE_SELLER_EMAIL`, `SMOKE_SELLER_PASSWORD`, and
-`PLATFORM_AUTH_BASE_URL`. In disposable preview environments, set
-`SMOKE_REGISTER_SELLER=true` with those credentials to create a
-throwaway owner account before running payout checks. The legacy
+`PLATFORM_AUTH_BASE_URL`. To create a throwaway owner account before
+running payout checks instead, set `SMOKE_REGISTER_SELLER=true` with
+`SMOKE_SELLER_EMAIL` and `PLATFORM_AUTH_BASE_URL`. The smoke gives that
+account a random password that it neither prints nor keeps. The legacy
 `PLATFORM_ADMIN_EMAIL` and `PLATFORM_ADMIN_PASSWORD` fallback is only useful
 when that account has payout permissions.
 
 Optional authenticated preview checks:
 
 - `STRIPE_MONEY_SMOKE_ALLOW_LIVE=true`: permits a live-key production proof run only when `PLATFORM_API_BASE_URL` is `https://chasesets.com` or `https://admin.chasesets.com` and `PRODUCTION_STRIPE_MONEY_OPERATIONS_REFERENCE` or `PRODUCTION_MARKETPLACE_PROOF_REFERENCE` is set.
-- `SMOKE_REGISTER_SELLER=true`: legacy smoke variable name; registers a new owner account before checking payout flows.
+- `SMOKE_REGISTER_SELLER=true`: legacy smoke variable name; registers a new owner account before checking payout flows. With `STRIPE_MONEY_SMOKE_ENVIRONMENT=staging`, the platform admin session of the smoke suspends that user at the end of the run, also of a failed one. The same three conditions as for `SMOKE_SELLER_CHANGES` apply. If the suspension fails, the run warns "Staging smoke seller not suspended" and keeps its outcome; suspend the user in the admin then.
 - `SMOKE_SELLER_CHANGES=warn` or `true`: staging only, and only for a seller the smoke registered. Pauses an offer that does not exist, then sets the seller's open order limit, reads it back and clears it. A seller may change that only with a confirmed email, so the platform admin session of the smoke first confirms the address of that seller, and only if this run registered the seller, the address ends in `.test` and the host is `https://marketplace.staging.chasesets.com`. `warn` reports a failure and goes on; `true` stops the release.
 - `SMOKE_SELLER_EMAIL`: legacy smoke variable name for the preview account email used for sign-in or registration.
-- `SMOKE_SELLER_PASSWORD`: legacy smoke variable name for the preview account password used for sign-in or registration.
+- `SMOKE_SELLER_PASSWORD`: legacy smoke variable name for the account password used for sign-in. Registering does not use it.
 - `SMOKE_SELLER_ACCOUNT_ID`: legacy smoke variable name for the account to select when the user has multiple memberships.
 - `SMOKE_PAYOUT_READINESS_ATTEMPTS`: number of payout setup readiness refresh attempts after embedded Account Session creation. Defaults to `12`.
 - `SMOKE_PAYOUT_READINESS_RETRY_DELAY_MS`: delay between payout setup readiness refresh attempts. Defaults to `5000`.

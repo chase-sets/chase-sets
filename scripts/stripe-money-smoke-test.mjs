@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { readEnv } from "./lib/cli-options.mjs";
@@ -64,25 +64,26 @@ async function resolveCaller(env, fetchImpl) {
     readEnv("PLATFORM_AUTH_BASE_URL", env) ??
     readEnv("PLATFORM_ADMIN_BASE_URL", env) ??
     readEnv("PLATFORM_API_BASE_URL", env);
-  if (sellerEmail && sellerPassword && authBaseUrl) {
-    if (readEnv("SMOKE_REGISTER_SELLER", env) === "true") {
-      const registration = await registerSellerAccount(
-        {
-          authBaseUrl,
-          email: sellerEmail,
-          password: sellerPassword,
-          displayName: readEnv("SMOKE_SELLER_DISPLAY_NAME", env) ?? defaultSmokeSellerDisplayName(sellerEmail),
-          adminEmail: readEnv("PLATFORM_ADMIN_EMAIL", env) ?? readEnv("TF_VAR_platform_admin_email", env),
-          adminPassword: readEnv("PLATFORM_ADMIN_PASSWORD", env) ?? readEnv("TF_VAR_platform_admin_password", env),
-          projectionTimeoutMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_TIMEOUT_MS", undefined, env),
-          projectionPollMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_POLL_MS", undefined, env),
-        },
-        fetchImpl,
-      );
-      headers.set("Authorization", `Bearer ${registration.sessionToken}`);
-      return { headers, registered: { accountId: registration.accountId, email: sellerEmail } };
-    }
+  if (sellerEmail && authBaseUrl && readEnv("SMOKE_REGISTER_SELLER", env) === "true") {
+    const registration = await registerSellerAccount(
+      {
+        authBaseUrl,
+        email: sellerEmail,
+        // Nobody signs in with it again, so nobody is told it.
+        password: randomBytes(32).toString("base64url"),
+        displayName: readEnv("SMOKE_SELLER_DISPLAY_NAME", env) ?? defaultSmokeSellerDisplayName(sellerEmail),
+        adminEmail: readEnv("PLATFORM_ADMIN_EMAIL", env) ?? readEnv("TF_VAR_platform_admin_email", env),
+        adminPassword: readEnv("PLATFORM_ADMIN_PASSWORD", env) ?? readEnv("TF_VAR_platform_admin_password", env),
+        projectionTimeoutMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_TIMEOUT_MS", undefined, env),
+        projectionPollMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_POLL_MS", undefined, env),
+      },
+      fetchImpl,
+    );
+    headers.set("Authorization", `Bearer ${registration.sessionToken}`);
+    return { headers, registered: { accountId: registration.accountId, email: sellerEmail } };
+  }
 
+  if (sellerEmail && sellerPassword && authBaseUrl) {
     const sessionToken = await signInWithPassword(
       {
         authBaseUrl,
@@ -736,7 +737,6 @@ function summarizePayoutPreview(result) {
 export async function runSellerFlow(baseUrl, options = {}) {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const marketplaceWebBaseUrl = resolveMarketplaceWebBaseUrl(baseUrl, env);
   const adminEmail = readEnv("PLATFORM_ADMIN_EMAIL", env) ?? readEnv("TF_VAR_platform_admin_email", env);
   const adminPassword = readEnv("PLATFORM_ADMIN_PASSWORD", env) ?? readEnv("TF_VAR_platform_admin_password", env);
   assert(
@@ -746,9 +746,36 @@ export async function runSellerFlow(baseUrl, options = {}) {
   const { headers, registered } = await resolveCaller(env, fetchImpl);
   assert(
     headers.has("Authorization") || headers.has("Cookie"),
-    "Set PLATFORM_API_AUTHORIZATION or PLATFORM_API_COOKIE; set SMOKE_SELLER_EMAIL and SMOKE_SELLER_PASSWORD; or set SMOKE_REGISTER_SELLER=true with SMOKE_SELLER_EMAIL, SMOKE_SELLER_PASSWORD, and PLATFORM_AUTH_BASE_URL before running --seller-flow.",
+    "Set PLATFORM_API_AUTHORIZATION or PLATFORM_API_COOKIE; set SMOKE_SELLER_EMAIL and SMOKE_SELLER_PASSWORD; or set SMOKE_REGISTER_SELLER=true with SMOKE_SELLER_EMAIL and PLATFORM_AUTH_BASE_URL before running --seller-flow.",
   );
 
+  let adminSession;
+  const readAdminHeaders = async () => {
+    adminSession ??= await signInWithPassword(
+      {
+        authBaseUrl: readEnv("PLATFORM_AUTH_BASE_URL", env) ?? readEnv("PLATFORM_ADMIN_BASE_URL", env) ?? baseUrl,
+        email: adminEmail,
+        password: adminPassword,
+        accountId: readEnv("PLATFORM_ADMIN_ACCOUNT_ID", env),
+        label: "platform admin password sign-in",
+      },
+      fetchImpl,
+    );
+    return new Headers({ Authorization: `Bearer ${adminSession}` });
+  };
+  const caller = { env, fetchImpl, headers, registered, readAdminHeaders };
+  let checks;
+  let sellerSuspension;
+  try {
+    checks = await runSellerChecks(baseUrl, caller);
+  } finally {
+    sellerSuspension = await suspendRegisteredSeller(baseUrl, caller);
+  }
+  return { ...checks, sellerSuspension };
+}
+
+async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, readAdminHeaders }) {
+  const marketplaceWebBaseUrl = resolveMarketplaceWebBaseUrl(baseUrl, env);
   const accountStatus = await getJsonOk(
     fetchImpl,
     `${baseUrl}/api/settlement/account-status`,
@@ -768,17 +795,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
     headers,
     "marketplace checkout fee policy",
   );
-  const adminSessionToken = await signInWithPassword(
-    {
-      authBaseUrl: readEnv("PLATFORM_AUTH_BASE_URL", env) ?? readEnv("PLATFORM_ADMIN_BASE_URL", env) ?? baseUrl,
-      email: adminEmail,
-      password: adminPassword,
-      accountId: readEnv("PLATFORM_ADMIN_ACCOUNT_ID", env),
-      label: "platform admin password sign-in",
-    },
-    fetchImpl,
-  );
-  const adminHeaders = new Headers({ Authorization: `Bearer ${adminSessionToken}` });
+  const adminHeaders = await readAdminHeaders();
   const settlementProviderHealth = await getJsonOk(
     fetchImpl,
     `${baseUrl}/api/settlement/provider-health`,
@@ -942,34 +959,64 @@ async function runSellerChangeProbe(baseUrl, options) {
 
 const STAGING_MARKETPLACE_ORIGIN = "https://marketplace.staging.chasesets.com";
 
-// Nobody can read mail sent to an address of the reserved domain ".test", so the platform admin confirms it.
-// Only staging, and only the user registered in this run: anything else is refused before it is asked for.
-// What is told never names the user.
-async function confirmRegisteredSellerEmail(baseUrl, options) {
-  const { env, fetchImpl, registered } = options;
-  const email = registered?.email.trim().toLowerCase() ?? "";
+async function readSellerSession(baseUrl, { headers, fetchImpl }) {
+  const session = await requestJson(`${baseUrl}/api/auth/session`, { method: "GET", headers }, fetchImpl);
+  assertStatusAndCode("the registered seller's session", session);
+  return session.body?.actor;
+}
+
+// The user that this run registered, for something the platform admin may do to that one alone. Outside
+// staging, for an address somebody may read and for any other user it is refused, before the platform admin
+// asks for anything. What is told never names the user.
+async function readRegisteredSellerId(baseUrl, options, purpose) {
+  const { env, registered } = options;
   const isStaging =
     readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" &&
     URL.parse(baseUrl)?.origin === STAGING_MARKETPLACE_ORIGIN;
-  assert(isStaging, "Refusing to confirm a seller's email outside staging.");
-  assert(/^[^@\s]+@[^@\s]+\.test$/.test(email), "Refusing to confirm an email that does not end in .test.");
+  assert(isStaging, `Refusing to ${purpose} outside staging.`);
+  const isUnread = /^[^@\s]+@[^@\s]+\.test$/i.test(registered?.email.trim() ?? "");
+  assert(isUnread, `Refusing to ${purpose} whose email does not end in .test.`);
+
+  const seller = await readSellerSession(baseUrl, options);
+  const userId = typeof seller?.userId === "string" ? seller.userId : "";
+  assert(
+    /^usr_[A-Za-z0-9_-]+$/.test(userId) && seller.accountId === registered.accountId,
+    `Refusing to ${purpose} this run did not register.`,
+  );
+  return userId;
+}
+
+// Nobody goes on with the seller a run on staging registered, so nobody can sign in as it either. A failure is
+// told and changes nothing about the outcome of the run.
+async function suspendRegisteredSeller(baseUrl, options) {
+  if (!options.registered || readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", options.env) !== "staging") {
+    return "skipped";
+  }
+  try {
+    const userId = await readRegisteredSellerId(baseUrl, options, "suspend a seller");
+    const suspended = await requestJson(
+      `${baseUrl}/api/identity/users/${userId}/suspend`,
+      { method: "POST", headers: await options.readAdminHeaders() },
+      options.fetchImpl,
+    );
+    assertStatusAndCode("suspending the registered seller", suspended);
+    return { status: "ok" };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "unknown";
+    console.warn(`::warning title=Staging smoke seller not suspended::${reason}`);
+    return { status: "failed", reason };
+  }
+}
+
+// Nobody can read mail sent to an address of the reserved domain ".test", so the platform admin confirms it.
+async function confirmRegisteredSellerEmail(baseUrl, options) {
+  const { env, fetchImpl, registered } = options;
+  const userId = await readRegisteredSellerId(baseUrl, options, "confirm the email of a seller");
+  const email = registered.email.trim().toLowerCase();
 
   const attempts = 30;
   const ask = (path, init) => requestJson(`${baseUrl}${path}`, init, fetchImpl);
   const pause = () => delay(positiveIntegerEnv("SMOKE_SELLER_CHANGES_RETRY_MS", 2_000, env));
-  const readSession = async () => {
-    const session = await ask("/api/auth/session", { method: "GET", headers: options.headers });
-    assertStatusAndCode("the registered seller's session", session);
-    return session.body?.actor;
-  };
-
-  const seller = await readSession();
-  const userId = typeof seller?.userId === "string" ? seller.userId : "";
-  assert(
-    /^usr_[A-Za-z0-9_-]+$/.test(userId) && seller.accountId === registered.accountId,
-    "Refusing to confirm the email of a user this run did not register.",
-  );
-
   const user = `/api/identity/users/${userId}`;
   let stored = await ask(user, { method: "GET", headers: options.adminHeaders });
   for (let attempt = 1; stored.response.status === 404 && attempt < attempts; attempt += 1) {
@@ -997,7 +1044,7 @@ async function confirmRegisteredSellerEmail(baseUrl, options) {
     await ask(verify, { method: "POST", headers: options.adminHeaders }),
   );
   for (let attempt = 1; ; attempt += 1) {
-    const session = await readSession();
+    const session = await readSellerSession(baseUrl, options);
     if (Array.isArray(session?.permissions) && session.permissions.includes("listings.manage")) {
       return { status: "ok", readsUntilAllowed: attempt };
     }

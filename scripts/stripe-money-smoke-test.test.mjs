@@ -846,7 +846,6 @@ describe("stripe money smoke test", () => {
         PLATFORM_ADMIN_PASSWORD: "correct horse battery staple",
         SMOKE_REGISTER_SELLER: "true",
         SMOKE_SELLER_EMAIL: "stripe-smoke@example.test",
-        SMOKE_SELLER_PASSWORD: "preview smoke password",
         SMOKE_ORDER_IDS: "ord_1",
         SMOKE_CREATE_PAYMENT: "true",
         SMOKE_REQUEST_PAYOUT: "true",
@@ -891,7 +890,6 @@ describe("stripe money smoke test", () => {
         PLATFORM_ADMIN_PASSWORD: "correct horse battery staple",
         SMOKE_REGISTER_SELLER: "true",
         SMOKE_SELLER_EMAIL: "stripe-smoke@example.test",
-        SMOKE_SELLER_PASSWORD: "preview smoke password",
       },
     });
 
@@ -969,7 +967,6 @@ describe("stripe money smoke test", () => {
         PLATFORM_ADMIN_PASSWORD: "correct horse battery staple",
         SMOKE_REGISTER_SELLER: "true",
         SMOKE_SELLER_EMAIL: "stripe-smoke@example.test",
-        SMOKE_SELLER_PASSWORD: "preview smoke password",
         SMOKE_INVITATION_PROJECTION_TIMEOUT_MS: "1000",
         SMOKE_INVITATION_PROJECTION_POLL_MS: "1",
       },
@@ -997,7 +994,6 @@ describe("stripe money smoke test", () => {
         TF_VAR_platform_admin_password: "correct horse battery staple",
         SMOKE_REGISTER_SELLER: "true",
         SMOKE_SELLER_EMAIL: "stripe-smoke@example.test",
-        SMOKE_SELLER_PASSWORD: "preview smoke password",
       },
     });
 
@@ -1035,7 +1031,6 @@ describe("stripe money smoke test", () => {
           PLATFORM_AUTH_BASE_URL: "https://marketplace.preview.test",
           SMOKE_REGISTER_SELLER: "true",
           SMOKE_SELLER_EMAIL: "stripe-smoke@example.test",
-          SMOKE_SELLER_PASSWORD: "preview smoke password",
         },
       }),
     ).rejects.toThrow(
@@ -1136,6 +1131,7 @@ describe("seller change probe", () => {
   const limit = "/api/marketplace/account/order-capacity";
   const session = "/api/auth/session";
   const user = "/api/identity/users/usr_smoke_seller";
+  const suspend = `${user}/suspend`;
   const verify = `${user}/contact-methods/usr_smoke_seller-primary-email/verify`;
   const host = "https://marketplace.staging.chasesets.com";
   const email = "stripe-staging+1-1@chasesets.test";
@@ -1144,7 +1140,6 @@ describe("seller change probe", () => {
     SMOKE_REGISTER_SELLER: "true",
     SMOKE_SELLER_CHANGES: "true",
     SMOKE_SELLER_EMAIL: email,
-    SMOKE_SELLER_PASSWORD: "staging smoke password",
   };
   /** The seller this run registers. */
   const itself = {
@@ -1154,12 +1149,17 @@ describe("seller change probe", () => {
   /** A seller whose page and permissions show a change only when they are read a second time. */
   const run = async (env = {}, refuse = () => null, { baseUrl = host, seller = itself } = {}) => {
     const asked = [];
-    const others = createSmokeFetch([]);
+    const calls = [];
+    const others = createSmokeFetch(calls);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     let [stored, shown] = [null, null];
     let [confirmed, allowed] = [false, false];
     const identify = (pathname) => {
       if (pathname === user) {
         return jsonResponse({ user_id: "usr_smoke_seller", contact_methods: [seller.contact] }, 200);
+      }
+      if (pathname === suspend) {
+        return jsonResponse({ id: "usr_smoke_seller", version: 3, status: "suspended" }, 200);
       }
       if (pathname === verify) {
         confirmed = true;
@@ -1182,13 +1182,14 @@ describe("seller change probe", () => {
       fetchImpl: async (url, init) => {
         const { pathname } = new URL(String(url));
         const isUser = pathname.startsWith("/api/identity/users");
-        if (![pause, limit, session].includes(pathname) && !isUser) return others(url, init);
-        asked.push({ pathname, method: init.method, headers: init.headers });
+        const isOther = ![pause, limit, session].includes(pathname) && !isUser;
+        if (!isOther) asked.push({ pathname, method: init.method, headers: init.headers });
         const refused = refuse(pathname, init.method);
         if (refused) {
           const [status, code] = refused;
           return jsonResponse({ error: { code, message: "words nobody should print" } }, status);
         }
+        if (isOther) return others(url, init);
         if (pathname === session || isUser) return identify(pathname);
         return pathname === pause
           ? jsonResponse({ error: { code: "not_found", message: "Submitted offer not found." } }, 404)
@@ -1203,14 +1204,16 @@ describe("seller change probe", () => {
         PLATFORM_AUTH_BASE_URL: baseUrl,
       },
     }).then(
-      (value) => ({ sellerChanges: value.sellerChanges }),
-      (error) => ({ error: error.message }),
+      (value) => ({ told: JSON.stringify(value), ...value }),
+      (error) => ({ told: error.message, error: error.message }),
     );
-    return { ...result, asked, stored };
+    const warnings = warn.mock.calls.map(([line]) => line);
+    warn.mockRestore();
+    return { ...result, asked, calls, stored, warnings };
   };
 
   it("confirms its own seller's email, sets the open order limit, reads it back and clears it", async () => {
-    const { sellerChanges, asked: all, stored } = await run();
+    const { sellerChanges, sellerSuspension, asked: all, stored, warnings } = await run();
     expect(sellerChanges).toEqual({
       status: "ok",
       offerPause: { status: "ok", attempts: 1 },
@@ -1226,7 +1229,13 @@ describe("seller change probe", () => {
       ["GET", session, "Bearer session_seller"],
       ["GET", session, "Bearer session_seller"],
     ]);
-    const asked = all.slice(6);
+    expect(all.slice(-2).map((one) => [one.method, one.pathname, by(one)])).toEqual([
+      ["GET", session, "Bearer session_seller"],
+      ["POST", suspend, "Bearer session_admin"],
+    ]);
+    expect(sellerSuspension).toEqual({ status: "ok" });
+    expect(warnings).toEqual([]);
+    const asked = all.slice(6, -2);
     expect(asked.every((one) => one.pathname === limit && by(one) === "Bearer session_seller")).toBe(true);
     expect(asked.map(({ method }) => method)).toEqual(["POST", "GET", "GET", "DELETE", "GET", "GET"]);
     expect(stored).toBeNull();
@@ -1235,40 +1244,56 @@ describe("seller change probe", () => {
     for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]{22,128}$/);
   });
 
-  const outside = "Refusing to confirm a seller's email outside staging.";
-  const unowned = "Refusing to confirm the email of a user this run did not register.";
+  const outside = "Refusing to confirm the email of a seller outside staging.";
+  const unowned = "Refusing to confirm the email of a seller this run did not register.";
   const unknown = "Refusing to confirm an email the registered seller does not have.";
+  const kept = (reason) => [
+    `::warning title=Staging smoke seller not suspended::Refusing to suspend a seller ${reason}`,
+  ];
+  const elsewhere = kept("outside staging.");
+  const others = kept("this run did not register.");
   it.each([
-    ["production", { baseUrl: "https://marketplace.chasesets.com" }, {}, outside, []],
-    ["a preview", { baseUrl: "https://pr-1-marketplace.preview.chasesets.com" }, {}, outside, []],
-    ["a host that only looks like it", { baseUrl: `${host}.example.com` }, {}, outside, []],
-    ["staging without TLS", { baseUrl: "http://marketplace.staging.chasesets.com" }, {}, outside, []],
+    ["production", { baseUrl: "https://marketplace.chasesets.com" }, {}, outside, [], elsewhere],
+    ["a preview", { baseUrl: "https://pr-1-marketplace.preview.chasesets.com" }, {}, outside, [], elsewhere],
+    ["a host that only looks like it", { baseUrl: `${host}.example.com` }, {}, outside, [], elsewhere],
+    ["staging without TLS", { baseUrl: "http://marketplace.staging.chasesets.com" }, {}, outside, [], elsewhere],
     [
       "an address somebody may read",
       {},
       { SMOKE_SELLER_EMAIL: "someone.test@example.com" },
-      "Refusing to confirm an email that does not end in .test.",
+      "Refusing to confirm the email of a seller whose email does not end in .test.",
       [],
+      kept("whose email does not end in .test."),
     ],
     [
       "another account's user",
       { seller: { ...itself, actor: { userId: "usr_other", accountId: "acc_other" } } },
       {},
       unowned,
-      [session],
+      [session, session],
+      others,
     ],
-    ["nobody", { seller: { ...itself, actor: { accountId: "acc_smoke_seller" } } }, {}, unowned, [session]],
+    [
+      "nobody",
+      { seller: { ...itself, actor: { accountId: "acc_smoke_seller" } } },
+      {},
+      unowned,
+      [session, session],
+      others,
+    ],
     [
       "another address",
       { seller: { ...itself, contact: { ...itself.contact, value: "other@chasesets.test" } } },
       {},
       unknown,
-      [session, user],
+      [session, user, session, suspend],
+      [],
     ],
-  ])("confirms nothing for %s, and names no user", async (_, more, env, reason, before) => {
-    const { error, asked } = await run(env, () => null, more);
+  ])("confirms nothing for %s, and names no user", async (_, more, env, reason, after, told) => {
+    const { error, asked, warnings } = await run(env, () => null, more);
     expect(error).toBe(reason);
-    expect(asked.map(({ pathname }) => pathname)).toEqual([pause, ...before]);
+    expect(asked.map(({ pathname }) => pathname)).toEqual([pause, ...after]);
+    expect(warnings).toEqual(told);
   });
 
   it.each([session, user, verify])("tells a refusal of %s by its status and code alone", async (path) => {
@@ -1281,11 +1306,60 @@ describe("seller change probe", () => {
     const refuse = (path, method) => (path === limit && method === "POST" ? [500, "internal_error"] : null);
     const reason = "Expected setting the open order limit to return 200, got 500 internal_error.";
     expect((await run({}, refuse)).error).toBe(reason);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { sellerChanges } = await run({ SMOKE_SELLER_CHANGES: "warn" }, refuse);
+    const { sellerChanges, warnings } = await run({ SMOKE_SELLER_CHANGES: "warn" }, refuse);
     expect(sellerChanges).toEqual({ status: "failed", reason });
-    expect(warn.mock.calls).toEqual([[`::warning title=Staging seller changes::${reason}`]]);
-    warn.mockRestore();
+    expect(warnings).toEqual([`::warning title=Staging seller changes::${reason}`]);
+  });
+
+  it.each([
+    ["the first check", "/api/settlement/account-status"],
+    ["the confirmation", verify],
+    ["a check after the changes", "/api/settlement/payout-setup/embedded-session"],
+  ])("suspends the seller when %s fails, and still fails", async (_, path) => {
+    const { error, asked, warnings } = await run({}, (pathname) =>
+      pathname === path ? [500, "internal_error"] : null,
+    );
+    expect(error).toContain("500");
+    expect(error).not.toContain("suspend");
+    expect(asked.at(-1)).toMatchObject({ pathname: suspend, method: "POST" });
+    expect(asked.filter(({ pathname }) => pathname === suspend)).toHaveLength(1);
+    expect(warnings).toEqual([]);
+  });
+
+  it("suspends a seller it registered on staging also when it changes nothing", async () => {
+    const { sellerChanges, sellerSuspension, asked } = await run({ SMOKE_SELLER_CHANGES: "" });
+    expect(sellerChanges).toBe("skipped");
+    expect(sellerSuspension).toEqual({ status: "ok" });
+    expect(asked.map(({ pathname }) => pathname)).toEqual([session, suspend]);
+  });
+
+  it("only warns when the suspension fails, and names no user", async () => {
+    const reason = "Expected suspending the registered seller to return 200, got 500 internal_error.";
+    const refuse = (path) => (path === suspend ? [500, "internal_error"] : null);
+    const { sellerChanges, sellerSuspension, warnings } = await run({}, refuse);
+    expect(sellerChanges.status).toBe("ok");
+    expect(sellerSuspension).toEqual({ status: "failed", reason });
+    expect(warnings).toEqual([`::warning title=Staging smoke seller not suspended::${reason}`]);
+  });
+
+  it("registers with a new random password each run and tells it nowhere", async () => {
+    const passwords = [];
+    for (const refuse of [() => null, (path) => (path === suspend ? [500, "internal_error"] : null)]) {
+      const { calls, told, warnings } = await run({ SMOKE_SELLER_PASSWORD: "one from the settings" }, refuse);
+      const sent = calls.filter(({ init }) => String(init.body ?? "").includes('"password"'));
+      const registering = sent.filter(({ url }) => url.endsWith("/api/auth/register"));
+      expect(registering).toHaveLength(1);
+      const { password } = JSON.parse(registering[0].init.body);
+      expect(password).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(sent.filter(({ init }) => init.body.includes(password))).toEqual(registering);
+      expect([told, ...warnings].join()).not.toContain(password);
+      passwords.push(password);
+    }
+    expect(new Set(passwords).size).toBe(2);
+    const workflows = readdirSync(".github/workflows").filter((name) => /\.ya?ml$/.test(name));
+    for (const name of workflows) {
+      expect(readFileSync(`.github/workflows/${name}`, "utf8")).not.toContain("SMOKE_SELLER_PASSWORD");
+    }
   });
 
   it("changes nothing outside staging or for a seller that was there before", async () => {
@@ -1293,10 +1367,10 @@ describe("seller change probe", () => {
       { STRIPE_MONEY_SMOKE_ENVIRONMENT: "production" },
       { STRIPE_MONEY_SMOKE_ENVIRONMENT: "" },
       { PLATFORM_API_AUTHORIZATION: "Bearer session_seller" },
-      { SMOKE_SELLER_CHANGES: "" },
     ]) {
-      const { sellerChanges, asked } = await run(env);
+      const { sellerChanges, sellerSuspension, asked } = await run(env);
       expect(sellerChanges).toBe("skipped");
+      expect(sellerSuspension).toBe("skipped");
       expect(asked).toHaveLength(0);
     }
     const workflows = readdirSync(".github/workflows").filter((name) => /\.ya?ml$/.test(name));
