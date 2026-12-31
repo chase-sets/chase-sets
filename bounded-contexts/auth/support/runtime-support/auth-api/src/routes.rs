@@ -557,7 +557,10 @@ impl Routes {
         }
         match rule.path {
             PASSKEYS if !is_own => return Ok(not_theirs(passkeys::OWN_SESSION)),
-            PASSKEYS => return Ok(theirs(passkeys::listed(db, &self.providers, user).await?)),
+            PASSKEYS => {
+                let listed = passkeys::listed(db, &self.identity, &self.providers, user);
+                return Ok(theirs(listed.await?));
+            }
             PASSWORD if !is_own => return Ok(not_theirs(passwords::OWN_SESSION)),
             PASSWORD => return Ok(theirs(passwords::stands(db, user).await?)),
             _ => {}

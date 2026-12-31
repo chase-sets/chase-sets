@@ -28,6 +28,7 @@ import {
   type IdentityAuthMutationClient,
 } from "../../../support/api-support/support";
 import { passwordWeakness, WeakPasswordError } from "../../sign-in/domain/password-strength";
+import { isSignInMethodSwitchedOff } from "../../sign-in/api/switched-off-methods";
 import { enqueueSignInMethodChanged } from "../../sign-in/api/sign-in-method-notice";
 import { ATTEMPT_STAGES, InvitationAttemptError, type AttemptState } from "../domain/attempt";
 import { beginAttempt, checkpoint, readAttempt, withInvitationAttemptLock } from "./attempt-store";
@@ -167,6 +168,8 @@ export async function acceptInvitationAttempt(
     if (authority.user && isUserUnavailable(await services.identity.getUser(authority.user.userId)))
       throw new UserUnavailableError();
     const kind = input.challengeId ? "passkey" : "password";
+    if (authority.user && (await isSignInMethodSwitchedOff(identity, authority.user.userId, kind)))
+      throw new UserUnavailableError();
     if (
       state &&
       (state.binding.invitationId !== input.invitationId ||

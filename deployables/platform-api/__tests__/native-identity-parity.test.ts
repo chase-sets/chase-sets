@@ -13,6 +13,7 @@ const memberships = () => import("./native-parity/identity-memberships");
 const commands = () => import("./native-parity/identity-commands");
 const plain = () => import("./native-parity/identity-plain");
 const closure = () => import("./native-parity/identity-closure");
+const ways = () => import("./native-parity/identity-ways");
 
 describeParity(
   "the native host answers for Identity",
@@ -85,6 +86,8 @@ describeParity(
     "the last owner without a key": async () => (await plain()).kept,
     "consents without a key": async () => (await plain()).taken,
     "every caller on changes without a key": async () => (await plain()).askers,
+    "ways to sign in that staff switches off": async () => (await ways()).switchedOff,
+    "ways to sign in of their own": async () => (await ways()).ownWays,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
@@ -95,5 +98,6 @@ describeParity(
     "many changes of members at once": async () => (await memberships()).rush,
     "many commands at once": async () => (await commands()).thronged,
     "many changes without a key at once": async () => (await plain()).flocked,
+    "the last ways to sign in at once": async () => (await ways()).lastWays,
   },
 );

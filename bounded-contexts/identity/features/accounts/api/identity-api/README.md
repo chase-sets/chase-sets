@@ -281,6 +281,7 @@ refused, as above.
 | That wallet cannot be read | 503 | `account_close_wallet_unavailable` |
 | Another consent counts for the same subject and policy | 409 | `consent_superseded`, or `conflict` where another was first |
 | Another person has the e-mail address or phone | 409 | `contact_method_in_use` |
+| It would leave the person no way to sign in | 409 | `last_sign_in_method` |
 | The invitation, the membership, the consent or the account it is for is nobody's | 404 | `not_found` |
 
 1. An account's id is `acc_` and up to 128 letters, digits, `_` and `-`. One without a `displayName` is shown under
@@ -303,6 +304,14 @@ refused, as above.
    `payment-risk` and `identity-verification`, and then the wallet is not asked for.
 9. An invitation has the id the body gives it. One nobody answered can be sent again and cancelled also after
    its time has passed.
+10. A way to sign in that somebody else switched off is turned on again by `platform-admin` alone, and is 403 for the
+    person. What they switched off themselves they turn on again. One that was never turned on can be switched off
+    too: both are recorded then, because a history has no end without a beginning.
+11. Nobody switches off the last way that lets them in, and nobody at all that of somebody who is `platform-admin` in
+    any account. A password counts while it is on and set, a passkey while it is on and one is left, a code while it is on
+    and a phone is proved, a link by e-mail while an address is proved, and a login while one is linked, unless
+    somebody switched it off. When somebody else changes the person at the same time it is decided again, up to five
+    times.
 
 Where this differs from the TypeScript:
 
