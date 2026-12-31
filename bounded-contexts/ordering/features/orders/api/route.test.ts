@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { OrderingApiEnv } from "../../../api";
 import { createAccountPurchaseOrderRoutes, createAccountSaleOrderRoutes } from "./route";
-import type { OrderingEvidenceWindowSourceAdmissionContext, OrderingOrderServices } from "./runtime";
+import type { OrderingOrderServices } from "./runtime";
 
 function buildApp(
   options: Readonly<{
@@ -106,6 +106,9 @@ describe("ordering purchase routes", () => {
     status: "ready-for-fulfillment",
     created_at: "2026-04-02T00:00:00.000Z",
     updated_at: "2026-04-02T00:00:00.000Z",
+    payment_dispute_state: null,
+    payment_dispute_opened_at: null,
+    payment_dispute_ended_at: null,
     cancelled_at: null,
     cancellation_reason: null,
     ready_for_fulfillment_at: "2026-04-02T00:15:00.000Z",
@@ -857,6 +860,8 @@ describe("ordering purchase routes", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          // Named by the caller, so it must not decide who buys.
+          buyerAccountId: "acc_other",
           checkoutSessionId: "chk_1",
           sourceType: "cart-checkout",
           shippingOption: "standard",
@@ -1053,56 +1058,36 @@ describe("ordering purchase routes", () => {
   });
 });
 
-describe("checkout evidence-window admission stamped by the host (#6755 F3)", () => {
+describe("checkout that names an evidence window", () => {
   const windowId = "abcdef0123456789abcdef0123456789";
-  const buyer: NonNullable<OrderingApiEnv["Variables"]["actor"]> = {
-    sessionId: "ses_1",
-    tenantId: "tnt_identity",
-    userId: "usr_buyer",
-    accountId: "acc_buyer",
-    membershipId: "mbr_1",
-    roleKey: "owner",
-    permissions: ["orders.manage"],
-  };
-  const admitted: OrderingEvidenceWindowSourceAdmissionContext = {
-    source: { windowId, subInvocation: "2a", windowOpenedAt: "2026-09-26T00:00:00.000Z" },
-  };
-  // The body carries forged identity and timing; only the actor and the
-  // admission may reach the runtime.
-  const forgedBody = {
-    checkoutSessionId: "chk_http",
-    sourceType: "cart-checkout",
-    buyerAccountId: "acc_intruder",
-    windowOpenedAt: "2000-01-01T00:00:00.000Z",
-    evidenceWindowSource: { windowId, subInvocation: "2b", windowOpenedAt: "2000-01-01T00:00:00.000Z" },
-    lines: [],
-  };
-  const pair = (subInvocation = "2a") => ({
-    "x-evidence-window-id": windowId,
-    "x-evidence-window-sub-invocation": subInvocation,
-  });
 
-  function admittedApp(
-    options: Readonly<{
-      admission?: OrderingEvidenceWindowSourceAdmissionContext;
-      actor?: OrderingApiEnv["Variables"]["actor"];
-    }>,
-  ) {
+  function checkoutApp(signedIn = true) {
     const services = createServices();
-    const actor = options.actor === undefined ? buyer : options.actor;
     const app = new Hono<OrderingApiEnv>();
     app.use("*", async (c, next) => {
-      c.set("actor", actor);
       c.set(
-        "context",
-        actor
+        "actor",
+        signedIn
           ? {
-              tenantId: "tnt_identity" as never,
-              audit: { performedByUserId: actor.userId as never, forAccountId: actor.accountId as never },
+              sessionId: "ses_1",
+              tenantId: "tnt_identity",
+              userId: "usr_buyer",
+              accountId: "acc_buyer",
+              membershipId: "mbr_1",
+              roleKey: "owner",
+              permissions: ["orders.manage"],
             }
           : null,
       );
-      if (options.admission) c.set("evidenceWindowSourceAdmission", options.admission);
+      c.set(
+        "context",
+        signedIn
+          ? {
+              tenantId: "tnt_identity" as never,
+              audit: { performedByUserId: "usr_buyer" as never, forAccountId: "acc_buyer" as never },
+            }
+          : null,
+      );
       await next();
     });
     app.route("/account", createAccountPurchaseOrderRoutes(services));
@@ -1111,73 +1096,31 @@ describe("checkout evidence-window admission stamped by the host (#6755 F3)", ()
         new Request("http://ordering.test/account/purchases/checkout", {
           method: "POST",
           headers: { "content-type": "application/json", ...headers },
-          body: JSON.stringify(forgedBody),
+          body: JSON.stringify({ checkoutSessionId: "chk_http", sourceType: "cart-checkout", lines: [] }),
         }),
       );
     return { checkout, createOrders: vi.mocked(services.createOrdersFromCheckout) };
   }
 
-  it("takes the admitted source of the header pair and hands the runtime the actor's identity", async () => {
-    const { checkout, createOrders } = admittedApp({ admission: admitted });
-    const response = await checkout(pair());
-    expect(response.status).toBe(201);
-    expect(createOrders.mock.calls[0]![0]).toMatchObject({
-      buyerAccountId: "acc_buyer",
-      checkoutSessionId: "chk_http",
-      evidenceWindowSource: { windowId, subInvocation: "2a", windowOpenedAt: "2026-09-26T00:00:00.000Z" },
-      evidenceWindowSourceAdmissionConfigured: true,
-    });
-  });
-
-  it("refuses a header pair when the host mounted no admission, and leaves no-header checkout ungoverned", async () => {
-    const { checkout, createOrders } = admittedApp({});
-    const refused = await checkout(pair());
+  it.each([
+    [{ "x-evidence-window-id": windowId, "x-evidence-window-sub-invocation": "2a" }],
+    [{ "x-evidence-window-id": windowId }],
+    [{ "x-evidence-window-sub-invocation": "2a" }],
+    [{ "x-evidence-window-id": "", "x-evidence-window-sub-invocation": "" }],
+  ])("is refused before any runtime call: %j", async (headers) => {
+    const { checkout, createOrders } = checkoutApp();
+    const refused = await checkout(headers);
     expect(refused.status).toBe(409);
     await expect(refused.json()).resolves.toEqual({ error: { code: "evidence-window-source-failed" } });
     expect(createOrders).not.toHaveBeenCalled();
+
     expect((await checkout()).status).toBe(201);
-    const input = createOrders.mock.calls[0]![0];
-    expect(input).not.toHaveProperty("evidenceWindowSource");
-    expect(input).not.toHaveProperty("evidenceWindowSourceAdmissionConfigured");
-    expect(input.buyerAccountId).toBe("acc_buyer");
+    expect(createOrders).toHaveBeenCalledOnce();
   });
 
-  it.each<[string, OrderingEvidenceWindowSourceAdmissionContext, Record<string, string>]>([
-    ["no source", { source: null }, pair()],
-    ["another sub-invocation", admitted, pair("2b")],
-    ["another window", admitted, { ...pair(), "x-evidence-window-id": "0".repeat(32) }],
-  ])("refuses a header pair when the host admitted %s, before any runtime call", async (_label, admission, headers) => {
-    const { checkout, createOrders } = admittedApp({ admission });
-    const response = await checkout(headers);
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual({ error: { code: "evidence-window-source-failed" } });
+  it("still asks who is buying first", async () => {
+    const { checkout, createOrders } = checkoutApp(false);
+    expect((await checkout({ "x-evidence-window-id": windowId })).status).toBe(401);
     expect(createOrders).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [{ "x-evidence-window-id": windowId }],
-    [{ "x-evidence-window-sub-invocation": "2a" }],
-    [pair("2c")],
-    [{ "x-evidence-window-id": "ABCDEF", "x-evidence-window-sub-invocation": "2a" }],
-  ])("refuses partial or malformed headers %j", async (headers) => {
-    const { checkout, createOrders } = admittedApp({ admission: admitted });
-    const response = await checkout(headers);
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: { code: "evidence-window-source-admission-refused" } });
-    expect(createOrders).not.toHaveBeenCalled();
-  });
-
-  it("admits nothing without an authenticated actor", async () => {
-    const { checkout, createOrders } = admittedApp({ admission: admitted, actor: null });
-    expect((await checkout(pair())).status).toBe(401);
-    expect(createOrders).not.toHaveBeenCalled();
-  });
-
-  it("carries the configured admission on a same-source no-header retry so the runtime can fence it", async () => {
-    const { checkout, createOrders } = admittedApp({ admission: { source: null } });
-    expect((await checkout()).status).toBe(201);
-    const input = createOrders.mock.calls[0]![0];
-    expect(input).not.toHaveProperty("evidenceWindowSource");
-    expect(input).toMatchObject({ evidenceWindowSourceAdmissionConfigured: true, checkoutSessionId: "chk_http" });
   });
 });
