@@ -317,6 +317,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "platform-control",
             "platform-health",
             "platform-operations",
+            "policy-console",
             "pricing",
             "public-presence",
             "realtime",

@@ -75,11 +75,27 @@ with which every consumer reads those events. `actions.rs` stores what staff do 
 [`native-payout-review-hold`](../../../../settlement/features/wallets/api/native-payout-review-hold) holds an
 account's payouts and knows which accounts are the operator's own. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
 
+## The policy console
+
+`policy_console.rs` answers `GET /api/platform/policy-console`, `/{policyKey}` and
+`/{policyKey}/documents/{documentId}`, for `platform-policy.view`. They read the policies of ten contexts, so the host
+has a name of its own for them, `policy-console`, and answers them only where that is named. No environment names it.
+
+1. Which policies there are, what each is for and what holds of it while nobody has set it is in `src/policies.json`.
+   `deployables/platform-api/__tests__/native-policy-console.test.ts` writes that file from the policies themselves,
+   and fails when it is not theirs any more.
+2. A value is told as it is stored, also one its policy could not read. A stored policy that is not in the list is
+   left out, and one that lies with another context than its own is told by the list, as in the TypeScript API.
+3. All three wait for what Platform Operations projects, not for what the other contexts do.
+4. Its login needs `SELECT` on `platform_policy_documents` and `platform_policy_document_history` in the databases of
+   Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Pricing, Public Presence,
+   Discovery and Ordering, and what a wait for Platform Operations reads.
+
 ## What the host relays
 
 1. Below `/api/marketplace/support-requests`: what was attached, and who looked at it.
-2. What is put together from other contexts: `/api/platform/policy-console` and `/provider-connections`. The host
-   also relays `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
+2. `POST /api/platform/policy-console/{policyKey}/revisions`, which reads a value by the rules of any context, and
+   `/provider-connections`. The host also relays `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary` unless `platform-control` is on, which answers
    them (`features/projection-operations/api/platform-control-api`).
 3. The other `POST`s: to attach files to a support request.

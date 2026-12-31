@@ -55,6 +55,7 @@ mod orders;
 mod participants;
 mod parties;
 mod policies;
+pub mod policy_console;
 mod queue;
 mod remedies;
 mod remedy_offers;

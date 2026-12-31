@@ -20,6 +20,7 @@ use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
+use chase_sets_platform_operations_api::policy_console::NAME as POLICY_CONSOLE;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_stripe::{
     Stripe, accounts::AccountsApi, is_live_publishable, key_kind, webhooks::Secrets,
@@ -103,15 +104,21 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 8] = [
+const NO_DATABASE: [&str; 9] = [
     AGENT_AUTHORIZATIONS,
     AGENT_DOCUMENTS,
     AGENT_TOOLS,
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
     OPERATOR_SESSION,
+    POLICY_CONSOLE,
     realtime::NAME,
     webhooks::NAME,
+];
+/// The mounts whose reads wait for what a context projects, with that context.
+const WAIT_FOR: [(&str, &str); 2] = [
+    (CATALOG_PROVIDERS, "catalog"),
+    (POLICY_CONSOLE, PLATFORM_OPERATIONS),
 ];
 /// The mounts that are no context, and have the control database as their own.
 const CONTROLLED: [&str; 2] = [
@@ -466,12 +473,13 @@ impl Config {
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
             }
-            // What a read of this mount waits for is the Catalog's.
-            let mut mounts = ownership.contexts().iter().map(|one| one.mount.name);
-            if mounts.any(|name| name == CATALOG_PROVIDERS)
-                && let Some(url) = urls.get("catalog").cloned()
-            {
-                urls.insert(CATALOG_PROVIDERS, url);
+            for (mount, context) in WAIT_FOR {
+                let mut mounts = ownership.contexts().iter().map(|one| one.mount.name);
+                if mounts.any(|name| name == mount)
+                    && let Some(url) = urls.get(context).cloned()
+                {
+                    urls.insert(mount, url);
+                }
             }
             if let Some(url) = proofs {
                 urls.insert(PROOFS, verified(url));
@@ -916,6 +924,33 @@ mod tests {
             };
             let config = Config::from(asked, crate::CONTEXTS).unwrap();
             assert_eq!(config.databases.urls.len(), databases, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_policy_console_needs_the_database_of_every_context_with_policies() {
+        let owners = chase_sets_platform_operations_api::policy_console::CONTEXT.reads;
+        let config = |without: Option<&str>| {
+            let asked = |setting: &str| {
+                let own = |context: &&str| database_setting(context) == setting;
+                let told = match setting {
+                    CONTEXTS => POLICY_CONSOLE,
+                    "DATABASE_URL" => return None,
+                    _ if without.is_some_and(|context| own(&context)) => return None,
+                    _ if owners.iter().any(own) => "postgresql://api@own:5432/one",
+                    "DATABASE_URL_AUTH" => "postgresql://api@own:5432/one",
+                    _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+                };
+                Some(told.to_owned())
+            };
+            Config::from(asked, crate::CONTEXTS)
+        };
+        // With Auth's, and with the mount's own, which is that of the context it waits for.
+        let urls = config(None).unwrap().databases.urls;
+        assert_eq!(urls.len(), owners.len() + 2);
+        assert!(urls.contains_key(POLICY_CONSOLE));
+        for context in owners {
+            assert!(config(Some(context)).is_err(), "{context}");
         }
     }
 

@@ -51,6 +51,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_platform_control_api::CONTEXT,
     &chase_sets_platform_control_api::health::CONTEXT,
     &chase_sets_platform_operations_api::CONTEXT,
+    &chase_sets_platform_operations_api::policy_console::CONTEXT,
     &chase_sets_pricing_api::CONTEXT,
     &chase_sets_public_presence_api::CONTEXT,
     &realtime::CONTEXT,

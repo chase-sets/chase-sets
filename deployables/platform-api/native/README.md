@@ -192,7 +192,8 @@ a context taken out takes its exceptions with it.
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
-   `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's, and
+   `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
+   `policy-console`, which reads those of the ten contexts with policies, and
    `agent-authorizations`, which has the platform's besides those of Auth, Identity and Marketplace, are no
    contexts either. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address
    the TypeScript API uses in plaintext is reached over TLS, with the authority the chart mounts for that
