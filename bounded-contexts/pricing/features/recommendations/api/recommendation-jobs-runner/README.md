@@ -13,7 +13,7 @@ job lane `pricing.recommendation-jobs`, on the shared runner's `postgres::lane`:
   for each.
 
 The worker's native host runs it once `WORKER_NATIVE_JOBS` names
-`job:pricing.recommendation-jobs.lane-1`, which no environment does. It takes the
+`job:pricing.recommendation-jobs.lane-1`, as staging's worker does. It takes the
 incumbent's lease, so the two take turns while both know the lane. The lease is
 `job:` and the runner's name: `job:job:pricing.recommendation-jobs.lane-1`.
 

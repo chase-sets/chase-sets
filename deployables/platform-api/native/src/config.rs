@@ -11,6 +11,7 @@ use crate::{
 };
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience};
+use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
@@ -35,6 +36,8 @@ const HOSTS: &str = "HOSTS";
 /// with it set the route below is not native.
 const SUGGESTION_READER: &str = "DISCOVERY_SUGGESTION_READER_ORIGIN";
 const SUGGESTIONS: &str = "/api/marketplace/items/suggest";
+/// The search that asks Voyage what words mean, which takes a key.
+const SEARCH: &str = "/api/marketplace/items";
 
 /// The platform's own database, where the open streams of every process are counted. Without it, or
 /// where the TypeScript API counts them elsewhere, streams stay with that API.
@@ -82,6 +85,8 @@ impl fmt::Debug for Databases {
 pub struct Config {
     pub upstream: Upstream,
     pub ownership: Ownership,
+    /// The `GET` routes another setting leaves to the TypeScript API, and why.
+    pub handed_back: Vec<(&'static str, &'static str)>,
     /// Empty when no context is enabled.
     pub databases: Databases,
     /// What the enabled contexts read of the environment themselves.
@@ -98,6 +103,7 @@ impl fmt::Debug for Config {
         f.debug_struct("Config")
             .field("upstream", &self.upstream)
             .field("ownership", &self.ownership)
+            .field("handed_back", &self.handed_back)
             .field("databases", &self.databases)
             .field("settings", &self.settings.keys())
             .field("patience", &self.patience)
@@ -193,8 +199,26 @@ impl Config {
             &set(EXCEPT).unwrap_or_default(),
         )
         .map_err(ConfigRefused::Ownership)?;
-        if set(SUGGESTION_READER).is_some() {
-            ownership.hand_back(&Method::GET, SUGGESTIONS);
+        let is_elsewhere = set(SUGGESTION_READER).is_some();
+        let cannot_search = !chase_sets_discovery_api::can_search(set);
+        let handed_back = [
+            (is_elsewhere, SUGGESTIONS, "another service answers it"),
+            (
+                cannot_search,
+                SEARCH,
+                "its settings lack a key or are wrong",
+            ),
+        ];
+        let handed_back = handed_back
+            .into_iter()
+            .filter(|(is_so, path, _)| *is_so && ownership.hand_back(&Method::GET, path))
+            .map(|(_, path, why)| (path, why))
+            .collect();
+        // The TypeScript API starts with "true", "false" or without it. Only it binds a job.
+        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
+            for route in BOUND {
+                ownership.hand_back(&Method::POST, route);
+            }
         }
 
         if set(CURSOR_SECRET).is_some() {
@@ -301,6 +325,7 @@ impl Config {
         Ok(Self {
             upstream,
             ownership,
+            handed_back,
             databases: Databases { urls, limits },
             settings,
             patience,
@@ -412,11 +437,12 @@ mod tests {
             native.settings,
             HashMap::from([("PHOTO_BASE_URL", "https://photos.test".to_owned())])
         );
+        // The databases' addresses and the settings, of which any may hold a secret.
         let said = format!("{native:?}");
-        assert!(
-            !said.contains("secret") && !said.contains("shared"),
-            "{said}"
-        );
+        assert!(said.contains("PHOTO_BASE_URL"));
+        for hidden in ["secret", "shared", "photos.test"] {
+            assert!(!said.contains(hidden), "{hidden}");
+        }
     }
 
     #[test]
@@ -573,21 +599,50 @@ mod tests {
         assert_eq!(told("maybe"), Err(ConfigRefused::NotBoolean(NAME)));
     }
 
+    fn built(contexts: &str, more: &[(&str, &str)]) -> Config {
+        let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
+        let var = |name: &str| {
+            let mut set = vars.iter().rev();
+            let found = set.find(|(key, _)| *key == name);
+            found.map(|(_, value)| (*value).to_owned())
+        };
+        Config::from(var, crate::CONTEXTS).unwrap()
+    }
+
+    fn native(path: &str, contexts: &str, more: &[(&str, &str)]) -> bool {
+        let owned = built(contexts, more).ownership;
+        let route = owned.route(&Method::GET, path, None, &HeaderMap::new());
+        route.is_some()
+    }
+
+    #[test]
+    fn a_search_is_native_only_with_what_it_needs_to_search_by_meaning() {
+        const KEY: (&str, &str) = ("VOYAGE_API_KEY", "fixture-voyage-key");
+        for (more, is_native) in [
+            (&[][..], false),
+            (&[("VOYAGE_API_KEY", " ")], false),
+            (&[KEY], true),
+            (
+                &[KEY, ("DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS", "soon")],
+                false,
+            ),
+            (&[("DISCOVERY_SEARCH_EMBEDDINGS", "disabled")], true),
+            (&[("DISCOVERY_SEARCH_RESCUE", "off")], true),
+        ] {
+            let config = built("discovery", more);
+            assert_eq!(native(SEARCH, "discovery", more), is_native);
+            let told: Vec<_> = config.handed_back.iter().map(|(path, _)| *path).collect();
+            assert_eq!(told, if is_native { vec![] } else { vec![SEARCH] });
+            assert!(!format!("{config:?}").contains(KEY.1));
+        }
+        assert!(built("", &[]).handed_back.is_empty());
+        let except = [(EXCEPT, "GET /api/marketplace/items")];
+        assert!(built("discovery", &except).handed_back.is_empty());
+        assert!(native("/api/marketplace/items/a", "discovery", &[]));
+    }
+
     #[test]
     fn suggestions_another_service_looks_up_are_not_native() {
-        let native = |path: &str, contexts: &str, more: &[(&str, &str)]| {
-            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
-            let var = |name: &str| {
-                let mut set = vars.iter().rev();
-                let found = set.find(|(key, _)| *key == name);
-                found.map(|(_, value)| (*value).to_owned())
-            };
-            let config = Config::from(var, crate::CONTEXTS).unwrap();
-            let owned = config.ownership;
-            owned
-                .route(&Method::GET, path, None, &HeaderMap::new())
-                .is_some()
-        };
         let another = [(SUGGESTION_READER, "http://suggestions:8080")];
         assert!(native(SUGGESTIONS, "discovery", &[]));
         assert!(native(
@@ -603,10 +658,42 @@ mod tests {
     }
 
     #[test]
+    fn reviews_of_many_are_native_only_without_a_send_window() {
+        let native = |value: Option<&str>, path: &str| {
+            let var = |name: &str| {
+                let own = [(CONTEXTS, Some("catalog")), (SEND_WINDOW, value)];
+                let mut set = own
+                    .into_iter()
+                    .chain(NATIVE.map(|(key, is)| (key, Some(is))));
+                set.find(|(key, _)| *key == name)?.1.map(str::to_owned)
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let none = HeaderMap::new();
+            owned.route(&Method::POST, path, None, &none).is_some()
+        };
+        let [all, one] = ["merge-candidate-bulk-jobs/job_1/cancel", "obs_1/reject"]
+            .map(|path| format!("/api/catalog/source-observations/{path}"));
+        for (value, is_native) in [
+            (None, true),
+            (Some(""), true),
+            (Some("false"), true),
+            (Some("true"), false),
+            (Some("False"), false),
+            (Some("0"), false),
+        ] {
+            for path in BOUND {
+                assert_eq!(native(value, path), is_native, "{value:?} {path}");
+            }
+            // Neither queues a job.
+            assert!(native(value, &all) && native(value, &one), "{value:?}");
+        }
+    }
+
+    #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
         const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
-            let all = "catalog,discovery,pricing,realtime,settlement";
+            let all = "catalog,discovery,inventory,pricing,realtime,settlement";
             let set = [
                 (CONTEXTS, all),
                 ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),

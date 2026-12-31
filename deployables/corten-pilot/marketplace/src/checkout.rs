@@ -1629,6 +1629,11 @@ pub(crate) async fn write(
             }
             let (message, place) = match correction(t, &error) {
                 Some((message, step)) => (message, Place { edit: Some(step.key().into()), ..place }),
+                // Payments' own words for this say only that the payment was rejected.
+                None if error.code() == Some("payment_creation_rejected") => {
+                    let p: Pilot = req.t();
+                    (p.checkout_payment_not_made().to_owned(), place)
+                }
                 None => (error.refusal().unwrap_or(t.route_request_failed()).to_owned(), place),
             };
             tracing::warn!("a checkout write was refused: {error}");

@@ -526,7 +526,7 @@ fn an_instant_is_what_the_pattern_and_v8_accept() {
         "2026-01-01T24:00:00Z",
         "2026-01-01T24:00:00.0000000000Z",
     ] {
-        assert!(instant(text), "{text}");
+        assert!(is_instant(text), "{text}");
     }
     for text in [
         "",
@@ -558,7 +558,7 @@ fn an_instant_is_what_the_pattern_and_v8_accept() {
         "2026-01-01T00:00:00+24:00",
         "2026-01-01T00:00:00+05:60",
     ] {
-        assert!(!instant(text), "{text}");
+        assert!(!is_instant(text), "{text}");
         refused(CONNECTED, with(connected(), "createdAt", Some(json!(text))));
     }
 }

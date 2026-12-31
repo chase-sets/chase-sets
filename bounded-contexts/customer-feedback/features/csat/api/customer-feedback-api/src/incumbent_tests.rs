@@ -24,6 +24,16 @@ const CASE: &str = include_str!("../../../../cases/domain/feedback-case-decider.
 const CASE_QUERIES: &str = include_str!("../../../../cases/read-model/queries.ts");
 const CASE_WORDS: &str = include_str!("../../../../cases/domain/feedback-case.ts");
 const PRIVACY_ROUTES: &str = include_str!("../../../../privacy/api/route.ts");
+const PRIVACY_RUNTIME: &str = include_str!("../../../../privacy/api/runtime.ts");
+const PRIVACY: &str = include_str!("../../../../privacy/domain/policy.ts");
+const INVITATION: &str = include_str!("../../../domain/invitation-decider.ts");
+const LEASE: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/row-lease.ts");
+const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
+const POLICIES: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
+const RESOLVER: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const DASHBOARD_WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/experience.ts");
@@ -56,6 +66,150 @@ const FUNCTION: &str = "\n}\n";
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            DASHBOARD_ROUTES,
+            "function csvCell(",
+            FUNCTION,
+            0x46e5_0333_e761_1b8f,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "app.get(\"/export\", async (c) => {",
+            "\n  return app;\n",
+            0x3ce6_7f08_a87a_2fc4,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "async function createExportArtifact(",
+            "",
+            0x7739_1042_97c4_5801,
+        ),
+        (
+            DASHBOARD,
+            "  const resolveRetentionPolicy = async (",
+            "\n  const invitationCodec",
+            0x478b_24d9_88b2_7c1b,
+        ),
+        (
+            DASHBOARD,
+            "    recordAdminExport: async (",
+            "\n    getByPublicReference:",
+            0x09a4_9020_d8bd_1b6c,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "app.get(\"/attention/export\", async (c) => {",
+            ROUTE,
+            0x6184_04bf_66ca_4400,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "function csvCell(",
+            FUNCTION,
+            0x46e5_0333_e761_1b8f,
+        ),
+        (
+            PRIVACY_ROUTES,
+            "export function buildCustomerFeedbackPrivacyApi(",
+            "",
+            0xb830_c3cf_96ea_3cfc,
+        ),
+        (
+            PRIVACY_RUNTIME,
+            "const retentionLeaseTtlMs =",
+            "",
+            0xad26_aff6_f343_86ad,
+        ),
+        (
+            PRIVACY,
+            "export const customerFeedbackPrivacyPolicyVersion =",
+            "\n\n",
+            0x9687_4ca6_6398_8bea,
+        ),
+        (
+            PRIVACY,
+            "export const customerFeedbackRedactionScopes =",
+            "\n\n",
+            0xd982_50c5_a3b0_fedb,
+        ),
+        (
+            INVITATION,
+            "    case \"PlaceCsatResponsePrivacyHold\": {",
+            "\n    default:",
+            0x55b0_6719_4f43_9f9b,
+        ),
+        (
+            INVITATION,
+            "    case \"customer-feedback.invitation.eligible\":",
+            "\n    default:",
+            0x2a1d_fbf5_12df_bf73,
+        ),
+        (
+            INVITATION,
+            "function requireInvitation(",
+            FUNCTION,
+            0x6639_c921_d258_1c18,
+        ),
+        (
+            INVITATION,
+            "function scopeAlreadyRedacted(",
+            "\nfunction requireTimestamp(",
+            0x38bc_83b0_e21e_f48a,
+        ),
+        (
+            DASHBOARD,
+            "    executePrivacyByInvitationId: async (",
+            "\n    recordPresentation:",
+            0x4b1e_b9e7_4cb6_1f4a,
+        ),
+        (
+            QUEUE,
+            "export async function getCsatInvitationStreamIdByInvitationId(",
+            FUNCTION,
+            0xff82_d189_49e4_ffba,
+        ),
+        (
+            LEASE,
+            "export async function tryWithRowLease",
+            "",
+            0x1ad0_9dc6_d839_4034,
+        ),
+        (
+            COMMAND_KEY,
+            "export const COMMAND_KEY_MAX_LENGTH =",
+            "",
+            0x5f95_0a37_38a3_e36e,
+        ),
+        (
+            PRIVACY,
+            "const retentionDefaultValue:",
+            "\nexport const customerFeedbackDataClasses",
+            0xa3f6_9957_aa11_c355,
+        ),
+        (
+            PRIVACY,
+            "export function privacyPermission(",
+            FUNCTION,
+            0x7d4b_4184_9c0c_2fd1,
+        ),
+        (
+            PRIVACY,
+            "export function normalizePrivacyReason(",
+            "",
+            0xb488_c179_f200_7ca7,
+        ),
+        (
+            POLICIES,
+            "export async function listActivePolicyDocuments(",
+            FUNCTION,
+            0xb3fb_1f97_1f82_6e34,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            "",
+            0x1811_7bf3_7274_a71d,
+        ),
         (
             DASHBOARD_ROUTES,
             "function accessFor(",
@@ -306,21 +460,6 @@ const PARTS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// What is left to the TypeScript. Four of the reads also write: they record who asked, keep or hand out
-/// an export, or note that what a customer wrote was looked at. The audit of that stays with them, and so
-/// does everything that takes away or keeps what a customer wrote.
-const LEFT: [&str; 9] = [
-    "GET /api/customer-feedback/attention/export",
-    "GET /api/customer-feedback/export",
-    "GET /api/customer-feedback/export/{exportId}",
-    "GET /api/customer-feedback/privacy/audit",
-    "GET /api/customer-feedback/privacy/responses/{invitationId}",
-    "POST /api/customer-feedback/privacy/responses/{invitationId}/holds",
-    "POST /api/customer-feedback/privacy/responses/{invitationId}/holds/{holdId}/release",
-    "POST /api/customer-feedback/privacy/responses/{invitationId}/redactions",
-    "POST /api/customer-feedback/privacy/retention/runs",
-];
-
 /// What a function registers, each with its method, and with its parameters as a rule writes them.
 fn routes(code: &str) -> Vec<String> {
     let registered = code.split("\n  app.").skip(1);
@@ -341,9 +480,9 @@ fn routes(code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here.
 #[test]
-fn every_route_is_here_or_left_on_purpose() {
+fn every_route_is_here() {
     let mounts = part(API, "export function buildCustomerFeedbackApi(", FUNCTION);
     let mounts: String = mounts.split_whitespace().collect();
     let mut offered = Vec::new();
@@ -363,8 +502,9 @@ fn every_route_is_here_or_left_on_purpose() {
     assert_eq!(mounted, PARTS.map(|(name, ..)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
-    let here = rules.map(|rule| format!("{} {}", rule.method, rule.path));
-    let mut known: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
+    let mut known: Vec<String> = rules
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .collect();
     known.sort_unstable();
     assert_eq!(known, offered);
 }
@@ -459,6 +599,10 @@ fn a_caller_reads_the_same_words() {
     };
     let forbidden = word(DASHBOARD_WORDS, "experience.api.csat.forbidden");
     assert_eq!(told(BASE), [None, Some(forbidden)]);
+    let forbidden = word(DASHBOARD_WORDS, "experience.api.csat.export.forbidden");
+    for path in ["export", "export/{exportId}"] {
+        assert_eq!(told(&format!("{BASE}/{path}")), [None, Some(forbidden)]);
+    }
     let attention = ["authentication.required", "forbidden"].map(|key| {
         Some(word(
             ATTENTION_WORDS,
@@ -467,6 +611,7 @@ fn a_caller_reads_the_same_words() {
     });
     for path in [
         "attention",
+        "attention/export",
         "cases/{caseId}/follow-up",
         "cases/{caseId}/reopen",
     ] {

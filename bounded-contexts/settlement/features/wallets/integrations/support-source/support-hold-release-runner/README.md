@@ -20,7 +20,7 @@ shared runner's `run_group_fenced`, `recover_group_fenced` and
 Its settings are checked against Settlement's worker-graph contract and
 `context.json`, and its handlers against the text of
 `support-hold-release-projection.ts`. The worker's native host names the group
-`hold-release`; no environment lists it.
+`hold-release`; staging lists it.
 
 ## What ends a hold
 

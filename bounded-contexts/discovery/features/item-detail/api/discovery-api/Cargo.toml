@@ -18,6 +18,7 @@ chase-sets-discovery-shopping-job-status = { path = "../../../google-shopping-op
 chase-sets-discovery-similar-items = { path = "../../../search/read-model/similar-items-backend" }
 chase-sets-discovery-sitemap = { path = "../../../../support/market-support/sitemap-backend" }
 chase-sets-discovery-suggestions = { path = "../../../search/read-model/suggestion-backend" }
+chase-sets-discovery-voyage = { path = "../../../search/integrations/voyage-embeddings" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["native-postgres"] }
@@ -25,12 +26,15 @@ discovery-seller-overlay = { path = "../seller-overlay-backend" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 http = "1"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "test-util"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

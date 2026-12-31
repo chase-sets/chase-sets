@@ -2,11 +2,6 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseOptions } from "node:util";
-import {
-  discoverySuggestionReaderSecretKey,
-  requireDiscoverySuggestionReaderSecretName,
-} from "./discovery-suggestion-rehearsal-pod.mjs";
 import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 
 export const chartValuesRelativePath = "infrastructure/helm/platform/values.yaml";
@@ -502,9 +497,21 @@ export const doksStagingNativeProjectionGroups = [
   "order-webhook",
   "account-closure",
   "magic-link-email",
+  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
+  // The coverage groups decide on what `payment-source` keeps.
+  "refund-basis",
+  "cancel-refund",
+  "support-refund",
+  "hold-release",
+  "payment-source",
+  "funding-source",
+  "coverage-reserve",
+  "coverage-recover",
+  // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
+  "sold-quantity",
+  "quantity-claims",
 ];
-// The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
-// beyond those of the groups above.
+// The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
   "marketplace.seller-availability-restore-sweep",
   "marketplace.seller-away-window-start-sweep",
@@ -516,12 +523,6 @@ export const doksProductionNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
-];
-// Staging also hands the host the lane that previews repricing policies, the worker's other scheduled jobs that work on
-// the databases alone, and the dispatchers that send each context's email.
-export const doksStagingNativeJobs = [
-  ...doksProductionNativeJobs,
-  "job:pricing.repricing-dry-run-jobs.lane-1",
   "marketplace.managed-offer-work",
   "marketplace.managed-offer-recovery",
   "payments.refund-decisions",
@@ -542,6 +543,13 @@ export const doksStagingNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+];
+// Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
+// email, the work that sellers and operators start, and the check of what sellers' channels show.
+export const doksStagingNativeJobs = [
+  ...doksProductionNativeJobs.flatMap((job) =>
+    job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
+  ),
   "auth.notification-dispatcher",
   "discovery.notification-dispatcher",
   "fulfillment.notification-dispatcher",
@@ -552,6 +560,12 @@ export const doksStagingNativeJobs = [
   "platform-operations.notification-dispatcher",
   "public-presence.notification-dispatcher",
   "settlement.notification-dispatcher",
+  "job:pricing.recommendation-jobs.lane-1",
+  "job:pricing.repricing-evaluation-jobs.lane-1",
+  "job:pricing.bulk-reprice-jobs.lane-1",
+  "job:catalog.authoring-bulk-jobs.lane-1",
+  "marketplace.unlisted-stock-work",
+  "channels-drift-reconciliation",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -622,6 +636,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
+  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
@@ -634,19 +649,18 @@ export const nativeApiContexts = {
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  channels: ["fulfillment", "inventory", "ordering", "settlement"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
-  "public-presence": [],
+  "public-presence": ["commercial-terms", "settlement", "platform-operations"],
 };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
-// there before its entry here goes.
+// there before its entry here goes. So is the item search, which asks Voyage.
 export const nativeApiStagingExcept = [
-  "channels:writes",
+  "GET /api/marketplace/items",
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
@@ -680,7 +694,7 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
-  ordering: listingPhotoSettings,
+  ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
@@ -1127,78 +1141,6 @@ export function buildPlatformHelmStagingValues(options = {}) {
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
-      },
-    },
-  };
-}
-
-export const discoverySuggestionStagingReleaseName = "discovery-suggestion-proof";
-
-// These values render a separate release, never an overlay of the main
-// staging rollout. The proof worker must not hold the main rollout's wait.
-export function buildDiscoverySuggestionStagingReleaseValues({
-  environment,
-  image,
-  managedPostgresCaSha256,
-  readerSecretName,
-} = {}) {
-  if (environment !== "staging") throw new Error("The isolated Discovery suggestions deployment is staging-only.");
-  const { registry, registryName } = readPlatformRuntimeValues(repoRoot).global.image;
-  const imagePrefix = `${registry}/${registryName}/chase-sets-corten-discovery-api@sha256:`;
-  if (
-    typeof image !== "string" ||
-    !image.startsWith(imagePrefix) ||
-    !/^[a-f0-9]{64}$/.test(image.slice(imagePrefix.length))
-  ) {
-    throw new Error("An exact Discovery suggestions registry digest from the platform registry is required.");
-  }
-  if (!/^[a-f0-9]{64}$/.test(managedPostgresCaSha256)) {
-    throw new Error("The current staging managed Postgres CA digest is required.");
-  }
-  requireDiscoverySuggestionReaderSecretName(readerSecretName);
-  return {
-    global: {
-      requiredReleaseName: discoverySuggestionStagingReleaseName,
-      managedPostgresCaSha256,
-      serviceAccount: { create: false },
-      rbac: { create: false },
-    },
-    components: {
-      ...Object.fromEntries(componentOrder.map((name) => [name, { enabled: false }])),
-      "discovery-suggestion-corten": {
-        enabled: true,
-        kind: "service",
-        image,
-        replicas: 1,
-        useImageDefaultCommand: true,
-        automountServiceAccountToken: false,
-        managedPostgresCa: true,
-        env: [
-          { name: "DEPLOYMENT_ENVIRONMENT", value: "staging" },
-          {
-            name: discoverySuggestionReaderSecretKey,
-            secret: true,
-            secretName: readerSecretName,
-          },
-          { name: "OBSERVABILITY_ENABLED", value: "true" },
-          {
-            name: "OTEL_EXPORTER_OTLP_ENDPOINT",
-            value: `http://${platformHelmReleaseName}-${platformHelmChartName}-observability-collector:4318`,
-          },
-          {
-            name: "OTEL_RESOURCE_ATTRIBUTES",
-            value: "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=staging",
-          },
-        ],
-        port: 8080,
-        service: { type: "ClusterIP", port: 8080 },
-        healthPath: "/health/ready",
-        livenessPath: "/health/live",
-        readinessProbe: { timeoutSeconds: 3 },
-        resources: {
-          requests: { cpu: "50m", memory: "64Mi" },
-          limits: { cpu: "500m", memory: "256Mi" },
-        },
       },
     },
   };
@@ -1671,37 +1613,6 @@ function parseArgs(args) {
 
 function main() {
   const args = process.argv.slice(2);
-  if (args[0] === "--discovery-suggestion-staging") {
-    let options;
-    try {
-      ({ values: options } = parseOptions({
-        args: args.slice(1),
-        options: {
-          image: { type: "string", multiple: true },
-          "managed-postgres-ca-sha256": { type: "string", multiple: true },
-          "reader-secret-name": { type: "string", multiple: true },
-        },
-      }));
-      if (
-        options.image?.length !== 1 ||
-        options["managed-postgres-ca-sha256"]?.length !== 1 ||
-        options["reader-secret-name"]?.length !== 1
-      )
-        throw new Error();
-    } catch {
-      throw new Error(
-        `Usage: ${generatedBy} --discovery-suggestion-staging --image <registry digest> --managed-postgres-ca-sha256 <hex digest> --reader-secret-name <revision-specific name>`,
-      );
-    }
-    const values = buildDiscoverySuggestionStagingReleaseValues({
-      environment: "staging",
-      image: options.image[0],
-      managedPostgresCaSha256: options["managed-postgres-ca-sha256"][0],
-      readerSecretName: options["reader-secret-name"][0],
-    });
-    process.stdout.write(`${renderYaml(values)}\n`);
-    return;
-  }
   const result = syncPlatformHelmValues(parseArgs(args));
   console.log(result.checked ? "Platform Helm values are current." : "Platform Helm values generated.");
 }

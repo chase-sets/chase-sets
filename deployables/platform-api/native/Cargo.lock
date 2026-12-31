@@ -110,6 +110,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "catalog-observation-bulk-review-status"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "catalog-source-observation-list"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -242,6 +257,8 @@ dependencies = [
 name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
+ "catalog-observation-bulk-review-status",
+ "catalog-source-observation-list",
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
@@ -250,6 +267,8 @@ dependencies = [
  "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-set-keys",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
+ "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",
@@ -345,7 +364,11 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-drift-runner",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
@@ -361,12 +384,87 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
 name = "chase-sets-channels-connection-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-desired-state-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "chase-sets-channels-drift-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-sync-run-runner",
+ "chase-sets-channels-tcgplayer-order-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-live-export-snapshot-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sku-read-port",
+ "chase-sets-inventory-live-export-checker",
+ "chase-sets-marketplace-inbound-clamp-releaser",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-observation-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "chase-sets-channels-sync-run-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-channels-tcgplayer-order-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sale-recorder",
  "chase-sets-projection-runner",
  "serde_json",
 ]
@@ -482,6 +580,7 @@ dependencies = [
  "chase-sets-discovery-similar-items",
  "chase-sets-discovery-sitemap",
  "chase-sets-discovery-suggestions",
+ "chase-sets-discovery-voyage",
  "chase-sets-event-store",
  "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
@@ -489,9 +588,12 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "http",
+ "opentelemetry",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -596,6 +698,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-voyage"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
@@ -656,8 +768,10 @@ name = "chase-sets-identity-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
  "chase-sets-identity-account-state",
+ "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "http",
@@ -692,6 +806,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-channel-sale-recorder"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-channel-sku-read-port"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
@@ -719,6 +854,23 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-import-retention-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+]
+
+[[package]]
+name = "chase-sets-inventory-live-export-checker"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-inventory-import-retention-runner",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -770,6 +922,16 @@ dependencies = [
  "unicode-normalization",
  "unicode-properties",
  "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-inbound-clamp-releaser"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -987,14 +1149,44 @@ name = "chase-sets-ordering-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-order-page-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
+ "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "chase-sets-ordering-offer-acceptance-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-order-page-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-ordering-order-page-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1262,12 +1454,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-public-policy-values"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-public-presence-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
+ "chase-sets-native-fresh-policy-window",
+ "chase-sets-platform-public-rate-limit-window",
+ "chase-sets-platform-support-deadline-window",
  "chase-sets-projection-runner",
+ "chase-sets-public-policy-values",
+ "chase-sets-settlement-clearance-window",
+ "chase-sets-settlement-payout-policy-windows",
  "http",
  "serde_json",
  "sha2 0.11.3",
