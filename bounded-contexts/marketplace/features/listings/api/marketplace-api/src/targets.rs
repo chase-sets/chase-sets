@@ -57,7 +57,9 @@ impl Target {
 /// An id, without the space around it.
 fn identity(value: &Value) -> Option<String> {
     let id = js::trim(value.as_str()?);
-    (1..=200).contains(&js::zod_length(id)).then(|| id.to_owned())
+    (1..=200)
+        .contains(&js::zod_length(id))
+        .then(|| id.to_owned())
 }
 
 /// `readAcceptedListingTargetPricesSchema`, over the text of a query.
