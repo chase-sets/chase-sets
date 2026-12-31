@@ -12569,15 +12569,16 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
         "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
-        "ord_refunding" | "ord_refunded" => {
+        "ord_refunding" | "ord_refunded" | "ord_refunded_part" => {
             let mut sent = order(rest, "cancelled", Some("already-cancelled"));
             let made = rest == "ord_refunded";
+            let earlier = if rest == "ord_refunded_part" { "12.50" } else { "0.00" };
             sent["cancelled_at"] = "2026-10-26T12:00:00.000Z".into();
             sent["cancellation_reason"] = "support-cancel-order".into();
-            sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_3", "amount": "12.50", "currency_code": "USD",
+            sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_3", "amount": "57.32", "currency_code": "USD",
                 "status": if made { "issued" } else { "requested" }, "requested_at": "2026-10-26T11:00:00.000Z",
                 "issued_at": made.then_some("2026-10-26T11:05:00.000Z") }]);
-            sent["money_timeline"]["refunded_amount"] = if made { "12.50" } else { "0.00" }.into();
+            sent["money_timeline"]["refunded_amount"] = if made { "57.32" } else { earlier }.into();
             sent
         }
         "ord_part" | "ord_arrived" => {
@@ -13231,9 +13232,11 @@ async fn cancelling_redirects_to_the_order_read_after_it_and_a_late_read_reads_a
 async fn a_cancelled_order_says_what_became_of_the_money() {
     let pilot = Pilot::new().await;
     for (path, says) in [
-        ("/account/purchases/ord_refunding", "We\u{2019}re refunding $12.50. This can take a few minutes."),
-        ("/account/purchases/ord_refunded", "You were refunded $12.50."),
+        ("/account/purchases/ord_refunding", "We\u{2019}re refunding $57.32. This can take a few minutes."),
+        ("/account/purchases/ord_refunded", "You were refunded $57.32."),
         ("/account/sales/ord_refunding", "Don\u{2019}t send anything for it."),
+        // An earlier partial refund is not the cancelled order's own, which is still on its way.
+        ("/account/sales/ord_refunded_part", "Don\u{2019}t send anything for it."),
         ("/account/sales/ord_refunded", "We cancelled it and the buyer was refunded. Don\u{2019}t send anything for it."),
     ] {
         let user = if path.contains("sales") { "merchant" } else { "shopper" };
@@ -13242,6 +13245,7 @@ async fn a_cancelled_order_says_what_became_of_the_money() {
         let shown = text(&html);
         assert!(shown.contains(&format!("Order cancelled Cancelled Oct 26, 2026. {says}")), "{path}: {shown}");
         assert!(!shown.contains("If you had already paid"), "{path}: {shown}");
+        assert_eq!(shown.contains("the buyer was refunded"), path == "/account/sales/ord_refunded", "{path}: {shown}");
     }
 }
 
