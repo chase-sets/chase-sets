@@ -1,17 +1,19 @@
 # Public Presence API
 
-Eight reads and seven changes: what visitors see of the waitlist and the promo bar, what the staff who look
-after both see, the messages they put up, what a seller on the waitlist says they have, and the waves that are
-let in. They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The
-TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read
-and write the same tables, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single
-routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
+Nine reads and seven changes: what visitors see of the waitlist, the promo bar and the policies the help
+pages cite, what the staff who look after the first two see, the messages they put up, what a seller on the
+waitlist says they have, and the waves that are let in. They are for the
+[native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay,
+and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read and write the same tables, so
+requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single routes back, such as
+`PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
 
 | Route below `/api/public-presence` | Needs | Handler |
 | --- | --- | --- |
 | `GET /waitlist/count` | nothing | `waitlist.rs` |
 | `GET /waitlist/{signupId}/referral-summary` | nothing | `standing.rs` |
 | `GET /promo-bar-messages` | nothing | `promo.rs` |
+| `GET /policy-values` | nothing | `policy_values.rs`, with [`native-policy-values`](../../../features/help/api/native-policy-values) |
 | `GET /admin/waitlist` and `/admin/waitlist/metrics` | `public-presence.view` | `waitlist.rs` |
 | `GET /admin/waitlist/export` | `public-presence.view` | `waitlist.rs` |
 | `GET /admin/waitlist/campaign-analytics` | `public-presence.view` | `campaign.rs` |
@@ -27,9 +29,7 @@ tells a `/cohort-quality`.
 
 ## What the host relays
 
-1. `GET /policy-values`, which is put together from the policies of other contexts and names its own
-   `Cache-Control`.
-2. A signup, a referral link and what a visitor did on the page.
+A signup, a referral link and what a visitor did on the page.
 
 A test fails when the context has a route that is neither served nor in this list.
 
@@ -42,6 +42,9 @@ The host reads `DATABASE_URL_PUBLIC_PRESENCE`. Its login needs `SELECT` on:
 3. `event_store_events`, for a signup that has no row yet.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+It also reads `platform_policy_documents` at `DATABASE_URL_COMMERCIAL_TERMS`, `DATABASE_URL_SETTLEMENT` and
+`DATABASE_URL_PLATFORM_OPERATIONS`, whose policies the help pages tell, and does not start without these.
 
 For the changes of messages it needs `INSERT`, `UPDATE` and `DELETE` on `public_presence_promo_bar_messages`
 besides, and for the other two:
@@ -90,6 +93,17 @@ looks into Identity's `event_store_events`.
     writes one.
 15. `/admin/waitlist/export` is a file of the first 500 signups that `/admin/waitlist` would list. It takes the
     same `role`, `interest`, `search` and `sort`, and passes over a page.
+
+Of `/policy-values`:
+
+1. What may be told is listed in `public-policy-value-whitelist.mjs`. After a change of it
+   `node generate-permissions.mjs` in `native-policy-values` writes the list this host reads. A test fails until both
+   are done.
+2. Every policy is read as of one moment, twice for each request: for what holds, and for what comes next. Nothing is
+   kept, and no part of a request chooses a policy or a time.
+3. A document that is no such policy is 400 `validation_failed` in its owner's words, as in the TypeScript. One with
+   a value no number can be made of, one without a value the pages tell, and a database that cannot be read are 500.
+   Of several at once, either may be told.
 
 Of a change of a message:
 

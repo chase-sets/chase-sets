@@ -244,21 +244,25 @@ describe("Catalog provider profile review", () => {
         store,
         providerKey: "tcgdex",
         profileVersion: "2026.06.04",
-        activeJobs: [
-          {
-            jobId: "job_import_tcgdex",
-            jobKind: "integration",
-            action: "import",
-            status: "running",
-            providerKey: "tcgdex",
-            profileVersion: "2026.06.03",
-          },
-        ],
+        activeJobs: {
+          count: 2,
+          jobs: [
+            {
+              jobId: "job_import_tcgdex",
+              jobKind: "integration",
+              action: "import",
+              status: "running",
+              providerKey: "tcgdex",
+              profileVersion: "2026.06.03",
+            },
+          ],
+        },
         fixtureCases: fixtureCasesForProfileVersion("tcgdex", "2026.06.04"),
         repositoryRoot: repositoryRoot(),
       }),
     ).rejects.toMatchObject({
       code: "profile_lifecycle_job_conflict",
+      blockingJobCount: 2,
       blockingJobs: [
         expect.objectContaining({
           jobId: "job_import_tcgdex",
@@ -278,19 +282,23 @@ describe("Catalog provider profile review", () => {
         providerKey: "tcgdex",
         profileVersion: "2026.06.04",
         patch: { lifecycle: "test" },
-        activeJobs: [
-          {
-            jobId: "job_promote_tcgdex",
-            jobKind: "bulk-review",
-            action: "promote",
-            status: "queued",
-            providerKey: "tcgdex",
-            profileVersion: null,
-          },
-        ],
+        activeJobs: {
+          count: 2,
+          jobs: [
+            {
+              jobId: "job_promote_tcgdex",
+              jobKind: "bulk-review",
+              action: "promote",
+              status: "queued",
+              providerKey: "tcgdex",
+              profileVersion: null,
+            },
+          ],
+        },
       }),
     ).rejects.toMatchObject({
       code: "profile_lifecycle_job_conflict",
+      blockingJobCount: 2,
       blockingJobs: [expect.objectContaining({ jobId: "job_promote_tcgdex", action: "promote" })],
     });
   });

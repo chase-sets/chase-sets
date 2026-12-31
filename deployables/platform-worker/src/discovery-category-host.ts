@@ -7,9 +7,10 @@ import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
 import {
   nativeCatalogPromotionEnvironment,
+  nativeListingPictureEnvironment,
   nativeCatalogProviderEnvironment,
-  validNativeCatalogPictures,
-  type NativeCatalogPictures,
+  validNativePictures,
+  type NativePictures,
 } from "./native-catalog-jobs";
 import {
   isNativeJobName,
@@ -651,6 +652,15 @@ function hostDatabases(targets: HostTargets) {
   ) as HostDatabases;
 }
 
+/** Whether the host could not keep the photos this job brings: sellers may bring them, and it has no place for them. */
+function lacksListingPictures(
+  name: NativeJobName,
+  { ebayListings, listingPictures }: Readonly<{ ebayListings?: NativeEbayListings; listingPictures?: NativePictures }>,
+) {
+  const brings = nativeJobEbayListingSetting(name) === "photos" && ebayListings?.photos === true;
+  return brings && !(listingPictures && validNativePictures(listingPictures));
+}
+
 /**
  * Whether an append to this context's event store notifies the wake relay, as the
  * worker's own event stores decide it. A reaction's or a job's host appends by the same rule.
@@ -672,9 +682,10 @@ export type CommitWakes = (contextName: string) => boolean;
  * where it keeps their pictures, what allows one to delete evidence files and
  * the bucket they are in, the application at eBay and the keyring of one that works with
  * sellers' eBay accounts, whether this worker holds added funds as Prepaid Balance for the
- * job that settles wallet fundings, whether sellers may ask for custom labels for the job
- * that gives them, the idle check's socket and pooled bindings, the schedule's socket, owner,
- * apart jobs and pooled control plane, its bindings and the CA selectors, nothing else.
+ * job that settles wallet fundings, what sellers may do with their eBay listings for the jobs
+ * that work by it and where the photos of those go, the idle check's socket and pooled bindings,
+ * the schedule's socket, owner, apart jobs and pooled control plane, its bindings and the CA
+ * selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -699,7 +710,8 @@ export function categoryHostEnvironment(
   ebayListings?: NativeEbayListings,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
   schedule?: Readonly<{ socket: string; ownerId: string; apart: readonly string[]; controlUrl: string }>,
-  catalogPictures?: NativeCatalogPictures,
+  catalogPictures?: NativePictures,
+  listingPictures?: NativePictures,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -765,7 +777,7 @@ export function categoryHostEnvironment(
     Object.assign(env, nativeCatalogProviderEnvironment(inherited));
   // And what they set about promoting the providers' records, with where their pictures go.
   if (jobs.some(({ name }) => nativeJobPromotesCatalog(name))) {
-    if (!catalogPictures || !validNativeCatalogPictures(catalogPictures)) refused();
+    if (!catalogPictures || !validNativePictures(catalogPictures)) refused();
     Object.assign(env, nativeCatalogPromotionEnvironment(catalogPictures, inherited));
   }
   // And how to send email, with a job that sends notifications.
@@ -796,6 +808,10 @@ export function categoryHostEnvironment(
     if (!setting) continue;
     if (!ebayListings) refused();
     env[nativeEbayListingVariables[setting]] = ebayListings[setting] ? "on" : "off";
+    // Photos also need a place, and only while sellers may bring them.
+    if (setting !== "photos" || !ebayListings.photos) continue;
+    if (!listingPictures || !validNativePictures(listingPictures)) refused();
+    Object.assign(env, nativeListingPictureEnvironment(listingPictures));
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -892,7 +908,7 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   /** How the worker sends email; required when a selected job sends notifications. */
   email?: NativeEmail;
   /** Where the worker keeps Catalog's pictures; required when a selected job promotes the providers' records. */
-  catalogPictures?: NativeCatalogPictures;
+  catalogPictures?: NativePictures;
   /** What allows the worker to delete evidence files, and their bucket; required when a selected job deletes them. */
   evidence?: NativeEvidence;
   /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
@@ -901,6 +917,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   prepaidBalance?: boolean;
   /** What sellers may do with the eBay listings they have; required when a selected job works by it. */
   ebayListings?: NativeEbayListings;
+  /** Where the worker keeps the photos of listings; required when a selected job brings those of eBay listings and sellers may ask for them. */
+  listingPictures?: NativePictures;
   /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
   idle?: DiscoveryCategoryHostUrls;
   /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
@@ -996,7 +1014,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
   const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay } = options;
-  const { prepaidBalance, ebayListings, catalogPictures } = options;
+  const { prepaidBalance, ebayListings, catalogPictures, listingPictures } = options;
   if (
     (shared.some(sharedGroupAsksStripe) || jobs.some(({ name }) => nativeJobAsksStripe(name))) &&
     !(stripe && validNativeStripeAccount(stripe))
@@ -1018,7 +1036,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
   if (
     jobs.some(({ name }) => nativeJobPromotesCatalog(name)) &&
-    !(catalogPictures && validNativeCatalogPictures(catalogPictures))
+    !(catalogPictures && validNativePictures(catalogPictures))
   )
     refused();
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
@@ -1030,6 +1048,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   )
     refused();
   if (!ebayListings && jobs.some(({ name }) => nativeJobEbayListingSetting(name))) refused();
+  if (jobs.some(({ name }) => lacksListingPictures(name, options))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -1071,6 +1090,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       pools ? { socket: names.idleSocket, pools } : undefined,
       schedule ? { ...schedule, socket: names.scheduleSocket } : undefined,
       catalogPictures,
+      listingPictures,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -2410,7 +2430,7 @@ export async function startDiscoveryCategoryNative(
     /** How this worker sends email, for the host of a job that sends notifications; absent when the host cannot do the same. */
     email?: NativeEmail;
     /** Where this worker keeps Catalog's pictures, for the host of the lane that promotes the providers' records; absent when the host cannot do the same. */
-    catalogPictures?: NativeCatalogPictures;
+    catalogPictures?: NativePictures;
     /** What allows this worker to delete evidence files, and their bucket, for the host of the job that does; absent when nothing does or the host cannot. */
     evidence?: NativeEvidence;
     /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
@@ -2419,6 +2439,8 @@ export async function startDiscoveryCategoryNative(
     prepaidBalance?: boolean;
     /** What sellers may do with the eBay listings they have, for the host of the jobs that work by it. */
     ebayListings?: NativeEbayListings;
+    /** Where this worker keeps the photos of listings, for the host of the job that brings those of eBay listings; absent when the host cannot do the same. */
+    listingPictures?: NativePictures;
     /**
      * Also let caught-up groups rest on the host's idle check, which reads their contexts
      * through these pooled URLs.
@@ -2552,7 +2574,7 @@ export async function startDiscoveryCategoryNative(
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
   }
   // The lane that promotes the providers' records, only where the host keeps their pictures as this worker does.
-  if (!input.catalogPictures || !validNativeCatalogPictures(input.catalogPictures)) {
+  if (!input.catalogPictures || !validNativePictures(input.catalogPictures)) {
     for (const { name } of jobs.filter((job) => nativeJobPromotesCatalog(job.name)))
       refuseJob(name, "host", "catalog-pictures");
     jobs = jobs.filter((job) => !nativeJobPromotesCatalog(job.name));
@@ -2580,6 +2602,10 @@ export async function startDiscoveryCategoryNative(
       refuseJob(name, "host", "ebay-listings");
     jobs = jobs.filter((job) => !nativeJobEbayListingSetting(job.name));
   }
+  // And the one that brings their photos, only where the host keeps those as this worker does.
+  for (const { name } of jobs.filter((job) => lacksListingPictures(job.name, input)))
+    refuseJob(name, "host", "listing-pictures");
+  jobs = jobs.filter((job) => !lacksListingPictures(job.name, input));
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
       withPicker: boolean,
@@ -2691,6 +2717,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.ebay ? { ebay: input.ebay } : {}),
       ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }),
       ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}),
+      ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}),
       ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };

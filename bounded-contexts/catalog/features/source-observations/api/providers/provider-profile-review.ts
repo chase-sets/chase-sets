@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { toJsonValue, type JsonObject, type JsonValue } from "@chase-sets/primitives/json";
+import type { ProfileLifecycleBlockingJobs } from "../../read-model/profile-lifecycle-blocking-jobs";
 import type {
   CatalogProviderOptionQuery,
   CatalogProviderIntegrationProfileAuthoringAudit,
@@ -124,29 +125,19 @@ export class CatalogProviderProfileActivationValidationError extends Error {
   }
 }
 
-export type CatalogProviderProfileLifecycleBlockingJob = Readonly<{
-  jobId: string;
-  jobKind: "integration" | "bulk-review";
-  action: "import" | "reapply" | "promote" | "reject" | "defer";
-  status: "queued" | "running" | string;
-  providerKey: string | null;
-  profileVersion: string | null;
-}>;
-
 export class CatalogProviderProfileLifecycleConsistencyError extends Error {
   readonly code = "profile_lifecycle_job_conflict";
-  readonly blockingJobs: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  readonly blockingJobCount: number;
+  /** Those of them the caller started. */
+  readonly blockingJobs: ProfileLifecycleBlockingJobs["jobs"];
 
-  constructor(
-    providerKey: string,
-    profileVersion: string,
-    blockingJobs: readonly CatalogProviderProfileLifecycleBlockingJob[],
-  ) {
+  constructor(providerKey: string, profileVersion: string, { count, jobs }: ProfileLifecycleBlockingJobs) {
     super(
-      `Catalog provider profile version ${providerKey}@${profileVersion} cannot change while ${blockingJobs.length} matching integration or review job${blockingJobs.length === 1 ? " is" : "s are"} active.`,
+      `Catalog provider profile version ${providerKey}@${profileVersion} cannot change while ${count} matching integration or review job${count === 1 ? " is" : "s are"} active.`,
     );
     this.name = "CatalogProviderProfileLifecycleConsistencyError";
-    this.blockingJobs = blockingJobs;
+    this.blockingJobCount = count;
+    this.blockingJobs = jobs;
   }
 }
 
@@ -572,7 +563,7 @@ export async function activateCatalogProviderProfileVersionForReview(input: {
   profileVersion: string;
   profileKey?: string | null;
   ingestionUnitKey?: string | null;
-  activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
   fixtureCases?: readonly CatalogProviderProfileFixtureCase[];
   repositoryRoot?: string;
   observedAt?: string;
@@ -595,7 +586,7 @@ export async function deprecateCatalogProviderProfileVersionForReview(input: {
   profileVersion: string;
   profileKey?: string | null;
   ingestionUnitKey?: string | null;
-  activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
   const deprecated = await input.store.deprecateProfileVersion(
@@ -667,7 +658,7 @@ export async function updateCatalogProviderProfileVersionForReview(input: {
   ingestionUnitKey?: string | null;
   patch: CatalogProviderProfileVersionUpdatePatch;
   audit?: CatalogProviderIntegrationProfileAuthoringAudit | null;
-  activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
   const saved = await input.store.changeProfileVersion(
@@ -740,7 +731,7 @@ export async function updateCatalogProviderProfileSectionForReview(input: {
   /** The section's fingerprint when the operator's form was drawn (`sectionFingerprints`). */
   expectedSectionFingerprint: string;
   audit?: CatalogProviderIntegrationProfileAuthoringAudit | null;
-  activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
   for (let attempt = 1; ; attempt += 1) {
@@ -831,7 +822,7 @@ export async function rollbackCatalogProviderProfileVersionForReview(input: {
   profileVersion: string;
   profileKey?: string | null;
   ingestionUnitKey?: string | null;
-  activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
   const rolledBack = await input.store.rollbackProfileVersion(
@@ -849,7 +840,7 @@ export async function retireCatalogProviderProfileVersionForReview(input: {
   profileKey?: string | null;
   ingestionUnitKey?: string | null;
   audit?: CatalogProviderIntegrationProfileAuthoringAudit | null;
-  activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
   const selector = profileVersionSelectorFromInput(input);
@@ -1748,28 +1739,14 @@ function refuseImmutableDestination(persisted: CatalogProviderIntegrationProfile
 function assertNoActiveProfileLifecycleBlockingJobs(input: {
   providerKey: string;
   profileVersion: string;
-  activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): void {
-  const providerKey = input.providerKey.trim().toLowerCase();
-  const profileVersion = input.profileVersion.trim();
-  const blockingJobs = (input.activeJobs ?? []).filter((job) => {
-    if (job.status !== "queued" && job.status !== "running") {
-      return false;
-    }
-    if (job.action === "reject") {
-      return false;
-    }
-    const jobProviderKey = job.providerKey?.trim().toLowerCase() ?? null;
-
-    if (jobProviderKey && jobProviderKey !== providerKey) {
-      return false;
-    }
-
-    return true;
-  });
-
-  if (blockingJobs.length > 0) {
-    throw new CatalogProviderProfileLifecycleConsistencyError(providerKey, profileVersion, blockingJobs);
+  if (input.activeJobs && input.activeJobs.count > 0) {
+    throw new CatalogProviderProfileLifecycleConsistencyError(
+      input.providerKey.trim().toLowerCase(),
+      input.profileVersion.trim(),
+      input.activeJobs,
+    );
   }
 }
 
