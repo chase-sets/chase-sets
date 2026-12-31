@@ -101,7 +101,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Chase Sets does not submit a platform tos_acceptance attestation on a seller's behalf; Stripe's " +
               "own managed onboarding UI presents and captures the applicable Connected Account Agreement.",
-            evidenceRef: "infrastructure/stripe-connect/index.ts:805-893,977-1008",
+            evidenceRef:
+              "infrastructure/stripe-connect/index.ts#configure-on-demand-payouts; infrastructure/stripe-connect/index.ts#reject-invalid-evidence-window-slot",
           },
         ],
       },

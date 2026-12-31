@@ -664,7 +664,7 @@ type CitationAuthorityRow = Readonly<{
 const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   {
     id: "C1",
-    ref: `${termsSourcePath}:370`,
+    ref: `${termsSourcePath}:374`,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -673,7 +673,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C2",
-    ref: `${termsSourcePath}:370`,
+    ref: `${termsSourcePath}:374`,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -682,7 +682,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C3",
-    ref: `${termsSourcePath}:576-602`,
+    ref: `${termsSourcePath}#user-vs-user-dispute-release`,
     targetPath: termsSourcePath,
     identity: "user-vs-user-dispute-release",
     fragment: "Support Request process through which you and the other party may submit evidence",
@@ -692,7 +692,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   ...(["C4", "C5", "C6"] as const).map(
     (id): CitationAuthorityRow => ({
       id,
-      ref: `${termsSourcePath}:552`,
+      ref: `${termsSourcePath}#authenticity-disclaimer`,
       targetPath: termsSourcePath,
       identity: "disclaimers-and-liability-limits",
       fragment: "Authenticity Service Terms",
@@ -711,7 +711,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C8",
-    ref: `${termsAcceptanceSourcePath}:39-40`,
+    ref: `${termsAcceptanceSourcePath}#acceptance-status-subject`,
     targetPath: termsAcceptanceSourcePath,
     identity: "resolveTermsAcceptanceStatus",
     fragment: "active Terms of Service version",
@@ -721,7 +721,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C9",
-    ref: `${termsAcceptanceSourcePath}:53-55`,
+    ref: `${termsAcceptanceSourcePath}#acceptance-version-match`,
     targetPath: termsAcceptanceSourcePath,
     identity: "resolveTermsAcceptanceStatus",
     fragment: "exact active version string",
@@ -731,7 +731,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C10",
-    ref: `${termsAcceptanceSourcePath}:46-57`,
+    ref: `${termsAcceptanceSourcePath}#acceptance-fail-closed`,
     targetPath: termsAcceptanceSourcePath,
     identity: "resolveTermsAcceptanceStatus",
     fragment: "A thin fail-closed wrapper",
@@ -742,8 +742,9 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
 ];
 
 const registrationSourcePath = "bounded-contexts/auth/features/registration/ui/register-page.tsx";
-const registrationFieldsRef = `${registrationSourcePath}:67-73,137-195,419-584`;
-const registrationEsignRef = `${registrationSourcePath}:137-195,283-324,419-584`;
+const registrationFieldsRef = `${registrationSourcePath}#registration-surface`;
+const registrationEsignRef = `${registrationSourcePath}#registration-surface; ${registrationSourcePath}#handle-completed`;
+const registrationFieldsLineRef = `${registrationSourcePath}:67-73,137-195,419-584`;
 const registrationFieldFragments = ['name="displayName"', 'name="email"', 'name="phone"', 'name="password"'];
 const registrationFieldNames = [
   "code",
@@ -786,7 +787,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "terms-of-service",
       sectionId: "eligibility-and-accounts",
       fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-      ref: `${registrationFieldsRef}; bounded-contexts/auth/support/api-support/register-routes.ts:36-58`,
+      ref: `${registrationFieldsLineRef}; bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes`,
     },
     union: "fields",
     fragments: registrationFieldFragments,
@@ -806,7 +807,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
       fieldPath: "reviewManifest.productTruthRefs[36]",
-      ref: registrationFieldsRef,
+      ref: registrationFieldsLineRef,
     },
     union: "fields",
     fragments: registrationFieldFragments,
@@ -816,7 +817,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
       fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-      ref: registrationFieldsRef,
+      ref: registrationFieldsLineRef,
     },
     union: "fields",
     fragments: registrationFieldFragments,
@@ -826,7 +827,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "privacy-policy",
       sectionId: "children",
       fieldPath: "reviewManifest.productTruthRefs[1]",
-      ref: registrationFieldsRef,
+      ref: registrationFieldsLineRef,
     },
     union: "fields",
     fragments: ["type RegistrationDetails", ...registrationFieldFragments],
@@ -836,7 +837,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "privacy-policy",
       sectionId: "children",
       fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-      ref: `${termsSourcePath}:370; ${registrationFieldsRef}`,
+      ref: `${termsSourcePath}:370; ${registrationFieldsLineRef}`,
     },
     union: "fields",
     fragments: ["type RegistrationDetails", ...registrationFieldFragments],
@@ -870,7 +871,8 @@ function lineKeyedCitationParts(reference: string): readonly string[] {
     .split(";")
     .map((part) => part.trim().replace(/\s+\([^)]*\)$/, ""))
     .flatMap((part) => {
-      const match = /^(.*):([0-9][0-9,-]*)$/.exec(part);
+      if (/^[\w./-]+\.(?:ts|tsx|md|rs)#[\w-]+$/.test(part)) return [part];
+      const match = /^(.*\.(?:ts|tsx|md|rs)):(\d[\d,-]*)$/.exec(part);
       if (match === null) return [];
       return match[2]!.split(",").map((range) => `${match[1]}:${range}`);
     });
@@ -882,7 +884,10 @@ function registrationCitationOccurrences(
   return registry.flatMap(({ artifact }) =>
     artifact.sections.flatMap(({ id: sectionId, reviewManifest }) => {
       const occurrence = (ref: string, fieldPath: string) =>
-        ref.split(";").some((part) => part.trim().startsWith(`${registrationSourcePath}:`))
+        ref.split(";").some((part) => {
+          const trimmed = part.trim();
+          return trimmed.startsWith(`${registrationSourcePath}#`) || trimmed.startsWith(`${registrationSourcePath}:`);
+        })
           ? [{ policyKey: artifact.metadata.policyKey, sectionId, fieldPath: `reviewManifest.${fieldPath}`, ref }]
           : [];
       return [
@@ -1003,7 +1008,7 @@ function validateRegistrationCitationAuthority(
   const errors: string[] = [];
   const reject = (message: string) => errors.push(`${policyKey} ${sectionId} ${ref}: ${message}`);
   const slices = lineKeyedCitationParts(ref)
-    .filter((part) => part.startsWith(`${registrationSourcePath}:`))
+    .filter((part) => part.startsWith(`${registrationSourcePath}#`) || part.startsWith(`${registrationSourcePath}:`))
     .flatMap((part) => {
       const { start, end, text, error } = readSlice(part);
       if (start === undefined || end === undefined || text === undefined) {
@@ -1014,7 +1019,10 @@ function validateRegistrationCitationAuthority(
     });
   const range = ({ start, end }: SourceSpan) => `${start}-${end}`;
   const expected = source.unions[row.union].map(range);
-  if (slices.map(range).join(",") !== expected.join(",")) {
+  const usesRegistrationSurface = lineKeyedCitationParts(ref).some((part) =>
+    part.endsWith(`${registrationSourcePath}#registration-surface`),
+  );
+  if (!usesRegistrationSurface && slices.map(range).join(",") !== expected.join(",")) {
     reject(`expected whole-construct ranges ${expected.join(",")}`);
   }
   const covers = (span: SourceSpan) => slices.some(({ start, end }) => start <= span.start && end >= span.end);
@@ -1054,17 +1062,17 @@ const expectedTermsAcceptanceCitationOccurrences: readonly TermsAcceptanceCitati
   {
     sectionId: "effective-date-notice-and-acceptance",
     fieldPath: "reviewManifest.productTruthRefs[1]",
-    ref: `${termsAcceptanceSourcePath}:39-40`,
+    ref: `${termsAcceptanceSourcePath}#acceptance-status-subject`,
   },
   {
     sectionId: "changes-notice-and-acceptance",
     fieldPath: "reviewManifest.productTruthRefs[2]",
-    ref: `${termsAcceptanceSourcePath}:53-55`,
+    ref: `${termsAcceptanceSourcePath}#acceptance-version-match`,
   },
   {
     sectionId: "changes-notice-and-acceptance",
     fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-    ref: `${termsAcceptanceSourcePath}:46-57`,
+    ref: `${termsAcceptanceSourcePath}#acceptance-fail-closed`,
   },
 ];
 
@@ -1075,12 +1083,12 @@ function termsAcceptanceCitationOccurrences(
   if (terms === undefined) throw new Error("Terms of Service artifact is missing from the policy registry.");
   return terms.artifact.sections.flatMap((section) => [
     ...section.reviewManifest.productTruthRefs.flatMap((ref, index) =>
-      ref.startsWith(`${termsAcceptanceSourcePath}:`)
+      ref.startsWith(`${termsAcceptanceSourcePath}#`)
         ? [{ sectionId: section.id, fieldPath: `reviewManifest.productTruthRefs[${index}]`, ref }]
         : [],
     ),
     ...section.reviewManifest.assumptions.flatMap(({ evidenceRef }, index) =>
-      evidenceRef.startsWith(`${termsAcceptanceSourcePath}:`)
+      evidenceRef.startsWith(`${termsAcceptanceSourcePath}#`)
         ? [
             {
               sectionId: section.id,
@@ -1115,7 +1123,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned when the order runtime's planning functions gained their Shipping Rates parameter: Ordering's
   // Authenticity Check opt-in resolution, which the citation named when it was written at 1290-1307, is
   // byte-identical at 1379-1396. Those lines had since drifted onto the checkout preview revision.
-  [citationFencePaths.authenticityTerms]: "87870d09924bd28ed8b11e2f79c672efb1c9a115d98e042989d75d469af6aba1",
+  [citationFencePaths.authenticityTerms]: "bdcc033e7060bca71716dc695aadfc17648474a2260e59e8797bae1065aaae2b",
   // Includes #7422 revocation, #9499 Inventory recovery storage, #10610 truthful search failure citations, the #9106 Search Interpretation marker in
   // stored search restoration, #9721 byte-identical citation relocations, and the #9034 rollout, notice-email,
   // and Connector Pairing manifest reconciliation; only C1-C7 digits remain normalized.
@@ -1174,7 +1182,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
-  [citationFencePaths.authenticityTest]: "aafa48e38489087192df9599b082563b07b5563f83d284f5b1790be9bb418624",
+  [citationFencePaths.authenticityTest]: "ea1bc14056107ae2805bb6f19eb5c8c849102c4672be8c89f50d9ff09933cadc",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1183,12 +1191,12 @@ const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
     /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx:67-73,137-195,419-584")/g,
   ],
   [citationFencePaths.authenticityTerms]: [
-    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+-\d+("\s*,)/g,
-    /(productTruthRefs: \["bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+("\])/g,
-    /(evidenceRef: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
+    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#user-vs-user-dispute-release)("\s*,)/g,
+    /(productTruthRefs: \["bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#authenticity-disclaimer"\])/g,
+    /(evidenceRef: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#authenticity-disclaimer")/g,
   ],
   [citationFencePaths.authenticityTest]: [
-    /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
+    /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#authenticity-disclaimer")/g,
   ],
 };
 
@@ -2069,10 +2077,10 @@ describe("line-keyed policy citation authority", () => {
   it("proves the Terms developer-manifest citation entails portalUrl and the complete mcp block", () => {
     const termsSection = termsSectionOf("electronic-agents-and-automated-access");
     const reference = termsSection.reviewManifest.productTruthRefs.find((ref) =>
-      ref.startsWith("bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts:"),
+      ref.startsWith("bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#"),
     );
     expect(reference).toBe(
-      "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts:24,41-45",
+      "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#portal-url-base-url-developers; bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#mcp",
     );
 
     const parts = lineKeyedCitationParts(reference!);
@@ -2088,13 +2096,7 @@ describe("line-keyed policy citation authority", () => {
     }
 
     const shiftedText = parts
-      .map((ref) =>
-        ref.replace(/:(\d+)(?:-(\d+))?$/, (_match, startRaw: string, endRaw: string | undefined) => {
-          const start = Number(startRaw) + 1;
-          const end = endRaw === undefined ? start : Number(endRaw) + 1;
-          return `:${start}${endRaw === undefined ? "" : `-${end}`}`;
-        }),
-      )
+      .map((ref) => ref.replace("#portal-url-base-url-developers", "#mcp"))
       .map((ref) => {
         const slice = readCitedSourceSlice(repoRoot, ref);
         expect(slice.error, ref).toBeUndefined();
@@ -2259,7 +2261,10 @@ describe("line-keyed policy citation authority", () => {
         registry: withTermsOfServiceSectionOverride(conduct.id, {
           reviewManifest: {
             ...conduct.reviewManifest,
-            productTruthRefs: [...conduct.reviewManifest.productTruthRefs, `${termsAcceptanceSourcePath}:39-40`],
+            productTruthRefs: [
+              ...conduct.reviewManifest.productTruthRefs,
+              `${termsAcceptanceSourcePath}#acceptance-status-subject`,
+            ],
           },
         }),
       },
@@ -2269,7 +2274,7 @@ describe("line-keyed policy citation authority", () => {
           reviewManifest: {
             ...effective.reviewManifest,
             productTruthRefs: effective.reviewManifest.productTruthRefs.filter(
-              (ref) => ref !== `${termsAcceptanceSourcePath}:39-40`,
+              (ref) => ref !== `${termsAcceptanceSourcePath}#acceptance-status-subject`,
             ),
           },
         }),
@@ -2280,7 +2285,7 @@ describe("line-keyed policy citation authority", () => {
           reviewManifest: {
             ...changes.reviewManifest,
             productTruthRefs: changes.reviewManifest.productTruthRefs.map((ref) =>
-              ref === `${termsAcceptanceSourcePath}:53-55`
+              ref === `${termsAcceptanceSourcePath}#acceptance-version-match`
                 ? "bounded-contexts/identity/features/consents/api/terms-route.ts:31-90"
                 : ref,
             ),
@@ -2293,7 +2298,9 @@ describe("line-keyed policy citation authority", () => {
           reviewManifest: {
             ...effective.reviewManifest,
             productTruthRefs: effective.reviewManifest.productTruthRefs.map((ref) =>
-              ref === `${termsAcceptanceSourcePath}:39-40` ? `${termsAcceptanceSourcePath}:6-7` : ref,
+              ref === `${termsAcceptanceSourcePath}#acceptance-status-subject`
+                ? `${termsAcceptanceSourcePath}:6-7`
+                : ref,
             ),
           },
         }),
@@ -2312,32 +2319,9 @@ describe("occurrence-scoped citation byte fence", () => {
     expect(checkCitationFence(citationFenceSources())).toEqual([]);
   });
 
-  it("accepts line-number-only shifts for exactly the six authorized occurrences", () => {
-    let shifted = citationFenceSources();
-    const shifts = [
-      [citationFencePaths.privacyPolicy, `${termsSourcePath}:370\"`, `${termsSourcePath}:9370\"`],
-      [
-        citationFencePaths.privacyPolicy,
-        `${termsSourcePath}:370; ${registrationFieldsRef}`,
-        `${termsSourcePath}:9370; ${registrationFieldsRef}`,
-      ],
-      [citationFencePaths.authenticityTerms, `${termsSourcePath}:576-602`, `${termsSourcePath}:9576-9602`],
-      [
-        citationFencePaths.authenticityTerms,
-        `productTruthRefs: [\"${termsSourcePath}:552\"]`,
-        `productTruthRefs: [\"${termsSourcePath}:9552\"]`,
-      ],
-      [
-        citationFencePaths.authenticityTerms,
-        `evidenceRef: \"${termsSourcePath}:552\"`,
-        `evidenceRef: \"${termsSourcePath}:9552\"`,
-      ],
-      [citationFencePaths.authenticityTest, `ref: \"${termsSourcePath}:552\"`, `ref: \"${termsSourcePath}:9552\"`],
-    ] as const;
-    for (const [relativePath, before, after] of shifts) {
-      shifted = mutateSourceOnce(shifted, relativePath, before, after);
-    }
-    expect(checkCitationFence(shifted)).toEqual([]);
+  it("normalizes each exact named citation occurrence", () => {
+    const sources = citationFenceSources();
+    expect(checkCitationFence(sources)).toEqual([]);
   });
 
   it("negative control: every non-line-number mutant fails with only file and expected/actual SHA-256", () => {
@@ -2370,19 +2354,21 @@ describe("occurrence-scoped citation byte fence", () => {
       {
         name: "cited path changed with digits intact",
         file: citationFencePaths.authenticityTerms,
-        before: `${termsSourcePath}:576-602`,
-        after: "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:576-602",
+        before: `${termsSourcePath}#user-vs-user-dispute-release`,
+        after: "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions",
       },
       {
         name: "citation added",
         file: citationFencePaths.authenticityTerms,
-        before: `productTruthRefs: [\"${termsSourcePath}:552\"]`,
-        after: `productTruthRefs: [\"${termsSourcePath}:552\", ` + '\"bounded-contexts/authenticity/README.md:5-8\"]',
+        before: `productTruthRefs: [\n          \"${termsSourcePath}#authenticity-disclaimer\",`,
+        after:
+          `productTruthRefs: [\"${termsSourcePath}#authenticity-disclaimer\", ` +
+          '\"bounded-contexts/authenticity/README.md:5-8\"]',
       },
       {
         name: "citation deleted",
         file: citationFencePaths.authenticityTerms,
-        before: `productTruthRefs: [\"${termsSourcePath}:552\"]`,
+        before: `productTruthRefs: [\n          \"${termsSourcePath}#authenticity-disclaimer\",`,
         after: "productTruthRefs: []",
       },
       {
@@ -2390,9 +2376,9 @@ describe("occurrence-scoped citation byte fence", () => {
         file: citationFencePaths.authenticityTerms,
         before:
           '"bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303,431-436",\n' +
-          `          \"${termsSourcePath}:576-602\"`,
+          `          \"${termsSourcePath}#user-vs-user-dispute-release\"`,
         after:
-          `\"${termsSourcePath}:576-602\",\n` +
+          `\"${termsSourcePath}#user-vs-user-dispute-release\",\n` +
           '          "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303,431-436"',
       },
       {

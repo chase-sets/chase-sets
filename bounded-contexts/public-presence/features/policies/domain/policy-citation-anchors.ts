@@ -418,4 +418,314 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     token: 'case "RecordPaymentCapture"',
     after: 37,
   },
+  {
+    ref: "bounded-contexts/settlement/GLOSSARY.md#wallet-definition",
+    token: "A **Wallet** is the balance container for an account within the marketplace ledger.",
+    before: 2,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#available-adjustment-credit",
+    token: "An **available adjustment credit** is ordinary available wallet balance.",
+    after: 0,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#distinguished-from-marketplace-credit",
+    token: "### Distinguished from Marketplace Credit",
+    after: 8,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#reason-codes-closed-taxonomy",
+    token: "### Reason codes (closed taxonomy)",
+    after: 17,
+  },
+  { ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#lifecycle", token: "### Lifecycle", after: 8 },
+  {
+    ref: "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#elevation-reasons-for",
+    token: "function elevationReasonsFor",
+    after: 16,
+  },
+  {
+    ref: "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#detail-required-reason-code",
+    token: "reasonCode !== WALLET_ADJUSTMENT_DETAIL_REQUIRED_REASON_CODE",
+    before: 1,
+    after: 2,
+  },
+  {
+    ref: "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#first-approved-by",
+    token: "const firstApprovedBy",
+    after: 16,
+  },
+  {
+    ref: "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#assert-may-approve-wallet-adjustment",
+    token: "export function assertMayApproveWalletAdjustment",
+    before: 1,
+    after: 18,
+  },
+  {
+    ref: "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment-controls-policy.ts#wallet-adjustment-controls-policy",
+    token: "export const walletAdjustmentControlsPolicy",
+    after: 7,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#approval-distinct-operator",
+    token:
+      "2. **Approved** — a *different* authorized operator approves the request. Self-approval is never permitted.",
+    after: 1,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#immutability-and-reversal",
+    token: "### Immutability and reversal",
+    after: 2,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#posted-adjustment-command",
+    token:
+      '4. **Posted** — approval triggers exactly one `PostLedgerEntry` command against the Wallet aggregate with `kind: "adjustment"`, producing the existing `settlement.wallet.ledger-entry-posted` event. A retry of an already-posted adjustment returns the existing result; it never posts twice.',
+    after: 2,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#posted-adjustment-reversal",
+    token: "Posted Wallet Adjustments, like all Settlement ledger entries, are never edited or deleted.",
+    after: 3,
+  },
+  {
+    ref: "bounded-contexts/settlement/GLOSSARY.md#negative-balance-setoff",
+    token: "New sale proceeds and shipping allowances offset a Negative Balance",
+  },
+  { ref: "bounded-contexts/settlement/GLOSSARY.md#label-postage-debit", token: "## Label Postage Debit", after: 8 },
+  { ref: "bounded-contexts/settlement/GLOSSARY.md#negative-balance", token: "## Negative Balance", after: 8 },
+  { ref: "bounded-contexts/settlement/GLOSSARY.md#collections", token: "## Collections", after: 8 },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#negative-balance-and-approval-matrix",
+    token: "### Negative balance and approval matrix",
+    after: 12,
+  },
+  {
+    ref: "deployables/corten-pilot/marketplace/src/money.rs#let-adjustment-async",
+    token: "let adjustment = async {",
+    before: 1,
+    after: 11,
+  },
+  {
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#event-store-context-import",
+    token: 'import type { EventStoreContext } from "@chase-sets/event-core/storage";',
+    after: 74,
+  },
+  {
+    ref: "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#consent-policy-version-value",
+    token: "export type ConsentPolicyVersionValue",
+    before: 7,
+    after: 24,
+  },
+  {
+    ref: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#required-detail-reason-code",
+    token: "| `other-with-required-detail` |",
+    after: 1,
+  },
+  {
+    ref: "bounded-contexts/payments/GLOSSARY.md#marketplace-checkout-fee",
+    token: "## Marketplace Checkout Fee",
+    after: 2,
+  },
+  {
+    ref: "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-surface",
+    token: "function RegistrationFormCard",
+    after: 447,
+  },
+  {
+    ref: "bounded-contexts/auth/support/api-support/registration-gates.ts#default-registration-admission-config",
+    token: "export const DEFAULT_REGISTRATION_ADMISSION_CONFIG",
+    after: 4,
+  },
+  {
+    ref: "bounded-contexts/auth/support/api-support/registration-gates.ts#waitlist-failure",
+    token: "function waitlistFailure",
+    after: 26,
+  },
+  {
+    ref: "bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes",
+    token: "export function registerRegistrationRoutes",
+    after: 22,
+  },
+  {
+    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#map-selection",
+    token: ".map((selection) => ({",
+  },
+  {
+    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#update-offer-price-command",
+    token: "export type UpdateOfferPriceCommand",
+    before: 8,
+    after: 26,
+  },
+  {
+    ref: "bounded-contexts/ordering/features/orders/domain/domain.ts#mark-ready-for-fulfillment-command",
+    token: "| MarkReadyForFulfillmentCommand;",
+    after: 37,
+  },
+  {
+    ref: "bounded-contexts/ordering/features/orders/domain/domain.ts#order-pending-payment-recorded-event",
+    token: "export type OrderPendingPaymentRecordedEvent",
+    before: 2,
+    after: 6,
+  },
+  {
+    ref: "bounded-contexts/ordering/README.md#ordering-commercial-commitment",
+    token: "Ordering owns the commercial commitment",
+  },
+  {
+    ref: "bounded-contexts/ordering/README.md#checkout-orders-by-seller",
+    token: "4. A checkout session may produce one or more orders grouped by seller account.",
+  },
+  {
+    ref: "bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target",
+    token: "## Market-Following Offer Target",
+    before: 2,
+    after: 2,
+  },
+  {
+    ref: "bounded-contexts/ordering/GLOSSARY.md#order-definition",
+    token: "An **Order** is the commercial commitment",
+    before: 2,
+    after: 5,
+  },
+  {
+    ref: "bounded-contexts/ordering/GLOSSARY.md#self-service-purchase-cancellation",
+    token: "## Self-Service Purchase Cancellation",
+    after: 10,
+  },
+  {
+    ref: "contracts/public-docs/policy-corpus.ts#public-policy-keys",
+    token: "export const publicPolicyKeys",
+    after: 20,
+  },
+  {
+    ref: "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts#public-policy-registry",
+    token: "export const publicPolicyRegistry",
+    after: 8,
+  },
+  { ref: "bounded-contexts/marketplace/GLOSSARY.md#channel-activation", token: "## Channel Activation", after: 9 },
+  {
+    ref: "bounded-contexts/marketplace/GLOSSARY.md#automatic-listing-removal",
+    token: "The automatic removal records the threshold it used",
+    after: 13,
+  },
+  {
+    ref: "bounded-contexts/marketplace/features/reports/domain/domain.ts#marketplace-listing-report-reasons",
+    token: "export const marketplaceListingReportReasons",
+    before: 1,
+    after: 23,
+  },
+  { ref: "bounded-contexts/platform-operations/GLOSSARY.md#moderation-queue", token: "## Moderation Queue", after: 2 },
+  {
+    ref: "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#where-to-send-a-notice",
+    token: "## Where to send a notice",
+    after: 4,
+  },
+  { ref: "bounded-contexts/marketplace/GLOSSARY.md#order-capacity", token: "## Order Capacity", after: 11 },
+  {
+    ref: "bounded-contexts/marketplace/GLOSSARY.md#away-window",
+    token: "An **Away Window** is a seller-scheduled future away period",
+    before: 1,
+    after: 9,
+  },
+  {
+    ref: "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#portal-url-base-url-developers",
+    token: "portalUrl: `${baseUrl}/developers`,",
+  },
+  {
+    ref: "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#mcp",
+    token: "mcp: {",
+    after: 4,
+  },
+  {
+    ref: "bounded-contexts/identity/features/consents/domain/domain.ts#status-unrecorded",
+    token: 'status: "unrecorded",',
+    after: 44,
+  },
+  {
+    ref: "bounded-contexts/identity/features/consents/api/route.ts#consent-list-response",
+    token: "return c.json({ items: result.items, total: result.total, count: result.items.length });",
+    before: 1,
+    after: 51,
+  },
+  {
+    ref: "bounded-contexts/auth/features/registration/ui/register-page.tsx#handle-completed",
+    token: "function handleCompleted",
+    after: 41,
+  },
+  {
+    ref: "bounded-contexts/platform-operations/GLOSSARY.md#support-request-definition",
+    token: "A **Support Request** is the Platform Operations-owned case",
+    before: 2,
+  },
+  {
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#support-flow-type",
+    token: "type SupportFlowType",
+  },
+  {
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#item-satisfied-at-submitted-at",
+    token: "? { ...item, satisfiedAt: submittedAt }",
+  },
+  {
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#resolved-by-role-response-submitted-by-role",
+    token: "resolvedByRole: response.submittedByRole,",
+  },
+  {
+    ref: "bounded-contexts/identity/features/consents/api/terms-route.ts#policy-consent-activation",
+    token: "policies: Readonly<{ consentActivation: ConsentActivationAuthorityReader }>;",
+    before: 1,
+    after: 58,
+  },
+  {
+    ref: "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment-controls-policy.ts#approval-thresholds",
+    token: "the two high-value dollar thresholds",
+    before: 2,
+    after: 12,
+  },
+  {
+    ref: "bounded-contexts/marketplace/features/offers/domain/domain.ts#offer-price-updated-event",
+    token: "export type OfferPriceUpdatedEvent",
+    after: 10,
+  },
+  {
+    ref: "bounded-contexts/platform-operations/GLOSSARY.md#reported-content",
+    token: "**Reported Content** is a target-level Trust & Safety queue item",
+    after: 8,
+  },
+  {
+    ref: "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#accept-support-offer",
+    token: 'case "AcceptSupportOffer":',
+    after: 18,
+  },
+  {
+    ref: "deployables/corten-pilot/public/src/home.rs#home-page-render",
+    token: "let screen = &screen;",
+    before: 2,
+    after: 10,
+  },
+  {
+    ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
+    token: 'id: "disclaimers-and-liability-limits",',
+    after: 8,
+  },
+  {
+    ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#user-vs-user-dispute-release",
+    token: 'id: "user-vs-user-dispute-release",',
+    after: 16,
+  },
+  {
+    ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
+    token: "Resolves whether a subject (user and/or account) has accepted",
+    after: 1,
+  },
+  {
+    ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-version-match",
+    token: "Acceptance requires an exact match",
+    after: 2,
+  },
+  {
+    ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-fail-closed",
+    token: "A thin fail-closed wrapper",
+    after: 11,
+  },
 ];
