@@ -740,7 +740,8 @@ fn the_statements_are_the_incumbents() {
         (
             RUNTIME,
             &[
-                UNNOTED, PAYLOAD, NOTED, UNREAD, ACCOUNT, CURSOR, CLAIM, FENCE, RELEASE, MOVE,
+                UNNOTED, TRIED, PAYLOAD, NOTED, UNREAD, SCANNED, ACCOUNT, CURSOR, CLAIM, FENCE,
+                RELEASE, MOVE,
             ][..],
         ),
         (
@@ -856,7 +857,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "runtime.ts",
             RUNTIME,
-            "136fc4088b9ba885d47efbd03be44fbab010c1a8c918ce34456def21cca8ed30",
+            "1de5680ec3a0f88495cd8948d33a504c7b64158dd9efa695c33241f37c7e8ea8",
         ),
         (
             "listing-links.ts",
