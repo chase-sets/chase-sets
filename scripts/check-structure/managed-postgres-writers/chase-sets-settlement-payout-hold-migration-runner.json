@@ -6,6 +6,6 @@
     "examples/settlement_payout_hold_migration_runner_parity.rs": "8c25d26272724410e81ebab7d762ab84d30f86fd39a66b512d1496488b2f4a88",
     "src/lib.rs": "54a4467646b7c6a596e4d3a7a5fea01064e7f33de6b67ed39d7c545fc8979e1e",
     "src/postgres.rs": "cea231ff021fcf2359fb52c3954a347f7b17006d498f0d0013d7af56a349e639",
-    "src/tests.rs": "7f6a12bf23c2140ca817cfa92152525c978167cacaf30d2dd50c8768dcf399b0"
+    "src/tests.rs": "9ed93a934e4bd37159c92df67598a6557babe018a08336bc23d2cc25e6c116d9"
   }
 }

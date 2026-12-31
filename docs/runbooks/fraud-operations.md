@@ -81,6 +81,8 @@ A platform admin releases a hold in Admin > Commerce > Wallet Workbench, under "
 
 An operator can't release a hold on a sale when any account they belong to is the buyer or the seller, whichever account they are signed in to. Another operator has to do it. If the page says that it could not check your accounts, the hold stays as it was: Identity's memberships were not readable, are being rebuilt, or one of yours is stopped at an event. Try again in a few minutes, and if it repeats, look at Identity's membership projection ([Projection Operations](projection-operations.md)).
 
+The same rule and the same answer apply to placing or releasing a Payout Review Hold, from the wallet workbench or from a risk alert. A risk alert whose review was refused has no action recorded.
+
 What a release does and does not do:
 
 - It ends one hold, as it stood when you read it. The sale still waits for its other holds, its delivery and its clearance window, and nothing is paid out by the release.
