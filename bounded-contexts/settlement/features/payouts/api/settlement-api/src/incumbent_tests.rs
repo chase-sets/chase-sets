@@ -762,7 +762,7 @@ fn the_typescript_is_the_one_this_follows() {
             READINESS_RUNTIME,
             "  function askProvider(",
             "\n  return {\n    commandHandler,",
-            0xfb65_e9e7_e016_4061,
+            0x4fb7_1bd7_273a_1eb9,
         ),
         (
             READINESS_COMMIT,
