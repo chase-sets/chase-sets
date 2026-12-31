@@ -309,13 +309,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    purchaseUspsLabel: async (params, context) => {",
             "\n    },\n",
-            0x36e3_744f_1aaa_febf,
+            0xda43_a278_d263_620b,
         ),
         (
             RUNTIME,
             "    voidLabel: async (params, context) => {",
             "\n    },\n",
-            0xfc92_3a98_733e_2605,
+            0xafd0_9668_6368_9a18,
         ),
         (
             LABEL_WORK,
