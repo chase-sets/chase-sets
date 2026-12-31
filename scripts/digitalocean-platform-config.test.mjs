@@ -3434,6 +3434,30 @@ describe("DigitalOcean platform configuration", () => {
     expect(preview.some((step) => step.run?.includes("provider-cache-proof.sh prove"))).toBe(true);
   });
 
+  it("shares Terraform's state settings only with jobs whose checkout has the file", () => {
+    const lines = readFileSync(resolve("infrastructure/digitalocean/spaces.s3.tfbackend"), "utf8").split(/\r?\n/);
+    const settings = lines.filter((line) => line && !line.startsWith("#")).map((line) => line.replace(/\s+=/, " ="));
+    expect(settings).toEqual([
+      'bucket = "chase-sets-terraform-state"',
+      'region = "us-east-1"',
+      'endpoints = { s3 = "https://nyc3.digitaloceanspaces.com" }',
+      "skip_credentials_validation = true",
+      "skip_metadata_api_check = true",
+      "skip_region_validation = true",
+      "skip_requesting_account_id = true",
+      "use_path_style = true",
+      "use_lockfile = true",
+    ]);
+    // These run Terraform from a chosen release, which can be older than the file.
+    for (const name of [
+      "production",
+      "staging-advisory-evidence",
+      "catalog-assets-apply",
+      "catalog-assets-state-repair",
+    ])
+      expect(readFileSync(resolve(`.github/workflows/platform-${name}.yml`), "utf8")).not.toContain(".s3.tfbackend");
+  });
+
   it("keeps marker recovery admitted only on immutable main and shares initialized DOKS context", () => {
     const recoveryJob = workflowJob(platformProductionWorkflow, "reconcile-production-marker");
     const admission = workflowStep(recoveryJob, "Validate marker-only admission");
