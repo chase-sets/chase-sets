@@ -354,6 +354,36 @@ export function selectNativeCrates(crateInputs, changedFiles) {
   return selected;
 }
 
+// Seconds each of these added to a run with 307 to 312 crates: the median of seven runs on 2026-12-31. The other
+// crates averaged about two. An outdated number only makes the two jobs less even.
+const slowCrateSeconds = {
+  "bounded-contexts/auth/features/agent-grants/api/revocation-recovery-runner": 29,
+  "bounded-contexts/auth/support/runtime-support/auth-api": 24,
+  "bounded-contexts/catalog/features/scope-sync-batches/api/batch-runner": 37,
+  "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner": 26,
+  "bounded-contexts/catalog/features/source-observations/api/integration-jobs-runner": 21,
+  "bounded-contexts/catalog/features/source-observations/read-model/control-plane-readiness-native/corten": 70,
+  "bounded-contexts/catalog/support/authoring-support/catalog-api": 24,
+  "bounded-contexts/channels/features/ebay-connection/api/listing-check-runner": 22,
+  "bounded-contexts/channels/features/ebay-listing-photos/api/listing-photos-runner": 15,
+  "bounded-contexts/checkout/features/sessions/api/checkout-api": 16,
+  "deployables/platform-api/native": 89,
+  "deployables/platform-worker/native": 81,
+};
+
+// The crates one job tests: all of them ("1/1"), or one of two halves ("1/2", "2/2"). The selection is sorted, so cutting
+// it once keeps most of a context's crates together. For 312 crates the first half is 140 seconds longer by the median
+// times, which is about what the second half needs to compile the packages both use once more.
+export function nativeCratesOfPart(crates, part) {
+  if (part === "1/1") return crates;
+  if (part !== "1/2" && part !== "2/2") throw new Error("Native Crate Tests has no part '" + part + "'.");
+  const seconds = crates.map((crate) => slowCrateSeconds[crate] ?? 2);
+  const half = seconds.reduce((sum, value) => sum + value, 0) / 2;
+  let cut = 0;
+  for (let sum = 0; sum + seconds[cut] / 2 < half; cut += 1) sum += seconds[cut];
+  return part === "1/2" ? crates.slice(0, cut) : crates.slice(cut);
+}
+
 function parseJson(json) {
   try {
     return JSON.parse(json ?? "");
@@ -382,14 +412,17 @@ export function nativeCrateTestsResultProblem(cratesJson, result) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [mode, ...rest] = process.argv.slice(2);
-  if (rest.length > 0 || !["select", "require-result"].includes(mode)) {
+  if (rest.length > 0 || !["select", "part", "require-result"].includes(mode)) {
     throw new Error(
-      "Expected select (CHANGED_FILES_JSON) or require-result (NATIVE_CRATES_JSON, NATIVE_CRATE_TESTS_RESULT).",
+      "Expected select (CHANGED_FILES_JSON), part (NATIVE_CRATES_JSON, NATIVE_CRATE_PART) or require-result (NATIVE_CRATES_JSON, NATIVE_CRATE_TESTS_RESULT).",
     );
   }
   if (mode === "select") {
     const crateInputs = await nativeCrateInputs();
     console.log(JSON.stringify(selectNativeCrates(crateInputs, parseJson(process.env.CHANGED_FILES_JSON))));
+  } else if (mode === "part") {
+    const crates = nativeCratesOfPart(JSON.parse(process.env.NATIVE_CRATES_JSON), process.env.NATIVE_CRATE_PART);
+    for (const crate of crates) console.log(crate);
   } else {
     const problem = nativeCrateTestsResultProblem(
       process.env.NATIVE_CRATES_JSON,

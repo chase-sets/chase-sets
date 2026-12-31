@@ -1247,7 +1247,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function processNextDismissWorkUnit(",
             "\nfunction pricingRecommendationCommandSnapshot(",
-            0x490a_ca83_8cc8_b794,
+            0xf6dd_53f8_bed9_4273,
         ),
         (
             RUNTIME_TS,

@@ -819,6 +819,44 @@ describe("checkout cart line tools as owner-authoritative attempts", () => {
     }
   });
 
+  it("changes a cart line's quantity and fulfillment together or not at all", async () => {
+    const h = realCartHandlers();
+    const added = (await h.call("checkout.add-cart-line", actor, addArgs("acc_1", KEYS.add))) as {
+      cartLineId: string;
+    };
+    const cart = () => h.memory.readAllEvents().filter((event) => event.streamId === "checkout.cart-acc_1");
+    const ownListing = {
+      accountId: "acc_1",
+      cartLineId: added.cartLineId,
+      quantity: 3,
+      fulfillmentMode: "locked-listing",
+      lockedListingId: "lst_own",
+      selectedListingSnapshot: { listingId: "lst_own", sellerAccountId: "acc_1" },
+      idempotencyKey: KEYS.update,
+      confirmationText: "Update Cart Line.",
+    };
+
+    // Asked again under its key, a refused change is refused the same way.
+    for (let ask = 0; ask < 2; ask += 1) {
+      await expect(h.call("checkout.update-cart-line", actor, ownListing)).rejects.toThrow(
+        "Accounts cannot add their own listings to cart.",
+      );
+      expect(cart().map((event) => event.eventType)).toEqual(["checkout.cart.line-added"]);
+    }
+
+    const changed = await h.call("checkout.update-cart-line", actor, {
+      ...ownListing,
+      selectedListingSnapshot: { listingId: "lst_own", sellerAccountId: "acc_seller" },
+      idempotencyKey: KEYS.remove,
+    });
+
+    expect(changed).toMatchObject({ cartLineId: added.cartLineId, status: "updated", quantity: 3, version: 3 });
+    expect(cart().map((event) => event.eventType)).toEqual([
+      "checkout.cart.line-added",
+      "checkout.cart.line-quantity-set",
+      "checkout.cart.line-fulfillment-set",
+    ]);
+  });
   it("replays an exact retry and never replays a foreign actor's key", async () => {
     const h = realCartHandlers();
 

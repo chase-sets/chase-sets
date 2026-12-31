@@ -122,6 +122,7 @@ import {
   type SellerOrderCapacityGroup,
 } from "./order-capacity";
 import { createLostDisputeCancellation } from "./lost-dispute-cancellation";
+import { createRefundedOrderCancellation } from "./refunded-order-cancellation";
 import {
   claimCheckoutListingQuantities,
   moveOfferListingQuantitiesToOrders,
@@ -627,6 +628,8 @@ export type OrderingOrderServices = Readonly<{
   ) => Promise<PaymentDeadlineSweepResult>;
   /** Cancels unshipped orders whose whole payment was lost in a dispute that ended at or after `from`. */
   cancelOrdersLostInDispute: ReturnType<typeof createLostDisputeCancellation>;
+  /** Cancels orders that nobody has packed yet and whose whole payment was refunded. */
+  cancelOrdersRefundedInFull: ReturnType<typeof createRefundedOrderCancellation>;
   listPurchases: (params: Parameters<typeof listPurchases>[1]) => ReturnType<typeof listPurchases>;
   getPurchase: (orderId: string, buyerAccountId: string) => ReturnType<typeof getPurchaseWithDeliverySummary>;
   getPurchaseListSummary: (buyerAccountId: string) => ReturnType<typeof getPurchaseListSummary>;
@@ -2975,6 +2978,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       };
     },
     cancelOrdersLostInDispute: createLostDisputeCancellation(deps.db, async (orderId, cancellation, context) =>
+      cancelOrderAndReleaseLimits(
+        orderId,
+        await getOrderPurchaseLimitReleaseInput(deps.db, orderId),
+        cancellation,
+        context,
+      ),
+    ),
+    cancelOrdersRefundedInFull: createRefundedOrderCancellation(deps.db, async (orderId, cancellation, context) =>
       cancelOrderAndReleaseLimits(
         orderId,
         await getOrderPurchaseLimitReleaseInput(deps.db, orderId),

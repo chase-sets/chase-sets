@@ -4,14 +4,14 @@
 
 use crate::{
     NAME,
+    actions::{self, Action, Late, Recorded, TRIES, Wish, moment, seen, store, text_of, time_of},
     saying::{BEHIND, MOST, Maker, event},
 };
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{
-    Append, Expected, NewEvent, Pool, Session, StoreError, Stored, Type, append, column, create_id,
-    is_id, now, read_stream,
+    Expected, NewEvent, Pool, Session, StoreError, Type, column, is_id, now, read_stream,
 };
-use chase_sets_projection_runner::{js, time};
+use chase_sets_projection_runner::js;
 use chase_sets_reported_content_facts::{account_id, action_status, listing_id, user_id};
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -27,8 +27,6 @@ const REMOVED: &str = "platform-operations.reported-content.listing-removal-dire
 const TAKEN: &str = "platform-operations.reported-content.acknowledged";
 /// What the ids of these actions begin with.
 const KIND: &str = "rca";
-/// `MAX_ATTEMPTS`
-const TRIES: usize = 8;
 
 /// What can be reported.
 pub const TARGETS: [&str; 3] = ["listing", "review", "account-profile"];
@@ -142,14 +140,7 @@ impl Refusal {
     }
 }
 
-/// Why nothing was done.
-#[derive(Clone, Debug, PartialEq)]
-enum Stop {
-    Refused(Refusal),
-    /// Another writer was first, and nobody asked to look again.
-    Overtaken,
-    Failed(Failed),
-}
+type Stop = actions::Stop<Refusal>;
 
 impl From<Refusal> for Stop {
     fn from(refusal: Refusal) -> Self {
@@ -157,17 +148,11 @@ impl From<Refusal> for Stop {
     }
 }
 
-impl From<Failed> for Stop {
-    fn from(failed: Failed) -> Self {
-        Self::Failed(failed)
-    }
-}
-
-impl From<StoreError> for Stop {
-    fn from(error: StoreError) -> Self {
-        match error {
-            StoreError::Conflict => Self::Overtaken,
-            error => Self::Failed(error.into()),
+impl From<Late> for Refusal {
+    fn from(late: Late) -> Self {
+        match late {
+            Late::IdReused => Self::ActionIdReused,
+            Late::Outdated => Self::ActionOutdated,
         }
     }
 }
@@ -203,47 +188,6 @@ impl Target<'_> {
     }
 }
 
-/// `Date.parse`. None for what is no time.
-fn moment(text: &str) -> Result<Option<i64>, Failed> {
-    match time::parse(text) {
-        time::Parsed::Ms(at) => Ok(Some(at)),
-        time::Parsed::NaN => Ok(None),
-        time::Parsed::Unknown => Err(Failed("a stored time is in no form anybody writes".into())),
-    }
-}
-
-/// `Date.parse(String(event.payload.recordedAt))` and the like.
-fn time_of(event: &Stored, name: &str) -> Result<Option<i64>, Failed> {
-    match &event.payload[name] {
-        Value::Null => Ok(None),
-        Value::String(text) => moment(text),
-        _ => Err(Failed("a stored time is no text".into())),
-    }
-}
-
-fn text_of(event: &Stored, name: &str) -> Result<String, Failed> {
-    let text = event.payload[name].as_str().map(str::to_owned);
-    text.ok_or_else(|| Failed("a stored event lacks what it is asked for".into()))
-}
-
-async fn store(
-    session: &mut Session,
-    stream: &str,
-    expected: Expected,
-    maker: &Maker,
-    events: &[NewEvent],
-) -> Result<(), StoreError> {
-    let appending = Append {
-        stream,
-        expected,
-        context: &maker.context,
-        events,
-    };
-    let stored = append(session, appending).await?;
-    maker.commits.record(NAME, &stored);
-    Ok(())
-}
-
 /// `parseActionBody`: a closed body, which names an action somebody knows.
 fn asked(body: Option<&Value>) -> Result<(String, Option<String>), Refusal> {
     let body = body.and_then(Value::as_object);
@@ -268,137 +212,73 @@ fn asked(body: Option<&Value>) -> Result<(String, Option<String>), Refusal> {
     Ok((action.to_owned(), note))
 }
 
-/// `readSeenAction`: when the latest action a page showed was recorded. A page that showed none saw what
-/// is before every time.
-fn seen(header: Option<&str>) -> Result<Option<i64>, Refusal> {
-    let Some(header) = header else {
-        return Ok(None);
-    };
-    let inner = header.strip_prefix('"');
-    let inner = inner.and_then(|rest| rest.strip_suffix('"'));
-    match inner {
-        Some("none") => Ok(Some(i64::MIN)),
-        Some(text) if tells_seconds(text) => match time::parse(text) {
-            time::Parsed::Ms(at) => Ok(Some(at)),
-            _ => Err(Refusal::InvalidRequest),
-        },
-        _ => Err(Refusal::InvalidRequest),
-    }
-}
-
-/// Whether a text begins like `2026-12-29T10:00:00`, with a space for the `T` or without.
-fn tells_seconds(text: &str) -> bool {
-    let shape = b"0000-00-00T00:00:00";
-    let fits = |(wanted, given): (&u8, &u8)| match wanted {
-        b'0' => given.is_ascii_digit(),
-        b'T' => matches!(given, b'T' | b' '),
-        mark => given == mark,
-    };
-    text.len() >= shape.len() && shape.iter().zip(text.as_bytes()).all(fits)
-}
-
 /// What staff want done, as far as the request alone can tell that it may be.
-#[derive(Debug, PartialEq)]
-struct Wish {
-    action: String,
-    note: Option<String>,
-    /// The id its page gave it.
+fn wanted(
+    target: Target<'_>,
+    body: Option<&Value>,
     id: Option<String>,
-    seen: Option<i64>,
+    shown: Option<&str>,
+) -> Result<Wish, Refusal> {
+    let (action, note) = asked(body)?;
+    if id.as_deref().is_some_and(|id| !is_id(KIND, id)) {
+        return Err(Refusal::InvalidRequest);
+    }
+    let seen = seen(shown).map_err(|_| Refusal::InvalidRequest)?;
+    if !TARGETS.contains(&target.kind) {
+        return Err(Refusal::UnknownTargetType);
+    }
+    let is_whole = !target.id.is_empty() && js::trim(target.id) == target.id;
+    if !is_whole || (target.kind == "account-profile" && !account_id(target.id)) {
+        return Err(Refusal::InvalidTargetId);
+    }
+    if action_status(target.kind, &action).is_none() {
+        return Err(Refusal::ActionNotAllowed);
+    }
+    if NOTED.contains(&action.as_str()) && note.is_none() {
+        return Err(Refusal::NoteRequired);
+    }
+    Ok(Wish {
+        action,
+        note,
+        id,
+        seen,
+    })
 }
 
-impl Wish {
-    fn of(
-        target: Target<'_>,
-        body: Option<&Value>,
-        id: Option<String>,
-        shown: Option<&str>,
-    ) -> Result<Self, Refusal> {
-        let (action, note) = asked(body)?;
-        if id.as_deref().is_some_and(|id| !is_id(KIND, id)) {
-            return Err(Refusal::InvalidRequest);
-        }
-        let seen = seen(shown)?;
-        if !TARGETS.contains(&target.kind) {
-            return Err(Refusal::UnknownTargetType);
-        }
-        let is_whole = !target.id.is_empty() && js::trim(target.id) == target.id;
-        if !is_whole || (target.kind == "account-profile" && !account_id(target.id)) {
-            return Err(Refusal::InvalidTargetId);
-        }
-        if action_status(target.kind, &action).is_none() {
-            return Err(Refusal::ActionNotAllowed);
-        }
-        if NOTED.contains(&action.as_str()) && note.is_none() {
-            return Err(Refusal::NoteRequired);
-        }
-        Ok(Self {
-            action,
-            note,
-            id,
-            seen,
-        })
+/// The action, and for a listing that is taken down what tells the marketplace.
+fn events(
+    wish: &Wish,
+    target: Target<'_>,
+    id: &str,
+    operator: &str,
+) -> Result<Vec<NewEvent>, Stop> {
+    let at = now();
+    if operator.is_empty() || js::trim(operator) != operator {
+        return Err(Failed("whoever acts has no id".into()).into());
     }
-
-    /// The action, and for a listing that is taken down what tells the marketplace.
-    fn events(&self, target: Target<'_>, id: &str, operator: &str) -> Result<Vec<NewEvent>, Stop> {
-        let at = now();
-        if operator.is_empty() || js::trim(operator) != operator {
-            return Err(Failed("whoever acts has no id".into()).into());
+    let action = json!({
+        "actionId": id,
+        "targetType": target.kind,
+        "targetId": target.id,
+        "action": wish.action,
+        "note": wish.note,
+        "operatorUserId": operator,
+        "recordedAt": at,
+    });
+    let mut events = vec![event(ACTED, action)];
+    if target.kind == "listing" && wish.action == "unlist" {
+        if !listing_id(target.id) || !user_id(operator) {
+            return Err(Refusal::InvalidDirective.into());
         }
-        let action = json!({
+        let directive = json!({
             "actionId": id,
-            "targetType": target.kind,
-            "targetId": target.id,
-            "action": self.action,
-            "note": self.note,
+            "listingId": target.id,
             "operatorUserId": operator,
-            "recordedAt": at,
+            "directedAt": at,
         });
-        let mut events = vec![event(ACTED, action)];
-        if target.kind == "listing" && self.action == "unlist" {
-            if !listing_id(target.id) || !user_id(operator) {
-                return Err(Refusal::InvalidDirective.into());
-            }
-            let directive = json!({
-                "actionId": id,
-                "listingId": target.id,
-                "operatorUserId": operator,
-                "directedAt": at,
-            });
-            events.push(event(REMOVED, directive));
-        }
-        Ok(events)
+        events.push(event(REMOVED, directive));
     }
-
-    /// When this action was recorded already. Its id may not name another one.
-    fn recorded(
-        &self,
-        history: &[Stored],
-        id: &str,
-        maker: &Maker,
-    ) -> Result<Option<String>, Stop> {
-        let named = |event: &&Stored| event.payload["actionId"].as_str() == Some(id);
-        let recorded: Vec<Stored> = history.iter().filter(named).cloned().collect();
-        let Some(first) = recorded.first() else {
-            return Ok(None);
-        };
-        let is = |name: &str, value: Option<&str>| match first.payload.get(name) {
-            Some(Value::Null) => value.is_none(),
-            Some(Value::String(text)) => value == Some(text),
-            _ => false,
-        };
-        let is_same = is("action", Some(&self.action))
-            && is("note", self.note.as_deref())
-            && is("operatorUserId", Some(maker.operator()));
-        if !is_same {
-            return Err(Refusal::ActionIdReused.into());
-        }
-        let at = text_of(first, "recordedAt")?;
-        // A read after a repeat waits for the first one too.
-        maker.commits.record(NAME, &recorded);
-        Ok(Some(at))
-    }
+    Ok(events)
 }
 
 /// `hasUnseenModerationAction`: whether something was done that a page which showed the action of `seen` did
@@ -418,80 +298,48 @@ pub async fn act(
     shown: Option<&str>,
     maker: &Maker,
 ) -> Result<Answer, Failed> {
-    let wish = Wish::of(target, body, id, shown).map_err(Stop::from);
-    let done = match wish {
-        Ok(wish) => done(db, target, &wish, maker).await,
-        Err(stop) => Err(stop),
+    let wish = match wanted(target, body, id, shown) {
+        Ok(wish) => wish,
+        Err(refusal) => return Ok(refusal.answer()),
     };
-    answered(done)
+    let moderating = Moderating {
+        db,
+        target,
+        wish: &wish,
+        operator: maker.operator(),
+    };
+    answered(actions::record(db, &moderating, &wish, maker).await)
 }
 
-/// `recordOperatorAction`: an action is recorded once for the id its page gave it, also when it is sent again
-/// after a lost answer or twice at once.
-async fn done(db: &Pool, target: Target<'_>, wish: &Wish, maker: &Maker) -> Result<Value, Stop> {
-    let id = wish.id.clone().unwrap_or_else(|| create_id(KIND));
-    let stream = target.stream();
-    let mut session = db.session().await.map_err(Failed::from)?;
-    let told = |at: &str| json!({ "id": id, "recordedAt": at });
-    if wish.id.is_none() && wish.seen.is_none() {
-        let events = ready(&mut session, target, wish, &id, maker).await?;
-        store(&mut session, &stream, Expected::Any, maker, &events).await?;
-        return Ok(told(&at_of(&events)?));
+/// An action on what was reported, by who takes it.
+struct Moderating<'a> {
+    db: &'a Pool,
+    target: Target<'a>,
+    wish: &'a Wish,
+    operator: &'a str,
+}
+
+impl Action for Moderating<'_> {
+    type Refusal = Refusal;
+    const KIND: &'static str = KIND;
+
+    fn stream(&self) -> String {
+        self.target.stream()
     }
-    let mut prepared = None;
-    for _ in 0..TRIES {
-        let history = read_stream(&mut session, &stream, MOST)
-            .await
-            .map_err(Failed::from)?;
-        if let Some(at) = wish.recorded(&history, &id, maker)? {
-            return Ok(told(&at));
-        }
-        if let Some(seen) = wish.seen {
-            let actions = history.iter();
-            let actions = actions.filter(|event| event.kind.ends_with(".action-recorded"));
-            let actions = actions.map(|event| time_of(event, "recordedAt"));
-            if has_unseen(&actions.collect::<Result<Vec<_>, _>>()?, seen) {
-                return Err(Refusal::ActionOutdated.into());
-            }
-        }
-        // Checked and dated once, however often another writer is first.
-        let events = match &prepared {
-            Some(events) => events,
-            None => prepared.insert(ready(&mut session, target, wish, &id, maker).await?),
-        };
-        let expected = Expected::Version(history.len() as i64);
-        match store(&mut session, &stream, expected, maker, events).await {
-            Err(StoreError::Conflict) => {}
-            stored => {
-                stored?;
-                return Ok(told(&at_of(events)?));
-            }
+
+    async fn is_behind(&self, actions: &[Recorded], seen: i64) -> Result<bool, Failed> {
+        let times: Vec<Option<i64>> = actions.iter().map(|action| action.at).collect();
+        Ok(has_unseen(&times, seen))
+    }
+
+    async fn ready(&self, id: &str) -> Result<Vec<NewEvent>, Stop> {
+        let mut session = self.db.session().await.map_err(Failed::from)?;
+        match self.target.queued(&mut session).await? {
+            Some(_) => events(self.wish, self.target, id, self.operator),
+            None => Err(Refusal::TargetNotQueued.into()),
         }
     }
-    Err(Failed("others were first each time an action was to be stored".into()).into())
 }
-
-async fn ready(
-    session: &mut Session,
-    target: Target<'_>,
-    wish: &Wish,
-    id: &str,
-    maker: &Maker,
-) -> Result<Vec<NewEvent>, Stop> {
-    match target.queued(session).await? {
-        Some(_) => wish.events(target, id, maker.operator()),
-        None => Err(Refusal::TargetNotQueued.into()),
-    }
-}
-
-fn at_of(events: &[NewEvent]) -> Result<String, Failed> {
-    let at = events
-        .first()
-        .and_then(|event| event.payload["recordedAt"].as_str());
-    at.map(str::to_owned)
-        .ok_or_else(|| Failed("an action has no time".into()))
-}
-
 /// `POST /reported-content/{targetType}/{targetId}/acknowledge`: somebody looks at it. That is said once for
 /// each time it was reported anew.
 pub async fn acknowledge(db: &Pool, target: Target<'_>, maker: &Maker) -> Result<Answer, Failed> {
@@ -569,7 +417,7 @@ mod tests {
     };
 
     fn wish(target: Target<'_>, body: Value) -> Result<Wish, Refusal> {
-        Wish::of(target, Some(&body), None, None)
+        wanted(target, Some(&body), None, None)
     }
 
     #[test]
@@ -609,37 +457,6 @@ mod tests {
             assert_eq!(told(body.clone()), Err(Refusal::InvalidRequest), "{body}");
         }
         assert_eq!(asked(None), Err(Refusal::InvalidRequest));
-    }
-
-    /// The expected times are Node 24's.
-    #[test]
-    fn a_page_names_the_action_it_showed() {
-        for (header, at) in [
-            ("\"none\"", i64::MIN),
-            ("\"2026-12-29T10:00:00.123Z\"", 1_798_538_400_123),
-            ("\"2026-12-29 10:00:00.123456+00\"", 1_798_538_400_123),
-            ("\"2026-12-29 10:00:00+00\"", 1_798_538_400_000),
-        ] {
-            assert_eq!(seen(Some(header)), Ok(Some(at)), "{header}");
-        }
-        assert_eq!(seen(None), Ok(None));
-        for header in [
-            "",
-            "none",
-            "\"\"",
-            "\"",
-            "*",
-            "W/\"none\"",
-            "\"None\"",
-            "\"2026-12-29\"",
-            "\"2026-13-29T10:00:00Z\"",
-            "\"2026-12-29T10:00:00Z\", \"none\"",
-            "\"29 December 2026 10:00:00\"",
-            "\"+002026-12-29T10:00:00Z\"",
-            "\"2026-12-29t10:00:00Z\"",
-        ] {
-            assert_eq!(seen(Some(header)), Err(Refusal::InvalidRequest), "{header}");
-        }
     }
 
     #[test]
@@ -709,7 +526,7 @@ mod tests {
             (Some(ID), Some("none"), false),
         ] {
             let body = act("dismiss");
-            let told = Wish::of(LISTING, Some(&body), id.map(str::to_owned), shown);
+            let told = wanted(LISTING, Some(&body), id.map(str::to_owned), shown);
             assert_eq!(told.is_ok(), is_well, "{id:?} {shown:?}");
         }
     }
@@ -718,7 +535,7 @@ mod tests {
     fn a_listing_that_is_taken_down_is_told_to_the_marketplace() {
         let kinds = |target, action: &str, operator: &str| {
             let wish = wish(target, json!({ "action": action, "note": "One." })).unwrap();
-            let events = wish.events(target, ID, operator)?;
+            let events = events(&wish, target, ID, operator)?;
             Ok::<Vec<_>, Stop>(events.iter().map(|event| event.kind).collect())
         };
         let odd = Target {

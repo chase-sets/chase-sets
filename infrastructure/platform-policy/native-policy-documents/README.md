@@ -29,6 +29,11 @@ A context brings:
 4. The next read is told which event to wait for, under the `source` of the context's `Definition`. It has to be
    the one the context's TypeScript names, which is `platform-policy` where that names none.
 
+`replace` puts a document in force instead of the one that is: the old one ends where the new one begins, or
+before that if it does already, and another document of the policy, such as the draft the new one was made of,
+may be changed with them. It is one append under the rules of 1, and the new one has to begin after the old
+one did. `stated` tells what a document says by its own events, for a step that depends on what it was before.
+
 `set` is `change` for a route that takes the status and the times as they are given, with the words of
 `platform-policy` for a time that is none.
 
@@ -43,6 +48,10 @@ Terms does with its schedules and agreements.
 and never by a policy document. A history that no command writes is a failure (500). It needs `SELECT` on
 `event_store_events` only. `consent::Authority` is the whole of what those events say, and has the event that takes the
 version in force out of it. Whoever stores that asks who may, and names the version they read.
+
+`Maker::put_in_force` (`consent/putting.rs`) puts a version in force that a policy document approves, if its number is
+higher than that of the one in force. The context asks who may and whether the text was published, and says which
+version a document's value names. The text is registered first, by itself. A refusal is a code of the TypeScript's.
 
 `body` reads a request as JavaScript does. One that is no JSON fails (500), and so does one with half of a
 surrogate pair. `instant` reads the forms of a time that `isIsoInstant` takes and PostgreSQL reads the same way.
