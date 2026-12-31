@@ -347,24 +347,24 @@ describe("authenticity service terms artifact: legal-claim consistency mutation 
     )!;
     const ourSection = sectionsById.get("liability-limits")!;
 
-    expect(tosSection.draftText).toContain("except through the optional authenticity-check service");
+    expect(tosSection.draftText).toContain(
+      "except through an authenticity-check service that Chase Sets makes available",
+    );
     expect(ourSection.draftText).toContain("sole exception");
   });
 
-  it("is red for a sibling-drift mutant that settles a numeric liability cap opposite to the Terms of Service placeholder", () => {
+  it("leaves a separate Authenticity Check liability cap unresolved", () => {
     const ourSection = sectionsById.get("liability-limits")!;
     expect(/\$\d/.test(ourSection.draftText)).toBe(false);
+    expect(ourSection.draftText).toContain("subject to the disclaimers and liability limitation stated in the Terms");
+    expect(ourSection.draftText).not.toContain("placeholder");
+    expect(ourSection.reviewManifest.openQuestions.join(" ")).toContain("unresolved counsel and business decision");
 
     const driftedDraftText = ourSection.draftText.replace(
       "This document does not state a separate numeric liability cap for the Authenticity Check service",
       "This document sets the Authenticity Check liability cap at $500",
     );
     expect(/\$\d/.test(driftedDraftText)).toBe(true);
-
-    const tosSection = termsOfServicePolicyArtifact.sections.find(
-      (section) => section.id === "disclaimers-and-liability-limits",
-    )!;
-    expect(tosSection.draftText).toContain("[LIABILITY-CAP-FLOOR-AMOUNT]");
   });
 
   it("is red for a draft/manifest-contradiction mutant that settles insurance posture while the manifest marks it counsel-sensitive", () => {

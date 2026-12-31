@@ -1785,7 +1785,7 @@
         "digitalOceanKind": "job",
         "instanceCountExpression": "1"
       },
-      "command": "pnpm --filter @chase-sets/app-platform-api run bootstrap:production",
+      "command": "node --enable-source-maps deployables/platform-api/dist/bootstrap.js",
       "env": [
         {
           "name": "CATALOG_ASSET_PUBLIC_BASE_URL",

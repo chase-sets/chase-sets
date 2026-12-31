@@ -10651,7 +10651,7 @@ pub struct SupportRequest {
     /// The return's shipment while the buyer sends the item back.
     pub return_shipping: Option<ReturnShipping>,
     /// What the refund of a return waits for: `awaiting-return-delivery`, `awaiting-return-inspection`,
-    /// `return-condition-disputed`, `return-refund-released` or none.
+    /// `return-condition-disputed`, `return-refund-released`, `return-refund-declined` or none.
     pub return_refund_gate_status: Option<String>,
     /// When the seller's time to check a returned item ends and its refund goes out.
     pub return_refund_release_due_at: Option<String>,
@@ -11024,6 +11024,8 @@ pub enum ReturnCheck {
     Open,
     /// Support: the seller said that something is wrong with it.
     Disputed,
+    /// Nothing: support decided against a refund, so the item goes back to the buyer.
+    Refused,
 }
 
 impl ReturnCheck {
@@ -11031,6 +11033,7 @@ impl ReturnCheck {
         match gate {
             "awaiting-return-inspection" => Some(ReturnCheck::Open),
             "return-condition-disputed" => Some(ReturnCheck::Disputed),
+            "return-refund-declined" => Some(ReturnCheck::Refused),
             _ => None,
         }
     }
