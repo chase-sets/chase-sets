@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 export const PLAYWRIGHT_FLAKE_SCHEMA_VERSION = "playwright-flake/v1";
 export const PLAYWRIGHT_FLAKE_REPORT_PATH = resolve("artifacts/playwright-flake/report.json");
 
-// One lane per Platform PR job that runs Playwright. The weekly digest asks GitHub for these exact artifact
+// One lane per Platform PR job that runs Playwright. The daily digest asks GitHub for these exact artifact
 // names, so a job whose lane is missing here is invisible to it. scripts/playwright-flake-report.test.mjs
 // checks this list against the workflow and the largest E2E matrix.
 export const PLAYWRIGHT_FLAKE_LANES = Object.freeze([
