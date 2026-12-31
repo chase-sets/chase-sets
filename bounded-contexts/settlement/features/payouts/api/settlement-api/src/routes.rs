@@ -468,6 +468,13 @@ fn left() -> Answer {
     Answer::relayed()
 }
 
+/// Whether answering it may change something at Stripe or be told by it, so that no other host answers it as well.
+fn asks_stripe(rule: &Rule) -> bool {
+    let mut asking = ASKING_STRIPE.iter();
+    rule.path == WEBHOOK
+        || asking.any(|(method, path)| rule.method == *method && rule.path == *path)
+}
+
 /// The account these routes are here for.
 fn stripe() -> Result<&'static Stripe, Failed> {
     chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
@@ -723,7 +730,7 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            if rule.method != Method::GET {
+            if rule.method != Method::GET && !asks_stripe(rule) {
                 changes_only_databases();
             }
             let policy = match rule.path {
