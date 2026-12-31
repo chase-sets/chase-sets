@@ -54,6 +54,7 @@ function host(actor: ResolvedActor, idempotencyStore?: McpIdempotencyStore) {
   router.get("/account/setup", (c) => c.json({ session: [{ clientSecret: "embedded-secret" }], note: clientSecret }));
   const module = {
     ...paymentsModule,
+    apiMounts: [{ mountPath: "/api/marketplace", kind: "primary" as const, requiresAuth: true }],
     buildApis: () => [{ mountPath: "/api/marketplace", contextMountOrdinal: 1, router }],
   };
   const app = buildPlatformApiApp(
@@ -141,13 +142,14 @@ describe("answers to agents", () => {
         returnUrl: "https://app.example/return",
         refreshUrl: "https://app.example/refresh",
         reason: "Set up payouts",
-        confirmationText: "Set up payouts",
-        idempotencyKey: "again",
+        confirmed: true,
+        confirmationText: "Create Payout Onboarding Link.",
+        idempotencyKey: "0b6f3f0e-6a52-4d8e-9a43-0f6f3c1c7d10",
       },
     });
 
-    expect(store.reserve).toHaveBeenCalledOnce();
     expect(answer).toContain(paymentId);
+    expect(store.reserve).toHaveBeenCalledOnce();
     expect(answer).not.toContain(clientSecret);
   });
 
