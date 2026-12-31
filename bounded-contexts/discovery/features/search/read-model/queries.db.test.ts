@@ -2291,3 +2291,75 @@ describe("the printing of items that share a title and a subtitle", () => {
     }
   }, 120_000);
 });
+
+describe("similar items of a large catalog", () => {
+  let largePool: PgTransactionalPool;
+
+  beforeAll(async () => {
+    if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery similar items DB lane.");
+    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "similar_items");
+    await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
+    const pools = createMultiContextTestPools(databaseUrls);
+    largePool = pools.discovery;
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(discoveryModule, largePool);
+    await largePool.query(
+      `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, search_embedding)
+       SELECT 'item_' || n, 'item-' || n, 'Item ' || n % 40, CASE WHEN n % 3 = 0 THEN 'draft' ELSE 'active' END, '["cards"]',
+              (SELECT array_agg(random() - 0.5) FROM generate_series(1, 1024) WHERE n > 0)::real[]::halfvec
+       FROM generate_series(1, 4000) AS n`,
+    );
+    // Every third item is a draft, and all of these are nearer to the first item than any that may be shown.
+    await largePool.query(
+      `UPDATE discovery_search_items SET search_embedding = first.search_embedding
+       FROM discovery_search_items AS first
+       WHERE first.catalog_item_id = 'item_1' AND discovery_search_items.status = 'draft'`,
+    );
+    await largePool.query("ANALYZE discovery_search_items");
+  }, 120_000);
+
+  afterAll(async () => {
+    if (largePool) await closeMultiContextTestPools({ discovery: largePool });
+  });
+
+  it("come from the vector index, as many as the page shows", async () => {
+    const planner = await largePool.connect();
+    const asked: { sql: string; values: readonly unknown[] }[] = [];
+    const db = {
+      query: (sql: string, values: readonly unknown[] = []) => {
+        asked.push({ sql, values });
+        return planner.query(sql, [...values]);
+      },
+    } as PgQueryable;
+    const full = async () => {
+      for (const reference of ["item_1", "item_2", "item_3998"]) {
+        const similar = await findSimilarDiscoveryItems(db, reference);
+        expect(similar, reference).toMatchObject({ mode: "semantic", count: 8 });
+        expect(similar?.items.map((item) => item.catalog_item_id)).not.toContain(reference);
+      }
+    };
+    try {
+      await planner.query("BEGIN");
+      // Sorting so few items costs PostgreSQL as little as the index does. Without a sort it takes the index, if the
+      // statement lets it; an order that the index cannot give is sorted all the same.
+      await planner.query("SET LOCAL enable_sort = off");
+      await full();
+      const semantic = asked.find(({ sql }) => sql.includes("semantic_similarity"));
+      const { rows } = await planner.query<{ "QUERY PLAN": string }>(`EXPLAIN ${semantic?.sql}`, [
+        ...(semantic?.values ?? []),
+      ]);
+      const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
+      expect(plan).toMatch(/Index Scan using \S*embedding\S* on discovery_search_items/);
+      expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
+
+      // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
+      for (let rewrite = 0; rewrite < 3; rewrite += 1) {
+        await planner.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
+      }
+      await full();
+    } finally {
+      await planner.query("ROLLBACK");
+      planner.release();
+    }
+  }, 120_000);
+});

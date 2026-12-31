@@ -76,6 +76,8 @@ const ADJUSTMENT_REPORT: &str =
 const READINESS_ROUTES: &str = include_str!("../../../../payout-readiness/api/route.ts");
 const READINESS_QUERIES: &str = include_str!("../../../../payout-readiness/read-model/queries.ts");
 const SETUP_PROGRESS: &str = include_str!("../../../../payout-readiness/domain/setup-progress.ts");
+const SELLER_EMAIL: &str =
+    include_str!("../../../../payout-readiness/api/request-support/identity-current-actor.ts");
 const READINESS_COMMIT: &str = include_str!("../../../../payout-readiness/api/readiness-commit.ts");
 const READINESS_RUNTIME: &str = include_str!("../../../../payout-readiness/api/runtime.ts");
 const READINESS_DOMAIN: &str = include_str!("../../../../payout-readiness/domain/domain.ts");
@@ -114,6 +116,7 @@ const DURABLE_JOBS: &str =
 const WORK_UNITS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const MONEY_WORDS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/settlement.ts");
@@ -647,6 +650,84 @@ fn the_typescript_is_the_one_this_follows() {
             0x7df8_d42b_0785_940e,
         ),
         (
+            PAYOUT_ROUTES,
+            "app.post(\"/payouts\", ",
+            "\n  });\n",
+            0x72a7_7268_0a08_e559,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "const MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH ",
+            "\nfunction payoutReadinessIsStale(",
+            0x6ca9_0f27_3f7e_bfe3,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function replayReservedPayout(",
+            "\n  }\n",
+            0xcea0_8c34_85d9_240c,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function commitPayoutRequest(",
+            "\n  }\n",
+            0x55d2_a0ab_2f57_343f,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "    async requestPayout(",
+            "\n    async markPayoutInTransit(",
+            0x8aaf_73ad_7fb8_9b03,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "const PROVIDER_ATTEMPT_TTL_MS ",
+            "\nexport function providerOperationByKind(",
+            0xa8dd_c376_e8ce_911d,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function isTerminalProviderFailure(",
+            "\n}\n",
+            0xb921_3a61_e6af_d065,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function claimProviderAttempt(",
+            "\n  }\n",
+            0x9e1e_1e05_70e3_4cab,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function recordPayoutProviderReferences(",
+            "\n  }\n",
+            0xd0ac_4a6e_d28f_0bc9,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export type PayoutRequestIdempotencyRecord ",
+            "\nexport async function recordSettlementProviderOperationPending(",
+            0xb08f_44c4_88ed_29b8,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export function assertPayoutAmountWithinPolicy(",
+            "\n}\n",
+            0x0193_1c11_9c56_489d,
+        ),
+        (
+            PAYOUT,
+            "export function planPayoutMonthRequest(",
+            "\n}\n",
+            0x50f2_3e4c_4043_24af,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async postEntry(params, context) {",
+            "\n    },\n",
+            0xab60_1c53_6bde_235d,
+        ),
+        (
             PAYOUT_PRIMITIVES,
             "export function payoutReconciliationErrorCode(",
             "\n}\n",
@@ -687,6 +768,60 @@ fn the_typescript_is_the_one_this_follows() {
             "export function payoutMonthStreamId(",
             "",
             0x8d81_5675_dd45_e486,
+        ),
+        (
+            SELLER_EMAIL,
+            "export async function resolveCurrentActorPrimaryEmail(",
+            "",
+            0x3c05_92af_7fd2_59e7,
+        ),
+        (
+            READINESS_ROUTES,
+            "function accountManagementErrorBody(",
+            "\n}\n",
+            0x3dde_61ef_039b_3c6b,
+        ),
+        (
+            READINESS_ROUTES,
+            "async function contactEmailFromRequest(",
+            "\n}\n",
+            0x551b_67b9_af02_4c24,
+        ),
+        (
+            READINESS_ROUTES,
+            "  app.post(\"/payout-setup/embedded-session\"",
+            "\n  return app;\n",
+            0x2b04_160d_641f_9cdd,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  function recentlyAuthenticated(",
+            "\n  }\n",
+            0x5586_68d1_a89a_1af4,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createPayoutSetupSession(",
+            "\n    async createHostedPayoutSetupLink(",
+            0x89f8_ae8e_2d59_dec2,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createPayoutAccountManagementSession(",
+            "\n    async refreshProviderReadiness(",
+            0xb49b_625f_05c3_cbb9,
+        ),
+        (
+            STRIPE,
+            "function expiresAtFromStripeTimestamp(",
+            "\n}\n",
+            0x649d_235b_753b_9c9e,
+        ),
+        (
+            STRIPE,
+            "  async function configureOnDemandPayouts(",
+            "\n    async createPayoutSetupLink(",
+            0x3e6c_9fc6_5a7c_2162,
         ),
         (
             READINESS_RUNTIME,
@@ -757,14 +892,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             STRIPE,
             "  function createAccountsV1Strategy(",
-            "\n    return {\n",
-            0x7978_676f_f023_4894,
+            "\n  }\n",
+            0xa74e_cb5d_48bb_d8d5,
         ),
         (
             STRIPE,
             "  function createAccountsV2Strategy(",
-            "\n    return {\n",
-            0x1b39_d270_8cab_a072,
+            "\n  }\n",
+            0x9a1a_adee_c29d_f756,
         ),
         (
             STRIPE,
@@ -921,6 +1056,55 @@ fn the_typescript_is_the_one_this_follows() {
             "    async parseMoneyMovementWebhook(",
             "\n    },\n",
             0x46e0_b69a_2812_6244,
+        ),
+        (STRIPE, "const HOUR_MS = ", "\n", 0xf01c_52c7_2a5b_5106),
+        (
+            STRIPE,
+            "const CREATION_KEY_KEPT_MS",
+            "\n};\n",
+            0xf7f8_b5be_2e6d_53d5,
+        ),
+        (
+            STRIPE,
+            "    async ensurePayoutAccount(input) {\n      const readiness = await ensureOneAccount(",
+            "\n    },\n",
+            0x668c_7951_6247_e599,
+        ),
+        (
+            STRIPE,
+            "async function ensureOneAccount(",
+            "\n}\n",
+            0xbecc_e136_9bc0_02d7,
+        ),
+        (
+            STRIPE,
+            "async function findOwnersAccount(",
+            "\n}\n",
+            0x81ba_b520_835c_642c,
+        ),
+        (
+            STRIPE,
+            "async function listOwnersAccounts(",
+            "\n}\n",
+            0xece7_7370_5afb_7d14,
+        ),
+        (
+            STRIPE,
+            "const ACCOUNT_LOOKUP_TIME_LIMIT_MS",
+            "\n",
+            0x0868_08ab_4a35_32f4,
+        ),
+        (
+            STRIPE,
+            "const ACCOUNT_LOOKUP_PAGE_LIMIT",
+            "\n",
+            0xab7b_d7b2_6e87_8e95,
+        ),
+        (
+            TYPED_IDS,
+            "export function typedUlidTime(",
+            "\n}\n",
+            0x6a47_d431_dfa7_577a,
         ),
         (
             STRIPE,
@@ -1450,13 +1634,8 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 10] = [
+const LEFT: [&str; 5] = [
     "GET /wallet/staging-proof-credits/{accountId}",
-    "POST /payout-setup/account-management-embedded-session",
-    "POST /payout-setup/embedded-session",
-    "POST /payout-setup/notification-banner-session",
-    "POST /payout-setup/refresh",
-    "POST /payouts",
     "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",

@@ -1,5 +1,6 @@
 import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import { t } from "@chase-sets/localization";
+import { isSignInMethodSwitchedOff } from "../../features/sign-in/api/switched-off-methods";
 import { applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -536,6 +537,9 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     });
     if (!claimant) return c.json(userUnavailable(), 403);
     const { userId, created, existingUser } = claimant;
+    if (existingUser && (await isSignInMethodSwitchedOff(identityMutations, userId, "magic-link"))) {
+      return c.json({ error: t("auth.support.apiSupport.guestCheckoutRoutes.claim.link.is.invalid.or.expired") }, 401);
+    }
     const began = { since: await readSignInClock(services.db) };
     // The emailed link proves the address, for a person who has a User as for one just made.
     const firstProof = existingUser

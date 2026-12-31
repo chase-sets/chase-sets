@@ -645,7 +645,13 @@ export async function listSecurityNoticeEmails(db: PgQueryable, userId: string):
  */
 export async function removePasskeyCredential(
   db: PgQueryable,
-  params: Readonly<{ userId: string; credentialId: string; hasSocialLogin: boolean }>,
+  params: Readonly<{
+    userId: string;
+    credentialId: string;
+    hasSocialLogin: boolean;
+    /** Ways that do not sign them in, though Auth has what they need. */
+    switchedOff: readonly string[];
+  }>,
 ): Promise<"removed" | "absent" | "only-way"> {
   const { userId, credentialId } = params;
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_passkey_removal:' || $1::text, 0))", [userId]);
@@ -654,7 +660,10 @@ export async function removePasskeyCredential(
     [userId, credentialId],
   );
   if (stored.rows.length === 0) return "absent";
-  if (!params.hasSocialLogin && (await otherWaysToSignIn(db, { userId, credentialId })).length === 0) return "only-way";
+  if (!params.hasSocialLogin) {
+    const others = await otherWaysToSignIn(db, { userId, credentialId });
+    if (others.every((way) => params.switchedOff.includes(way))) return "only-way";
+  }
   await db.query(`DELETE FROM identity_passkey_lookup WHERE user_id = $1 AND credential_id = $2`, [
     userId,
     credentialId,

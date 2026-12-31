@@ -33,6 +33,12 @@ pub(crate) enum Left {
     Waits,
 }
 
+/// The events of one pass. `cut`: their payloads filled the page, and more events follow.
+pub(crate) struct Page {
+    pub facts: Vec<Fact>,
+    pub cut: bool,
+}
+
 /// One fenced pass of a subscription, and how it left it.
 pub(crate) async fn pass(
     s: &Source,
@@ -136,7 +142,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     active: &(impl Fn() -> bool + ?Sized),
     recovery: impl AsyncFn(&T, &'static str, &str) -> Result<Option<CheckpointRecoveryRow>, Error>,
     head: impl AsyncFn(&'static str, i64, &'static str) -> Result<Option<String>, Error>,
-    events: impl AsyncFnOnce(EventPageStatement<'_>) -> Result<Vec<Fact>, Error>,
+    events: impl AsyncFnOnce(EventPageStatement<'_>) -> Result<Page, Error>,
 ) -> Result<(Receipt, Left), Error> {
     let mut started_without_checkpoint = false;
     let prep = prepare_subscription_replay(
@@ -153,6 +159,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     .map_err(|_| Error::Recovery)?;
     let start = prep.after_global_position();
     let mut positions: Vec<i64> = Vec::new();
+    let mut cut = false;
     let page = prep
         .read_page(
             SubscriptionPageSelection {
@@ -163,13 +170,15 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
             active,
             head,
             async |stmt| {
-                let facts = events(stmt).await?;
-                positions.extend(facts.iter().map(|fact| fact.position));
-                Ok(facts)
+                let page = events(stmt).await?;
+                positions.extend(page.facts.iter().map(|fact| fact.position));
+                cut = page.cut;
+                Ok(page.facts)
             },
         )
         .await
         .map_err(|_| Error::Source)?;
+    let page = if cut { page.cut_short() } else { page };
     let mut clock = IdleCheckpointClock::default();
     let now = || {
         SystemTime::now()

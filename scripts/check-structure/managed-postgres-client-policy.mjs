@@ -662,6 +662,9 @@ function scanDowngrades(text, facts, origin) {
 const PACKAGE_NODE_LAUNCH =
   /^(?:sh -lc )?cd ([\w-]+(?:\/[\w-]+)*) && exec node (?:--enable-source-maps )?dist\/[\w-]+(?:\/[\w-]+)*\.js$/u;
 
+// The same launch without a shell: node runs one package's built program by its path from the caller's directory.
+const PACKAGE_PROGRAM_LAUNCH = /^node (?:--enable-source-maps )?([\w-]+(?:\/[\w-]+)*)\/dist\/[\w-]+(?:\/[\w-]+)*\.js$/u;
+
 // Only a tracked package's own directory is entered; any other command is read from the caller's directory.
 function launchDirectory(text, context, cwd) {
   const entered = PACKAGE_NODE_LAUNCH.exec(text)?.[1];
@@ -696,6 +699,9 @@ function analyzeShell(node, text, context, callerDirectory) {
 
 function shellEdges(text, cwd, context) {
   const edges = [];
+  const launched = PACKAGE_PROGRAM_LAUNCH.exec(text)?.[1];
+  const buildManifest =
+    (launched && context.manifests.get(joinPath(cwd, launched))) ?? context.manifests.get(cwd || ".");
   const words = text
     .replace(/\$\{\{[^}]*\}\}/gu, " $expr ")
     .replace(/[;|&\n]+/gu, ` ${COMMAND_BREAK} `)
@@ -717,10 +723,10 @@ function shellEdges(text, cwd, context) {
       edges.push({ to: target, via: `command ${value}`, selector: selectorAt(index + 1) });
     } else if (
       /^[\w.][\w./-]*\.[cm]?js$/u.test(value) &&
-      context.manifests.has(cwd || ".") &&
+      buildManifest &&
       isIgnoredBuildOutput(context, joinPath(cwd, value))
     ) {
-      edges.push({ to: packageSources(context, context.manifests.get(cwd || ".")), via: `built output ${value}` });
+      edges.push({ to: packageSources(context, buildManifest), via: `built output ${value}` });
     }
   }
   for (let index = 0; index < words.length; index += 1) {

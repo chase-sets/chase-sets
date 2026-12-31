@@ -38,6 +38,7 @@ const { identity, verifyRegistrationResponse } = vi.hoisted(() => ({
   identity: {
     disablePasskeySignIn: vi.fn(async () => ({ ok: true })),
     enablePasswordCredential: vi.fn(async () => ({ ok: true })),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     registerPasskeyCredential: vi.fn(async () => ({ ok: true })),
   },
   verifyRegistrationResponse: vi.fn(),

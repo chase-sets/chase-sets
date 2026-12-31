@@ -2,6 +2,7 @@ import { administers, credential, invented, manages, more, others, owned, sessio
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { sides } from "./databases";
+import { happened, off, on, system, type Step } from "./user-history";
 
 export const all = "/sessions";
 export const current = "/session";
@@ -210,6 +211,13 @@ export async function ownPasskeys(bench: Bench) {
   const confirm = (is: boolean) =>
     everywhere("UPDATE auth_identity_user_emails SET is_verified = $2 WHERE user_id = $1", [user, is]);
 
+  /** What Identity says of them at once, and what Auth keeps of it only later. */
+  const says = async (title: string, step: Step, otherWays: readonly string[], numbers?: readonly number[]) => {
+    await happened(bench, user, [step]);
+    await listed(title, otherWays, numbers);
+  };
+  const another = id("usr", 9);
+
   await links([link("google")]);
   await listed("no passkey, though a login is linked", [], []);
   await links([]);
@@ -231,6 +239,10 @@ export async function ownPasskeys(bench: Bench) {
   await listed("a password and an address nobody confirmed", ["password"]);
   await confirm(true);
   await listed("a password and an address they confirmed", ["password", "magic-link"]);
+  await says("a password somebody switched off", off("password", another), ["magic-link"]);
+  await says("links by mail they switched off too", off("magic-link"), []);
+  await says("a password that is on again", on("password"), ["password"]);
+  await says("links by mail that are on again", on("magic-link"), ["password", "magic-link"]);
   const setAside = (at: string | null) =>
     everywhere("UPDATE identity_password_credentials SET set_aside_at = $2 WHERE user_id = $1", [user, at]);
   await setAside("2026-12-01T00:00:00Z");
@@ -303,6 +315,11 @@ export async function ownPasskeys(bench: Bench) {
   const used = (await listed("several passkeys", ["passkey", "google"], order)).map(({ lastUsedAt }) => lastUsedAt);
   const once = [null, null, null, "2026-12-04T05:06:07.891Z", null];
   compare.note("several passkeys", same(used, once) ? null : `were used ${used.join(", ")}`);
+  await says("passkeys, after the last one was removed", off("passkey", system), ["passkey", "google"], order);
+  await says("passkeys somebody switched off", off("passkey", another), ["google"], order);
+  await says("logins somebody switched off too", off("social-login", another), [], order);
+  await says("passkeys that are on again", on("passkey"), ["passkey"], order);
+  await says("logins that are on again", on("social-login"), ["passkey", "google"], order);
   await links([]);
   await everywhere("DELETE FROM auth_identity_user_emails WHERE user_id = $1");
   await listed("several passkeys without an address", [], order);

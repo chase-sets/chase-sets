@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { isSignInMethodSwitchedOff } from "../../features/sign-in/api/switched-off-methods";
 import type { Context } from "hono";
 import type { AuthMethod } from "../../features/sessions/domain/auth-flow";
 import { listAccountSelectionMemberships } from "../../features/account-selection/read-model/queries";
@@ -12,7 +13,13 @@ import {
 } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
 import { readAdminSocialDestination } from "../social-login-support/admin-destination";
-import { getBootstrapContext, userUnavailable, type AuthApiApp, type AuthApiEnv } from "./support";
+import {
+  createIdentityMutations,
+  getBootstrapContext,
+  userUnavailable,
+  type AuthApiApp,
+  type AuthApiEnv,
+} from "./support";
 
 export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthServices) {
   app.post("/account-selection/resolve", async (c) => {
@@ -50,7 +57,8 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
     const selectionTokenHash = services.auth.hashSecret(selectionToken);
     const selection = await getAccountSelectionTokenByHash(services.db, selectionTokenHash);
 
-    if (!selection) {
+    const method = selection?.authentication_method as AuthMethod;
+    if (!selection || (await isSignInMethodSwitchedOff(createIdentityMutations(c), selection.user_id, method))) {
       return c.json(
         { error: t("auth.support.apiSupport.accountSelectionRoutes.account.selection.is.invalid.or.has.2") },
         401,
@@ -85,7 +93,7 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
       userId: selection.user_id,
       evidence,
       accountId,
-      authenticationMethod: selection.authentication_method as AuthMethod,
+      authenticationMethod: method,
       context: getBootstrapContext(c),
     });
 

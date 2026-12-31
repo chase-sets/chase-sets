@@ -236,10 +236,11 @@ pub struct Endpoints<'a> {
 /// environment's stored facts into a disposable target can only read that
 /// environment. The source reads (pages, the fenced head, streams, audits and
 /// projection checks) are plain reads and an advisory lock, which a read-only
-/// session allows.
+/// session allows. No statement of such a session goes on for more than 5 s:
+/// the server ends it, also when the census has given up on it or is gone.
 static READ_ONLY_SOURCES: AtomicBool = AtomicBool::new(false);
 
-/// Makes every such session this process opens from now on read-only. There
+/// Makes every such session this process opens from now on read-only and limited. There
 /// is no way back: a census process sets it once at start.
 pub fn read_only_sources() {
     READ_ONLY_SOURCES.store(true, Ordering::SeqCst);
@@ -310,7 +311,8 @@ impl Session {
     /// Refuses writes for the rest of this session and confirms it: any
     /// statement that would write fails with SQLSTATE 25006.
     /// The setting governs transactions that start after it, so a second
-    /// statement confirms it.
+    /// statement confirms it. In a census the server also ends every statement
+    /// of the session after 5 s, with SQLSTATE 57014.
     async fn read_only(&self) -> Result<(), Error> {
         let client = self.db.client();
         client
@@ -320,8 +322,18 @@ impl Session {
             )
             .await
             .map_err(|_| Error::Identity)?;
+        let limited = sources_read_only();
+        if limited {
+            client
+                .query_one("SELECT set_config('statement_timeout','5s',false)", &[])
+                .await
+                .map_err(|_| Error::Identity)?;
+        }
         let row = client
-            .query_one("SELECT current_setting('transaction_read_only')='on'", &[])
+            .query_one(
+                "SELECT current_setting('transaction_read_only')='on' AND (NOT $1::bool OR current_setting('statement_timeout')='5s')",
+                &[&limited],
+            )
             .await
             .map_err(|_| Error::Identity)?;
         if row.try_get::<_, bool>(0).ok() != Some(true) {

@@ -182,7 +182,7 @@ const assertionToSourceMatrix = [
   {
     id: "counsel-gated-version",
     subjectId: "changes-and-versioning",
-    ref: "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:369-429",
+    ref: "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:390-468",
     fragments: ["publication status must be published", "counsel approval reference", "isConsentActivatable"],
   },
 ] as const satisfies readonly {

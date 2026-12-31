@@ -1,5 +1,4 @@
 import type { CatalogControlPlaneActionId } from "../../ui/admin-control-plane/information-architecture-v2";
-import type { CatalogPrimaryWorkbenchDeploySkewPolicy } from "./primary-workbench-contract-descriptors";
 import type {
   CatalogPrimaryWorkbenchContractVersion,
   CatalogPrimaryWorkbenchRouteContext,
@@ -173,9 +172,7 @@ export type CatalogPrimaryWorkbenchReadModel = Readonly<{
   actions: readonly CatalogPrimaryWorkbenchActionReadModel[];
   flow: CatalogPrimaryWorkbenchFlowReadModel;
   dailyStatus: CatalogPrimaryWorkbenchDailyStatusReadModel;
-  deploySkew: CatalogPrimaryWorkbenchDeploySkewPolicy;
   securityPrivacy: CatalogPrimaryWorkbenchSecurityPrivacyReadModel;
-  instrumentation: CatalogPrimaryWorkbenchInstrumentationReadModel;
 }>;
 
 // The daily flow's three ordered stages: Run sync, Review changes, Create / update items.
@@ -183,19 +180,8 @@ export type CatalogPrimaryWorkbenchFlowStageKey = "run-sync" | "review-changes" 
 
 export type CatalogPrimaryWorkbenchFlowStageState = "blocked" | "current" | "complete" | "upcoming";
 
-// All local selections use API-computed states; the browser selects and localizes.
 export type CatalogPrimaryWorkbenchFlowReadModel = Readonly<{
   openStage: CatalogPrimaryWorkbenchFlowStageKey;
-  openStageWithHeldPreview: CatalogPrimaryWorkbenchFlowStageKey;
-  stagesByOpenStage: Readonly<
-    Record<
-      CatalogPrimaryWorkbenchFlowStageKey,
-      readonly Readonly<{
-        key: CatalogPrimaryWorkbenchFlowStageKey;
-        state: CatalogPrimaryWorkbenchFlowStageState;
-      }>[]
-    >
-  >;
   stages: readonly Readonly<{
     key: CatalogPrimaryWorkbenchFlowStageKey;
     state: CatalogPrimaryWorkbenchFlowStageState;
@@ -235,11 +221,6 @@ export type CatalogPrimaryWorkbenchSecurityPrivacyReadModel = Readonly<{
   governedDataClasses: readonly string[];
   unsafeEvidenceBlocked: boolean;
   missingSecurityFieldsBlocker: Extract<CatalogPrimaryWorkbenchBlockerCategory, "security-privacy-blocked">;
-}>;
-
-export type CatalogPrimaryWorkbenchInstrumentationReadModel = Readonly<{
-  dimensions: readonly CatalogPrimaryWorkbenchInstrumentationDimension[];
-  redactionSafe: boolean;
 }>;
 
 export function assertCatalogPrimaryWorkbenchBlockerCategory(

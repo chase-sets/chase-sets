@@ -159,8 +159,8 @@ describeDb("inline seed group lease (real Postgres)", () => {
     await appendTargetItem(pools(), "item-1");
     await seedTarget(pools(), registry, plane.recording);
     await appendTargetItem(pools(), "item-2");
-    // Renewal ticks run only when the test advances them; acquisition retries keep real timeouts.
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    // Renewals run only when the test advances them. Each acquisition here succeeds at once, so none waits to retry.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     const acquiredByStaleHolder = deferred();
     const staleGate = deferred();

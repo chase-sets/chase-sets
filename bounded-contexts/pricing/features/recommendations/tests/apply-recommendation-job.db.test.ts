@@ -302,6 +302,80 @@ describeDb("a queued price recommendation request", () => {
     expect(units.rows).toEqual([{ error_message: "We couldn't dismiss this one. Try again." }]);
   });
 
+  it("fails the one dismissal whose claims kept running out, and dismisses the other", async () => {
+    const f = await setup();
+    await f.suggest(17.99);
+    const eventStore = createPostgresEventStore({ pool: pools.pricing });
+    const other = "pricing.recommendation-rec_other";
+    await f.services.commandHandler({
+      streamId: other,
+      command: {
+        type: "ProposeRecommendation",
+        recommendationId: "rec_other",
+        catalogItemId: "cat_1",
+        sellerAccountId: "acc_seller",
+        actionType: "active-listing-price-update",
+        listingId: "lst_other",
+        inventoryItemId: "inv_other",
+        marketPriceAmount: 18,
+        marketCurrency: "USD",
+        marketSignalType: "competition",
+        currentPriceAmount: 20,
+        recommendedListAmount: 17.99,
+        reason: "Priced one cent below the lowest competing active listing.",
+        quantityCap: 1,
+        observedAt: new Date().toISOString(),
+      },
+      context,
+    });
+    for (const event of await eventStore.readStream({ streamId: other })) {
+      await f.services.projectors[0]!.handlers[event.eventType]?.(toTransportEvent(event));
+    }
+    const job = await f.services.enqueueRecommendationJob(
+      { action: "dismiss", accountId: "acc_seller", recommendationIds: [recommendationId, "rec_other"] },
+      context,
+    );
+    // Ten workers in a row died with the first one and nine with the other.
+    await pools.pricing.query(
+      "UPDATE pricing_recommendation_jobs SET status = 'running', started_at = created_at WHERE job_id = $1",
+      [job.jobId],
+    );
+    await pools.pricing.query(
+      `UPDATE pricing_recommendation_work_units
+       SET state = 'running', attempt_count = 10, claim_owner_id = 'lost-worker',
+           claim_token = 'durable-job-claim_lost~' || CASE payload->>'recommendationId' WHEN $2 THEN 9 ELSE 8 END,
+           claimed_until = now() - interval '1 hour'
+       WHERE job_id = $1`,
+      [job.jobId, recommendationId],
+    );
+
+    await expect(f.run()).resolves.toBe(1);
+    await expect(f.run()).resolves.toBe(1);
+
+    const units = await pools.pricing.query(
+      `SELECT payload->>'recommendationId' AS id, state, error_message, attempt_count
+       FROM pricing_recommendation_work_units WHERE job_id = $1 ORDER BY 1`,
+      [job.jobId],
+    );
+    expect(units.rows).toEqual([
+      {
+        id: recommendationId,
+        state: "failed",
+        error_message: "We couldn't dismiss this one. Try again.",
+        attempt_count: 11,
+      },
+      { id: "rec_other", state: "completed", error_message: null, attempt_count: 11 },
+    ]);
+    await expect(f.services.getRecommendationJob(job.jobId)).resolves.toMatchObject({
+      status: "completed",
+      result: { dismissedCount: 1, failedCount: 1 },
+      progress: { completed: 2, message: "1 recommendation dismissed. 1 couldn't be dismissed. Try again." },
+    });
+    const dismissed = async (stream: string) =>
+      (await eventStore.readStream({ streamId: stream })).some((event) => event.eventType.endsWith(".dismissed"));
+    expect([await dismissed(streamId), await dismissed(other)]).toEqual([false, true]);
+  });
+
   it("is not stored when the units of a dismissal are not", async () => {
     const f = await setup();
     await pools.pricing.query(

@@ -58,6 +58,20 @@ it.each([
   expect(commandHandler).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
 });
 
+it.each([
+  ["last-method", 409, "last_sign_in_method"],
+  [{ version: 3, state: { status: "active" } }, 200, undefined],
+])("answers a switched off sign-in method (%j) with %i", async (outcome, status, code) => {
+  const switchOffAuthMethod = vi.fn(async () => outcome);
+  const response = await buildApp({ switchOffAuthMethod: switchOffAuthMethod as never }).request(
+    `/users/${userId}/auth-methods/password`,
+    { method: "DELETE" },
+  );
+  expect(response.status).toBe(status);
+  expect(((await response.json()) as { error?: { code: string } }).error?.code).toBe(code);
+  expect(switchOffAuthMethod).toHaveBeenCalledWith(expect.objectContaining({ userId, authMethod: "password" }));
+});
+
 describe("adding a contact method", () => {
   const admin: ResolvedActor = {
     ...actor,

@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveRolePermissions } from "../contracts/auth-context/index.ts";
 import {
@@ -16,7 +16,7 @@ import {
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
 } from "./admin-shell-smoke-matrix.mjs";
-import { nativeApiStagingContexts } from "./render-platform-helm-values.mjs";
+import { nativeApiContexts } from "./render-platform-helm-values.mjs";
 
 const runbook = readFileSync(resolve("docs/runbooks/admin-shell-smoke-matrix.md"), "utf8");
 const docsIndex = readFileSync(resolve("docs/README.md"), "utf8");
@@ -207,18 +207,19 @@ describe("admin shell smoke matrix", () => {
 
   it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
     const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
-    expect(Object.keys(nativeApiStagingContexts).filter((context) => !read.has(context))).toEqual([]);
+    expect(Object.keys(nativeApiContexts).filter((context) => !read.has(context))).toEqual([]);
     // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
     const host = "deployables/platform-api/native/Cargo.toml";
     const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);
-    const routes = new Map(
-      [...crates].map(([, context, crate]) => [context, resolve(dirname(host), crate, "src/routes.rs")]),
-    );
+    const routes = new Map([...crates].map(([, context, crate]) => [context, resolve(dirname(host), crate, "src")]));
     const elsewhere = ADMIN_DEPLOYED_SIGNED_IN_READS.filter(({ context, path, needs }) => {
-      const crate = readFileSync(routes.get(context), "utf8");
-      // Marketplace's rules name the permission of a read in `permitted`.
+      const files = readdirSync(routes.get(context)).filter((file) => file.endsWith(".rs") && !file.includes("tests"));
+      const crate = files.map((file) => readFileSync(join(routes.get(context), file), "utf8")).join("\n");
+      // Marketplace's rules name the permission of a read in `permitted`, and Commercial Terms' in a constant.
       const access =
-        needs === null ? ["Access::SignedIn"] : [`Access::Permission("${needs}")`, `permitted(path, "${needs}"`];
+        needs === null
+          ? ["Access::SignedIn"]
+          : [`Access::Permission("${needs}")`, `permitted(path, "${needs}"`, `: &str = "${needs}";`];
       return !crate.includes(`: &str = "${path.split("?")[0]}";`) || !access.some((rule) => crate.includes(rule));
     });
     expect(elsewhere).toEqual([]);

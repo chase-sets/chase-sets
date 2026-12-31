@@ -7,6 +7,7 @@ import {
   upsertRegisteredAuthIdentityUserMirror,
 } from "../auth-support/identity-projection";
 import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
+import { isSignInMethodSwitchedOff } from "../../features/sign-in/api/switched-off-methods";
 import { passwordWeakness } from "../../features/sign-in/domain/password-strength";
 import {
   getPasswordCredentialByUserId,
@@ -97,6 +98,9 @@ export function registerRegistrationRoutes(app: AuthApiApp, services: AuthServic
       const stored = await getPasswordCredentialByUserId(services.db, identity.userId);
       const { valid } = await services.auth.verifyPassword(String(body.password ?? ""), stored?.secret_hash ?? null);
       if (!stored || stored.set_aside_at || !valid) return c.json(emailAlreadyTaken(), 409);
+      if (await isSignInMethodSwitchedOff(identityMutations, identity.userId, "password")) {
+        return c.json(emailAlreadyTaken(), 409);
+      }
       passwordCredentialId = stored.credential_id;
     } else if (body.password) {
       passwordCredentialId = createId("crd");

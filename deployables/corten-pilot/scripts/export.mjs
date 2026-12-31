@@ -844,8 +844,8 @@ async function help() {
 
 /**
  * The policy corpus as the policy pages draw it. Two of its rules are applied here: a document is
- * published only when it is ready and carries a valid effective date, and a section's text links
- * its mentions of the sibling pages.
+ * in effect only when it is ready and carries a valid effective date, and a section's text links
+ * its mentions of the sibling pages. `approved` tells an approved text without a date from a draft.
  */
 async function policies() {
   const domain = (file) =>
@@ -879,6 +879,7 @@ async function policies() {
       title: artifact.title,
       description: artifact.description,
       effective_at: published ? metadata.effectiveAt : null,
+      approved: metadata.publicationStatus !== "counsel-review-required",
       sections: artifact.sections.map((section) => ({
         id: section.id,
         title: section.title,
