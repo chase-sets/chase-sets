@@ -90,6 +90,22 @@ const shippedRust = (text) =>
     .replace(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:mod|const|static|use)\b[^;{]*;/gu, "")
     .replace(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*mod\s+\w+\s*\{[\s\S]*?\n\}(?:\n|$)/gu, "");
 
+/** The files of the modules a source declares for its tests alone. */
+const testModules = (file, text) => {
+  const name = path.posix.basename(file, ".rs");
+  const folder = path.posix.dirname(file);
+  const within = ["lib", "main", "mod"].includes(name) ? folder : `${folder}/${name}`;
+  const declared = /#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/gu;
+  return [...text.matchAll(declared)].map(([, module]) => `${within}/${module}`);
+};
+
+// Included only with the feature native-postgres of its crate, which neither host turns on.
+const optionalInclude = {
+  file: "bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json",
+  crate: "chase-sets-discovery-suggestions",
+  feature: "native-postgres",
+};
+
 const pilotPrefix = "deployables/corten-pilot/";
 
 describe("the platform image's build context", () => {
@@ -161,12 +177,38 @@ describe("the platform image's build context", () => {
         .filter((input) => !input.includes("*"))
         .map((input) => path.posix.join(path.posix.dirname(file), input));
     const compiledIn = new Set();
+    const outside = new Set();
+    const isProjected = (file) => crates.some((crate) => file.startsWith(`${crate}/`));
+    const rust = sources
+      .filter(({ file }) => file.endsWith(".rs"))
+      .map((source) => ({ ...source, text: readFileSync(path.join(repo, source.file), "utf8") }));
+    const forTests = rust.flatMap(({ file, text }) => testModules(file, text));
+    // A crate within a crate of theirs is another one, which the hosts may not use at all.
+    const manifests = tracked.filter((file) => file.endsWith("/Cargo.toml")).map((file) => path.posix.dirname(file));
+    const isOfAnother = (file) => {
+      const owners = manifests.filter((crate) => file.startsWith(`${crate}/`));
+      return !crates.includes(owners.reduce((inner, crate) => (crate.length > inner.length ? crate : inner), ""));
+    };
+    const isForTests = (file) =>
+      isOfAnother(file) || forTests.some((module) => file === `${module}.rs` || file.startsWith(`${module}/`));
     const shipped = new Set(crates.flatMap((crate) => [`${crate}/Cargo.toml`, `${crate}/src/lib.rs`]));
-    for (const { file, test } of sources.filter(({ file }) => file.endsWith(".rs"))) {
-      const text = readFileSync(path.join(repo, file), "utf8");
+    for (const { file, test, text } of rust) {
       for (const input of included(file, text)) compiledIn.add(input);
-      if (!test) for (const input of included(file, shippedRust(text))) shipped.add(input);
+      if (test) continue;
+      for (const input of included(file, shippedRust(text))) {
+        shipped.add(input);
+        if (!isProjected(input) && !isForTests(file)) outside.add(input);
+      }
     }
+    // The build copies whole crates and nothing beside them (scripts/native-host-sources.mjs), so what a
+    // host ships has to lie in a crate. A copy there, held equal to the original by a test, will do.
+    expect([...outside]).toEqual([optionalInclude.file]);
+    const turnedOn = crates.filter((crate) => {
+      const manifest = readFileSync(path.join(repo, crate, "Cargo.toml"), "utf8").split("\n");
+      const { crate: name, feature } = optionalInclude;
+      return manifest.some((line) => line.includes(name) && line.includes(feature));
+    });
+    expect(turnedOn).toEqual([]);
     expect(compiledIn.size).toBeGreaterThan(1_000);
     const tests = new Set(sources.filter(({ test }) => test).map(({ file }) => file));
     expect([...compiledIn].filter((file) => !tests.has(file) && excludedFromBuildContext(rules, file))).toEqual([]);

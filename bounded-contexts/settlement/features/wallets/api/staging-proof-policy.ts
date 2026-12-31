@@ -49,6 +49,13 @@ export function guardStagingProofPolicy(base: PolicyRuntime): PolicyRuntime {
         context,
       );
     },
+    async replacePolicyDocument(definition, params, context) {
+      if (!isProof(definition.policyKey)) return base.replacePolicyDocument(definition, params, context);
+      // The proof policy keeps its one fixed document, so a scheduled value goes into it.
+      const { replacesDocumentId, alsoRevises, ...revision } = params;
+      requireProof(replacesDocumentId === STAGING_PROOF_DOCUMENT && !alsoRevises, "proof_policy_replacement_refused");
+      return guarded.revisePolicyDocument(definition, STAGING_PROOF_DOCUMENT, revision, context);
+    },
     async revisePolicyDocument(definition, documentId, params, context, options) {
       requireProof(documentId !== STAGING_PROOF_DOCUMENT || isProof(definition.policyKey), "proof_policy_invalid");
       if (!isProof(definition.policyKey))

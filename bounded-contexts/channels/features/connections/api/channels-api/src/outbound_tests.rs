@@ -1,4 +1,4 @@
-//! These reads ask nobody but the databases. What reaches further has to be let in here first.
+//! These routes ask nobody but the databases. What reaches further has to be let in here first.
 
 use std::{fs, path::Path};
 
@@ -32,7 +32,12 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-api-mounts",
             "chase-sets-channels-connection-health-runner",
             "chase-sets-channels-connection-runner",
+            "chase-sets-channels-desired-state-runner",
+            "chase-sets-channels-drift-runner",
             "chase-sets-event-store",
+            // They write what is given them, by the connections the host opened.
+            "chase-sets-owner-writes",
+            "chase-sets-policy-documents",
             "chase-sets-projection-runner",
             // The names of headers and statuses alone.
             "http",
@@ -67,7 +72,7 @@ fn nothing_it_is_built_from_speaks_http() {
 }
 
 #[test]
-fn no_read_opens_a_connection_or_starts_a_program() {
+fn no_route_opens_a_connection_or_starts_a_program() {
     let mut found = Vec::new();
     sources(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
@@ -77,6 +82,9 @@ fn no_read_opens_a_connection_or_starts_a_program() {
     assert!(found.iter().any(|(name, _)| name == "postage.rs"));
     let mut addresses = Vec::new();
     for (name, source) in &found {
+        // How a row is read, and the statements of a connection's health, which open nothing.
+        let source = source.replace("postgres::row::node_row", "");
+        let source = source.replace("connection_health_runner::postgres::{", "");
         for word in [
             "::net",
             "net::",
