@@ -102,6 +102,7 @@ function claim(parent = job()) {
     laneName: null,
     claimOwnerId: "worker",
     claimToken: "token",
+    lostClaims: 0,
   };
 }
 const claimOutcome = {

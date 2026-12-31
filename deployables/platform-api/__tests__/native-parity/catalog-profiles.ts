@@ -7,31 +7,31 @@ import { readable, type Answer, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 
 type Row = Readonly<Record<string, unknown>>;
-type Action = "clone" | "rollback" | "retire" | "deprecate";
+type Action = "activate" | "clone" | "rollback" | "retire" | "deprecate";
 /** The provider and the version in an address, and the query that tells versions of one name apart. */
-type Named = readonly [provider: string, version: string, query?: string];
-type Json = null | boolean | number | string | readonly Json[] | { readonly [name: string]: Json };
+export type Named = readonly [provider: string, version: string, query?: string];
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [name: string]: Json };
 
 const admin = "platform admin";
 const all = "/source-observations/provider-profiles";
-const table = "catalog_provider_integration_profile_versions";
+export const table = "catalog_provider_integration_profile_versions";
 const imports = "catalog_source_observation_integration_durable_jobs";
 const reviews = "catalog_source_observation_bulk_review_jobs";
 
-const onBoth = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+export const onBoth = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "catalog").query(sql, [...values]);
 };
-const address = ([provider, version, query = ""]: Named, action: Action) =>
+export const address = ([provider, version, query = ""]: Named, action: Action) =>
   `${all}/${encodeURIComponent(provider)}/${encodeURIComponent(version)}/${action}${query}`;
 const confirmed = ([provider, version]: Named, action: Action, more: Row = {}) => ({
   lifecycleConfirmation: `confirm:provider-profile.${action}:${provider}:${version}`,
   ...more,
 });
 /** What tells one stored version from others of its name. */
-const exactly = (profileKey: string, unitKey: string) =>
+export const exactly = (profileKey: string, unitKey: string) =>
   `?${new URLSearchParams({ profileKey, ingestionUnitKey: unitKey }).toString()}`;
 
-const asking = (bench: Bench) => {
+export const asking = (bench: Bench) => {
   const { compare, at } = bench;
   const ask = (action: Action, named: Named, body: unknown): Ask =>
     at(address(named, action), admin, { method: "POST", body });
@@ -52,10 +52,15 @@ const asking = (bench: Bench) => {
   };
   /**
    * Whatever the TypeScript API answers, the native host does too, or refuses where it fails. The host does not tell a
-   * version with a member it cannot read, which `unread` is called for when the TypeScript API tells it.
+   * version with a member it cannot read, which `unread` is called for when the TypeScript API tells it. Where it
+   * refuses such a version instead, `words` are what it says.
    */
-  const alike = async (name: string, request: Ask, unread?: () => void) => {
+  const alike = async (name: string, request: Ask, unread?: () => void, words?: string) => {
     const { typescript, native } = await compare.ask(request);
+    if (words !== undefined && native.status === 400 && native.text.includes(words)) {
+      if (typescript.status < 300) unread?.();
+      return typescript.status;
+    }
     if (unread && typescript.status < 300 && native.status === 500) {
       unread();
       return typescript.status;
@@ -709,7 +714,10 @@ export async function cards({ databases }: Bench, provider: string) {
 }
 
 /** The same value once for every place in it, with something else or nothing there. */
-function* altered(value: Json, more: readonly (Json | undefined)[]): Generator<readonly [place: string, value: Json]> {
+export function* altered(
+  value: Json,
+  more: readonly (Json | undefined)[],
+): Generator<readonly [place: string, value: Json]> {
   if (value === null || typeof value !== "object") return;
   const names = Array.isArray(value) ? [...value.keys()].slice(0, 2) : Object.keys(value);
   for (const name of names) {

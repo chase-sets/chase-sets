@@ -1,5 +1,5 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_payments_payment_outcome_runner::postgres::*;
+use chase_sets_payments_api::reconciliation::*;
 use chase_sets_projection_runner::postgres::contexts;
 use chase_sets_stripe::{Stripe, keep};
 use serde_json::Value;

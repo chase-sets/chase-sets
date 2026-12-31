@@ -133,7 +133,7 @@ The platform deploy workflow defaults `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://
 
 Missing telemetry is an operations incident. Do not page customer-facing route owners until you determine whether the application signal is actually degraded or the observability pipeline is missing data. First check whether the affected service still serves traffic, then inspect the collector/backend health, then verify the deployable's `OBSERVABILITY_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_SERVICE_VERSION`, `DEPLOYMENT_ENVIRONMENT`, sampler settings, and resource attributes.
 
-Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels.
+Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels. The `route` label of the HTTP request metrics, spans and `http.request.completed` log lines is the pattern of the route that matched, with every parameter written `:id`; a request that no route matched is counted under `unmatched`.
 
 The Kubernetes collector also drops automatic-instrumentation `db.connection_string`, `db.statement`, `db.user`, `url.full`, `url.path`, `url.query`, and `user_agent.original` attributes from traces and logs before export. Use bounded `http.route`, service, deployment, and Kubernetes metadata for correlation instead.
 
@@ -168,6 +168,8 @@ count by (deployment_environment, k8s_cluster_name) (kube_node_status_condition{
 ```
 
 Also query one application metric, log stream, and trace from each environment using `deployment_environment` / `deployment.environment`. Test the provisioned email contact path once with an `environment=staging` test alert and once with `environment=production`; retain the Grafana notification result and SMTP acceptance timestamp without recording recipient addresses or credentials.
+
+The **Prometheus Questions** workflow (`prometheus-questions.yml`, started by hand on main) asks an environment's Prometheus one of the fixed lists of questions in `scripts/prometheus-questions.mjs`. Its first list, `api-hosts`, counts the request and freshness series of the API's two hosts, `platform-api` and `platform-api-native`, in the last hour, and how the requests and freshness checks of those pods ended since each pod started. A warning there means that alerts and dashboards do not see what the native host answers. "No API series at all" points at the `deployment_environment` label or the collector instead.
 
 The scrape keeps the `deployment_environment` that each environment's collector sent (`honor_labels` in `prometheus.yml`). On the shared host, a change to that file takes effect only after `docker compose restart prometheus`, because `docker compose up -d` does not restart a container when only a mounted file changed. Samples stored before `honor_labels` was applied carry the environment as `exported_deployment_environment` and `deployment_environment="shared"`.
 

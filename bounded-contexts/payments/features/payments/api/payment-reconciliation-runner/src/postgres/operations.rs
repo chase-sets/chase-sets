@@ -315,7 +315,7 @@ impl Operation {
             .await?
         {
             let detach = async |stripe: &chase_sets_stripe::Stripe| {
-                stripe.detach(method, &self.idempotency_key).await
+                stripe.detach(method, Some(&self.idempotency_key)).await
             };
             if reach.order(detach).await?? {
                 return Err(Fault::Left(STILL_ATTACHED));

@@ -40,15 +40,18 @@ record alone could refuse the item.
 
 A refresh resolves each item's display identity (`src/identity.rs`: the best
 active template, rendered over the item, its fields and the records they
-name, with an accepted alias in front; the authoring jobs and the API resolve it there too), stores it in
+name, with an accepted English alias in front, whatever language the item is
+in; the authoring jobs and the API resolve it there too), stores it in
 `catalog_item_display_identities`, and writes the list and detail page rows
 (`src/pages.rs`). A page that already holds a later stream version keeps it.
 `display-identity-native-parity.fixture.json` holds one set of items,
 templates, records and aliases with the identities and hashes both
 implementations must produce; `display-identity-native-parity.test.ts` checks
 the incumbent against it and `src/tests.rs` this crate. Change them together.
-`identity::own` is an item by its own title and subtitle, without a template,
-for a promotion that renames an item no template has shown yet.
+`identity::own` is an item by its own title and subtitle, without a template and
+behind the alias it is given, for a promotion that renames an item no template
+has shown yet. `postgres::resolve_behind` resolves one item behind an alias its
+caller chose, whatever the alias rows say.
 
 A refresh from rows makes two passes, 500 items at a time, in the fact's one
 transaction. The first checks every item before anything is written and

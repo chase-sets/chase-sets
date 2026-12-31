@@ -138,8 +138,13 @@ pub struct Admission {
 impl Admission {
     /// What a caller is told while they are not.
     async fn closed(&self) -> Result<Option<Answer>, Failed> {
-        let load = async |sql: &str, binds: [&str; 1]| {
-            let found = rows::all(&self.control, sql, &binds.map(Bind::Text)).await?;
+        let load = async |sql: &str, binds: [String; 2]| {
+            let found = rows::all(
+                &self.control,
+                sql,
+                &binds.each_ref().map(|bind| Bind::Text(bind)),
+            )
+            .await?;
             found.first().map(cohort).transpose()
         };
         let decision = check_event_consumer_admission(self.is_open, &READERS, Some(load)).await;
