@@ -918,18 +918,26 @@ describe("resolveCatalogItemDisplayIdentity", () => {
     });
   });
 
-  it("leaves native-locale display unchanged (no English alias applied)", async () => {
-    const db = displayIdentityDb({
+  it.each(["ja", "zh-tw"])("shows the accepted English names of a card printed in %s", async (languageCode) => {
+    const card = { ...japaneseCard(), language_code: languageCode };
+    const named = displayIdentityDb({
       ...japaneseCardData,
       itemAliases: [englishAlias()],
+      referenceAliasesById: {
+        ref_set: [englishAlias({ alias_text: "Triplet Beat", alias_type: "set-equivalent" })],
+      },
     });
 
-    // A non-English resolved locale must not surface the English alias.
-    await expect(
-      resolveCatalogItemDisplayIdentity(db, { ...japaneseCard(), language_code: "ja" }),
-    ).resolves.toMatchObject({
-      languageCode: "ja",
+    // The Item's language is the card's, not the reader's.
+    await expect(resolveCatalogItemDisplayIdentity(named, card)).resolves.toMatchObject({
+      languageCode,
+      title: "Cacnea (サボネア)",
+      subtitle: "Triplet Beat (トリプレットビート)",
+    });
+    await expect(resolveCatalogItemDisplayIdentity(displayIdentityDb(japaneseCardData), card)).resolves.toMatchObject({
+      languageCode,
       title: "サボネア",
+      subtitle: "トリプレットビート",
     });
   });
 

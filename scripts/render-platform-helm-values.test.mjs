@@ -712,7 +712,7 @@ describe("render platform Helm values", () => {
     expect(values.components["platform-worker"].source.instanceCountExpression).toBe("local.worker_instances");
     expect(values.components["platform-bootstrap"].source.instanceCountExpression).toBe("1");
     expect(values.components["platform-bootstrap"].command).toBe(
-      "pnpm --filter @chase-sets/app-platform-api run bootstrap:production",
+      "node --enable-source-maps deployables/platform-api/dist/bootstrap.js",
     );
   });
 

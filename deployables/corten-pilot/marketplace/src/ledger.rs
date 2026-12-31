@@ -349,8 +349,9 @@ fn label(t: Pilot, reason: &str) -> &'static str {
         _ => t.ledger_unresolved(),
     }
 }
-fn variant(t: Pilot, row: &Difference) -> String {
-    let language = row.language.as_deref().map(|code| match code.to_ascii_lowercase().as_str() {
+/// A language's name, by its code.
+pub fn language(t: Pilot, code: &str) -> Option<&'static str> {
+    Some(match code.to_ascii_lowercase().as_str() {
         "en" => t.ledger_en(),
         "ja" => t.ledger_ja(),
         "fr" => t.ledger_fr(),
@@ -360,8 +361,11 @@ fn variant(t: Pilot, row: &Difference) -> String {
         "zh" => t.ledger_zh(),
         "ko" => t.ledger_ko(),
         "pt" => t.ledger_pt(),
-        _ => code,
-    });
+        _ => return None,
+    })
+}
+fn variant(t: Pilot, row: &Difference) -> String {
+    let language = row.language.as_deref().map(|code| language(t, code).unwrap_or(code));
     row.options.iter().map(String::as_str).chain(language).collect::<Vec<_>>().join(" · ")
 }
 fn price(t: Pilot, row: &Difference) -> MoneyDisplay {
