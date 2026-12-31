@@ -1221,6 +1221,8 @@
       "cancelled": "Order cancelled",
       "cancelled_on": "Cancelled {date}.",
       "cancelled_text": "If you had already paid, we refund you.",
+      "cancelled_refunding": "We’re refunding {amount}. This can take a few minutes.",
+      "cancelled_refunded": "You were refunded {amount}.",
       "sale_reserving": "We’re reserving your stock",
       "sale_awaiting": "Waiting for the buyer to pay",
       "sale_awaiting_by": "They have until {deadline}. Don’t send anything yet.",
@@ -1232,7 +1234,8 @@
       "sale_started": "Order paid",
       "sale_preparing_text": "We’re setting up its shipment. You can pack it in a few minutes.",
       "sale_started_text": "The buyer can’t cancel it now. Your shipments show the next step.",
-      "sale_cancelled_text": "Don’t send anything for it."
+      "sale_cancelled_text": "Don’t send anything for it.",
+      "sale_cancelled_refunded": "We cancelled it and the buyer was refunded. Don’t send anything for it."
     },
     "shipments": "View shipments",
     "case_open": "View support case",

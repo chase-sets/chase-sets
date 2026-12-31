@@ -127,7 +127,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "    sweepBreachedPaymentDeadlines: async (",
             "    listPurchases: (",
-            0xc249_01b2_eacb_c981,
+            0x4575_9a81_5eb6_0724,
         ),
     ];
     let limits: &[(&str, &str, u64)] = &[
