@@ -179,7 +179,7 @@ export async function ended(bench: Bench) {
   ]);
   // Another payout has no page yet, so one failed and one is on its way.
   await holds(bench, own, [opened, sold, ...paid("debit"), entry(10, "credit", "12.50"), ...paid("debit", 11, 2)]);
-  await said("closed over two payouts", "owner", undefined, [` A payment, refund or dispute isn't`]);
+  await said("closed over two payouts", "owner", undefined, [`${onItsWay} A payment, refund or dispute isn't`]);
   await holds(bench, own, [opened, sold, ...paid("debit"), ...paid("credit", 3)]);
   await said("closed over a payout that is put back", "owner", undefined, ["yet. The wallet has $12.50 from sales"]);
 
