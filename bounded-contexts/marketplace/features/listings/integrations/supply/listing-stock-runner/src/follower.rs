@@ -87,8 +87,11 @@ impl Follower {
     }
 
     /// `UpdateListingQuantityCap` from `cap` to `raised`, whose added units take
-    /// `tranche`. The units already listed keep their own.
+    /// `tranche`. The units already listed keep their own. More than a listing's page can store is refused.
     pub fn raise(&self, cap: i64, raised: i64, tranche: Value) -> Result<Value, Stop> {
+        if raised > i64::from(i32::MAX) {
+            return Err(Stop::Poison);
+        }
         let limits = limits(&self.limits, raised)?;
         let mut locks = self.locks.as_array().ok_or(Stop::Poison)?.clone();
         let units = locks.iter().map(|lock| whole(&lock["unitCount"]));

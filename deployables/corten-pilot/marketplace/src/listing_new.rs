@@ -497,16 +497,22 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
     let found = async {
         let found = caller.suggest(words).await?;
         // A listing's title says more than the catalog's names do, so one that finds nothing is searched
-        // again by the card's number and the words near it, for the cards it can name.
+        // again by the card's number and the words near it, for the cards it can name. One it nearly names is
+        // offered only when none of these searches finds one with its whole name.
         let Some(card) = Card::read(words).filter(|_| found.is_empty()) else { return Ok(found) };
+        let mut near = Vec::new();
         for search in card.searches() {
-            let mut found = caller.suggest(&search).await?;
-            found.retain(|result| card.may_be(result));
-            if !found.is_empty() {
-                return Ok(found);
+            let (whole, mut rest): (Vec<_>, Vec<_>) =
+                caller.suggest(&search).await?.into_iter().partition(|result| card.may_be(result));
+            if !whole.is_empty() {
+                return Ok(whole);
+            }
+            if near.is_empty() {
+                rest.retain(|result| card.nearly(result));
+                near = rest;
             }
         }
-        Ok::<_, ApiError>(Vec::new())
+        Ok::<_, ApiError>(near)
     };
     match found.await {
         Ok(found) if found.is_empty() => Catalog::NoMatch,
