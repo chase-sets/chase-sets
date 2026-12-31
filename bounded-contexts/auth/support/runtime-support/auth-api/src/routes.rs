@@ -115,14 +115,14 @@ const fn signed_in(method: Method, path: &'static str, waits: Waits) -> Rule {
     }
 }
 
-/// For a guest at checkout, whom one of our own servers asks for. Whoever is nobody is told so as by the host.
+/// For a guest at checkout, whom one of our own servers asks for.
 const fn guest(path: &'static str, method: Method, waits: Waits) -> Rule {
     Rule {
         method,
         path,
         access: Access::SignedIn,
         refusals: Refusals {
-            signed_out: None,
+            signed_out: Some(SIGNED_OUT),
             forbidden: None,
         },
         waits,
