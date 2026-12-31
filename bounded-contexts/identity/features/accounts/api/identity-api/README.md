@@ -156,6 +156,10 @@ sends, so none of the receipts below is written.
 2. A text with the character NUL is refused. In the TypeScript it fails when it is stored, and its caller is told that the
    outcome is unknown.
 3. When an invitation ends has to be a time with a zone, as for [the route](#a-command).
+4. While the rows of an account's members are not up to date, no owner of it is ended or given another role. The answer
+   is `INDETERMINATE`, as in the TypeScript, and nothing was changed. The same change under another key goes through
+   once they are. Where a stream cannot be read, the TypeScript says that word too. Here such a call fails, and its
+   outcome is unknown.
 
 ## A change with a key
 

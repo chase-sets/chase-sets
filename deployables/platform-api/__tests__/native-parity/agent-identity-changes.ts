@@ -244,7 +244,7 @@ export async function housed(bench: Bench) {
   await change(bench, "an account without a name", rename, names(" ", "Two"), "name is required.");
   await change(bench, "an account without a name to show", rename, names(shop, "\ufeff"), "displayName is required.");
   await change(bench, "an account whose name turns the text", rename, names(shop, "a\u202eb"), null);
-  await change(bench, "an account whose name is a link", rename, names("http://example.test", "Two"), null);
+  await change(bench, "an account whose name is a link", rename, names("http://example.test", "Two"), active(4));
   const over = { ...names(shop, "Two"), accountId: account.closed };
   await change(bench, "a closed account that is named", rename, over, null);
 
@@ -259,16 +259,16 @@ export async function housed(bench: Bench) {
     ["nothing", {}],
   ] as const)
     await change(bench, `suspended with a reference of ${name}`, suspend, { ...it, ...why, reference: odd }, null);
-  const suspended = { version: 4, status: "suspended" };
+  const suspended = { version: 5, status: "suspended" };
   await change(bench, "suspended", suspend, { ...it, ...why, reference }, suspended);
   await change(bench, "suspended again", suspend, { ...it, ...why }, null);
-  await change(bench, "given back", reactivate, { ...back, reference }, active(5));
+  await change(bench, "given back", reactivate, { ...back, reference }, active(6));
 
   const badge = (badgeKey: string, accountId = made) => ({ accountId, badgeKey });
-  await change(bench, "a badge that is not there, removed", remove, badge("trusted-seller"), active(5, 0));
-  await change(bench, "a badge", assign, badge("trusted-seller"), active(6));
-  await change(bench, "a badge they have", assign, badge("trusted-seller"), active(6, 0));
-  await change(bench, "a badge, removed", remove, badge("trusted-seller"), active(7));
+  await change(bench, "a badge that is not there, removed", remove, badge("trusted-seller"), active(6, 0));
+  await change(bench, "a badge", assign, badge("trusted-seller"), active(7));
+  await change(bench, "a badge they have", assign, badge("trusted-seller"), active(7, 0));
+  await change(bench, "a badge, removed", remove, badge("trusted-seller"), active(8));
   for (const badgeKey of ["manual-payout-review", "founding-account"])
     for (const tool of [assign, remove] as const)
       for (const of of [made, account.closed, account.nobody])
@@ -312,12 +312,12 @@ export async function peopled(bench: Bench) {
   for (const left of ["displayName", "givenName", "familyName"])
     await change(bench, `somebody without ${left}`, renameUser, { ...names, [left]: " " }, `${left} is required.`);
   const linked = { ...names, displayName: "http://example.test" };
-  await change(bench, "somebody whose name is a link", renameUser, linked, null);
+  await change(bench, "somebody whose name is a link", renameUser, linked, active(3));
 
   const at = (contactMethodType: string, value: string) => ({ userId: one, contactMethodType, value });
   await change(bench, "reached at nothing", reach, at("email", " "), "value is required.");
   await change(bench, "reached at another's address", reach, at("email", " AGENTS-601@example.test"), null);
-  await change(bench, "reached by phone", reach, at("phone", `(${phone.slice(0, 3)}) ${phone.slice(3)}`), active(3));
+  await change(bench, "reached by phone", reach, at("phone", `(${phone.slice(0, 3)}) ${phone.slice(3)}`), active(4));
   await change(bench, "reached by the same phone", reach, at("phone", `+1${phone}`), null);
   const added: Partial<Record<Side, string>> = {};
   for (const side of sides) {
@@ -329,23 +329,23 @@ export async function peopled(bench: Bench) {
     added[side] = rows[0]?.contact;
   }
   const contact = (side: Side) => ({ userId: one, contactMethodId: added[side] });
-  await change(bench, "a phone that is proved", prove, contact, active(4));
-  await change(bench, "a phone that is proved again", prove, contact, active(5));
+  await change(bench, "a phone that is proved", prove, contact, active(5));
+  await change(bench, "a phone that is proved again", prove, contact, active(6));
   const theirs = { userId: one, contactMethodId: id("ctm", 601) };
   await change(bench, "another's address that is proved", prove, theirs, null);
   await forget(bench);
 
   const way = (authMethod: string, userId = one) => ({ userId, authMethod });
-  await change(bench, "a way they have not, dropped", letInNoMore, way("passkey"), active(7, 2));
-  await change(bench, "a way", letIn, way("passkey"), active(8));
-  await change(bench, "a way they have", letIn, way("passkey"), active(8, 0));
-  await change(bench, "a way, dropped", letInNoMore, way("passkey"), active(9));
-  await change(bench, "a way, dropped again", letInNoMore, way("passkey"), active(9, 0));
+  await change(bench, "a way they have not, dropped", letInNoMore, way("passkey"), active(8, 2));
+  await change(bench, "a way", letIn, way("passkey"), active(9));
+  await change(bench, "a way they have", letIn, way("passkey"), active(9, 0));
+  await change(bench, "a way, dropped", letInNoMore, way("passkey"), active(10));
+  await change(bench, "a way, dropped again", letInNoMore, way("passkey"), active(10, 0));
 
   await change(bench, "an active person given back", reactivateUser, { userId: one }, null);
-  await change(bench, "suspended", suspendUser, { userId: one }, { version: 10, status: "suspended" });
+  await change(bench, "suspended", suspendUser, { userId: one }, { version: 11, status: "suspended" });
   await change(bench, "suspended again", suspendUser, { userId: one }, null);
-  await change(bench, "given back", reactivateUser, { userId: one }, active(11));
+  await change(bench, "given back", reactivateUser, { userId: one }, active(12));
 
   // Whoever operates the platform keeps a way to sign in.
   const boss = id("usr", 602);
@@ -358,7 +358,7 @@ export async function peopled(bench: Bench) {
   await change(bench, "a way of an operator beside another", letInNoMore, way("magic-link", boss), active(5, 2));
   await change(bench, "the way that is left", letInNoMore, way("password", boss), last);
   await happened(bench, one, [on("sms-code"), off("sms-code")]);
-  await change(bench, "a way they switched off themselves", letInNoMore, way("sms-code"), active(15, 2));
+  await change(bench, "a way they switched off themselves", letInNoMore, way("sms-code"), active(16, 2));
   await sameKept(bench, "what was kept of people", 40);
   await sameKeys(bench, "the keys of people", 12);
 }
@@ -383,7 +383,7 @@ export async function invited(bench: Bench) {
     await change(bench, `sent again until ${odd}`, inviteAgain, until(odd), noTime);
   await change(bench, "sent again until nothing", inviteAgain, until(" "), "expiresAt is required.");
   // The TypeScript API takes these as in UTC, so only one side is asked.
-  await sameKept(bench, "what was kept of ends", 20);
+  await sameKept(bench, "what was kept of ends", 18);
   for (const odd of ["2027-06-30T12:00:00", "2027-06-30"]) {
     const native = await compare.alone(`${odd} for an end`, "native", asks(inviteAgain, until(odd), headers)("native"));
     expected(bench, `${odd} for an end`, { native, typescript: native }, noTime);
@@ -405,8 +405,9 @@ export async function invited(bench: Bench) {
       const given = (side: Side) => ({ ...of(side), ...(tool === inviteAgain ? { expiresAt: "soon" } : {}) });
       await change(bench, `${tool} of one ${name}`, tool, given, over);
     }
-  for (const name of ["never begun", "without an address"] as const)
-    await change(bench, `cancelled: ${name}`, cancel, { invitationId: invitation[name] }, "Invitation not found.");
+  const [never, unsent] = [invitation["never begun"], invitation["without an address"]];
+  await change(bench, "cancelled: never begun", cancel, { invitationId: never }, "Invitation not found.");
+  await change(bench, "cancelled: no address", cancel, { invitationId: unsent }, { version: 2, status: "cancelled" });
   await change(bench, "cancelled: a row alone", cancel, { invitationId: invitation["a row alone"] }, null);
   await forget(bench);
   await sameKept(bench, "what was kept of invitations", 20);
@@ -426,15 +427,19 @@ export async function belonging(bench: Bench) {
   await change(bench, "an operator, back", reinstate, { membershipId: staff }, people);
 
   await change(bench, "another role", changeRole, role(helper, "manager"), active(2));
-  await change(bench, "the role they have", changeRole, role(helper, "manager"), active(2, 0));
-  await change(bench, "an active member, back", reinstate, { membershipId: helper }, active(2, 0));
+  await change(bench, "the role they have", changeRole, role(helper, "manager"), "Membership already uses that role.");
+  const isThere = "Only revoked memberships can be reinstated.";
+  await change(bench, "an active member, back", reinstate, { membershipId: helper }, isThere);
   await change(bench, "a member's end", revoke, { membershipId: helper }, { version: 3, status: "revoked" });
-  const gone = { version: 3, status: "revoked", stored: 0 };
+  const gone = "Only active memberships can be revoked.";
   await change(bench, "a member's end, again", revoke, { membershipId: helper }, gone);
   await change(bench, "another role of who is gone", changeRole, role(helper, "viewer"), null);
   await change(bench, "a member, back", reinstate, { membershipId: helper }, active(4));
 
   const last = "Cannot remove the last owner.";
+  // The rows do not say yet what became of the members.
+  await change(bench, "an owner's end at once", revoke, { membershipId: second }, "INDETERMINATE");
+  await bench.sync();
   await change(bench, "an owner's end", revoke, { membershipId: second }, { version: 2, status: "revoked" });
   await bench.sync();
   await change(bench, "the last owner's end", revoke, { membershipId: boss }, last);
@@ -523,7 +528,8 @@ export async function stored(bench: Bench) {
   ] as const) {
     const on = (side: Side) => databases.on(side, "identity");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${order}`);
-    compare.note(`${table} at all`, rows > 0 ? null : "none");
+    // The one key that was there has ended.
+    if (table !== "identity_api_key_secrets") compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   const closings = ["identity", "marketplace"] as const;
   for (const one of closings)

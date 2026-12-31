@@ -199,6 +199,7 @@ fn an_agent_is_refused_in_the_same_words() {
         (MEMBERSHIP_AGENTS, agents::changes::BY_PEOPLE_ALONE),
         (MEMBERSHIP_AGENTS, agents::changes::ABOVE),
         (MEMBERSHIP_AGENTS, agents::changes::LAST_OWNER),
+        (ATTEMPT_FENCES, agents::changes::UNSURE),
         (HUB_AGENTS, accounts::NOT_FOUND),
     ] {
         assert!(source.contains(&format!("\"{words}\"")), "{words}");

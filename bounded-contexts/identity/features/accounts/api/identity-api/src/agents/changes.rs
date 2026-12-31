@@ -105,6 +105,8 @@ pub(crate) const BY_PEOPLE_ALONE: &str =
 pub(crate) const ABOVE: &str =
     "The authenticated actor cannot manage a member whose role is above their own.";
 pub(crate) const LAST_OWNER: &str = "Cannot remove the last owner.";
+/// The rows of an account's members are not up to date yet. Nothing was changed.
+pub(crate) const UNSURE: &str = "INDETERMINATE";
 
 /// How long an invitation may be accepted.
 const LASTS: i64 = 7 * 24 * 60 * 60 * 1_000;
@@ -113,6 +115,7 @@ impl From<Ended> for Stopped {
     fn from(ended: Ended) -> Self {
         match ended {
             Ended::Told(answer) => refusal(&answer),
+            Ended::Unsure => told(UNSURE),
             Ended::Failed(failed) => Self::Failed(failed),
         }
     }
