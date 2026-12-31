@@ -91,6 +91,15 @@ const CHANGES: &[&str] = &[
     "PUT /api/marketplace/listing-gate-policy/{id}",
 ];
 
+/// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
+const NOT_IN_PREVIEWS: &[&str] = &[
+    // The host takes no file whose size it is not told, and nothing here tells one.
+    "POST /api/inventory/import-batches",
+    // These two ask Stripe or check what it sent, and no preview gives the host a key.
+    "POST /api/settlement/payouts/preview",
+    "POST /api/settlement/provider/money-movement/webhooks",
+];
+
 /// The reads production answers natively, by context. A context's next read reaches production with the
 /// release that has it, so it goes here, or into `nativeApiProductionExcept` of
 /// `scripts/render-platform-helm-values.mjs` until it was in staging for a while.
@@ -229,15 +238,22 @@ fn a_change_is_native_in_staging_only_where_that_was_decided() {
     assert_eq!(changes(STAGING), CHANGES);
 }
 
-/// A preview is where a change can be tried before staging makes it, so its host leaves none of its contexts'
-/// changes to the TypeScript API.
+/// A preview is where a change can be tried before staging makes it.
 #[test]
-fn a_preview_makes_every_change_that_staging_makes() {
+fn a_preview_makes_every_change_of_the_contexts_it_answers() {
     assert_eq!(setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT"), None);
+    let named = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
+    let mounts = CONTEXTS.iter().map(|context| context.mount);
+    let mounts = mounts.filter(|mount| named.split(',').any(|name| name == mount.name));
     let made = changes(PREVIEW);
-    for change in CHANGES {
-        assert!(made.iter().any(|one| one == change), "{change}");
-    }
+    let mut left: Vec<String> = mounts
+        .flat_map(|mount| mount.rules)
+        .filter(|rule| rule.method != Method::GET)
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .filter(|change| !made.contains(change))
+        .collect();
+    left.sort();
+    assert_eq!(left, NOT_IN_PREVIEWS);
 }
 
 #[test]
