@@ -5,7 +5,7 @@
 
 use crate::{NAME, Row, column, configuration::Which, connections, count, millis, text};
 use chase_sets_api_mounts::{
-    Commits, Failed,
+    Failed,
     rows::{self, Bind},
 };
 use chase_sets_channels_ebay::pairing::{AUTH, LOCK_CONNECTION, LOCK_STREAM, Pairing};
@@ -84,7 +84,6 @@ pub struct Inbound<'a> {
     pub db: &'a Pool,
     pub auth: &'a Pool,
     pub which: Which<'a>,
-    pub commits: &'a Commits,
 }
 
 impl Inbound<'_> {
@@ -135,9 +134,8 @@ impl Inbound<'_> {
             }
             Ok(is_same)
         };
-        let (is_closed, events) = on(self.db, NAME, close).await?;
-        self.commits.record_ids(NAME, events);
-        Ok(is_closed)
+        // The caller is not told of the event, since what they asked for does not wait for it.
+        Ok(on(self.db, NAME, close).await?.0)
     }
 }
 

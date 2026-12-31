@@ -214,6 +214,9 @@ export function readable(text: string): string {
 }
 const headerText = (header: string, value: string) =>
   header === "chase-sets-commit-receipt" ? readable(decodeURIComponent(value)) : value;
+/** How many events of each kind a header names, for changes that either side stores in an order of its own. */
+const counted = (header: string, text: string) =>
+  header.startsWith("chase-sets-commit-") ? text.replace(/\b(evt|mla)_[0-9A-Za-z]+(?::\d+)?/gu, "$1") : text;
 
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
@@ -251,7 +254,8 @@ export class Comparison {
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash an
    * answer must hold, where it is of something each side said on its own, such as a time. `told` is
-   * the body to compare, for a list whose order the API leaves open.
+   * the body to compare, for a list whose order the API leaves open. `counts` looks only at how many
+   * events the headers name, where the rows are compared after it.
    */
   async same(
     name: string,
@@ -262,11 +266,13 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      counts = false,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | null;
       told?: (answer: Answer) => string;
+      counts?: boolean;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -296,7 +302,11 @@ export class Comparison {
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
-        const difference = this.twins.difference(headerText(header, left), headerText(header, right));
+        const [one, other] = [left, right].map((value) => {
+          const text = headerText(header, value);
+          return counts ? counted(header, text) : text;
+        });
+        const difference = this.twins.difference(one!, other!);
         this.note(name, difference && `header ${header}: ${difference}`);
       }
     }

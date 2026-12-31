@@ -125,7 +125,7 @@ const tables = [
   ["channel_sync_run_rows", "run_id, ordinal"],
   ["channel_outbound_operations", "operation_id"],
   ["channel_outbound_lanes", "connection_id, channel_listing_id"],
-  ["channel_outbound_reservation_settlements", "reservation_id"],
+  ["channel_outbound_reservation_settlements", "settled_at, reservation_id"],
   ["channels_channel_listing_links", "connection_id, channel_listing_id"],
   ["channels_channel_publication_operations", "operation_id"],
 ] as const;

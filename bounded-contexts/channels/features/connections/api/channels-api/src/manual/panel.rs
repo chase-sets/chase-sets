@@ -127,7 +127,6 @@ impl Shown<'_> {
             db: self.db,
             auth: self.auth,
             which: self.which,
-            commits: self.commits,
         }
     }
 

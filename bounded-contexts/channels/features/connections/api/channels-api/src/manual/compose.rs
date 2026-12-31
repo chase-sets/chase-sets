@@ -15,9 +15,8 @@ use chase_sets_api_mounts::{
     Answer, Body, Failed,
     rows::{self, Bind},
 };
-use chase_sets_channels_outbound_operations_runner::postgres::{
-    held::CUTOVER,
-    reserve::{Asked, Reservation, reserve},
+use chase_sets_channels_outbound_operations_runner::postgres::reserve::{
+    Asked, Reservation, reserve,
 };
 use chase_sets_channels_sync_run_runner::COMPOSED;
 use chase_sets_event_store::{
@@ -56,6 +55,8 @@ const ROWS: &str = "SELECT external_key,condition_text,total_quantity,pending_qu
     price_amount_minor,reference_columns FROM channel_inventory_snapshot_rows \
     WHERE snapshot_id=$1 AND external_key=ANY($2::text[]) ORDER BY row_number";
 pub const SEQUENCE: &str = "SELECT coalesce(max(sequence),0)+1 AS next_sequence FROM channel_sync_runs WHERE connection_id=$1";
+/// Whether the seller is still switching over to Inventory.
+const CUTOVER: &str = "SELECT status FROM inventory_switch_cutover_baselines WHERE account_id=$1";
 /// How many changes wait, as far as one run takes them.
 const WAITING: &str = "SELECT count(*) AS waiting FROM (SELECT 1 FROM channel_outbound_operations \
     WHERE connection_id=$1 AND status='pending' LIMIT $2::bigint) AS waiting";

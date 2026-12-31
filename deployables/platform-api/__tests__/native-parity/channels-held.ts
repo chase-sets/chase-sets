@@ -233,20 +233,27 @@ export async function alike(bench: Bench, when: string) {
   );
   await runsAlike(bench, when);
 }
-export async function holds(bench: Bench, name: string, of: Run, state: string, paused: number) {
+/** The run says so, and holds this many. One that is in the way of others may be left for a person to look at. */
+export async function holds(bench: Bench, name: string, of: Run, state: string, paused: number, isInTheWay = false) {
   const { rows } = await bench.databases
     .on("native", context)
     .query<{ state: string }>("SELECT state FROM channels_manual_sync_clamp_status WHERE run_id = $1", [of.runId]);
-  bench.compare.note(name, rows[0]?.state === state ? null : `is ${rows[0]?.state}`);
+  bench.compare.note(
+    name,
+    rows[0]?.state === state || (isInTheWay && rows[0]?.state === "recovery") ? null : `is ${rows[0]?.state}`,
+  );
   const { rows: clamps } = await bench.databases.on("native", market).query<{
     count: string;
-  }>("SELECT count(*) FROM marketplace_channel_inbound_clamps WHERE run_id = $1 AND state <> 'released'", [of.runId]);
+  }>("SELECT count(*) FROM marketplace_channel_inbound_clamps WHERE run_id = $1 AND state <> ALL($2)", [of.runId, isInTheWay ? ["released", "recovery"] : ["released"]]);
   bench.compare.note(name, Number(clamps[0]!.count) === paused ? null : `holds ${clamps[0]!.count}`);
 }
 export const settle = async (bench: Bench) => {
   await align(bench);
   await alignChannels(bench);
 };
+
+/** The requirements of a listing and its item's stock are told in an order of each side's own when it goes back. */
+export const counts = true;
 
 /** An ended run puts its listings back on sale, and what cannot be is still held. */
 export async function offered(bench: Bench) {
@@ -258,32 +265,33 @@ export async function offered(bench: Bench) {
     ["listings of a run the other host releases", "release", "back"],
   ] as const) {
     const of = await pausing(bench);
-    await compare.same(name, 200, give(bench, of, how), { door });
+    await compare.same(name, 200, give(bench, of, how), { door, counts });
     await settle(bench);
     await holds(bench, name, of, "released", 0);
     await alike(bench, name);
   }
 
   const none = await pausing(bench, 0);
-  await compare.same("listings that are sold out", 200, give(bench, none, "release"));
-  await holds(bench, "listings that are sold out", none, "released", 0);
+  await compare.same("listings that are sold out", 200, give(bench, none, "release"), { counts });
+  // Nobody has said that they were sold, so they wait for units.
+  await holds(bench, "listings that are sold out", none, "engaged", 3);
 
   const shared = await pausing(bench);
   await engage(bench, shared, "another run");
-  await compare.same("listings that another run holds too", 200, give(bench, shared, "release"));
+  await compare.same("listings that another run holds too", 200, give(bench, shared, "release"), { counts });
   await holds(bench, "listings that another run holds too", shared, "released", 0);
 
   const seller = await pausing(bench);
   for (const side of sides)
     await commanded(bench, side, seller.listings[0]!, { type: "PauseListing", reason: "seller" });
-  await compare.same("a listing the seller paused", 200, give(bench, seller, "release"));
+  await compare.same("a listing the seller paused", 200, give(bench, seller, "release"), { counts });
 
   const unread = await pausing(bench);
   const damaged = `marketplace.listing-${listing(unread.listings[1]!)}`;
   await everywhere(bench, "UPDATE event_store_events SET payload = '{}' WHERE stream_id = $1 AND stream_version = 1", [
     damaged,
   ]);
-  await compare.same("a listing nobody can read", 200, give(bench, unread, "release"));
+  await compare.same("a listing nobody can read", 200, give(bench, unread, "release"), { counts });
   await holds(bench, "a listing nobody can read", unread, "engaged", 1);
 
   // Nothing was paused for it, whatever Marketplace says.
@@ -306,6 +314,11 @@ export async function failures(bench: Bench) {
   await dies(bench, ["a listing that is put back", released, true], give(bench, failed, "release"), 200);
   await alignChannels(bench);
   await holds(bench, "listings of a host that died", failed, "engaged", 3);
+  // The seller asks for them again, and has what the other side gave at once.
+  const again = bench.at(sync.path(failed.connection, "resume-listings"), "owner", { method: "POST" });
+  await compare.alone("listings after a host that died", "native", again, "front", 200);
+  await settle(bench);
+  await holds(bench, "listings after a host that died", failed, "released", 0);
 
   const waits = await pausing(bench);
   const lock = (client: PgPoolClient) =>
@@ -314,7 +327,7 @@ export async function failures(bench: Bench) {
     bench,
     lock,
     async (release) => {
-      const answered = compare.same("listings that wait", 200, give(bench, waits, "release"));
+      const answered = compare.same("listings that wait", 200, give(bench, waits, "release"), { counts });
       await held.waiting(bench, market);
       await release();
       await answered;
@@ -327,7 +340,7 @@ export async function failures(bench: Bench) {
   await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" });
   const before = await stored(bench);
   const of = await pausing(bench);
-  await compare.same("listings with one connection", 200, give(bench, of, "release"));
+  await compare.same("listings with one connection", 200, give(bench, of, "release"), { counts });
   compare.note("listings with one connection", (await stored(bench)) > before ? null : "are not put back");
   await holds(bench, "listings with one connection", of, "released", 0);
   await bench.restart();

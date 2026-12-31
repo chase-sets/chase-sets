@@ -81,7 +81,7 @@ export async function files(bench: Bench) {
       await compare.same("a file, once more", 400, ask(bench, of, "download", 1), { door: again });
       await compare.same("its listings, again", 400, ask(bench, of, "retry-clamp", 1), { door: again });
     }
-    await compare.same("the end of a file", 200, give(bench, of, "release"), { door });
+    await compare.same("the end of a file", 200, give(bench, of, "release"), { door, counts: paused.counts });
     await paused.settle(bench);
     await paused.holds(bench, "listings of a file that ended", of, "released", 0);
   }
@@ -403,12 +403,15 @@ export async function failures(bench: Bench) {
   for (const death of [...pause, ["what a run holds", table, false] as const])
     for (const how of ["download", "retry-clamp"] as const) {
       const of = await selling(bench);
-      await paused.dies(bench, death, ask(bench, of, how), 409);
+      const isUntold = death[0] === "what a run holds";
+      await paused.dies(bench, death, ask(bench, of, how), isUntold ? 500 : 409);
       await align(bench);
       const name = `${how} after a death at ${death[0]}`;
-      // The other side has gone on where this one died.
-      const isGiven = how === "download" && death[2];
-      if (isGiven) await compare.alone(name, "native", ask(bench, of, how), "front", 200);
+      // The other side has gone on where this one died, or has paused one before it failed.
+      if (death[2] || isUntold)
+        for (const side of sides) {
+          if (side === "native" || isUntold) await compare.alone(name, side, ask(bench, of, how), "front", 200);
+        }
       else if (how === "download") await gives(bench, name, of, usually);
       else await retries(bench, name, of);
       await paused.settle(bench);
@@ -463,6 +466,6 @@ export async function races(bench: Bench) {
     }
     const more = (await paused.stored(bench)) - before;
     compare.note("many who ask for a file", more === 3 ? null : `pause ${more} times`);
-    await paused.holds(bench, "many who ask for a file", of, "engaged", 3);
+    await paused.holds(bench, "many who ask for a file", of, "engaged", 3, true);
   }
 }

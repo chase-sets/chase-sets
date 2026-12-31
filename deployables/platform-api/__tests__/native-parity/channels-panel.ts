@@ -37,7 +37,7 @@ async function shows<Told>(
   right: Told,
   door: Door = "front",
 ): Promise<Answers> {
-  const answers = await bench.compare.same(`${name}, ${door}`, 200, ask, { door });
+  const answers = await bench.compare.same(`${name}, ${door}`, 200, ask, { door, counts: paused.counts });
   expected(bench, name, answers.native, () => told(answers.native.json<Panel>()), right);
   const [one, other] = sides.map((side) => answers[side].json<Panel>().leaseCountdownMs);
   if (Math.abs(Number(one) - Number(other)) > 5_000) bench.compare.note(name, `has ${one} and ${other} ms left`);
@@ -320,7 +320,7 @@ export async function offered(bench: Bench) {
 
   const nothing = await sync.run(bench, { state: "abandoned" });
   await paused.says(bench, { ...nothing, listings: [1] });
-  await shows(bench, "listings Marketplace does not have", back(bench, nothing.connection), isPaused, false);
+  await shows(bench, "listings Marketplace does not have", back(bench, nothing.connection), isPaused, true);
   await align(bench);
   const none = await sync.run(bench);
   await shows(bench, "no listings", back(bench, none.connection), isPaused, false);
@@ -415,11 +415,15 @@ export async function races(bench: Bench) {
     const looks = times(() => panel(bench, connection));
     await crowd(bench, "many looks at a pairing", [200], looks, () => 1);
   }
-  const of = await paused.pausing(bench);
-  await everywhere(bench, "UPDATE channel_sync_runs SET state = 'abandoned' WHERE run_id = $1", [of.runId]);
-  const asks = times(() => back(bench, of.connection));
-  await crowd(bench, "many who put listings back", [200], asks, () => 0);
-  await paused.holds(bench, "many who put listings back", of, "released", 0);
+  for (const isMixed of [false, true]) {
+    const of = await paused.pausing(bench);
+    await everywhere(bench, "UPDATE channel_sync_runs SET state = 'abandoned' WHERE run_id = $1", [of.runId]);
+    const name = `many who put listings back at ${isMixed ? "both hosts" : "one host"}`;
+    const asks = times(() => back(bench, of.connection));
+    if (isMixed) await crowd(bench, name, [200], asks, () => 0);
+    else await Promise.all(asks.map((ask) => bench.compare.alone(name, "native", ask, "front", 200)));
+    await paused.holds(bench, name, of, "released", 0, isMixed);
+  }
   await align(bench);
   const { selling, ebay, setup, gone, quiet, elsewhere, resting } = connections;
   for (const connection of [selling, ebay, setup, gone, quiet, elsewhere])

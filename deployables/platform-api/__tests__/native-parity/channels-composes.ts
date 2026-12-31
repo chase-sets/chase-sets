@@ -97,7 +97,11 @@ async function composes(
   bench: Bench,
   name: string,
   connection: number,
-  { door = "front", leaseMs = lease }: Readonly<{ door?: Door; leaseMs?: number }> = {},
+  {
+    door = "front",
+    leaseMs = lease,
+    actions = ["download"],
+  }: Readonly<{ door?: Door; leaseMs?: number; actions?: readonly string[] }> = {},
 ) {
   const told = ({ text }: Answers[Side]) =>
     text.replace(/"leaseCountdownMs":(\d+)/u, (_, left: string) => {
@@ -106,7 +110,7 @@ async function composes(
     });
   const answers = await bench.compare.same(`${name}, ${door}`, 200, ask(bench, connection), { door, told });
   const { native } = answers;
-  expected(bench, name, native, () => native.json<Panel>().actions, ["download"]);
+  expected(bench, name, native, () => native.json<Panel>().actions, actions);
   const runOf = (side: Side) => {
     const { status } = answers[side];
     return { connection, runId: status === 200 ? answers[side].json<Panel>().run.runId : "none" };
@@ -115,12 +119,14 @@ async function composes(
   return { runOf, members };
 }
 type Made = Awaited<ReturnType<typeof composes>>;
-/** What became of each listing of a run, in the run's order. */
+/** What became of each listing of a run. Both sides tell them in one order, in which many are as old as each other. */
 const became = ({ members }: Made, listings: readonly number[]) =>
-  members.map(({ listingId, memberKind, refusalReason }) => [
-    listings.findIndex((n) => listing(n) === listingId),
-    refusalReason ?? memberKind,
-  ]);
+  members
+    .map(({ listingId, memberKind, refusalReason }) => {
+      const at = listings.findIndex((n) => listing(n) === listingId);
+      return [at, refusalReason ?? memberKind] as const;
+    })
+    .sort(([one], [other]) => one - other);
 function is(bench: Bench, name: string, found: unknown, right: unknown) {
   const [one, other] = [JSON.stringify(found), JSON.stringify(right)];
   bench.compare.note(name, one === other ? null : `is ${one}, not ${other}`);
@@ -166,7 +172,7 @@ export async function runs(bench: Bench) {
     ["composed", { linked: linkTo(1_023, "Près \u{1f409}") }, { Condition: "Près \u{1f409}" }],
   ];
   const rows = cases.map(([, , row], at) => inFile(at, row ?? {}));
-  const right = cases.map(([right], at) => [at, right]).reverse();
+  const right = cases.map(([right], at) => [at, right]);
   for (const door of doors) {
     const { connection, listings } = await ready(
       bench,
@@ -186,8 +192,8 @@ export async function runs(bench: Bench) {
   await sends(bench, bare, usualFile, sync.bare);
   const plain = await wants(bench, bare, [{ linked: linkTo(1_001, "") }, {}]);
   is(bench, "a file without conditions", became(await composes(bench, "a file without conditions", bare), plain), [
-    [1, "staged-basis-row-absent"],
     [0, "composed"],
+    [1, "staged-basis-row-absent"],
   ]);
   await alike(bench, "after every run");
 
@@ -228,7 +234,7 @@ export async function runs(bench: Bench) {
       [onChannel(busy!), ago(-day)],
     );
     const run = await composes(bench, "a run of what is due", connection, { door });
-    const taken = waiting.flatMap(([isTaken], at) => (isTaken ? [[at, "composed"]] : [])).reverse();
+    const taken = waiting.flatMap(([isTaken], at) => (isTaken ? [[at, "composed"]] : []));
     is(bench, "a run of what is due", became(run, listings), taken);
   }
   await alike(bench, "after what was due");
@@ -253,7 +259,7 @@ export async function ways(bench: Bench) {
       const told = typeof body === "function" ? body(side) : body;
       return at(sync.path(connection, `runs/${runId}/${path}${query}`), "owner", { method: "POST", body: told });
     };
-    await compare.same(`${name}, ${path}, ${door}`, 200, asked, { door });
+    await compare.same(`${name}, ${path}, ${door}`, 200, asked, { door, counts: paused.counts });
     await align(bench);
     await paused.settle(bench);
   };
@@ -266,9 +272,9 @@ export async function ways(bench: Bench) {
     await onSale(listings);
     const run = await composes(bench, name, connection, { door: here });
     is(bench, name, became(run, listings), [
-      [2, "provider-product-reference-unlinked"],
-      [1, "already-satisfied"],
       [0, "composed"],
+      [1, "already-satisfied"],
+      [2, "provider-product-reference-unlinked"],
     ]);
     await goesOn(name, run, "download", 0, there);
     const uploadAttemptedAt = new Date().toISOString();
@@ -293,7 +299,11 @@ export async function ways(bench: Bench) {
     for (const door of doors)
       await compare.same("a run by the file of the last", 409, ask(bench, connection), { door });
     await sends(bench, connection);
-    const next = await composes(bench, "a run by the next file", connection, { door: there });
+    const next = await composes(bench, "a run by the next file", connection, {
+      door: there,
+      // The listings of the run that is applied are put back by the worker, or when the seller asks for them.
+      actions: ["download", "resume-listings"],
+    });
     is(bench, "a run by the next file", became(next, more), [[0, "composed"]]);
   }
   const gives = await ready(bench, [{}, {}]);
@@ -304,8 +314,8 @@ export async function ways(bench: Bench) {
   // Its changes wait again, and the next run is the second of the connection.
   const second = await composes(bench, "the next run", gives.connection, { door: "back" });
   is(bench, "the next run", became(second, gives.listings), [
-    [1, "composed"],
     [0, "composed"],
+    [1, "composed"],
   ]);
   const sequence = await count(bench, "SELECT max(sequence) AS count FROM channel_sync_runs WHERE connection_id = $1", [
     named(gives.connection),
@@ -320,8 +330,8 @@ export async function ways(bench: Bench) {
     const { connection, listings } = await ready(bench);
     const run = await composes(bench, "a run by policy", connection, { door, leaseMs: 300_000 });
     is(bench, "a run by policy", became(run, listings), [
-      [2, "composed"],
       [1, "composed"],
+      [2, "composed"],
     ]);
   }
   await withdrawn(bench, leases);
@@ -489,8 +499,8 @@ export async function failures(bench: Bench) {
     async (release) => {
       const run = await composes(bench, "a run beside somebody", skips.connection);
       is(bench, "a run beside somebody", became(run, skips.listings), [
-        [2, "composed"],
         [0, "composed"],
+        [2, "composed"],
       ]);
       await release();
     },
