@@ -132,7 +132,8 @@ the host was given and at least five minutes ago, no other dispute about the ord
 parcel has not been handed over. It then reads the payment's history in Payments and cancels the
 order only when the bank gave back the whole of what was paid for it, balance included.
 
-Every other order stays, and the worker's log names it with the reason:
+Every other order stays. The worker's log names up to eight of a pass with the reason, failures
+first; Operations Attention lists them all:
 
 - `kept-for-staff`: the bank gave back a part of its payment.
 - `outcome-unclear`: Payments does not say, or not yet, that the payment was lost.
@@ -147,8 +148,8 @@ others have their turn all the same.
 - **The cancellation and the purchase limits it gives back are one transaction.** A pass that dies
   before its commit leaves the order as it was, and the next one takes it again.
 - No order but the first is taken up after 30 seconds of a pass. The next pass goes on after the last
-  order this one took up, and begins with the first again once it has reached the end. A worker that
-  starts begins with the first.
+  order this one took up, once its interval has passed, and begins with the first again once it has
+  reached the end. A worker that starts begins with the first.
 
 The host runs the job when `WORKER_NATIVE_JOBS` lists it. The worker composes it only where
 `LOST_DISPUTE_CANCELLATION_FROM` is set, and hands that time to the host; the host takes none that is

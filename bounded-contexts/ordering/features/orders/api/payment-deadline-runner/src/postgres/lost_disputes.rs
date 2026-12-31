@@ -134,7 +134,7 @@ pub async fn run_lost_disputes(
         let mut tally = Tally::of(orders.len());
         for (i, order) in orders.iter().enumerate() {
             if i > 0 && steps.elapsed() >= STARTING {
-                return Ok(tally.into());
+                return Ok(told(tally));
             }
             // Orders kept for staff stay in the list, so each pass goes on after the last one.
             go_on_after(Some(order.id.clone()));
@@ -148,10 +148,19 @@ pub async fn run_lost_disputes(
         if orders.len() < BATCH as usize {
             go_on_after(None);
         }
-        Ok(tally.into())
+        Ok(told(tally))
     };
     let schedule = &LostDisputes::SCHEDULE;
     run_steps_fenced(schedule, interval_ms, target, control, owner, sweep).await
+}
+
+/// The pass, with the orders that failed before those that merely stay. The host names only the
+/// first few, and the ones for staff come back in every round.
+fn told(tally: Tally) -> Done {
+    let mut done = Done::from(tally);
+    let stays = |code: Option<&str>| (code == Some(KEPT), code == Some(UNCLEAR));
+    done.failed.sort_by_key(|item| stays(item.code.as_deref()));
+    done
 }
 
 /// A paid order whose payment was lost.
