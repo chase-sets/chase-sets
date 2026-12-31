@@ -16,7 +16,7 @@ macro_rules! contract {
     };
 }
 
-const CONTRACTS: [(&str, &str); 10] = [
+const CONTRACTS: [(&str, &str); 11] = [
     contract!("channels"),
     contract!("customer-feedback"),
     contract!("discovery"),
@@ -25,6 +25,7 @@ const CONTRACTS: [(&str, &str); 10] = [
     contract!("ordering"),
     contract!("payments"),
     contract!("platform-operations"),
+    contract!("pricing"),
     contract!("public-presence"),
     contract!("settlement"),
 ];
@@ -69,8 +70,7 @@ fn every_adopting_context_is_ported_or_excluded() {
     adopters.sort();
     let mut expected: Vec<String> = CONTEXTS.iter().map(|(name, _)| name.to_string()).collect();
     // Commercial Terms: its group also applies agreement and schedule facts.
-    // Pricing: no declared group, so no declared reset to port.
-    expected.extend(["commercial-terms".into(), "pricing".into()]);
+    expected.push("commercial-terms".into());
     expected.sort();
     assert_eq!(adopters, expected);
 }

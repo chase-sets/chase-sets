@@ -8,12 +8,12 @@ use crate::{
     Row,
     attempts::{Attempt, Done, NO_REVIEW as NO_REVIEW_ID, REPLY, SUBMIT, is_id},
     authored_text::rejection,
-    changes::{BEHIND, Maker, Stop, UNREADABLE, event, fields, odd, text, text_of},
+    changes::{BEHIND, Maker, Stop, event, fields, number, odd, text, text_of},
     reviews::MISSING,
     streams,
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Failed, coerce,
+    Answer, Body, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Append, Expected, NewEvent, Pool, create_id, now};
@@ -139,15 +139,10 @@ fn refused(stop: Stop) -> Result<Answer, Failed> {
         Stop::Unsafe(rejection) => rejection.told(),
         Stop::Attempt(trouble) => trouble.told(),
         Stop::Failed(failed) => return Err(failed),
+        Stop::Told(answer) => return Ok(*answer),
         Stop::Reported => return Err(Failed("a review has no such refusal".into())),
     };
     Ok(Answer::error(StatusCode::BAD_REQUEST, code, words))
-}
-
-/// `Number(value ?? 0)`
-fn number(body: &Value, name: &str) -> Result<f64, Stop> {
-    let number = body.get(name).map_or(Some(0.0), coerce::number);
-    number.ok_or(Stop::Refused(UNREADABLE))
 }
 
 /// `normalizeRating`
@@ -278,8 +273,8 @@ async fn submitted(db: &Pool, maker: &Maker, body: Value) -> Result<Done, Stop> 
     };
     let done = Done {
         id,
-        reply: None,
         version: 1,
+        ..Done::default()
     };
     let made = attempt.commit(db, maker, &[change], done).await;
     let is_overtaken = matches!(made, Err(Stop::Overtaken));
@@ -639,6 +634,7 @@ async fn replied(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done
         id: id.to_owned(),
         reply: Some(reply),
         version: version + 1,
+        ..Done::default()
     };
     attempt.commit(db, maker, &[change], done).await
 }

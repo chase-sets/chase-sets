@@ -2,6 +2,7 @@ import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
+  ebayListingPhotosWaitingSql,
   ebayListingStockWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
@@ -471,6 +472,12 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: tries the carrier's events again that found no shipment or return when they came.
+  "fulfillment.carrier-event-retry": Object.freeze({
+    targetContextName: "fulfillment",
+    intervalMs: 300_000,
+    long: true,
+  }),
   // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
   "channels.connector-liveness-sweep": Object.freeze({
     targetContextName: "channels",
@@ -629,6 +636,19 @@ export const NATIVE_JOBS = Object.freeze({
     usesEbay: true,
     ebayListingSetting: "stock",
   }),
+  // Channels: brings the photos of a seller's eBay listings into the draft listings of the same cards. It reads eBay and
+  // its picture servers, and stores what it makes of each photo with Marketplace's.
+  "job:channels.ebay-listing-photos.lane-1": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    // Its parameter is whether sellers may bring photos.
+    pendingSql: ebayListingPhotosWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    ebayListingSetting: "photos",
+  }),
   // Channels: compares the eBay listings Chase Sets manages with what sellers have here, and keeps what someone changed
   // on eBay for the seller to answer. It only reads eBay.
   "channels.ebay-listing-comparison": Object.freeze({
@@ -646,6 +666,14 @@ export const NATIVE_JOBS = Object.freeze({
       // Unlike clock_timestamp(), this bounds the scan of the index on next_attempt_at.
       " AND next_attempt_at <= statement_timestamp() LIMIT 1",
     lane: true,
+    long: true,
+  }),
+  // Inventory: ends the holds of checkouts nobody came back to, so that their stock is for sale again.
+  "inventory.checkout-hold-expiry": Object.freeze({
+    targetContextName: "inventory",
+    // Marketplace says how a repricing that holds an item's stock ended.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 60_000,
     long: true,
   }),
   // Inventory: works through the imports sellers ask for, a row at a time, and hands Marketplace the draft
@@ -678,6 +706,11 @@ export const NATIVE_JOBS = Object.freeze({
     asksCatalogProviders: true,
     long: true,
   }),
+  // Catalog: publishes the measures a changed Blueprint, Option or measure profile gives to published items.
+  "catalog.product-measure-sweep": Object.freeze({ targetContextName: "catalog", intervalMs: 60_000, long: true }),
+  // Catalog: works out the titles and aliases that a change of a Field, Display Template or alias may have moved. A
+  // worker that has the job turned off does not compose it, so the host does not get it there either.
+  "catalog.display-identity-recompute": Object.freeze({ targetContextName: "catalog", intervalMs: 60_000, long: true }),
   // Catalog: works through the jobs operators queue to publish, retire, edit or remove many records at once.
   "job:catalog.authoring-bulk-jobs.lane-1": Object.freeze({
     targetContextName: "catalog",
@@ -804,6 +837,13 @@ export const NATIVE_JOBS = Object.freeze({
       " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
     asksOutside: true,
     delivers: true,
+  }),
+  // Auth: closes what Marketplace still holds for sign-ins that have ended, where the request could not.
+  "auth.session-closure-recovery": Object.freeze({
+    targetContextName: "auth",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 60_000,
+    long: true,
   }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
@@ -1078,7 +1118,7 @@ export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
   return "readsPrepaidSetting" in NATIVE_JOBS[name];
 }
 
-/** Which setting for sellers' eBay listings this job works by: whether they may ask for labels, or for a stock list. */
+/** Which setting for sellers' eBay listings this job works by: whether they may ask for labels, for a stock list, or for photos. */
 export function nativeJobEbayListingSetting(name: NativeJobName) {
   const job = NATIVE_JOBS[name];
   return "ebayListingSetting" in job ? job.ebayListingSetting : undefined;
@@ -1089,6 +1129,7 @@ export type NativeEbayListings = Readonly<Record<NonNullable<ReturnType<typeof n
 export const nativeEbayListingVariables = {
   labels: "NATIVE_EBAY_LISTING_LABELS",
   stock: "NATIVE_EBAY_LISTING_STOCK",
+  photos: "NATIVE_EBAY_LISTING_PHOTOS",
 } as const satisfies Readonly<Record<keyof NativeEbayListings, string>>;
 
 /** What this job warns of when a pass counts anything that waits for a person. */

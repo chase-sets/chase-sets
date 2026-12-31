@@ -3,7 +3,7 @@ import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts } from "./callers";
-import type { Ask, Door } from "./compare";
+import { readable, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import * as held from "./identity-attempts";
@@ -166,17 +166,29 @@ export async function settingRefusals(bench: Bench) {
 }
 
 /** One change on one host, and the same one again on both. */
-async function changed(bench: Bench, name: string, count: number, ask: Ask, right: Row = {}, door: Door = "front") {
+export async function changed(
+  bench: Bench,
+  name: string,
+  count: number,
+  ask: Ask,
+  right: Row = {},
+  door: Door = "front",
+  status = 200,
+) {
   const { compare } = bench;
-  const first = await storing(bench, name, count, () => compare.same(name, 200, ask, { door }));
+  const first = await storing(bench, name, count, () => compare.same(name, status, ask, { door }));
   says(bench, name, first, right);
   if (count > 0)
     await storing(bench, `${name}, again`, 0, async () => {
       for (const door of ["front", "back"] as const) {
-        const again = await compare.same(`${name}, again, ${door}`, 200, ask, { door });
-        compare.note(`${name}, again, ${door}`, again.native.text === first.native.text ? null : "is told otherwise");
+        const again = await compare.same(`${name}, again, ${door}`, status, ask, { door });
+        compare.note(
+          `${name}, again, ${door}`,
+          readable(again.native.text) === readable(first.native.text) ? null : "is told otherwise",
+        );
       }
     });
+  return first;
 }
 
 /** `marketplaceListingCanonicalRequest` of a limit, hashed. */
@@ -228,13 +240,19 @@ export async function limitsSet(bench: Bench) {
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const account = accounts[seller];
 /** What a form says it will send under a name, before it does: the hash of a limit, or of nothing known. */
-async function prepare(
+export async function prepare(
   { databases }: Bench,
   batch: string,
   origin: string | null,
-  { hash = hashOf(5), target = account, outcome = "unknown", kind = "recorded" } = {},
+  {
+    hash = hashOf(5),
+    target = account as string,
+    outcome = "unknown",
+    kind = "recorded",
+    family = "seller.order-capacity",
+    of = "seller",
+  } = {},
 ) {
-  const family = "seller.order-capacity";
   const fact = {
     schemaVersion: 1,
     family,
@@ -242,7 +260,7 @@ async function prepare(
     entries: [
       {
         targetId: target,
-        attemptKeyFingerprint: sha(JSON.stringify([account, family, { id: target, kind: "seller" }, batch])),
+        attemptKeyFingerprint: sha(JSON.stringify([account, family, { id: target, kind: of }, batch])),
         requestHash: hash,
         outcome,
         version: 0,
@@ -440,38 +458,63 @@ export async function settingsBroken(bench: Bench) {
   await compare.same("a limit with nothing wrong", 200, ask);
 
   const store = (side: Side) => createPostgresEventStore({ pool: databases.on(side, context) });
-  const head = async (side: Side) => {
-    const sql = "SELECT current_version::int AS version FROM event_store_streams WHERE stream_id = $1";
-    return (await databases.on(side, context).query<{ version: number }>(sql, [streams.limit])).rows[0]!.version;
-  };
-  const versions = { typescript: await head("typescript"), native: await head("native") };
-  const beside = (client: PgPoolClient, side: Side) =>
-    store(side).appendToStreamsInTransaction(client, [
+  /** Another change of the stream, which says once more what its last event said. */
+  const beside = (stream: string) => async (client: PgPoolClient, side: Side) => {
+    const sql = `SELECT stream_version::int AS version, event_type AS kind, payload FROM event_store_events
+      WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1`;
+    type Last = Readonly<{ version: number; kind: string; payload: Row }>;
+    const { version, kind, payload } = (await databases.on(side, context).query<Last>(sql, [stream])).rows[0]!;
+    return store(side).appendToStreamsInTransaction(client, [
       {
-        streamId: streams.limit,
-        expectedVersion: versions[side],
+        streamId: stream,
+        expectedVersion: version,
         context: contextOf(accounts[seller]),
-        events: [{ eventType: `${limit}.cleared`, payload: { accountId: accounts[seller] } }],
+        events: [{ eventType: kind, payload }],
       } as unknown as Parameters<ReturnType<typeof store>["appendToStreamsInTransaction"]>[1][number],
     ]);
+  };
   const row = (client: PgPoolClient) =>
     client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streams.limit]);
-  for (const [name, hold, status] of [
-    ["behind somebody else", beside, 500],
-    ["that waits for a moment", row, 200],
-  ] as const) {
-    await held.blocking(
+  const blocked = (hold: (client: PgPoolClient, side: Side) => Promise<unknown>, asking: () => Promise<unknown>) =>
+    held.blocking(
       bench,
       hold,
       async (release) => {
-        const asked = compare.same(`a limit ${name}`, status, post(bench, capacity, named({ maxOpenOrders: 6 })));
+        const asked = asking();
         await held.waiting(bench, context);
         await release();
         await asked;
       },
       context,
     );
+  await blocked(row, () =>
+    compare.same("a limit that waits for a moment", 200, post(bench, capacity, named({ maxOpenOrders: 6 }))),
+  );
+  await align(bench);
+  // Whoever is overtaken is told so, nothing of it is stored, and the same request can be sent again.
+  const [five, plan, gone, home] = [
+    () => post(bench, capacity, named({ maxOpenOrders: 5 })),
+    () => post(bench, window, planned()),
+    () => post(bench, leave, named({ reasonCategory: "travel" })),
+    () => post(bench, back, named()),
+  ];
+  for (const [name, stream, before, ask] of [
+    ["a limit", streams.limit, five, post(bench, capacity, named({ maxOpenOrders: 6 }))],
+    ["no limit", streams.limit, five, drop(bench, capacity)],
+    ["time away", streams.away, plan, gone()],
+    ["a return", streams.away, gone, home()],
+    ["a window", streams.away, home, plan()],
+    ["no window", streams.away, plan, drop(bench, window)],
+  ] as const) {
+    await fresh(bench);
+    await compare.same(`before ${name}`, 200, before());
+    await storing(bench, `${name} behind somebody else`, 1, () =>
+      blocked(beside(stream), () =>
+        refused(bench, `${name} behind somebody else`, "listing_changed", ask, { status: 409 }),
+      ),
+    );
     await align(bench);
+    await compare.same(`${name}, sent again`, 200, ask);
   }
 
   const done = 200;
@@ -524,7 +567,7 @@ export async function settingRaces(bench: Bench) {
       bench.compare.note(name, new Set(answers.map(({ text }) => text)).size === 1 ? null : "is told as many");
     }
     const limits = strikes.times((n) => post(bench, capacity, named({ maxOpenOrders: 100 + n })));
-    await strikes.crowd(bench, "many limits", [200, 500], limits, (done) => done);
+    await strikes.crowd(bench, "many limits", [200, 409], limits, (done) => done);
   }
   await strikes.gaps(bench, 1);
   await bench.sync();

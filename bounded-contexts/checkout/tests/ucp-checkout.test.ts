@@ -444,6 +444,7 @@ describe("UCP state lifecycle AC2 and expiry AC6", () => {
       payment_id: "pay_1",
       amount: "20.00",
       currency_code: "usd",
+      marketplace_checkout_fee_amount: "0.11",
       status: "pending-confirmation",
     });
     expect(await f.restHandlers.get_checkout(input())).toMatchObject({ status: "requires_escalation" });
@@ -452,6 +453,7 @@ describe("UCP state lifecycle AC2 and expiry AC6", () => {
       payment_id: "pay_1",
       amount: "20.00",
       currency_code: "usd",
+      marketplace_checkout_fee_amount: "0.11",
       status: "captured",
     });
     expect(await f.restHandlers.get_checkout(input())).toMatchObject({ status: "complete_in_progress" });

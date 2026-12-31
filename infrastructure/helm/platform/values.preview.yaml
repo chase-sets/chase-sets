@@ -26,7 +26,7 @@ components:
           cpu: "1"
           memory: "128Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,discovery,notifications,ordering,payments,settlement"
+        PLATFORM_API_NATIVE_CONTEXTS: "channels,checkout,collections,discovery,notifications,ordering,payments,settlement"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -52,11 +52,14 @@ components:
         - "VOYAGE_API_KEY"
         - "DATABASE_URL_AUTH"
         - "DATABASE_URL_CATALOG"
+        - "DATABASE_URL_CHANNELS"
         - "DATABASE_URL_CHECKOUT"
         - "DATABASE_URL_COLLECTIONS"
         - "DATABASE_URL_COMMERCIAL_TERMS"
         - "DATABASE_URL_DISCOVERY"
+        - "DATABASE_URL_FULFILLMENT"
         - "DATABASE_URL_IDENTITY"
+        - "DATABASE_URL_INVENTORY"
         - "DATABASE_URL_MARKETPLACE"
         - "DATABASE_URL_NOTIFICATIONS"
         - "DATABASE_URL_ORDERING"

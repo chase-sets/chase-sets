@@ -283,7 +283,7 @@ fn the_typescript_is_the_one_this_follows() {
             SUMMARIES,
             "export async function getCheckoutPaymentSummary(",
             "",
-            0x2810_af04_44f3_2f98,
+            0xd7b2_ed86_3c75_108e,
         ),
         (
             CONFIRMATIONS,

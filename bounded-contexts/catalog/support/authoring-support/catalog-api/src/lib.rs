@@ -1,21 +1,31 @@
 //! The routes operators author the Catalog's Dimensions, Fields, Components, Blueprints, Categories,
 //! items, display templates, reference data and product contents with, those they decide about other
-//! names and mappings with, and those they follow the Catalog's sets and bulk changes with, for the platform API's native host. README.md
-//! lists them and the database access they need.
+//! names and mappings with, those they give products their sizes with, and those they follow the
+//! Catalog's sets and bulk changes with, for the platform API's native host. README.md lists them and
+//! the database access they need.
 
 mod acceptance;
 mod aliases;
+mod attention;
 mod authored;
+mod batches;
 mod blueprints;
 mod bulk;
+mod candidate;
 mod categories;
 mod command;
 mod components;
 mod contents;
+pub mod counts;
+mod coverage;
 pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+mod impact;
+mod import_changes;
+mod import_unit;
+mod imports;
 #[cfg(test)]
 mod incumbent_tests;
 mod item;
@@ -24,12 +34,28 @@ mod jobs;
 mod keys;
 mod lines;
 mod mappings;
+mod measure_impact;
+mod measure_sent;
+mod measures;
+mod observation;
+mod observations;
 mod order;
+mod profile;
+mod profile_edit;
+mod profile_rules;
+mod profile_sections;
+mod profiles;
 mod publishing;
+mod queue;
 mod references;
 mod repointing;
+mod review_jobs;
+mod reviewing;
 mod reviews;
+mod revised;
 mod routes;
+mod schedule;
+mod scope_states;
 mod scopes;
 mod sent;
 mod structure;
@@ -38,14 +64,18 @@ mod templates;
 mod text;
 mod uses;
 
+pub use review_jobs::{BOUND, SEND_WINDOW};
 pub use routes::CONTEXT;
 
 /// What a job of Catalog that writes items and reference data without a request decides with.
 pub mod decisions {
     pub use crate::{
         Refused,
+        candidate::{joined, member},
         command::{Event, Record},
+        counts,
         item::{About, Command, Fallback, Item, Key},
+        observation::{Unread, status},
         order::{compare, sorted_unique},
         references::{record_created, type_created},
         text::{locale, localized},

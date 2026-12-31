@@ -1,5 +1,5 @@
-//! What the listing search says of a card whose details the Inventory API left out
-//! (`domain/offer-details.ts`).
+//! What the listing search says of a card whose details or quantity the Inventory API left
+//! out (`domain/offer-details.ts`).
 use crate::{
     census::{Census, Graded, Item},
     condition,
@@ -26,13 +26,15 @@ pub fn described(
         })
         .collect();
     let describe = |read: Observed| {
+        let item = found
+            .get(read.offer.listing_id.as_str())
+            .filter(|item| item.variation.as_ref() == Some(&read.offer.variation))
+            .copied();
+        let read = counted(read, item);
         if !read.undescribed {
             return read;
         }
-        let item = found
-            .get(read.offer.listing_id.as_str())
-            .filter(|item| item.variation.as_ref() == Some(&read.offer.variation));
-        let completed = complete(&read, item.copied());
+        let completed = complete(&read, item);
         // The seller confirmed a managed listing with its details, so a search that did not
         // run, or no longer has it, stops no update of its price or stock.
         let managed = || {
@@ -48,6 +50,27 @@ pub fn described(
         read.settled()
     };
     offers.into_iter().map(describe).collect()
+}
+
+/// Gives an offer without any quantity the one the listing search shows, only when that says
+/// that one is left (`counted`). It never comes from the stock here, and never replaces one
+/// that is there and can't be read.
+fn counted(mut read: Observed, item: Option<&Item>) -> Observed {
+    let Some(item) = item.filter(|item| item.quantity == Some(1)) else {
+        return read;
+    };
+    // One certificate names one card. Unless eBay counts no sale of it, the search may be behind.
+    let numbered = item.certificate.is_some() || read.offer.certificate.is_some();
+    let sold = numbered && read.sold != Some(0);
+    let is = |blocker| read.blockers.contains(&blocker);
+    let over = is(Blocker::Ended) || is(Blocker::Inactive);
+    if read.unknown_quantity.is_none() || sold || over || !is(Blocker::QuantityMissing) {
+        return read;
+    }
+    read.unknown_quantity = None;
+    read.offer.quantity = Some(1);
+    read.blockers.retain(|it| *it != Blocker::QuantityMissing);
+    read.settled()
 }
 
 fn complete(read: &Observed, item: Option<&Item>) -> Observed {

@@ -535,7 +535,10 @@ eBay's error numbers, never a listing, a price or a token:
 - `facts of a seller's eBay listings are missing`: the check went on. `listings` is how many live
   listings can't be managed because a fact is missing or unclear, `missing` names each fact with its
   count, and `search` says whether the listing search finished. The seller reads the reason beside the
-  listing.
+  listing. When a quantity is not known, `quantities` says for the offer and the item whether it was
+  absent or unreadable, and why the listing search's number was not used, again with a count.
+  `availabilityDistributions` or `allocationByFormat` is added when the item had one; Chase Sets reads
+  neither.
 - `a move to eBay's Inventory API could not be confirmed`: the part of eBay's answer that left the
   outcome open.
 - `a move eBay answered could not be recorded`: eBay answered, and saving that answer failed.
@@ -547,7 +550,14 @@ that as no offer, except for a listing that is already linked here: then it stop
 A listing made elsewhere and moved can come back from the Inventory API without some of its facts:
 
 - **Quantity.** eBay may leave it out of the offer when the item has one of its own. The check then
-  takes the item's, and the smaller one when both are there, as eBay does.
+  takes the item's, and the smaller one when both are there, as eBay does. eBay documents that a move
+  copies the quantity to both, but on 2026-12-31 one of three moved listings came back without a usable
+  one. When both are absent, the check takes the listing search's number for the same listing number and
+  custom label, only when it is exactly 1, the listing is active and, for a graded card, eBay says
+  that none has sold (`soldQuantity` 0; the log has `sold unknown` when eBay leaves it out). The first
+  change after the seller lets Chase Sets manage it then sets the quantity in both places. In every other case the listing stays on eBay unmanaged, the stored result has the reason
+  `quantity-missing` (both absent) or `quantity` (there, but unreadable), and the page doesn't send the
+  seller to Seller Hub, which already showed 1 for that listing.
 - **Condition, grader, grade and certificate number.** Where the item lacks them, the check takes them
   from its own listing search, for the same listing number and custom label. What the item does say
   always stands. If the two differ, or the search did not finish, the listing can't be linked.
@@ -698,6 +708,12 @@ To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runt
 serves the API and the worker, so one release turns off both. A switch takes effect when its process restarts:
 sellers no longer see the page, and no photo is read once no worker with the old value runs. A request that waits
 stays, and goes on if the switch is turned on again.
+
+A slab added on its own with **Add to inventory** has no row in the list. It is offered when the seller's last list
+of slabs names its eBay listing, and exactly one listing here has the same grading company and certificate number, is
+a draft and has the same grade. If one is missing, check these on its draft and that the seller has read a list since.
+Photos can be asked for while that list is less than an hour old. An older worker removes the requests of such cards,
+finished ones too, so after a release or a rollback the seller may have to ask again. Photos already in a draft stay.
 
 A graded card can be published with two photos since that release: the front and the back of the slab. This does
 not depend on the switch. A stored Listing Evidence Policy decides instead of the built-in one, and production

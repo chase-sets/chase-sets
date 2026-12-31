@@ -1738,9 +1738,10 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 /// started with other details.
 ///
 /// Pay now with a card the page took (a `confirmationTokenId`): `chk_3ds`'s issuer asks for 3-D
-/// Secure, `chk_declined`'s card is declined, and `chk_startlost`'s Payments cannot tell whether
-/// it started (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a
-/// session's payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
+/// Secure, `chk_declined`'s card is declined, `chk_notsent`'s payment is refused without a reason
+/// (`payment_creation_rejected`), and `chk_startlost`'s Payments cannot tell whether it started
+/// (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a session's
+/// payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
 /// Pay now went and `chk_ordered_paid`; `chk_ordered_unsure` cannot tell; any other has none.
 ///
 /// `chk_cart_2x1` was started from a cart of two and one (`cart_version`): once the cart holds
@@ -2021,6 +2022,9 @@ fn checkout_sessions(
             json!({ "payment_id": "pay_1", "payment_authentication_url": "https://hooks.stripe.com/3d_secure_2/authenticate/pay_1" }),
         ),
         "confirm" if id == "chk_declined" => refusal(StatusCode::BAD_REQUEST, "payment_declined", "Your card was declined."),
+        "confirm" if id == "chk_notsent" => {
+            refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected.")
+        }
         "confirm" if id == "chk_startlost" => refusal(StatusCode::CONFLICT, "payment_start_ambiguous", "Payment is in progress."),
         // Confirm made the order, but Payments could not see it yet (Checkout's 409 with the
         // metadata of the writes it made, `paymentStartPendingFromMissingOrder`).
@@ -2373,7 +2377,9 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             })));
         }
         // Paid, then the money went back or the buyer's bank opened a dispute.
-        "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
+        // `pay_dispute_won`'s and `pay_dispute_lost`'s have ended. Payments names the dispute's last
+        // report, so only their first order knows when it opened.
+        "pay_refunded" | "pay_part_refunded" | "pay_disputed" | "pay_dispute_won" | "pay_dispute_lost" => {
             payment["processor_client_secret"] = json!(null);
             payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
             let mut events = vec![
@@ -2381,15 +2387,24 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 ("payment-fraud-review-opened", "2026-10-28T17:04:30.000Z"),
                 ("payment-captured", "2026-10-28T17:05:00.000Z"),
             ];
-            if id == "pay_disputed" {
+            if let Some(ended) = id.strip_prefix("pay_disput") {
                 payment["status"] = json!("disputed");
                 payment["disputed_at"] = json!("2026-11-02T17:00:00.000Z");
+                payment["dispute_state"] = json!("open");
+                if let Some(ended) = ended.strip_prefix("e_") {
+                    payment["dispute_state"] = json!(ended);
+                    payment["disputed_at"] = json!("2026-11-20T17:00:00.000Z");
+                    payment["dispute_ended_at"] = json!("2026-11-20T17:00:00.000Z");
+                    payment["order_ids"] = json!([format!("ord_dispute_{ended}"), "ord_pay"]);
+                }
             } else {
                 let full = id == "pay_refunded";
                 payment["status"] = json!(if full { "refunded" } else { "partially-refunded" });
                 payment["refunded_amount"] = json!(if full { "638.83" } else { "20.00" });
                 payment["refunded_at"] = json!("2026-11-01T17:00:00.000Z");
-                events.push(("payment-refunded", "2026-11-01T17:00:00.000Z"));
+                // Reported when it was made and again when it changed, in one minute.
+                events.push(("payment-refunded", "2026-11-01T17:00:04.000Z"));
+                events.push(("payment-refunded", "2026-11-01T17:00:09.000Z"));
             }
             payment["provider_events"] = events
                 .into_iter()
@@ -12395,15 +12410,19 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         let offset: u64 = query.get("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
         let session = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or_default();
         let none = session.contains("chase_sets_session=first_sale");
+        let disputed = |mut card: Value, state: &str| {
+            card["payment_dispute_state"] = state.into();
+            card
+        };
         let items = match side {
             _ if none => Vec::new(),
             "buyer" => vec![
                 order("ord_open", "pending-payment", Some("payment-pending")),
                 order("ord_paying", "pending-payment", Some("payment-unresolved")),
-                order("ord_packed", "cancelled", Some("already-cancelled")),
+                disputed(order("ord_packed", "cancelled", Some("already-cancelled")), "open"),
             ],
             _ if offset > 0 => Vec::new(),
-            _ => vec![order("ord_sold", "ready-for-fulfillment", Some("fulfillment-started"))],
+            _ => vec![disputed(order("ord_sold", "ready-for-fulfillment", Some("fulfillment-started")), "lost")],
         };
         let total = match side {
             _ if none => 0,
@@ -12476,6 +12495,21 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_unread" => return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         "ord_free" | "ord_free_pair" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_held" => order(rest, "pending-reservation", None),
+        // `ord_dispute_<state>` is paid and its payment disputed; `..._done` is cancelled too.
+        _ if rest.starts_with("ord_dispute_") => {
+            let state = rest.trim_start_matches("ord_dispute_").trim_end_matches("_done");
+            let mut disputed = if rest.ends_with("_done") {
+                order(rest, "cancelled", Some("already-cancelled"))
+            } else {
+                order(rest, "ready-for-fulfillment", None)
+            };
+            disputed["payment_dispute_state"] = state.into();
+            disputed["payment_dispute_opened_at"] = "2026-11-02T17:00:00.000Z".into();
+            if matches!(state, "won" | "lost") {
+                disputed["payment_dispute_ended_at"] = "2026-11-20T17:00:00.000Z".into();
+            }
+            disputed
+        }
         "ord_paid" => {
             let mut paid = order(rest, "ready-for-fulfillment", None);
             paid["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
@@ -13166,6 +13200,52 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     let (status, _, _) = pilot.send(get("/account/purchases/ord_gone", Some("shopper"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
+    let pilot = Pilot::new().await;
+    for (order, buyer, seller) in [
+        ("inquiry", "Your order goes on as usual. Any refund from us waits", "You can still ship."),
+        ("open", "Your bank decides how the dispute ends.", "don’t ship it yet."),
+        ("won", "Your bank closed it without returning the money.", "you can now."),
+        ("lost", "returned the disputed amount.", "don’t ship it."),
+        ("inquiry_done", "Any refund from us waits", "Any refund to the buyer waits until the bank has closed"),
+        ("open_done", "Any refund from us waits until then.", "Any refund to the buyer waits until the bank has decided."),
+        ("won_done", "Your bank closed it without returning the money.", "without returning the money to the buyer."),
+        ("lost_done", "returned the disputed amount.", "The bank returned the money to the buyer. "),
+    ] {
+        let day = if order.starts_with('w') || order.starts_with('l') { "Ended Nov 20, 2026." } else { "Opened Nov 2, 2026." };
+        for (side, session, words) in [("purchases", "shopper", buyer), ("sales", "merchant", seller)] {
+            let (status, _, html) = pilot.send(get(&format!("/account/{side}/ord_dispute_{order}"), Some(session))).await;
+            assert_eq!(status, StatusCode::OK, "{side} {order}: {html}");
+            let page = text(&html);
+            assert_eq!(page.matches(words).count(), 1, "{side} {order}: {page}");
+            assert!(page.contains(day), "{side} {order}: {page}");
+            // Nothing is left to ship on a cancelled sale, so it says nothing about shipping it.
+            assert!(!order.ends_with("_done") || !page.contains("haven’t shipped this order"), "{side} {order}: {page}");
+            // Money the bank gave back is not on its way to the seller.
+            let lost = side == "sales" && order == "lost";
+            assert_eq!(page.contains("You don’t get this amount"), lost, "{side} {order}: {page}");
+            assert!(!lost || !page.contains("This went to your balance as pending"), "{side} {order}: {page}");
+        }
+        // While the money may not come back, the page doesn't open with packing the order.
+        let (_, _, html) = pilot.send(get(&format!("/account/sales/ord_dispute_{order}"), Some("merchant"))).await;
+        let now = html.split_once(r#"id="order-now""#).unwrap().1.split_once("</h2>").unwrap().0;
+        assert_eq!(
+            now.contains("This payment is disputed") || now.contains("The dispute was lost"),
+            matches!(order, "open" | "lost"),
+            "{order}: {now}"
+        );
+    }
+    let (_, _, html) = pilot.send(get("/account/sales/ord_new", Some("merchant"))).await;
+    // Only the sentence on when the money can be paid out names one.
+    assert_eq!(text(&html).matches("dispute").count(), 1, "{html}");
+    // The lists name the ones that need a look.
+    for (list, session, badge) in [("purchases", "shopper", "Payment disputed"), ("sales", "merchant", "Dispute lost")] {
+        let (_, _, html) = pilot.send(get(&format!("/account/{list}"), Some(session))).await;
+        assert_eq!(text(&html).matches(badge).count(), 1, "{list}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -17497,6 +17577,9 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         ("GET", "/api/marketplace/items/suggest") => Some(match query {
             q if q.contains("q=broken") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             "q=ponyta%2060" => Json(json!({ "items": [{ "catalogItemId": "cat_slab", "title": "Ponyta", "subtitle": "Base Set #60", "slug": "ponyta-base-60", "category": "singles" }], "count": 1 })).into_response(),
+            // One number in two sets: the nearer search finds a card whose name the title has only in part.
+            "q=rowlet%20TG05" => Json(json!({ "items": [{ "catalogItemId": "cat_near", "title": "Alolan Rowlet", "subtitle": "Lost Origin Trainer Gallery #TG05", "slug": "near", "category": "singles" }], "count": 1 })).into_response(),
+            "q=hisuian%20TG05" => Json(json!({ "items": [{ "catalogItemId": "cat_whole", "title": "Hisuian Rowlet", "subtitle": "Astral Radiance Trainer Gallery #TG05", "slug": "whole", "category": "singles" }], "count": 1 })).into_response(),
             q if q.contains("q=twilight") => Json(json!({ "items": [{ "catalogItemId": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "slug": "twilight-masquerade-etb", "category": "sealed" }], "count": 1 })).into_response(),
             // One card's two printings, one the catalog has no set for, and one whose subtitle says it.
             q if q.contains("q=slime") => Json(json!({ "items": [
@@ -21360,7 +21443,7 @@ fn policy_preview(terms: &Value) -> Value {
 /// `bop_ended` stopped, for the addresses that open them; `bop_far` is active over it and `off_far`,
 /// which no list reaches. The lists are read with `off_open` at version 3, except `offers_dark`'s,
 /// which fail (503). A new policy's create answers its draft at 1 and its preview (`policy_preview`),
-/// unless the adjustment is -25% (`stale_preview`); `bop_new1` reads as that draft at 2, over
+/// unless the adjustment is -25% (`stale_preview`) or -24% (more offers than fit); `bop_new1` reads as that draft at 2, over
 /// `off_open` at -2% capped at 18.00. Authorize makes it active at 3, and Pause on `bop_live`
 /// answers it paused at 4. Stop on `bop_lost` and `bop_dark` has no answer (502): `bop_lost`'s
 /// attempt is found committed at 9, where the policy reads stopped, and `bop_dark`'s is not found.
@@ -21432,6 +21515,9 @@ fn offer_policies(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 "CreateBuyerOfferPolicy" => Json(offer_policy(id, "draft", 1, None, None)).into_response(),
                 "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2500 => {
                     refusal(StatusCode::CONFLICT, "stale_preview", "The preview is stale.")
+                }
+                "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2400 => {
+                    refusal(StatusCode::BAD_REQUEST, "validation_failed", "Too many offers.")
                 }
                 "PreviewBuyerOfferPolicy" => {
                     Json(offer_policy(id, "draft", 2, None, Some(policy_preview(&sent["terms"])))).into_response()
@@ -21603,6 +21689,11 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("The offer or its Market Price changed while you were looking."), "{html}");
     assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="25""#), "{html}");
+    // More offers than fit one policy: said so, and the choice kept to be made smaller.
+    let (status, _, html) = pilot.send(post(here, "trader", &preview("24"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("too many offers for one automatic price, so nothing was changed."), "{html}");
+    assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="24""#), "{html}");
     // More than 25% below is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
     let (status, _, html) = pilot.send(post(here, "trader", &preview("30"), false)).await;
@@ -26379,6 +26470,15 @@ async fn pay_now_with_a_new_card_goes_to_the_issuers_check_or_says_it_was_declin
     let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_declined", "payer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Your card was declined."), "{html}");
+
+    // Payments refused to make the payment and gave no reason a buyer can use: the page says what
+    // that means for them, and takes a card again.
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_notsent", "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Your payment didn’t go through and nothing was charged."), "{html}");
+    assert!(!words.contains("Payment creation was rejected"), "{html}");
+    assert!(html.contains("card-entry-part"), "{html}");
 }
 
 #[tokio::test]
@@ -26712,6 +26812,18 @@ async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
             None,
             "Payment disputed",
         ),
+        (
+            "pay_dispute_won",
+            "The dispute has ended Your bank closed it without returning the money.",
+            None,
+            "The dispute has ended Nov 20, 2026",
+        ),
+        (
+            "pay_dispute_lost",
+            "Your bank returned the money It decided the dispute for you and returned the disputed amount.",
+            None,
+            "The dispute has ended Nov 20, 2026",
+        ),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/payments/{id}"), Some("payer"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
@@ -26728,6 +26840,10 @@ async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
             history.find(step).unwrap()
         });
         assert!(at.is_sorted(), "{id}: {history}");
+        // A dispute opened once, however often the provider reported it.
+        if id.starts_with("pay_disput") {
+            assert_eq!(history.matches("Payment disputed Nov 2, 2026").count(), 1, "{id}: {history}");
+        }
         assert!(!page.contains("fraud"), "a fraud review is not the buyer's to read: {id}: {page}");
     }
 }
@@ -35939,7 +36055,11 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(
             Json(json!({
                 "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
-                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows,
+                "legacy":{"census":"complete","adoptable":0,"rows":[
+                    {"title":"Unmoved two","quantity":2,"priceUsd":"8.00","certificate":"888","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null},
+                    {"title":"Unmoved unsaid","quantity":null,"priceUsd":"8.00","certificate":"889","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null}
+                ]}
             }))
             .into_response(),
         );
@@ -38421,7 +38541,7 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
 }
 
 /// Why Channels says that a listing it read can't be managed, and what the seller reads for it.
-const UNMANAGED: [(&str, &str); 16] = [
+const UNMANAGED: [(&str, &str); 17] = [
     ("format", "Chase Sets can only manage fixed-price listings."),
     ("marketplace", "Listed on another eBay site."),
     ("on-hold", "eBay is reviewing this listing."),
@@ -38429,7 +38549,8 @@ const UNMANAGED: [(&str, &str); 16] = [
     ("ended", "This listing isn’t active on eBay."),
     ("inactive", "This listing isn’t active on eBay."),
     ("price", "Give it a fixed price in US dollars"),
-    ("quantity", "Set the quantity available in Seller Hub"),
+    ("quantity", "eBay hasn’t told us how many are left. Check again in a few minutes. If this stays, contact support."),
+    ("quantity-missing", "eBay hasn’t told us how many are left."),
     ("copies", "Set the quantity available in Seller Hub"),
     ("sold-out", "Set the quantity available in Seller Hub"),
     ("grader", "Add the grader, grade and certificate number"),
@@ -38455,6 +38576,11 @@ async fn an_ebay_listing_that_cannot_be_managed_says_why() {
         assert!(words[from..at].contains(said), "{why}: {}", &words[from..at]);
         from = at + title.len();
     }
+    // One still outside the Inventory API can be corrected in Seller Hub, unless eBay gives no number for it either.
+    let (two, unsaid) = words[from..].split_once("Unmoved unsaid").unwrap_or_else(|| panic!("{words}"));
+    let (_, two) = two.split_once("Unmoved two").unwrap_or_else(|| panic!("{words}"));
+    assert!(two.contains("Set the quantity available in Seller Hub"), "{two}");
+    assert!(unsaid.contains("eBay hasn’t told us how many are left.") && !unsaid.contains("Set the quantity"), "{unsaid}");
 }
 
 #[tokio::test]
@@ -38563,8 +38689,8 @@ fn ebay_stock(id: &str, body: &str) -> Response {
 }
 
 /// The photos of a connection's cards from eBay. `ebay_legacy` does not offer them and `ebay_down` cannot be read.
-/// `ebay_photos_none` has no card, `ebay_photos_waiting` one on its way and `ebay_photos_one` one to name; any other
-/// has every kind, on two pages. A body naming `gone`, `barred` or `lost` is refused, has no access or gets no
+/// `ebay_photos_none` has no card, `ebay_photos_waiting` one on its way, `ebay_photos_one` one to name and
+/// `ebay_photos_old` three to get, one of them from an old list, and one from it that lacks a photo; any other has every kind, on two pages. A body naming `gone`, `barred` or `lost` is refused, has no access or gets no
 /// answer.
 fn ebay_photos(id: &str, body: &str, query: &str) -> Response {
     let refused = |code: &str| (StatusCode::CONFLICT, Json(json!({"error":{"code":code}}))).into_response();
@@ -38596,6 +38722,16 @@ fn ebay_photos(id: &str, body: &str, query: &str) -> Response {
         "ebay_photos_none" => vec![],
         "ebay_photos_waiting" => vec![waiting],
         "ebay_photos_one" => vec![first],
+        "ebay_photos_old" => {
+            let mut cards =
+                ["n", "m", "o"].map(|listing| card(listing, "none", Value::Null, draft(true, false, vec![]))).to_vec();
+            cards[2]["listOld"] = json!(true);
+            let mut lacking = first;
+            lacking["listOld"] = json!(true);
+            lacking["missed"] = json!([{"position":3,"reason":"unavailable"}]);
+            cards.push(lacking);
+            cards
+        }
         _ => {
             let named = vec![photo("b1", json!("back")), photo("b2", json!("front")), photo("b3", Value::Null)];
             let mut second = card("b", "done", Value::Null, draft(true, false, named));
@@ -38849,6 +38985,15 @@ async fn ebay_photos_show_what_each_card_has_and_what_it_still_needs() {
         assert_eq!(status, StatusCode::OK, "{html}");
         assert!(text(&html).contains(expected) && !html.contains(r#"name="bring""#), "{id}: {html}");
     }
+    // A card from an old list says what to do first, and holds the others up in nothing.
+    let old = "/account/channels/ebay/ebay_photos_old";
+    let (_, _, html) = pilot.send(get(&format!("{old}/photos"), Some("slab_lister"))).await;
+    assert!(text(&html).contains("Get the photos of all 2 cards"), "{html}");
+    assert_eq!(html.matches(r#"name="bring""#).count(), 4, "both cards, together and alone: {html}");
+    assert!(!html.contains(r#"name="bring" value="o""#) && !html.contains(r#"name="bring" value="a""#), "{html}");
+    assert!(text(&html).contains("To get its photos, read") && text(&html).contains("To get more photos, read"), "{html}");
+    let stock = format!("{old}/stock");
+    assert_eq!(hrefs(&html, "Read my eBay listings again"), [stock.as_str(), stock.as_str()], "{html}");
     // A single card starts ticked: saving it is the seller's word.
     let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_photos_one/photos", Some("slab_lister"))).await;
     assert_eq!(photos_chosen(&html), ["front.a=a1", "back.a=a2", "listing=a"], "{html}");
@@ -39116,6 +39261,15 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     assert!(html.contains(r#"name="choose" value="cat_slab""#) && text(&html).contains(PONYTA), "{html}");
     let hidden = |html: &str, name: &str, value: &str| html.contains(&format!(r#"type="hidden" name="{name}" value="{value}""#));
     assert!(hidden(&html, "listingTitle", PONYTA) && hidden(&html, "certificationNumber", "14800123"), "{html}");
+
+    // A whole name comes before part of one, whichever search finds it; without one, part is offered.
+    let new = |title: &str| links[0].replace("Ponyta%2060%2F102", title);
+    assert_ne!(new("x"), links[0]);
+    for (title, choice) in [("Hisuian%20Rowlet%20TG05%2FTG30", "cat_whole"), ("Rowlet%20TG05%2FTG30", "cat_near")] {
+        let (_, _, html) = pilot.send(get(&new(title), Some("slab_lister"))).await;
+        let offered: Vec<_> = html.split(r#"name="choose" value=""#).skip(1).filter_map(|rest| rest.split('"').next()).collect();
+        assert_eq!(offered, [choice], "{title}: {html}");
+    }
 
     // Chosen, with the company and grade its title says.
     let (_, _, html) = pilot.send(get(&format!("{}&choose=cat_slab", links[0]), Some("slab_lister"))).await;

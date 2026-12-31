@@ -117,6 +117,8 @@ pub enum Asked {
     Header(&'static str),
     /// This header is not there.
     NoHeader(&'static str),
+    /// The body is a form with files, as its content type says.
+    Multipart,
     /// The body is larger than so many bytes, or does not say how large it is.
     Larger(usize),
 }
@@ -127,6 +129,10 @@ impl Asked {
             Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
             Self::Header(name) => headers.contains_key(name),
             Self::NoHeader(name) => !headers.contains_key(name),
+            Self::Multipart => {
+                let kind = text_of(headers, "content-type");
+                kind.is_some_and(|kind| kind.contains("multipart/form-data"))
+            }
             Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
         }
     }
@@ -284,6 +290,8 @@ pub struct Acting {
     pub role_key: String,
     /// The caller's session, where they have one.
     pub session_id: Option<String>,
+    /// What the role grants once the caller's primary email is verified.
+    pub withheld: Vec<&'static str>,
     /// The grant an agent acts under: `agentGrant.grantId`.
     pub grant_id: Option<String>,
     /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
@@ -428,7 +436,7 @@ pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(values.map(latin1).collect::<Vec<_>>().join(", "))
 }
 
-/// A JSON answer, a file, or a stream.
+/// A JSON answer, a text, a file, or a stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     pub status: StatusCode,
@@ -446,6 +454,8 @@ enum Instead {
     Feed(feed::Attached),
     // One pointer, since an `Answer` is what many functions fail with and has to stay small.
     Written(Box<Box<str>>),
+    /// Words that are no JSON.
+    Plain(Box<Box<str>>),
     /// What the TypeScript API answers.
     Relayed,
 }
@@ -492,6 +502,30 @@ impl Answer {
 
     pub fn is_relayed(&self) -> bool {
         self.instead == Instead::Relayed
+    }
+
+    /// Words that are no JSON: `c.text`. Its `body` is null.
+    pub fn text(status: StatusCode, text: &str) -> Self {
+        Self {
+            instead: Instead::Plain(Box::new(text.into())),
+            ..Self::new(status, Value::Null)
+        }
+    }
+
+    /// Done, with nothing to tell.
+    pub fn no_content() -> Self {
+        Self::text(StatusCode::NO_CONTENT, "")
+    }
+
+    /// The words of one that is `text`.
+    pub fn take_plain(&mut self) -> Option<String> {
+        match std::mem::replace(&mut self.instead, Instead::Nothing) {
+            Instead::Plain(text) => Some((*text).into()),
+            other => {
+                self.instead = other;
+                None
+            }
+        }
     }
 
     pub fn file(file: File) -> Self {
@@ -701,6 +735,7 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: role.into(),
             session_id: session.map(str::to_owned),
+            withheld: Vec::new(),
             grant_id: None,
             signed_in_at: None,
             scopes: None,
@@ -720,6 +755,7 @@ mod tests {
                 membership_id: "mbr_1".into(),
                 role_key: "owner".into(),
                 session_id: Some("ses_1".into()),
+                withheld: Vec::new(),
                 grant_id: None,
                 signed_in_at: at.map(str::to_owned),
                 scopes: None,
@@ -782,6 +818,17 @@ mod tests {
             assert_eq!(is(Asked::Header(name), None), is_there, "{name}");
             assert_eq!(is(Asked::NoHeader(name), None), !is_there, "{name}");
         }
+        for (kind, is_form) in [
+            ("multipart/form-data; boundary=a", true),
+            ("application/json, multipart/form-data", true),
+            ("Multipart/Form-Data", false),
+            ("application/json", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", HeaderValue::from_static(kind));
+            assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
+        }
+        assert!(!is(Asked::Multipart, None));
     }
 
     #[test]

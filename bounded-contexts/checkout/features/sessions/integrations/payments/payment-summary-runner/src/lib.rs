@@ -59,8 +59,9 @@ pub const CREATE: &str = "INSERT INTO checkout_payment_summary_pages (
            status,
            created_at,
            updated_at,
-           last_stream_version
-         ) VALUES ($1, $2, $3, $4, $5, $6, 'pending-confirmation', $7, $7, $8)
+           last_stream_version,
+           marketplace_checkout_fee_amount
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'pending-confirmation', $7, $7, $8, $9)
          ON CONFLICT (payment_id) DO UPDATE
          SET buyer_account_id = EXCLUDED.buyer_account_id,
              order_ids = EXCLUDED.order_ids,
@@ -70,7 +71,8 @@ pub const CREATE: &str = "INSERT INTO checkout_payment_summary_pages (
              status = EXCLUDED.status,
              created_at = EXCLUDED.created_at,
              updated_at = EXCLUDED.updated_at,
-             last_stream_version = EXCLUDED.last_stream_version
+             last_stream_version = EXCLUDED.last_stream_version,
+             marketplace_checkout_fee_amount = EXCLUDED.marketplace_checkout_fee_amount
          WHERE checkout_payment_summary_pages.last_stream_version < EXCLUDED.last_stream_version";
 
 /// `updatePaymentStatus`: captured, failed, cancelled and disputed.
@@ -151,6 +153,7 @@ pub fn plan(kind: &str, data: &Value, version: i64) -> Result<Option<Statement>,
                 member("processorClientSecret")?,
                 member("createdAt")?,
                 version,
+                member("marketplaceCheckoutFeeAmount")?,
             ],
         }));
     }

@@ -123,6 +123,34 @@ pub fn of_return(row: &Row, party: Party, now: i64) -> Result<Option<Value>, Sto
     })))
 }
 
+/// `projectSupportReturnEnding`: the same for support, which can still do something about the refund.
+pub fn for_support(row: &Row, now: i64) -> Result<Option<Value>, Stop> {
+    let Some(mut ending) = of_return(row, Party::Buyer, now)? else {
+        return Ok(None);
+    };
+    let refund = row.get("resolution").and_then(|it| it.get("refundAmount"));
+    let newer = row.get("return_shipping");
+    let newer = newer.and_then(|it| it.get("newer_request"));
+    let action = if is_proposed(row) {
+        "finish-proposal"
+    } else if truthy(row.get("remedy")) {
+        "check-remedy"
+    } else if is(row.get("status"), "resolved")
+        && !truthy(row.get("remedy_approval"))
+        && truthy(refund)
+    {
+        // Before the newer request: a buyer who only asked about the refund can still get it from this
+        // case alone.
+        "propose-refund"
+    } else if truthy(newer) {
+        "see-newer-request"
+    } else {
+        "none"
+    };
+    ending["supportAction"] = json!(action);
+    Ok(Some(ending))
+}
+
 /// How far a remedy is.
 fn remedy_state(remedy: Js<'_>, party: Party) -> Result<&'static str, Stop> {
     let effects = list(member(remedy, "effects")?)?;

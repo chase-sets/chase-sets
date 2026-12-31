@@ -509,6 +509,7 @@
           "collections:collections-saved-list-valuation-projection",
           "marketplace:marketplace-managed-offer-reaction",
           "notifications:notifications-source-facts-outbox-projection",
+          "pricing:platform-policy-document-projection",
           "pricing:pricing-economics-overrides-projection",
           "pricing:pricing-forecast-ledger-projection",
           "pricing:pricing-repricing-evaluation-projection",
@@ -565,10 +566,10 @@
   },
   "migration": {
     "summary": {
-      "projectionCount": 218,
+      "projectionCount": 219,
       "statusCounts": [
         { "status": "push-enabled", "count": 164 },
-        { "status": "push-eligible", "count": 54 },
+        { "status": "push-eligible", "count": 55 },
         { "status": "disabled", "count": 0 },
         { "status": "opted-out", "count": 0 }
       ],
@@ -3013,6 +3014,19 @@
         "sourceContextCount": 1,
         "enabledSourceContextCount": 0,
         "sourceContextNames": ["fulfillment"],
+        "consumesDurableWakeIntents": false,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
+        "projectionKey": "pricing:platform-policy-document-projection",
+        "targetContextName": "pricing",
+        "projectionName": "platform-policy-document-projection",
+        "owner": "Pricing",
+        "status": "push-eligible",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 0,
+        "sourceContextNames": ["pricing"],
         "consumesDurableWakeIntents": false,
         "optOutReason": null,
         "optOutReviewBy": null

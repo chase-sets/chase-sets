@@ -95,6 +95,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "catalog-observation-bulk-review-status"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "catalog-source-observation-list"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "catalog-source-observation-run-status"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -189,14 +212,20 @@ dependencies = [
 name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
+ "catalog-observation-bulk-review-status",
+ "catalog-source-observation-list",
+ "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
+ "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
  "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-set-keys",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
+ "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",
@@ -262,6 +291,14 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-catalog-item-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-measure-resolution-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
@@ -388,6 +425,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -407,6 +456,7 @@ dependencies = [
  "chrono",
  "ryu-js",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
 ]

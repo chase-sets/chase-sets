@@ -613,8 +613,11 @@ async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<Deco
   const decoded = await sharp(body).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width: sourceWidth, height: sourceHeight, channels: sourceChannels } = decoded.info;
   const raw = { width: sourceWidth, height: sourceHeight, channels: sourceChannels };
-  for (const trim of [{ background: transparent, threshold: TRIM_THRESHOLD }, { threshold: TRIM_THRESHOLD }]) {
-    const { data, info } = await sharp(decoded.data, { raw }).trim(trim).raw().toBuffer({ resolveWithObject: true });
+  const padding = fillsItsFrame(decoded.data, raw) ? null : { background: transparent, threshold: TRIM_THRESHOLD };
+  for (const trim of [padding, { threshold: TRIM_THRESHOLD }]) {
+    const { data, info } = trim
+      ? await sharp(decoded.data, { raw }).trim(trim).raw().toBuffer({ resolveWithObject: true })
+      : decoded;
     const { width, height, channels } = info;
     const proportions = Math.min(width, height) / Math.max(width, height);
     if (proportions < CARD_PROPORTIONS.min || proportions > CARD_PROPORTIONS.max) continue;
@@ -622,6 +625,29 @@ async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<Deco
     return { pixels: data, width, height, channels };
   }
   return null;
+}
+
+/**
+ * Whether the middle of each edge is opaque, so that trimming transparent padding would cut nothing. The trim is
+ * the dearest step of a picture. It looks at the median of 3 x 3 pixels, so a block of that size has to be opaque.
+ */
+export function fillsItsFrame(
+  pixels: Uint8Array,
+  { width, height, channels }: Readonly<{ width: number; height: number; channels: number }>,
+): boolean {
+  if (width < 3 || height < 3) return false;
+  const middleX = Math.floor((width - 3) / 2);
+  const middleY = Math.floor((height - 3) / 2);
+  const opaque = ([left, top]: readonly [number, number]) =>
+    [0, 1, 2].every((y) => [0, 1, 2].every((x) => pixels[((top + y) * width + left + x + 1) * channels - 1] === 255));
+  return (
+    [
+      [middleX, 0],
+      [middleX, height - 3],
+      [0, middleY],
+      [width - 3, middleY],
+    ] as const
+  ).every(opaque);
 }
 
 /** Only ever lowers a pixel's alpha, so corners a picture already has stay as they are. */
