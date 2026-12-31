@@ -648,6 +648,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "Provider payload withheld; normalized facts and provenance are redaction-safe.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.reject": "Reject",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.reject.reason": "Reject reason",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.count": " ({value})",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.selected": "Observations selected: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.status": "{count} in review scope",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.table.changed": "Changed: {value}",

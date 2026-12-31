@@ -3224,6 +3224,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.reject": "Reject",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.reject.reason": "Reject reason",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.replay": "Replay",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.count": " ({value})",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.selected": "Observations selected: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.status": "{count} in review scope",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.status.all": "All",
