@@ -221,10 +221,8 @@ export async function asked(bench: Bench) {
     { parts: 1 },
   ])
     await refused(bench, `sheets with ${JSON.stringify(change)}`, 400, invalid, post(bench, { ...whole, ...change }));
-  for (const text of [
-    JSON.stringify(whole).replace("}", ',"part":1.0}'),
-    JSON.stringify(whole).replace("}", ',"part":1e0}'),
-  ])
+  const unclosed = JSON.stringify(whole).slice(0, -1);
+  for (const text of [`${unclosed},"part":1.0}`, `${unclosed},"part":1e0}`])
     await compare.same(`a sheet of ${text}`, 200, post(bench, text), { told: ({ bytes }) => laid(bytes) });
   await refused(bench, "sheets of nobody", 404, "not_found", post(bench, about("that nobody confirmed")));
   await confirmed(bench, "a stranger's", { boxes: { one: { orders: ["of a stranger"], ...filed("good") } } });
