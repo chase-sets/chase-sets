@@ -322,7 +322,9 @@ export async function runsThatFail(bench: Bench) {
     ["no work", before(units)],
   ] as const) {
     const undo = await Promise.all(sides.map((side) => trap(databases.on(side, "settlement"), true, write)));
-    await adds(bench, `a run that stores ${name}`, [0, 0, 0], () => compare.same(`a run that stores ${name}`, 500, ask));
+    await adds(bench, `a run that stores ${name}`, [0, 0, 0], () =>
+      compare.same(`a run that stores ${name}`, 500, ask),
+    );
     for (const drop of undo) await drop();
   }
   for (const [name, write, isStored, right] of [

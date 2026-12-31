@@ -244,7 +244,7 @@ export const doksWorkerPickerHostEnv = [
 //
 // Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
 // binding, and last the groups that queue notifications or work, or append events. Their censuses came back clean in
-// both environments by 2026-12-29.
+// both environments by 2026-12-30.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -456,6 +456,8 @@ export const doksProductionNativeProjectionGroups = [
   "buyer-instrument",
   "instrument-check",
   "offer-work",
+  // Shipping measures of an item's products, published once `catalog-item` has applied the item's fact.
+  "measure-publish",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -481,7 +483,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and ten more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and nine more. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -489,9 +491,8 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups.flatMap((group) =>
     group === "shipment-source" ? [group, "collision-case"] : group,
   ),
-  // Listings a seller's stock pauses and returns, shipping measures and repricing signals.
+  // Listings a seller's stock pauses and returns, and repricing signals.
   "inventory-supply",
-  "measure-publish",
   "repricing-signal",
   // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates, closed
   // accounts and sign-in emails. `listing-stock` waits for `inventory-supply`.
@@ -621,6 +622,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
+  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
@@ -633,7 +635,6 @@ export const nativeApiContexts = {
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  channels: ["fulfillment", "inventory", "ordering", "settlement"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
@@ -645,7 +646,6 @@ export const nativeApiStagingContexts = {
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
 // there before its entry here goes.
 export const nativeApiStagingExcept = [
-  "channels:writes",
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
