@@ -959,6 +959,12 @@ export function remainingRefundableAmountForOrders(
   );
 }
 
+/** Whether completed refunds alone have returned everything this order can be refunded. */
+export function isOrderRefundedInFull(state: PaymentState, orderId: OrderId): boolean {
+  const cap = moneyToCents(moneyForOrder(refundableCapsForState(state), orderId));
+  return cap > 0n && moneyToCents(moneyForOrder(state.refundedOrderAmounts, orderId)) >= cap;
+}
+
 function assertRefundOrdersBelongToPayment(state: PaymentState, orderIds: readonly OrderId[]) {
   for (const orderId of orderIds) {
     assert(state.orderIds.includes(orderId), "Refund order must belong to the payment.");

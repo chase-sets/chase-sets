@@ -22,6 +22,7 @@ import {
   type McpToolHandler,
   type McpToolHandlerInput,
 } from "./mcp";
+import { createMemoryPlatformIdempotencyStore } from "./idempotency";
 import {
   MCP_EXTENSION_TASKS,
   MCP_EXTENSION_UI,
@@ -2341,6 +2342,51 @@ describe("MCP runtime routes", () => {
     await expect(replay.json()).resolves.toEqual(toolErrorResponse("request_1", "provider timeout"));
     expect(handler).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["storage", "internal"] as const)(
+    "keeps the key when a call's outcome could not be recorded (%s failure)",
+    async (failure) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const clock = { now: Date.parse("2026-12-01T00:00:00Z") };
+      const memory = createMemoryPlatformIdempotencyStore({ now: () => clock.now });
+      const handler = vi.fn(async () => {
+        if (failure === "internal") throw new TypeError("synthetic failure after the change");
+        return { payoutId: "payout_1", status: "requested" };
+      });
+      const app = createActorApp(actor, {
+        idempotencyStore: {
+          ...memory,
+          complete: () => {
+            throw new Error("synthetic storage failure");
+          },
+        },
+        toolHandlers: { "settlement.request-payout": handler },
+      });
+      const call = async () => {
+        const request = createRequest("tools/call", {
+          name: "settlement.request-payout",
+          arguments: {
+            accountId: "account_1",
+            amount: "25.00",
+            reason: "Seller requested payout.",
+            idempotencyKey: "idem_unrecorded",
+            confirmationText: "Request Payout.",
+          },
+          confirmation: { confirmed: true, text: "Request Payout." },
+        });
+        const response = await app.request("/", { method: "POST", body: JSON.stringify(request) });
+        return JSON.stringify(await response.json());
+      };
+
+      const unknown = "The outcome of the call with this idempotency key is unknown.";
+      expect(await call()).toContain(failure === "internal" ? unknown : "payout_1");
+      expect(await call()).toContain("already in progress");
+      clock.now += 2 * 60_000;
+      expect(await call()).toContain(unknown);
+      expect(handler).toHaveBeenCalledTimes(1);
+      log.mockRestore();
+    },
+  );
 
   it("returns retry-later for a duplicate idempotent call while the first call is still pending", async () => {
     const started = createDeferred();

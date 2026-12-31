@@ -219,7 +219,7 @@ describe("Scrydex cache capture runner identity and reads", () => {
       { EXPECTED_SHA: "b".repeat(40) },
       { GITHUB_RUN_ID: "0" },
       { GITHUB_RUN_ATTEMPT: "" },
-      { CATALOG_STAGING_PROVIDER_UAT_SCOPE: "scope-sync-batch-preview-probe" },
+      { CATALOG_STAGING_PROVIDER_UAT_SCOPE: "full-game-preview" },
       { RUNNER_TEMP: "" },
     ]) {
       expect(() => captureRunnerIdentity(runnerEnv(patch)), JSON.stringify(patch)).toThrow(
