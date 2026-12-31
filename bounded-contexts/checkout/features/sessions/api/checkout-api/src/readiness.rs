@@ -420,7 +420,7 @@ pub struct Snapshot {
     pub included: Vec<String>,
     pub unresolved: usize,
     /// What would be cheaper, also where a caller is not told because its buyer has decided nothing.
-    cheaper: Value,
+    pub cheaper: Value,
 }
 
 impl Snapshot {
