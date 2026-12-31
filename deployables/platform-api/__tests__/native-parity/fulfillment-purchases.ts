@@ -33,21 +33,22 @@ const buyer: CallerName = "recovery";
 const seller = accounts.recovery;
 const [view, manage] = ["fulfillment.view", "fulfillment.manage"] as const;
 const [invalid, gone] = ["validation_failed", "selection_unavailable"] as const;
-const operations = "fulfillment_postage_label_operations";
+export const operations = "fulfillment_postage_label_operations";
 const corrections = "fulfillment_channel_ship_to_corrections";
 const doors = ["back", "front"] as const;
 const streamOf = (name: string) => `fulfillment.channel-postage-batch-${batchOf(name)}`;
 
 type Batch = Readonly<{ packages: readonly Readonly<{ state: string }>[] }>;
-type Acts = Readonly<Partial<Record<Act, number>>>;
+export type Acts = Readonly<Partial<Record<Act, number>>>;
 /** What a label takes: a shipment, a look at it, and the sale. */
-const sale = (count: number): Acts => ({ rate: count, look: count, buy: count });
+export const sale = (count: number): Acts => ({ rate: count, look: count, buy: count });
 
-const post = ({ at }: Bench, step: "preview" | "buy" | "batch", body: unknown, caller: CallerName = buyer): Ask =>
+type Step = "preview" | "buy" | "batch" | "check" | "void";
+export const post = ({ at }: Bench, step: Step, body: unknown, caller: CallerName = buyer): Ask =>
   at(`/account/sales/channel-postage/${step}`, caller, { method: "POST", body });
-const of = (...names: readonly string[]) => ({ recordIds: names.map(recordOf) });
-const codeOf = (answer: Answer) => answer.json<Readonly<{ error: Readonly<{ code: string }> }>>().error.code;
-const statesOf = (answer: Answer) =>
+export const of = (...names: readonly string[]) => ({ recordIds: names.map(recordOf) });
+export const codeOf = (answer: Answer) => answer.json<Readonly<{ error: Readonly<{ code: string }> }>>().error.code;
+export const statesOf = (answer: Answer) =>
   answer.status === 200
     ? answer
         .json<Batch>()
@@ -55,8 +56,8 @@ const statesOf = (answer: Answer) =>
         .join()
     : `${answer.status}`;
 
-/** Both carriers made the same shipments and sold the same labels, this often. The TypeScript API may ask more. */
-function acted(bench: Bench, name: string, acts: Acts, more: Acts = {}) {
+/** Both carriers made the same shipments and sold the same labels, this often. */
+export function acted(bench: Bench, name: string, acts: Acts) {
   const asked = looked(bench);
   const [one, other] = sides.map((side) =>
     ordered(
@@ -68,18 +69,17 @@ function acted(bench: Bench, name: string, acts: Acts, more: Acts = {}) {
   );
   const differs = `${one!.slice(0, 700)} is ${other!.slice(0, 700)}`;
   bench.compare.note(`${name}, at the carriers`, one === other ? null : differs);
-  for (const side of sides) acting(bench, name, side, asked[side], acts, side === "typescript" ? more : {});
+  for (const side of sides) acting(bench, name, side, asked[side], acts);
 }
-function acting(
+export function acting(
   bench: Bench,
   name: string,
   side: Side,
   asked: readonly Readonly<{ act: string }>[],
   acts: Acts,
-  more: Acts = {},
 ) {
   for (const act of new Set<string>(["rate", "look", "buy", "refund", ...asked.map(({ act }) => act)])) {
-    const right = (acts[act as Act] ?? 0) + (more[act as Act] ?? 0);
+    const right = acts[act as Act] ?? 0;
     const is = asked.filter((one) => one.act === act).length;
     bench.compare.note(`${name}, at the ${side} carrier`, is === right ? null : `${act} ${is} times, not ${right}`);
   }
@@ -87,7 +87,7 @@ function acting(
 
 let houses = 5_000;
 /** An order that goes to a house and a person of its own, by whose number the carrier calls the parcel. */
-async function sells(
+export async function sells(
   bench: Bench,
   name: string,
   record: Data = {},
@@ -98,9 +98,9 @@ async function sells(
   await sold(bench, name, { ...change, record: { shipTo, ...record } });
 }
 
-type Confirms = (side: Side) => Ask;
+export type Confirms = (side: Side) => Ask;
 /** Reviews a selection and returns what confirms it, as each side named it. */
-async function reviews(bench: Bench, name: string, body: Data, prices: number): Promise<Confirms> {
+export async function reviews(bench: Bench, name: string, body: Data, prices: number): Promise<Confirms> {
   looked(bench);
   const ask = post(bench, "preview", { attempt: attemptOf(name), ...body });
   const answers = await bench.compare.same(`${name}, reviewed`, 200, ask);
@@ -112,11 +112,11 @@ async function reviews(bench: Bench, name: string, body: Data, prices: number): 
 }
 
 /** Confirms a review at both sides, and says what each package is then. */
-async function confirms(bench: Bench, name: string, ask: Confirms, states: string, acts: Acts, more: Acts = {}) {
+export async function confirms(bench: Bench, name: string, ask: Confirms, states: string, acts: Acts) {
   const { native, typescript } = await bench.compare.same(name, 200, ask);
   for (const answer of [typescript, native])
     bench.compare.note(name, statesOf(answer) === states ? null : `is ${statesOf(answer)}, not ${states}`);
-  acted(bench, name, acts, more);
+  acted(bench, name, acts);
 }
 
 /** The same confirmation again, at either host, which buys nothing more. */
@@ -131,7 +131,7 @@ async function again(bench: Bench, name: string, ask: Confirms, states: string) 
 }
 
 /** A selection that is reviewed, bought and bought again. */
-async function buying(
+export async function buying(
   bench: Bench,
   name: string,
   body: Data,
@@ -160,7 +160,7 @@ async function confirmed(bench: Bench, name: string, body: Data, prices: number)
 
 const recordStream = (order: string) => `fulfillment.channel-fulfillment-record-${recordOf(order)}`;
 /** More of an order's own history. */
-async function happens({ databases }: Bench, order: string, events: readonly Stored[]) {
+export async function happens({ databases }: Bench, order: string, events: readonly Stored[]) {
   const stream = recordStream(order);
   for (const side of sides) {
     const db = databases.on(side, context);
@@ -182,7 +182,7 @@ const strict = {
   insuranceRequired: true,
   insuredValueAmount: "600.00",
 };
-const insured = planned(parcel, strict);
+export const insured = planned(parcel, strict);
 
 /** Only the TypeScript API asks a channel for an address, so it gets the whole request. */
 export async function unconnected(bench: Bench) {
@@ -301,7 +301,7 @@ const refusing = (status: number, code = "ADDRESS.VERIFY.FAILURE") => ({
   status,
   body: { error: { code, message: `No ${addressWords}` } },
 });
-const rated = (rate: string, currency = "USD") => ({
+export const rated = (rate: string, currency = "USD") => ({
   more: { rates: [{ id: "rate_GroundAdvantage", carrier: "USPS", service: "GroundAdvantage", rate, currency }] },
 });
 const label = {
@@ -309,10 +309,10 @@ const label = {
   postage_label: { id: "pl_before", label_pdf_url: "https://labels.example.test/before.pdf" },
   selected_rate: { carrier: "USPS", service: "GroundAdvantage", rate: "4.63", currency: "USD" },
 };
-const notBought = "not-bought";
+export const notBought = "not-bought";
 const declined: Acts = { rate: 1, look: 1 };
-/** The TypeScript API asks for the refund of a label it does not use at once. */
-const refunds: Acts = { look: 1, refund: 1 };
+/** A label that is not used, whose refund is asked for at once. */
+const unused: Acts = { rate: 1, look: 2, buy: 1, refund: 1 };
 
 /** What the carrier may say instead. It is never asked for a label twice, whatever it said. */
 export async function answered(bench: Bench) {
@@ -325,7 +325,7 @@ export async function answered(bench: Bench) {
       buy: refusing(422, "SHIPMENT.POSTAGE.EXISTS"),
     };
   };
-  for (const [name, script, states, acts, more, record] of [
+  for (const [name, script, states, acts, record] of [
     ["a price that rose", { look: rated("4.64") }, notBought, declined],
     ["a price that fell", { look: rated("4.00") }, "bought", sale(1)],
     ["a price in euros", { look: rated("4.63", "EUR") }, notBought, declined],
@@ -347,13 +347,13 @@ export async function answered(bench: Bench) {
     ["a sale of another shipment", { buy: { more: { id: "eps_other" } } }, "checking", sale(1)],
     ["a label without a number", { buy: { more: { tracking_code: null } } }, "bought", sale(1)],
     ["a label without a document", { buy: { more: { postage_label: { id: "pl_1" } } } }, "bought", sale(1)],
-    ["no insurance", { buy: { more: { insurance: null } } }, notBought, sale(1), refunds, insured],
-    ["less insurance", { buy: { more: { insurance: "599.99" } } }, notBought, sale(1), refunds, insured],
-  ] as const satisfies readonly (readonly [string, Script | (() => Script), string, Acts, Acts?, Data?])[]) {
+    ["no insurance", { buy: { more: { insurance: null } } }, notBought, unused, insured],
+    ["less insurance", { buy: { more: { insurance: "599.99" } } }, notBought, unused, insured],
+  ] as const satisfies readonly (readonly [string, Script | (() => Script), string, Acts, Data?])[]) {
     await sells(bench, `says ${name}`, record);
     const ask = await reviews(bench, name, of(`says ${name}`), 1);
     for (const side of sides) bench.carriers![side].says(typeof script === "function" ? script() : script);
-    await confirms(bench, name, ask, states, acts, more);
+    await confirms(bench, name, ask, states, acts);
     says(bench);
     await again(bench, name, ask, states);
   }
@@ -428,15 +428,25 @@ export async function since(bench: Bench) {
   await buying(bench, "two of three", of("since 1", "since 3"), { prices: 1, states: "bought", acts: sale(1) });
 }
 
+/** Leaves a purchase of a batch as an earlier request may have. */
+export async function stands(bench: Bench, batch: string, order: string, change: Data) {
+  const all = Object.entries({ closed_reason: null, completed_at: null, provider_invoked: false, ...change });
+  await everywhere(
+    bench,
+    `UPDATE ${operations} SET ${all.map(([column], n) => `${column} = $${n + 2}`).join(", ")} WHERE key_digest = $1`,
+    [keyOf(batchOf(batch), recordOf(order)), ...all.map(([, value]) => value)],
+  );
+}
+export const free = { claim_token: null, claim_expires_at: null };
+export const held = { claim_token: "held", claim_expires_at: ago(-hour) };
+export const lapsed = { claim_token: "lapsed", claim_expires_at: ago(hour) };
+
 /** Purchases that an earlier request left in each state. */
 export async function unfinished(bench: Bench) {
   await opened(bench);
   const [name, order] = ["left", "left unfinished"];
   await sells(bench, order);
   const ask = await buying(bench, name, of(order), { prices: 1, states: "bought", acts: sale(1) });
-  const free = { claim_token: null, claim_expires_at: null };
-  const held = { claim_token: "held", claim_expires_at: ago(-hour) };
-  const lapsed = { claim_token: "lapsed", claim_expires_at: ago(hour) };
   const nothing = { provider_label_id: null, tracking_identifier: null, provider_result_json: null };
   for (const [state, change, states, acts] of [
     ["paid for", { status: "provider-succeeded", ...free }, "bought", {}],
@@ -452,12 +462,7 @@ export async function unfinished(bench: Bench) {
     ["closing", { status: "reserved", closed_reason: "rate-changed", ...nothing, ...free }, notBought, {}],
   ] as const satisfies readonly (readonly [string, Data, string | null, Acts])[]) {
     const what = `one that is ${state}`;
-    const all = Object.entries({ closed_reason: null, completed_at: null, provider_invoked: false, ...change });
-    await everywhere(
-      bench,
-      `UPDATE ${operations} SET ${all.map(([column], n) => `${column} = $${n + 2}`).join(", ")} WHERE key_digest = $1`,
-      [keyOf(batchOf(name), recordOf(order)), ...all.map(([, value]) => value)],
-    );
+    await stands(bench, name, order, change);
     if (states !== null) await confirms(bench, what, ask, states, acts);
     else {
       await bench.compare.same(what, 200, ask);
@@ -597,14 +602,14 @@ export async function asked(bench: Bench) {
 }
 
 /** Leaves nothing of a batch, where a host died or many came at once and both sides cannot be the same. */
-async function forgets(bench: Bench, names: readonly string[], orders: readonly string[]) {
+export async function forgets(bench: Bench, names: readonly string[], orders: readonly string[]) {
   await everywhere(bench, `DELETE FROM ${operations} WHERE subject_id = ANY($1)`, [orders.map(recordOf)]);
   const streams = names.flatMap((name) => [streamOf(name), `fulfillment.channel-postage-review-${batchOf(name)}`]);
   for (const table of ["event_store_events", "event_store_streams"])
     await everywhere(bench, `DELETE FROM ${table} WHERE stream_id = ANY($1)`, [streams]);
 }
 /** Whoever died had the purchase for a while. */
-const lapses = (bench: Bench, order: string) =>
+export const lapses = (bench: Bench, order: string) =>
   everywhere(
     bench,
     `UPDATE ${operations} SET claim_expires_at = $2 WHERE subject_id = $1 AND claim_token IS NOT NULL`,
@@ -622,17 +627,17 @@ const inserted = (kind: string): Caught => ({
   on: "BEFORE INSERT ON event_store_events",
   when: `NEW.event_type = '${kind}'`,
 });
-const updated = (when: string): Caught => ({ table: operations, on: `BEFORE UPDATE ON ${operations}`, when });
+export const updated = (when: string): Caught => ({ table: operations, on: `BEFORE UPDATE ON ${operations}`, when });
 /** The same once everything of the transaction is there. */
-const committed = (write: Caught): Caught => ({
+export const committed = (write: Caught): Caught => ({
   ...write,
   kind: "CONSTRAINT",
   on: `${write.on.replace("BEFORE", "AFTER")} DEFERRABLE INITIALLY DEFERRED`,
 });
 const shipped = updated("NEW.provider_shipment_id IS NOT NULL AND OLD.provider_shipment_id IS NULL");
 const invoking = updated("NEW.status = 'invoking' AND OLD.status = 'reserved'");
-const succeeded = updated("NEW.status = 'provider-succeeded' AND OLD.status = 'invoking'");
-const applied = updated("NEW.status = 'effect-applied' AND OLD.status = 'provider-succeeded'");
+export const succeeded = updated("NEW.status = 'provider-succeeded' AND OLD.status = 'invoking'");
+export const applied = updated("NEW.status = 'effect-applied' AND OLD.status = 'provider-succeeded'");
 const kept = inserted("fulfillment.channel-postage-batch.confirmed");
 
 /** The host dies at each step. Whoever asks again goes on from there, and no label is asked for twice. */
@@ -671,7 +676,7 @@ export async function cut(bench: Bench) {
   }
 }
 /** The first request that comes later goes on from where it was, and those after it do nothing. */
-async function goesOn(bench: Bench, name: string, ask: Ask, states: string, acts: Acts) {
+export async function goesOn(bench: Bench, name: string, ask: Ask, states: string, acts: Acts) {
   for (const [n, door] of (["front", ...doors] as const).entries()) {
     const answer = await bench.compare.alone(`${name}, again`, "native", ask, door, 200);
     const is = statesOf(answer);
@@ -680,7 +685,7 @@ async function goesOn(bench: Bench, name: string, ask: Ask, states: string, acts
   }
 }
 
-const many = (ask: (n: number) => Ask) => Array.from({ length: crowded }, (_, n) => ask(n));
+export const many = (ask: (n: number) => Ask) => Array.from({ length: crowded }, (_, n) => ask(n));
 /** Many confirm one review, or one order in two reviews, half of them at either host. One label is bought. */
 export async function crowd(bench: Bench) {
   const { carriers } = bench;
@@ -716,7 +721,7 @@ export async function crowd(bench: Bench) {
   }
 }
 
-const { posted, held } = walletOf(seller);
+const { posted, held: spent } = walletOf(seller);
 /** The price of a label is held before it is bought, charged once, and returned where nothing was bought. */
 export async function paid(bench: Bench) {
   const { compare, databases } = bench;
@@ -742,16 +747,16 @@ export async function paid(bench: Bench) {
     states: "bought",
     acts: sale(1),
   });
-  for (const [name, script, states, acts, more, record] of [
+  for (const [name, script, states, acts, record] of [
     ["money for a price that rose", { look: rated("4.64") }, notBought, declined],
     ["money for a shipment that is refused", { rate: refusing(422) }, notBought, { rate: 1 }],
     ["money for a sale that is lost", { buy: { hangsUp: true } }, "checking", sale(1)],
     ["money for a price that fell", { look: rated("4.00") }, "bought", sale(1)],
-    ["money without insurance", { buy: { more: { insurance: null } } }, notBought, sale(1), refunds, insured],
-  ] as const satisfies readonly (readonly [string, Script, string, Acts, Acts?, Data?])[]) {
+    ["money without insurance", { buy: { more: { insurance: null } } }, notBought, unused, insured],
+  ] as const satisfies readonly (readonly [string, Script, string, Acts, Data?])[]) {
     const ask = await reviews(bench, name, await one(`is ${name}`, record), 1);
     says(bench, script);
-    await confirms(bench, name, ask, states, acts, more);
+    await confirms(bench, name, ask, states, acts);
     says(bench);
     await again(bench, name, ask, states);
   }
@@ -769,7 +774,7 @@ export async function paid(bench: Bench) {
 
   // The money went elsewhere after the confirmation.
   const late = await confirmed(bench, "money that is gone", await one("without money by then"), 1);
-  await pays(bench, [held("hold_buys", "500.00")]);
+  await pays(bench, [spent("hold_buys", "500.00")]);
   await confirms(bench, "money that is gone", late, notBought, {});
   await again(bench, "money that is gone", late, notBought);
   await pays(bench, [posted("led_buys_3", "credit", "900.00")]);
@@ -779,7 +784,7 @@ export async function paid(bench: Bench) {
 const settled = (bench: Bench, order: string) =>
   everywhere(bench, `UPDATE ${operations} SET lifecycle_generation = 0 WHERE subject_id = $1`, [recordOf(order)]);
 const holds = inserted("settlement.wallet.spend-hold-placed");
-const charges = inserted("settlement.wallet.ledger-entry-posted");
+export const charges = inserted("settlement.wallet.ledger-entry-posted");
 /** The host dies while the money is held or charged. It is held once and charged once. */
 export async function paidCut(bench: Bench) {
   const { compare, carriers } = bench;
@@ -848,10 +853,6 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
   const quotes = `${events} || CASE WHEN event_type = 'fulfillment.channel-postage-review.quoted' THEN jsonb_build_object('payload',
     payload || jsonb_build_object('quotes', (SELECT jsonb_agg(one ORDER BY one->>'key') FROM jsonb_array_elements(payload->'quotes') one)))
     ELSE '{}'::jsonb END`;
-  // The TypeScript API has asked for the refund of a label without its insurance already.
-  const refund = "operation_kind <> 'purchase-usps-label' AND request_json ? 'orderReferences'";
-  const later =
-    "status,lifecycle_generation,claim_token,claim_expires_at,provider_invoked,provider_result_json,completed_at";
   for (const [in_, table, key, row] of [
     [context, "event_store_events", "stream_id, stream_version", quotes],
     [context, "event_store_streams", "stream_id", "to_jsonb(row)"],
@@ -859,8 +860,7 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
       context,
       operations,
       "tenant_id, key_digest",
-      `to_jsonb(row) - (CASE WHEN ${refund} THEN '{${later}}' ELSE '{claim_token,claim_expires_at}' END)::text[]
-        || jsonb_build_object('is_claimed', claim_token IS NOT NULL AND NOT (${refund}))`,
+      "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)",
     ],
     ["settlement", "event_store_events", "stream_id, stream_version", events],
     ["settlement", "event_store_streams", "stream_id", "to_jsonb(row)"],

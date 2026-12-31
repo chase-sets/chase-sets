@@ -46,7 +46,7 @@ const services = [
 /**
  * Stands in for EasyPost on this machine. It sells whatever it is asked for unless its script says otherwise, and
  * calls a parcel by the number its recipient's name ends with, so both sides get the same names. Like EasyPost it
- * sells a shipment once, and tells what it sold when it is asked for the shipment.
+ * sells a shipment once, and tells what it sold, and how its refund stands, when it is asked for the shipment.
  */
 export async function startCarrier(mode: Mode, isLive = false) {
   const asked: Asked[] = [];
@@ -56,11 +56,16 @@ export async function startCarrier(mode: Mode, isLive = false) {
   const references = new Map<string, string>();
   const sales = new Map<string, Readonly<Record<string, unknown>>>();
   const paid = new Set<string>();
+  /** How the refund stands that each shipment was asked for. */
+  const refunds = new Map<string, unknown>();
   const twice: string[] = [];
   let script: Script = {};
   const usual = (act: Act, about: string, sent: Parcel | null) => {
     if (act === "rate") return { id: about, mode, rates: services };
-    if (act === "look") return { id: about, mode, rates: services, refund_status: null, ...sales.get(about) };
+    if (act === "look") {
+      const refund_status = refunds.get(about) ?? null;
+      return { id: about, mode, rates: services, ...sales.get(about), refund_status };
+    }
     if (act === "refund") return { id: about, mode, refund_status: "submitted" };
     return {
       id: about,
@@ -106,6 +111,8 @@ export async function startCarrier(mode: Mode, isLive = false) {
           paid.add(reference);
         }
       }
+      if (act === "refund" && (reply?.status ?? 200) < 300)
+        refunds.set(about, (says as Readonly<{ refund_status?: unknown }>).refund_status);
       if (reply?.hangsUp) return void response.destroy();
       response.writeHead(reply?.status ?? 200, { "content-type": "application/json" });
       response.end(typeof says === "string" ? says : JSON.stringify(says));
