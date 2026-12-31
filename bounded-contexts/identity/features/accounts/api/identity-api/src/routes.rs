@@ -428,7 +428,7 @@ impl Routes {
             VERIFY => {
                 let id = user()?;
                 let contact = params.get("contactMethodId");
-                let contact = crate::id(contact, "ctm", "contactMethodId")?;
+                let contact = user_commands::contact(contact, id)?;
                 for_admin()?;
                 user_commands::verify(&commands, id, contact, changes::now() as i64).await
             }
@@ -1370,6 +1370,22 @@ mod tests {
             ),
             (
                 "POST",
+                "users/usr_1/contact-methods/usr_2-primary-email/verify",
+                PLATFORM_ADMIN,
+                UNREAD,
+                400,
+                "contactMethodId must",
+            ),
+            (
+                "POST",
+                "users/usr_1/contact-methods/usr_1-primary-email/verify",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
                 "users/usr_1/contact-methods/ctm_1/verify",
                 "owner",
                 UNREAD,
@@ -1608,6 +1624,12 @@ mod tests {
             (
                 "POST",
                 "users/usr_2/contact-methods/ctm_1/verify",
+                PLATFORM_ADMIN,
+                "",
+            ),
+            (
+                "POST",
+                "users/usr_2/contact-methods/usr_2-primary-email/verify",
                 PLATFORM_ADMIN,
                 "",
             ),

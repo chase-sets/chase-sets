@@ -311,6 +311,8 @@ refused, as above.
    request. Without a body it is `operator-other`. The answer does not tell the reason.
 3. A founder's badge is given by a claim alone and stays. A hold on payouts is not a badge any more.
 4. Whether somebody else is reached at an address is asked of `identity_user_emails` and `identity_user_phones`.
+   The e-mail address a person was made with has the id `<userId>-primary-email`, and every other contact has one that
+   starts with `ctm_`. `platform-admin` confirms either, and the event names who did. Confirming ends no sign-in.
 5. Before an account is closed, and before an account or a person is suspended or given back, what Marketplace was given for them is closed, as for a
    membership that changes with a key. A command for an account or a membership holds the account's lock.
 6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent

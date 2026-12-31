@@ -5,6 +5,7 @@ import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { IdentityApiEnv } from "../../../api";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
+import { decideUser, evolveUser, initialUserState } from "../domain/domain";
 import { UserProfileFieldError } from "../domain/errors";
 import type { UserServices } from "./runtime";
 import { userRoutes } from "./route";
@@ -122,6 +123,60 @@ describe("adding a contact method", () => {
     const { response, commandHandler } = await send(holderId, add("email", "free@example.test"));
     expect(response.status).toBe(200);
     expect(commandHandler).toHaveBeenCalledOnce();
+  });
+});
+
+describe("confirming a contact method", () => {
+  const admin: ResolvedActor = {
+    ...actor,
+    roleKey: "platform-admin",
+    permissions: ROLE_PERMISSIONS["platform-admin"],
+  };
+  const made = decideUser(initialUserState, {
+    type: "CreateUser",
+    userId,
+    displayName: "Synthetic user",
+    primaryEmail: "synthetic@example.test",
+  }).reduce(evolveUser, initialUserState);
+  const primaryEmail = made.contactMethods[0]!.contactMethodId;
+
+  async function confirm(contactMethodId: string, resolvedActor = admin) {
+    const commandHandler = vi.fn(async () => ({ version: 2, state: { status: "active" } }));
+    const app = buildApp({ commandHandler: commandHandler as never }, undefined, resolvedActor);
+    const path = `/users/${userId}/contact-methods/${encodeURIComponent(contactMethodId)}/verify`;
+    return { response: await app.request(path, { method: "POST" }), commandHandler };
+  }
+
+  it.each([primaryEmail, "ctm_1"])("confirms %s", async (contactMethodId) => {
+    const { response, commandHandler } = await confirm(contactMethodId);
+    expect(response.status).toBe(200);
+    expect(commandHandler).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        streamId: `identity.user-${userId}`,
+        command: { type: "VerifyContactMethod", contactMethodId, verifiedAt: expect.any(String) },
+        context: expect.objectContaining({
+          audit: { performedByUserId: admin.userId, forAccountId: admin.accountId },
+        }),
+      }),
+    );
+  });
+
+  it.each(["usr_other-primary-email", `${userId}-primary-phone`, `${primaryEmail}-2`, userId, "contact"])(
+    "refuses %s, which names no contact method of the user",
+    async (contactMethodId) => {
+      const { response, commandHandler } = await confirm(contactMethodId);
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: { message: string } }).error.message).toBe(
+        "contactMethodId must start with ctm_.",
+      );
+      expect(commandHandler).not.toHaveBeenCalled();
+    },
+  );
+
+  it("is for a platform admin alone, also for one's own email", async () => {
+    const { response, commandHandler } = await confirm(primaryEmail, actor);
+    expect(response.status).toBe(403);
+    expect(commandHandler).not.toHaveBeenCalled();
   });
 });
 
