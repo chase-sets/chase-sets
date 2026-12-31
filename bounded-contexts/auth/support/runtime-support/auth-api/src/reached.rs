@@ -258,7 +258,7 @@ async fn new_one(
         return Ok(refused);
     }
     let stands = match registered.was_there {
-        true => proved(changes, with, (&registered.user, false), shown.contact).await?,
+        true => proved(changes, with, &registered.user, shown.contact).await?,
         false => Some(began),
     };
     let Some(stands) = stands else {
