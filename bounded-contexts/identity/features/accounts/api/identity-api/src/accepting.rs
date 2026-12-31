@@ -8,7 +8,7 @@ use crate::{
     NAME,
     commands::{Commands, Ended, Told},
     members::{self, Member},
-    owners::{Account, Invalid, Invitation, Owner, User, event},
+    owners::{Account, Invalid, Invitation, Owner, User, event, is_grantable},
     registering::{self, Lost},
     user_commands::Sort,
 };
@@ -174,7 +174,8 @@ impl Found {
             "accepted" => is_linked && is_accepted,
             _ => false,
         };
-        if !stands || account.status != Some("active") {
+        let is_granted = is_grantable(invitation.role.trim());
+        if !stands || !is_granted || account.status != Some("active") {
             return None;
         }
         let user = by.user().filter(|_| self.user.1 > 0);
@@ -542,6 +543,9 @@ mod tests {
             ..before()
         };
         assert!(closed.authority(For::Nobody, &hash(), NOW).is_none());
+        let mut ungranted = before();
+        ungranted.invitation.0.role = "platform-admin".into();
+        assert!(ungranted.authority(For::Nobody, &hash(), NOW).is_none());
     }
 
     #[test]
