@@ -110,7 +110,7 @@ fn differences(given: &Texts, expected: &Texts) -> Vec<String> {
 fn a_host_is_given_what_the_typescript_worker_gives_it() {
     let file = file();
     let (all, base) = (everything(), texts(&file["everything"]["given"]));
-    let start = started(&all, true).ok().expect("everything runs");
+    let start = started(&all, true).expect("everything runs");
     assert_eq!(start.left_out, Vec::<&str>::new());
     assert_eq!(differences(&told(start.given, &all), &base), [""; 0]);
 
@@ -178,7 +178,7 @@ fn an_interval_the_host_cannot_hold_is_refused() {
     let name = "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS";
     let sweep = "channels.connector-liveness-sweep";
     let longest = with(&[(name, Some("2147483647"))]);
-    let given = started(&longest, true).ok().unwrap().given;
+    let given = started(&longest, true).unwrap().given;
     assert_eq!(given[&jobs::variable(sweep, "INTERVAL_MS")], "2147483647");
     assert_eq!(
         refusals(&with(&[(name, Some("2147483648"))]), true),
@@ -234,11 +234,11 @@ fn a_live_shop_is_given_the_key_that_its_setting_names() {
         (approval, Some("record-17")),
         ("GOOGLE_KEY", Some(key.as_str())),
     ];
-    let given = started(&with(&live), true).ok().unwrap().given;
+    let given = started(&with(&live), true).unwrap().given;
     assert_eq!(given[jobs::MERCHANT_CREDENTIAL], key);
     assert_eq!(given[jobs::MERCHANT_REACH], "live");
     // A dry run is not given it.
     live[0].1 = Some("true");
-    let given = started(&with(&live), true).ok().unwrap().given;
+    let given = started(&with(&live), true).unwrap().given;
     assert!(!given.contains_key(jobs::MERCHANT_CREDENTIAL));
 }
