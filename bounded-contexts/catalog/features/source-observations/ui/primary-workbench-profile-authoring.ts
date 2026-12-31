@@ -4,7 +4,7 @@ import type {
   CatalogPrimaryWorkbenchReadModel,
   CatalogPrimaryWorkbenchRouteContext,
 } from "../api/primary-workbench-admin-contracts";
-import type { CatalogIntegrationControlPlaneOverview, CatalogProviderProfileVersionReview } from "./contracts";
+import type { CatalogProviderProfileVersionReview } from "./contracts";
 import { catalogPrimaryWorkbenchReturnPath } from "./primary-workbench-route-context";
 import { catalogProviderDetailHref } from "./admin-control-plane/provider-detail/provider-detail-links";
 import { actionStateForBlockers } from "./primary-workbench-read-model-support";
@@ -14,7 +14,6 @@ export function profileAuthoringFor(input: {
   activeJobCount: number;
   activeProfile: CatalogProviderProfileVersionReview | null;
   canManage: boolean;
-  controlPlaneOverview: CatalogIntegrationControlPlaneOverview | null;
   generatedAt: string;
   profiles: readonly CatalogProviderProfileVersionReview[];
   providerKey: string | null;
@@ -45,7 +44,6 @@ export function profileAuthoringFor(input: {
         requestUrl: input.requestUrl,
         status,
         profile: input.selectedProfile,
-        controlPlaneOverview: input.controlPlaneOverview,
         submitHref,
       })
     : [];

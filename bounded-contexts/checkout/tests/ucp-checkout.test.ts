@@ -253,6 +253,14 @@ describe("UCP buy-now readiness AC1", () => {
     });
   });
 
+  it("leaves a write that failed on our side to the runtime and still words a read", async () => {
+    const f = fixture();
+    const failure = new TypeError("synthetic failure");
+    vi.spyOn(f.sessions, "getSession").mockRejectedValue(failure);
+    await expect(f.restHandlers.complete_checkout(input())).rejects.toBe(failure);
+    expect(await f.restHandlers.get_checkout(input())).toMatchObject({ messages: [{ code: "validation_failed" }] });
+  });
+
   // Brief create DTO replaces the retired source buy-now input; line id is not the listing id.
   it.each([false, true])("creates from item.id with the server revision on MCP=%s", async (mcp) => {
     const f = fixture();

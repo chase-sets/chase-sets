@@ -35,6 +35,8 @@ export type ObservabilityConfig = Readonly<{
   logLevel: LogLevel;
   logExportMaxInFlight: number;
   logExportQueueSize: number;
+  /** How long `shutdown` may take to deliver what is still held. */
+  shutdownTimeoutMs?: number;
   resourceAttributes: Readonly<Record<string, string>>;
 }>;
 
@@ -75,6 +77,12 @@ const DEFAULT_LOG_EXPORT_MAX_IN_FLIGHT = 4;
 const DEFAULT_LOG_EXPORT_QUEUE_SIZE = 100;
 const MAX_LOG_EXPORT_MAX_IN_FLIGHT = 16;
 const MAX_LOG_EXPORT_QUEUE_SIZE = 1_000;
+const LOG_EXPORT_INTERVAL_MS = 1_000;
+const LOG_EXPORT_TIMEOUT_MS = 1_000;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+const MAX_LOG_FIELD_DEPTH = 16;
+/** Twice the default number of topics a stream may have: counts that streams really have stay as they are. */
+const MAX_COUNT_LABEL = 32;
 const TRACE_ID_RE = /^(?!0{32})[0-9a-f]{32}$/;
 const DISCOVERY_SEARCH_ERROR_CLASSES = new Set([
   "AbortError",
@@ -89,6 +97,7 @@ const DISCOVERY_SEARCH_ERROR_CLASSES = new Set([
 const OBSERVABILITY_SCOPE_NAME = "@chase-sets/observability";
 const tracer = trace.getTracer(OBSERVABILITY_SCOPE_NAME);
 const originOnlyFetchContextKey = createContextKey("chase-sets.origin-only-fetch");
+const logExportDroppedCounter = lazyCounter("chase_sets_observability_log_export_dropped_total");
 const requestCounter = lazyCounter("chase_sets_http_server_requests_total");
 const requestDuration = lazyHistogram("chase_sets_http_server_request_duration_ms", {
   unit: "ms",
@@ -759,6 +768,17 @@ export function loadObservabilityConfig(
 
 export function startObservability(config = loadObservabilityConfig()): ObservabilityRuntime {
   if (runtime) {
+    const started: Readonly<Record<string, unknown>> = runtime.config;
+    const differs = Object.entries(config)
+      .filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(started[name]))
+      .map(([name]) => name);
+    if (differs.length > 0) {
+      // The names only: a value may be a credential.
+      runtime.logger.warn("Observability is already started; the first configuration stays in use.", {
+        type: "observability.already_started",
+        differs,
+      });
+    }
     return runtime;
   }
 
@@ -825,12 +845,26 @@ export function startObservability(config = loadObservabilityConfig()): Observab
     config,
     logger,
     shutdown: async () => {
-      await sdk.shutdown().catch((error: unknown) => {
-        logger.warn("Observability shutdown failed.", {
-          type: "observability.shutdown_failed",
-          error: errorToFields(error),
-        });
+      const stopped = Promise.all([
+        flushLogExports(),
+        sdk.shutdown().catch((error: unknown) => {
+          logger.warn("Observability shutdown failed.", {
+            type: "observability.shutdown_failed",
+            error: errorToFields(error),
+          });
+        }),
+      ]);
+      // A collector that answers nothing must not hold the process past its time to stop.
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<true>((resolve) => {
+        timeout = setTimeout(() => resolve(true), config.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS);
       });
+      if ((await Promise.race([stopped, timedOut])) === true) {
+        logger.warn("Observability shutdown did not finish in time; telemetry still held is lost.", {
+          type: "observability.shutdown_timed_out",
+        });
+      }
+      clearTimeout(timeout);
     },
   };
 
@@ -853,11 +887,7 @@ export function getObservabilityRuntime(): ObservabilityRuntime {
 export function createLogger(config = loadObservabilityConfig()): Logger {
   const structuredLogExporter = createStructuredLogExporter(config);
 
-  function write(level: LogLevel, message: string, fields: LogFields = {}) {
-    if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[config.logLevel]) {
-      return;
-    }
-
+  function emit(level: LogLevel, message: string, fields: LogFields) {
     const spanContext = trace.getSpanContext(context.active());
     const entry = sanitizeLogFields({
       timestamp: new Date().toISOString(),
@@ -872,7 +902,7 @@ export function createLogger(config = loadObservabilityConfig()): Logger {
     const line = JSON.stringify(entry);
 
     writeLogFile(config.logFilePath, line);
-    structuredLogExporter(entry);
+    structuredLogExporter.add(entry);
 
     if (level === "error") {
       console.error(line);
@@ -885,6 +915,23 @@ export function createLogger(config = loadObservabilityConfig()): Logger {
     }
 
     console.log(line);
+  }
+
+  function write(level: LogLevel, message: string, fields: LogFields = {}) {
+    if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[config.logLevel]) {
+      return;
+    }
+
+    // Logging must never fail its caller.
+    try {
+      emit(level, message, fields);
+    } catch {
+      try {
+        emit(level, message, { type: "observability.log_fields_unreadable" });
+      } catch {
+        // Nothing is left to try.
+      }
+    }
   }
 
   return {
@@ -954,22 +1001,44 @@ export async function fetchWithOriginOnlyTrace(request: Request): Promise<Respon
   }
 }
 
-export function createHonoObservabilityMiddleware(logger = getObservabilityRuntime().logger) {
-  return async function observabilityMiddleware(
-    c: {
-      req: {
-        raw: Request;
-        method: string;
-        path: string;
-      };
-      res?: Response;
-    },
-    next: () => Promise<void>,
-  ): Promise<void> {
+/** A route the router matched for a request, as `matchedRoutes` of `hono/route` gives it. */
+type MatchedHttpRoute = Readonly<{ method: string; path: string }>;
+
+/**
+ * The route a request is counted, traced and logged under: the pattern of the first matched route that is
+ * not for many paths, with every parameter as `:id`, which is how the native API host writes the same
+ * route. Failing that it is the pattern of a handler of one method for many paths, such as one that serves
+ * files. The path that was asked for is never part of it, so a request that only middleware matched, which
+ * is for every method, has one fixed label.
+ */
+export function httpRouteLabel(matched: readonly MatchedHttpRoute[]): string {
+  const template = (
+    matched.find((route) => !route.path.includes("*")) ?? matched.find((route) => route.method !== "ALL")
+  )?.path;
+  if (template === undefined) {
+    return "unmatched";
+  }
+  return template
+    .split("/")
+    .map((part) => (part.startsWith(":") ? ":id" : part))
+    .join("/");
+}
+
+/** `matchedRoutes` is that of `hono/route`; this package does not depend on Hono. */
+export function createHonoObservabilityMiddleware<
+  C extends {
+    req: {
+      raw: Request;
+      method: string;
+    };
+    res?: Response;
+  },
+>(matchedRoutes: (c: C) => readonly MatchedHttpRoute[], logger = getObservabilityRuntime().logger) {
+  return async function observabilityMiddleware(c: C, next: () => Promise<void>): Promise<void> {
     const request = c.req.raw;
     const url = new URL(request.url);
     const method = c.req.method.toUpperCase();
-    const route = normalizeRouteTemplate(c.req.path || url.pathname);
+    const route = httpRouteLabel(matchedRoutes(c));
     const extracted = propagation.extract(context.active(), request.headers, headersGetter);
     const attributes = {
       "http.request.method": method,
@@ -1081,8 +1150,8 @@ export function recordRealtimeConnectionOpened(
   }>,
 ): void {
   realtimeConnectionCounter.add(1, {
-    store_count: event.storeNames.length,
-    topic_count: event.topics.length,
+    store_count: boundedCountLabel(event.storeNames.length),
+    topic_count: boundedCountLabel(event.topics.length),
   });
   realtimeActiveConnections.add(1);
 }
@@ -1103,8 +1172,8 @@ export function recordRealtimeAuthorizationRejected(
   }>,
 ): void {
   realtimeAuthorizationRejectedCounter.add(1, {
-    reason: event.reason,
-    topic_count: event.topics.length,
+    reason: boundedMetricLabel(event.reason),
+    topic_count: boundedCountLabel(event.topics.length),
   });
 }
 
@@ -1121,14 +1190,14 @@ export function recordRealtimeBatchRead(
   }>,
 ): void {
   realtimeBatchSize.record(event.messageCount, {
-    store_count: event.storeNames.length,
-    expired_context_count: event.expiredContextCount,
+    store_count: boundedCountLabel(event.storeNames.length),
+    expired_context_count: boundedCountLabel(event.expiredContextCount),
   });
 
   for (const lag of event.topicLags ?? []) {
     realtimeTopicLag.record(lag.lag, {
-      context: lag.contextName,
-      topic_family: lag.topic.split(":")[0] ?? "unknown",
+      context: boundedMetricLabel(lag.contextName),
+      topic_family: boundedMetricLabel(lag.topic.split(":")[0]),
     });
   }
 }
@@ -1141,13 +1210,13 @@ export function recordRealtimeMessageSent(
   }>,
 ): void {
   realtimeMessageCounter.add(1, {
-    context: event.contextName,
-    event_kind: event.eventKind,
+    context: boundedMetricLabel(event.contextName),
+    event_kind: boundedMetricLabel(event.eventKind),
   });
   if (event.payloadBytes !== undefined) {
     realtimePayloadBytes.record(event.payloadBytes, {
-      context: event.contextName,
-      event_kind: event.eventKind,
+      context: boundedMetricLabel(event.contextName),
+      event_kind: boundedMetricLabel(event.eventKind),
     });
   }
 }
@@ -1161,12 +1230,12 @@ export function recordRealtimeSyncRequired(
 ): void {
   for (const contextName of event.contexts) {
     realtimeSyncRequiredCounter.add(1, {
-      context: contextName,
-      reason: event.reason,
+      context: boundedMetricLabel(contextName),
+      reason: boundedMetricLabel(event.reason),
     });
     if (event.payloadBytes !== undefined) {
       realtimePayloadBytes.record(event.payloadBytes, {
-        context: contextName,
+        context: boundedMetricLabel(contextName),
         event_kind: "sync.required",
       });
     }
@@ -1179,7 +1248,7 @@ export function recordRealtimeWakeWaitEnded(
   }>,
 ): void {
   realtimeWakeCounter.add(1, {
-    result: event.result,
+    result: boundedMetricLabel(event.result),
   });
 }
 
@@ -1201,7 +1270,7 @@ export function recordRealtimeReadHub(
 ): void {
   realtimeReadHubCounter.add(1, {
     action: event.action,
-    topic_count: event.topics.length,
+    topic_count: boundedCountLabel(event.topics.length),
   });
 }
 
@@ -1213,9 +1282,9 @@ export function recordUcpOperationCompleted(
   }>,
 ): void {
   ucpOperationCounter.add(1, {
-    transport: event.transport,
-    operation: event.operation,
-    status: event.status,
+    transport: boundedMetricLabel(event.transport),
+    operation: boundedMetricLabel(event.operation),
+    status: boundedMetricLabel(event.status),
   });
 }
 
@@ -1723,8 +1792,8 @@ export function recordUcpSignedWriteRejected(
   }>,
 ): void {
   ucpSignedWriteRejectedCounter.add(1, {
-    transport: event.transport,
-    operation: event.operation,
+    transport: boundedMetricLabel(event.transport),
+    operation: boundedMetricLabel(event.operation),
     reason: normalizeReason(event.reason),
   });
 }
@@ -1737,8 +1806,8 @@ export function recordUcpSignatureVerificationFailed(
   }>,
 ): void {
   ucpSignatureVerificationFailedCounter.add(1, {
-    transport: event.transport,
-    operation: event.operation,
+    transport: boundedMetricLabel(event.transport),
+    operation: boundedMetricLabel(event.operation),
     reason: normalizeReason(event.reason),
   });
 }
@@ -1750,8 +1819,8 @@ export function recordUcpIdempotencyReplayed(
   }>,
 ): void {
   ucpIdempotencyCounter.add(1, {
-    transport: event.transport,
-    operation: event.operation,
+    transport: boundedMetricLabel(event.transport),
+    operation: boundedMetricLabel(event.operation),
     result: "replayed",
   });
 }
@@ -1763,8 +1832,8 @@ export function recordUcpIdempotencyConflict(
   }>,
 ): void {
   ucpIdempotencyCounter.add(1, {
-    transport: event.transport,
-    operation: event.operation,
+    transport: boundedMetricLabel(event.transport),
+    operation: boundedMetricLabel(event.operation),
     result: "conflict",
   });
 }
@@ -1807,12 +1876,22 @@ export function recordItemDetailRailAnalytics(event: ItemDetailRailAnalyticsSign
 }
 
 export function sanitizeLogFields(fields: LogFields): LogFields {
-  return Object.fromEntries(
-    Object.entries(fields).map(([key, value]) => [
-      key,
-      SENSITIVE_FIELD_RE.test(key) ? "[redacted]" : sanitizeValue(value),
-    ]),
-  );
+  return sanitizeFields(fields, new Set());
+}
+
+/** `within` holds the values this one is nested in. */
+function sanitizeFields(fields: LogFields, within: Set<object>): LogFields {
+  within.add(fields);
+  try {
+    return Object.fromEntries(
+      Object.entries(fields).map(([key, value]) => [
+        key,
+        SENSITIVE_FIELD_RE.test(key) ? "[redacted]" : sanitizeValue(value, within),
+      ]),
+    );
+  } finally {
+    within.delete(fields);
+  }
 }
 
 export function normalizeTraceCorrelationId(value: unknown): string {
@@ -1989,16 +2068,23 @@ function applyOtelEnvironmentDefaults(config: ObservabilityConfig): void {
   }
 }
 
+let preparedLogDirectory: string | undefined;
+
 function writeLogFile(logFilePath: string | undefined, line: string): void {
   if (!logFilePath) {
     return;
   }
 
   try {
-    mkdirSync(dirname(logFilePath), { recursive: true });
+    const directory = dirname(logFilePath);
+    if (preparedLogDirectory !== directory) {
+      mkdirSync(directory, { recursive: true });
+      preparedLogDirectory = directory;
+    }
     appendFileSync(logFilePath, `${line}\n`, "utf8");
   } catch {
-    // Logging must never disrupt request handling.
+    // Logging must never disrupt request handling. The folder may be gone, so the next line makes it again.
+    preparedLogDirectory = undefined;
   }
 }
 
@@ -2007,39 +2093,93 @@ type StructuredLogExportTask = Readonly<{
   timestamp: string;
 }>;
 
-function createStructuredLogExporter(config: ObservabilityConfig): (entry: LogFields) => void {
+type StructuredLogExporter = Readonly<{
+  add: (entry: LogFields) => void;
+  flush: () => Promise<void>;
+}>;
+
+/** The exporters that hold lines, so that shutdown delivers the lines of every logger. */
+const logExportersHoldingLines = new Set<StructuredLogExporter>();
+
+async function flushLogExports(): Promise<void> {
+  await Promise.all([...logExportersHoldingLines].map((exporter) => exporter.flush()));
+}
+
+/**
+ * Sends the lines of each interval in one request. At most `logExportQueueSize` lines wait and at most
+ * `logExportMaxInFlight` requests of that many lines are under way, so a collector that refuses or answers
+ * nothing costs a bounded amount of memory. A line that is not delivered is counted, never sent again.
+ */
+function createStructuredLogExporter(config: ObservabilityConfig): StructuredLogExporter {
   if (!config.enabled || !config.otlpEndpoint || typeof fetch !== "function") {
-    return () => undefined;
+    return { add: () => undefined, flush: async () => undefined };
   }
 
-  let inFlight = 0;
-  const queue: StructuredLogExportTask[] = [];
-  const run = (task: StructuredLogExportTask) => {
-    inFlight += 1;
-    void sendStructuredLog(config, task.entry, task.timestamp).finally(() => {
-      inFlight -= 1;
-      const next = queue.shift();
-      if (next) {
-        run(next);
-      }
-    });
-  };
+  const capacity = Math.max(config.logExportQueueSize, 1);
+  const underWay = new Set<Promise<void>>();
+  let waiting: StructuredLogExportTask[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  return (entry) => {
-    const task: StructuredLogExportTask = {
-      entry,
-      timestamp: typeof entry.timestamp === "string" ? entry.timestamp : new Date().toISOString(),
-    };
-
-    if (inFlight < config.logExportMaxInFlight) {
-      run(task);
+  const send = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    process.off("beforeExit", send);
+    if (waiting.length === 0 || underWay.size >= config.logExportMaxInFlight) {
       return;
     }
 
-    if (queue.length < config.logExportQueueSize) {
-      queue.push(task);
+    const batch = waiting;
+    waiting = [];
+    const sending: Promise<void> = sendStructuredLogs(config, batch).then((outcome) => {
+      if (outcome !== "delivered") {
+        logExportDroppedCounter.add(batch.length, { reason: outcome });
+      }
+      underWay.delete(sending);
+      if (waiting.length === 0 && underWay.size === 0) {
+        logExportersHoldingLines.delete(exporter);
+      }
+      sendOrWait();
+    });
+    underWay.add(sending);
+  };
+  const sendOrWait = () => {
+    if (waiting.length >= capacity) {
+      send();
+    } else if (waiting.length > 0 && timer === undefined) {
+      timer = setTimeout(send, LOG_EXPORT_INTERVAL_MS);
+      // A process with nothing else to do ends at once, after its last lines are sent.
+      timer.unref?.();
+      process.once("beforeExit", send);
     }
   };
+
+  const exporter: StructuredLogExporter = {
+    add: (entry) => {
+      if (waiting.length >= capacity) {
+        logExportDroppedCounter.add(1, { reason: "queue_full" });
+        return;
+      }
+
+      waiting.push({
+        entry,
+        timestamp: typeof entry.timestamp === "string" ? entry.timestamp : new Date().toISOString(),
+      });
+      logExportersHoldingLines.add(exporter);
+      // An error can be the last line of a process that is about to exit.
+      if (entry.level === "error") {
+        send();
+      } else {
+        sendOrWait();
+      }
+    },
+    flush: async () => {
+      while (waiting.length > 0 || underWay.size > 0) {
+        send();
+        await Promise.race(underWay);
+      }
+    },
+  };
+  return exporter;
 }
 
 async function warnIfCollectorUnavailable(config: ObservabilityConfig, logger: Logger): Promise<void> {
@@ -2068,31 +2208,34 @@ async function warnIfCollectorUnavailable(config: ObservabilityConfig, logger: L
   }
 }
 
-async function sendStructuredLog(config: ObservabilityConfig, entry: LogFields, timestamp: string): Promise<void> {
+/** `rejected` is an answer that is not a success, `failed` no answer within the time allowed. */
+async function sendStructuredLogs(
+  config: ObservabilityConfig,
+  tasks: readonly StructuredLogExportTask[],
+): Promise<"delivered" | "rejected" | "failed"> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 1000);
+  const timeout = setTimeout(() => controller.abort(), LOG_EXPORT_TIMEOUT_MS);
 
   try {
-    await fetch(`${trimTrailingSlash(config.otlpEndpoint)}/v1/logs`, {
+    const response = await fetch(`${trimTrailingSlash(config.otlpEndpoint)}/v1/logs`, {
       method: "POST",
       headers: {
         ...config.otlpHeaders,
         "content-type": "application/json",
       },
-      body: JSON.stringify(otlpLogPayload(config, entry, timestamp)),
+      body: JSON.stringify(otlpLogPayload(config, tasks)),
       signal: controller.signal,
     });
+    return response.ok ? "delivered" : "rejected";
   } catch {
     // Structured logging is best effort; application work must not wait on telemetry.
+    return "failed";
   } finally {
     clearTimeout(timeout);
   }
 }
 
-function otlpLogPayload(config: ObservabilityConfig, entry: LogFields, timestamp: string) {
-  const level = typeof entry.level === "string" ? entry.level : "info";
-  const timeUnixNano = isoToUnixNano(timestamp);
-
+function otlpLogPayload(config: ObservabilityConfig, tasks: readonly StructuredLogExportTask[]) {
   return {
     resourceLogs: [
       {
@@ -2109,8 +2252,10 @@ function otlpLogPayload(config: ObservabilityConfig, entry: LogFields, timestamp
             scope: {
               name: "@chase-sets/observability",
             },
-            logRecords: [
-              {
+            logRecords: tasks.map(({ entry, timestamp }) => {
+              const level = typeof entry.level === "string" ? entry.level : "info";
+              const timeUnixNano = isoToUnixNano(timestamp);
+              return {
                 timeUnixNano,
                 observedTimeUnixNano: timeUnixNano,
                 severityNumber: otlpSeverityNumber(level),
@@ -2121,8 +2266,8 @@ function otlpLogPayload(config: ObservabilityConfig, entry: LogFields, timestamp
                 traceId: typeof entry.traceId === "string" ? entry.traceId : undefined,
                 spanId: typeof entry.spanId === "string" ? entry.spanId : undefined,
                 attributes: objectToOtlpAttributes(entry),
-              },
-            ],
+              };
+            }),
           },
         ],
       },
@@ -2174,25 +2319,10 @@ function unknownToOtlpValue(value: unknown) {
   }
 
   if (typeof value === "number" && Number.isFinite(value)) {
-    return Number.isInteger(value) ? { intValue: `${value}` } : { doubleValue: value };
+    return Number.isSafeInteger(value) ? { intValue: `${value}` } : { doubleValue: value };
   }
 
   return { stringValue: JSON.stringify(value) };
-}
-
-function normalizeRouteTemplate(pathname: string): string {
-  return pathname
-    .split("/")
-    .map((part) => {
-      if (!part) {
-        return part;
-      }
-      if (/^[a-z]{2,12}_[A-Za-z0-9]+$/.test(part) || /^[0-9A-Fa-f-]{12,}$/.test(part)) {
-        return ":id";
-      }
-      return part;
-    })
-    .join("/");
 }
 
 function toStatusClass(status: number): string {
@@ -2207,6 +2337,10 @@ function normalizeReason(reason: string): string {
       .replace(/^_+|_+$/g, "")
       .slice(0, 80) || "unknown"
   );
+}
+
+function boundedCountLabel(count: number): number {
+  return Number.isFinite(count) ? Math.min(Math.max(Math.trunc(count), 0), MAX_COUNT_LABEL) : 0;
 }
 
 function boundedMetricLabel(value: string | null | undefined): string {
@@ -2270,18 +2404,35 @@ function errorToFields(error: unknown): LogFields {
   };
 }
 
-function sanitizeValue(value: unknown): unknown {
+function sanitizeValue(value: unknown, within: Set<object>): unknown {
   if (value instanceof Error) {
     return errorToFields(value);
   }
 
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+
+  if (within.has(value)) {
+    return "[circular]";
+  }
+
+  if (within.size >= MAX_LOG_FIELD_DEPTH) {
+    return "[truncated]";
+  }
+
   if (Array.isArray(value)) {
-    return value.map(sanitizeValue);
+    within.add(value);
+    try {
+      return value.map((item) => sanitizeValue(item, within));
+    } finally {
+      within.delete(value);
+    }
   }
 
-  if (typeof value === "object" && value !== null) {
-    return sanitizeLogFields(value as LogFields);
-  }
-
-  return value;
+  return sanitizeFields(value as LogFields, within);
 }

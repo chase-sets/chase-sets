@@ -7,7 +7,10 @@ import {
   catalogProviderIntegrationProfileVersions,
   type CatalogProviderIntegrationProfileVersionRecord,
 } from "../provider-integration-profiles";
-import type { CatalogProviderProfileFixtureFlow } from "./provider-integration-mapping-contract";
+import {
+  catalogProviderRequiredFixtureFlows,
+  type CatalogProviderProfileFixtureFlow,
+} from "./provider-integration-mapping-contract";
 import {
   formatCatalogProviderProfileFixtureFailures,
   validateCatalogProviderProfileFixtures,
@@ -57,6 +60,50 @@ describe("Catalog provider profile contract harness", () => {
       "tcgplayer@2026.06.05",
       "tcgplayer@2026.07.13",
     ]);
+  });
+
+  it("checks an unchanged clone of every executable profile against the cases of its profile", async () => {
+    const results = await Promise.all(
+      catalogProviderIntegrationProfileVersions.map((version) => validated([cloned(version)])),
+    );
+
+    expect(formatCatalogProviderProfileFixtureFailures(results.flat())).toBe("");
+  });
+
+  it("refuses a clone whose edit no longer gives what its cases expect", async () => {
+    const clone = cloned(executableVersion("tcgdex"));
+    const contract = clone.executableMappingContract!;
+    const [result] = await validated([
+      {
+        ...clone,
+        executableMappingContract: {
+          ...contract,
+          normalizedObservation: {
+            ...contract.normalizedObservation,
+            fields: { ...contract.normalizedObservation.fields, name: contract.normalizedObservation.languageCode },
+          },
+        },
+      },
+    ]);
+
+    expect(result.failures).toEqual(
+      expect.arrayContaining([expect.objectContaining({ flow: "normal", path: "normalized.name" })]),
+    );
+  });
+
+  it("finds no cases for a profile that has none of its own", async () => {
+    const [result] = await validated([{ ...cloned(executableVersion("tcgdex")), profileKey: "pokemon-elsewhere" }]);
+
+    expect(result.failures.map((failure) => failure.path)).toEqual(
+      catalogProviderRequiredFixtureFlows.map((flow) => `fixtures.coveredFlows.${flow}`),
+    );
+  });
+
+  it("names the fixture root when the files are not there", async () => {
+    const clone = cloned(executableVersion("tcgdex"));
+    const [result] = await validated([{ ...clone, fixtures: { ...clone.fixtures, fixtureRoot: "missing" } }]);
+
+    expect(new Set(result.failures.map((failure) => failure.path))).toEqual(new Set(["fixtures.fixtureRoot"]));
   });
 
   it("keeps replay deterministic while changed fixtures move the source hash", async () => {
@@ -305,6 +352,40 @@ describe("Catalog provider profile contract harness", () => {
     }
   });
 });
+
+function validated(versions: readonly CatalogProviderIntegrationProfileVersionRecord[]) {
+  return validateCatalogProviderProfileFixtures({
+    versions,
+    fixtureCases: catalogProviderProfileFixtureCases(),
+    repositoryRoot: repositoryRoot(),
+  });
+}
+
+function executableVersion(providerKey: string): CatalogProviderIntegrationProfileVersionRecord {
+  const version = catalogProviderIntegrationProfileVersions.find(
+    (candidate) => candidate.providerKey === providerKey && candidate.executableMappingContract,
+  );
+  if (!version) {
+    throw new Error(`Missing executable profile version for ${providerKey}.`);
+  }
+  return version;
+}
+
+function cloned(
+  version: CatalogProviderIntegrationProfileVersionRecord,
+): CatalogProviderIntegrationProfileVersionRecord {
+  return {
+    ...version,
+    profileVersion: "2027.01.01",
+    lifecycle: "draft",
+    active: false,
+    executableMappingContract: version.executableMappingContract && {
+      ...version.executableMappingContract,
+      profileVersion: "2027.01.01",
+      lifecycle: "draft",
+    },
+  };
+}
 
 async function dryRunFixture(
   identity: Readonly<{ providerKey: string; profileKey?: string; profileVersion: string }>,

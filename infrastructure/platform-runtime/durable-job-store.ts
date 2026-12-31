@@ -11,7 +11,7 @@ import { keepLeaseRenewed } from "./worker-lease";
 
 export type DurableJobStatus = "queued" | "running" | "completed" | "failed";
 
-const DEFAULT_DURABLE_JOB_MAX_ATTEMPTS = 10;
+export const DEFAULT_DURABLE_JOB_MAX_ATTEMPTS = 10;
 const DURABLE_JOB_CLAIM_EXHAUSTION_REASON = "Durable job retry attempts exhausted.";
 const DEFAULT_DURABLE_JOB_RETRY_BACKOFF_BASE_MS = 1_000;
 const DEFAULT_DURABLE_JOB_RETRY_BACKOFF_MAX_MS = 60_000;

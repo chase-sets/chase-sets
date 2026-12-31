@@ -124,7 +124,10 @@ export function createEventConsumerAdmission(
       if (!input.open) return { admitted: false, reason: "switch_closed" };
       if (!input.db) return { admitted: false, reason: "control_plane_unavailable" };
       const readiness = assessEventConsumerReadiness(
-        await readWorkerQuiesceCohort(input.db, PLATFORM_WORKER_KIND),
+        await readWorkerQuiesceCohort(input.db, PLATFORM_WORKER_KIND, [
+          input.requirement.anchorEventType,
+          ...input.requirement.requiredEventTypes,
+        ]),
         input.requirement,
       );
       return readiness.ready

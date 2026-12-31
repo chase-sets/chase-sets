@@ -587,7 +587,7 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
     ),
     ...providerCases(
       "tcgdex",
-      {},
+      { profileKey: "pokemon-tcg" },
       {
         normal: {
           expectedObservation: {
