@@ -60,8 +60,6 @@ export type { CatalogItemPublicationReasonCode } from "./features/catalog-items/
 export { createCatalogProviderConnectionsReadSource } from "./features/source-observations/api/admin/provider-connections-read-source";
 export { readCatalogProviderReadiness } from "./support/authoring-support/services";
 export type { CatalogServices } from "./support/authoring-support/services";
-export type { ScopeSyncBatchPreview } from "./features/scope-sync-batches/domain/batch";
-export { buildCatalogPrimaryWorkbenchReadModelForSurface } from "./features/source-observations/ui/primary-workbench-read-model";
 
 export {
   createCatalogProviderScopeRefreshRunners,

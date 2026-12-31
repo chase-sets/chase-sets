@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type OutgoingHttpHeaders } from "node:http";
 import { dirname } from "node:path";
 import {
@@ -18,14 +18,7 @@ import {
   wholeGameProbeCredentials,
   wholeGameProbeSessionMarker,
 } from "./support/whole-game-credential-probe-test-support";
-import {
-  buildCatalogPrimaryWorkbenchReadModelForSurface,
-  catalogProviderIntegrationProfileVersions,
-  catalogProviderProfileVersionIngestionUnitKey,
-  catalogProviderSourceMappingFingerprint,
-  sourceObservationLinkExternalKey,
-  type ScopeSyncBatchPreview,
-} from "@chase-sets/catalog/server";
+import { catalogProviderSourceMappingFingerprint, sourceObservationLinkExternalKey } from "@chase-sets/catalog/server";
 import type {
   CatalogProviderSourceObservationMappingContract,
   SourceObservationBulkJob,

@@ -106,6 +106,35 @@ describe("isolates capture", () => {
       "scrydex-coordinate-preview",
       "scrydex-force-refresh-bounded",
     ]);
+    for (const scope of unnamed) {
+      expect(document.jobs[scope].if).toContain(`inputs.journey_scope == '${scope}'`);
+      for (const job of ["resolve-provider-uat-plan", "staging-provider-uat"])
+        expect(document.jobs[job].if).toContain(`inputs.journey_scope != '${scope}'`);
+    }
+  });
+  it("gives the matrix's journeys the operator's sign-in once, for the whole job", () => {
+    const assertSignIn = (document) => {
+      const job = document.jobs["staging-provider-uat"];
+      expect(job.env.CATALOG_ADMIN_E2E_EMAIL).toBe(
+        "${{ vars.CATALOG_ADMIN_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}",
+      );
+      expect(job.env.CATALOG_ADMIN_E2E_PASSWORD).toBe(
+        "${{ secrets.CATALOG_ADMIN_E2E_PASSWORD || secrets.PLATFORM_ADMIN_PASSWORD || '' }}",
+      );
+      for (const step of job.steps)
+        for (const name of ["CATALOG_ADMIN_E2E_EMAIL", "CATALOG_ADMIN_E2E_PASSWORD"])
+          expect(step.env?.[name], `${step.name ?? step.uses} must not override ${name}`).toBeUndefined();
+    };
+    assertSignIn(parse(source));
+    for (const name of ["CATALOG_ADMIN_E2E_EMAIL", "CATALOG_ADMIN_E2E_PASSWORD"]) {
+      const withheld = parse(source);
+      delete withheld.jobs["staging-provider-uat"].env[name];
+      expect(() => assertSignIn(withheld)).toThrow();
+      const overridden = parse(source);
+      const step = overridden.jobs["staging-provider-uat"].steps.find((candidate) => candidate.id === "provider-uat");
+      step.env = { ...step.env, [name]: "" };
+      expect(() => assertSignIn(overridden)).toThrow();
+    }
   });
   it("rejects withheld-credential mutants on both steps", () => {
     for (const id of ["capture", "capture-receipt"]) {

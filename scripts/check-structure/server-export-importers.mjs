@@ -16,7 +16,6 @@ export const testOnlyServerExports = new Map([
     "bounded-contexts/catalog",
     new Set([
       "OBSERVATION_PACK_DECISION_LINK",
-      "buildCatalogPrimaryWorkbenchReadModelForSurface",
       "buildObservationPack",
       "catalogIntegrationSeedRequirements",
       "catalogProviderIntegrationProfileVersions",
