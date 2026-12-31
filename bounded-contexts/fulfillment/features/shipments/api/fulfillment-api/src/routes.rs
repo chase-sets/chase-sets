@@ -748,7 +748,7 @@ mod tests {
                 .copied()
                 .chain([NAME])
                 .map(|name| (name, pool.clone()))
-                .into(),
+                .collect(),
             [("EASYPOST_API_KEY", key.to_owned())]
                 .into_iter()
                 .filter(|(_, key)| !key.is_empty())

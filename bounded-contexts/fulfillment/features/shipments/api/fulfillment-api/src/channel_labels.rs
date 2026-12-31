@@ -15,7 +15,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
-    operation::{APPLIED, FAILED, INVOKING, Move, RESERVED},
+    operation::{APPLIED, FAILED, Move, RESERVED},
     purchase::{Wallet, release, wallet_stream},
 };
 use serde_json::{Value, json};
@@ -618,9 +618,4 @@ impl Labels<'_> {
         }
         Ok(())
     }
-}
-
-/// Whether nobody knows any more what became of a purchase that is being made.
-pub fn is_forgotten(purchase: &Purchase) -> bool {
-    purchase.is(INVOKING) && !purchase.is_claimed
 }
