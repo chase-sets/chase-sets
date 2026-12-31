@@ -7,7 +7,7 @@ import { holding, trap, until, type Caught } from "./collections-failures";
 import { send, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
-import { numbered } from "./fulfillment-fixtures";
+import { numbered, states as pages } from "./fulfillment-fixtures";
 import {
   addressWords,
   attempts,
@@ -21,7 +21,7 @@ import {
   type Data,
   type Stored,
 } from "./fulfillment-histories";
-import { sent } from "./fulfillment-reads";
+import { bySide, commandCenter, received, sent } from "./fulfillment-reads";
 import { recovery } from "./fulfillment-settings";
 import { publicHost } from "./hosts";
 import * as held from "./identity-attempts";
@@ -571,6 +571,134 @@ export async function histories(bench: Bench) {
   await refused(bench, "a box for a history with a gap", ask(bench, gap, pack()), ours);
   await move(5, 2);
   await compare.same("a box for a history without one", 200, ask(bench, gap, pack()));
+}
+
+/** What takes a shipment further, and the states in which a dispute of its payment holds it. */
+const goesOn: readonly Named[] = ["start", "confirm", "count", "pack", "dispatch", "deliver"];
+const [cancelledAs] = did("cancelled");
+const isHere = (events: readonly Stored[]) => !events.some((event) => event === dispatched || event[0] === cancelledAs);
+
+/** Shipments whose buyer's bank disputed the payment, while it decides and after it did. */
+export async function disputed(bench: Bench) {
+  const { compare, databases, at } = bench;
+  const everywhere = async (sql: string, values: readonly unknown[] = []) => {
+    for (const side of sides) await databases.on(side, context).query(sql, [...values]);
+  };
+  const table = "fulfillment_payment_dispute_holds";
+  let disputes = 0;
+  const dispute = async (state: "inquiry" | "open" | "won" | "lost", ...shipments: readonly number[]) => {
+    disputes += 1;
+    const row = {
+      provider_dispute_id: `parity-dispute-${disputes}`,
+      payment_id: id("pay", disputes),
+      order_ids: `{${[9_001, ...shipments].map((n) => id("ord", n)).join(",")}}`,
+      state,
+      amount: "12.00",
+      disputed_at: state === "inquiry" ? null : ago(day),
+      reported_at: ago(day),
+      ended_at: state === "won" || state === "lost" ? ago(day) : null,
+    };
+    for (const side of sides) await insert(databases.on(side, context), table, row);
+    return row.provider_dispute_id;
+  };
+  const ends = (which: string, state: "won" | "lost") =>
+    everywhere(`UPDATE ${table} SET state = $1, ended_at = $2 WHERE provider_dispute_id = $3`, [state, ago(0), which]);
+  const held = async (name: string, request: Ask, words: string, door: "front" | "back" = "front") => {
+    const { native } = await compare.same(name, 409, request, { door });
+    if (native.status !== 409) return;
+    const { code, message } = native.json<Refused>().error;
+    compare.note(name, code === "payment_disputed" && message.includes(words) ? null : native.text);
+  };
+  const [open, lost] = ["disputed its payment", "took its payment back"];
+
+  for (const [name, events, may] of states) {
+    if (typeof events === "number") continue;
+    for (const [n, change] of all.entries()) {
+      const shipment = await begun(bench, events);
+      const [state, words] = n % 2 ? (["open", open] as const) : (["lost", lost] as const);
+      await dispute(state, shipment);
+      const request = ask(bench, shipment, changes[change]);
+      for (const door of ["front", "back"] as const) {
+        const what = `${change} of a shipment ${name} whose payment is ${state}, ${door}`;
+        if (goesOn.includes(change) && isHere(events)) await held(what, request, words, door);
+        else await compare.same(what, may.includes(change) ? 200 : 400, request, { door });
+      }
+    }
+  }
+
+  // The bank asks first, then disputes, then gives the money back. What was refused goes on with its key.
+  const one = await begun(bench, box);
+  const request = ask(bench, one, dispatch);
+  await dispute("won", one);
+  await dispute("open", one - 1);
+  const first = await dispute("open", one);
+  await held("one that is disputed", request, open);
+  const second = await dispute("lost", one);
+  await held("one that is disputed and lost", request, open);
+  await ends(first, "won");
+  await held("one that won one dispute and lost another", request, lost);
+  await compare.same("one that is lost, as it is read", 200, at(sent(one), "owner"));
+  await ends(second, "won");
+  await compare.same("one that won", 200, request);
+  await dispute("open", one);
+  // It has left, so it is told again and nothing holds it.
+  await compare.same("one that won, again", 200, request);
+  await compare.same("one that left, which arrives", 200, ask(bench, one, deliver));
+
+  const asking = await begun(bench);
+  await dispute("inquiry", asking);
+  await compare.same("one the bank only asks about", 200, ask(bench, asking, start));
+  // What was done before the dispute is told again.
+  const packed = await begun(bench, [started, confirmed]);
+  const before = ask(bench, packed, pack());
+  await compare.same("a box before the dispute", 200, before);
+  await dispute("open", packed);
+  await compare.same("a box before the dispute, again", 200, before);
+  await held("another box", ask(bench, packed, pack(2)), open);
+
+  // Both a review and a dispute hold it: the dispute is told.
+  const both = await begun(bench, box);
+  await dispute("open", both);
+  const review = {
+    provider_review_id: "parity-review-disputed",
+    payment_id: id("pay", 9_001),
+    order_ids: [id("ord", both)],
+    buyer_account_id: accounts.recovery,
+    status: "opened",
+    opened_at: ago(day),
+    updated_at: ago(day),
+  };
+  for (const side of sides) await insert(databases.on(side, context), "fulfillment_payment_fraud_review_holds", review);
+  await held("one that is reviewed and disputed", ask(bench, both, dispatch), open);
+
+  await everywhere(`ALTER TABLE ${table} RENAME TO parity_disputes`);
+  const unread = ask(bench, await begun(bench), start);
+  await refused(bench, "one nobody can tell is disputed", unread, ours);
+  await everywhere(`ALTER TABLE parity_disputes RENAME TO ${table}`);
+  await compare.same("one that is not disputed after all", 200, unread);
+
+  // What its seller reads of a shipment in every state, and what its buyer does not.
+  const some = pages.filter(({ n }) => n % 10 < 2);
+  await dispute("open", ...some.filter(({ n }) => n % 10 === 0).map(({ n }) => n));
+  await dispute("lost", ...some.filter(({ n }) => n % 10 === 1).map(({ n }) => n));
+  const word = /"payment_?[hH]old":"(open|lost)"/g;
+  const counted = async (name: string, path: string, caller: CallerName) =>
+    (await compare.same(name, 200, at(path, caller))).native.text.match(word)?.length ?? 0;
+  for (const { n, status, label } of some) {
+    const isHeld = !["cancelled", "dispatched", "delivered", "returned"].includes(status);
+    const told = await counted(`a disputed sale that is ${status}, ${label}`, sent(n), "stranger");
+    // Its page has no time it was sent at, so only its status tells that it left.
+    if (status !== "dispatched")
+      compare.note(`a disputed sale that is ${status}`, told === (isHeld ? 1 : 0) ? null : `is told ${told} times`);
+    const bought = await counted(`a disputed purchase that is ${status}, ${label}`, received(n), "recovery");
+    compare.note(`a disputed purchase that is ${status}`, bought === 0 ? null : "tells its buyer");
+  }
+  for (const path of [commandCenter, `${bySide.sold}?limit=250`, `${bySide.sold}?limit=250&offset=250`]) {
+    const told = await counted(`${path} with disputes`, path, "stranger");
+    if (path === commandCenter) compare.note(path, told > 0 ? null : "tells no dispute");
+  }
+  const bought = await counted("what was bought with disputes", `${bySide.bought}?limit=250`, "recovery");
+  compare.note("what was bought with disputes", bought === 0 ? null : "tells its buyer");
 }
 
 /** Somebody else has what a change needs, for a moment. */

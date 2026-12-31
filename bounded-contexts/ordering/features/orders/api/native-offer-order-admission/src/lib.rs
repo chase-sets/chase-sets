@@ -3,54 +3,22 @@
 
 #[cfg(test)]
 mod incumbent_tests;
+pub mod left;
 
-use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column};
-use chase_sets_ordering_offer_acceptance_runner::address::normalize;
+use chase_sets_event_store::{DbError, Pool, Session, Type, column};
+use chase_sets_ordering_offer_acceptance_runner::{
+    UNITS_CLAIM_MINUTES,
+    address::normalize,
+    postgres::{CAP_SQL, STORE_UNITS_SQL},
+};
+use left::Short;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// `OFFER_ORDER_ADMISSION_MINUTES`: how long a place is kept for an acceptance that is not stored.
 const PLACE_MINUTES: i32 = 15;
-/// `LISTING_QUANTITY_CLAIM_MINUTES`
-const UNITS_MINUTES: i32 = 15;
 
-/// Every claim on a listing takes this lock, in this order.
-const LOCK_QUANTITIES: &str = "\
-SELECT listing_id, quantity, follows_stock
-FROM ordering_listing_quantities
-WHERE listing_id = ANY($1)
-ORDER BY listing_id
-FOR UPDATE";
-/// What others claimed of these listings, each claim once however many attempts made it. No row until all
-/// listings are read in, and one without a listing where nobody claimed any.
-const COUNT_UNITS: &str = "\
-SELECT claim.listing_id, claim.units
-FROM ordering_listing_quantity_start AS start
-LEFT JOIN (
-  SELECT once.listing_id, sum(once.units)::integer AS units
-  FROM (
-    SELECT listing_id, claim_id, max(units) AS units
-    FROM ordering_listing_quantity_claims
-    WHERE listing_id = ANY($1)
-      AND expires_at > now()
-      AND claim_id <> ALL($2)
-    GROUP BY listing_id, claim_id
-  ) AS once
-  GROUP BY once.listing_id
-) AS claim ON true
-WHERE start.ready_at IS NOT NULL";
-const STORE_UNITS: &str = "\
-INSERT INTO ordering_listing_quantity_claims
-  (attempt_id, claim_id, listing_id, source_id, seller_account_id, units, expires_at)
-SELECT claim.attempt_id, claim.claim_id, claim.listing_id, claim.source_id, claim.seller_account_id, claim.units,
-       now() + make_interval(mins => $2)
-FROM jsonb_to_recordset($1::text::jsonb) AS claim(
-  attempt_id text, claim_id text, listing_id text, source_id text, seller_account_id text, units integer
-)
-ON CONFLICT (attempt_id, claim_id, listing_id) DO UPDATE
-SET units = EXCLUDED.units,
-    expires_at = EXCLUDED.expires_at";
 /// `releaseOfferListingQuantities`
 const DELETE_UNITS: &str = "DELETE FROM ordering_listing_quantity_claims WHERE attempt_id = $1";
 /// The batches that claimed units before, also where those claims are over.
@@ -64,35 +32,6 @@ const SHIP_FROM: &str = "\
 SELECT listing_id, ship_from_address
 FROM ordering_market_listing_inputs
 WHERE listing_id = ANY($1)";
-
-/// `loadSellerOrderCapacityCap`
-const LIMIT: &str = "\
-SELECT max_open_orders
-FROM ordering_seller_order_capacity_inputs
-WHERE seller_account_id = $1";
-/// `seedAndLockCapacityRow`: the row whose lock orders all that changes a seller's open orders.
-const SEED_LIMIT: &str = "\
-INSERT INTO ordering_seller_order_capacity_inputs (seller_account_id, max_open_orders, updated_at)
-VALUES ($1, NULL, now())
-ON CONFLICT (seller_account_id) DO NOTHING";
-const LOCK_LIMIT: &str = "\
-SELECT max_open_orders
-FROM ordering_seller_order_capacity_inputs
-WHERE seller_account_id = $1
-FOR UPDATE";
-/// `countOpenClaims`
-const COUNT_OPEN: &str = "\
-SELECT count(*)::integer AS open_count
-FROM ordering_seller_open_order_claims
-WHERE seller_account_id = $1
-  AND status = 'claimed'";
-/// `countReservedOfferOrders`
-const COUNT_RESERVED: &str = "\
-SELECT count(DISTINCT (source_id, order_key))::integer AS reserved_count
-FROM ordering_offer_order_admissions
-WHERE seller_account_id = $1
-  AND status = 'reserved'
-  AND expires_at > now()";
 
 /// The places these sources have. A used one is an order that is counted as open already.
 const PLACES: &str = "\
@@ -144,11 +83,7 @@ pub enum Admission {
         fits: i64,
     },
     /// The listing offers fewer units than these offers take, beside what others took.
-    Short {
-        listing: String,
-        needed: i64,
-        left: i64,
-    },
+    Short(Short),
 }
 
 /// Why nothing can be said. It names no value that is stored.
@@ -176,7 +111,7 @@ pub async fn admit(
     offers: &[Offer],
 ) -> Result<Admission, Error> {
     let mut session = db.session().await?;
-    let limit = session.query(LIMIT, &[(&seller, Type::TEXT)]).await?;
+    let limit = session.query(CAP_SQL, &[(&seller, Type::TEXT)]).await?;
     let limit = limit.first().map(|row| column::<Option<i32>>(row, 0));
     let is_limited = limit.transpose()?.flatten().is_some();
     let orders = match is_limited {
@@ -184,20 +119,23 @@ pub async fn admit(
         false => Vec::new(),
     };
     let units = units(attempt, seller, offers).to_string();
-    let units = [(&units as _, Type::TEXT), (&UNITS_MINUTES as _, Type::INT4)];
+    let units = [
+        (&units as _, Type::TEXT),
+        (&UNITS_CLAIM_MINUTES as _, Type::INT4),
+    ];
     together(&mut session, async |session| {
         if let Some(short) = shortage(session, offers).await?
             && !have_begun(session, seller, offers).await?
         {
-            return Ok(short);
+            return Ok(Admission::Short(short));
         }
         let limit = match is_limited {
-            true => lock_limit(session, seller).await?,
+            true => left::lock_limit(session, seller).await?,
             false => None,
         };
         // Lifted meanwhile, it needs no place either.
         let Some(limit) = limit else {
-            session.execute(STORE_UNITS, &units).await?;
+            session.execute(STORE_UNITS_SQL, &units).await?;
             return Ok(Admission::Admitted);
         };
         let sources: Vec<&str> = orders.iter().map(|order| order.source).collect();
@@ -210,12 +148,12 @@ pub async fn admit(
             .iter()
             .map(|row| Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?)))
             .collect::<Result<_, DbError>>()?;
-        let open = i64::from(counted(session, COUNT_OPEN, seller).await?)
-            + i64::from(counted(session, COUNT_RESERVED, seller).await?);
+        let open = left::open_orders(session, seller).await?
+            + left::reserved_places(session, seller).await?;
         if let Some(full) = full(&orders, &places, limit, open) {
             return Ok(full);
         }
-        session.execute(STORE_UNITS, &units).await?;
+        session.execute(STORE_UNITS_SQL, &units).await?;
         let keys: Vec<&str> = orders.iter().map(|order| &*order.key).collect();
         let reserved = [
             (&attempt as _, Type::TEXT),
@@ -261,19 +199,6 @@ async fn together<T>(
     }
 }
 
-async fn counted(session: &mut Session, sql: &str, seller: &str) -> Result<i32, Error> {
-    let count = session.query(sql, &[(&seller, Type::TEXT)]).await?;
-    Ok(column(count.first().ok_or(Error::Unread)?, 0)?)
-}
-
-async fn lock_limit(session: &mut Session, seller: &str) -> Result<Option<i64>, Error> {
-    let of = [(&seller as _, Type::TEXT)];
-    session.execute(SEED_LIMIT, &of).await?;
-    let limit = session.query(LOCK_LIMIT, &of).await?;
-    let limit: Option<i32> = column(limit.first().ok_or(Error::Unread)?, 0)?;
-    Ok(limit.map(i64::from))
-}
-
 /// The rows of the units each offer takes. An offer that is named twice takes both.
 fn units(attempt: &str, seller: &str, offers: &[Offer]) -> Value {
     let mut rows: Vec<Value> = Vec::new();
@@ -297,60 +222,14 @@ fn units(attempt: &str, seller: &str, offers: &[Offer]) -> Value {
     rows.into()
 }
 
-/// `findListingQuantityShortage`: the first listing that offers fewer units than these offers take. One that
-/// follows its stock is Inventory's to guard, and one that is not read in yet is not looked at.
-async fn shortage(session: &mut Session, offers: &[Offer]) -> Result<Option<Admission>, Error> {
+/// The first listing with too few units left for these offers.
+async fn shortage(session: &mut Session, offers: &[Offer]) -> Result<Option<Short>, Error> {
     let mut needed: HashMap<&str, i64> = HashMap::new();
     for offer in offers {
         *needed.entry(&offer.listing).or_default() += offer.quantity;
     }
-    let listings: Vec<&str> = needed.keys().copied().collect();
-    let locked: [Param<'_>; 1] = [(&listings, Type::TEXT_ARRAY)];
-    let locked = session.query(LOCK_QUANTITIES, &locked).await?;
-    let mut offered: Vec<(&str, i32)> = Vec::new();
-    for row in &locked {
-        if !column::<bool>(row, 2)? {
-            offered.push((column(row, 0)?, column(row, 1)?));
-        }
-    }
-    if offered.is_empty() {
-        return Ok(None);
-    }
-    let listings: Vec<&str> = offered.iter().map(|(listing, _)| *listing).collect();
     let own: Vec<&str> = offers.iter().map(|offer| &*offer.id).collect();
-    let of = [
-        (&listings as _, Type::TEXT_ARRAY),
-        (&own as _, Type::TEXT_ARRAY),
-    ];
-    // Read after the locks, so it has every claim made before them.
-    let claimed = session.query(COUNT_UNITS, &of).await?;
-    if claimed.is_empty() {
-        return Ok(None);
-    }
-    let mut taken: HashMap<&str, i32> = HashMap::new();
-    for row in &claimed {
-        if let Some(listing) = column::<Option<&str>>(row, 0)? {
-            taken.insert(listing, column(row, 1)?);
-        }
-    }
-    Ok(short(&needed, &offered, &taken))
-}
-
-fn short(
-    needed: &HashMap<&str, i64>,
-    offered: &[(&str, i32)],
-    taken: &HashMap<&str, i32>,
-) -> Option<Admission> {
-    offered.iter().find_map(|(listing, quantity)| {
-        let taken = taken.get(listing).copied().unwrap_or_default();
-        let left = (i64::from(*quantity) - i64::from(taken)).max(0);
-        let needed = needed[listing];
-        (needed > left).then(|| Admission::Short {
-            listing: (*listing).to_owned(),
-            needed,
-            left,
-        })
-    })
+    left::shortage(session, &needed, &own).await
 }
 
 /// `haveAllBegun`: whether each offer is of a batch that claimed units before.
@@ -623,23 +502,6 @@ mod tests {
                 "seller_account_id": "acc_seller", "units": 4,
             })
         );
-    }
-
-    #[test]
-    fn a_listing_is_short_beside_what_others_took() {
-        let needed = HashMap::from([("lst_1", 2), ("lst_2", 2)]);
-        let offered = [("lst_1", 5), ("lst_2", 3)];
-        let short = |taken| short(&needed, &offered, &HashMap::from(taken));
-        assert_eq!(short([("lst_1", 3), ("lst_2", 1)]), None);
-        let left = |listing: &str, left| {
-            Some(Admission::Short {
-                listing: listing.into(),
-                needed: 2,
-                left,
-            })
-        };
-        assert_eq!(short([("lst_1", 3), ("lst_2", 2)]), left("lst_2", 1));
-        assert_eq!(short([("lst_1", 9), ("lst_2", 9)]), left("lst_1", 0));
     }
 
     #[test]

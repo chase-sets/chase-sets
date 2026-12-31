@@ -529,6 +529,16 @@ impl Cancelled<'_> {
         })
     }
 
+    /// When the order ended, if its payment was lost in a dispute after its seller had begun to
+    /// pack it.
+    pub fn packed(&self) -> Result<Option<String>, Stop> {
+        let is_packed = self.data["reason"] == "payment-dispute-lost"
+            && named(&self.data["packingStartedAt"])?.is_some();
+        is_packed
+            .then(|| dispatch::instant(self.data.get("cancelledAt")))
+            .transpose()
+    }
+
     /// `ReleaseInventoryReservation`.
     pub fn release(&self) -> Result<Decision, Stop> {
         let payload = json!({

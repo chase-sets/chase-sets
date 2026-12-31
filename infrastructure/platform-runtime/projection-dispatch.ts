@@ -96,7 +96,16 @@ function refuse(): never {
 const OVERRAN = "Projection pass ran out of time on its host.";
 /** A pass the host did not finish, by its reply. */
 export function refuseFailed(reply: Extract<HostRefusal, { kind: "failed" }>): never {
+  if (reply.waits) throw new ProjectionHostWaitError();
   throw new Error(reply.overran ? OVERRAN : UNVERIFIED);
+}
+
+/** An event waits for another projection to apply it first, and nothing else was left to apply. */
+export class ProjectionHostWaitError extends Error {
+  constructor(message = "Projection pass waits for another projection.") {
+    super(message);
+    this.name = "ProjectionHostWaitError";
+  }
 }
 
 // One pass, including queue-free preflight, socket IPC (160 s) and durable
@@ -253,12 +262,14 @@ export type PassFailure = Readonly<{
   stage: "attest" | "before" | "lease" | "run" | "after" | "confirm" | "readiness";
   /**
    * `deadline`: the pass ran out of time here. `overrun`: it did on the host, which
-   * stopped it and serves its other groups. `refused`: a check did not hold, or (at
+   * stopped it and serves its other groups. `waiting`: an event waits for another
+   * projection to apply it first; what the group's other sources had was applied.
+   * `refused`: a check did not hold, or (at
    * `run`) the host reported a failed pass. `host`: the socket did not answer, or not
    * with a valid reply. `not-run`: the host did not get the request, or refused it.
    * `connect`: no database connection in time. `database`: a database error, with its code.
    */
-  cause: "deadline" | "overrun" | "refused" | "host" | "not-run" | "connect" | "database" | "error";
+  cause: "deadline" | "overrun" | "waiting" | "refused" | "host" | "not-run" | "connect" | "database" | "error";
   code?: string;
 }>;
 export type PassProgress = { stage: PassFailure["stage"] };
@@ -270,6 +281,7 @@ export function describePassFailure(error: unknown, stage: PassFailure["stage"],
   if (!(error instanceof Error)) return { stage, cause: "error" };
   if (error.message === UNVERIFIED) return { stage, cause: "refused" };
   if (error.message === OVERRAN) return { stage, cause: "overrun" };
+  if (error instanceof ProjectionHostWaitError) return { stage, cause: "waiting" };
   if (error instanceof ProjectionRequestNotRunError) return { stage, cause: "not-run" };
   if (error.message === PROJECTION_HOST_UNAVAILABLE) return { stage, cause: "host" };
   if (isConnectTimeout(error)) return { stage, cause: "connect" };

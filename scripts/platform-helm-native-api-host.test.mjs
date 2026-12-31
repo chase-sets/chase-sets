@@ -89,8 +89,8 @@ const crates = {
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 /**
- * Where open streams are counted, and how. Without the database the host leaves every stream to the
- * TypeScript API, so giving it both is what turns its streams on.
+ * Where open streams are counted, and how. The host leaves every stream to the TypeScript API unless it has
+ * the database and counts them there too, which is what turns its streams on.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 /**
@@ -190,6 +190,7 @@ describe("the platform API's native host in its pod", () => {
     const own = [
       ...["HOST", "PORT", "PLATFORM_API_UPSTREAM", "PLATFORM_API_NATIVE_CONTEXTS", "HOSTS"],
       ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
+      "REALTIME_STREAM_LIMITER",
     ];
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
@@ -284,7 +285,10 @@ describe("the platform API's native host in its pod", () => {
       expect(names).toEqual(reads);
     }
     const databases = nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
-    const contexts = ["auth", "identity", "platform-operations", ...Object.entries(answered).flat(2)];
+    const all = ["auth", "identity", "platform-operations", ...Object.entries(answered).flat(2)];
+    // The platform's own database has a setting of its own.
+    const contexts = all.filter((name) => name !== "control");
+    expect(nativeHost.componentEnv.includes("PLATFORM_CONTROL_DATABASE_URL")).toBe(all.includes("control"));
     expect(databases.map((name) => name.slice(13).toLowerCase().replaceAll("_", "-"))).toEqual(
       [...new Set(contexts)].sort(),
     );
@@ -315,6 +319,7 @@ describe("the platform API's native host in its pod", () => {
     // What the TypeScript API does not set has the same default in both.
     expect([...read]).toEqual(expect.arrayContaining(["DATABASE_POOL_MAX", "READ_CONSISTENCY_TIMEOUT_MS", "NODE_ENV"]));
     const { containers } = workload(documents(render(build()))).spec.template.spec;
+    const given = settings(containers[1]);
     const [api, native] = containers.map((container) => Object.keys(settings(container)));
     const shared = api.filter((name) => read.has(name));
     expect(shared).toEqual(
@@ -326,9 +331,14 @@ describe("the platform API's native host in its pod", () => {
     );
     expect(shared).toEqual(expect.arrayContaining(streams));
     // Some contexts tell a browser the publishable key whether or not Stripe is asked.
-    const withheld = [...streams, ...stripe.filter((name) => !some.includes(name))];
-    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !withheld.includes(name))));
+    const withheld = stripe.filter((name) => !some.includes(name));
+    const apart = [...streams, ...withheld];
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
     expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
+    // Streams stay with the TypeScript API, which counts them in that database.
+    const isControlRead = Object.values(answered).flat().includes("control");
+    expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
+    expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? { value: "memory" } : undefined);
   });
 
   // The host hands Catalog's reviews of many back while its workers need a send window. The test above

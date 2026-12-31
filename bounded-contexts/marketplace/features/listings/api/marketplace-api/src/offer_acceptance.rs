@@ -32,7 +32,7 @@ use chase_sets_marketplace_inventory_supply_runner::listing::{Listing, REFRESHED
 use chase_sets_marketplace_managed_offer_work_runner::offer::{ACCEPTED, Offer, SUBMITTED};
 use chase_sets_marketplace_offer_policy_runner::schema::datetime;
 use chase_sets_marketplace_seller_availability_sweeps_runner as availability;
-use chase_sets_ordering_offer_order_admission::{self as places, Admission};
+use chase_sets_ordering_offer_order_admission::{self as places, Admission, left::Short};
 use chase_sets_projection_runner::{Fact, js};
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -517,11 +517,11 @@ async fn beside(db: &Pool, asked: &Asked) -> Result<Vec<places::Offer>, Stop> {
 /// Why an order has no place.
 fn no_place(refused: &Admission) -> Stop {
     match refused {
-        Admission::Short {
+        Admission::Short(Short {
             listing,
             needed,
             left,
-        } => {
+        }) => {
             let words = format!(
                 "This listing has {left} left to sell, counting sales still in progress, and you're accepting \
                  {needed}. Raise the listing's quantity, then try again."
@@ -1249,11 +1249,11 @@ pub mod tests {
             needed,
             fits: 73,
         };
-        let short = Admission::Short {
+        let short = Admission::Short(Short {
             listing: "lst_1".into(),
             needed: 72,
             left: 74,
-        };
+        });
         [short, full(1), full(72)].map(|refused| {
             let (status, error) = told(no_place(&refused));
             assert_eq!(status, 409);

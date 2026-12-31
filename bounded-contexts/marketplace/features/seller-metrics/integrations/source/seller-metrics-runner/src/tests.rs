@@ -23,6 +23,15 @@ fn s(v: &str) -> Option<String> {
 #[test]
 fn the_recompute_statements_are_the_incumbents() {
     let incumbent = include_str!("../../../../read-model/projection.ts").replace("\r\n", "\n");
+    // The condition of a held order is a text of its own there, for the time it is asked about.
+    let (_, held) = incumbent
+        .split_once("const heldAtSql = (at: string) => `")
+        .unwrap();
+    let (held, _) = held.split_once("`;\n").unwrap();
+    let held = held.replace("${at}", "o.cancelled_at");
+    let asked = "${heldAtSql(\"o.cancelled_at\")}";
+    assert_eq!(incumbent.matches("${heldAtSql(").count(), 1);
+    let incumbent = incumbent.replace(asked, &held);
     for sql in [
         ORDER_COUNTS_SQL,
         SHIPMENT_COUNTS_SQL,

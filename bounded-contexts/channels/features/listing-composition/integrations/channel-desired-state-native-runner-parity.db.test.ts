@@ -681,11 +681,11 @@ it.skipIf(!config)(
       };
       await withProbe(config, passwords, async (probe) => {
         // What a pass applied and left blocked of Marketplace, Catalog, Inventory and Channels.
-        const tally = (receipt: string) => {
+        const tally = (receipt: string, ended = "applied") => {
           const members = [...receipt.matchAll(/:(\d+):(\d+)(?= |$)/gu)].map(
             (m) => [Number(m[1]), Number(m[2])] as const,
           );
-          return members.length > 0 && receipt.startsWith("applied") ? members : undefined;
+          return members.length > 0 && receipt.startsWith(ended) ? members : undefined;
         };
         // Native passes until nothing is left: a pass appends facts the next one reads.
         const drained = async () => {
@@ -1242,7 +1242,8 @@ it.skipIf(!config)(
         const waits = async (tag: string, key: (typeof factsKeys)[number], stream: string) => {
           const position = await head(stream);
           await written(key, position - 1);
-          note(tag, await probe());
+          const receipt = await probe();
+          note(tag, tally(receipt, "waiting")?.join(" ") ?? receipt);
           await expect(ts()).rejects.toThrow(`${key.split(":")[0]} has not applied `);
           await parity();
           // At the change itself the group has applied it.
@@ -1259,6 +1260,54 @@ it.skipIf(!config)(
         await waits("m-inventory", factsKeys[2], "inventory.fixture-item.adjusted");
         await configured("a2");
         await waits("m-channels", factsKeys[3], "channels.channel-publication-configuration-a2");
+        // An import can keep one source waiting for as long as it runs. What the later ones say is
+        // applied meanwhile, by either runtime and also when the other had the pass before.
+        await catalog("catalog-unknown", "category-assigned");
+        await written(factsKeys[1], (await head("catalog.item-catalog-unknown")) - 1);
+        const goesOn = async (tag: string, left: number) => {
+          await stocked("item-l-a", left);
+          await inventory("item.adjusted", { itemId: "item-l-a" });
+          const applied = [0, 0, 0, 0];
+          for (let i = 0; i < 6; i++) {
+            const members = tally(await probe(), "waiting");
+            expect(members).toHaveLength(4);
+            members!.forEach(([processed], n) => (applied[n]! += processed));
+            // The incumbent reports the wait once nothing else is left.
+            const incumbentPass = ts();
+            if (i < 5) await incumbentPass.catch((error) => expect(String(error)).toContain("has not applied "));
+            else await expect(incumbentPass).rejects.toThrow("has not applied ");
+          }
+          note(tag, applied.join(",") + " | " + (await news()));
+          await parity();
+          await expect(ts(native, control)).rejects.toThrow("has not applied ");
+          await parity();
+        };
+        await goesOn("m-goes-on", 3);
+        await goesOn("m-goes-on-again", 2);
+        // Handed back with changes left to apply, and taken over again.
+        await stocked("item-l-a", 3);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        const untilItWaits = async (db: typeof native, c: typeof control) => {
+          let passes = 0;
+          for (; passes < 20; passes++) {
+            const waited = await ts(db, c).then(
+              () => "",
+              (error: unknown) => String(error),
+            );
+            if (!waited) continue;
+            expect(waited).toContain("has not applied ");
+            break;
+          }
+          expect(passes).toBeGreaterThan(0);
+          expect(passes).toBeLessThan(20);
+        };
+        await untilItWaits(native, control);
+        await untilItWaits(inc, otherControl);
+        note("m-handed-back", await news());
+        await parity();
+        await goesOn("m-taken-over", 1);
+        await written(factsKeys[1], everything);
+        await both("m-went-on");
         // What the group appends itself, and an eBay listing fact, wait for nothing.
         await written(factsKeys[3], 0);
         await listed("l-a", { price_amount: "33" });
@@ -1268,6 +1317,31 @@ it.skipIf(!config)(
         await both("m-own");
         await written(factsKeys[3], everything);
         console.info("m: a change waits for the group that writes it down");
+
+        // A rebuild replays the other sources while one waits, and completes only once none does.
+        await catalog("catalog-unknown", "category-assigned");
+        await written(factsKeys[1], (await head("catalog.item-catalog-unknown")) - 1);
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
+        const heldOpen = async (tag: string) => {
+          note(tag, await recoverUntilSettled());
+          note(tag + "-incumbent", (await incumbentSync()).replace(/evt_\w+/u, "it"));
+          for (const db of [native, inc])
+            expect(await generation(db)).toMatchObject({ state: "rebuilding", rebuilding: true });
+          await parity();
+        };
+        await heldOpen("p-waits");
+        await news();
+        await stocked("item-l-a", 2);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await heldOpen("p-goes-on");
+        note("p-sent", await news());
+        await written(factsKeys[1], everything);
+        note("p-completes", await recoverUntilSettled());
+        note("p-completes-incumbent", await incumbentSync());
+        expect(await generation(native)).toEqual(await generation(inc));
+        await both("p-after");
+        console.info("p: a rebuild with a source that waits replays the others and completes after the wait");
 
         // One that has stopped on the change's stream does not catch up, so the stream stops here too.
         const stoppedAt = (position: number, state = "blocked") =>
@@ -1287,6 +1361,14 @@ it.skipIf(!config)(
         await listed("l-lane", { price_amount: "5" });
         await marketplace("l-lane", "price-updated");
         await both("m-stopped");
+        // The sources after the stopped one go on, by either runtime over the same rows.
+        await stocked("item-l-a", 2);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await both("m-stopped-goes-on");
+        await incumbentDrained(native, control);
+        await stocked("item-l-a", 1);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await both("m-stopped-goes-on-again");
         const ofListing = { retry: "marketplace.listing-l-a", checkpoint: keys[0] };
         note("m-retry", await probe(ofListing));
         note("m-retry-incumbent", await retryIncumbent(keys[0], ofListing.retry));
@@ -1296,7 +1378,6 @@ it.skipIf(!config)(
         note("m-resolved-incumbent", await retryIncumbent(keys[0], ofListing.retry));
         note("m-composed", await news());
         await parity();
-        // The stopped stream held back what the later subscriptions had to do.
         await both("m-caught-up");
         console.info("m: a stream its facts have stopped on stops here too, and the others go on");
 
@@ -1404,7 +1485,6 @@ it.skipIf(!config)(
         note("l-foreign", await probe({ retry: stream, checkpoint: "other:marketplace:v1" }));
         console.info("l: what the incumbent refuses quarantines the stream until it is corrected");
 
-        // A blocked member holds the later ones back, so each of the others is met alone.
         const corrected = async (
           tag: string,
           key: (typeof keys)[number],
@@ -1538,28 +1618,43 @@ const RECEIPTS = [
   "k-incumbent=completed",
   "k-appended=110",
   "k-current=current",
-  "m-marketplace=page refused",
+  "m-marketplace=0,0 0,0 0,0 0,0",
   "m-marketplace-written=1,0,0,1 | update l-a 3200x4",
-  "m-catalog=page refused",
+  "m-catalog=0,0 0,0 0,0 0,0",
   "m-catalog-written=0,1,0,0 | ",
-  "m-inventory=page refused",
+  "m-inventory=0,0 0,0 0,0 0,0",
   "m-inventory-written=0,0,1,4 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; complete 1; complete 1",
-  "m-channels=page refused",
+  "m-channels=0,0 0,0 0,0 0,0",
   "m-channels-written=0,0,0,3 | run a2/connection:a2; complete 2",
-  "m-own=1,0,1,8 | update l-a 3300x4; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run gone/connection:gone; complete 1; complete 1; complete 0",
-  "m-later=1,0,0,1 | update l-a 3400x4",
-  "m-stopped=2 blocked 1 | publish l-lane 500x2; publish l-lane 500x2",
+  "m-goes-on=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
+  "m-goes-on-again=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x2; complete 1; complete 1",
+  "m-handed-back=run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
+  "m-taken-over=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x1; complete 1; complete 1",
+  "m-went-on=0,1,0,0 | ",
+  "m-own=1,0,1,8 | update l-a 3300x1; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run gone/connection:gone; complete 1; complete 1; complete 0",
+  "p-waits=reset,replayed,recovery waits",
+  "p-waits-incumbent=channel-catalog-publication-facts has not applied catalog.catalog-item.category-assigned it yet.",
+  "p-goes-on=replayed,recovery waits",
+  "p-goes-on-incumbent=channel-catalog-publication-facts has not applied catalog.catalog-item.category-assigned it yet.",
+  "p-sent=run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3300x2; complete 1; complete 1",
+  "p-completes=completed",
+  "p-completes-incumbent=completed",
+  "p-after=0,0,0,0 | ",
+  "m-later=1,0,0,1 | update l-a 3400x2",
+  "m-stopped=2,0,0,2 blocked 1,0,0,0 | publish l-lane 500x2; publish l-lane 500x2",
+  "m-stopped-goes-on=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x2; complete 1; complete 1",
+  "m-stopped-goes-on-again=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x1; complete 1; complete 1",
   "m-retry=still blocked",
   "m-retry-incumbent=still-blocked",
   "m-resolved=resolved",
   "m-resolved-incumbent=resolved",
-  "m-composed=update l-a 3500x4",
-  "m-caught-up=0,0,0,3 | ",
+  "m-composed=",
+  "m-caught-up=0,0,0,0 | ",
   "o-listing=1,0 0,0 0,0 1,0",
-  "o-listing-again=0,0,0,0 | update l-a 3600x4",
+  "o-listing-again=0,0,0,0 | update l-a 3600x1",
   "o-run=0,0 0,0 0,0 1,0",
   "o-run-again=0,0,0,3 | run a2/connection:a2; run a2/connection:a2; restart; complete 2",
-  "l=2 blocked 1 | ",
+  "l=2,0,0,0 blocked 1,0,0,0 | ",
   "l-blocked=marketplace.listing-l-bad:blocked:1",
   "l-retry=still blocked",
   "l-retry-incumbent=still-blocked",
@@ -1568,16 +1663,16 @@ const RECEIPTS = [
   "l-composed=publish l-bad 2000x1; publish l-bad 2000x1",
   "l-none=already resolved",
   "l-foreign=retry refused",
-  "l-mode=0,0,1 blocked 0,0,1 | ",
+  "l-mode=0,0,1,2 blocked 0,0,1,0 | ",
   "l-mode-blocked=inventory.channel-stock-allocation-item-odd:blocked:0",
   "l-mode-corrected=resolved",
   "l-mode-incumbent=resolved",
-  "l-run=0,0,0,3 blocked 0,0,0,1 | run undefined/undefined:undefined",
+  "l-run=0,0,0,1 blocked 0,0,0,1 | run undefined/undefined:undefined",
   "l-run-blocked=channels.channel-listing-reconciliation-scope-odd:blocked:0",
   "l-run-corrected=resolved",
   "l-run-incumbent=resolved",
   "l-desired=0,0,0,1 blocked 0,0,0,1 | ",
-  "l-stream=0,1 blocked 0,1 | ",
+  "l-stream=0,1,0,0 blocked 0,1,0,1 | ",
   "l-left=catalog.other-x:blocked:0 channels.channel-listing-odd:blocked:0",
   "n-steps=reset,recovery stalled",
   "n-incumbent=Projection group 'channels.channel-listing-desired-state-reaction' cannot complete rebuild with blocked streams.",

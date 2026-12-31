@@ -1,6 +1,7 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import type { ReadLostPaymentCoverage } from "../../features/orders/api/lost-dispute-cancellation";
 import type { OrderingServices } from "./services";
 
 const SYSTEM_CONTEXT = {
@@ -53,4 +54,30 @@ export function createOrderingPaymentDeadlineSweepRunners({
     );
   }
   return runners;
+}
+
+type CreateOrderingLostDisputeRunnersConfig = Readonly<{ lostDisputeCancellationFrom: string | null }>;
+/** Off until `lostDisputeCancellationFrom` is set. Disputes that ended before that time are left to staff. */
+export function createOrderingLostDisputeRunners({
+  services,
+  config: { lostDisputeCancellationFrom: from },
+  controlPlane,
+  logger,
+  ports,
+}: Pick<
+  WorkerJobInput<CreateOrderingLostDisputeRunnersConfig>,
+  "services" | "config" | "controlPlane" | "logger" | "ports"
+>): readonly WorkerRunner[] {
+  const orders = (services.ordering as OrderingServices | undefined)?.orders;
+  if (!from || !orders?.cancelOrdersLostInDispute) return [];
+  return [
+    createScheduledJobRunner("ordering.payment-dispute-lost", 300_000, controlPlane, async () => {
+      const readLostPaymentCoverage = ports?.readLostPaymentCoverage as ReadLostPaymentCoverage | undefined;
+      if (!readLostPaymentCoverage) throw new Error("Ordering's lost disputes need Payments' answer.");
+      const result = await orders.cancelOrdersLostInDispute({ from, readLostPaymentCoverage }, SYSTEM_CONTEXT);
+      logger.info("Orders lost in a payment dispute were checked.", { type: "ordering.payment-dispute-lost", result });
+      if (result.failed > 0) throw new Error(`Cancelling failed for ${result.failed} order(s) lost in a dispute.`);
+      return result.cancelled;
+    }),
+  ];
 }

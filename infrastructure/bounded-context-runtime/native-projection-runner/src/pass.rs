@@ -10,15 +10,26 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[path = "pass_tests.rs"]
 mod tests;
 
-/// The receipt, and whether the pass found the subscription caught up (an
-/// empty page up to the source head) rather than applying events.
+/// How a pass left its subscription.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// It applied events; more may follow.
+    Moved,
+    /// It found the subscription caught up: an empty page up to the source head.
+    Idle,
+    /// An event of an independent source waits for another projection. It is recorded for
+    /// another try and what came before it is saved, as after any passing failure.
+    Waits,
+}
+
+/// One fenced pass of a subscription, and how it left it.
 pub(crate) async fn pass(
     s: &Source,
     t: &mut Target<'_>,
     owner: &str,
     token: i64,
     active: &(impl Fn() -> bool + ?Sized),
-) -> Result<(Receipt, bool), Error> {
+) -> Result<(Receipt, Left), Error> {
     t.begin_pass();
     let member = t.member();
     let config = member.replay;
@@ -36,6 +47,7 @@ pub(crate) async fn pass(
             member.stream_prefixes,
             member.unhandled,
             member.asks,
+            member.independent,
         ),
         t,
         lease,
@@ -80,15 +92,30 @@ fn classifying(config: &Replay) -> impl for<'e> Fn(&'e Error) -> SubscriptionHan
     move |err| classify(config, err)
 }
 
+/// Whether a page ended at an event whose handler waits, which has rolled back.
+fn waits(ended: &ApplySubscriptionPageError<Error>) -> bool {
+    use ApplySubscriptionPageError::Event;
+    use MatchedSubscriptionEventError::Application;
+    matches!(
+        ended,
+        Event(Application(ApplySubscriptionEventError {
+            cause: ApplySubscriptionEventCause::Handler(Error::Waiting),
+            rollback_failure: None,
+        }))
+    )
+}
+
 /// stream_prefixes narrows the page as the incumbent's streamPrefixes do;
 /// unhandled types are read past without a claim, as the incumbent does. A
 /// page that fails for a passing reason is applied again in the same pass, one
 /// event at a time. A projection that `asks` starts with that, so it asks once.
+/// An event that waits ends the pass of an `independent` source without an error.
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
-    (config, stream_prefixes, unhandled, asks): (
+    (config, stream_prefixes, unhandled, asks, independent): (
         Replay,
         &'static [&'static str],
         &'static [&'static str],
+        bool,
         bool,
     ),
     t: &mut T,
@@ -97,7 +124,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     recovery: impl AsyncFn(&T, &'static str, &str) -> Result<Option<CheckpointRecoveryRow>, Error>,
     head: impl AsyncFn(&'static str, i64, &'static str) -> Result<Option<String>, Error>,
     events: impl AsyncFnOnce(EventPageStatement<'_>) -> Result<Vec<Fact>, Error>,
-) -> Result<(Receipt, bool), Error> {
+) -> Result<(Receipt, Left), Error> {
     let mut started_without_checkpoint = false;
     let prep = prepare_subscription_replay(
         config.checkpoint,
@@ -111,6 +138,8 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     )
     .await
     .map_err(|_| Error::Recovery)?;
+    let start = prep.after_global_position();
+    let mut positions: Vec<i64> = Vec::new();
     let page = prep
         .read_page(
             SubscriptionPageSelection {
@@ -120,7 +149,11 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
             },
             active,
             head,
-            events,
+            async |stmt| {
+                let facts = events(stmt).await?;
+                positions.extend(facts.iter().map(|fact| fact.position));
+                Ok(facts)
+            },
         )
         .await
         .map_err(|_| Error::Source)?;
@@ -131,7 +164,8 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
             .unwrap_or_default()
             .as_millis() as i64
     };
-    let (checkpoint, processed, first_chunk, idle) = match page.into_idle() {
+    // What was saved, but for a pass that waits: only its rows say how far it came.
+    let saved = match page.into_idle() {
         Ok(idle) => {
             let r = idle
                 .settle(lease, &mut clock, now, true, active, async |op| {
@@ -139,7 +173,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 })
                 .await
                 .map_err(|_| Error::Cursor)?;
-            (r.last_global_position, 0, false, true)
+            Some((r.last_global_position, 0, false, Left::Idle))
         }
         Err(page) => {
             let settings = ApplySubscriptionPageSettings {
@@ -156,34 +190,49 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 config.event_types.contains(&kind) && !unhandled.contains(&kind)
             };
             let failure = classifying(&config);
-            let r = if asks {
+            let applied = if asks {
                 page.apply_individually(t, settings, &mut clock, now, active, handled, failure)
                     .await
             } else {
                 page.apply_batched(t, settings, &mut clock, now, active, handled, failure)
                     .await
+            };
+            match applied {
+                Ok(r) => {
+                    // Replay starts at zero without a row. A committed partial cascade
+                    // persists its site cursor, not a checkpoint past the pending event.
+                    let first_chunk = started_without_checkpoint
+                        && r.checkpoint_before_pass == 0
+                        && r.cascade_in_progress
+                        && r.last_checkpointed_global_position == 0;
+                    let checkpoint = r.last_checkpointed_global_position;
+                    Some((checkpoint, r.processed, first_chunk, Left::Moved))
+                }
+                Err(ended) if independent && waits(&ended) => None,
+                Err(_) => return Err(Error::Database),
             }
-            .map_err(|_| Error::Database)?;
-            // Replay starts at zero without a row. A committed partial cascade
-            // persists its site cursor, not a checkpoint past the pending event.
-            let first_chunk = started_without_checkpoint
-                && r.checkpoint_before_pass == 0
-                && r.cascade_in_progress
-                && r.last_checkpointed_global_position == 0;
-            (
-                r.last_checkpointed_global_position,
-                r.processed,
-                first_chunk,
-                false,
-            )
         }
     };
     let confirmed =
         load_checkpoint_recovery_state(config.checkpoint, async |sql, k| recovery(t, sql, k).await)
             .await
             .map_err(|_| Error::Recovery)?;
-    let matches =
-        confirmed.checkpoint == Some(checkpoint) || (first_chunk && confirmed.checkpoint.is_none());
+    let (checkpoint, processed, left, matches) = match saved {
+        Some((checkpoint, processed, first_chunk, left)) => {
+            let matches = confirmed.checkpoint == Some(checkpoint)
+                || (first_chunk && confirmed.checkpoint.is_none());
+            (checkpoint, processed, left, matches)
+        }
+        None => {
+            let checkpoint = confirmed.checkpoint.unwrap_or(0);
+            let before = positions.iter().filter(|at| **at <= checkpoint).count();
+            let matches = match confirmed.checkpoint {
+                Some(at) => at >= start,
+                None => started_without_checkpoint,
+            };
+            (checkpoint, before as u64, Left::Waits, matches)
+        }
+    };
     if !active() || confirmed.recovery_required || !matches {
         return Err(Error::Cursor);
     }
@@ -192,6 +241,6 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
             checkpoint,
             processed,
         },
-        idle,
+        left,
     ))
 }
