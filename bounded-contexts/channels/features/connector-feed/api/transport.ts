@@ -2,7 +2,7 @@ import { signInReleaseBefore, type SellerSignInObservation } from "../domain/sel
 import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
-import { refuseHeldRaises } from "../../outbound-sync/api/held-raises";
+import { refuseHeldRaises, runRaisesHeldQuantity } from "../../outbound-sync/api/held-raises";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
 import { decodeConnectorReadbackRunBinding } from "../../tcgplayer-csv/domain/connector-readback-run";
 import {
@@ -501,6 +501,14 @@ export function createConnectorTransport(
           async (authority, db) => {
             if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
             const context = await readConnectorPairingContext(db, authority.connectionId, authority.pairingId);
+            // Refused before anything is journaled, so the extension sends no move and the run ends in Staged.
+            if (
+              await runRaisesHeldQuantity(db, {
+                connectionId: authority.connectionId,
+                reservationId: value.reservationId,
+              })
+            )
+              throw new OutboundSyncError("stale-fence");
             try {
               await stagedRuns.admitConnectorReadbackMove(
                 db,
