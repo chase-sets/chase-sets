@@ -41,7 +41,7 @@ none at all.
 | `GET /market-rollups/{catalogItemId}/{productId}/stats` | `market.rs` |
 | `GET /public/market-pages` | `market_pages.rs` |
 | `GET /public/market-pages/{slug}` | `market_pages.rs` |
-| `POST /account/bulk-reprice` | `upload.rs`, `form.rs` |
+| `POST /account/bulk-reprice` | `upload.rs` |
 | `POST /account/bulk-reprice/jobs/{jobId}/cancel` | `cancel.rs` |
 | `POST /account/repricing-policies/presets/compile` | `drafts.rs` |
 | `POST /account/repricing-policies/scope-preview` | `drafts.rs` |

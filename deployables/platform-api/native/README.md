@@ -76,12 +76,12 @@ only a write that has to wait may take some of those. A small answer therefore d
    of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock
    makes everybody wait who needs it. Such writes can hold every connection of a pool while a read that has room waits for
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
-   had not committed is rolled back. It is left to the TypeScript API, with the body that was read, only if its handler says that it changes nothing but its databases
+   had not committed is rolled back. It is left to the TypeScript API, with its body (one its handler never read only up to 1 MiB), only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
    outside a transaction nothing but `SELECT`. Any other write fails with 500, and
    `platform-api.native.failed` is logged with the step `room`. Collections'
-   `POST /api/collections/account/list-additions` says so, and so do Inventory's `POST /switching-tools` and
-   `POST /switching-tools/activate`, which go through a whole file. Collections' claim of a guest's addition
+   `POST /api/collections/account/list-additions` says so, and so do Inventory's changes that go through a
+   whole file: the three of `/import-batches` and the two of `/switching-tools`. Collections' claim of a guest's addition
    does not, because it stores a step before it reads the list, and neither do its recovery operations,
    which read the list while they hold a lock on their own row.
 4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
@@ -96,8 +96,11 @@ only a write that has to wait may take some of those. A small answer therefore d
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
    or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
-   JSON that would need more than 32 MiB is 413 `payload_too_large`, where the TypeScript API would take it. A body over 10 MiB never has room, so
-   its route stays with the TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
+   JSON that would need more than 32 MiB is left to the TypeScript API if the handler said as in 3 that it changes only its
+   databases before it asked for the body. Otherwise it is 413 `payload_too_large`, where the TypeScript API would take it.
+   A body over 10 MiB never has room. A route that takes larger ones either stays with the TypeScript API, as Pricing's
+   `POST /api/marketplace/account/bulk-reprice` of up to 34 MiB does, or leaves only those to it (`Asked::Larger`), as
+   Inventory's `POST /api/inventory/import-batches` does above 8 MiB.
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
    A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
@@ -155,7 +158,10 @@ Per context:
 4. Production follows with `nativeApiProductionContexts`, reads first: `nativeApiProductionExcept` keeps
    the writes of each context with the TypeScript API. The release's smoke signs in and reads from every
    context named, and a release that fails it is rolled back.
-5. When nothing has been handed back for long enough, the TypeScript routes are removed.
+5. When nothing has been handed back for long enough, the TypeScript routes are removed. Before that, whatever
+   this host still leaves to them has to be served here: the entries of `Mount::relayed`, and every answer,
+   write or body that needs more room than one request may have ("How much answers may hold", 2, 3 and 6).
+   The README of each context names its own. For Inventory these are the largest files a seller can send or commit.
 
 Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
 in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/list-additions`) or

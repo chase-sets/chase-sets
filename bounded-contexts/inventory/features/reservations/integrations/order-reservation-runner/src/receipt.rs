@@ -92,29 +92,14 @@ pub const INTENT: &str = "inventory-intent/v1\n";
 /// Members in the order of their UTF-16 code units, whichever map serde_json
 /// was built with.
 pub fn canonical(value: &Value) -> String {
-    match value {
-        Value::Array(entries) => {
-            let entries: Vec<String> = entries.iter().map(canonical).collect();
-            format!("[{}]", entries.join(","))
-        }
-        Value::Object(members) => {
-            let mut keys: Vec<String> = members.keys().cloned().collect();
-            js::sort(&mut keys);
-            let members: Vec<String> = keys
-                .iter()
-                .map(|key| {
-                    let name = js::stringify(&Value::from(key.as_str()));
-                    format!("{name}:{}", canonical(&members[key]))
-                })
-                .collect();
-            format!("{{{}}}", members.join(","))
-        }
-        value => js::stringify(value),
-    }
+    js::identity(value)
 }
 
 /// `createHash("sha256").update(text).digest("hex")`.
 pub fn hex(text: &str) -> String {
     let digest = Sha256::digest(text);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    let digits = digest.iter().flat_map(|byte| [byte >> 4, byte & 15]);
+    digits
+        .map(|digit| char::from(b"0123456789abcdef"[usize::from(digit)]))
+        .collect()
 }

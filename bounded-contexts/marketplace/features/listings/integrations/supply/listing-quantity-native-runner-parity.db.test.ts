@@ -38,7 +38,7 @@ const keys = [projection + ":ordering:v1", projection + ":inventory:v1"] as cons
 const leaseName = "projection-group:marketplace." + projection;
 /** The runner's other reaction, which counts what channels sell. */
 const saleProjection = "marketplace-channel-sale-quantity-reaction";
-const saleKey = saleProjection + ":inventory:v1";
+const saleKey = saleProjection + ":inventory:v2";
 const saleLease = "projection-group:marketplace." + saleProjection;
 /** The projection the reaction reads holds and stock from, which TypeScript runs on both targets here. */
 const supplyProjection = "marketplace-inventory-supply-projection";
@@ -426,7 +426,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "uses up a seller's typed quantity as orders and channels sell it and gives it back natively with the incumbent's records, events, stream heads, ledger, quarantine, replay and handback",
+  "uses up a seller's typed quantity as orders and channels sell it and gives it back as they cancel natively with the incumbent's records, events, stream heads, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing marketplace listing quantity fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -1291,6 +1291,108 @@ it.skipIf(!config)(
         expect(await events(native)).toEqual(unmoved);
         console.info("q: handback, a replay and a rebuild take nothing again");
 
+        // A sale its channel cancelled gives its units back, once: at the terms they were
+        // locked under, on sale again where there is stock, not to a quantity its seller
+        // has set since, and beside another listing only as many as fit.
+        type Change = Awaited<ReturnType<typeof channelSold>>;
+        const cancellation = (sale: string) => "inventory.external-channel-sale-cancellation-v1-" + sale;
+        const channelCancelled = (sale: string, stockLabel: string, label: string, [change]: Change) =>
+          stored(inventory, cancellation(sale), "inventory.external-channel-sale.cancelled", {
+            eventVersion: 1,
+            saleId: "inventory.external-channel-sale-v1-" + sale,
+            accountId: "acc_seller",
+            inventoryItemId: inv(stockLabel),
+            listingId: lst(label),
+            stockChange: { eventId: change!.eventId, globalPosition: String(change!.globalPosition) },
+          });
+        await alone("U1", 20, [lock(4), lock(2, 2)]);
+        await alone("U2", 3, [lock(2)]);
+        await alone("U3", 2, [lock(2)]);
+        await alone("U4", 9, [lock(3)]);
+        await beside("U", 7, ["U5", 3], ["U6", 3]);
+        const taken: readonly Parameters<typeof channelCancelled>[] = [
+          ["u1", "U1", "U1", await channelSold("u1", "U1", "U1", 3)],
+          ["u2", "U2", "U2", await channelSold("u2", "U2", "U2", 2)],
+          ["u3", "U3", "U3", await channelSold("u3", "U3", "U3", 2)],
+          ["u4", "U4", "U4", await channelSold("u4", "U4", "U4", 1)],
+          ["u5", "U", "U5", await channelSold("u5", "U", "U5", 2)],
+        ];
+        await salesBoth("u");
+        const cancelledOnes = ["U1", "U2", "U3", "U4", "U5", "U6"];
+        expect(await shows(...cancelledOnes)).toEqual([
+          "3@1 on",
+          "2@1 quantity-sold",
+          "2@1 quantity-sold",
+          "2@1 on",
+          "1@1 on",
+          "3@1 on",
+        ]);
+        await did("U4", typedAgain(lock(5)));
+        for (const sale of taken) await channelCancelled(...sale);
+        await salesBoth("u-back");
+        expect(await shows(...cancelledOnes)).toEqual([
+          "4@1+2@2 on",
+          "2@1 on",
+          "2@1 inventory-capacity",
+          "5@1 on",
+          "2@1 on",
+          "3@1 on",
+        ]);
+        const given = await system();
+        await channelCancelled(...taken[0]!);
+        await salesBoth("u-again");
+        expect(await system()).toBe(given);
+        console.info("u: a cancelled channel sale gives back what it took");
+
+        // A cancellation waits for the stock change it names, without a quarantine.
+        await channelCancelled("v1", "U1", "U1", await adjusted("U1", -1));
+        const waiting = await events(native);
+        note("v", await probe({ sales: true }));
+        expect(await events(native)).toEqual(waiting);
+        expect(await blockedSales()).toEqual([]);
+        await salesBoth("v-supplied");
+        expect(await shows("U1")).toEqual(["4@1+2@2 on"]);
+        console.info("v: a cancellation waits for the stock change");
+
+        // An item's stream that stopped at the sale blocks its cancellation alone, and one
+        // that stopped later holds nothing. The item is retried first, then the cancellation.
+        const retrySales = async (tag: string, label: string, stream: string) => {
+          note(tag + "-retry-" + label, await probe({ sales: true, retry: stream }));
+          const { state } = await leased(
+            otherControl,
+            "listing-quantity-incumbent",
+            (ctx) => incumbent(inc, stores).sales.subscriptionRunners[0]!.retryBlockedStream(stream, ctx),
+            saleLease,
+          );
+          note(tag + "-retry-incumbent-" + label, String(state));
+        };
+        await did("U8", created("U8", "absent", [lock(3)]), published("U8"));
+        const [counted, uncounted] = [await channelSold("y1", "U1", "U1", 1), await channelSold("y2", "U1", "U8", 1)];
+        await channelCancelled("y1", "U1", "U1", counted);
+        await channelCancelled("y2", "U1", "U8", uncounted);
+        await salesBoth("y");
+        const item = "inventory.item-" + inv("U1");
+        expect(await blockedSales()).toEqual([cancellation("y2"), item]);
+        expect(await shows("U1", "U8")).toEqual(["4@1+2@2 on", "3@1 on"]);
+        await stocked("absent", 9);
+        await salesBoth("y-stocked");
+        await retrySales("y", "early", cancellation("y2"));
+        await parity();
+        await retrySales("y", "item", item);
+        await parity();
+        expect(await shows("U8")).toEqual(["2@1 on"]);
+        await retrySales("y", "after", cancellation("y2"));
+        await parity();
+        expect(await shows("U8")).toEqual(["3@1 on"]);
+        expect(await blockedSales()).toEqual([]);
+        const allGiven = await events(native);
+        await lostSales();
+        note("y-steps", await recoverSales());
+        note("y-incumbent", await syncSales());
+        await parity();
+        expect(await events(native)).toEqual(allGiven);
+        console.info("y: a cancellation is blocked with its sale and goes on after it");
+
         // A value no command writes stalls. What the incumbent refuses blocks the
         // item's stream on both sides until a retry finds it mended.
         await adjusted("7", { units: -1 }, { channelSale: { saleId: "s", listingId: lst("7") } });
@@ -1310,15 +1412,7 @@ it.skipIf(!config)(
         await channelSold("t3", "7", "8", 1);
         await salesBoth("t-deferred");
         for (const label of ["7", "9", "4"]) {
-          const stream = "inventory.item-" + inv(label);
-          note("t-retry-" + label, await probe({ sales: true, retry: stream }));
-          const { state } = await leased(
-            otherControl,
-            "listing-quantity-incumbent",
-            (ctx) => incumbent(inc, stores).sales.subscriptionRunners[0]!.retryBlockedStream(stream, ctx),
-            saleLease,
-          );
-          note("t-retry-incumbent-" + label, String(state));
+          await retrySales("t", label, "inventory.item-" + inv(label));
         }
         await parity();
         expect(await shows("8")).toEqual(["1@1 on"]);
@@ -1392,9 +1486,24 @@ it.skipIf(!config)(
         "q-steps=reset,completed",
         "q-incumbent=completed",
         "q-rebuilt=reset,completed",
+        "u=applied 1175 5",
+        "u-back=applied 1180 5",
+        "u-again=applied 1181 1",
+        "v=page refused",
+        "v-supplied=applied 1183 1",
+        "y=applied 1187 4",
+        "y-stocked=applied 1188 0",
+        "y-retry-early=still blocked",
+        "y-retry-incumbent-early=still-blocked",
+        "y-retry-item=resolved",
+        "y-retry-incumbent-item=resolved",
+        "y-retry-after=resolved",
+        "y-retry-incumbent-after=resolved",
+        "y-steps=reset,completed",
+        "y-incumbent=completed",
         "t=page refused",
-        "t-refused=applied 1169 3",
-        "t-deferred=applied 1171 1",
+        "t-refused=applied 1192 3",
+        "t-deferred=applied 1194 1",
         "t-retry-7=resolved",
         "t-retry-incumbent-7=resolved",
         "t-retry-9=still blocked",

@@ -13,7 +13,6 @@ import {
   readWorkerQuiesceCohort,
   recordWorkerQuiesce,
 } from "./control-plane";
-import { EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN } from "./evidence-window-journal-principal";
 import { createRuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import { markTransactionPooledPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
@@ -139,7 +138,7 @@ describe("platform control plane", () => {
     expect(statements[1]).toContain(
       "INSERT INTO bounded_context_schema_migrations (migration_id, description, applied_at)",
     );
-    expect(statements[1]).toContain(`current_user ~ '${EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN}'`);
+    expect(statements[1]).toContain("current_user ~ '^evidence_window_journal_[1-9][0-9]{0,19}_[1-9][0-9]{0,5}$'");
     expect(statements[1]).toContain("BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON evidence_window");
     expect(statements[1]).toContain(
       "FOR EACH STATEMENT EXECUTE FUNCTION evidence_window_refuse_journal_principal_write()",

@@ -235,6 +235,7 @@ import {
   channelConnectionSchemaSql,
 } from "./features/connections/read-model/schema";
 import type { RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import type { ChannelSaleCanceller } from "./features/reconciliation/domain/contracts";
 import { createChannelReconciliationRuntime } from "./features/reconciliation/api/runtime";
 import { readPersistedClaimedState } from "./features/reconciliation/read-model/claimed";
 import { readReconciliationConnection } from "./features/reconciliation/read-model/source";
@@ -341,6 +342,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelCredentialCapabilities?: readonly ChannelCredentialCapabilityBinding[];
     marketplaceChannelInboundClamp?: MarketplaceChannelInboundClampCapability;
     channelSaleRecorder: RecordExternalChannelSale;
+    /** Hears of recorded sales whose channel cancelled the order; a host that reads channel orders has to supply it. */
+    channelSaleCanceller?: ChannelSaleCanceller;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
     connectorOAuth?: ConnectorOAuthService;
     /** For a host that ends pairings but never serves an extension. */
@@ -444,6 +447,11 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       pool,
       wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "channels" }),
     });
+    const channelSaleCanceller: ChannelSaleCanceller =
+      ports.channelSaleCanceller ??
+      (async () => {
+        throw new Error("Cancelled channel sales require the typed Inventory channelSaleCanceller host port.");
+      });
     const connectionEpochs = createConnectionEpochs(pool, ports.connectionConsumers);
     const connectionStore = createConnectionPersistence(eventStore, connectionEpochs);
     const connectionHealth = createConnectionHealthRuntime({
@@ -654,6 +662,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       eventStore,
       ebayConnection,
       channelSaleRecorder: ports.channelSaleRecorder,
+      channelSaleCanceller,
       transport: ebayFetch,
     });
     const ebayOutsideChanges = createEbayOutsideChanges({
@@ -770,6 +779,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         db: pool,
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         channelSaleRecorder: ports.channelSaleRecorder,
+        channelSaleCanceller,
         ...(ports.channelSkuReads ? { readStockCount: ports.channelSkuReads.stockCount } : {}),
         backdatingAttentionAfterMs: async () =>
           (await policies.resolvePolicy(channelReconciliationPolicy)).value.backdatingAttentionAfterMs,

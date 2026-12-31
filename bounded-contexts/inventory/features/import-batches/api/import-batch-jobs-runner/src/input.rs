@@ -2,21 +2,16 @@
 //! (`loadCommitInput` and `commitRowReferences` of api/runtime.ts). A hash was
 //! taken of all of them together, and is checked before any of them is stocked.
 use crate::{
+    adapters::normalize,
     plan::{Setting, Target, target},
-    selection::plain,
     slab::Slab,
-    snapshot::{Invalid, Mode, Reference, SOURCES},
+    snapshot::{Invalid, Mode, Reference},
 };
 use chase_sets_inventory_order_reservation_runner::receipt::{INTENT, canonical};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-
-/// The source whose rows name a TCGplayer SKU.
-const TCGPLAYER: &str = "tcgplayer-csv";
-/// The most copies of a listing an export may show.
-const MOST: i64 = 1_000_000;
 
 /// What a commit was asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +95,7 @@ impl Input {
             let (id, number) = named(row)?;
             let read = Row {
                 number,
-                terms: Terms::read(row, &asked.source).ok(),
+                terms: Terms::read(row, number, &asked.source).ok(),
             };
             // One that cannot be read otherwise still counts beside the others.
             if let Some((target, setting)) = setting(row)? {
@@ -139,7 +134,7 @@ fn named(row: &Map<String, Value>) -> Result<(&str, i32), Invalid> {
 
 /// The stock that a row sets and what it sets it to, for a Replace row that is not
 /// refused and names all of its stock.
-pub(crate) fn setting(row: &Map<String, Value>) -> Result<Option<(Target, Setting)>, Invalid> {
+pub fn setting(row: &Map<String, Value>) -> Result<Option<(Target, Setting)>, Invalid> {
     let text = |key: &str| row.get(key).and_then(Value::as_str);
     let stock = ["catalog_item_id", "product_id", "storage_location_id"].map(text);
     let Some(stock) = target(stock) else {
@@ -184,7 +179,7 @@ fn count(row: &Map<String, Value>, key: &str) -> Result<Option<i64>, Invalid> {
 }
 
 impl Terms {
-    fn read(row: &Map<String, Value>, source: &str) -> Result<Self, Invalid> {
+    fn read(row: &Map<String, Value>, number: i32, source: &str) -> Result<Self, Invalid> {
         let text = |key: &str| match row.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
@@ -193,7 +188,12 @@ impl Terms {
         let count = |key: &str| count(row, key);
         let mode = text("quantity_mode")?.as_deref().and_then(Mode::read);
         Ok(Self {
-            references: references(source, row.get("external_reference"), row.get("raw_row"))?,
+            references: references(
+                source,
+                number,
+                row.get("external_reference"),
+                row.get("raw_row"),
+            )?,
             mode: mode.ok_or(Invalid)?,
             delta: count("quantity_delta")?,
             set: count("set_quantity")?,
@@ -216,23 +216,21 @@ impl Terms {
 }
 
 /// `commitRowReferences`: the reference the row was resolved by, and what its
-/// source row says again, so that a SKU which resolved nothing is still seen. Only
-/// TCGplayer's own export names a SKU of theirs.
+/// source row says again, so that a SKU which resolved nothing is still seen.
 fn references(
     source: &str,
+    number: i32,
     stored: Option<&Value>,
     raw: Option<&Value>,
 ) -> Result<Vec<Reference>, Invalid> {
-    if !SOURCES.contains(&source) {
-        return Err(Invalid);
-    }
     let raw = raw.and_then(Value::as_object).ok_or(Invalid)?;
     let raw = raw
         .iter()
-        .map(|(name, value)| Some((name, value.as_str()?)));
+        .map(|(name, value)| Some((name.as_str(), value.as_str()?)));
     let mut raw = raw.collect::<Option<Vec<_>>>().ok_or(Invalid)?;
     // As jsonb keeps an object's keys.
     raw.sort_by_key(|(name, _)| (name.len(), *name));
+    let read = normalize(source, number, &raw, None).map_err(|_| Invalid)?;
     let mut named = Vec::new();
     if let Some(stored) = stored.filter(|stored| !stored.is_null()) {
         let part = |key: &str| {
@@ -241,11 +239,7 @@ fn references(
         };
         named.push((part("providerKey")?, part("externalKey")?));
     }
-    if source == TCGPLAYER
-        && let Some(sku) = sku(&raw)?
-    {
-        named.push(("tcgplayer".into(), format!("sku:{}", sku.to_lowercase())));
-    }
+    named.extend(read.references.into_iter().map(|of| (of.provider, of.key)));
     let reference = |(provider, key): (String, String)| {
         let answered = provider == "tcgplayer" && key.starts_with("sku:");
         answered.then_some(Reference {
@@ -256,56 +250,4 @@ fn references(
         })
     };
     Ok(named.into_iter().filter_map(reference).collect())
-}
-
-/// The SKU a row of a TCGplayer export names, if it names one. A Live export's row
-/// is refused unless all of it reads as one (`liveStockValues` of
-/// domain/import-source-adapters.ts, and `normalizeTcgplayerExportRow`).
-fn sku<'a>(raw: &[(&String, &'a str)]) -> Result<Option<&'a str>, Invalid> {
-    let columns: Vec<_> = raw
-        .iter()
-        .map(|(name, value)| (plain(name), js::trim(value)))
-        .collect();
-    let kept = |key: &str| raw.iter().find(|(name, _)| *name == key);
-    let live = |(name, _): &(String, &str)| name == "tcgplayerid" || name == "addtoquantity";
-    let retained = kept("pendingQuantityDelta").is_some() && kept("tcgplayerSku").is_some();
-    if !columns.iter().any(live) && !retained {
-        let kept = kept("tcgplayerSku").filter(|(_, sku)| !sku.is_empty());
-        let sku = match kept {
-            Some((_, sku)) => Some(js::trim(sku)),
-            None => {
-                // An empty column may stand beside the one that is filled.
-                let names = ["sku", "tcgplayersku", "productsku"];
-                let mut columns = columns.iter().filter(|(_, sku)| !sku.is_empty());
-                let column = columns.find(|(name, _)| names.contains(&name.as_str()));
-                column.map(|(_, sku)| *sku)
-            }
-        };
-        return Ok(sku.filter(|sku| !sku.is_empty()));
-    }
-    // Of two columns that read as the same, the last one counts.
-    let last = |key: &str| {
-        let mut columns = columns.iter().rev();
-        columns.find(|(name, _)| name == key).map(|(_, text)| *text)
-    };
-    let ids = ["tcgplayercustomlistingid", "tcgplayerid", "tcgplayersku"];
-    let id = ids.into_iter().filter_map(last).find(|id| !id.is_empty());
-    let id = id.unwrap_or_default();
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    if id.strip_prefix("C-").is_some_and(digits) {
-        return Ok(None);
-    }
-    let named = |id: &str| digits(id) && !id.starts_with('0');
-    let product = last("tcgplayerproductid").or_else(|| last("productid"));
-    let count = |text: &str, least: i64| {
-        let size = text.strip_prefix('-').unwrap_or(text);
-        let count = (size == "0" || named(size)).then(|| text.parse().ok())??;
-        (least..=MOST).contains(&count).then_some(count)
-    };
-    let added = last("addtoquantity").or_else(|| last("pendingquantitydelta"));
-    let read = named(id)
-        && product.is_none_or(|product| product.is_empty() || named(product))
-        && count(last("totalquantity").unwrap_or_default(), 0).is_some()
-        && count(added.unwrap_or("0"), -MOST).is_some();
-    if read { Ok(Some(id)) } else { Err(Invalid) }
 }
