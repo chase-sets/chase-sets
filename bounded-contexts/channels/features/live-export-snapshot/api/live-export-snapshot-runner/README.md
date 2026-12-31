@@ -4,9 +4,9 @@ The opt-in `native-postgres` feature runs one pass of
 `channels-live-export-snapshots`, the worker job that works on the TCGplayer Live
 exports a seller's connector sent. It runs on the shared runner's `run_steps_fenced`
 under the job's own lease and schedule row, so it and the TypeScript worker never run
-the job at the same time. The native host runs it when `WORKER_NATIVE_JOBS` names it, and
-no deployed worker does yet. It reads what the connector already stored and contacts no
-provider.
+the job at the same time. The native host runs it when `WORKER_NATIVE_JOBS` names it;
+the cutover runbook says which workers do. It reads what the connector already stored and
+contacts no provider.
 
 ## A pass
 

@@ -670,20 +670,28 @@ describe("product measure runtime", () => {
       return [...resolved.values()].map((row) => (row.measure_snapshot as ProductMeasureSnapshot).measureVersion);
     };
 
-    for (const [game, blueprintId, categoryId] of [
+    // A game's own form has a size only where its maker states one.
+    const listed = ["commander-deck", "bundle", "starter-kit", "starter-deck", "trove", "gift-set"];
+    for (const [game, blueprintId, categoryId, sized = [] as string[]] of [
       ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts],
-      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks],
+      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, listed.slice(0, 3)],
       ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts],
-      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts],
+      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, listed.slice(3)],
       ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts],
     ] as const) {
       const other = { fieldId: fields.releaseYear, value: 2024 };
       const fieldId = fields.sealedProductForm;
-      for (const form of ["booster-pack", "booster-box"])
+      for (const form of ["booster-pack", "booster-box", ...sized])
         expect(await measured(blueprintId, categoryId, [other, { fieldId, value: form }]), `${game} ${form}`).toEqual([
           `${game}-${form}:v1`,
         ]);
-      for (const form of ["bundle", "deck", "sealed-product", null])
+      for (const form of [
+        "deck",
+        "theme-deck",
+        "sealed-product",
+        null,
+        ...listed.filter((form) => !sized.includes(form)),
+      ])
         expect(await measured(blueprintId, categoryId, [{ fieldId, value: form }]), `${game} ${form}`).toEqual([]);
       expect(await measured(blueprintId, categoryId, [other]), game).toEqual([]);
     }
@@ -707,7 +715,7 @@ describe("product measure runtime", () => {
       [catalogSeedIds.blueprints.yugiohSealedProduct, []],
     ] as const)
       expect(taken.filter((row) => row.match_blueprint_id === blueprint).map(({ key }) => key)).toEqual(keys);
-    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(10);
+    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(16);
   });
 
   it("issue-6299-acceptance-control appends after a complete 501-event history at the final stream version", async () => {

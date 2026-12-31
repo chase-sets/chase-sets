@@ -20,7 +20,7 @@ const written = async ({ databases }: Bench, table: string, row: Row) => {
 };
 
 /** An account that has everything it needs to be paid, once it has a wallet. */
-const ready: Row = {
+export const ready: Row = {
   account_id: accounts.recovery,
   status: "ready",
   missing_requirements: "[]",
@@ -423,6 +423,7 @@ export async function readAfterWrite(bench: Bench) {
     ["owner", `${aPayout}/timeline`],
     ["owner", "/wallet/prepaid-funding-candidates"],
     ["platform admin", `/wallet/prepaid/accounts/${accounts.owner}`],
+    ["platform admin", "/wallet/prepaid/attention"],
     ["platform admin", "/payouts/reconciliation/runs"],
     ["platform admin", job(jobs.completed)],
     ["platform admin", hold(held.placed)],
@@ -483,6 +484,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["platform_policy_documents", "policy_key, effective_from, updated_at, value::text, document_id"],
     ["platform_policy_document_history", "history_id"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "settlement");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

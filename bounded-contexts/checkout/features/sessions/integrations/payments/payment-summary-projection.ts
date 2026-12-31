@@ -8,6 +8,7 @@ type PaymentCreatedPayload = Readonly<{
   orderIds: readonly string[];
   amount: string;
   currencyCode: string;
+  marketplaceCheckoutFeeAmount?: string | null;
   processorClientSecret: string | null;
   createdAt: string;
 }>;
@@ -86,8 +87,9 @@ export function buildCheckoutPaymentSummaryProjectionHandlers(db: PgQueryable): 
            status,
            created_at,
            updated_at,
-           last_stream_version
-         ) VALUES ($1, $2, $3, $4, $5, $6, 'pending-confirmation', $7, $7, $8)
+           last_stream_version,
+           marketplace_checkout_fee_amount
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'pending-confirmation', $7, $7, $8, $9)
          ON CONFLICT (payment_id) DO UPDATE
          SET buyer_account_id = EXCLUDED.buyer_account_id,
              order_ids = EXCLUDED.order_ids,
@@ -97,7 +99,8 @@ export function buildCheckoutPaymentSummaryProjectionHandlers(db: PgQueryable): 
              status = EXCLUDED.status,
              created_at = EXCLUDED.created_at,
              updated_at = EXCLUDED.updated_at,
-             last_stream_version = EXCLUDED.last_stream_version
+             last_stream_version = EXCLUDED.last_stream_version,
+             marketplace_checkout_fee_amount = EXCLUDED.marketplace_checkout_fee_amount
          WHERE checkout_payment_summary_pages.last_stream_version < EXCLUDED.last_stream_version`,
         [
           data.paymentId,
@@ -108,6 +111,7 @@ export function buildCheckoutPaymentSummaryProjectionHandlers(db: PgQueryable): 
           data.processorClientSecret,
           data.createdAt,
           event.streamVersion,
+          data.marketplaceCheckoutFeeAmount ?? null,
         ],
       );
     },

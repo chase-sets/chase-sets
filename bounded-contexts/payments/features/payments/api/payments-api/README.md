@@ -1,10 +1,11 @@
 # Payments API
 
-Twelve reads of what an account pays and one change, under `/api/marketplace/account`, for the
+Thirteen reads of what an account pays and one change, under `/api/marketplace/account`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same
 tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with
-`payments:writes` leaves the change to the TypeScript API. Nothing here asks the payment provider.
+`payments:writes` leaves the change to the TypeScript API. Only one read
+[asks Stripe](#what-asks-stripe), and only on a host that has a key for it.
 
 | Route | Handler |
 | --- | --- |
@@ -19,11 +20,12 @@ tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_E
 | `GET /account/payments/{id}` | `payments.rs` |
 | `GET /account/payments/{id}/timeline` | `payments.rs` |
 | `GET /account/wallet-fundings` | `funding.rs` |
+| `GET /account/wallet-fundings/availability` | `availability.rs` |
 | `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
 | `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
 
-The host relays the rest: every other write, a payment read with `readProcessorStatus=1`, which asks
-the provider, and `wallet-fundings/availability`, which needs settings this host is not given.
+The host relays the rest: every other write, and a payment read with `readProcessorStatus=1` unless the host
+has a key for Stripe.
 
 ## Who may read what
 
@@ -54,22 +56,45 @@ the provider, and `wallet-fundings/availability`, which needs settings this host
    Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
    same time into both.
 
-## Settings
+## What asks Stripe
 
+`GET /account/payments/{id}?readProcessorStatus=1` is answered here only with a secret key for the platform's
+account, `NATIVE_STRIPE_SECRET_KEY`. Without one it stays with the TypeScript API, and the same read without the
+question is native either way. The [host's README](../../../../../../deployables/platform-api/native/README.md)
+says which keys it takes.
+
+1. Stripe is asked for a payment its buyer may still have to do something for: one that Checkout confirmed
+   without a form of Stripe's, and one by bank account that is not confirmed yet. Any other is told as it is
+   recorded, and nothing is asked.
+2. Stripe is asked by the reference on record. What it says counts only when it is of that reference and names
+   this payment.
+3. When Stripe says nothing, or nothing that can be read, the payment is told as it is recorded. Nobody is told
+   what Stripe said, and it is not logged.
+4. A deferred payment shows where its buyer goes on only while Stripe waits for that. `buyer_action` tells of the
+   small deposits that confirm a bank account. Deposits that arrive after the year 9999 count as nothing said.
+5. Nothing is stored, and no database connection is held while Stripe is asked.
+
+## Settings
 1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The
-   secret key and the webhook secrets stay with the TypeScript API.
+   webhook secrets stay with the TypeScript API, and [What asks Stripe](#what-asks-stripe) names the secret key.
 2. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
+3. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
+   `PRODUCTION_WALLET_FUNDING_REFERENCE` and `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST`: whether money can
+   be added by card at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
+   host, the TypeScript API takes no spaces around it. No host in production is given the last three yet, and
+   without them it refuses everybody there, whatever was approved. The render script has to name them first.
 
 ## Database access
 
-The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS` and
-`DATABASE_URL_SETTLEMENT`, besides what every context needs. In Payments its login needs `SELECT` on:
+The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS`, `DATABASE_URL_SETTLEMENT` and
+`DATABASE_URL_IDENTITY`, besides what every context needs. In Payments its login needs `SELECT` on:
 
 1. `payments_payment_pages`, `payments_payment_creation_reservations`, `payments_provider_operations`,
    `payments_provider_idempotency_keys` and `payments_provider_webhook_events`.
-2. `payments_order_inputs`, `payments_saved_checkout_instruments` and `payments_wallet_funding_pages`.
+2. `payments_order_inputs`, `payments_saved_checkout_instruments`, `payments_wallet_funding_pages`,
+   `payments_wallet_funding_creation_reservations` and `platform_policy_documents`.
 3. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
@@ -82,8 +107,9 @@ For the change it needs besides:
 2. `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
 
-In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Settlement on
-`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`.
+In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
+`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, and in Identity on
+`identity_accounts` and `event_store_events`.
 
 ## What it refuses and what it keeps
 
@@ -112,6 +138,18 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
 9. One wallet funding is read from its own events, not from the page behind the list. Events that make no
    funding are 500, as in the TypeScript.
 
+Whether money can be added is told with the first reason why it cannot:
+
+1. The settings, in the order above, and in production the approval and the accounts it is for.
+2. The account is not in good standing in Identity.
+3. The Payments Terms, by the events of their activation. While they are in force nobody can add money, because
+   nobody can agree to the ones that are published; `incumbent_tests.rs` fails once they can be agreed to. In
+   production nobody can while they are not in force either.
+4. The limits in force, or those of the launch, and what the account asked to add in the last 30 days. Limits
+   that cannot be read are `funding_limits_invalid`. The TypeScript API keeps them for up to a second.
+
+A database that fails and terms with a history that no command writes are 500.
+
 ## Proof
 
 `deployables/platform-api/__tests__/native-payments-parity.test.ts` sends the same requests to the
@@ -119,3 +157,5 @@ TypeScript API and to this host in front of a second one, on two copies of the s
 compares the status, headers and body of each answer. It is run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
+`native-payments-stripe-parity.test.ts` does the same for what asks Stripe, with a stand-in for it on each side,
+and compares every request the two send.
