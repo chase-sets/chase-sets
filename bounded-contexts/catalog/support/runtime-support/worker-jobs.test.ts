@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { composeWorkerJobs } from "@chase-sets/platform-runtime/worker-jobs";
 import { contextManifest, module as catalog } from "../../index";
 import {
@@ -457,5 +457,92 @@ describe("Catalog display identity recompute job", () => {
 
   it("reports queue health on the worker status surface", async () => {
     expect(await setup().readStatus()).toEqual({ ...health, held: null });
+  });
+});
+
+describe("source observation bulk job lane", () => {
+  function lane(processNextBulkReviewJob: (input: { signal?: AbortSignal }) => Promise<number>, leaseTtlMs = 30_000) {
+    const runner = catalog.workerJobFactories
+      .createCatalogBulkJobRunners({
+        services: { catalog: { sourceObservations: { processNextBulkReviewJob } } },
+        config: {
+          workerId: "worker-1",
+          leaseTtlMs,
+          sourceObservationBulkJobLaneCount: 1,
+          sourceObservationBulkJobWorkflowMaxActiveClaims: 1,
+          sourceObservationBulkJobMaxActiveClaimsPerJob: 1,
+        },
+      } as unknown as Input)
+      .find((candidate) => candidate.name.includes("source-observation-bulk-jobs"));
+    if (!runner) throw new Error("The source observation bulk job lane is missing.");
+    return runner;
+  }
+  const context = (signal: AbortSignal) => ({ signal, throwIfLeaseLost: () => undefined }) as never;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("goes on with one unit after another until none is left", async () => {
+    let active = 0;
+    let left = 5;
+    const processNext = vi.fn(async () => {
+      active += 1;
+      expect(active).toBe(1);
+      await Promise.resolve();
+      active -= 1;
+      return left-- > 0 ? 1 : 0;
+    });
+
+    const result = await lane(processNext).runOnce(context(new AbortController().signal));
+
+    expect(result.processed).toBe(5);
+    expect(processNext).toHaveBeenCalledTimes(6);
+  });
+
+  it("asks once when there is nothing to do", async () => {
+    const processNext = vi.fn(async () => 0);
+
+    expect((await lane(processNext).runOnce(context(new AbortController().signal))).processed).toBe(0);
+    expect(processNext).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { leaseTtlMs: 30_000, units: 4 },
+    { leaseTtlMs: 1_000, units: 1 },
+  ])("starts no further unit once the pass is over (lease $leaseTtlMs ms)", async ({ leaseTtlMs, units }) => {
+    vi.useFakeTimers();
+    const processNext = vi.fn(async () => {
+      vi.advanceTimersByTime(500);
+      return 1;
+    });
+
+    const result = await lane(processNext, leaseTtlMs).runOnce(context(new AbortController().signal));
+
+    expect(result.processed).toBe(units);
+    expect(processNext).toHaveBeenCalledTimes(units);
+  });
+
+  it("stops between two units when the lane is told to stop", async () => {
+    const stop = new AbortController();
+    const processNext = vi.fn(async () => {
+      if (processNext.mock.calls.length === 2) stop.abort();
+      return 1;
+    });
+
+    expect((await lane(processNext).runOnce(context(stop.signal))).processed).toBe(2);
+    expect(processNext).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves an unexpected error to the runner loop", async () => {
+    const processNext = vi.fn(async () => {
+      if (processNext.mock.calls.length === 2) throw new Error("database unavailable");
+      return 1;
+    });
+
+    await expect(lane(processNext).runOnce(context(new AbortController().signal))).rejects.toThrow(
+      "database unavailable",
+    );
+    expect(processNext).toHaveBeenCalledTimes(2);
   });
 });
