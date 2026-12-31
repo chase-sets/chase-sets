@@ -205,8 +205,8 @@ struct Reading {
 
 impl Reading {
     /// The next text. It is asked for once the one before is on its way, so a caller who does not read
-    /// holds one text and no more. A stream that finds no room or no turn to read says that it is alive and
-    /// tries again, so that its caller is still looked at and nobody waits in silence.
+    /// holds one text and no more. A stream that finds no turn to read or no room says that it is alive and
+    /// tries again behind the others, so that its caller is still looked at.
     async fn more(mut self) -> Option<(Result<Bytes, String>, Self)> {
         self.held = None;
         loop {
@@ -218,10 +218,12 @@ impl Reading {
             }
             let steps = self.steps.take()?;
             let place = async {
-                let room = self.waiting.clone().acquire_many_owned(ROOM).await;
-                (room, self.reads.clone().acquire_owned().await)
+                // The turn comes first, so that a slow context keeps no room from the others.
+                let turn = self.reads.clone().acquire_owned().await;
+                (turn, self.waiting.clone().acquire_many_owned(ROOM).await)
             };
-            let Ok((room, turn)) = timeout(QUIET, place).await else {
+            let patience = QUIET.saturating_sub(self.told.elapsed()).max(PAUSE);
+            let Ok((turn, room)) = timeout(patience, place).await else {
                 (self.steps, self.pause) = (Some(steps), false);
                 self.told = Instant::now();
                 return Some((Ok(ALIVE), self));
@@ -673,7 +675,11 @@ mod tests {
             let (text, stream) = told(stream).await;
             assert_eq!((text.as_bytes(), begun.elapsed()), (&ALIVE[..], QUIET));
             // What it did not get is not kept from the others meanwhile.
-            assert_eq!(stream.waiting.available_permits() > 0, !by_room);
+            let free = (
+                stream.reads.available_permits(),
+                stream.waiting.available_permits(),
+            );
+            assert_eq!(free, if by_room { (1, 0) } else { (0, ROOM as usize) });
             let (text, stream) = told(stream).await;
             assert_eq!((text.as_bytes(), begun.elapsed()), (&ALIVE[..], QUIET * 2));
             drop(taken);

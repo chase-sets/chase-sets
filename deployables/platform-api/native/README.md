@@ -353,8 +353,9 @@ Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
    15 seconds gets a comment that says the stream is alive.
 4. What was read and is not yet on its way to a caller is at most 8 MiB for all streams. Past it no stream
    reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off. A stream waits
-   15 seconds at a time for room there and for its turn to read. After that its caller gets the comment that
-   the stream is alive, the check of point 5 is made if it is due, and the stream waits again.
+   for its turn to read and for room there until its caller was told nothing for 15 seconds. Then they get the
+   comment that the stream is alive, the check of point 5 is made if it is due, and the stream waits again,
+   behind the others. A slow read or check can make the silence longer.
 5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
    or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a
    row. The TypeScript API asks only when a stream opens.
