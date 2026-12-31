@@ -477,12 +477,14 @@ async function begun(bench: Bench) {
 /** Another writer, the end of a host, and many at once. */
 export async function policiesTogether(bench: Bench) {
   const { compare, databases } = bench;
-  // A document of another policy is none here, and one whose history nobody writes is told to nobody.
+  // A document of another policy is refused here, and one whose history nobody writes is told to nobody.
   const other = await tellOther(bench);
-  await compare.same("the limits by the document of another policy", 500, put(bench, other, good(2_099)));
+  await compare.same("the limits by the document of another policy", 400, put(bench, other, good(2_099)));
   const { one: strange, body: odds } = await begun(bench);
   await tell(bench, `platform-policy.document-${strange}`, [["marketplace.parity.odd", {}]], 1);
-  await compare.same("limits with an event nobody writes", 500, put(bench, strange, odds));
+  const ask = put(bench, strange, odds);
+  await compare.alone("limits with an event nobody writes", "typescript", ask, "front", 400);
+  await compare.alone("limits with an event nobody writes", "native", ask, "front", 500);
   await align(bench);
 
   const { one, body, payload } = await begun(bench);
