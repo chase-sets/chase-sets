@@ -94,6 +94,7 @@ const CHANGES: &[&str] = &[
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // They ask Stripe or check what it sent, and no preview gives the host a key.
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
