@@ -6,7 +6,11 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
-import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
+import {
+  createFacebookSocialLoginProvider,
+  createGoogleSocialLoginProvider,
+  resolveActorFromRequest,
+} from "@chase-sets/auth/server";
 import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
@@ -17,6 +21,7 @@ import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/run
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
+import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
 
@@ -28,9 +33,6 @@ export const patience = { timeoutMs: 600, pollIntervalMs: 25 };
 
 /** Where both hosts say the photos of a listing are. */
 const photos = "https://photos.example.test";
-
-/** The one company whose logins both hosts take. Nobody is sent to it. */
-const google = { clientId: "parity-client", clientSecret: "offline" };
 
 /** What both hosts sign with what somebody agrees to who registers. It is a secret of nobody. */
 export const consentKeys = { current: "parity-consent", previous: "parity-consent-before" } as const;
@@ -46,11 +48,22 @@ const answering = new AsyncLocalStorage<number>();
 const beyond = globalThis.fetch;
 /**
  * One context asks another of the same API over HTTP, by the name it was called by. Nothing has that name here, so
- * such a request goes back to the API it comes from, of which one process runs several.
+ * such a request goes back to the API it comes from, of which one process runs several. What it asks a company
+ * whose logins it takes is answered here.
  */
-globalThis.fetch = (input, init) => {
+globalThis.fetch = async (input, init) => {
   const port = answering.getStore();
   const url = new URL(input instanceof Request ? input.url : input);
+  if (port !== undefined && isOfACompany(url.host)) {
+    const asked = new Request(input, init);
+    const { status, body } = askACompany(`${url.host}${url.pathname}${url.search}`, {
+      method: asked.method,
+      authorization: asked.headers.get("authorization"),
+      type: asked.headers.get("content-type"),
+      body: await asked.text(),
+    });
+    return new Response(body, { status });
+  }
   if (port === undefined || url.host !== publicHost || input instanceof Request) return beyond(input, init);
   url.host = `127.0.0.1:${port}`;
   return beyond(url, init);
@@ -69,8 +82,11 @@ export type Admission = NonNullable<
   NonNullable<Parameters<typeof createPlatformApiHost>[0]["hostPorts"]>["registrationAdmission"]
 >;
 
+/** Whose logins are taken besides Google's, and the workspaces whose people the admin site is for. */
+export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] }>;
+
 /** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
-export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: Admission) {
+export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: Admission, logins: Logins = {}) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
@@ -93,7 +109,11 @@ export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: 
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       searchEmbeddingConfig,
-      socialLoginProviders: [createGoogleSocialLoginProvider(google)],
+      socialLoginProviders: [
+        createGoogleSocialLoginProvider(companies.google),
+        ...(logins.facebook ? [createFacebookSocialLoginProvider(companies.facebook)] : []),
+      ],
+      ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
       registrationAdmission,
       pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
     },
@@ -123,8 +143,9 @@ export async function startTypeScriptApi(
   hasMarketplace: boolean,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
   registrationAdmission?: Admission,
+  logins?: Logins,
 ) {
-  const { runtime, sync, close } = composeTypeScriptApi(urls, registrationAdmission);
+  const { runtime, sync, close } = composeTypeScriptApi(urls, registrationAdmission, logins);
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
@@ -222,6 +243,7 @@ export async function nativeHosts(
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
   const collector = await startCollector();
+  const standIn = await startCompanies();
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
     const port = await freePort();
     const index = logs.push("") - 1;
@@ -238,7 +260,9 @@ export async function nativeHosts(
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
-        GOOGLE_SOCIAL_LOGIN_CLIENT_ID: google.clientId,
+        GOOGLE_SOCIAL_LOGIN_CLIENT_ID: companies.google.clientId,
+        GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET: companies.google.clientSecret,
+        NATIVE_SOCIAL_LOGIN_BASE_URL: standIn.url,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
@@ -295,6 +319,7 @@ export async function nativeHosts(
     close: async () => {
       for (const host of [...running]) await host.stop("SIGKILL");
       await collector.close();
+      await standIn.close();
       await proxy.close();
       await rm(dir, { recursive: true, force: true });
     },

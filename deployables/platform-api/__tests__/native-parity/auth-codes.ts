@@ -127,6 +127,7 @@ export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
       ...(how.number ? [["contact-method-verified", { contactMethodId: contact, verifiedAt: then }] as const] : []),
       ...ways.map((authMethod) => ["auth-method-enabled", { authMethod }] as const),
       ...who.passkeys.map((credentialId) => ["passkey-registered", { credentialId }] as const),
+      ...(how.logins ?? []).map((login) => ["social-login-linked", login] as const),
     ]);
   }
   return { ...who, phone, contact, agents: theirs };

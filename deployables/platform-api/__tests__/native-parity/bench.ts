@@ -5,6 +5,7 @@ import {
 import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
+import { companies } from "./companies";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
@@ -12,6 +13,7 @@ import {
   nativeHosts,
   startTypeScriptApi,
   type Admission,
+  type Logins,
   type NativeHost,
   type NativeHosts,
   type TypeScriptApi,
@@ -104,8 +106,11 @@ export type Bench = Readonly<{
   restart: (settings?: Readonly<Record<string, string>>) => Promise<void>;
   /** Puts both hosts in front anew, with or without the wait for handled events alone. */
   waitForHandledEvents: (only: boolean) => Promise<void>;
-  /** Puts both hosts in front anew, and what is behind the native one, which ask this of whoever registers. */
-  admit: (admission?: Admission) => Promise<void>;
+  /**
+   * Puts both hosts in front anew, and what is behind the native one, which ask this of whoever registers and take
+   * these logins.
+   */
+  admit: (admission?: Admission, logins?: Logins) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
   /** Runs the context's projections to their end, on both sides. */
@@ -157,8 +162,8 @@ export async function openBench(
       opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
     }
     const { callers, secrets } = fixture!;
-    const incumbent = (side: Side, only: boolean, admission?: Admission) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), places, admission);
+    const incumbent = (side: Side, only: boolean, admission?: Admission, logins?: Logins) =>
+      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), places, admission, logins);
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     let behind = await incumbent("native", handledEvents);
@@ -193,15 +198,20 @@ export async function openBench(
         await replace(await incumbent("typescript", only));
         await restart(setting(only));
       },
-      admit: async (admission) => {
-        await replace(await incumbent("typescript", handledEvents, admission));
+      admit: async (admission, logins = {}) => {
+        await replace(await incumbent("typescript", handledEvents, admission, logins));
         const last = behind;
-        behind = await incumbent("native", handledEvents, admission);
+        behind = await incumbent("native", handledEvents, admission, logins);
         const { mode = "invitation", disposableEmailMode = "log-only", disposableEmailDomains = [] } = admission ?? {};
         await restart({
           REGISTRATION_ADMISSION_MODE: mode,
           REGISTRATION_DISPOSABLE_EMAIL_MODE: disposableEmailMode,
           REGISTRATION_DISPOSABLE_EMAIL_DOMAINS: disposableEmailDomains.join(" , "),
+          ...(logins.facebook && {
+            FACEBOOK_SOCIAL_LOGIN_CLIENT_ID: companies.facebook.clientId,
+            FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET: companies.facebook.clientSecret,
+          }),
+          ...(logins.workspaces && { ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: logins.workspaces.join(" , ") }),
         });
         await last.close();
       },

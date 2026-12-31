@@ -193,5 +193,5 @@ export async function guarded(bench: Bench) {
     ["the same for its new pages", 404, "/admin/pilot/social/google/start"],
     ["the same by the old address", 404, "/social/google/start?journey=admin"],
   ] as const)
-    await compare.same(name, status, asking(bench, "nobody", { path, method: "GET" }, {}), relay);
+    await compare.same(name, status, asking(bench, "nobody", { path, method: "GET" }, {}));
 }

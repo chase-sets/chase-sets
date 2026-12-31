@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { expect } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -213,8 +214,19 @@ export function readable(text: string): string {
     return text;
   }
 }
-const headerText = (header: string, value: string) =>
-  header === "chase-sets-commit-receipt" ? readable(decodeURIComponent(value)) : value;
+const issued = /\b(session|acct|social)_[0-9a-f]{36}\b/gu;
+/**
+ * What a cookie or an address lets somebody do is another on each side, and is compared by its hash. A cookie ends as
+ * many seconds later as are left when it is written.
+ */
+const carried = (value: string) =>
+  value
+    .replaceAll(issued, (secret, kind) => `${kind} ${createHash("sha256").update(secret).digest("hex")}`)
+    .replaceAll(/(?<=Max-Age=)\d+/gu, (seconds) => String(Math.ceil(Number(seconds) / 10) * 10));
+const headerText = (header: string, value: string) => {
+  if (header === "chase-sets-commit-receipt") return readable(decodeURIComponent(value));
+  return header === "location" || header === "set-cookie" ? carried(value) : value;
+};
 
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;

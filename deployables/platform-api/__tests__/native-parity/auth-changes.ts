@@ -122,7 +122,6 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["one passkey", 404, at(`${passkeys}/${id("pky", 1)}`, "owner")],
     ["what is no provider's", 404, at(`${providers}/nothing`, "nobody")],
-    ["a provider nobody knows", 404, at("/social/nothing/start", "nobody")],
     ["what is no part of a sign-in", 404, at(`${of(session.current)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     ["a path nobody knows", 404, at("/nothing", "owner")],

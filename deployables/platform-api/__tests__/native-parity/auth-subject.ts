@@ -35,6 +35,9 @@ export const auth: Subject = {
       "SELECT, INSERT, UPDATE ON identity_account_selection_tokens",
       "INSERT, UPDATE ON identity_session_tokens",
       "SELECT, INSERT, UPDATE, DELETE ON auth_attempt_counts",
+      // What somebody is sent to a company with, and comes back with.
+      `SELECT (state_hash, provider_name, journey, return_to, admin_destination, expires_at, consumed_at, created_at),
+        INSERT, UPDATE (consumed_at) ON identity_social_login_states`,
       // A checkout as a guest, who says who they are and becomes somebody.
       `INSERT, UPDATE (contact_email, contact_name, revoked_at, updated_at)
         ON identity_guest_checkout_tokens`,
