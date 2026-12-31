@@ -561,8 +561,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     its scope lets through. Each lists the first of what it counts. Jobs under way are counted as in 65,
     and a new reading names up to ten of the caller's own.
 91. A version nobody stored is 404 `profile_version_not_found` in rule 90, and one that several profiles have
-    is 409 unless `profileKey` or the unit tells them apart. For a new reading the TypeScript API answers
-    500 to both.
+    is 409. A preview of a change can tell them apart with `profileKey` or the unit, a new reading cannot.
+    For a new reading the TypeScript API answers 500 to both.
 92. A new reading is only of what was promoted. With another `status` in its scope nothing is eligible.
 93. How far a set is says what each provider's last import left behind, and is empty for a set nobody asked
     for. Its scope needs a `reference` with a `kind` and a `scopeRecordId`, and a `productDomain`.
