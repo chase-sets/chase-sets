@@ -137,9 +137,30 @@ impl Buyer<'_> {
         }
     }
 
-    /// `decideBatch`: each command on what the ones before it made of the carts. One that is refused
-    /// changes nothing, and the others go on.
+    /// `decideWholeLines`: decided once more for as long as a line has one of its changes and not the other.
     async fn decide(&self, write: &Write) -> Result<(Vec<Cart>, Value), Stop> {
+        let mut refused = HashMap::new();
+        loop {
+            let (carts, told) = self.decide_once(write, &refused).await?;
+            if let Some(more) = torn(&write.commands, &told) {
+                refused = more;
+                continue;
+            }
+            let vector = write.commands.iter().zip(told).enumerate();
+            let vector =
+                vector.map(|(index, (command, done))| outcome(index, command, done, &carts));
+            let vector = Value::Array(vector.collect());
+            return Ok((carts, vector));
+        }
+    }
+
+    /// `decideBatch`: each command on what the ones before it made of the carts. One that is refused
+    /// changes nothing, and the others go on. Those in `refused` are not tried.
+    async fn decide_once(
+        &self,
+        write: &Write,
+        refused: &HashMap<usize, Refused>,
+    ) -> Result<(Vec<Cart>, Vec<Outcome>), Stop> {
         let mut carts = Carts {
             db: self.db,
             owner: self.owner,
@@ -149,7 +170,11 @@ impl Buyer<'_> {
         };
         carts.at(self.owner).await?;
         let mut told = Vec::new();
-        for command in &write.commands {
+        for (index, command) in write.commands.iter().enumerate() {
+            if let Some(why) = refused.get(&index) {
+                told.push(Err(why.clone()));
+                continue;
+            }
             let done = match command {
                 Command::Add(add) => self.add(&mut carts, add).await?,
                 Command::Remove { line } => carts.remove(line).await?,
@@ -172,13 +197,9 @@ impl Buyer<'_> {
             if done.as_ref().is_err_and(|refused| refused == NOT_YOURS) {
                 return Err(Stop::invalid(NOT_YOURS.into()));
             }
-            told.push((command, done));
+            told.push(done);
         }
-        let vector = told.into_iter().enumerate();
-        let vector =
-            vector.map(|(index, (command, done))| outcome(index, command, done, &carts.read));
-        let vector = Value::Array(vector.collect());
-        Ok((carts.read, vector))
+        Ok((carts.read, told))
     }
 
     /// A line of the own cart that is the same counts up. What the Catalog has for the card is looked
@@ -206,6 +227,35 @@ impl Buyer<'_> {
         let event = state.add(self.owner, new);
         Ok(carts.apply(OWN, &id, "added", event))
     }
+}
+
+/// The quantity and the choice of a line are one change. Where one part of it was refused and another was not,
+/// this is every such command to refuse: each for its own reason, or for the first one of its line.
+fn torn(commands: &[Command], told: &[Outcome]) -> Option<HashMap<usize, Refused>> {
+    let changes = commands.iter().zip(told).enumerate();
+    let changes = changes.filter_map(|(index, (command, done))| match command {
+        Command::Count { line, .. } | Command::Choose { line, .. } => {
+            Some((index, line.as_str(), done.as_ref().err()))
+        }
+        Command::Add(_) | Command::Remove { .. } => None,
+    });
+    let changes: Vec<_> = changes.collect();
+    let mut first = HashMap::new();
+    for (_, line, why) in &changes {
+        if let Some(why) = why {
+            first.entry(*line).or_insert(*why);
+        }
+    }
+    let is_torn = |(_, line, why): &(usize, &str, Option<&Refused>)| {
+        why.is_none() && first.contains_key(line)
+    };
+    changes.iter().any(is_torn).then(|| {
+        let refused = changes.iter().filter_map(|(index, line, why)| {
+            let why = why.or_else(|| first.get(line).copied())?;
+            Some((*index, why.clone()))
+        });
+        refused.collect()
+    })
 }
 
 /// What a stream gains with an attempt that found it at this version.
@@ -674,6 +724,72 @@ mod tests {
             ..Wanted::default()
         };
         assert!(!is_same(&line, &new));
+    }
+
+    #[test]
+    fn a_line_is_changed_as_a_whole_or_not_at_all() {
+        let count = |line: &str| Command::Count {
+            line: line.into(),
+            quantity: 2.0,
+        };
+        let choose = |line: &str| Command::Choose {
+            line: line.into(),
+            wanted: Wanted::default(),
+            availability: "available",
+        };
+        let remove = |line: &str| Command::Remove { line: line.into() };
+        let torn = |of: Vec<(Command, Option<&str>)>| {
+            let (commands, told): (Vec<_>, Vec<_>) = of
+                .into_iter()
+                .map(|(command, why)| {
+                    let done = Done {
+                        line: String::new(),
+                        status: "",
+                        cart: None,
+                    };
+                    (command, why.map_or(Ok(done), |why| Err(why.to_owned())))
+                })
+                .unzip();
+            let mut refused: Vec<_> = super::torn(&commands, &told)?.into_iter().collect();
+            refused.sort();
+            Some(refused)
+        };
+        let why = |all: &[(usize, &str)]| {
+            Some(
+                all.iter()
+                    .map(|(at, why)| (*at, (*why).to_owned()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // Nothing refused, a line refused as a whole, and what is no change of a line.
+        assert_eq!(torn(vec![(count("1"), None), (choose("1"), None)]), None);
+        assert_eq!(
+            torn(vec![(count("1"), Some("a")), (choose("1"), Some("b"))]),
+            None
+        );
+        assert_eq!(
+            torn(vec![(count("1"), Some("a")), (choose("2"), None)]),
+            None
+        );
+        assert_eq!(
+            torn(vec![(count("1"), Some("a")), (remove("1"), None)]),
+            None
+        );
+        assert_eq!(
+            torn(vec![(count("1"), None), (remove("1"), Some("a"))]),
+            None
+        );
+        // The others of the line for its first reason, each refused one for its own, whichever came first.
+        let mixed = vec![
+            (choose("1"), None),
+            (count("2"), Some("of 2")),
+            (count("1"), Some("a")),
+            (count("3"), None),
+            (choose("1"), Some("b")),
+            (count("1"), None),
+        ];
+        let all = [(0, "a"), (1, "of 2"), (2, "a"), (4, "b"), (5, "a")];
+        assert_eq!(torn(mixed), why(&all));
     }
 
     #[test]

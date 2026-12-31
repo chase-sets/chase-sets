@@ -72,9 +72,10 @@ const NOT_CONFIRMED: &str = "confirmation-missing";
 const INVALID: &str = "invalid-request";
 const TOO_MANY: &str = "too-many-requests";
 const UNAVAILABLE: &str = "unavailable";
+const REPEATED: &str = "repeated-request";
 
 /// `deniedReasons`
-pub const DENIED: [(&str, &str); 17] = [
+pub const DENIED: [(&str, &str); 19] = [
     ("operator-authority-no-membership", NOT_GRANTED),
     ("operator-authority-inactive", "access-removed"),
     ("operator-authority-not-platform-admin", NOT_GRANTED),
@@ -99,6 +100,14 @@ pub const DENIED: [(&str, &str); 17] = [
     (
         "Idempotency key was already used with different MCP tool arguments.",
         INVALID,
+    ),
+    (
+        "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.",
+        REPEATED,
+    ),
+    (
+        "This idempotency key was used before and its answer is no longer kept. Look up what that call did. The key will not run it again.",
+        REPEATED,
     ),
     (
         "Too many MCP tool calls are already running for this principal.",
@@ -131,7 +140,7 @@ pub const DENIED_FOR: [(&str, &str); 8] = [
 /// never told.
 fn reason(outcome: &str, stored: &str) -> &'static str {
     match outcome {
-        "allowed" if stored == "idempotency-replay" => "repeated-request",
+        "allowed" if stored == "idempotency-replay" => REPEATED,
         "allowed" => "other",
         "denied" => {
             let whole = DENIED.iter().find(|(text, _)| *text == stored);
