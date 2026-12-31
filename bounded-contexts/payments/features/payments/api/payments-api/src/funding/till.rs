@@ -612,6 +612,39 @@ pub async fn settled(
     except(books, id, NO_AUTHORITY).await
 }
 
+/// `finishObservedRefund`: what is left to do for a refund that Stripe reported, once the report is on record. It may have
+/// told of a success after a failure, and then Stripe is asked first. What it does not say is asked again by the
+/// reconciliation.
+pub async fn finished(
+    books: &Books<'_>,
+    stripe: &Stripe,
+    settlement: (&Pool, bool),
+    id: &str,
+) -> Result<(), Halt> {
+    if let Err(halt) = asked_again(books, stripe, id).await {
+        let Failed(why) = halt.into();
+        tracing::warn!(%why, funding_id = books.id, "A refund that was reported paid after it failed was not checked.");
+    }
+    settled(books, settlement, id).await.map(drop)
+}
+
+/// `checkSuccessAfterFailure`
+async fn asked_again(books: &Books<'_>, stripe: &Stripe, id: &str) -> Result<(), Halt> {
+    let funding = books.read().await?;
+    let Some((reference, report)) = funding.unverified(id)? else {
+        return Ok(());
+    };
+    let Some(intent) = funding.reference() else {
+        return Ok(());
+    };
+    let found = stripe.wallet_refund(books.id, id, intent, Some(&reference));
+    let refunds::Lookup::Found(refund) = found.await else {
+        return Ok(());
+    };
+    let checked = |funding: &mut Funding| Ok(funding.checked(id, &report, &refund, &now())?);
+    books.record(checked).await.map(drop)
+}
+
 /// Records why the refund `id` does not go on now.
 async fn except(books: &Books<'_>, id: &str, exception: &str) -> Result<Funding, Halt> {
     let except =

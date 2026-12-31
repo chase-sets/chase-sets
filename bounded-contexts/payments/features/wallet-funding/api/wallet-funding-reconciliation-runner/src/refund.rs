@@ -114,7 +114,7 @@ pub fn definite(rejection: &Rejection) -> bool {
 }
 
 impl Funding {
-    fn operation(&self, id: &str) -> Result<Object, Refused> {
+    pub(crate) fn operation(&self, id: &str) -> Result<Object, Refused> {
         let refunds = self.state.get("refunds").ok_or(Refused)?;
         let operation = refunds.get(id).and_then(Value::as_object);
         operation.cloned().ok_or(Refused)
@@ -212,7 +212,7 @@ impl Funding {
     }
 
     /// Keeps something for an operator, once.
-    fn attend(&mut self, attention: Object) -> Result<(), Refused> {
+    pub(crate) fn attend(&mut self, attention: Object) -> Result<(), Refused> {
         let known = self.state.get("refundAttention").cloned();
         self.apply(REFUND_ATTENTION_RECORDED, &attention)?;
         if self.state.get("refundAttention") != known.as_ref() {
@@ -326,7 +326,7 @@ impl Funding {
     }
 
     /// `ObserveRefund`. One that contradicts what is known is kept for an operator, once.
-    fn observe_refund(&mut self, observation: Object) -> Result<(), Refused> {
+    pub(crate) fn observe_refund(&mut self, observation: Object) -> Result<(), Refused> {
         let given = |field| text(&observation, field).ok_or(Refused);
         let id = given("refundId")?;
         let before = self.operation(id)?;
@@ -812,7 +812,10 @@ fn looked_up(id: &str, refund: &Refund, at: &str) -> Object {
 }
 
 /// `refundObservationConflict`.
-fn conflict(operation: &Object, observation: &Object) -> Result<Option<&'static str>, Refused> {
+pub(crate) fn conflict(
+    operation: &Object,
+    observation: &Object,
+) -> Result<Option<&'static str>, Refused> {
     let same = |field| operation.get(field) == observation.get(field);
     let given = |field| text(observation, field).is_some();
     if !(same("refundId") && same("amount") && same("currencyCode"))

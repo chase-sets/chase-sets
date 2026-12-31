@@ -476,6 +476,7 @@ impl Routes {
             .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
         let ear = Ear {
             db: &self.payments,
+            settlement: Some((&self.settlement, self.funding.is_held)),
             stripe,
             declines: self.declines,
             commits: &call.commits,
