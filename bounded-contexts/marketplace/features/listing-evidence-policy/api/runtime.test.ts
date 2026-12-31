@@ -61,6 +61,27 @@ function createPolicies() {
     async getPolicyDocument(documentId: string) {
       return documents.get(documentId) ?? null;
     },
+    async readPolicyDocumentState(documentId: string) {
+      const document = documents.get(documentId);
+      return {
+        state: {
+          documentId: document ? documentId : null,
+          policyKey: document?.policy_key ?? null,
+          status: document?.status ?? null,
+          value: document?.value ?? null,
+          effectiveFrom: document?.effective_from ?? null,
+          effectiveUntil: document?.effective_until ?? null,
+        },
+        version: (document?.history as readonly unknown[] | undefined)?.length ?? 0,
+      };
+    },
+    async replacePolicyDocument(
+      definition: unknown,
+      params: Readonly<{ alsoRevises: { documentId: string; params: Record<string, unknown> } }>,
+    ) {
+      await policies.revisePolicyDocument(definition, params.alsoRevises.documentId, params.alsoRevises.params);
+      return policies.createPolicyDocument(definition, params);
+    },
     async resolvePolicy() {
       const active = [...documents.values()].find((document) => document.status === "active");
       if (!active) {
