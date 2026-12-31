@@ -1,4 +1,4 @@
-# The host has 8 GB and no swap. The limits add up to 6720 MiB, so a container that runs out of memory is
+# The host has 8 GB and no swap. The limits add up to 6976 MiB, so a container that runs out of memory is
 # restarted alone and the host keeps the rest. GOMEMLIMIT makes a Go service collect garbage before it
 # reaches its limit.
 services:
@@ -71,9 +71,9 @@ services:
   prometheus:
     image: $${PROMETHEUS_IMAGE}
     restart: unless-stopped
-    mem_limit: 3072m
+    mem_limit: 3328m
     environment:
-      GOMEMLIMIT: 2700MiB
+      GOMEMLIMIT: 2900MiB
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -97,9 +97,9 @@ services:
   tempo:
     image: $${TEMPO_IMAGE}
     restart: unless-stopped
-    mem_limit: 1536m
+    mem_limit: 1280m
     environment:
-      GOMEMLIMIT: 1350MiB
+      GOMEMLIMIT: 1120MiB
     command: ["-config.file=/etc/tempo/tempo-config.yml"]
     volumes:
       - ./tempo-config.yml:/etc/tempo/tempo-config.yml:ro
@@ -108,9 +108,9 @@ services:
   otel-collector:
     image: $${OTEL_COLLECTOR_IMAGE}
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 768m
     environment:
-      GOMEMLIMIT: 420MiB
+      GOMEMLIMIT: 640MiB
     command: ["--config=/etc/otelcol-contrib/config.yml"]
     depends_on:
       - prometheus

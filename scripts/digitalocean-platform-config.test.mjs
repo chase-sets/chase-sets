@@ -6689,12 +6689,12 @@ cat "$GITHUB_OUTPUT"`,
     expect(observabilityOutputs).not.toContain("canary_prometheus");
   });
 
-  it("limits every service on the shared observability host and leaves it a gigabyte of its 8", () => {
+  it("limits every service on the shared observability host and leaves it the rest of its 8 GB", () => {
     const { services } = parse(observabilityDockerCompose);
     const mib = (size) => Number(/^(\d+)(?:m|MiB|MB)$/.exec(size)[1]);
     expect(observabilityVariables).toContain('default     = "s-4vcpu-8gb"');
     expect(observabilityMain).toContain("resize_disk = false");
-    expect(Object.values(services).reduce((sum, service) => sum + mib(service.mem_limit), 0)).toBeLessThanOrEqual(6720);
+    expect(Object.values(services).reduce((sum, service) => sum + mib(service.mem_limit), 0)).toBeLessThanOrEqual(6976);
     for (const name of ["prometheus", "loki", "tempo", "otel-collector"]) {
       expect(mib(services[name].environment.GOMEMLIMIT), name).toBeLessThan(mib(services[name].mem_limit));
     }
