@@ -2276,7 +2276,7 @@ fn a_caller_reads_the_same_words() {
 }
 
 /// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
-/// that, `registering.rs` has to ask for it.
+/// that, `registering.rs` has to ask for it, and so does `is_out_of_date` in Auth's `accepting.rs`.
 #[test]
 fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
     for told in [
