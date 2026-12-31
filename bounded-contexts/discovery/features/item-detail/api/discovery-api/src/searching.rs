@@ -222,6 +222,9 @@ mod tests {
                 membership_id: membership_id.into(),
                 role_key: "owner".into(),
                 session_id: session_id.map(str::to_owned),
+                grant_id: None,
+                signed_in_at: None,
+                scopes: None,
             };
             match actor(Some(&caller), Some(&acting)) {
                 SearchActor::Human { session_id, .. } => Some(session_id.to_owned()),
