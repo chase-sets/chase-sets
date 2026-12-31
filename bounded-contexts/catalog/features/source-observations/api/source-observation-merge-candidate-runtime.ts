@@ -34,6 +34,8 @@ import {
   catalogMergeCandidateFingerprint,
   catalogMergeCandidateIdForFingerprint,
   type CatalogMergeCandidateMatchBatch,
+  restatesFinish,
+  type HeldFinish,
 } from "./promotion/catalog-merge-candidate-matcher";
 import { listPlacingProviderScopeMappings } from "./providers/tcgplayer/placing-scope-mappings";
 import { mapBounded } from "./bounded-concurrency";
@@ -211,6 +213,9 @@ export function createSourceObservationMergeCandidateRuntime({
     let completeGenerated: CatalogMergeCandidateMatchBatch = generated;
     let existing: Array<Awaited<ReturnType<typeof catalogMergeCandidateRepository.load>>> = [];
     let allRows: Map<string, SourceObservationListRow>;
+    let heldFinishes: ReadonlyMap<string, HeldFinish> = new Map();
+    const readCandidateHistory = (candidateId: string) =>
+      readCompleteStream(deps.eventStore, { streamId: catalogMergeCandidateStreamId(candidateId) });
     for (;;) {
       signal?.throwIfAborted();
       existing = [...loaded.values()].filter(
@@ -270,8 +275,12 @@ export function createSourceObservationMergeCandidateRuntime({
           return unitKey ? [[observation.observation_id, unitKey]] : [];
         }),
       );
+      heldFinishes = options.preserveTerminalProviderReplays
+        ? await heldReviewedFinishes(loaded, incomingScopeIds, allRows, readCandidateHistory, signal)
+        : new Map();
       completeGenerated = buildCatalogMergeCandidatesFromObservations([...allRows.values()], {
         addedAt,
+        heldFinishByObservationId: heldFinishes,
         acceptedScopeMappings: allAcceptedScopeMappings,
         providerUnitKeyByObservationId: allUnitByObservationId,
       });
@@ -304,9 +313,21 @@ export function createSourceObservationMergeCandidateRuntime({
     const reviewedCatalogItemReferenceRefreshes: ReviewedCatalogItemReferenceRefresh[] = [];
     let reviewedCatalogItemReferenceRefreshesPendingApplication = 0;
     if (options.preserveTerminalProviderReplays) {
+      const holdsFinish = new Set([...heldFinishes.values()].map((held) => held.candidateId));
+      // Such a card is still printed in the held finish, so its record's products are of the other one.
+      const reprintedNumbers = new Set(
+        completeGenerated.exclusions.flatMap(({ code, observationId }) =>
+          code === "finish-held-by-review"
+            ? [allRows.get(observationId)?.normalized.mergeIdentity?.collectorNumber]
+            : [],
+        ),
+      );
       const reviewedState = (candidateId: string) => {
         const state = loaded.get(candidateId)?.state;
-        return state?.snapshot && (state.status === "promoted" || state.status === "rejected") ? state : null;
+        return state?.snapshot &&
+          (state.status === "promoted" || state.status === "rejected" || holdsFinish.has(candidateId))
+          ? state
+          : null;
       };
       // Only reviewed candidates are compared, so only they count toward the progress.
       const total = completeGenerated.candidates.filter((candidate) => reviewedState(candidate.candidateId)).length;
@@ -319,7 +340,11 @@ export function createSourceObservationMergeCandidateRuntime({
           const readEvidence = reviewedEvidenceReader(deps.eventStore);
           const replay = await terminalProviderReplay(readEvidence, state.snapshot, candidate.snapshot, allRows);
           const references =
-            replay === "changed-evidence"
+            replay === "changed-evidence" &&
+            !(
+              holdsFinish.has(candidate.candidateId) &&
+              reprintedNumbers.has(candidate.snapshot.identity.collectorNumber ?? undefined)
+            )
               ? await additiveExternalCatalogItemReferences(readEvidence, state.snapshot, candidate.snapshot)
               : [];
           compared += 1;
@@ -366,8 +391,7 @@ export function createSourceObservationMergeCandidateRuntime({
       scopeIds: incomingScopeIds,
       eligibleRows: allRows,
       preservedIds,
-      readHistory: (candidateId) =>
-        readCompleteStream(deps.eventStore, { streamId: catalogMergeCandidateStreamId(candidateId) }),
+      readHistory: readCandidateHistory,
       keepsReviewedEvidence: (reviewed) => keepsReviewedProviderEvidence(deps.eventStore, reviewed, allRows),
       signal,
     });
@@ -379,8 +403,7 @@ export function createSourceObservationMergeCandidateRuntime({
       batch: completeGenerated,
       loaded,
       preservedIds,
-      readHistory: (candidateId) =>
-        readCompleteStream(deps.eventStore, { streamId: catalogMergeCandidateStreamId(candidateId) }),
+      readHistory: readCandidateHistory,
       signal,
     });
     const completeIds = new Set(completeGenerated.candidates.map((candidate) => candidate.candidateId));
@@ -1405,6 +1428,37 @@ async function receiverCarriesReviewState(
     history.every((event) => IMPORT_CANDIDATE_EVENT_TYPES.has(event.eventType)) &&
     history.at(-1)!.eventType === "catalog.merge-candidate.superseded"
   );
+}
+
+/**
+ * TCGdex can state another finish for a card it already described: the printed one, once it is known.
+ * Its candidate would then get a new identity, which a reviewed one cannot take. The reviewed candidate
+ * keeps its decision, the import reports it like any other changed record, and promoting it again
+ * corrects the Catalog Item. The rest of the set goes on.
+ */
+async function heldReviewedFinishes(
+  loaded: LoadedCandidateStates,
+  scopeIds: ReadonlySet<string>,
+  rows: ReadonlyMap<string, SourceObservationListRow>,
+  readHistory: (candidateId: string) => Promise<readonly StoredEvent[]>,
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, HeldFinish>> {
+  const held = new Map<string, HeldFinish>();
+  for (const { state } of loaded.values()) {
+    const { id, snapshot } = state;
+    if (id === null || !snapshot || !scopeIds.has(snapshot.identity.scopeRecordId)) continue;
+    const restated = snapshot.membership.filter(({ observationId, providerKey }) => {
+      const row = rows.get(observationId);
+      return providerKey === "tcgdex" && row !== undefined && restatesFinish(snapshot.identity, row.normalized);
+    });
+    if (restated.length === 0) continue;
+    signal?.throwIfAborted();
+    if (!(await carriesReviewState({ ...state, id }, readHistory))) continue;
+    const memberIds = new Set(snapshot.membership.map(({ observationId }) => observationId));
+    for (const { observationId } of restated)
+      held.set(observationId, { candidateId: id, variantKey: snapshot.identity.variantKey, memberIds });
+  }
+  return held;
 }
 
 async function carriesReviewState(

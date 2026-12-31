@@ -674,6 +674,11 @@ export function createSourceObservationProviderImportRuntime({
         ["unmapped-provider-scope", "matches no accepted scope mapping", "match no accepted scope mapping"],
         ["ambiguous-provider-scope", "matches more than one Catalog scope", "match more than one Catalog scope"],
         ["invalid-merge-identity", "has no language", "have no language"],
+        [
+          "finish-held-by-review",
+          "has a finish that a reviewed card already holds",
+          "have a finish that a reviewed card already holds",
+        ],
       ] as const
     ).flatMap(([code, one, several]) => {
       const count = [...codes.values()].filter((found) => found === code).length;

@@ -1601,6 +1601,97 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
     expect(candidateStreamIds(harness)).toEqual([promotedStream, siblingStream].sort());
   });
 
+  describe("a reviewed card whose provider now states another finish", () => {
+    const sibling = {
+      ...observationRow("tcgdex_ja_sv9_002", "sv9-002"),
+      normalized: normalizedObservation({ ...pokemonFacts(primary), cardNumber: "55" }),
+    };
+    const promote = {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed provider facts.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    } as const;
+    const defer = {
+      type: "DeferCatalogMergeCandidate",
+      reason: "Waiting for the printed rarity.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      deferredAt: "2026-12-16T00:00:00.000Z",
+    } as const;
+
+    async function arrangeReviewed(decision: typeof promote | typeof defer) {
+      const harness = createPersistenceHarness([primary, sibling]);
+      const runtime = createSourceObservationMergeCandidateRuntime({
+        deps: harness.deps,
+        profileVersions: staticCatalogProviderIntegrationProfileVersions,
+      });
+      await recordSourceObservation(harness, primary);
+      await recordSourceObservation(harness, sibling);
+      await runtime.persistCatalogMergeCandidatesFromObservations([primary, sibling], context);
+      harness.project();
+      const reviewedId = oracleCandidates([primary])[0]!.candidateId;
+      const siblingId = oracleCandidates([sibling])[0]!.candidateId;
+      const reviewedStream = catalogMergeCandidateStreamId(reviewedId);
+      await appendCandidateDecision(harness, reviewedStream, decision);
+      harness.project();
+      const history = [...harness.streams.get(reviewedStream)!];
+      async function reimport(rows: readonly (typeof primary)[]) {
+        for (const row of rows) await recordSourceObservation(harness, row);
+        harness.rows.splice(0, harness.rows.length, ...rows);
+        const result = await runtime.persistCatalogMergeCandidatesFromObservations(rows, context, {
+          preserveTerminalProviderReplays: true,
+        });
+        harness.project();
+        return result;
+      }
+      return { harness, reviewedId, siblingId, reviewedStream, history, reimport };
+    }
+    const renamedSibling = {
+      ...sibling,
+      sync_run_id: "job_sync_2",
+      source_record_hash: "sibling-hash-2",
+      normalized: { ...pokemonFacts(sibling), name: "Charizard ex (corrected)" },
+    };
+
+    it.each([
+      ["promoted", promote],
+      ["deferred", defer],
+    ] as const)("is reported and keeps its %s decision while the rest of the set goes on", async (status, decision) => {
+      const { harness, reviewedId, siblingId, reviewedStream, history, reimport } = await arrangeReviewed(decision);
+
+      for (let turn = 0; turn < 2; turn += 1) {
+        const result = await reimport([reKeyed, renamedSibling]);
+        expect(result.reviewedEvidenceChangedCandidateIds).toEqual([reviewedId]);
+        expect(result.exclusions).toEqual([]);
+      }
+
+      expect(harness.streams.get(reviewedStream)).toEqual(history);
+      expect(harness.states().find((state) => state.id === reviewedId)).toMatchObject({ status });
+      expect(
+        harness.states().find((state) => state.id === siblingId)!.snapshot!.proposedCatalogItemFacts,
+      ).toMatchObject({ name: "Charizard ex (corrected)" });
+      expect(candidateStreamIds(harness)).toHaveLength(2);
+      expectNoDuplicateMembers(harness);
+    });
+
+    it("leaves out a new record of the finish the reviewed card holds, and says so", async () => {
+      const { harness, reviewedId, reviewedStream, history, reimport } = await arrangeReviewed(promote);
+      const reprint = {
+        ...observationRow("tcgdex_ja_sv9_001_again", "sv9-001:again"),
+        normalized: { ...pokemonFacts(primary), externalCatalogItemReferences: [] },
+      };
+      const result = await reimport([reKeyed, renamedSibling, reprint]);
+
+      expect(result.reviewedEvidenceChangedCandidateIds).toEqual([reviewedId]);
+      expect(result.reviewedCatalogItemReferenceRefreshes).toEqual([]);
+      expect(result.exclusions).toEqual([
+        expect.objectContaining({ observationId: reprint.observation_id, code: "finish-held-by-review" }),
+      ]);
+      expect(harness.streams.get(reviewedStream)).toEqual(history);
+      expect(candidateStreamIds(harness)).toHaveLength(2);
+    });
+  });
+
   it("refuses a provider replay that drops a reviewed member from the same provider (#12756)", async () => {
     const second = observationRow("tcgdex_ja_sv9_001_alt", "sv9-001-alt");
     const harness = createPersistenceHarness([primary, second]);
