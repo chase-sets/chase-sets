@@ -53,6 +53,14 @@ pub static CONTEXTS: &[&Context] = &[
 
 /// The app with the relay outside everything else it does.
 pub fn app(config: config::Config) -> App {
+    for (route, reason) in &config.handed_back {
+        tracing::warn!(
+            r#type = "platform-api.native.handed-back",
+            route,
+            reason,
+            "A route of an enabled context stays with the TypeScript API."
+        );
+    }
     let native = Native::new(&config);
     let app = App::new(Routes::new());
     let app = match native.streams() {

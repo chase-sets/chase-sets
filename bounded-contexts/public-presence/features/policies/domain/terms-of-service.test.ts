@@ -102,19 +102,30 @@ function arbitrationCarveoutErrors(draftText: string, openQuestions: readonly st
   return errors;
 }
 
-/** Resolves every comma-separated range of a `path:ranges` citation, one slice per range. */
+/** Resolves semicolon-separated named/line citations, one slice per cited source. */
 function citedRanges(reference: string): readonly { range: string; text: string }[] {
-  const separator = reference.lastIndexOf(":");
-  const relativePath = reference.slice(0, separator);
   return reference
-    .slice(separator + 1)
-    .split(",")
-    .map((range) => {
-      const slice = readCitedSourceSlice(repositoryRoot, `${relativePath}:${range}`);
-      if (slice.error !== undefined || slice.text === undefined) {
-        throw new Error(`${relativePath}:${range} — ${slice.error ?? "no cited text"}`);
-      }
-      return { range, text: slice.text };
+    .replace(/\s+\([^)]*\)$/, "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .flatMap((part) => {
+      const refs = part.includes("#")
+        ? [part]
+        : (() => {
+            const separator = part.lastIndexOf(":");
+            return part
+              .slice(separator + 1)
+              .split(",")
+              .map((range) => `${part.slice(0, separator)}:${range}`);
+          })();
+      return refs.map((ref) => {
+        const slice = readCitedSourceSlice(repositoryRoot, ref);
+        if (slice.error !== undefined || slice.text === undefined) {
+          throw new Error(`${ref} — ${slice.error ?? "no cited text"}`);
+        }
+        return { range: slice.start === undefined ? ref : `${slice.start}-${slice.end}`, text: slice.text };
+      });
     });
 }
 
@@ -200,22 +211,36 @@ const walletAdjustmentControlPairs = [
     control: "two-operator",
     draftFragment:
       "approved by a different authorized operator, who may never approve a request they submitted themselves",
-    code: [{ path: walletAdjustmentDeciderPath, range: "495-514", marker: "cannot be approved by its requester" }],
+    code: [
+      {
+        path: walletAdjustmentDeciderPath,
+        name: "assert-may-approve-wallet-adjustment",
+        marker: "cannot be approved by its requester",
+      },
+    ],
   },
   {
     control: "elevated",
     draftFragment:
       "A high-value Wallet Adjustment, or one that would create or increase a Negative Balance, also requires a second, elevated approval from an operator distinct from both the requester and the first approver",
     code: [
-      { path: walletAdjustmentDeciderPath, range: "311-327", marker: 'reasons.push("high-value")' },
-      { path: walletAdjustmentDeciderPath, range: "311-327", marker: 'reasons.push("negative-balance")' },
+      { path: walletAdjustmentDeciderPath, name: "elevation-reasons-for", marker: 'reasons.push("high-value")' },
+      { path: walletAdjustmentDeciderPath, name: "elevation-reasons-for", marker: 'reasons.push("negative-balance")' },
       {
         path: walletAdjustmentDeciderPath,
-        range: "392-408",
+        name: "first-approved-by",
         marker: "if (approvedBy === firstApprovedBy) return [];",
       },
-      { path: walletAdjustmentControlsPolicyPath, range: "10-24", marker: "the two high-value dollar thresholds" },
-      { path: walletAdjustmentControlsPolicyPath, range: "38-45", marker: '"settlement.wallet-adjustment-controls"' },
+      {
+        path: walletAdjustmentControlsPolicyPath,
+        name: "approval-thresholds",
+        marker: "the two high-value dollar thresholds",
+      },
+      {
+        path: walletAdjustmentControlsPolicyPath,
+        name: "wallet-adjustment-controls-policy",
+        marker: '"settlement.wallet-adjustment-controls"',
+      },
     ],
   },
   {
@@ -224,36 +249,59 @@ const walletAdjustmentControlPairs = [
     code: [
       {
         path: walletAdjustmentDeciderPath,
-        range: "495-514",
+        name: "assert-may-approve-wallet-adjustment",
         marker: "A self-benefiting Wallet Adjustment is blocked outright and cannot be approved.",
       },
-      { path: walletAdjustmentControlsPolicyPath, range: "10-24", marker: "self-benefiting block are unconditional" },
+      {
+        path: walletAdjustmentControlsPolicyPath,
+        name: "approval-thresholds",
+        marker: "self-benefiting block are unconditional",
+      },
     ],
   },
   {
     control: "reason-code",
     draftFragment: "called a Wallet Adjustment, for reasons that include",
     code: [
-      { path: walletAdjustmentDeciderPath, range: "24-35", marker: '"goodwill-cash-credit"' },
-      { path: walletAdjustmentDeciderPath, range: "24-35", marker: '"other-with-required-detail"' },
-      { path: walletAdjustmentDeciderPath, range: "345-348", marker: "requires a free-text explanation" },
+      { path: walletAdjustmentDeciderPath, name: "wallet-adjustment-reason-codes", marker: '"goodwill-cash-credit"' },
+      {
+        path: walletAdjustmentDeciderPath,
+        name: "wallet-adjustment-reason-codes",
+        marker: '"other-with-required-detail"',
+      },
+      {
+        path: walletAdjustmentDeciderPath,
+        name: "detail-required-reason-code",
+        marker: "requires a free-text explanation",
+      },
     ],
   },
 ] as const;
 
-function adjustmentAuthorityErrors(section: ReturnType<typeof termsSection>): readonly string[] {
+type WalletAdjustmentControlPair = Readonly<{
+  control: string;
+  draftFragment: string;
+  code: readonly Readonly<{ path: string; name: string; marker: string }>[];
+}>;
+
+function adjustmentAuthorityErrors(
+  section: ReturnType<typeof termsSection>,
+  pairs: readonly WalletAdjustmentControlPair[] = walletAdjustmentControlPairs,
+): readonly string[] {
   const errors: string[] = [];
   const codeRefs = section.reviewManifest.productTruthRefs.filter((reference) =>
     reference.startsWith("bounded-contexts/settlement/features/wallets/"),
   );
   if (codeRefs.length !== 2) errors.push(`expected the two shipped code refs, found ${codeRefs.length}`);
-  for (const pair of walletAdjustmentControlPairs) {
+  for (const pair of pairs) {
     if (!section.draftText.includes(pair.draftFragment)) errors.push(`${pair.control}: draft control missing`);
-    for (const { path: codePath, range, marker } of pair.code) {
-      const reference = codeRefs.find((candidate) => candidate.startsWith(`${codePath}:`));
-      const cited = reference === undefined ? undefined : citedRanges(reference).find((slice) => slice.range === range);
-      if (cited === undefined) errors.push(`${pair.control}: ${codePath}:${range} is not cited`);
-      else if (!cited.text.includes(marker)) errors.push(`${pair.control}: ${codePath}:${range} lacks '${marker}'`);
+    for (const { path: codePath, name, marker } of pair.code) {
+      const reference = `${codePath}#${name}`;
+      if (!codeRefs.some((candidate) => candidate.split("; ").includes(reference))) {
+        errors.push(`${pair.control}: ${reference} is not cited`);
+      } else if (!citedRanges(reference)[0]!.text.includes(marker)) {
+        errors.push(`${pair.control}: ${reference} lacks '${marker}'`);
+      }
     }
   }
   const questions = section.reviewManifest.openQuestions.join(" ");
@@ -287,7 +335,7 @@ function userContentNoticeErrors(draftText: string): readonly string[] {
 const listingsDraftFixture =
   "A seller creates a Listing describing an item for sale. A buyer may purchase a Listing directly at checkout or submit an Offer that the seller may accept, counter, or decline. A binding sale contract between buyer and seller forms when Chase Sets' Ordering service records the Order, following direct-purchase checkout or Offer acceptance, a distinct and earlier step from payment capture, and the sale remains subject to the applicable cancellation, payment, and fulfillment terms described in these Terms and Chase Sets' published Help Center, including the buyer's limited self-service cancellation window before shipment. Chase Sets is not a party to the resulting sale contract and does not guarantee that a Listing or Offer is available, accurate, or free of error; sellers are solely responsible for honoring accepted Offers and completed purchases.";
 
-const marketFollowingGlossaryRef = "bounded-contexts/pricing/GLOSSARY.md:186-188";
+const marketFollowingGlossaryRef = "bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target";
 
 function marketFollowingQuestionErrors(section: ReturnType<typeof termsSection>): readonly string[] {
   const errors: string[] = [];
@@ -297,13 +345,16 @@ function marketFollowingQuestionErrors(section: ReturnType<typeof termsSection>)
   );
   if (questions.length !== 1) return [...errors, `expected one Market-Following question, found ${questions.length}`];
   const question = questions[0]!;
-  const reference = question.match(/\((bounded-contexts\/pricing\/GLOSSARY\.md:[0-9-]+)\)/)?.[1];
+  const reference = question.match(/\((bounded-contexts\/pricing\/GLOSSARY\.md#[\w-]+)\)/)?.[1];
   if (reference !== marketFollowingGlossaryRef) errors.push(`glossary ref drifted: ${reference ?? "missing"}`);
-  else if (
-    `${reference.split(":")[1]}` !==
-    markdownEntrySpan("bounded-contexts/pricing/GLOSSARY.md", "## Market-Following Offer Target")
-  ) {
-    errors.push("glossary ref is not the Market-Following Offer Target entry");
+  else {
+    const entry = readCitedSourceSlice(repositoryRoot, reference);
+    if (
+      `${entry.start}-${entry.end}` !==
+      markdownEntrySpan("bounded-contexts/pricing/GLOSSARY.md", "## Market-Following Offer Target")
+    ) {
+      errors.push("glossary ref is not the Market-Following Offer Target entry");
+    }
   }
   for (const fragment of [
     "Pricing ships a Market-Following Offer Target",
@@ -321,7 +372,7 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     expect(sellerProceedsErrors(section.draftText)).toEqual([]);
     expect(section.draftText).not.toContain("and the Marketplace Checkout Fee");
-    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md:119-121";
+    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md#marketplace-checkout-fee";
     const [checkoutFee] = citedRanges(checkoutFeeRef);
     expect(section.reviewManifest.productTruthRefs).toContain(checkoutFeeRef);
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");
@@ -348,19 +399,19 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     for (const row of negativeBalanceAuthorityPropositions) {
       expect(section.draftText, row.proposition).toContain(row.draftFragment);
       const span = markdownEntrySpan(row.sourcePath, row.heading);
-      const reference = refs.find((candidate) => candidate.startsWith(`${row.sourcePath}:`));
+      const reference = refs.find((candidate) => candidate.startsWith(`${row.sourcePath}#`));
       expect(reference, row.proposition).toBeDefined();
-      const cited = citedRanges(reference!).find((slice) => slice.range === span);
+      const cited = citedRanges(reference!).find((slice) =>
+        row.sourceFragments.every((fragment) => slice.text.includes(fragment)),
+      );
       expect(cited, `${row.proposition} cites exactly ${row.sourcePath}:${span}`).toBeDefined();
       for (const fragment of row.sourceFragments) expect(cited!.text, row.proposition).toContain(fragment);
     }
     expect(refs).toEqual([
-      `${settlementGlossaryPath}:135-143,166-174,176-184,186-194`,
-      `${walletAdjustmentAdrPath}:70-82`,
+      `${settlementGlossaryPath}#chargeback-clawback; ${settlementGlossaryPath}#label-postage-debit; ${settlementGlossaryPath}#negative-balance; ${settlementGlossaryPath}#collections`,
+      `${walletAdjustmentAdrPath}#negative-balance-and-approval-matrix`,
     ]);
-    expect(section.reviewManifest.assumptions[0]!.evidenceRef).toBe(
-      `${settlementGlossaryPath}:${markdownEntrySpan(settlementGlossaryPath, "## Collections")}`,
-    );
+    expect(section.reviewManifest.assumptions[0]!.evidenceRef).toBe(`${settlementGlossaryPath}#collections`);
 
     // Negative controls: the prior refs and the brief's evidence-commit ranges no longer bound these entries,
     // and blanket approval of every Negative Balance increase is gone.
@@ -411,6 +462,14 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
       },
     };
     expect(adjustmentAuthorityErrors(uncitedCode)).toContain("expected the two shipped code refs, found 1");
+    const [twoOperator] = walletAdjustmentControlPairs;
+    expect(
+      adjustmentAuthorityErrors(section, [
+        { ...twoOperator, code: [{ ...twoOperator.code[0], name: "elevation-reasons-for" }] },
+      ]),
+    ).toEqual([
+      `two-operator: ${walletAdjustmentDeciderPath}#elevation-reasons-for lacks 'cannot be approved by its requester'`,
+    ]);
     const overclaim = {
       ...section,
       draftText: `${section.draftText} The block also covers the approving operator's own account.`,
@@ -424,7 +483,7 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("user-content-license");
     expect(userContentNoticeErrors(section.draftText)).toEqual([]);
     const articleRef =
-      "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md:58-62";
+      "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#where-to-send-a-notice";
     expect(section.reviewManifest.productTruthRefs).toContain(articleRef);
     const [article] = citedRanges(articleRef);
     expect(article!.text).toContain("## Where to send a notice");
@@ -449,17 +508,17 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
 
     const omitted = { ...section, reviewManifest: { ...section.reviewManifest, openQuestions: [] } };
     expect(marketFollowingQuestionErrors(omitted)).toEqual(["expected one Market-Following question, found 0"]);
-    const adjacentRef = {
+    const otherEntry = {
       ...section,
       reviewManifest: {
         ...section.reviewManifest,
         openQuestions: section.reviewManifest.openQuestions.map((question) =>
-          question.replace(marketFollowingGlossaryRef, "bounded-contexts/pricing/GLOSSARY.md:184-186"),
+          question.replace(marketFollowingGlossaryRef, "bounded-contexts/pricing/GLOSSARY.md#market-price"),
         ),
       },
     };
-    expect(marketFollowingQuestionErrors(adjacentRef)).toEqual([
-      "glossary ref drifted: bounded-contexts/pricing/GLOSSARY.md:184-186",
+    expect(marketFollowingQuestionErrors(otherEntry)).toEqual([
+      "glossary ref drifted: bounded-contexts/pricing/GLOSSARY.md#market-price",
     ]);
     const draftChanged = {
       ...section,
@@ -470,18 +529,11 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
 });
 
 function resolveIdentityCitation(reference: string) {
-  const match = reference.match(/^(bounded-contexts\/identity\/features\/accounts\/domain\/domain\.ts):([0-9,-]+)/);
-  if (!match) {
+  const slice = readCitedSourceSlice(repositoryRoot, reference.replace(/\s+\([^)]*\)$/, ""));
+  if (slice.error !== undefined || slice.text === undefined) {
     throw new Error(`Invalid Identity account citation: ${reference}`);
   }
-  const lines = readFileSync(path.join(repositoryRoot, match[1]!), "utf8").split(/\r?\n/);
-  return match[2]!
-    .split(",")
-    .flatMap((range) => {
-      const [startText, endText = startText] = range.split("-");
-      return lines.slice(Number(startText) - 1, Number(endText));
-    })
-    .join("\n");
+  return slice.text;
 }
 
 function termsIdentityCitations() {
@@ -594,7 +646,8 @@ describe("Terms of Service policy artifact", () => {
 
   it("rejects an adjacent unrelated range for both Identity citations", () => {
     for (const row of termsIdentityCitations()) {
-      const unrelated = resolveIdentityCitation(row.reference.replace(/:[0-9,-]+/, ":1-5"));
+      const unrelatedReference = "bounded-contexts/identity/features/accounts/api/account-closure.ts#close-account";
+      const unrelated = resolveIdentityCitation(unrelatedReference);
       expect(row.symbols.some((symbol) => unrelated.includes(symbol))).toBe(false);
     }
   });

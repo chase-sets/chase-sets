@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use chase_sets_discovery_search_paging::{
     CursorState,
     lexical::{
-        LexicalQueryPort, LexicalReadError, SearchPage,
+        LexicalQueryPort, LexicalReadError, LexicalRequest, SearchPage, SearchRow,
         recovery::{AppliedInterpretation, RecoveryQueryPort},
         retrieve::{RetrievalMode, SearchOptions, SearchResult, retrieve_search},
         semantic::{QueryEmbeddingPort, SemanticQueryPort},
@@ -43,6 +43,11 @@ impl SearchResponse {
             interpretation: result.interpretation,
         }
     }
+
+    /// The items of the page, for who would rather move them than copy them. None are left.
+    pub fn take_items(&mut self) -> Vec<SearchRow> {
+        std::mem::take(&mut self.page.lexical.items)
+    }
 }
 
 /// Bounded fields of the incumbent query signal. The host supplies timings,
@@ -53,16 +58,16 @@ impl SearchResponse {
 pub struct SearchObservation {
     #[serde(flatten)]
     identity: SearchIdentity,
-    filter_state: String,
-    sort_order: &'static str,
-    cursor_state: CursorState,
-    result_count: Option<usize>,
-    total: Option<f64>,
-    zero_results: Option<bool>,
+    pub filter_state: String,
+    pub sort_order: &'static str,
+    pub cursor_state: CursorState,
+    pub result_count: Option<usize>,
+    pub total: Option<f64>,
+    pub zero_results: Option<bool>,
     pub lexical_zero: Option<bool>,
-    interpretation: &'static str,
-    retrieval_mode: Option<RetrievalMode>,
-    outcome: &'static str,
+    pub interpretation: &'static str,
+    pub retrieval_mode: Option<RetrievalMode>,
+    pub outcome: &'static str,
 }
 
 pub struct ObservedSearch<E> {
@@ -70,53 +75,89 @@ pub struct ObservedSearch<E> {
     pub observation: Option<SearchObservation>,
 }
 
-/// Prepare the GET item-search response and its query signal without changing
-/// host routing, cancellation, or search-outcome publication.
-pub async fn read_search<P, T>(
-    raw_query: &str,
-    port: &P,
-    text: &TextPreparer<'_, T>,
-    embedding: Option<&impl QueryEmbeddingPort>,
-    rescue_enabled: bool,
-    collate: impl Fn(&str, &str) -> Ordering + Send + Sync,
-) -> ObservedSearch<<P as LexicalQueryPort>::Error>
-where
-    P: RecoveryQueryPort + SemanticQueryPort,
-    T: ServedSetCodes<Error = <P as LexicalQueryPort>::Error>,
-{
-    let request = SearchRequest::from_query(raw_query);
-    let identity = SearchIdentity::of(&request);
-    let (filter_state, sort_order) = observation_dimensions(&request);
-    // Retrieval must see the original cursor and offset to distinguish a
-    // restart from a fresh request. Hash only the original requested filters.
-    let (request, interpreted) = request.into_raw_read();
-    let mut lexical_zero = None;
-    let result = retrieve_search(
-        port,
-        text,
-        embedding,
-        &request,
-        SearchOptions {
+/// One GET item search: what it asks for, and what it is known by.
+pub struct ItemSearch {
+    /// Retrieval must see the original cursor and offset to distinguish a
+    /// restart from a fresh request. The identity hashes only the filters.
+    request: LexicalRequest,
+    interpreted: bool,
+    identity: SearchIdentity,
+    filter_state: String,
+    sort_order: &'static str,
+}
+
+impl ItemSearch {
+    pub fn from_query(raw_query: &str) -> Self {
+        let request = SearchRequest::from_query(raw_query);
+        let identity = SearchIdentity::of(&request);
+        let (filter_state, sort_order) = observation_dimensions(&request);
+        let (request, interpreted) = request.into_raw_read();
+        Self {
+            request,
             interpreted: interpreted.unwrap_or(false),
-            rescue_enabled,
-        },
-        collate,
-        |zero| lexical_zero = Some(zero),
-    )
-    .await;
-    let answer = result.as_ref().ok();
-    // The incumbent also cannot record a signal when its error-path cursor
-    // classifier fails. That failure must not replace the real read error.
-    let cursor_state = match answer {
-        Some(answer) => Some(answer.cursor_state),
-        None => request.paging.cursor_state().ok(),
-    };
-    let observation = cursor_state.map(|cursor_state| {
-        let count = answer.map(|answer| answer.page.lexical.items.len());
-        SearchObservation {
-            identity: identity.clone(),
+            identity,
             filter_state,
             sort_order,
+        }
+    }
+
+    /// Prepare the response and its query signal without changing host
+    /// routing, cancellation, or search-outcome publication.
+    pub async fn read<P, T>(
+        &self,
+        port: &P,
+        text: &TextPreparer<'_, T>,
+        embedding: Option<&impl QueryEmbeddingPort>,
+        rescue_enabled: bool,
+        collate: impl Fn(&str, &str) -> Ordering + Send + Sync,
+    ) -> ObservedSearch<<P as LexicalQueryPort>::Error>
+    where
+        P: RecoveryQueryPort + SemanticQueryPort,
+        T: ServedSetCodes<Error = <P as LexicalQueryPort>::Error>,
+    {
+        let mut lexical_zero = None;
+        let result = retrieve_search(
+            port,
+            text,
+            embedding,
+            &self.request,
+            SearchOptions {
+                interpreted: self.interpreted,
+                rescue_enabled,
+            },
+            collate,
+            |zero| lexical_zero = Some(zero),
+        )
+        .await;
+        let observation = self.observe(result.as_ref().ok(), lexical_zero);
+        ObservedSearch {
+            response: result
+                .map(|result| SearchResponse::from_result(result, self.identity.clone())),
+            observation,
+        }
+    }
+
+    /// The signal of a search that failed before anything was read.
+    pub fn unread(&self) -> Option<SearchObservation> {
+        self.observe(None, None)
+    }
+
+    fn observe(
+        &self,
+        answer: Option<&SearchResult>,
+        lexical_zero: Option<bool>,
+    ) -> Option<SearchObservation> {
+        // The incumbent also cannot record a signal when its error-path cursor
+        // classifier fails. That failure must not replace the real read error.
+        let cursor_state = match answer {
+            Some(answer) => answer.cursor_state,
+            None => self.request.paging.cursor_state().ok()?,
+        };
+        let count = answer.map(|answer| answer.page.lexical.items.len());
+        Some(SearchObservation {
+            identity: self.identity.clone(),
+            filter_state: self.filter_state.clone(),
+            sort_order: self.sort_order,
             cursor_state,
             result_count: count,
             total: answer.and_then(|answer| answer.page.lexical.total),
@@ -133,12 +174,27 @@ where
             } else {
                 "failure"
             },
-        }
-    });
-    ObservedSearch {
-        response: result.map(|result| SearchResponse::from_result(result, identity)),
-        observation,
+        })
     }
+}
+
+/// One search read at once, for a host that measures nothing.
+pub async fn read_search<P, T>(
+    raw_query: &str,
+    port: &P,
+    text: &TextPreparer<'_, T>,
+    embedding: Option<&impl QueryEmbeddingPort>,
+    rescue_enabled: bool,
+    collate: impl Fn(&str, &str) -> Ordering + Send + Sync,
+) -> ObservedSearch<<P as LexicalQueryPort>::Error>
+where
+    P: RecoveryQueryPort + SemanticQueryPort,
+    T: ServedSetCodes<Error = <P as LexicalQueryPort>::Error>,
+{
+    let search = ItemSearch::from_query(raw_query);
+    search
+        .read(port, text, embedding, rescue_enabled, collate)
+        .await
 }
 
 fn observation_dimensions(request: &SearchRequest) -> (String, &'static str) {
