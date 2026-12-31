@@ -560,7 +560,7 @@ mod tests {
     use chase_sets_api_mounts::{Body, Commits, Limits, PLATFORM_ADMIN, Query};
     use http::{HeaderMap, HeaderValue};
     use serde_json::json;
-    use std::{collections::HashMap, time::Duration};
+    use std::time::Duration;
 
     const KEY: &str = "3f0c2a5e-1b7d-4c9a-8e21-0a1b2c3d4e5f";
 
@@ -633,6 +633,19 @@ mod tests {
         headers: &[(&'static str, &'static str)],
         body: String,
     ) -> Result<Answer, Failed> {
+        hosted_with("not-a-key", rule, query, caller, acting, headers, body).await
+    }
+
+    /// With this key at the carrier, or none.
+    async fn hosted_with(
+        key: &str,
+        rule: &'static Rule,
+        query: &str,
+        caller: Option<Caller>,
+        acting: Option<Acting>,
+        headers: &[(&'static str, &'static str)],
+        body: String,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -644,7 +657,10 @@ mod tests {
             [NAME, ORDERING, IDENTITY, CHANNELS, CATALOG, INVENTORY]
                 .map(|name| (name, pool.clone()))
                 .into(),
-            HashMap::new(),
+            [("EASYPOST_API_KEY", key.to_owned())]
+                .into_iter()
+                .filter(|(_, key)| !key.is_empty())
+                .collect(),
             Arc::new(Limits::new(pool)),
         );
         let mut given = HeaderMap::new();
@@ -690,6 +706,8 @@ mod tests {
             let code = match rule.path {
                 SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
                 CORRECTIONS | RECONCILE => None,
+                BUY_LABEL => Some((400, "label_purchase_failed")),
+                VOID_LABEL => Some((400, "label_void_failed")),
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),
                 RECOVERY => Some((409, "mutation_recovery_unavailable")),
                 SETUP | GUEST_SETUP => Some((503, "source-unavailable")),
@@ -701,6 +719,26 @@ mod tests {
             });
             let code = code.map(|(status, code)| (status, Some(code.to_owned())));
             assert_eq!(told, code, "{}", rule.path);
+        }
+    }
+
+    /// Without an account at the carrier, or for JSON that only JavaScript reads, before anything is stored.
+    #[tokio::test]
+    async fn a_label_is_left_to_whoever_can_buy_it() {
+        let odd = r#"{"note":"\ud800"}"#;
+        for (path, key, body, is_left) in [
+            (BUY_LABEL, "", "{}", true),
+            (VOID_LABEL, "", "{}", true),
+            (BUY_LABEL, "not-a-key", odd, true),
+            (BUY_LABEL, "not-a-key", "{}", false),
+            // Nobody looks at the body.
+            (VOID_LABEL, "not-a-key", odd, false),
+        ] {
+            let rule = ruled(&Method::POST, path);
+            let caller = Some(caller("fulfillment.manage"));
+            let headers = [("idempotency-key", KEY)];
+            let told = hosted_with(key, rule, "", caller, None, &headers, body.into()).await;
+            assert_eq!(told.unwrap().is_relayed(), is_left, "{path} {key} {body}");
         }
     }
 
@@ -855,7 +893,7 @@ mod tests {
         let changes =
             changes.filter(|rule| rule.path.starts_with(ONE_SOLD) && rule.path != RECOVERY);
         let changes = changes.filter(|rule| rule.method != Method::GET);
-        assert_eq!(changes.clone().count(), 8);
+        assert_eq!(changes.clone().count(), 10);
         for rule in changes {
             for (caller, key, status, code) in [
                 (None, "1", 400, "invalid_idempotency_key"),
