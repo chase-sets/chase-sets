@@ -417,9 +417,10 @@ export async function addresses(bench: Bench) {
       expects(bench, `the sender ${name}, from ${what}`, slip?.shipFromMissing ?? "found", state);
     }
   }
+  const packs = { envelopeWeightOunces: 0.6, parcelPackingWeightOunces: 2.2, expeditedService: "Priority" };
   for (const [name, preferences] of [
-    ["planned again as its seller likes", { maxLetterCards: 3, expeditedService: "Priority" }],
-    ["planned again as a letter", { maxLetterCards: 30, expeditedService: "Priority" }],
+    ["planned again as its seller likes", { maxLetterCards: 3, ...packs }],
+    ["planned again as a letter", { maxLetterCards: 30, ...packs }],
   ] as const) {
     await sold(bench, name);
     await confirmed(bench, name, {
