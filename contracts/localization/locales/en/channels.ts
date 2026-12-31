@@ -108,6 +108,8 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.blocker.format":
     "This is an auction or classified ad. Chase Sets can only manage fixed-price listings.",
   "channels.ebay.matches.blocker.inactive": "This listing isn’t active on eBay.",
+  "channels.ebay.matches.blocker.quantity":
+    "eBay hasn’t told us how many are left. Check again in a few minutes. If this stays, contact support.",
   "channels.ebay.matches.blocker.details":
     "eBay didn’t give us this card’s condition details. Check the condition, grader, grade and certificate number in Seller Hub, then check again.",
   "channels.ebay.matches.blocker.contradiction":
