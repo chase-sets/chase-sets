@@ -2303,12 +2303,17 @@ describe("similar items of a large catalog", () => {
     largePool = pools.discovery;
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(discoveryModule, largePool);
-    // Every third item is a draft, so the nearest ones are not all there to be shown.
     await largePool.query(
       `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, search_embedding)
        SELECT 'item_' || n, 'item-' || n, 'Item ' || n % 40, CASE WHEN n % 3 = 0 THEN 'draft' ELSE 'active' END, '["cards"]',
               (SELECT array_agg(random() - 0.5) FROM generate_series(1, 1024) WHERE n > 0)::real[]::halfvec
        FROM generate_series(1, 4000) AS n`,
+    );
+    // Every third item is a draft, and all of these are nearer to the first item than any that may be shown.
+    await largePool.query(
+      `UPDATE discovery_search_items SET search_embedding = first.search_embedding
+       FROM discovery_search_items AS first
+       WHERE first.catalog_item_id = 'item_1' AND discovery_search_items.status = 'draft'`,
     );
     await largePool.query("ANALYZE discovery_search_items");
   }, 120_000);

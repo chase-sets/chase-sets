@@ -123,8 +123,8 @@ async function findSemanticNeighbors(
   ];
   if (options.filterCategorySlugs.length > 0) values.push(options.filterCategorySlugs);
 
-  // Ordered by the distance alone: with a second sort key PostgreSQL before 17 leaves the vector index and reads
-  // every embedding. Equal scores are put in order below; which of them make the last places here is left open.
+  // Ordered by the distance alone: with a second sort key PostgreSQL 16 leaves the vector index and reads every
+  // embedding. Equal scores are put in order below; which of them make the last places here is left open.
   const result = await db.query<SimilarItemCandidateRow>(
     `SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
             -(search_embedding <#> $1::halfvec(1024)) AS semantic_similarity,
