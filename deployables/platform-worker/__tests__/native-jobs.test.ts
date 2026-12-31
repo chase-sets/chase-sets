@@ -3045,7 +3045,7 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       "const{groups:jobRunners,native:nativeJobRunners}=placeNativeJobs(jobComposition,hostedJobRunners);",
     );
-    expect(flat).toContain('createRunnerGroup("jobs",jobRunners.jobs,');
+    expect(flat).toContain('createRunnerGroup("jobs",jobRunners.jobs.map((runner)=>startsAheadWithWork(runner,pools)),');
     expect(flat).toContain('createRunnerGroup("inventory-jobs",jobRunners["inventory-jobs"],');
     expect(flat).toContain('createRunnerGroup("dispatch",jobRunners.dispatch,');
     expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');

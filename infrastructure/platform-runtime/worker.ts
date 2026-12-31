@@ -341,6 +341,8 @@ export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./wo
 
 /** How long a loop that is told which runners are due waits for one of them before it starts the next. */
 const DUE_RUNNER_START_LIMIT_MS = 5_000;
+/** How long a loop waits for a runner to say whether it has work before it takes that for a no. */
+const HAS_WORK_LIMIT_MS = 5_000;
 
 type WorkerRunnerLoopOptions = Readonly<{
   workerId: string;
@@ -1209,6 +1211,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
   const askedRunners = options.dueRunners ? [] : options.runners.filter((runner) => runner.hasWork);
   const withWork = new Set<string>();
   const startedEarly = new Set<string>();
+  const unanswered = new Set<string>();
   const turnsTaken = new Map<string, number>();
   let workTimer: ReturnType<typeof setInterval> | null = null;
   let askingForWork = false;
@@ -1611,7 +1614,28 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     priorityRefreshTimer.unref?.();
   };
 
-  const backsOff = (runner: WorkerRunner) => (failedRunnerBackoffs.get(runner.name)?.eligibleAt ?? 0) > Date.now();
+  const mayStart = (runner: WorkerRunner) => {
+    const now = Date.now();
+    const eligibleAt = Math.max(failedRunnerBackoffs.get(runner.name)?.eligibleAt ?? 0, runner.notBefore?.() ?? 0);
+    return !activeRunnerNames.has(runner.name) && eligibleAt <= now && !blocksNewProjectionAcquisition(runner, now);
+  };
+
+  const hasWork = async (runner: WorkerRunner): Promise<boolean> => {
+    const answer = Promise.resolve()
+      .then(() => runner.hasWork?.() ?? false)
+      .catch(() => false)
+      .finally(() => unanswered.delete(runner.name));
+    unanswered.add(runner.name);
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      limit = setTimeout(() => {
+        options.onError?.(new Error("The runner did not say in time whether it has work."), runner);
+        resolve(false);
+      }, HAS_WORK_LIMIT_MS);
+      limit.unref?.();
+    });
+    return await Promise.race([answer, late]).finally(() => clearTimeout(limit));
+  };
 
   const askForWork = async (): Promise<void> => {
     if (stopped || askingForWork) return;
@@ -1619,13 +1643,11 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     let found = false;
     for (const runner of askedRunners) {
       const { name } = runner;
-      if (withWork.has(name) || startedEarly.has(name) || activeRunnerNames.has(name) || backsOff(runner)) continue;
+      if (stopped) break;
+      if (withWork.has(name) || startedEarly.has(name) || unanswered.has(name) || !mayStart(runner)) continue;
       // Its own turn may come while the answer is on its way.
       const asked = turnsTaken.get(name);
-      const has = await Promise.resolve()
-        .then(() => runner.hasWork?.())
-        .catch(() => false);
-      if (!has || asked !== turnsTaken.get(name)) continue;
+      if (!(await hasWork(runner)) || asked !== turnsTaken.get(name)) continue;
       withWork.add(name);
       found = true;
     }
@@ -1637,7 +1659,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
   const startEarly = () => {
     for (const runner of askedRunners) {
       if (activeSharedSlotCount >= sharedRunnerSlots) return;
-      if (!withWork.delete(runner.name) || activeRunnerNames.has(runner.name) || backsOff(runner)) continue;
+      if (!withWork.delete(runner.name) || !mayStart(runner)) continue;
       startedEarly.add(runner.name);
       startRunner(runner, "shared");
     }

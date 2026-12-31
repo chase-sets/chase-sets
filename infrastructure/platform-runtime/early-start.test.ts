@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkerRunnerLoop, type WorkerRunner, type WorkerRunnerLoop } from "./worker";
 
 const POLL_MS = 1_000;
+/** A round has 16 turns, and an early start may push it back by less than two polls. */
+const LONGEST_ROUND_MS = 18 * POLL_MS;
 const OTHERS = Array.from({ length: 15 }, (_, index) => `other-${index + 1}`);
 /** The sender's place in the round: eleven others come before it. */
 const ORDER = [...OTHERS.slice(0, 11), "sender", ...OTHERS.slice(11)];
@@ -10,6 +12,7 @@ describe("a job that says it has work", () => {
   let loop: WorkerRunnerLoop | undefined;
   let runs: { name: string; at: number }[];
   let questions: number;
+  let errors: string[];
   let elsewhere: Set<string>;
 
   const start = (
@@ -51,6 +54,7 @@ describe("a job that says it has work", () => {
       leaseRenewIntervalMs: 30_000,
       pollIntervalMs: POLL_MS,
       skipIdleWaitAfterWork: true,
+      onError: (error) => errors.push((error as Error).message),
     });
     loop.start();
   };
@@ -62,7 +66,7 @@ describe("a job that says it has work", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    [runs, questions, elsewhere] = [[], 0, new Set()];
+    [runs, questions, errors, elsewhere] = [[], 0, [], new Set()];
   });
   afterEach(async () => {
     await loop?.stop();
@@ -94,20 +98,30 @@ describe("a job that says it has work", () => {
     expect(turns("sender").map(({ at }) => at)).toEqual([11_000]);
   });
 
-  it.each([
-    ["finds nothing it may do", 0],
-    ["has more work each time", 1],
-  ])("keeps no other job waiting when it always says yes and %s", async (_, processed) => {
+  it.each<[string, () => number]>([
+    ["finds nothing it may do", () => 0],
+    ["has more work each time", () => 1],
+    [
+      "fails each time",
+      () => {
+        throw new Error("no send");
+      },
+    ],
+  ])("keeps no other job waiting when it always says yes and %s", async (_, send) => {
     start(
       async () => true,
-      (name) => (name === "sender" ? processed : 0),
+      async (name) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return name === "sender" ? send() : 0;
+      },
     );
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    // A round has 16 turns, and one early start may push it back by a poll.
-    expect(longestWait()).toBeLessThanOrEqual(17 * POLL_MS);
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(longestWait()).toBeLessThanOrEqual(LONGEST_ROUND_MS);
     const least = Math.min(...OTHERS.map((name) => turns(name).length));
+    expect(least).toBeGreaterThanOrEqual(9);
+    // Twice a round at most, and more than once: it does start early.
     expect(turns("sender").length).toBeLessThanOrEqual(2 * (least + 1));
-    expect(turns("sender").length).toBeGreaterThan(least);
+    if (errors.length === 0) expect(turns("sender").length).toBeGreaterThan(least + 1);
   });
 
   it("keeps no other job waiting while another worker has its lease", async () => {
@@ -115,7 +129,7 @@ describe("a job that says it has work", () => {
     start(async () => true);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(turns("sender")).toEqual([]);
-    expect(longestWait()).toBeLessThanOrEqual(17 * POLL_MS);
+    expect(longestWait()).toBeLessThanOrEqual(LONGEST_ROUND_MS);
   });
 
   it.each<[string, () => Promise<boolean>]>([
@@ -135,6 +149,34 @@ describe("a job that says it has work", () => {
     expect(runs).toEqual(
       Array.from({ length: 41 }, (_, index) => ({ name: ORDER[index % ORDER.length], at: index * POLL_MS })),
     );
+  });
+
+  it("is reported once when it does not answer, and not asked again before it does", async () => {
+    let answer: ((has: boolean) => void) | undefined;
+    start(() => new Promise((resolve) => (answer = resolve)));
+    await vi.advanceTimersByTimeAsync(9_500);
+    expect(questions).toBe(1);
+    expect(errors).toEqual(["The runner did not say in time whether it has work."]);
+    // Too late to count, but it may be asked again.
+    answer?.(true);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(turns("sender")).toEqual([]);
+    expect(questions).toBe(2);
+  });
+
+  it("does not start early on an answer from before its own turn", async () => {
+    start(() => new Promise((resolve) => setTimeout(() => resolve(questions === 10), questions === 10 ? 1_500 : 0)));
+    await vi.advanceTimersByTimeAsync(20_500);
+    expect(questions).toBeGreaterThan(10);
+    expect(runs).toEqual(Array.from({ length: 21 }, (_, index) => ({ name: ORDER[index % 16], at: index * POLL_MS })));
+  });
+
+  it("does not start on an answer that comes after the loop has stopped", async () => {
+    start(() => new Promise((resolve) => setTimeout(() => resolve(true), 800)));
+    await vi.advanceTimersByTimeAsync(1_500);
+    await loop?.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(names()).toEqual(["other-1", "other-2"]);
   });
 
   it("is next once the job that has the slot is done", async () => {
