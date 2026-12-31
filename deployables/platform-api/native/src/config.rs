@@ -367,7 +367,7 @@ impl Config {
             if proofs.is_none() {
                 let made = [
                     chase_sets_payments_api::MAKING,
-                    chase_sets_settlement_api::SESSIONS,
+                    &chase_sets_settlement_api::SESSIONS,
                 ];
                 for path in made.into_iter().flatten() {
                     ownership.hand_back(&Method::POST, path);
