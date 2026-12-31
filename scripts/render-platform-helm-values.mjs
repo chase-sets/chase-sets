@@ -709,6 +709,8 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  // Only its mount `notification-webhooks`, which nothing names yet, reads it.
+  notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
@@ -1274,6 +1276,12 @@ export function renderPlatformHelmProductionValues(options = {}) {
   return `${renderYaml(buildPlatformHelmProductionValues(options))}\n`;
 }
 
+const previewApiEnvOverrides = {
+  // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
+  // the preview read those events.
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+};
+
 export function buildPlatformHelmPreviewValues(options = {}) {
   const previewWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1295,7 +1303,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
           name,
           {
             resources: previewResources(name),
-            ...(name === "platform-api" ? nativeApiPreviewHost : {}),
+            ...(name === "platform-api" ? { envOverrides: previewApiEnvOverrides, ...nativeApiPreviewHost } : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
           },
         ]),

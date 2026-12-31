@@ -1569,6 +1569,52 @@ it.skipIf(!config)(
         ]);
         console.info("u: a blank reason changes nothing");
 
+        // An order whose payment was lost in a dispute after its seller had begun to pack it keeps its units
+        // off sale: they are taken out of stock, and the seller is asked whether they are back. Before that,
+        // and for a hold that has ended, it ends as any cancelled order does.
+        await stocked("v1", 5);
+        await stocked("v2", 5);
+        const packed = [asked("v1", "v1", 2), asked("v2", "v2", 1)];
+        await created("v1", packed);
+        await created("v3", [asked("v3", "v1", 1)]);
+        await created("v4", [asked("v4", "v2", 1)]);
+        await both("v-orders");
+        await stored("inventory.hold-" + derived("v4"), "inventory.hold.released", {
+          holdId: derived("v4"),
+          releasedAt: day(4),
+          releaseReason: "order-cancelled",
+        });
+        await caughtUp();
+        const beforeLost = await size();
+        const lost = { reason: "payment-dispute-lost", cancelledAt: "2026-12-05T10:00:00Z" };
+        await cancelled("v1", packed, { ...lost, packingStartedAt: day(4) });
+        await cancelled("v3", [asked("v3", "v1", 1)], lost);
+        await cancelled("v4", [asked("v4", "v2", 1)], { ...lost, packingStartedAt: day(4) });
+        await both("v");
+        expect(await told(beforeLost)).toEqual([
+          "item.adjusted itm_v1",
+          "hold.consumed " + derived("v1"),
+          "restock-decision.pending " + decision("ord_v1", "itm_v1"),
+          "item.adjusted itm_v2",
+          "hold.consumed " + derived("v2"),
+          "restock-decision.pending " + decision("ord_v1", "itm_v2"),
+          "hold.released " + derived("v3"),
+          "reservation.released rsv_v3",
+          "reservation.released rsv_v4",
+        ]);
+        const offSale = (await events(native)).slice(beforeLost);
+        expect(payload(offSale[0]!)).toMatchObject({ quantityDelta: -2 });
+        expect(payload(offSale[1]!)).toMatchObject({
+          consumedAt: day(5),
+          consumptionReason: "Order ended while packed",
+          sourceRef: ref("v1", "v1"),
+        });
+        expect(payload(offSale[2]!)).toMatchObject({ quantity: 2, returnReason: "payment-dispute-lost" });
+        await cancelled("v1", packed, { ...lost, packingStartedAt: day(4) });
+        await both("v-again");
+        expect(await size()).toBe(beforeLost + 9);
+        console.info("v: an order lost to a dispute while it was packed");
+
         // Lost recovery markers and blocked streams: both replay every shipment
         // and take nothing out twice. The native replay stops at an unread time
         // until the fact is corrected.
@@ -1697,6 +1743,12 @@ it.skipIf(!config)(
         "q-after-incumbent=0",
         "u=applied 117 1",
         "u-incumbent=1",
+        "v-orders=applied 120 3",
+        "v-orders-incumbent=3",
+        "v=applied 123 3",
+        "v-incumbent=3",
+        "v-again=applied 124 1",
+        "v-again-incumbent=1",
         "r-steps=reset,recovery stalled",
         "r-incumbent=Projection group 'inventory.inventory-order-dispatch-workflow' cannot complete rebuild with blocked streams.",
         'r-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

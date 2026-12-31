@@ -86,6 +86,7 @@ fn facts(change: impl FnOnce(&mut Facts)) -> Facts {
         item_id: "itm_01-A".into(),
         storage: Some("storage-1".into()),
         products: vec!["567".into()],
+        games: Vec::new(),
     };
     change(&mut facts);
     facts
@@ -125,7 +126,7 @@ fn a_card_is_described_from_what_chase_sets_knows() {
         sku: "itm01A".into(),
         title: "Dragonite 4/62 Fossil Holofoil Rare".into(),
         description: "<p>Dragonite 4/62</p><p>Fossil Holofoil Rare</p><p>Excellent</p>".into(),
-        game: "Pok\u{e9}mon TCG",
+        game: "Pok\u{e9}mon TCG".into(),
         card: "Dragonite".into(),
         number: Some("4/62".into()),
         condition: Condition {
@@ -234,7 +235,50 @@ fn a_card_is_listed_under_the_game_catalog_files_it_under() {
                 it.listing.categories = vec!["another".into(), category.into()];
             });
             assert_eq!(listed.game, game);
+            // A category Catalog has no name for keeps this one.
+            let listed = ready(|it| {
+                it.listing.categories = vec![category.into()];
+                it.games = vec![(category.into(), None)];
+            });
+            assert_eq!(listed.game, game);
         }
+    }
+}
+
+#[test]
+fn catalogs_own_name_for_a_game_comes_first() {
+    let filed = |it: &mut Facts, categories: &[(&str, Option<&str>)]| {
+        let named = |(id, name): &(&str, Option<&str>)| ((*id).into(), name.map(Into::into));
+        it.games = categories.iter().map(named).collect();
+        it.listing.categories = it.games.iter().map(|(id, _)| id.clone()).collect();
+    };
+    let named = |categories: &[(&str, Option<&str>)]| ready(|it| filed(it, categories)).game;
+    let pokemon = "ctg_seed_pokemon_tcg";
+    let blood = Some(" Flesh and Blood ");
+    assert_eq!(named(&[("one", blood)]), "Flesh and Blood");
+    assert_eq!(named(&[(pokemon, Some("Cards"))]), "Cards");
+    assert_eq!(named(&[(pokemon, Some(""))]), "Pok\u{e9}mon TCG");
+    // Two categories may name the same game, and one may name none.
+    let same = [
+        ("one", blood),
+        ("two", Some("Flesh and Blood")),
+        ("x", None),
+    ];
+    assert_eq!(named(&same), "Flesh and Blood");
+    let both = [(pokemon, None), ("one", Some("Pok\u{e9}mon TCG"))];
+    assert_eq!(named(&both), "Pok\u{e9}mon TCG");
+
+    let singles = "ctg_seed_singles";
+    let magic = "ctg_seed_magic_card_prints";
+    for several in [
+        &[("one", blood), ("two", Some("Digimon Card Game"))][..],
+        &[("one", blood), (pokemon, None)],
+        &[(singles, None), (magic, None)],
+        &[("one", blood), ("two", Some(" "))],
+        &[("one", Some(" "))],
+        &[("one", None)],
+    ] {
+        refused("not one game", &scope(), |it| filed(it, several));
     }
 }
 

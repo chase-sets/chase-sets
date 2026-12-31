@@ -246,6 +246,7 @@ async function listTcgdexAdapterOptions(
       languageCode,
       seriesId,
       fetch: options.fetch,
+      onWaiting: input.onWaiting,
     });
     const items = await Promise.all(
       expansions.map(async (item) => ({

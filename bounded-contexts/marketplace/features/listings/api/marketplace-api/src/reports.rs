@@ -14,7 +14,7 @@ use crate::{
     listing_reports, streams,
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Call, Commits, Failed,
+    Answer, Body, Call, Commits, Failed, coerce,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Context, Pool, Session, Stored, create_id, now};
@@ -119,7 +119,7 @@ impl Reporter {
     /// account of a checkout without one of its own, whose holder is a visitor too.
     pub fn visitor(call: &Call, guest: Option<&str>) -> Result<Self, Answer> {
         let header = call.header(VISITOR).unwrap_or_default();
-        let name = Some(js::trim(&header)).filter(|name| name.starts_with("anon_"));
+        let name = Some(js::trim(&header)).filter(|name| coerce::is_guest(name));
         let Some(name) = name.or(guest) else {
             let (status, code) = (StatusCode::BAD_REQUEST, "reporter_required");
             return Err(Answer::error(status, code, REPORTER_REQUIRED));

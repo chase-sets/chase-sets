@@ -19,8 +19,8 @@ undefined and null as NULL.
 
 - `catalog.category.created` upserts the category as a draft by its payload
   `categoryId`.
-- `catalog.category.revised` updates its key, texts, parent and display order
-  by the id in its stream (`catalog.category-<id>`).
+- `catalog.category.revised` updates its key, texts, parent, display order and
+  marketplace facts by the id in its stream (`catalog.category-<id>`).
 - `catalog.category.published`, `deprecated` and `archived` set its status by
   the id in its stream.
 
@@ -30,8 +30,11 @@ it. Every write's last value is the fact's recorded time,
 `event.timing.recordedAt`. There is no version guard, so the last applied fact
 for a category wins on both sides. The plan is `plan` in `src/lib.rs`; the
 localized text rules are mirrored from the Inventory catalog item runner in
-`src/text.rs`. The incumbent records no realtime invalidation for this group,
-and neither does the runner.
+`src/text.rs`. The category's marketplace facts (such as eBay's name for its
+game) are stored as they were written: a created category without any gets
+`{}`, and a revision without the member keeps what the category has. The
+incumbent records no realtime invalidation for this group, and neither does
+the runner.
 
 The incumbent's throws quarantine the stream on both sides: a stream outside
 `catalog.category-` for every handler but created, and a localized text key

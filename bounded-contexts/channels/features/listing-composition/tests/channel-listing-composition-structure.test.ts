@@ -44,11 +44,11 @@ describe("channel-subscription-order-fence", () => {
     );
     expect(
       subscriptions.map((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes.length : 0)),
-    ).toEqual([11, 6, 9, 17, 0, 2]);
+    ).toEqual([11, 8, 9, 17, 0, 2]);
     expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([10, 6, 9, 14]);
     expect(subscriptions.map((entry) => entry.subscriptionVersion)).toEqual([
       1,
-      1,
+      2,
       CHANNEL_STOCK_ALLOCATION_SUBSCRIPTION_VERSION,
       1,
       1,
@@ -71,7 +71,14 @@ describe("channel-subscription-order-fence", () => {
     expect(marketplaceFacts).toContain(certificationFact);
     expect(reactions[0]!.eventTypes).toEqual(marketplaceFacts?.filter((eventType) => eventType !== certificationFact));
     for (let index = 1; index < 3; index += 1) {
-      expect(reactions[index]!.eventTypes).toEqual(subscriptions[index]!.eventTypes);
+      const projectionEvents = subscriptions[index]!.eventTypes ?? [];
+      const reactionEvents =
+        index === 1
+          ? projectionEvents.filter(
+              (eventType) => !["catalog.category.created", "catalog.category.revised"].includes(eventType),
+            )
+          : projectionEvents;
+      expect(reactions[index]!.eventTypes).toEqual(reactionEvents);
     }
     const channelListingOutcomeEvents = [
       "channels.channel-listing.existing-ended",
@@ -98,7 +105,7 @@ describe("channel-subscription-order-fence", () => {
     expect(
       new Set(subscriptions.flatMap((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes : [])))
         .size,
-    ).toBe(45);
+    ).toBe(47);
   });
 });
 

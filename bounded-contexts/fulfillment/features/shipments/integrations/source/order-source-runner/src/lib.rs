@@ -13,6 +13,7 @@ use std::time::Duration;
 
 pub mod admission;
 pub mod creation;
+pub mod payment_hold;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod shipment;

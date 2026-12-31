@@ -11,7 +11,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Pool, now};
 use chase_sets_projection_runner::js;
-use chase_sets_support_request_page_runner::deadlines::FLOWS;
+use chase_sets_support_request_page_runner::{clock::DUE, deadlines::FLOWS};
 use serde_json::json;
 
 pub const STATUSES: [&str; 7] = [
@@ -46,9 +46,13 @@ const RETURN_STEPS: [(&str, &str, &str); 3] = [
 ];
 
 /// Some time to act by has passed.
-const LATE: &str = "seller_response_due_at <= $1::timestamptz \
-    OR support_review_due_at <= $1::timestamptz \
-    OR seller_condition_attestation_due_at <= $1::timestamptz";
+fn is_late() -> String {
+    format!(
+        "{DUE} <= $1::timestamptz \
+        OR support_review_due_at <= $1::timestamptz \
+        OR seller_condition_attestation_due_at <= $1::timestamptz"
+    )
+}
 
 /// What a request asks of the queue: the conditions, and the texts they name after the time at `$1`.
 #[derive(Debug, Default, PartialEq)]
@@ -104,7 +108,7 @@ impl Asked {
             asked.only += &format!(" AND {CONTESTED}");
         }
         if wanted("overdue") == "true" {
-            asked.only += &format!(" AND ({LATE})");
+            asked.only += &format!(" AND ({})", is_late());
         }
         let step = wanted("returnStep");
         if let Some((_, gate, since)) = RETURN_STEPS.iter().find(|known| known.0 == step) {
@@ -116,9 +120,10 @@ impl Asked {
         if !has_view {
             asked.only += &format!(
                 " AND ((status NOT IN ('resolved', 'closed', 'cancelled') \
-                        AND (priority = 'urgent' OR {LATE} OR status = 'ready-for-support')) \
+                        AND (priority = 'urgent' OR {} OR status = 'ready-for-support')) \
                     OR return_refund_gate_status = 'return-condition-disputed' \
-                    OR case_presentation = 'action-required')"
+                    OR case_presentation = 'action-required')",
+                is_late()
             );
         }
         asked
@@ -186,7 +191,7 @@ async fn page_of(
     let items = format!(
         "{} WHERE {only} \
         ORDER BY {first}CASE WHEN {CONTESTED} THEN 0 ELSE 1 END, \
-            LEAST(COALESCE(seller_response_due_at, 'infinity'::timestamptz), \
+            LEAST(COALESCE({DUE}, 'infinity'::timestamptz), \
                 COALESCE(support_review_due_at, 'infinity'::timestamptz), \
                 COALESCE(seller_condition_attestation_due_at, 'infinity'::timestamptz)) ASC, \
             CASE WHEN priority = 'urgent' THEN 0 ELSE 1 END, updated_at ASC, \
