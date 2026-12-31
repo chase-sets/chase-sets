@@ -378,7 +378,7 @@ export async function failures(bench: Bench) {
       bench,
       row(ended),
       async (release) => {
-        const answered = compare.same(name, 400, ask(bench, ended, how));
+        const answered = compare.same(name, 400, ask(bench, ended, how), { counts: paused.counts });
         await held.waiting(bench, "marketplace");
         await everywhere(bench, "UPDATE channel_sync_runs SET state = 'abandoned', revision = 1 WHERE run_id = $1", [
           ended.runId,
@@ -416,6 +416,7 @@ export async function failures(bench: Bench) {
       else await retries(bench, name, of);
       await paused.settle(bench);
       await paused.holds(bench, name, of, "engaged", 3);
+      await paused.forgets(bench, of);
     }
   for (const death of deaths("channels.tcgplayer-sync-run.transitioned")) {
     const of = await selling(bench);

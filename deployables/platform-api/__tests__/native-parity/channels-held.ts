@@ -247,6 +247,33 @@ export async function holds(bench: Bench, name: string, of: Run, state: string, 
   }>("SELECT count(*) FROM marketplace_channel_inbound_clamps WHERE run_id = $1 AND state <> ALL($2)", [of.runId, isInTheWay ? ["released", "recovery"] : ["released"]]);
   bench.compare.note(name, Number(clamps[0]!.count) === paused ? null : `holds ${clamps[0]!.count}`);
 }
+/**
+ * Makes one of which request stored what. Where a host dies, or its database fails, each side goes on with another
+ * request at another place, so neither the trace nor the position of an event is the same.
+ */
+export async function forgets(bench: Bench, of: Run) {
+  const run = `channels.tcgplayer-sync-run-${of.runId}`;
+  const [typescript, native] = sides.map((side) => bench.databases.on(side, context));
+  for (const side of sides) {
+    await bench.databases.on(side, market).query(
+      `UPDATE event_store_events SET trace_id = NULL, span_id = NULL WHERE span_id IN
+         (SELECT span_id FROM event_store_events WHERE stream_id = ANY($1))`,
+      [of.listings.map((n) => `marketplace.listing-${listing(n)}`)],
+    );
+    await bench.databases
+      .on(side, context)
+      .query("UPDATE event_store_events SET trace_id = NULL, span_id = NULL WHERE stream_id = $1", [run]);
+  }
+  const { rows } = await typescript!.query<{
+    version: string;
+    place: string;
+  }>("SELECT stream_version AS version, global_position AS place FROM event_store_events WHERE stream_id = $1", [run]);
+  for (const { version, place } of rows)
+    await native!.query(
+      "UPDATE event_store_events SET global_position = $3 WHERE stream_id = $1 AND stream_version = $2",
+      [run, version, place],
+    );
+}
 export const settle = async (bench: Bench) => {
   await align(bench);
   await alignChannels(bench);
@@ -319,6 +346,7 @@ export async function failures(bench: Bench) {
   await compare.alone("listings after a host that died", "native", again, "front", 200);
   await settle(bench);
   await holds(bench, "listings after a host that died", failed, "released", 0);
+  await forgets(bench, failed);
 
   const waits = await pausing(bench);
   const lock = (client: PgPoolClient) =>
