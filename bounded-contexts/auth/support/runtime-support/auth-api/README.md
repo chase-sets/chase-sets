@@ -118,6 +118,9 @@ For the changes it needs:
    `event_configuration_guard_history`, and `SELECT`, `INSERT` and `UPDATE` on
    `event_configuration_journal_heads`. The host reads `DATABASE_URL_MARKETPLACE` for that.
 
+In Identity's database it needs `SELECT` on `event_store_events`, to tell somebody with a passkey which other ways to sign in were
+switched off.
+
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
 that it needs nothing in their databases.
 

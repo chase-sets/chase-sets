@@ -26,6 +26,8 @@ export const auth: Subject = {
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
       ...closing,
     ],
+    // Which ways to sign in somebody switched off.
+    identity: ["SELECT ON event_store_events"],
     marketplace: closing,
   },
   seed: seedAuth,
