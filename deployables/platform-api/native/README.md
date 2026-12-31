@@ -4,9 +4,9 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod. In previews and staging it answers the contexts `nativeApiContexts` names in
-`scripts/render-platform-helm-values.mjs`: in previews with every change they have natively, in staging
-without those of `nativeApiStagingExcept`. In production it answers the reads of
+pod. In staging it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`, without what `nativeApiStagingExcept` names. In previews it
+answers those of `nativeApiPreviewContexts`, with every change they have natively. In production it answers the reads of
 `nativeApiProductionContexts` and relays everything else, every write included.
 
 ## What a request passes
@@ -155,7 +155,8 @@ Per context:
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
 3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in previews and staging first: add it to
-   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
+   `nativeApiContexts` with the contexts it reads, or to `nativeApiPreviewContexts` for previews alone,
+   then render the values. A setting only this context
    needs also goes in `nativeApiContextSettings` there. What staging is to leave to
    the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
    or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
