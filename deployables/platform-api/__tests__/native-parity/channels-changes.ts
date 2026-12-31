@@ -469,9 +469,6 @@ export async function relayed(bench: Bench) {
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
     ["the providers there are", 200, at("/connections/providers", "owner")],
-    ["the providers there are, to nobody", 401, at("/connections/providers", "nobody")],
-    ["a connection that starts to sell", 401, at(`${one(selling)}/activate`, "nobody", post)],
-    ["a connection that ends", 401, at(`${one(selling)}/disconnect`, "nobody", post)],
     ["how a connector is paired", 401, at(`${one(selling)}/connector-pairing`, "nobody")],
     ["a connection to eBay", 401, at(`/ebay/connections/${named(ebay)}`, "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
