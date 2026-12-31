@@ -20,7 +20,7 @@ use crate::{
     ship_to::{ShipTo, refused},
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce, rows::unread};
-use chase_sets_easypost::{Bought, Declined, Missed, Order as Parcel, Reviewed, Sold};
+use chase_sets_easypost::{Declined, Missed, Order as Parcel, Reviewed, Sold};
 use chase_sets_event_store::{Append, Expected, NewEvent, StoreError, append_all, append_at, now};
 use chase_sets_fulfillment_postage_operation_runner::{
     carrier::on_shipment,
@@ -228,7 +228,7 @@ fn request(another: Option<&Value>, name: &str, package: &Package, plan: &Plan) 
 }
 
 /// A package's label as its orders stand now: `current`.
-enum Current {
+pub enum Current {
     /// With the correction each of its orders was read with.
     Buys(Box<Plan>, Vec<(String, String)>),
     /// Why it cannot be bought as it was reviewed.
@@ -255,9 +255,9 @@ impl Next {
 }
 
 /// The purchases of a batch in one request of its seller.
-struct Buying<'a> {
-    postage: &'a Postage<'a>,
-    carrier: &'a Carrier<'a>,
+pub struct Buying<'a> {
+    pub postage: &'a Postage<'a>,
+    pub carrier: &'a Carrier<'a>,
     batch: &'a Batch,
     name: &'a str,
     /// What its packages were reviewed with.
@@ -267,7 +267,26 @@ struct Buying<'a> {
     wrong: OnceLock<Failed>,
 }
 
-impl Buying<'_> {
+impl<'a> Buying<'a> {
+    pub fn of(
+        postage: &'a Postage<'a>,
+        carrier: &'a Carrier<'a>,
+        batch: &'a Batch,
+    ) -> Result<Self, Failed> {
+        let preferences = match batch.of("preferences") {
+            Value::Null => None,
+            stored => Some(Preferences::stored(stored).ok_or_else(unread)?),
+        };
+        Ok(Self {
+            postage,
+            carrier,
+            batch,
+            name: batch.named("batch")?,
+            preferences,
+            wrong: OnceLock::new(),
+        })
+    }
+
     fn is_halted(&self) -> bool {
         self.wrong.get().is_some()
     }
@@ -284,7 +303,7 @@ impl Buying<'_> {
     }
 
     /// Hands a purchase back as it is, for a later request. What the wallet holds for it stays with it.
-    async fn lets_go(&self, claim: &Claim, package: &Package) {
+    pub async fn lets_go(&self, claim: &Claim, package: &Package) {
         let released = async {
             let mut session = self.postage.db.session().await?;
             claim.release(&mut session, &package.tenant).await
@@ -295,7 +314,7 @@ impl Buying<'_> {
         }
     }
 
-    async fn close(
+    pub async fn close(
         &self,
         claim: &Claim,
         package: &Package,
@@ -310,7 +329,7 @@ impl Buying<'_> {
     }
 
     /// What the seller's wallet pays for.
-    fn paid_for(&self, package: &Package) -> Result<purchase::Package, Failed> {
+    pub fn paid_for(&self, package: &Package) -> Result<purchase::Package, Failed> {
         let of = |name: &str| package.stored.get(name).and_then(Value::as_str);
         let orders = package.orders.iter();
         Ok(purchase::Package {
@@ -323,7 +342,7 @@ impl Buying<'_> {
         })
     }
 
-    fn funds<'f>(&'f self, claim: &'f Claim, package: &'f purchase::Package) -> Funds<'f> {
+    pub fn funds<'f>(&'f self, claim: &'f Claim, package: &'f purchase::Package) -> Funds<'f> {
         Funds {
             seller: self.postage.seller(),
             operation: &claim.id,
@@ -333,7 +352,7 @@ impl Buying<'_> {
 
     /// `current`: any change to an order since its seller confirmed voids that for its package, a corrected
     /// address too, since a label is bought only with the addresses reviewed.
-    async fn current(&self, package: &Package, orders: Vec<Order>) -> Result<Current, Failed> {
+    pub async fn current(&self, package: &Package, orders: Vec<Order>) -> Result<Current, Failed> {
         let mut orders: HashMap<String, Order> = orders
             .into_iter()
             .map(|order| (order.id().to_owned(), order))
@@ -652,7 +671,7 @@ impl Buying<'_> {
     }
 
     /// Whether labels of this account are sold here: a real one costs money.
-    fn is_sold(&self) -> bool {
+    pub fn is_sold(&self) -> bool {
         self.carrier.is_live || self.postage.labels.mode != "production"
     }
 
@@ -708,8 +727,11 @@ impl Buying<'_> {
             is_sold: self.is_sold(),
         };
         match self.carrier.easypost.buy_reviewed(&reviewed).await {
-            Ok(sold) => self.bought(package, claim, &sold).await,
-            Err(Missed::Uninsured(sold)) => self.give_back(package, claim, &sold).await,
+            Ok(sold) => self.bought(package, claim, INVOKING, &sold).await,
+            Err(Missed::Uninsured(sold)) => {
+                let label = [&sold.shipment_id, &sold.label_id];
+                self.give_back(package, claim, INVOKING, label).await
+            }
             // This is the first time it is asked for, so nothing was bought.
             Err(Missed::Declined(declined)) => {
                 self.close(claim, package, INVOKING, why(declined)).await
@@ -733,7 +755,13 @@ impl Buying<'_> {
 
     /// `recordBought`: stores a label, and charges it. Where it cannot be stored the reconciliation finds it
     /// on its shipment.
-    async fn bought(&self, package: &Package, claim: &Claim, sold: &Sold) -> Result<(), Failed> {
+    pub async fn bought(
+        &self,
+        package: &Package,
+        claim: &Claim,
+        from: &str,
+        sold: &Sold,
+    ) -> Result<(), Failed> {
         let paid = self.paid_for(package)?;
         let label = on_shipment(sold, &now());
         let result = js::stringify(&label);
@@ -751,7 +779,7 @@ impl Buying<'_> {
         };
         let began = Instant::now();
         let moved = loop {
-            match self.shift(claim, package, INVOKING, &recorded).await {
+            match self.shift(claim, package, from, &recorded).await {
                 Err(_) if began.elapsed() < STORES => {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
@@ -769,11 +797,12 @@ impl Buying<'_> {
 
     /// `giveBackUninsured`: its seller is charged nothing and never gets the label. The reconciliation asks
     /// the carrier for the refund.
-    async fn give_back(
+    pub async fn give_back(
         &self,
         package: &Package,
         claim: &Claim,
-        sold: &Bought,
+        from: &str,
+        [shipment, label]: [&String; 2],
     ) -> Result<(), Failed> {
         let paid = self.paid_for(package)?;
         let context = self.postage.labels.context;
@@ -781,10 +810,10 @@ impl Buying<'_> {
             context.tenant_id.as_str(),
             context.performed_by_user_id.as_str(),
         );
-        let request = void_request(Some(self.name), &claim.id, &sold.shipment_id, &paid, by);
+        let request = void_request(Some(self.name), &claim.id, shipment, &paid, by);
         let mut session = self.postage.db.session().await?;
         let given = claim
-            .give_back_uncharged(&mut session, &package.tenant, &sold.label_id, &request)
+            .give_back_uncharged(&mut session, &package.tenant, from, label, &request)
             .await?;
         drop(session);
         if given != Moved::Now {
@@ -793,14 +822,14 @@ impl Buying<'_> {
         // An operator must see when this keeps happening.
         tracing::warn!(
             operation = %claim.id,
-            shipment = sold.shipment_id,
+            shipment,
             "A label was sold without the insurance asked for."
         );
         self.close(claim, package, RESERVED, UNINSURED).await
     }
 
     /// `finishBought`: charges a label that an earlier request bought.
-    async fn finish(&self, package: &Package, purchase: &Purchase) -> Result<(), Failed> {
+    pub async fn finish(&self, package: &Package, purchase: &Purchase) -> Result<(), Failed> {
         let labels = &self.postage.labels;
         if purchase.label.is_null() {
             return Ok(());
@@ -844,11 +873,16 @@ impl Postage<'_> {
         let next = pending(batch, &purchases)?.into_iter().filter(starts);
         let next = next.take(SOUGHT).flat_map(|package| &package.orders);
         let records: Vec<&str> = next.map(|(record, _)| record.as_str()).collect();
+        self.is_with_channel(&records).await
+    }
+
+    /// Whether the address of any of these orders is only with its channel.
+    pub async fn is_with_channel(&self, records: &[&str]) -> Result<bool, Failed> {
         if records.is_empty() {
             return Ok(false);
         }
         // Where they cannot be read now, their packages wait.
-        Ok(match known(self.ready_orders(&records).await, "orders") {
+        Ok(match known(self.ready_orders(records).await, "orders") {
             Some(orders) => self.market(&orders).await.is_none(),
             None => false,
         })
@@ -862,18 +896,7 @@ impl Postage<'_> {
         if pending.is_empty() {
             return Ok(());
         }
-        let preferences = match batch.of("preferences") {
-            Value::Null => None,
-            stored => Some(Preferences::stored(stored).ok_or_else(unread)?),
-        };
-        let buying = Buying {
-            postage: self,
-            carrier,
-            batch,
-            name: batch.named("batch")?,
-            preferences,
-            wrong: OnceLock::new(),
-        };
+        let buying = Buying::of(self, carrier, batch)?;
         let packages = pending
             .into_iter()
             .take_while(|_| !buying.is_halted() && began.elapsed() <= BUDGET);
@@ -894,7 +917,7 @@ impl Postage<'_> {
     }
 
     /// `followPackages`: ends the places of the other orders of a package whose purchase was closed.
-    async fn follow_packages(&self, batch: &Batch) -> Result<(), Failed> {
+    pub async fn follow_packages(&self, batch: &Batch) -> Result<(), Failed> {
         let combined = batch.packages.iter();
         let combined = combined.filter(|package| package.orders.len() > 1);
         let combined: Vec<&Package> = combined.collect();

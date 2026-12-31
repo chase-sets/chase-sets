@@ -436,6 +436,7 @@ impl Claim {
         &self,
         session: &mut Session,
         tenant: &str,
+        from: &str,
         label: &str,
         request: &Value,
     ) -> Result<Moved, DbError> {
@@ -446,7 +447,7 @@ impl Claim {
             ..Move::to(RESERVED)
         };
         session.begin().await?;
-        let moved = self.shift(session, tenant, INVOKING, &given_up).await?;
+        let moved = self.shift(session, tenant, from, &given_up).await?;
         if moved != Moved::Now {
             session.rollback().await?;
             return Ok(moved);

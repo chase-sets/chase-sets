@@ -13,6 +13,13 @@ pub const CLAIM: &str = "UPDATE fulfillment_postage_label_operations
        AND (claim_token IS NULL OR claim_expires_at <= $5::text::timestamptz)
      RETURNING claim_token";
 
+/// `expireInvokingPostageOperation`, with the time of whoever runs it, as every other statement has
+/// it.
+pub const EXPIRE: &str = "UPDATE fulfillment_postage_label_operations
+     SET status = 'ambiguous', closed_reason = 'invocation-outcome-unknown',
+         claim_token = NULL, claim_expires_at = NULL, updated_at = $3::text::timestamptz
+     WHERE operation_id = $1 AND tenant_id = $2 AND status = 'invoking' AND claim_expires_at <= now()";
+
 /// `transitionPostageOperation`
 pub const MOVE: &str = "UPDATE fulfillment_postage_label_operations
      SET status = $6,

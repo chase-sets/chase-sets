@@ -5,7 +5,7 @@ use crate::{
     NAME,
     changes::{self, Step},
     channel_labels::Labels,
-    command_center, intake, label_purchase,
+    command_center, intake, label_check, label_purchase,
     label_review::{self, Carrier},
     labels::{self, Act},
     operator, packages, pick_session,
@@ -49,6 +49,7 @@ const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/previe
 const POSTAGE_READY: &str = "/api/marketplace/account/sales/channel-postage/ready";
 const POSTAGE_PREVIEW: &str = "/api/marketplace/account/sales/channel-postage/preview";
 const POSTAGE_BUY: &str = "/api/marketplace/account/sales/channel-postage/buy";
+const POSTAGE_CHECK: &str = "/api/marketplace/account/sales/channel-postage/check";
 const POSTAGE_BATCH: &str = "/api/marketplace/account/sales/channel-postage/batch";
 const POSTAGE_DROP: &str = "/api/marketplace/account/sales/channel-postage/drop";
 const POSTAGE_DOCUMENTS: &str = "/api/marketplace/account/sales/channel-postage/documents";
@@ -212,6 +213,7 @@ pub static CONTEXT: Context = Context {
             post(POSTAGE_READY),
             post(POSTAGE_PREVIEW),
             post(POSTAGE_BUY),
+            post(POSTAGE_CHECK),
             post(POSTAGE_BATCH),
             post(POSTAGE_DROP),
             post(POSTAGE_DOCUMENTS),
@@ -357,8 +359,8 @@ impl Routes {
                     preferences::private(answer)
                 });
             }
-            POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_BATCH | POSTAGE_DROP
-            | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => {
+            POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_BATCH
+            | POSTAGE_DROP | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => {
                 let answer = self.postage(rule, call, acting).await?;
                 return Ok(if answer.is_relayed() {
                     answer
@@ -480,7 +482,7 @@ impl Routes {
         let caller = call.caller.as_ref();
         let is_change = matches!(
             rule.path,
-            POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_DROP | CORRECT_SHIP_TO
+            POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_DROP | CORRECT_SHIP_TO
         );
         let changes = || CHOOSES.refuse(caller).filter(|_| is_change);
         if let Some(refused) = PREFERS.refuse(caller).or_else(changes) {
@@ -503,7 +505,7 @@ impl Routes {
                 let ship_to = labels.map(|labels| ShipTo { sources, labels });
                 return ship_to::make(ship_to.as_ref(), call.body, is_change).await;
             }
-            POSTAGE_PREVIEW | POSTAGE_BUY => {
+            POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK => {
                 let postage = labels.map(|labels| Postage::new(sources, labels));
                 let easypost = self.easypost.as_ref();
                 let is_live = self.is_live;
@@ -511,6 +513,7 @@ impl Routes {
                 let postage = postage.as_ref().zip(carrier);
                 return match rule.path {
                     POSTAGE_BUY => label_purchase::make(postage, call.body).await,
+                    POSTAGE_CHECK => label_check::make(postage, call.body).await,
                     _ => label_review::make(postage, call.body).await,
                 };
             }
@@ -835,6 +838,8 @@ mod tests {
             (POSTAGE_BUY, "", "{}", true),
             (POSTAGE_BUY, "not-a-key", "{}", false),
             (POSTAGE_BUY, "not-a-key", odd, false),
+            (POSTAGE_CHECK, "", "{}", true),
+            (POSTAGE_CHECK, "not-a-key", odd, false),
             (POSTAGE_DOCUMENTS, "", "{}", true),
             (POSTAGE_DOCUMENTS, "not-a-key", "{}", false),
             (POSTAGE_DROP, "not-a-key", "{}", false),
@@ -1130,6 +1135,14 @@ mod tests {
             ),
             (
                 &post,
+                POSTAGE_CHECK,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                forbidden,
+            ),
+            (
+                &post,
                 SHIP_TO,
                 "",
                 who(&["fulfillment.view"], "owner"),
@@ -1190,9 +1203,8 @@ mod tests {
             );
             let kept = match path {
                 PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BUY
-                | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => {
-                    "private, no-store"
-                }
+                | POSTAGE_CHECK | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | SHIP_TO
+                | CORRECT_SHIP_TO => "private, no-store",
                 _ => "no-store",
             };
             assert_eq!(answer.headers.len(), 1, "{method} {path}");

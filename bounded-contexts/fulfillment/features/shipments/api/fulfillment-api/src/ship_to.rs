@@ -966,7 +966,7 @@ impl Save<'_> {
 }
 
 /// The fields of a request, where it has these and no others.
-fn fields<'a>(body: Option<&'a Value>, names: &[&str]) -> Option<&'a Map<String, Value>> {
+pub fn fields<'a>(body: Option<&'a Value>, names: &[&str]) -> Option<&'a Map<String, Value>> {
     let fields = body?.as_object()?;
     let is_all = fields.len() == names.len() && names.iter().all(|name| fields.contains_key(*name));
     is_all.then_some(fields)
@@ -977,7 +977,7 @@ fn is_digest(text: &str) -> bool {
     text.len() == 64 && is_hex(text)
 }
 
-fn record_of(fields: &Map<String, Value>) -> Option<&str> {
+pub fn record_of(fields: &Map<String, Value>) -> Option<&str> {
     let id = fields.get("recordId")?.as_str()?;
     id.strip_prefix("cfr_").is_some_and(is_digest).then_some(id)
 }

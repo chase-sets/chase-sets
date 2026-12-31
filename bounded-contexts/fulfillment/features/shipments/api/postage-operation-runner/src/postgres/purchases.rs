@@ -1,13 +1,10 @@
 //! `fulfillment.channel-label-purchase-reconciliation`: channel order labels and return
 //! labels whose purchase no request of the seller's finished. It asks the carrier only what
 //! became of a shipment, and never buys.
-use super::{
-    CLAIM_SECONDS, FULFILLMENT, Void, WALLET_TRIES, release, settle,
-    shipments::{EXPIRE, shift},
-};
+use super::{CLAIM_SECONDS, FULFILLMENT, Void, WALLET_TRIES, release, settle, shipments::shift};
 use crate::{
     PROVIDER, carrier,
-    operation::{CLAIM, Move, UNINSURED, VOID_LABEL},
+    operation::{CLAIM, EXPIRE, Move, UNINSURED, VOID_LABEL},
     purchase::{Confirmation, Funds, Label, Package, Unread, requested_by, void_request},
     text,
 };

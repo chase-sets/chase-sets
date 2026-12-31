@@ -10,6 +10,7 @@ mod command_center;
 #[cfg(test)]
 mod incumbent_tests;
 mod intake;
+mod label_check;
 mod label_operations;
 mod label_orders;
 mod label_plan;

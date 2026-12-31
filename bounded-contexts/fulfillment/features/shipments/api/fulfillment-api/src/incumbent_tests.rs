@@ -2283,12 +2283,73 @@ fn labels_are_bought_as_the_incumbent_does() {
     assert_eq!(changed, Vec::<String>::new());
 }
 
+/// How a label whose purchase nobody has the answer for is settled.
+#[test]
+fn labels_are_checked_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "  app.post(\"/check\"",
+            "\n  });\n",
+            0xaae3_b396_f50f_81e4,
+        ),
+        (
+            BATCHES,
+            "const refundedBeforeCharge =",
+            "\n",
+            0xb0a8_608f_fad2_13ec,
+        ),
+        (
+            BATCHES,
+            "  async function labelOn(",
+            "\n  }\n",
+            0xdbf1_b898_1d2a_40ab,
+        ),
+        (
+            BATCHES,
+            "  async function settleFound(",
+            "\n  }\n",
+            0x48f5_a2f1_f9bf_dde4,
+        ),
+        (
+            BATCHES,
+            "  async function settleUnknown(",
+            "\n  }\n",
+            0xb7b5_23c4_dbf2_fee1,
+        ),
+        (
+            BATCHES,
+            "    async check(",
+            "\n    },\n",
+            0x8ed7_58f6_7423_81f6,
+        ),
+        (
+            LABEL_WORK,
+            "export async function claimAmbiguousPostageOperation(",
+            "\n}\n",
+            0xa655_e280_e1cd_7c45,
+        ),
+        (
+            LABEL_WORK,
+            "export async function expireInvokingPostageOperation(",
+            "\n}\n",
+            0xaef5_1588_a7f3_bb7d,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 13] = [
+const LEFT: [&str; 12] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
-    "POST /api/marketplace/account/sales/channel-postage/check",
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/account/sales/channel-postage/return-label",
     "POST /api/marketplace/account/sales/channel-postage/return-label/buy",

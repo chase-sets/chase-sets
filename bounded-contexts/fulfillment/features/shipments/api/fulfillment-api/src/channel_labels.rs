@@ -15,7 +15,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
-    operation::{APPLIED, FAILED, Move, RESERVED, SUCCEEDED, UNINSURED},
+    operation::{APPLIED, EXPIRE, FAILED, Move, RESERVED, SUCCEEDED, UNINSURED},
     purchase::{Funds, Label, Reserved, Stop, Wallet, WalletEvent, release, wallet_stream},
 };
 use chase_sets_projection_runner::js;
@@ -37,6 +37,8 @@ macro_rules! purchases {
   operation.request_json->'replaces' AS replaces,
   operation.request_json->'orders'->1 IS NOT NULL AS is_shared,
   operation.request_json->'package' IS NOT NULL AS is_planned,
+  operation.request_json->'serviceLevel' AS service,
+  operation.request_json->'insuranceAmount' AS insurance,
   operation.request_hash, operation.provider_shipment_id,
   operation.provider_result_json AS label
 FROM fulfillment_postage_label_operations AS operation
@@ -134,6 +136,9 @@ pub struct Purchase {
     is_shared: bool,
     /// It says what it buys. One that was recorded only to be dropped does not.
     pub is_planned: bool,
+    /// The carrier's service it buys, and the insurance it asks for.
+    pub service: Option<String>,
+    pub insurance: Option<String>,
     hash: Option<String>,
     /// The carrier's shipment that its label is bought for, once there is one.
     pub shipment: Option<String>,
@@ -162,6 +167,8 @@ impl Purchase {
             combined_into: named("combined_into"),
             is_shared: row.get("is_shared") == Some(&Value::Bool(true)),
             is_planned: row.get("is_planned") == Some(&Value::Bool(true)),
+            service: maybe(row, "service"),
+            insurance: maybe(row, "insurance"),
             hash: maybe(row, "request_hash"),
             shipment: named("provider_shipment_id"),
             replaces: maybe(row, "replaces"),
@@ -624,6 +631,21 @@ impl Labels<'_> {
     pub async fn again(&self, purchase: &Purchase) -> Result<Option<Purchase>, Failed> {
         let found = self.by_keys(&purchase.tenant, &[&purchase.key]).await?;
         Ok(found.into_iter().next())
+    }
+
+    /// `expireInvoking`: a purchase whose request stopped answering, as one of which nobody knows what came.
+    /// It stays as it is while a request may still have it.
+    pub async fn expire(&self, purchase: Purchase) -> Result<Purchase, Failed> {
+        let mut session = self.db.session().await?;
+        let at = now();
+        let of: [Param<'_>; 3] = [
+            (&purchase.id, Type::TEXT),
+            (&purchase.tenant, Type::TEXT),
+            (&at, Type::TEXT),
+        ];
+        session.execute(EXPIRE, &of).await?;
+        drop(session);
+        Ok(self.again(&purchase).await?.unwrap_or(purchase))
     }
 
     /// Takes a purchase as it was read, unless somebody has it.
