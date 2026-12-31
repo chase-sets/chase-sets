@@ -1,12 +1,16 @@
 //! Catalog > a Source Observation (`SourceObservationDetailPage`): its image, its values as
 //! admin-web lists them, and the review form, which posts Promote or Reject to the page.
 use corten::prelude::*;
-use platform::buttons::{destructive, primary};
+use platform::{
+    buttons::{destructive, primary},
+    ui::alert::{Alert, AlertEmphasis, AlertVariant},
+};
 
 use super::{DetailPage, Input, KeyValues, Toasts, ids};
 use crate::{
-    catalog::observation::{ObservationScreen, ReviewInput, promotable, rejectable, url},
+    catalog::observation::{ObservationScreen, ReviewInput, Standing, promotable, rejectable, url},
     text::{Cat, Pilot},
+    views::small,
 };
 
 const DASH: &str = "\u{2014}";
@@ -65,8 +69,9 @@ pub fn observation_values(t: Cat, screen: &ObservationScreen) -> Vec<(&'static s
     items
 }
 
-/// The page: breadcrumbs back to the integrations workbench (the pilot's, when it serves it), the name, the review form (for staff who
-/// may review it, when its status allows a review), the image and the values.
+/// The page: breadcrumbs back to the integrations workbench (the pilot's, when it serves it), the name, how a promotion started here
+/// stands, the review form (for staff who may review it, when its status allows a review and no
+/// promotion is under way or done), the image and the values.
 pub fn observation_page<'a>(
     req: &'a Req,
     t: Cat,
@@ -78,12 +83,43 @@ pub fn observation_page<'a>(
     let o = &screen.observation;
     let name = if o.normalized.name.is_empty() { o.observation_id.as_str() } else { o.normalized.name.as_str() };
     let workbench = crate::views::link_to(req, "/catalog/integrations?section=workbench").unwrap_or_default();
-    let action = url::Observation { id: &o.observation_id, after_write: None, done: None }.href();
+    let action = url::Observation { id: &o.observation_id, after_write: None, done: None, job: None }.href();
     let values = observation_values(t, screen);
-    let reviewable = screen.manage && (promotable(&o.status) || rejectable(&o.status));
+    let job = screen.promotion.as_ref();
+    let standing = job.map(|job| job.standing(&o.observation_id));
+    let again = job.map(|job| {
+        url::Observation { id: &o.observation_id, after_write: None, done: None, job: Some(job.job_id.clone()) }.href()
+    });
+    let open = matches!(standing, None | Some(Standing::Stopped(_)));
+    let reviewable = screen.manage && open && (promotable(&o.status) || rejectable(&o.status));
     html! {
         <DetailPage p={p} list={&workbench} list_label={t.obs_source_observations()} name={name}>
             <ObservationPage>
+                match standing {
+                    Some(Standing::UnderWay) => {
+                        <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                            <p>{p.integrations_promote_one_under_way()}</p>
+                            if let Some(again) = &again {
+                                <p><a class={small::outline()} href={again}>{p.integrations_promote_one_check()}</a></p>
+                            }
+                        </Alert>
+                    }
+                    Some(Standing::Promoted) => {
+                        <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><p>{t.obs_promoted()}</p></Alert>
+                    }
+                    // Another job has promoted it since.
+                    Some(Standing::Stopped(_)) if o.status == "promoted" => {
+                    }
+                    Some(Standing::Stopped(reason)) => {
+                        <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                            <p>{p.integrations_promote_one_stopped()}</p>
+                            if let Some(reason) = reason {
+                                <p>{reason}</p>
+                            }
+                        </Alert>
+                    }
+                    None => {}
+                }
                 if reviewable {
                     let fresh = ReviewInput { status: o.status.clone(), ..Default::default() };
                     let none = Errors::new();
