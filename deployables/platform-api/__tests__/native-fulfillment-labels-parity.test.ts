@@ -15,6 +15,7 @@ describeParity(
     "purchases that were not finished": async () => (await labels()).unfinished,
     "every caller": async () => (await labels()).callers,
     "a host without an account": async () => (await labels()).withoutAccount,
+    "labels of a channel's orders": async () => (await import("./native-parity/fulfillment-postage")).droppedForATest,
     "everything stored": async () => (await labels()).stored,
     "hosts that die": async () => (await labels()).cut,
     "a database that is away for a moment": async () => (await labels()).away,

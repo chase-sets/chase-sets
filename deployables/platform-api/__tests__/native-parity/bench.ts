@@ -5,7 +5,7 @@ import {
 import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
-import { startCarrier, type Carrier } from "./carrier";
+import { startCarrier, type Carrier, type Mode } from "./carrier";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
@@ -39,8 +39,8 @@ export type Subject = Readonly<{
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
   hasStreams?: boolean;
-  /** Whether some of its routes ask the carrier, for whom each side has a stand-in of its own. */
-  hasCarrier?: boolean;
+  /** The mode of the hosts' account at the carrier, where some routes need one. Each side has a stand-in of its own. */
+  carrier?: Mode;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -119,7 +119,7 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false, hasCarrier = false } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, carrier } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -129,8 +129,8 @@ export async function openBench(
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
     let carriers: Readonly<Record<Side, Carrier>> | undefined;
-    if (hasCarrier) {
-      carriers = { typescript: await startCarrier(), native: await startCarrier() };
+    if (carrier) {
+      carriers = { typescript: await startCarrier(carrier), native: await startCarrier(carrier) };
       for (const { close: end } of Object.values(carriers)) opened.push(end);
     }
     const setting = (only: boolean) => ({

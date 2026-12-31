@@ -7,6 +7,8 @@ export const carrierKey = "parity-carrier-account";
 
 /** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, or take it back. */
 type Act = "rate" | "buy" | "look" | "refund";
+/** The mode of the account it is asked with, and what it says of all it sells. */
+export type Mode = "test" | "production";
 type Reply = Readonly<{
   status?: number;
   body?: unknown;
@@ -40,18 +42,18 @@ const services = [
  * Stands in for EasyPost on this machine. It sells whatever it is asked for unless its script says otherwise, and
  * calls a parcel by the number its recipient's name ends with, so both sides get the same names.
  */
-export async function startCarrier() {
+export async function startCarrier(mode: Mode) {
   const asked: Asked[] = [];
   const strangers: string[] = [];
   const times = new Map<string, number>();
   let script: Script = {};
   const usual = (act: Act, about: string, sent: Parcel | null) => {
-    if (act === "rate") return { id: about, mode: "test", rates: services };
-    if (act === "look") return { id: about, mode: "test", refund_status: null };
-    if (act === "refund") return { id: about, mode: "test", refund_status: "submitted" };
+    if (act === "rate") return { id: about, mode, rates: services };
+    if (act === "look") return { id: about, mode, refund_status: null };
+    if (act === "refund") return { id: about, mode, refund_status: "submitted" };
     return {
       id: about,
-      mode: "test",
+      mode,
       tracking_code: about.replace("eps_", "9400"),
       postage_label: { id: about.replace("eps_", "pl_"), label_pdf_url: `https://labels.example.test/${about}.pdf` },
       selected_rate: services[1],
@@ -91,9 +93,9 @@ export async function startCarrier() {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v2`;
   return {
     /** What a native host is told of it. */
-    settings: { EASYPOST_API_KEY: carrierKey, EASYPOST_MODE: "test", EASYPOST_API_BASE_URL: base },
+    settings: { EASYPOST_API_KEY: carrierKey, EASYPOST_MODE: mode, EASYPOST_API_BASE_URL: base },
     /** The TypeScript API's way to it. */
-    provider: () => createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode: "test" }),
+    provider: () => createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode }),
     says: (next: Script = {}) => void (script = next),
     /** What it was asked since the last look. */
     asked: () => asked.splice(0),
