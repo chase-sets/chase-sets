@@ -173,7 +173,7 @@ The native API host never gets the private key. Where it answers `/.well-known` 
 
 General UCP response signing is deferred for v1, and no UCP response, including checkout, is signed. Operators should not promise signed UCP responses; protected writes rely on signed requests, digest verification, OAuth scope, durable idempotency, and audit evidence.
 
-No agent completes a checkout headlessly. `complete_checkout` changes nothing, for signed agents and OAuth ChatGPT calls alike: until the buyer has paid on the web checkout it answers `requires_escalation` with a `continue_url`. It creates no order or payment, and it uses neither a saved checkout instrument nor an agent-provided payment instrument such as a Stripe shared payment token.
+No agent completes a checkout headlessly. `complete_checkout` changes nothing, for signed agents and OAuth ChatGPT calls alike: while the checkout can still be paid it answers `requires_escalation` with a `continue_url`. It creates no order or payment, and it uses neither a saved checkout instrument nor an agent-provided payment instrument such as a Stripe shared payment token.
 
 Check OAuth metadata:
 
@@ -244,7 +244,7 @@ For suspected replay or agent abuse:
 - Signature verification resolves agent keys from UCP profile/key discovery and is enabled in production runtime composition.
 - Idempotency records are durable, survive process restarts, carry a retention expiry, and can be pruned.
 - `payment_handlers` is empty in the UCP profile and in every checkout answer, because no Payment Handler is declared.
-- A completion request moves no money and returns the trusted checkout handoff, also when it names a saved checkout instrument.
+- A completion request moves no money and returns the trusted checkout handoff while the checkout can still be paid, also when it names a saved checkout instrument.
 - Stripe webhook configuration includes `shared_payment.granted_token.used` and `shared_payment.granted_token.deactivated` alongside PaymentIntent, Checkout Session, refund, dispute, Connect, and payout events.
 - Staging smoke confirms `/.well-known/ucp`, `/.well-known/oauth-authorization-server`, PKCE/refresh metadata, `/ucp/v1`, `/ucp/mcp`, native `/mcp` discovery/authentication posture, and linked-account order reads on the marketplace host.
 

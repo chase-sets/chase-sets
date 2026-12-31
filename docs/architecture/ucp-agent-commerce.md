@@ -66,7 +66,7 @@ The native `/mcp` bridge is intentionally narrower than UCP. Its production cont
 
 ## Trusted Checkout
 
-Agents may prepare purchase intent. Checkout completion always hands off to trusted UI. `complete_checkout` reads the Checkout Session and changes nothing: until the buyer has paid it answers `requires_escalation` with a `continue_url` to the web checkout, where the buyer reviews and pays.
+Agents may prepare purchase intent. Checkout completion always hands off to trusted UI. `complete_checkout` reads the Checkout Session and changes nothing: while the checkout can still be paid it answers `requires_escalation` with a `continue_url` to the web checkout, where the buyer reviews and pays.
 
 No Payment Handler is declared, so `payment_handlers` is empty in the UCP profile and in every checkout answer. A saved checkout instrument or an agent-provided payment instrument in a completion request never reaches a processor payment.
 
@@ -86,7 +86,7 @@ General response signing is not part of the v1 production baseline. UCP REST and
 
 UCP OAuth identity linking requires PKCE S256, rotates refresh tokens, supports token introspection, and lets the linked account revoke platform consent. Public non-local HTTP redirect/profile URLs are rejected.
 
-No checkout is completed headlessly. Every completion request, whatever payment data it carries, returns a trusted UI continuation instead of moving money.
+No checkout is completed headlessly. No completion request moves money, whatever payment data it carries. While the checkout can still be paid, the answer is a trusted UI continuation.
 
 Remaining external gates are Stripe private-preview account enablement for shared payment tokens and production key-rotation operations for the business signing key material.
 
