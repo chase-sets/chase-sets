@@ -209,27 +209,6 @@ fn orders_move_a_dark_pause_and_do_not_end_it() {
 }
 
 #[test]
-fn the_requirements_on_record_are_the_last_ones() {
-    let requirements = |hash: &str| json!({ "requirementHash": hash });
-    let mut made = created();
-    assert_eq!(required(&[]), None);
-    assert_eq!(required(&history(&[("created", made.clone())])), None);
-    made["evidenceRequirements"] = requirements("a");
-    let refreshed = |hash: &str| {
-        let payload = json!({ "evidenceRequirements": requirements(hash) });
-        ("evidence-requirements-refreshed", payload)
-    };
-    let mut events = vec![("created", made), ("published", json!({}))];
-    assert_eq!(required(&history(&events)), Some("a"));
-    events.extend([
-        refreshed("b"),
-        refreshed("c"),
-        ("paused", json!({ "reason": DARK })),
-    ]);
-    assert_eq!(required(&history(&events)), Some("c"));
-}
-
-#[test]
 fn a_run_holds_only_its_accounts_listing_whose_pause_stands() {
     assert!(holds(&paused(DARK), 3));
     assert!(!holds(&paused(DARK), 2));

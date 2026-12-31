@@ -85,25 +85,6 @@ export function integrationOptionQueryRefusal(
 export function providerOptionRoutes(services: ProviderOptionRouteServices) {
   const app = new Hono<CatalogAuthoringEnv>();
 
-  app.get("/integration-scopes", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "provider-option-query-read");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    const { provider, source, language, productLineId, seriesId, setId, expansionId } = c.req.query();
-    const items = await services.listIntegrationScopes({
-      provider: provider ?? source,
-      language,
-      ...(productLineId ? { productLineId } : {}),
-      ...(seriesId ? { seriesId } : {}),
-      ...(expansionId ? { expansionId } : {}),
-      setId: expansionId ?? setId,
-    });
-
-    return c.json({ items, total: items.length, count: items.length });
-  });
-
   app.get("/integration-options", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "provider-option-query-read");
     if (permissionError) {

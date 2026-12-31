@@ -6,7 +6,7 @@ use crate::{selection::Choice, snapshot::Reference};
 const ELSEWHERE: &str = "linked-elsewhere";
 
 /// Why a listing is not stocked, and what its seller reads of that.
-pub(crate) const HELD: [(&str, &str); 15] = [
+pub(crate) const HELD: [(&str, &str); 16] = [
     (
         "confirm-raw-listings",
         "Confirm whether your TCGplayer listings are raw cards in your TCGplayer listing review to stock them.",
@@ -64,6 +64,10 @@ pub(crate) const HELD: [(&str, &str); 15] = [
         "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
     ),
     (
+        "not-read",
+        "We couldn't get this listing's details from TCGplayer yet, so it isn't stocked. We keep trying.",
+    ),
+    (
         ELSEWHERE,
         "This TCGplayer listing is matched to a different product. Correct this import row's product to stock it.",
     ),
@@ -104,6 +108,8 @@ pub struct Link {
     pub choices: Vec<Choice>,
     /// Whether a link still being matched has a TCGplayer product to read.
     pub readable: bool,
+    /// `isUnreadChannelSku`: whether TCGplayer was asked about it eight times and has not said.
+    pub unread: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +173,7 @@ impl Gate {
             let Some((item, product)) = matched else {
                 // A listing with nothing to read is not in the Catalog.
                 return held(match link.state.as_str() {
+                    "matching" if link.readable && link.unread => Hold("not-read"),
                     "matching" if link.readable => Hold("matching"),
                     "needs-you" => Hold::of(link.reason.as_deref(), "choose-details"),
                     _ => Hold::of(link.reason.as_deref(), "not-in-catalog"),

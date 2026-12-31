@@ -624,6 +624,45 @@ describe("governed provider writes", () => {
       }
     },
   );
+  it.each(["card", "bank-account"] as const)(
+    "admits only the types a saved %s can have",
+    async (paymentMethodCategory) => {
+      const journal = recordingJournal();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ id: "pi_SYNTHETIC", object: "payment_intent", status: "processing" })),
+      );
+      const input = rejectionInputs[1]!.input;
+      await rejectionGateway(journal.port).createPaymentSession({
+        ...input,
+        paymentMethodCategory,
+        savedCheckoutInstrument: { ...input.savedCheckoutInstrument!, paymentMethodCategory },
+      });
+      const row = journal.current()!;
+      const fields = new URLSearchParams(row.envelope!.bodyText!);
+      expect([...fields].filter(([name]) => name.startsWith("allowed_"))).toEqual(
+        paymentMethodCategory === "card"
+          ? [
+              ["allowed_payment_method_types[0]", "card"],
+              ["allowed_payment_method_types[1]", "link"],
+            ]
+          : [["allowed_payment_method_types[0]", "us_bank_account"]],
+      );
+      for (const [name, value] of [
+        ["allowed_payment_method_types[0]", "klarna"],
+        ["allowed_payment_method_types[1]", "us_bank_account"],
+        ["allowed_payment_method_types[2]", "link"],
+        ["payment_method_types[0]", "card"],
+      ] as const) {
+        const changed = new URLSearchParams(fields);
+        changed.set(name, value);
+        expect(
+          () => validateProviderMaterial(row.binding, { ...row.envelope!, bodyText: changed.toString() }),
+          `${name}=${value}`,
+        ).toThrow("unsafe-material");
+      }
+    },
+  );
   it.each<{ variant: string; options: readonly (readonly [string, string])[]; accepted: boolean }>([
     {
       variant: "top-level",
