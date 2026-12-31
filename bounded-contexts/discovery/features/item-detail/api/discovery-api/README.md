@@ -64,8 +64,8 @@ the seven other contexts that share the prefix, and these of Discovery.
    Anyone signed in is told 404 of a missing item before that.
 3. The two lists, and every change of an alert, need `accounts.view` and are of the session's account.
 4. All under `/google-shopping` needs `google-shopping.manage` and is of every seller.
-5. A guest needs no credential, and a name that begins with `anon_` in
-   `X-Discovery-Anonymous-Product-Alert-Id`. Requests from one address are limited to 30 in ten minutes,
+5. A guest needs no credential, and a name in `X-Discovery-Anonymous-Product-Alert-Id`: `anon_` and
+   something after it. `anon_` alone names nobody. Requests from one address are limited to 30 in ten minutes,
    unless the policy of rate limits says otherwise. The address is the first one of `X-Forwarded-For`, or
    that of `CF-Connecting-IP` or `X-Real-IP`. Each process counts for itself.
 

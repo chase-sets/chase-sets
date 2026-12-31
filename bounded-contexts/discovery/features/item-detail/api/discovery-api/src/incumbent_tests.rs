@@ -530,7 +530,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALERTS,
             "function normalizeRequiredText(",
             "\nexport type ProductAlertServices",
-            0x4422_c84c_1c72_92b6,
+            0x10f9_839a_1828_999c,
         ),
         (
             ALERTS,
@@ -572,7 +572,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALERT_ROUTES,
             "function parseSelectedOptions(",
             "\nexport function createProductAlertRoutes(",
-            0xf93c_1811_2947_1222,
+            0x5b27_3616_81fd_32ec,
         ),
         (
             ALERT_ROUTES,

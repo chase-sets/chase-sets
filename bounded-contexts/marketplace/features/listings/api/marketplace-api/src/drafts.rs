@@ -116,7 +116,7 @@ pub fn too_many(words: &str, seconds: i64) -> Answer {
 pub fn guest(call: &Call) -> Result<String, Answer> {
     let header = call.header(GUEST).unwrap_or_default();
     let guest = js::trim(&header);
-    if guest.starts_with("anon_") {
+    if coerce::is_guest(guest) {
         Ok(guest.to_owned())
     } else {
         Err(Refused::Nameless.told())

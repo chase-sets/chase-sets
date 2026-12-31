@@ -115,7 +115,7 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ROUTES,
             "function requireAnonymousCartId(",
             "\n}\n",
-            0x73ce_94d5_c961_10ba,
+            0x7599_19da_fc0c_c552,
         ),
         (
             CART_ROUTES,
@@ -127,7 +127,7 @@ fn the_typescript_is_the_one_this_follows() {
             CART_CONTRACTS,
             "export function normalizePresentedAnonymousCartId(",
             "\n}\n",
-            0xeb7f_eb1b_d59f_a816,
+            0x9485_f5f9_2e76_e220,
         ),
         (
             CART_CONTRACTS,

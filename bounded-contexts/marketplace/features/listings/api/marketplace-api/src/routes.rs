@@ -832,8 +832,10 @@ mod tests {
             let code = told(&guest, "192.0.2.1").await;
             assert_eq!(code, "listing_price_currency_invalid");
             // One who is not named is not counted.
-            let code = told("somebody", "192.0.2.1").await;
-            assert_eq!(code, "anonymous_listing_draft_required");
+            for nobody in ["somebody", "anon_", " anon_ "] {
+                let code = told(nobody, "192.0.2.1").await;
+                assert_eq!(code, "anonymous_listing_draft_required");
+            }
         }
         let code = told("anon_1", "192.0.2.1").await;
         assert_eq!(code, "anonymous_request_rate_limited");
