@@ -1411,7 +1411,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:505-523"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:506-524"],
       },
     ]);
 

@@ -221,7 +221,7 @@ describe("payments terms artifact", () => {
       (candidate) => candidate.id === "charge-timing-and-statement-descriptor",
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
-    expect(refs).not.toContain("runtime.ts:498-516");
+    expect(refs).not.toContain("runtime.ts:499-517");
     expect(refs).toContain("bounded-contexts/payments/features/payments/api/runtime.ts#payment-session-request");
   });
 
