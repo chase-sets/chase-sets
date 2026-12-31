@@ -4,7 +4,7 @@ export const policiesEnglishTranslations = {
   "publicPresence.info.founders.eyebrow": "Founders offer",
   "publicPresence.info.paymentsTerms.eyebrow": "Payments terms",
   "publicPresence.info.policies.approved.description":
-    "Chase Sets has approved this version. It applies to you only once it takes effect and you accept it.",
+    "It applies to you only once it takes effect and you accept it.",
   "publicPresence.info.policies.approved.effectivePending": "Not in effect yet",
   "publicPresence.info.policies.approved.title": "This version isn't in effect yet",
   "publicPresence.info.policies.counselPending.description":

@@ -1009,9 +1009,9 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     // The terms are indexable before they take effect; their posture is in the metadata.
     assert!(!page.contains("noindex"), "{page}");
     assert!(page.contains(r#"<meta name="chase-sets:policy-key" content="terms-of-service""#), "{page}");
-    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="approved-not-in-effect""#), "{page}");
+    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="not-in-effect""#), "{page}");
     assert!(!page.contains("chase-sets:policy-effective-at"), "{page}");
-    assert!(page.contains(r#"data-policy-publication-status="approved-not-in-effect" data-policy-effective-at="""#), "{page}");
+    assert!(page.contains(r#"data-policy-publication-status="not-in-effect" data-policy-effective-at="""#), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     assert!(page.contains(">Terms of service</h1>"), "{page}");
     // The terms' own words; Print waits for the script.

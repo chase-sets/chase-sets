@@ -71,7 +71,7 @@ impl Policy {
     pub fn status(&self) -> &'static str {
         match (&self.effective_at, self.approved) {
             (Some(_), _) => "published",
-            (None, true) => "approved-not-in-effect",
+            (None, true) => "not-in-effect",
             (None, false) => "counsel-review-required",
         }
     }
