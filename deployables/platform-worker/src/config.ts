@@ -162,6 +162,8 @@ export type PlatformWorkerConfig = Readonly<{
    * `small` a second one that has little to do and shares no database with the first.
    */
   nativeTurns: "one" | "small";
+  /** Whether that schedule also runs the native jobs that take turns with its groups. */
+  nativeJobSchedule: "off" | "native";
   /**
    * Direct (session) URLs for the app roles the native host binds, by context.
    * The query URLs go through transaction pools, which the host cannot verify
@@ -573,6 +575,7 @@ export function loadConfig(): PlatformWorkerConfig {
     nativeIdleCheck,
     nativeScheduler,
     nativeTurns: loadNativeTurns(process.env.WORKER_NATIVE_TURNS, nativeScheduler),
+    nativeJobSchedule: loadNativeJobSchedule(process.env.WORKER_NATIVE_JOB_SCHEDULE, nativeScheduler),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -966,6 +969,15 @@ export function loadNativeTurns(value: string | undefined, scheduler: "off" | "n
     throw new Error("WORKER_NATIVE_TURNS must be one or small.");
   }
   return scheduler === "native" ? turns : "one";
+}
+
+/** The host runs its jobs by itself only beside its groups' schedule. Without that this has no effect either. */
+export function loadNativeJobSchedule(value: string | undefined, scheduler: "off" | "native"): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_NATIVE_JOB_SCHEDULE must be off or native.");
+  }
+  return scheduler === "native" ? mode : "off";
 }
 
 /** The picker projection rides the category host's process too, so it needs that host. */

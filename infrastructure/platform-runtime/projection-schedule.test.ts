@@ -105,7 +105,7 @@ describe("the schedule", () => {
       end: () => void;
       told: string[];
     }[] = [];
-    const port: SchedulePort = {
+    const port: Omit<SchedulePort, "runJobs"> = {
       attest,
       hold,
       run: (fingerprint, lines, onLine) => {
@@ -523,7 +523,10 @@ describe("the schedule's socket", () => {
     await released;
   });
 
-  it("sends the groups, reads line by line and asks to stop", async () => {
+  it.each([
+    ["schedule.run", "run"],
+    ["jobs.run", "runJobs"],
+  ] as const)("sends the lines of %s, reads line by line and asks to stop", async (verb, name) => {
     const asked: string[] = [];
     const port = await host((socket, line) => {
       asked.push(line);
@@ -538,13 +541,13 @@ describe("the schedule's socket", () => {
     const both = new Promise<void>((resolve) => {
       two = resolve;
     });
-    const run = port.run(LINE, ["first", "last"], (line) => {
+    const run = port[name](LINE, ["first", "last"], (line) => {
       if (read.push(line) === 2) two();
     });
     await both;
     run.stop();
     await run.ended;
-    expect(asked).toEqual([`schedule.run ${LINE.trimEnd()}`, "first", "last", "stop"]);
+    expect(asked).toEqual([`${verb} ${LINE.trimEnd()}`, "first", "last", "stop"]);
     expect(read).toEqual(["started", '{"event":"looked"}', '{"event":"done"}']);
   });
 

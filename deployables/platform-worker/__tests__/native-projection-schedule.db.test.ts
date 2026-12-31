@@ -1548,4 +1548,123 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       expect(await worker.signal("SIGTERM")).toBe(0);
     }
   });
+
+  /** Jobs that take turns with the groups: two due every minute, and one every second that finds nothing to do. */
+  const jobs = {
+    minutely: ["marketplace.managed-offer-recovery", "marketplace.review-opportunity-backfill"],
+    idle: "marketplace.review-opportunity-publication",
+  };
+  const everyJob = [...jobs.minutely, jobs.idle];
+  const withJobs = (schedule: "native" | "off") => ({
+    ...bindings.marketplace,
+    WORKER_NATIVE_JOBS: everyJob.join(","),
+    WORKER_NATIVE_JOB_SCHEDULE: schedule,
+  });
+  type JobTold = Readonly<{
+    runner_name: string;
+    runner_kind: string;
+    owner_id: string;
+    fencing_token: string;
+    state: string;
+    last_processed: number;
+    last_error: string | null;
+    ran: boolean;
+  }>;
+  const jobsTold = () =>
+    rowsOf<JobTold>(
+      pools.control!,
+      "SELECT runner_name, runner_kind, owner_id, fencing_token, state, last_processed, last_error, last_ran_at IS NOT NULL AS ran FROM platform_runner_statuses WHERE runner_name = ANY($1) ORDER BY 1",
+      [everyJob],
+    );
+  const jobTimes = () =>
+    rowsOf<{ name: string; interval: number; began: string | null; ended: boolean; next: number | null }>(
+      pools.control!,
+      "SELECT runner_name AS name, interval_ms AS interval, last_started_at::text AS began, last_completed_at >= last_started_at AS ended, extract(epoch FROM next_run_at - last_started_at)::int AS next FROM platform_scheduled_runners WHERE runner_name = ANY($1) ORDER BY 1",
+      [jobs.minutely],
+    );
+  const jobLeases = async () =>
+    (
+      await rowsOf<{ name: string; owner: string }>(
+        pools.control!,
+        "SELECT lease_name AS name, owner_id AS owner FROM platform_control_leases WHERE lease_name = ANY($1) AND expires_at > now() ORDER BY 1",
+        [everyJob.map((job) => "native-job:" + job)],
+      )
+    ).filter(({ name }) => name !== "native-job:" + jobs.idle);
+  const jobsDue = () =>
+    pools.control!.query(
+      "UPDATE platform_scheduled_runners SET next_run_at = now() - interval '1 second' WHERE runner_name = ANY($1)",
+      [jobs.minutely],
+    );
+  const jobsDone = (limitMs: number) =>
+    until("the jobs to have run", limitMs, async () => {
+      const [times, told] = [await jobTimes(), await jobsTold()];
+      return (
+        times.length === jobs.minutely.length &&
+        times.every((row) => row.ended) &&
+        told.length === everyJob.length &&
+        told.every((row) => row.ran) && { times, told }
+      );
+    });
+
+  step("jobs that the host's schedule runs leave what the worker's own loop leaves", async () => {
+    await alone();
+    const left: unknown[] = [];
+    for (const schedule of ["off", "native"] as const) {
+      await pools.control!.query("DELETE FROM platform_scheduled_runners WHERE runner_name = ANY($1)", [everyJob]);
+      await pools.control!.query("DELETE FROM platform_runner_statuses WHERE runner_name = ANY($1)", [everyJob]);
+      const worker = await pod("jobs-" + schedule, "native", withJobs(schedule));
+      const { times, told } = await jobsDone(90_000);
+      for (const row of told) expect([row.owner_id, Number(row.fencing_token) > 0]).toEqual([worker.id, true]);
+      const said = await until("the worker to tell each run", 10_000, async () => {
+        const lines = (await worker.lines()).filter((line) => line.message === "Native scheduled job completed.");
+        const names = [...new Set(lines.map((line) => String(line.type)))].sort();
+        return names.length === jobs.minutely.length && names;
+      });
+      expect((await worker.lines("native-job-schedule.started")).length).toBe(schedule === "native" ? 1 : 0);
+      expect(await worker.lines("platform-worker.runner.failed")).toEqual([]);
+      expect(await worker.signal("SIGTERM")).toBe(0);
+      expect(await jobLeases()).toEqual([]);
+      left.push({
+        said,
+        times: times.map((row) => [row.name, row.interval, row.next]),
+        told: told.map((row) => [row.runner_name, row.runner_kind, row.state, row.last_processed, row.last_error]),
+      });
+    }
+    expect(left[1]).toEqual(left[0]);
+    note("what the jobs leave " + JSON.stringify(left[1]));
+  });
+
+  step("jobs that wait for their turn when their worker dies do not begin, and another worker runs them", async () => {
+    const dying = await pod("jobs-dying", "native", withJobs("native"));
+    await jobsDue();
+    await jobsDone(90_000);
+    const { last } = await midPass("waitlist");
+    const before = await jobTimes();
+    await jobsDue();
+    const waiting = await until("both jobs to wait for their turn", 10_000, async () => {
+      const leases = await jobLeases();
+      return leases.length === jobs.minutely.length && leases;
+    });
+    expect(waiting.map((lease) => lease.owner)).toEqual([dying.id, dying.id]);
+    expect((await jobTimes()).map((row) => row.began)).toEqual(before.map((row) => row.began));
+    const host = await dying.host();
+    await dying.signal("SIGKILL");
+    await until("its host to end", 120_000, async () => !(await alive(host)));
+    expect((await jobTimes()).map((row) => row.began)).toEqual(before.map((row) => row.began));
+    await pace("waitlist", 0);
+
+    const began = performance.now();
+    const next = await pod("jobs-next", "native", withJobs("native"));
+    const { told } = await until("the other worker to have run them", 180_000, async () => {
+      const done = await jobsDone(5_000);
+      const others = done.told.every((row) => row.owner_id === next.id);
+      return others && done.times.every((row, i) => row.began !== before[i]!.began) && done;
+    });
+    note("run by another worker after ms " + Math.round(performance.now() - began));
+    expect(told.map((row) => row.owner_id)).toEqual(everyJob.map(() => next.id));
+    await level("waitlist", last, 180_000);
+    for (const group of groupNames) await proven(group);
+    expect(await next.lines("platform-worker.runner.failed")).toEqual([]);
+    expect(await next.signal("SIGTERM")).toBe(0);
+  });
 });

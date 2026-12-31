@@ -841,7 +841,7 @@ const JOB_RAN = new RegExp(
 // The longest pass the pattern admits: eight failed items and four amounts.
 const JOB_REPLY_LIMIT = 2560;
 
-function parseJobReply(frame: string): JobReply {
+export function parseJobReply(frame: string): JobReply {
   if (frame === "not-due\n") return { kind: "not-due" };
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
@@ -950,6 +950,8 @@ export type SchedulePort = Readonly<{
    * schedule still ends, or `refused`, and after `started` a line for each event.
    */
   run: (fingerprint: string, lines: readonly string[], onLine: (line: string) => void) => ScheduleRun;
+  /** The same for the jobs that `lines` name, beside or without the groups. */
+  runJobs: (fingerprint: string, lines: readonly string[], onLine: (line: string) => void) => ScheduleRun;
 }>;
 
 /** A client for the schedule's socket on the native host. */
@@ -960,6 +962,13 @@ export function createScheduleSocket(path: string | (() => string)): SchedulePor
     if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
     return fingerprint;
   };
+  const running =
+    (verb: "schedule.run" | "jobs.run"): SchedulePort["run"] =>
+    (fingerprint, lines, onLine) => {
+      const text = [`${verb} ${attested(fingerprint)}`, ...lines.map((line) => line + "\n")].join("");
+      const connection = conversation(endpoint(), text, onLine);
+      return { ended: connection.ended, stop: () => connection.write("stop\n"), kill: connection.kill };
+    };
   return {
     attest: async (signal) => {
       const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
@@ -987,11 +996,8 @@ export function createScheduleSocket(path: string | (() => string)): SchedulePor
         // Whatever ends it before the answer ran nothing.
         void connection.ended.then(() => settle(() => reject(new ProjectionRequestNotRunError())));
       }),
-    run: (fingerprint, lines, onLine) => {
-      const text = [`schedule.run ${attested(fingerprint)}`, ...lines.map((line) => line + "\n")].join("");
-      const connection = conversation(endpoint(), text, onLine);
-      return { ended: connection.ended, stop: () => connection.write("stop\n"), kill: connection.kill };
-    },
+    run: running("schedule.run"),
+    runJobs: running("jobs.run"),
   };
 }
 

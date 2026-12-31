@@ -62,6 +62,7 @@ import {
   loadDiscoverySearchHostMode,
   loadNativeIdleCheckMode,
   loadNativeSchedulerMode,
+  loadNativeJobSchedule,
   loadNativeTurns,
 } from "../src/config";
 import { NATIVE_JOBS, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
@@ -5059,6 +5060,49 @@ describe("platform-worker category host wiring", () => {
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeGreaterThan(0);
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeLessThan(ready.indexOf('c.json({ status: "ok" })'));
+  });
+
+  it("lets the host run its jobs by itself only beside its groups' schedule, and then asks for none of them", () => {
+    expect([undefined, "off", " native "].map((mode) => loadNativeJobSchedule(mode, "native"))).toEqual([
+      "off",
+      "off",
+      "native",
+    ]);
+    // Taking the groups' schedule back must not need this setting to go first.
+    expect(loadNativeJobSchedule("native", "off")).toBe("off");
+    expect(() => loadNativeJobSchedule("on", "native")).toThrow("must be off or native");
+    const flat = mainSource.replace(/\s+/gu, "");
+    expect(flat).toContain(
+      'constnativeJobSchedule=config.nativeJobSchedule==="native"&&discoveryCategory.state==="native"?discoveryCategory.jobSchedule:undefined;',
+    );
+    // One or the other loop has the group, for as long as the worker lives.
+    const choice = flat.indexOf("if(nativeJobSchedule&&group.name===NATIVE_JOBS_RUNNER_GROUP){");
+    expect(choice).toBeGreaterThan(0);
+    const own = flat.indexOf("return{...group,loop};}constloop=createWorkerRunnerLoop({", choice);
+    expect(own).toBeGreaterThan(choice);
+    expect(flat.slice(choice, own)).toContain("jobs:group.runners.map((runner)=>runner.name),");
+  });
+
+  it("gives the host's schedule each question that a job taking turns asks", () => {
+    const source = readFileSync(
+      new URL("../native/src/projections/job_schedule.rs", import.meta.url),
+      "utf8",
+    ).replace(/\\\s+/gu, "");
+    const known = new Map(
+      [...source.matchAll(/"([a-z.-]+)" => Some\(\(\s*"([a-z-]+)",\s*"([^"]+)",\s*\)\),/gu)].map(
+        ([, name, context, sql]) => [name!, { context, sql: sql!.replaceAll("{schema}.", "") }],
+      ),
+    );
+    const asked = new Map(
+      (Object.keys(NATIVE_JOBS) as NativeJobName[]).flatMap((name) => {
+        const job = NATIVE_JOBS[name];
+        return "pendingSql" in job && !nativeJobRunsApart(name)
+          ? [[name as string, { context: job.targetContextName as string, sql: job.pendingSql as string }] as const]
+          : [];
+      }),
+    );
+    expect(asked.size).toBeGreaterThan(0);
+    expect(known).toEqual(asked);
   });
 
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
