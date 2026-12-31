@@ -1044,6 +1044,7 @@
     "listing_gone_text": "You haven’t been charged. Another listing may still have it.",
     "find_another": "Find another listing",
     "cancelled_text": "Nothing was ordered or charged. Other buyers can get any items that were held for you.",
+    "payment_not_made": "Your payment didn’t go through and nothing was charged. Try again, or pay another way.",
     "awaiting_payment": "Your order is waiting for payment",
     "awaiting_payment_text": "Its address and shipping are set. All that’s left is to pay.",
     "no_total": "We can’t show your total right now",
@@ -1750,6 +1751,7 @@
     "refused_missing": "{offer} couldn't be found.",
     "refused_final": "{offer} can't be changed any more. Accepted and withdrawn offers are final.",
     "refused_conflict": "{offer} changed at the same time, so your change wasn't made. Check it and try again.",
+    "refused_unreadable": "{offer} wasn't changed, because we can't read it. Contact support.",
     "refused_closed": "You can't pause, resume or withdraw offers right now. Nothing was changed. Try again later.",
     "refused_unknown": "{offer} wasn't changed. Try again.",
     "changed_some": "{changed} of {total} offers changed",
@@ -3175,6 +3177,16 @@
     "help": "If this doesn’t change within an hour, contact support and give them this reference: {reference}",
     "again": "Add funds again"
   },
+  "bank_deposits": {
+    "title": "Confirm your bank account",
+    "text": "We haven’t taken your payment yet. Stripe has to know the bank account is yours first. Until then, you can’t pay another way.",
+    "step": "Confirm the deposit from Stripe",
+    "amounts": "Stripe is sending two small deposits to your bank account. When they show on your statement, enter their amounts on Stripe’s page.",
+    "code": "Stripe is sending one small deposit to your bank account. When it shows on your statement, enter the code from its description on Stripe’s page. The code starts with SM.",
+    "arrive": "Expected by {day}.",
+    "confirm": "Confirm on Stripe",
+    "waiting": "Waiting for you to confirm your bank account"
+  },
   "withdraw": {
     "link": "Withdraw to card",
     "refunds": "See refunds",
@@ -3616,6 +3628,7 @@
     "problem_missing": "We couldn't open that automatic price. Try again from the list below.",
     "problem_form": "That didn't work. Choose at least one offer, set each limit to at least the offer's price now, and use a percent from 0 to 25.",
     "problem_refused": "That change wasn't made. Check your automatic prices below and try again.",
+    "problem_offer_limit": "That's too many offers for one automatic price, so nothing was changed. Choose fewer and try again.",
     "problem_stale": "The offer or its Market Price changed while you were looking. Review it again before you turn it on.",
     "problem_unconfirmed": "We couldn't confirm your last change. Check whether it was made before you change anything else.",
     "check_again": "Check again"

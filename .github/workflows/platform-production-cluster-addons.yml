@@ -130,16 +130,8 @@ jobs:
           refuse() { echo 'Production DOKS state or context unavailable.' >&2; exit 1; }
           [[ -n "$AWS_ACCESS_KEY_ID" && -n "$AWS_SECRET_ACCESS_KEY" && -n "$DIGITALOCEAN_ACCESS_TOKEN" ]] || refuse
           ../../../scripts/terraform-init-with-retry.sh -lockfile=readonly \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/production.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true >/dev/null 2>&1 || refuse
+            -backend-config=../spaces.s3.tfbackend \
+            -backend-config=key=doks/production.tfstate >/dev/null 2>&1 || refuse
           cluster_id="$(terraform output -raw cluster_id 2>/dev/null)" || refuse
           [[ "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || refuse
           requested_at="$(date -u +%s)"

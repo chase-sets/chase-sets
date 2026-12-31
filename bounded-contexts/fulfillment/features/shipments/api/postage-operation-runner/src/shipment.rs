@@ -2,11 +2,14 @@
 //! bought or voided, and the facts a bought or voided label records
 //! (`decideFulfillmentShipment`).
 use chase_sets_fulfillment_order_source_runner::{
+    admission::Phase,
     creation::address,
     shipment::{Shipment as Lifecycle, iso_text},
 };
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};
+
+pub mod carrier;
 
 pub const ATTACHED: &str = "fulfillment.shipment.label-attached";
 pub const UNBOUGHT: &str = "fulfillment.shipment.label-purchase-failed";
@@ -111,7 +114,11 @@ impl<'a> Sold<'a> {
 pub struct Shipment {
     status: Option<&'static str>,
     id: Option<Value>,
+    order: Option<Value>,
+    buyer: Option<Value>,
     seller: Option<String>,
+    /// Whether an order group has it.
+    is_held: bool,
     origin: Option<Value>,
     destination: Option<Value>,
     packed: bool,
@@ -140,7 +147,10 @@ impl Shipment {
         let mut shipment = Self {
             status: None,
             id: None,
+            order: None,
+            buyer: None,
             seller: None,
+            is_held: false,
             origin: None,
             destination: None,
             packed: false,
@@ -158,6 +168,11 @@ impl Shipment {
         }
         shipment.status = lifecycle.status();
         shipment.id = lifecycle.id().filter(|id| !id.is_null()).cloned();
+        shipment.order = lifecycle.order().cloned();
+        shipment.is_held = matches!(
+            lifecycle.admissions().phase(),
+            Some(Phase::Reserved | Phase::Committed)
+        );
         Ok(shipment)
     }
 
@@ -166,6 +181,7 @@ impl Shipment {
         let refund = text("refundStatus");
         match kind {
             "fulfillment.shipment.created" => {
+                self.buyer = data.get("buyerAccountId").cloned();
                 self.seller = text("sellerAccountId").map(str::to_owned);
                 self.origin = data.get("shippingOriginSnapshot").cloned();
                 self.destination = data.get("shippingDestinationSnapshot").cloned();

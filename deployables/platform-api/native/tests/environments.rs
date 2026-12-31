@@ -14,6 +14,17 @@ const PRODUCTION: &str =
 /// `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API in
 /// staging, by its own name or by its context's.
 const CHANGES: &[&str] = &[
+    "POST /api/channels/connections",
+    "POST /api/channels/connections/{connectionId}/attention/resolve",
+    "POST /api/channels/connections/{connectionId}/automatic-sales",
+    "POST /api/channels/connections/{connectionId}/drift/{channelListingId}/accept",
+    "POST /api/channels/connections/{connectionId}/drift/{channelListingId}/repush",
+    "POST /api/channels/connections/{connectionId}/listing-differences",
+    "POST /api/channels/connections/{connectionId}/orders-to-check",
+    "POST /api/channels/connections/{id}/pause",
+    "POST /api/channels/connections/{id}/resume",
+    "POST /api/channels/order-history",
+    "POST /api/channels/publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision",
     "POST /api/collections/account/list-additions",
     "POST /api/collections/account/list-operations",
     "POST /api/collections/account/list-operations/anonymous",
@@ -25,6 +36,9 @@ const CHANGES: &[&str] = &[
     "POST /api/notifications/center/read-all",
     "POST /api/notifications/center/{deliveryId}/read",
     "POST /api/notifications/preferences/{key}",
+    "PUT /api/channels/publication/{connectionId}/settings",
+    "PUT /api/channels/publication/{connectionId}/shipped-message",
+    "PUT /api/channels/sale-earnings/stamp-cost",
 ];
 
 /// The changes only previews make natively.
@@ -61,6 +75,8 @@ const IN_PREVIEWS: &[&str] = &[
     // These two only ask, with a body: they store nothing.
     "POST /api/marketplace/account/cart/readiness",
     "POST /api/marketplace/guest/cart/readiness",
+    "POST /api/marketplace/account/purchases/checkout",
+    "POST /api/marketplace/account/purchases/checkout/preview",
     "POST /api/marketplace/account/purchases/{id}/cancel",
     "POST /api/marketplace/account/sales/{id}/cancel",
     "POST /api/marketplace/admin/postage-policies",

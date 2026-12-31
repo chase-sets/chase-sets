@@ -22,6 +22,7 @@ export const operator: CallerName = "platform admin";
 export const paths = {
   count: "/waitlist/count",
   bar: "/promo-bar-messages",
+  policies: "/policy-values",
   list: "/admin/waitlist",
   file: "/admin/waitlist/export",
   metrics: "/admin/waitlist/metrics",
@@ -248,6 +249,7 @@ export async function callers(bench: Bench) {
   await everyCaller(bench, "nothing", [
     ["GET", paths.count, 200],
     ["GET", paths.bar, 200],
+    ["GET", paths.policies, 200],
     ["GET", standing("wls_nobody"), 404],
   ]);
   await everyCaller(bench, "public-presence.view", [

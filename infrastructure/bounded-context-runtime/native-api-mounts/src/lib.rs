@@ -159,8 +159,8 @@ pub struct Context {
     pub answers: fn(&Hosted) -> Arc<dyn Answers>,
 }
 
-/// A variable of the environment that a context's handlers read. One may hold a secret, such as
-/// a provider's key, so a value is never logged or told.
+/// A variable of the environment that a context's handlers read. It may be a secret, so no
+/// value of one is logged or told.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Setting {
     pub name: &'static str,
@@ -428,7 +428,7 @@ pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(values.map(latin1).collect::<Vec<_>>().join(", "))
 }
 
-/// A JSON answer, a file, or a stream.
+/// A JSON answer, a text, a file, or a stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     pub status: StatusCode,
@@ -446,6 +446,8 @@ enum Instead {
     Feed(feed::Attached),
     // One pointer, since an `Answer` is what many functions fail with and has to stay small.
     Written(Box<Box<str>>),
+    /// Words that are no JSON.
+    Plain(Box<Box<str>>),
     /// What the TypeScript API answers.
     Relayed,
 }
@@ -492,6 +494,30 @@ impl Answer {
 
     pub fn is_relayed(&self) -> bool {
         self.instead == Instead::Relayed
+    }
+
+    /// Words that are no JSON: `c.text`. Its `body` is null.
+    pub fn text(status: StatusCode, text: &str) -> Self {
+        Self {
+            instead: Instead::Plain(Box::new(text.into())),
+            ..Self::new(status, Value::Null)
+        }
+    }
+
+    /// Done, with nothing to tell.
+    pub fn no_content() -> Self {
+        Self::text(StatusCode::NO_CONTENT, "")
+    }
+
+    /// The words of one that is `text`.
+    pub fn take_plain(&mut self) -> Option<String> {
+        match std::mem::replace(&mut self.instead, Instead::Nothing) {
+            Instead::Plain(text) => Some((*text).into()),
+            other => {
+                self.instead = other;
+                None
+            }
+        }
     }
 
     pub fn file(file: File) -> Self {

@@ -5,23 +5,35 @@
 
 mod account;
 mod alerts;
+mod budget;
 mod categories;
+mod counts;
 mod guest_alerts;
 #[cfg(test)]
 mod incumbent_tests;
 mod items;
 mod maker;
 mod market;
+mod meaning;
 mod printings;
 mod products;
+mod recent;
 mod refusal;
 mod routes;
 mod search;
+mod searching;
 mod shopping;
 mod shopping_jobs;
+mod signals;
 mod similar;
 
 pub use routes::CONTEXT;
+
+/// Whether these settings let this process search as the TypeScript API may. Without them
+/// `GET /items` is that API's.
+pub fn can_search(setting: impl Fn(&str) -> Option<String>) -> bool {
+    meaning::told(setting).is_some()
+}
 
 use chase_sets_api_mounts::{Answer, Failed};
 use http::StatusCode;

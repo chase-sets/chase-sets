@@ -7,6 +7,11 @@ const changes = () => import("./native-parity/identity-changes");
 const attempts = () => import("./native-parity/identity-attempts");
 const invitations = () => import("./native-parity/identity-invitations");
 const profiles = () => import("./native-parity/identity-accounts");
+const consents = () => import("./native-parity/identity-consents");
+const reports = () => import("./native-parity/identity-reports");
+const memberships = () => import("./native-parity/identity-memberships");
+const commands = () => import("./native-parity/identity-commands");
+const plain = () => import("./native-parity/identity-plain");
 
 describeParity(
   "the native host answers for Identity",
@@ -52,10 +57,41 @@ describeParity(
     "accounts and addresses that are damaged": async () => (await profiles()).garbled,
     "accounts and addresses that somebody holds up": async () => (await profiles()).detained,
     "hosts that die with an account or an address": async () => (await profiles()).perished,
+    "which consent counts": async () => (await consents()).believed,
+    "a consent that is taken back": async () => (await consents()).taken,
+    "every caller on a consent": async () => (await consents()).givers,
+    "a consent or its receipt that is damaged": async () => (await consents()).spoiled,
+    "consents that somebody holds up": async () => (await consents()).kept,
+    "hosts that die with a consent": async () => (await consents()).fell,
+    "an account that is reported": async () => (await reports()).reported,
+    "a member whose role changes, who goes and comes back": async () => (await memberships()).moved,
+    "every caller on a member": async () => (await memberships()).changers,
+    "the last owner of an account": async () => (await memberships()).lasting,
+    "a member whose word others rely on": async () => (await memberships()).bound,
+    "a member or their receipt that is damaged": async () => (await memberships()).marred,
+    "members that somebody holds up": async () => (await memberships()).stalled,
+    "hosts that die with a member": async () => (await memberships()).lost,
+    "an account that is made, suspended and given a badge": async () => (await commands()).housed,
+    "a person who is made, reached and suspended": async () => (await commands()).peopled,
+    "a member who is let in and an invitation that is declined": async () => (await commands()).admitted,
+    "every caller on commands": async () => (await commands()).commanders,
+    "commands that wait for others": async () => (await commands()).rested,
+    "names without a key": async () => (await plain()).named,
+    "addresses without a key": async () => (await plain()).housed,
+    "invitations without a key": async () => (await plain()).asked,
+    "members without a key": async () => (await plain()).moved,
+    "the last owner without a key": async () => (await plain()).kept,
+    "consents without a key": async () => (await plain()).taken,
+    "every caller on changes without a key": async () => (await plain()).askers,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
     "many invitations at once": async () => (await invitations()).crowds,
     "many changes of an account at once": async () => (await profiles()).throngs,
+    "one consent taken back by many": async () => (await consents()).crowd,
+    "many reports at once": async () => (await reports()).pressed,
+    "many changes of members at once": async () => (await memberships()).rush,
+    "many commands at once": async () => (await commands()).thronged,
+    "many changes without a key at once": async () => (await plain()).flocked,
   },
 );

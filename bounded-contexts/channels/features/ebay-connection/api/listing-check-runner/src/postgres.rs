@@ -28,7 +28,7 @@ use tokio_postgres::{Row, types::FromSql};
 pub mod budget;
 pub(crate) mod check;
 pub(crate) mod listings;
-pub(crate) mod sales;
+pub mod sales;
 pub mod state;
 pub mod stock;
 
@@ -168,6 +168,20 @@ impl<'a, 'b> Pass<'a, 'b> {
         let mut refused = None;
         let done = steps.settle(CHANNELS, refusing(work, &mut refused)).await;
         self.told(done, refused)
+    }
+
+    /// Work of its own that needs more than one transaction, or one in another context. What
+    /// comes of it there ends the pass as it does in Channels.
+    pub async fn beyond<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut Steps<'b>) -> Result<T, Error>,
+    ) -> Result<T, Stop> {
+        let mut steps = self.steps.lock().await;
+        if let Some(error) = self.ended.get() {
+            return Err(error.into());
+        }
+        let done = work(&mut steps).await;
+        self.told(done, None)
     }
 
     fn told<T>(&self, done: Result<T, Error>, refused: Option<Refusal>) -> Result<T, Stop> {
