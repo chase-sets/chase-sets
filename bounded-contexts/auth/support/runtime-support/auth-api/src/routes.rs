@@ -1141,7 +1141,7 @@ mod tests {
             // Which providers there are is no secret and in no table, and an owner is no guest.
             // A question after a try that names none is told that nobody knows.
             // Nor does a company that is not set up need the database.
-            let is_told = [PROVIDERS, EXIT, CONSENT, ACCEPTED].contains(&rule.path)
+            let is_told = [PROVIDERS, EXIT, ACCEPTED].contains(&rule.path)
                 || [COMPANY_STAFF, COMPANY_PILOT, COMPANY, COMPANY_BACK].contains(&rule.path);
             // Nothing says that these come from a page of ours, or from one of our own servers.
             let ways = [PASSWORD, CONFIRM, REMOVE];
