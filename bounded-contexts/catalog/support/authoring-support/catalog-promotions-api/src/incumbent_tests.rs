@@ -267,7 +267,7 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEWS,
             "async function assertMigrationEvidenceForActivation(",
             "\n}\n",
-            0x6c65_3ff9_e339_4e51,
+            0x97d9_1a14_0574_218d,
         ),
         (
             REVIEWS,
