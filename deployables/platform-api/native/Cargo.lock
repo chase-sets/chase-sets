@@ -1320,14 +1320,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-settlement-clearance-window"
-version = "0.1.0"
-dependencies = [
- "chase-sets-native-fresh-policy-window",
- "serde_json",
-]
-
-[[package]]
 name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
