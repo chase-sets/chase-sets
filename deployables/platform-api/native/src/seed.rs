@@ -1,11 +1,13 @@
-//! `chase-sets-platform-api platform-admin`: makes sure of the platform's own administrator and records who may give
-//! capabilities, as the TypeScript bootstrap and the start of the TypeScript API do. Nothing runs it yet.
+//! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with and of the platform's own
+//! administrator, and records who may give capabilities, as the TypeScript bootstrap and the start of the TypeScript
+//! API do. Nothing runs it yet.
 //!
 //! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds a setting.
 
 use crate::config::database_setting;
 use chase_sets_api_mounts::Failed;
 use chase_sets_auth_api::platform_admin::set_password;
+use chase_sets_commercial_terms_api::first_policies as terms;
 use chase_sets_event_store::{Limits, Pool};
 use chase_sets_identity_api::{
     Authority, Receipt,
@@ -13,11 +15,13 @@ use chase_sets_identity_api::{
     record_authority,
 };
 use chase_sets_projection_runner::js;
+use chase_sets_public_presence_api::first_policies as waves;
+use chase_sets_settlement_api::first_policies as payouts;
 use std::time::Duration;
 
 /// The argument that asks for this in place of the host.
-pub const COMMAND: &str = "platform-admin";
-const MARK: &str = "[platform-admin]";
+pub const COMMAND: &str = "seed";
+const MARK: &str = "[seed]";
 
 const EMAIL: &str = "PLATFORM_ADMIN_EMAIL";
 const PASSWORD: &str = "PLATFORM_ADMIN_PASSWORD";
@@ -87,6 +91,23 @@ async fn ensure(
     };
     // Before anything is changed, so that a missing address does not leave half of it done.
     let [identity, auth, marketplace] = [pool("identity")?, pool("auth")?, pool("marketplace")?];
+    let commercial_terms = pool("commercial-terms")?;
+    let [settlement, public_presence] = [pool("settlement")?, pool("public-presence")?];
+
+    let policies = [
+        (
+            "Commercial Terms",
+            terms::make_sure(&commercial_terms).await,
+        ),
+        ("Settlement", payouts::make_sure(&settlement).await),
+        ("Public Presence", waves::make_sure(&public_presence).await),
+    ];
+    for (context, made) in policies {
+        match made {
+            Ok(made) => say(&format!("{made} first policies of {context} made")),
+            Err(Failed(why)) => return Err(format!("the first policies of {context}: {why}")),
+        }
+    }
 
     let settings = [
         "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON",
@@ -187,7 +208,7 @@ mod tests {
         assert!(!run(setting, |line| lines.borrow_mut().push(line)).await);
         assert_eq!(
             lines.take(),
-            ["[platform-admin] failed: DATABASE_URL_AUTH is not set."]
+            ["[seed] failed: DATABASE_URL_AUTH is not set."]
         );
     }
 }

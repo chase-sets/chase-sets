@@ -2,9 +2,7 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{
-    CONTEXTS, app, caller::caller, config::Config, platform_admin, schema_look,
-};
+use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config, schema_look, seed};
 use std::{env, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
@@ -51,7 +49,7 @@ async fn main() -> ExitCode {
         Some((schema_look::COMMAND, arguments)) => {
             Some(schema_look::run(arguments, setting, say).await)
         }
-        Some((platform_admin::COMMAND, [])) => Some(platform_admin::run(setting, say).await),
+        Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
         _ => None,
     };
     if let Some(is_fine) = done {
