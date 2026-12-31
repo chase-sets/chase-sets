@@ -653,7 +653,7 @@ export const nativeApiContexts = {
   catalog: ["marketplace"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
-  collections: ["catalog"],
+  collections: ["catalog", "pricing"],
   "commercial-terms": [],
   "customer-feedback": [],
   discovery: [],
@@ -661,13 +661,19 @@ export const nativeApiContexts = {
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
-  notifications: [],
-  ordering: ["marketplace", "checkout", "commercial-terms", "inventory"],
-  payments: ["commercial-terms", "settlement", "identity"],
+  notifications: [
+    ...["pricing", "ordering", "fulfillment", "inventory"],
+    ...["settlement", "marketplace", "customer-feedback", "payments"],
+  ],
+  ordering: [
+    ...["marketplace", "checkout", "commercial-terms", "inventory"],
+    ...["fulfillment", "catalog", "payments", "settlement"],
+  ],
+  payments: ["commercial-terms", "settlement", "identity", "ordering", "fulfillment"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
-  settlement: ["identity", "payments"],
+  settlement: ["identity", "payments", "marketplace", "inventory"],
 };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
@@ -760,8 +766,14 @@ const nativeApiDatabase = (context) =>
 // (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
 const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
 
+// The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
+// API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
+// without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging has the same, to show whether it
+// is enough.
+const nativeApiConnections = 3;
+
 /** The TypeScript API's settings the native host needs too, by name. */
-function nativeApiSettings(contexts, more) {
+function nativeApiSettings(contexts, more, connections) {
   // Sessions, permissions and rate limits, whichever context answers.
   const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
   const own = new Set([
@@ -777,7 +789,7 @@ function nativeApiSettings(contexts, more) {
     "OTEL_RESOURCE_ATTRIBUTES",
     "DATABASE_POOL_CONNECTION_TIMEOUT_MS",
     "DATABASE_POOL_IDLE_TIMEOUT_MS",
-    "DATABASE_POOL_MAX",
+    ...(connections ? [] : ["DATABASE_POOL_MAX"]),
     "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
     "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
@@ -808,7 +820,7 @@ export const nativeApiRelay = {
 };
 
 /** The same host where it answers contexts itself. */
-function nativeApiHostOf(contexts, except = [], more = []) {
+function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -816,21 +828,25 @@ function nativeApiHostOf(contexts, except = [], more = []) {
       env: {
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
+        ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
         // Streams stay with the TypeScript API until they are turned on by themselves.
         ...(Object.values(contexts).flat().includes("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
-      componentEnv: nativeApiSettings(contexts, more),
+      componentEnv: nativeApiSettings(contexts, more, connections),
     },
   };
 }
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
-export const nativeApiStagingHost = nativeApiHostOf(
-  nativeApiContexts,
-  nativeApiStagingExcept,
-  nativeApiStagingSettings,
-);
-export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, nativeApiProductionExcept);
+export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
+  except: nativeApiStagingExcept,
+  more: nativeApiStagingSettings,
+  connections: nativeApiConnections,
+});
+export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
+  except: nativeApiProductionExcept,
+  connections: nativeApiConnections,
+});
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
 // Capability Administration Authority in Identity's glossary). Being listed opens nothing by itself. A change of the

@@ -196,8 +196,9 @@ For the changes it needs besides:
    `ordering_seller_order_capacity_inputs`.
 6. `SELECT` and `UPDATE` on `ordering_listing_quantities`, whose rows it locks.
 
-In Marketplace, Checkout and Inventory it needs `SELECT` on `event_store_events`, and in Commercial Terms on
-`platform_policy_documents`.
+In Marketplace, Checkout, Inventory, Fulfillment, Catalog, Payments and Settlement it needs `SELECT` on
+`event_store_events`, and in Commercial Terms on `platform_policy_documents`. Of the last four of the seven only
+the waits read, to tell which events of a change Ordering handles.
 
 ## What it refuses and what it keeps
 

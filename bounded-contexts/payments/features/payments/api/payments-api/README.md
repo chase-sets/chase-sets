@@ -253,8 +253,9 @@ For the other changes of saved methods it needs, besides what the choice needs:
 3. `SELECT` on `payments_revoked_agent_grants`, and on `evidence_window` in the platform's own database.
 
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
-`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, and in Identity on
-`identity_accounts` and `event_store_events`.
+`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, in Identity on
+`identity_accounts` and `event_store_events`, and in Ordering and Fulfillment on
+`event_store_events`, which only the waits read, to tell which events of a change Payments handles.
 
 ## What it refuses and what it keeps
 

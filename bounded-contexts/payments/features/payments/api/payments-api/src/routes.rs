@@ -210,7 +210,8 @@ pub static CONTEXT: Context = Context {
             "payments-support-refund-effect": "fulfillment" "v1", "platform-operations" "v1";
         },
     },
-    reads: &[TERMS, SETTLEMENT, IDENTITY],
+    // The last two only for the waits, which look there for the events of a change that Payments handles.
+    reads: &[TERMS, SETTLEMENT, IDENTITY, "ordering", "fulfillment"],
     settings: &[
         Setting {
             name: PUBLISHABLE_KEY,

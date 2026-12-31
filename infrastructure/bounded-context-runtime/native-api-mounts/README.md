@@ -110,7 +110,8 @@ About the wait:
    A context that is not in it waits for checkpoints as before, so a new one is right before it is
    added to that test's list. A reaction, `Waits::Through` and a source whose database the host
    does not have wait for checkpoints too. The host has those of Auth, Identity and Platform
-   Operations and of every context it answers, whether or not the `Context` names them.
+   Operations and of every context it answers, whether or not the `Context` names them. A test of the
+   rendered values holds each environment to the databases of every source its contexts wait for.
 7. Some routes give up at a time of their own instead of the host's. `route-waits.json` lists them with
    their limits. A context's rules do not repeat them, so a route has them from its first day. The list
    is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and

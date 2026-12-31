@@ -23,7 +23,9 @@ nothing and appends no events: it changes rows, and the same request again chang
 
 ## Database access
 
-The host reads `DATABASE_URL_NOTIFICATIONS`, besides what every context needs. In it its login needs:
+The host reads `DATABASE_URL_NOTIFICATIONS`, besides what every context needs, and for the waits the databases of
+Pricing, Ordering, Fulfillment, Inventory, Settlement, Marketplace, Customer Feedback and Payments, where it needs
+`SELECT` on `event_store_events`. In its own its login needs:
 
 1. `SELECT, UPDATE` on `web_notifications`.
 2. `SELECT, INSERT, UPDATE` on `notification_preferences`.

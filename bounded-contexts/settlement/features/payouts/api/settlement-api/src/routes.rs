@@ -312,7 +312,8 @@ pub static CONTEXT: Context = Context {
             "settlement-support-hold-lifecycle-projection": "platform-operations" "v1";
         },
     },
-    reads: &[IDENTITY, PAYMENTS],
+    // The last two only for the waits, which look there for the events of a change that Settlement handles.
+    reads: &[IDENTITY, PAYMENTS, "marketplace", "inventory"],
     settings: &[Setting {
         name: PREPAID_BALANCE,
         is_needed: false,

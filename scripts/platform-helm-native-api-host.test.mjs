@@ -195,6 +195,8 @@ describe("the platform API's native host in its pod", () => {
     const own = [
       ...["HOST", "PORT", "PLATFORM_API_UPSTREAM", "PLATFORM_API_NATIVE_CONTEXTS", "HOSTS"],
       ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
+      // Staging keeps the fewer connections that production does.
+      ...(environment === "staging" ? ["DATABASE_POOL_MAX"] : []),
       "REALTIME_STREAM_LIMITER",
     ];
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
@@ -245,6 +247,7 @@ describe("the platform API's native host in its pod", () => {
       PLATFORM_API_NATIVE_EXCEPT: {
         value: "collections:writes,notifications:writes,ordering:writes,payments:writes,settlement:writes",
       },
+      DATABASE_POOL_MAX: { value: "3" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
     });
     expect(native.DATABASE_URL_SETTLEMENT.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_SETTLEMENT");
@@ -295,6 +298,41 @@ describe("the platform API's native host in its pod", () => {
     expect(databases.map((name) => name.slice(13).toLowerCase().replaceAll("_", "-"))).toEqual(
       [...new Set(contexts)].sort(),
     );
+  });
+
+  // Without the database of a source, a read that follows a change there waits for a checkpoint, and may be 503
+  // where the TypeScript API sees that nothing of the change concerns it.
+  it.each([
+    ["staging", nativeApiContexts, nativeApiStagingHost],
+    ["production", nativeApiProductionContexts, nativeApiProductionHost],
+    ["preview", nativeApiContexts, nativeApiPreviewHost],
+  ])(
+    "is given the database of every context whose changes its reads wait for in %s",
+    (_environment, answered, host) => {
+      const mounts = "infrastructure/bounded-context-runtime/native-api-mounts";
+      const handled = JSON.parse(readFileSync(`${mounts}/handled-events.json`, "utf8"));
+      const { componentEnv } = host.nativeHost;
+      const unread = Object.keys(answered).flatMap((context) =>
+        Object.entries(handled[context] ?? {})
+          // A reaction keeps to its checkpoint in both.
+          .filter(([, events]) => events !== null)
+          .map(([checkpoint]) => checkpoint.split(":").at(-2))
+          .filter((source) => !componentEnv.includes(`DATABASE_URL_${source.replaceAll("-", "_").toUpperCase()}`))
+          .map((source) => `${context} of ${source}`),
+      );
+      expect([...new Set(unread)]).toEqual([]);
+      // Each of them, so that none of these passes for want of a list.
+      expect(Object.keys(answered).filter((context) => !(context in handled))).toEqual([]);
+    },
+  );
+
+  it("can open no more connections in production than was decided, also while two pods run", () => {
+    const { env, componentEnv } = nativeApiProductionHost.nativeHost;
+    const databases = componentEnv.filter((name) => name.includes("DATABASE_URL"));
+    // Nobody has told us how many clients production's PgBouncer takes. Raise this only with a reason for it, and
+    // with docs/architecture/push-wake-connection-budget.md.
+    expect(databases.length * Number(env.DATABASE_POOL_MAX) * 2).toBeLessThanOrEqual(96);
+    expect(nativeApiStagingHost.nativeHost.env.DATABASE_POOL_MAX).toBe(env.DATABASE_POOL_MAX);
   });
 
   const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];
