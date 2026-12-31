@@ -450,7 +450,8 @@ impl Routes {
         // Without room for its rows it is the TypeScript API's to answer. A cart that could not be read for
         // that reason alone must not be told as closed. A confirmation changes more than databases: it stores its
         // preview before Ordering is asked for orders, and Payments records a payment before Stripe is asked to
-        // make it. Where neither came first, the one that asks says `changes_elsewhere`.
+        // make it. Where neither came first, the one that asks says `changes_elsewhere`. What EasyPost says of an
+        // address changes nothing, so it may be asked again.
         if rule.method == Method::POST {
             changes_only_databases();
         }

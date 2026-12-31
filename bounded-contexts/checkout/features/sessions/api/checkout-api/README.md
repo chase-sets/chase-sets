@@ -300,9 +300,11 @@ READMEs list, even where the environment does not name them:
     route also reads it from the query of the request.
 25. Who confirms is looked up once, with what they may do. The TypeScript route looks it up again for each of the
     routes it asks, so there a session that ends meanwhile ends the confirmation too.
-26. A confirmation is left to the TypeScript API, as rule 16 has it, only until its preview is stored, Ordering is
-    asked to make its orders, or Stripe is asked to end an earlier declined payment. After that this host alone
-    answers it: 500 where it finds no room, and it can be sent again.
+26. A confirmation is left to the TypeScript API, as rule 16 has it, only until something is stored or Ordering or
+    Stripe is asked to change something: a choice it was sent with, a hold that is let go, its preview, its
+    orders, or the end of an earlier declined payment. After that this host alone answers it. Where it finds no
+    room it is 500, or 409 once its payment was begun, and it can be sent again. EasyPost may have been asked
+    whether an address exists by then, and the TypeScript API asks that again.
 
 ## Proof
 
