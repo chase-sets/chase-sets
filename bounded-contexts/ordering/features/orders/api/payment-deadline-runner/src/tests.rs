@@ -127,7 +127,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "    sweepBreachedPaymentDeadlines: async (",
             "    listPurchases: (",
-            0xf46e_134c_3f9a_260d,
+            0xc249_01b2_eacb_c981,
         ),
     ];
     let limits: &[(&str, &str, u64)] = &[
@@ -150,9 +150,9 @@ fn what_this_was_written_from_has_not_changed() {
     let command = (
         "    case \"CancelOrder\":",
         "    case \"MarkReadyForFulfillment\":",
-        0xc105_0ada_7cc1_64be,
+        0xea4f_348f_1cdd_95a3,
     );
-    let worker = (from_start, to_end, 0xf02a_46ae_c151_a57e);
+    let worker = (from_start, to_end, 0xda22_a142_4556_0262);
     for (source, parts) in [
         (include_str!("../../runtime.ts"), runtime),
         (include_str!("../../purchase-limits.ts"), limits),

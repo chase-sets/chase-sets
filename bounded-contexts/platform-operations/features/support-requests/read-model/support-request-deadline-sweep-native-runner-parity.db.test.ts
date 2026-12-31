@@ -139,9 +139,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   for (const target of [native, inc]) await bootstrapContextDatabase(platformOperations, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   // The sweep reads the projected pages, return labels and order amounts with the state of the group
-  // that writes those, and appends to the cases' streams. It writes no projected row.
+  // that writes those, and what a payment dispute holds: the disputes, their orders and shipments. It
+  // appends to the cases' streams and writes no projected row.
   await native.query(`GRANT SELECT ON support_request_pages,support_return_label_sources,support_order_refund_sources,
-          support_order_refund_payments,event_projection_group_generations,event_subscription_checkpoints,
+          support_order_refund_payments,support_payment_dispute_sources,support_order_sources,support_shipment_sources,
+          event_projection_group_generations,event_subscription_checkpoints,
           event_projection_recovery_markers,event_projection_blocked_streams,event_subscription_applications
           TO support_deadlines_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO support_deadlines_target_writer;
@@ -1176,6 +1178,62 @@ it.skipIf(!config)(
         await gone();
         console.info("v to x: longer lists than a pass");
 
+        // While a payment dispute holds an unshipped order, the seller's time to answer that its parcel
+        // never arrived stands still. The hold ends when the dispute is won, the order is cancelled or
+        // the parcel leaves; the time that was left then goes on. Each case is due 52 hours ago by its page.
+        const disputed = (id: string, state: string, from: number | null, until: number | null, n = 1) =>
+          onBoth(
+            `INSERT INTO support_payment_dispute_sources (order_id,provider_dispute_id,state,disputed_at,reported_at,ended_at)
+              VALUES ($1,$2,$3,$4::timestamptz,now(),$5::timestamptz)`,
+            ["ord_" + id, `dp_${id}_${n}`, state, from === null ? null : ago(from), until === null ? null : ago(until)],
+          );
+        const notArrived = { flow: "product-not-received" } as const;
+        for (const [id, state, from, until] of [
+          ["y_open", "open", 90, null],
+          ["y_lost", "lost", 90, 60],
+          ["y_won", "won", 90, 60],
+          ["y_reminded", "won", 90, 30],
+          ["y_early", "won", 95, 10],
+          // Before the case was opened, no time of it had passed.
+          ["y_before", "won", 120, 60],
+          ["y_inquiry", "inquiry", null, null],
+          ["y_two", "won", 90, 50],
+          ["y_shipped", "open", 90, null],
+          ["y_cancelled", "lost", 90, 88],
+        ] as const) {
+          await open(id, notArrived);
+          await disputed(id, state, from, until);
+        }
+        // Two disputes at once stop the clock once.
+        await disputed("y_two", "won", 88, 52, 2);
+        await onBoth(
+          `INSERT INTO support_shipment_sources (shipment_id,order_id,buyer_account_id,seller_account_id,status,created_at,updated_at,dispatched_at)
+            VALUES ('shp_y','ord_y_shipped','acc_b','acc_s','dispatched',$1::timestamptz,$1::timestamptz,$1::timestamptz)`,
+          [ago(80)],
+        );
+        await onBoth(
+          `INSERT INTO support_order_sources (order_id,buyer_account_id,seller_account_id,status,created_at,updated_at,cancelled_at)
+            VALUES ('ord_y_cancelled','acc_b','acc_s','cancelled',$1::timestamptz,$1::timestamptz,$1::timestamptz)`,
+          [ago(85)],
+        );
+        // Another kind of case goes on.
+        await open("y_damaged");
+        await disputed("y_damaged", "open", 90, null);
+        for (const id of ["y_buyer", "y_buyer_won"]) await open(id, { ...notArrived, status: "waiting-on-buyer" });
+        await disputed("y_buyer", "open", 90, null);
+        await disputed("y_buyer_won", "won", 90, 60);
+        await project();
+        await again("y-held");
+        await project();
+        await again("y-still-held");
+        await onBoth(
+          "UPDATE support_payment_dispute_sources SET state='won',ended_at=$1::timestamptz WHERE order_id='ord_y_open'",
+          [ago(45)],
+        );
+        await again("y-released");
+        await gone();
+        console.info("y: orders a payment dispute holds");
+
         // A host given Platform Operations as a wake context notifies as the
         // incumbent does.
         await open("k");
@@ -1286,6 +1344,9 @@ const RECEIPTS = [
   "w-reminders=ran 1 1 1 | processed 1 | w_half response-reminder-emitted return-for-refund",
   "x-unreadable=ran 2 1 1 sup_x_gap:case-unreadable | processed 1 | x_moves resolved return-for-refund 15.15",
   "x-all-unreadable=ran 1 0 0 sup_x_gap:case-unreadable | failed | ",
+  "y-held=ran 9 9 9 | processed 9 | y_won resolved full-refund 15.15; y_before resolved full-refund 15.15; y_inquiry resolved full-refund 15.15; y_two resolved full-refund 15.15; y_shipped resolved full-refund 15.15; y_cancelled resolved full-refund 15.15; y_damaged resolved return-for-refund 15.15; y_reminded response-reminder-emitted full-refund; y_buyer_won escalated overdue",
+  "y-still-held=ran 0 0 0 | processed 0 | ",
+  "y-released=ran 1 1 1 | processed 1 | y_open resolved full-refund 15.15",
   "k-woke=ran 1 1 1",
   "l-native=ran 1 1 1",
   "l-incumbent-waits=processed 0",
