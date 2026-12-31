@@ -5546,6 +5546,62 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
+  it("builds the marketplace and its native host at once, and fails when either build fails", () => {
+    const { steps } = parse(platformPrWorkflow).jobs["corten-marketplace-browser"];
+    const build = steps.findIndex(({ name }) => name === "Build the Corten marketplace and the native Discovery host");
+    const restored = steps.findIndex(
+      ({ with: options }) => options?.path === "deployables/platform-worker/native/target",
+    );
+    expect(restored).toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(restored);
+    const root = mkdtempSync(join(tmpdir(), "marketplace-builds-"));
+    try {
+      mkdirSync(join(root, "deployables/corten-pilot"), { recursive: true });
+      mkdirSync(join(root, "deployables/platform-worker/native"), { recursive: true });
+      // Each build waits for the other to start, so running them one after the other would time out.
+      const cargo = `cargo() {
+  case "$*" in
+    *corten-pilot-marketplace*) name=marketplace; other=host; status=$MARKETPLACE_EXIT ;;
+    *discovery-projections*) name=host; other=marketplace; status=$HOST_EXIT ;;
+  esac
+  touch "$RUNNER_TEMP/$name"
+  for _ in $(seq 100); do [ -e "$RUNNER_TEMP/$other" ] && break; sleep 0.1; done
+  [ -e "$RUNNER_TEMP/$other" ] || return 99
+  echo "$name built in $(basename "$PWD")"
+  return "$status"
+}`;
+      for (const [marketplace, host] of [
+        [0, 0],
+        [101, 0],
+        [0, 101],
+        [101, 101],
+      ]) {
+        const temp = mkdtempSync(join(root, "temp-"));
+        const result = spawnSync(operatorBash, ["-c", `${cargo}\n${steps[build].run}`], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            RUNNER_TEMP: temp.replaceAll("\\", "/"),
+            MARKETPLACE_EXIT: String(marketplace),
+            HOST_EXIT: String(host),
+          },
+        });
+        expect(result.status, result.stderr).toBe(marketplace === 0 && host === 0 ? 0 : 1);
+        expect(result.stdout).toBe(
+          "marketplace built in corten-pilot\n::group::Native Discovery host build\nhost built in native\n::endgroup::\n",
+        );
+        expect(result.stderr).toBe(
+          marketplace === 0 && host === 0
+            ? ""
+            : `Build failed: marketplace exit ${marketplace}, native Discovery host exit ${host}.\n`,
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("requires every isolated DB cell and any selected parity cell before aggregation or preview", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     expect(job.name).toBe("DB Profile Tests (${{ matrix.db-workspace-group }})");

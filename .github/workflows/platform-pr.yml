@@ -604,11 +604,6 @@ jobs:
             deployables/corten-pilot/target
           key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
 
-      - name: Build the Corten marketplace
-        timeout-minutes: 25
-        working-directory: deployables/corten-pilot
-        run: cargo build --locked -p corten-pilot-marketplace
-
       # The worker runs the native Discovery category and search host, as staging and production do.
       # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
@@ -622,10 +617,29 @@ jobs:
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
           restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      - name: Build the native Discovery host
+      # Both builds at once: the marketplace ends in one crate that alone compiles for over a minute.
+      # The host's output goes to a file, so the two do not mix, and is printed when it ends.
+      - name: Build the Corten marketplace and the native Discovery host
         timeout-minutes: 25
-        working-directory: deployables/platform-worker/native
-        run: cargo build --locked --features discovery-projections --bin discovery-projections
+        run: |
+          set -euo pipefail
+          host_log="$RUNNER_TEMP/native-discovery-host-build.log"
+          (
+            cd deployables/platform-worker/native
+            cargo build --locked --features discovery-projections --bin discovery-projections
+          ) > "$host_log" 2>&1 &
+          host_build=$!
+          marketplace_status=0
+          (cd deployables/corten-pilot && cargo build --locked -p corten-pilot-marketplace) || marketplace_status=$?
+          host_status=0
+          wait "$host_build" || host_status=$?
+          echo "::group::Native Discovery host build"
+          cat "$host_log"
+          echo "::endgroup::"
+          if [ "$marketplace_status" -ne 0 ] || [ "$host_status" -ne 0 ]; then
+            echo "Build failed: marketplace exit $marketplace_status, native Discovery host exit $host_status." >&2
+            exit 1
+          fi
 
       - name: Resolve Playwright Chromium cache
         id: browser-cache

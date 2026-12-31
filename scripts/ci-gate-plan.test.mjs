@@ -1201,10 +1201,10 @@ describe("shared CI gate plan", () => {
       "key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}",
     );
     expect(readFileSync(".github/workflows/corten-pilot.yml", "utf8")).toContain("    runs-on: ubuntu-24.04\n");
-    expect(job).toContain("run: cargo build --locked -p corten-pilot-marketplace");
+    expect(job).toContain("cargo build --locked -p corten-pilot-marketplace");
     expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace");
     // Its worker runs the native Discovery host it builds, from a cache main saves under the same key.
-    expect(job).toContain("run: cargo build --locked --features discovery-projections --bin discovery-projections");
+    expect(job).toContain("cargo build --locked --features discovery-projections --bin discovery-projections");
     const hostCacheKey =
       "key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
     expect(job).toContain(hostCacheKey);
@@ -1375,7 +1375,7 @@ describe("shared CI gate plan", () => {
   it("runs every Corten browser sandbox's worker on the native Discovery host it builds from main's cache", () => {
     const hostCacheKey =
       "key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
-    const hostBuild = "run: cargo build --locked --features discovery-projections --bin discovery-projections";
+    const hostBuild = "cargo build --locked --features discovery-projections --bin discovery-projections";
     for (const id of ["corten-marketplace-browser", "corten-admin-browser", "corten-public-browser"]) {
       const job = workflowJob(headWorkflow, id).text;
       expect(job, id).toContain(hostCacheKey);
