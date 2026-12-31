@@ -1,12 +1,17 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
-import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
+import {
+  createFacebookSocialLoginProvider,
+  createGoogleSocialLoginProvider,
+  resolveActorFromRequest,
+} from "@chase-sets/auth/server";
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
@@ -15,6 +20,7 @@ import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
+import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import { publicUcpBusinessSigningKeys, type UcpBusinessSigningKeySet } from "@chase-sets/platform-runtime/ucp";
@@ -22,11 +28,15 @@ import {
   UCP_MCP_CART_REVIEW_RESOURCE_URI,
   UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
 } from "@chase-sets/platform-runtime/ucp-contracts";
-import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
+import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
+import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
+import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
-import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
+import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
+import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 
 /** The name both hosts are called by. */
@@ -38,9 +48,42 @@ export const patience = { timeoutMs: 600, pollIntervalMs: 25 };
 /** Where both hosts say the photos of a listing are. */
 const photos = "https://photos.example.test";
 
-/** The one company whose logins both hosts take. Nobody is sent to it. */
-const google = { clientId: "parity-client", clientSecret: "offline" };
+/** What both hosts sign with what somebody agrees to who registers. It is a secret of nobody. */
+export const consentKeys = { current: "parity-consent", previous: "parity-consent-before" } as const;
+const consentSettings = {
+  REGISTRATION_CONSENT_SIGNING_SECRET: consentKeys.current,
+  REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS: `other, ${consentKeys.previous} `,
+};
+// The TypeScript API reads them whenever it needs them.
+Object.assign(process.env, consentSettings);
 
+/** Where the TypeScript API that answers a request listens. */
+const answering = new AsyncLocalStorage<number>();
+const beyond = globalThis.fetch;
+/**
+ * One context asks another of the same API over HTTP, by the name it was called by. Nothing has that name here, so
+ * such a request goes back to the API it comes from, of which one process runs several. What it asks a company
+ * whose logins it takes is answered here.
+ */
+globalThis.fetch = async (input, init) => {
+  const port = answering.getStore();
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (port !== undefined && isOfACompany(url.host)) {
+    const asked = new Request(input, init);
+    const { status, body } = askACompany(`${url.host}${url.pathname}${url.search}`, {
+      method: asked.method,
+      authorization: asked.headers.get("authorization"),
+      type: asked.headers.get("content-type"),
+      body: await asked.text(),
+    });
+    return new Response(body, { status });
+  }
+  if (port === undefined || url.host !== publicHost || input instanceof Request) return beyond(input, init);
+  // A page over TLS has the API ask itself over TLS too.
+  url.protocol = "http:";
+  url.host = `127.0.0.1:${port}`;
+  return beyond(url, init);
+};
 /** What the business signs with, made for each run: the TypeScript API has the key, the native host its public half. */
 const signingKeys: UcpBusinessSigningKeySet = {
   current: {
@@ -65,27 +108,50 @@ const widgets = [
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
+/** What the TypeScript API asks of whoever registers. The host says it by settings. */
+export type Admission = NonNullable<
+  NonNullable<Parameters<typeof createPlatformApiHost>[0]["hostPorts"]>["registrationAdmission"]
+>;
+
+/** Whose logins are taken besides Google's, and the workspaces whose people the admin site is for. */
+export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] }>;
+
 /**
  * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
- * is the context in whose database the control tables are, for a test that has them.
+ * is the context in whose database the control tables are, for a test that has them. `stripe` is where a
+ * stand-in for Stripe listens, which it then asks as it would Stripe. `accountsApi` is which of Stripe's interfaces
+ * payout accounts are kept with.
  */
 export function composeTypeScriptApi(
   urls: ContextUrls,
   control?: PlatformApiContextName,
   embeddingKey?: string,
+  stripe?: string,
+  accountsApi?: StripeConnectAccountsApi,
+  registrationAdmission?: Admission,
+  logins: Logins = {},
   postageLabelProvider?: PostageLabelProvider,
 ) {
-  const pools = createPlatformApiPools({
+  const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
+    ...(urls.control ? { controlDatabaseUrl: urls.control } : {}),
     contextDatabaseUrls: urls,
     port: 6182,
   });
+  const { pendingRegistrationLocks, pendingRegistrationLockRefusal: _, ...pools } = runtimePools;
   const controlPool = control && pools[control];
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
-  const processorGateway = createFakePaymentProcessorGateway();
+  const processorGateway = stripe
+    ? createStripePaymentProcessorGateway({
+        secretKey: keys.secret,
+        publishableKey: keys.publishable,
+        webhookSecret: keys.webhook,
+        apiBaseUrl: stripe,
+      })
+    : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
   const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
@@ -97,11 +163,29 @@ export function composeTypeScriptApi(
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
-      moneyMovementGateway: createFakeMoneyMovementGateway(),
+      moneyMovementGateway: stripe
+        ? createStripeConnectMoneyMovementGateway({
+            secretKey: keys.secret,
+            webhookSecret: keys.webhook,
+            previousWebhookSecrets: [keys.webhookBefore],
+            apiBaseUrl: stripe,
+            accountsApi,
+          })
+        : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
-      socialLoginProviders: [createGoogleSocialLoginProvider(google)],
+      socialLoginProviders: [
+        createGoogleSocialLoginProvider(companies.google),
+        ...(logins.facebook ? [createFacebookSocialLoginProvider(companies.facebook)] : []),
+      ],
+      ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
+      registrationAdmission,
+      pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
+      offerLifecycleAdmission: createOfferLifecycleAdmission({
+        open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
+        ...(urls.control ? { db: pools.control } : {}),
+      }),
       ...(postageLabelProvider ? { postageLabelProvider } : {}),
     },
   });
@@ -119,7 +203,7 @@ export function composeTypeScriptApi(
   // Who watched a job has left a listener on a connection of the pools.
   const close = async () => {
     await runtimeLifecycle.stopAll();
-    await closePlatformApiPools(pools);
+    await closePlatformApiPools(runtimePools);
   };
   return { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore };
 }
@@ -134,12 +218,20 @@ export async function startTypeScriptApi(
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
   embeddingKey?: string,
+  stripe?: string,
+  accountsApi?: StripeConnectAccountsApi,
+  registrationAdmission?: Admission,
+  logins?: Logins,
   postageLabelProvider?: PostageLabelProvider,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
     embeddingKey,
+    stripe,
+    accountsApi,
+    registrationAdmission,
+    logins,
     postageLabelProvider,
   );
   // As `main.ts` does before it takes requests.
@@ -177,7 +269,11 @@ export async function startTypeScriptApi(
       }),
   });
   const server = await new Promise<ServerType>((resolve) => {
-    const listening = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, () => resolve(listening));
+    const own: Parameters<typeof serve>[0]["fetch"] = (request, env) => {
+      const { port } = listening.address() as AddressInfo;
+      return answering.run(port, () => app.fetch(request, env));
+    };
+    const listening = serve({ fetch: own, hostname: "127.0.0.1", port: 0 }, () => resolve(listening));
   });
   return {
     port: (server.address() as AddressInfo).port,
@@ -257,8 +353,12 @@ export async function nativeHosts(
   for (const { file, html } of widgets) await writeFile(join(built, file), html);
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+  // A host that is told it is in production trusts no CA of a development stack, only one where a CI runner has it.
+  const ca = join(dir, "digitalocean-managed-postgres-ca.pem");
+  await copyFile(certificates.caA, ca);
   const collector = await startCollector();
-  const addresses = databases.nativeUrls(proxy.port, certificates.caA);
+  const standIn = await startCompanies();
+  const addresses = databases.nativeUrls(proxy.port, ca);
   const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
     const port = await freePort();
@@ -274,17 +374,28 @@ export async function nativeHosts(
         RUST_LOG: "info",
         DEPLOYMENT_ENVIRONMENT: "test",
         OTEL_EXPORTER_OTLP_ENDPOINT: collector.url,
-        CHASE_SETS_DEV_POSTGRES_CA: certificates.caA,
+        CHASE_SETS_DEV_POSTGRES_CA: ca,
+        GITHUB_ACTIONS: "true",
+        RUNNER_TEMP: dir,
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
-        GOOGLE_SOCIAL_LOGIN_CLIENT_ID: google.clientId,
+        GOOGLE_SOCIAL_LOGIN_CLIENT_ID: companies.google.clientId,
+        GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET: companies.google.clientSecret,
+        NATIVE_SOCIAL_LOGIN_BASE_URL: standIn.url,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         CHASE_SETS_CHECKOUT_CLOSED: "false",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
-        // It has to be told this. Others go by what the TypeScript API was told: nothing.
-        ...(contexts.split(",").includes("realtime") ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" } : {}),
+        // As the TypeScript API has it unless it is told otherwise.
+        REGISTRATION_ADMISSION_MODE: "invitation",
+        ...consentSettings,
+        // The TypeScript API has one of its own where it is told none.
+        PLATFORM_INTERNAL_AUTH_SECRET: resolvePlatformInternalAuthSecret(),
+        // These have to be told this. Others go by what the TypeScript API was told: nothing.
+        ...(["auth", "realtime"].some((context) => contexts.split(",").includes(context))
+          ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" }
+          : {}),
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
         DISCOVERY_QUERY_EMBEDDING_STAND_IN: voyage.address,
         DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS: String(embeddingWaitMs),
@@ -337,6 +448,7 @@ export async function nativeHosts(
     close: async () => {
       for (const host of [...running]) await host.stop("SIGKILL");
       await collector.close();
+      await standIn.close();
       await proxy.close();
       await rm(dir, { recursive: true, force: true });
     },

@@ -1,0 +1,139 @@
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { sides, type Side } from "./databases";
+
+/** The keys both hosts are given. Nobody ever gave them out, and they are sent to this machine only. */
+export const keys = {
+  secret: "sk_test_parity",
+  publishable: "pk_test_parity",
+  webhook: "whsec_parity",
+  webhookBefore: "whsec_parity_before",
+} as const;
+
+/** What Stripe says to one request. */
+export type Reply = Readonly<{
+  /** 200 unless it is said. */
+  status?: number;
+  /** Text goes as it is, anything else as JSON. */
+  body?: unknown;
+  /** Milliseconds until it is said. */
+  after?: number;
+  /** The connection ends halfway through the body, or before anything is said. */
+  ends?: "early" | "unsaid";
+}>;
+
+/** One answer for everything, or what is said to a request for a path. */
+type Always = Reply | ((path: string) => Reply);
+
+type Asked = Readonly<{ method: string; path: string; headers: readonly string[]; body: string }>;
+
+/** What a client says of itself, of its connection and of its own trace. All else has to be the same. */
+const ofTheClient = new Set([
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "connection",
+  "host",
+  "sec-fetch-mode",
+  "traceparent",
+  "tracestate",
+  "user-agent",
+]);
+
+async function standIn() {
+  const asked: Asked[] = [];
+  let next: Reply[] = [];
+  let always: Always | undefined;
+  const say = (response: ServerResponse, { status = 200, body = "", ends }: Reply) => {
+    if (ends === "unsaid") return response.destroy();
+    const text = typeof body === "string" ? body : JSON.stringify(body);
+    const more = ends === "early" ? 10 : 0;
+    response.writeHead(status, {
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(text) + more),
+    });
+    if (more === 0) return response.end(text);
+    return response.write(text, () => response.destroy());
+  };
+  const server: Server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const headers: string[] = [];
+      for (let at = 0; at < request.rawHeaders.length; at += 2) {
+        const name = request.rawHeaders[at]!.toLowerCase();
+        if (!ofTheClient.has(name)) headers.push(`${name}: ${request.rawHeaders[at + 1]}`);
+      }
+      asked.push({
+        method: request.method ?? "",
+        path: request.url ?? "",
+        headers: headers.sort(),
+        body: Buffer.concat(chunks).toString("latin1"),
+      });
+      const usual = typeof always === "function" ? always(request.url ?? "") : always;
+      const reply = next.shift() ?? usual ?? { ends: "unsaid" };
+      if (reply.after === undefined) say(response, reply);
+      else setTimeout(() => say(response, reply), reply.after);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    asked,
+    answers: (replies: readonly Reply[], then?: Always) => {
+      asked.length = 0;
+      next = [...replies];
+      always = then;
+    },
+    close: async () => {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    },
+  };
+}
+
+export type StripeStandIns = Readonly<{
+  urls: Readonly<Record<Side, string>>;
+  /** What tells the native host of its account. */
+  settings: Readonly<Record<string, string>>;
+  /** What each side is told, in this order, and what it is told after that. Forgets what was asked before. */
+  answers: (replies: readonly Reply[], then?: Always) => void;
+  /** What each side asked since then. */
+  asked: () => Readonly<Record<Side, readonly Asked[]>>;
+  /** Where the two sides asked something else, or not so many times. */
+  difference: (times?: number) => string | null;
+  close: () => Promise<void>;
+}>;
+
+/** Stands in for Stripe on this machine, for each side alone, and keeps every request to the byte. */
+export async function startStripe(): Promise<StripeStandIns> {
+  const [typescript, native] = await Promise.all(sides.map(standIn));
+  const both = { typescript: typescript!, native: native! };
+  const asked = () => ({ typescript: both.typescript.asked, native: both.native.asked });
+  return {
+    urls: { typescript: both.typescript.url, native: both.native.url },
+    settings: {
+      NATIVE_STRIPE_SECRET_KEY: keys.secret,
+      NATIVE_STRIPE_API_BASE_URL: both.native.url,
+      STRIPE_PUBLISHABLE_KEY: keys.publishable,
+      STRIPE_CONNECT_WEBHOOK_SECRET: keys.webhook,
+      STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS: keys.webhookBefore,
+    },
+    answers: (replies, then) => {
+      for (const side of sides) both[side].answers(replies, then);
+    },
+    asked,
+    difference: (times) => {
+      const { typescript: one, native: other } = asked();
+      if (one.length !== other.length || (times !== undefined && one.length !== times))
+        return `asked Stripe ${one.length} and ${other.length} times${times === undefined ? "" : `, not ${times}`}`;
+      const at = one.findIndex((request, n) => JSON.stringify(request) !== JSON.stringify(other[n]));
+      return at < 0 ? null : `asked Stripe ${JSON.stringify(one[at])} and ${JSON.stringify(other[at])}`;
+    },
+    close: async () => {
+      for (const side of sides) await both[side].close();
+    },
+  };
+}

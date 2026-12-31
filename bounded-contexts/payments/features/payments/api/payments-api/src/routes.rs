@@ -3,6 +3,7 @@
 
 use crate::{
     NAME,
+    availability::{self, Rules},
     checkout::Checkout,
     chosen, fees, funding,
     methods::{self, View},
@@ -16,6 +17,7 @@ use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
+use chase_sets_stripe::Stripe;
 use http::Method;
 use std::sync::Arc;
 
@@ -33,15 +35,21 @@ const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
 const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/default";
 
-/// A read of a payment that also asks the provider how it stands.
-pub(crate) const ASKS_PROVIDER: Asked = Asked::Query("readProcessorStatus", "1");
+/// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
+/// leaves it to the TypeScript API otherwise.
+pub const ASKED_OF_STRIPE: Relayed = Relayed {
+    method: Method::GET,
+    path: PAYMENT,
+    asked: Some(Asked::Query("readProcessorStatus", "1")),
+};
 
 /// Whether an account can add to its balance now.
-pub(crate) const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
+const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
 
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 const TERMS: &str = "commercial-terms";
 const SETTLEMENT: &str = "settlement";
+const IDENTITY: &str = "identity";
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -69,6 +77,13 @@ const fn of_fundings(path: &'static str) -> Rule {
             forbidden: None,
         },
         waits: Waits::All,
+    }
+}
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
     }
 }
 
@@ -114,6 +129,7 @@ pub static CONTEXT: Context = Context {
             ),
             read(TIMELINE, BUYER_OR_GUEST, Waits::All),
             of_fundings(FUNDINGS),
+            of_fundings(AVAILABILITY),
             of_fundings(FUNDING),
             // It looks at what is there, and waits for nothing.
             Rule {
@@ -124,19 +140,7 @@ pub static CONTEXT: Context = Context {
                 waits: Waits::None,
             },
         ],
-        relayed: &[
-            Relayed {
-                method: Method::GET,
-                path: PAYMENT,
-                asked: Some(ASKS_PROVIDER),
-            },
-            // It needs settings of Settlement's and of wallet funding that this host is not given.
-            Relayed {
-                method: Method::GET,
-                path: AVAILABILITY,
-                asked: None,
-            },
-        ],
+        relayed: &[ASKED_OF_STRIPE],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "payments-payment-projection": "payments" "v1";
@@ -153,32 +157,22 @@ pub static CONTEXT: Context = Context {
             "payments-support-refund-effect": "fulfillment" "v1", "platform-operations" "v1";
         },
     },
-    reads: &[TERMS, SETTLEMENT],
+    reads: &[TERMS, SETTLEMENT, IDENTITY],
     settings: &[
         Setting {
             name: PUBLISHABLE_KEY,
             is_needed: true,
         },
-        Setting {
-            name: PHOTO_BASE,
-            is_needed: false,
-        },
-        Setting {
-            name: PHOTO_STORAGE,
-            is_needed: false,
-        },
-        Setting {
-            name: ENVIRONMENT,
-            is_needed: false,
-        },
-        Setting {
-            name: CATALOG_BASE,
-            is_needed: false,
-        },
-        Setting {
-            name: PROFILE,
-            is_needed: false,
-        },
+        optional(PHOTO_BASE),
+        optional(PHOTO_STORAGE),
+        optional(ENVIRONMENT),
+        optional(CATALOG_BASE),
+        optional(PROFILE),
+        optional(availability::RUNTIME),
+        optional(availability::PREPAID),
+        optional(availability::APPROVED),
+        optional(availability::REFERENCE),
+        optional(availability::ACCOUNTS),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -187,6 +181,8 @@ struct Routes {
     payments: Pool,
     terms: Pool,
     settlement: Pool,
+    identity: Pool,
+    funding: Rules,
     photos: Option<Base>,
     publishable_key: Option<String>,
 }
@@ -197,6 +193,8 @@ impl Routes {
             payments: hosted.database(NAME),
             terms: hosted.database(TERMS),
             settlement: hosted.database(SETTLEMENT),
+            identity: hosted.database(IDENTITY),
+            funding: Rules::of(|name| hosted.setting(name), ENVIRONMENT),
             photos: Base::configured(|name| hosted.setting(name)),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
         }
@@ -243,13 +241,23 @@ impl Routes {
             START => payments::start(db, account, call.params.get("sessionId")).await,
             FEES => fees::policy(&self.terms).await,
             METHODS => methods::list(db, account, View::Management).await,
-            PAYMENT => payments::single(db, self.publishable_key.as_deref(), account, id).await,
+            PAYMENT => {
+                let asks = call.query.get("readProcessorStatus") == Some("1");
+                let stripe = asks.then(stripe).transpose()?;
+                payments::single(db, stripe, self.publishable_key.as_deref(), account, id).await
+            }
             TIMELINE => payments::timeline(db, account, id).await,
             FUNDINGS => funding::list(db, account).await,
+            AVAILABILITY => availability::read(db, &self.identity, &self.funding, account).await,
             FUNDING => funding::single(db, account, call.params.get("fundingId")).await,
             _ => Err(unhandled()),
         }
     }
+}
+
+/// The account a request that asks Stripe is here for.
+fn stripe() -> Result<&'static Stripe, Failed> {
+    chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
 }
 
 fn unhandled() -> Failed {
@@ -274,6 +282,17 @@ mod tests {
         query: &str,
         body: &'static str,
     ) -> Result<Answer, Failed> {
+        let settings = HashMap::from([(availability::PREPAID, "true".to_owned())]);
+        with(settings, rule, path, query, body).await
+    }
+
+    async fn with(
+        settings: HashMap<&'static str, String>,
+        rule: &'static Rule,
+        path: &str,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -282,8 +301,8 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([NAME, TERMS, SETTLEMENT].map(|name| (name, pool.clone()))),
-            HashMap::new(),
+            HashMap::from([NAME, TERMS, SETTLEMENT, IDENTITY].map(|name| (name, pool.clone()))),
+            settings,
             Arc::new(Limits::new(pool)),
         );
         let caller = Caller {
@@ -318,6 +337,15 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             assert!(told.is_err(), "{}", rule.path);
         }
+    }
+
+    #[tokio::test]
+    async fn no_money_is_added_while_nobody_holds_it() {
+        let told = with(HashMap::new(), rule(AVAILABILITY), AVAILABILITY, "", "").await;
+        assert_eq!(
+            told.unwrap().body.to_string(),
+            r#"{"available":false,"reason":"funding_prepaid_balance_off"}"#
+        );
     }
 
     fn rule(path: &str) -> &'static Rule {

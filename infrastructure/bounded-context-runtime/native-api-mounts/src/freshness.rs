@@ -199,6 +199,55 @@ pub async fn wait(
     waited
 }
 
+/// Whether a projection has applied what a request's receipt names of one of its sources: for a change that reads
+/// one and has an answer of its own where that is behind. It waits as long as `waitForProjectionFreshness` where nobody
+/// says otherwise. A checkpoint that cannot be read is behind.
+pub async fn has_caught_up(db: &Pool, headers: &HeaderMap, of: &Subscription) -> bool {
+    let receipt = crate::text_of(headers, READ_AFTER_WRITE);
+    let sources = receipt.and_then(|text| sources(&text, now_ms()));
+    let mut wanted = sources.unwrap_or_default();
+    wanted.retain(|one| one.context == of.source);
+    if wanted.is_empty() {
+        return true;
+    }
+    let has_read = |statuses: &Statuses| {
+        let status = statuses.of(of.checkpoint);
+        wanted.iter().all(|one| status.has_reached(&one.position))
+    };
+    in_time(db, &[of.checkpoint], has_read).await
+}
+
+/// The same of all these checkpoints, each of which has to reach one position: for a page that comes next and
+/// reads what was just stored.
+pub async fn have_reached(db: &Pool, checkpoints: &[&str], position: i64) -> bool {
+    let position = position.to_string();
+    let have_read = |statuses: &Statuses| {
+        let mut each = checkpoints.iter();
+        each.all(|one| statuses.of(one).has_reached(&position))
+    };
+    in_time(db, checkpoints, have_read).await
+}
+
+/// `waitForProjectionFreshness` where nobody says how long.
+async fn in_time(db: &Pool, checkpoints: &[&str], is_so: impl Fn(&Statuses) -> bool) -> bool {
+    const TIMEOUT: Duration = Duration::from_millis(2_500);
+    const POLL: Duration = Duration::from_millis(75);
+    let started = Instant::now();
+    loop {
+        let Ok(statuses) = read(db, checkpoints).await else {
+            return false;
+        };
+        if is_so(&statuses) {
+            return true;
+        }
+        let left = TIMEOUT.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        tokio::time::sleep(POLL.min(left)).await;
+    }
+}
+
 async fn until_fresh(
     mount: &Mount,
     rule: &Rule,
@@ -772,6 +821,14 @@ mod tests {
                 NOTHING
             );
         }
+        // A change that asks for itself asks about the source it names alone.
+        let db = &hosted.database("lists");
+        let [lists, pricing] = MOUNT.projections[0].subscriptions else {
+            unreachable!("one of each source");
+        };
+        assert!(has_caught_up(db, &HeaderMap::new(), lists).await);
+        assert!(has_caught_up(db, &headers, pricing).await);
+        assert!(!has_caught_up(db, &headers, lists).await);
         let waited = wait(&MOUNT, &read, &headers, &hosted, patience).await;
         assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
         assert_eq!((waited.has_looked, waited.handled), (true, None));

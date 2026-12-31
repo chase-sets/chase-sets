@@ -6,31 +6,39 @@ use chase_sets_event_store::{DbError, Session, Type};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 
-const READINESS: &str = concat!(
-    "SELECT ",
-    object!(
-        account_id,
-        status,
-        missing_requirements,
-        advisory_requirements,
-        disabled_reason,
-        requirements_deadline time,
-        provider_reference,
-        contact_email,
-        onboarding_status,
-        transfer_capability_status,
-        payout_capability_status,
-        payout_destination_status,
-        payout_destination_fingerprint,
-        payout_destination_changed_at time,
-        payout_account_dashboard,
-        losses_collector,
-        fees_collector,
-        requirements_collector,
-        updated_at time,
-    ),
-    " FROM settlement_payout_readiness_pages WHERE account_id = $1"
-);
+macro_rules! page {
+    ($filter:literal) => {
+        concat!(
+            "SELECT ",
+            object!(
+                account_id,
+                status,
+                missing_requirements,
+                advisory_requirements,
+                disabled_reason,
+                requirements_deadline time,
+                provider_reference,
+                contact_email,
+                onboarding_status,
+                transfer_capability_status,
+                payout_capability_status,
+                payout_destination_status,
+                payout_destination_fingerprint,
+                payout_destination_changed_at time,
+                payout_account_dashboard,
+                losses_collector,
+                fees_collector,
+                requirements_collector,
+                updated_at time,
+            ),
+            " FROM settlement_payout_readiness_pages WHERE ",
+            $filter
+        )
+    };
+}
+
+const READINESS: &str = page!("account_id = $1");
+const OF_PROVIDER_ACCOUNT: &str = page!("provider_reference = $1");
 
 /// What each status can be. The first stands for any other word.
 const WORDS: [(&str, &[&str]); 9] = [
@@ -69,8 +77,56 @@ pub async fn read(db: &mut Session, account: &str) -> Result<Readiness, DbError>
     Ok(page.map_or_else(|| Readiness::none(account), Readiness::of))
 }
 
+/// `getPayoutReadinessByProviderReference`
+pub async fn of_provider_account(
+    db: &mut Session,
+    reference: &str,
+) -> Result<Option<Readiness>, DbError> {
+    let page = one(db, OF_PROVIDER_ACCOUNT, &[(&reference, Type::TEXT)]).await?;
+    Ok(page.map(Readiness::of))
+}
+
+/// The stream of an account's own setup.
+pub fn stream(account: &str) -> String {
+    format!("settlement.payout-readiness-{account}")
+}
+
 impl Readiness {
-    fn of(mut page: Value) -> Self {
+    /// What the last event of its stream says of an account, as its page.
+    pub fn recorded(account: &str, fact: &Value) -> Self {
+        let mut page = json!({ "account_id": account });
+        for (name, of) in [
+            ("status", "status"),
+            ("missing_requirements", "missingRequirements"),
+            ("advisory_requirements", "advisoryRequirements"),
+            ("disabled_reason", "disabledReason"),
+            ("requirements_deadline", "requirementsDeadline"),
+            ("provider_reference", "providerReference"),
+            ("contact_email", "contactEmail"),
+            ("onboarding_status", "onboardingStatus"),
+            ("transfer_capability_status", "transferCapabilityStatus"),
+            ("payout_capability_status", "payoutCapabilityStatus"),
+            ("payout_destination_status", "payoutDestinationStatus"),
+            (
+                "payout_destination_fingerprint",
+                "payoutDestinationFingerprint",
+            ),
+            (
+                "payout_destination_changed_at",
+                "payoutDestinationChangedAt",
+            ),
+            ("payout_account_dashboard", "payoutAccountDashboard"),
+            ("losses_collector", "lossesCollector"),
+            ("fees_collector", "feesCollector"),
+            ("requirements_collector", "requirementsCollector"),
+            ("updated_at", "recordedAt"),
+        ] {
+            page[name] = fact[of].clone();
+        }
+        Self::of(page)
+    }
+
+    pub fn of(mut page: Value) -> Self {
         for (name, words) in WORDS {
             let known = page[name]
                 .as_str()
@@ -142,6 +198,31 @@ impl Readiness {
         !self.text("provider_reference").is_empty()
     }
 
+    /// The account at Stripe, without the space around it.
+    pub fn provider_account(&self) -> Option<&str> {
+        let reference = js::trim(self.text("provider_reference"));
+        (!reference.is_empty()).then_some(reference)
+    }
+
+    /// `payoutReadinessIsStale`: Stripe was not asked for more than thirty days.
+    pub fn is_stale(&self, now: i64) -> Result<bool, DbError> {
+        Ok(self.age(now)?.is_some_and(|age| age > 30 * DAY))
+    }
+
+    /// `payoutReadinessStalenessIsOnlySetupBlocker`
+    pub fn is_only_stale(&self, now: i64) -> Result<bool, DbError> {
+        let is_whole =
+            self.is_ready() && self.has_provider_account() && !self.has_missing_requirements();
+        Ok(is_whole && self.is_stale(now)?)
+    }
+
+    /// `payoutDestinationCoolingWindowEndsAt`: where payouts go was changed within a day.
+    pub fn is_cooling(&self, now: i64) -> Result<bool, DbError> {
+        let changed_at = self.0["payout_destination_changed_at"].as_str();
+        let changed_at = changed_at.map(seconds).transpose()?;
+        Ok(changed_at.is_some_and(|at| now < at + DAY))
+    }
+
     pub fn has_missing_requirements(&self) -> bool {
         self.requirements("missing_requirements").next().is_some()
     }
@@ -201,7 +282,7 @@ impl Readiness {
         told.extend(self.decision());
         told.extend(fields(json!({
             "setup_blocked": !self.is_ready() || !self.has_provider_account(),
-            "setup_stale": self.age(now)?.is_some_and(|age| age > 30 * DAY),
+            "setup_stale": self.is_stale(now)?,
             "setup_stale_after_days": 30,
         })));
         Ok(told.into())

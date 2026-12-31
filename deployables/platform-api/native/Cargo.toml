@@ -34,6 +34,7 @@ chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context
 chase-sets-public-presence-api = { path = "../../../bounded-contexts/public-presence/support/runtime-support/public-presence-api" }
 chase-sets-realtime-lease = { path = "../../../infrastructure/platform-runtime/native-realtime-lease", features = ["tokio-host"] }
 chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/features/payouts/api/settlement-api" }
+chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.
 corten = { git = "https://github.com/corten-run/corten", rev = "60b9ea013ff8eb736268950fcb4b6776ce5aeced", package = "corten-run", features = ["json"] }
@@ -60,4 +61,14 @@ tokio = { version = "1", features = ["test-util"] }
 opt-level = 3
 
 [profile.dev.package.sha2]
+opt-level = 3
+
+# A password takes 32 MiB and a good part of a second without this.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
 opt-level = 3

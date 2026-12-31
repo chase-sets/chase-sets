@@ -1572,7 +1572,7 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
               name: "The First Chapter Booster Box",
               setId: "1",
               setName: "The First Chapter",
-              sealedProductForm: "sealed-product",
+              sealedProductForm: "booster-box",
               tcg: "lorcana",
               productLineName: "Disney Lorcana",
             },

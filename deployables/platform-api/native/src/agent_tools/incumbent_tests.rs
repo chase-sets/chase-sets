@@ -110,7 +110,7 @@ fn the_typescript_is_the_one_this_follows() {
         (PROTOCOL.replace('\r', ""), 0x9dcb_262b_6bbb_c4b0),
         (
             function(AUTHORITY, "createIdentityOperatorAuthority("),
-            0xcde6_1bc2_8eda_af99,
+            0xa967_b2da_2f85_6875,
         ),
         (
             part(MAIN, "const readWidgetHtml = ", "\n  );\n"),
