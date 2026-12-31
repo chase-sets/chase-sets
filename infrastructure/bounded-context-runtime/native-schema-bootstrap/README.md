@@ -61,4 +61,6 @@ bootstraps on databases of a disposable PostgreSQL and compares every object and
 each other, after being stopped and killed at several places, at the same time, and with others in the way. It is skipped
 unless the `PLATFORM_API_NATIVE_PARITY_*` variables name such a server and the example `schema_bootstrap_parity`.
 
-It does not compare a database that an older release left with migrations still to come.
+With `PLATFORM_API_NATIVE_PARITY_OLDER` naming a directory where an older commit is checked out and installed, it also lets
+that commit's own bootstrap make and seed the databases, and brings two copies of them to the present schema, one with each
+bootstrap. The seeds are those for a developer's machine, so tables that no seed fills are compared empty.
