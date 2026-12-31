@@ -8,7 +8,7 @@
     "src/health.rs": "9b852ce6d2c1bd5e94bae363477e0d643c70d9e596b96f0fa79bd054bebc57f5",
     "src/lib.rs": "23518843fb2fd630868220082a26bc964ff9031e536958438174d3e33c4f84d7",
     "src/liveness.rs": "e0a4a514107218debbd5066f6b4bce6a1b0378fb8a7d4115739843c60a2439ae",
-    "src/postgres.rs": "2aadc3b2681a6ca6486cf37d543afefe26ff47d21f1541ebe20bed10247452fc",
+    "src/postgres.rs": "6de67692f62a06f4a02d9c9a63965c450fa0113451a7f54d30da01d7139369bb",
     "src/postgres/drift.rs": "b9c00f8880e6a7fea637ea0a41770cc016bf31162ca08745a78fbc87bc0b4e1a",
     "src/tests.rs": "08fd4211aa560570ecc7fd8fa5859f2dd571937f92fccbbbbaa4edc83904d575"
   }

@@ -30,6 +30,13 @@ export const channels: Subject = {
       "INSERT ON channel_order_history",
       "SELECT, INSERT ON channel_order_history_revisions",
       "SELECT, INSERT, UPDATE ON channel_order_history_files, channel_tcgplayer_seller_binding_accounts",
+      // What they answer to what waits, by the health policy in force, whose table the answer locks.
+      "INSERT, UPDATE ON channel_connection_health, channel_connection_attention",
+      "SELECT, UPDATE ON platform_policy_documents",
+      "SELECT ON channel_health_observations, platform_policy_document_history",
+      // The grants that end before a connection changes.
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
       "SELECT ON channel_fulfillment_orders, channel_order_lines, channels_ebay_order_lines",
       "SELECT ON channels_ebay_listing_looks, channels_ebay_sale_links",
       `SELECT ON channel_connection_health, channel_connection_attention, channel_live_export_operations,
@@ -50,6 +57,10 @@ export const channels: Subject = {
       `SELECT ON fulfillment_channel_fulfillment_record_tenant_resolutions, fulfillment_postage_label_operations`,
     ],
     inventory: ["SELECT ON event_store_events, inventory_holds"],
+    marketplace: [
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
+    ],
     ordering: ["SELECT ON ordering_order_line_pages, ordering_order_pages"],
     settlement: [
       `SELECT ON settlement_ledger_entry_pages, settlement_marketplace_label_postage,

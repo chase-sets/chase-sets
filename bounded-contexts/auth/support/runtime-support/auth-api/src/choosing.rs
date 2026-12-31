@@ -1,7 +1,7 @@
 //! Choosing the account to sign in for: `support/api-support/account-selection-routes.ts`.
 
 use crate::{
-    changes::{Changes, Ended, Evidence},
+    changes::{Changes, Ended, Evidence, USE_UP},
     destinations::Destination,
     passwords, secrets,
     starting::{Given, Lifetimes, Proven, is_unavailable},
@@ -10,6 +10,7 @@ use chase_sets_api_mounts::{
     Answer, Failed, coerce,
     rows::{self, Bind},
 };
+use chase_sets_event_store::Type;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -26,14 +27,11 @@ pub const ROLES: [(&str, &str); 5] = [
 ];
 pub const ANY_ROLE: &str = "Member";
 
-const LOOK: &str = "SELECT user_id, authentication_method, admin_destination \
+/// `getAccountSelectionTokenByHash`. `created_at` to the millisecond, as Node reads it.
+const LOOK: &str = "SELECT user_id, authentication_method, admin_destination, \
+        date_trunc('milliseconds', created_at)::text AS since \
     FROM identity_account_selection_tokens \
     WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()";
-/// Whoever is first uses it up. `created_at` to the millisecond, as Node reads it.
-const USE_UP: &str = "UPDATE identity_account_selection_tokens SET consumed_at = now() \
-    WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now() \
-    RETURNING user_id, authentication_method, admin_destination, \
-        date_trunc('milliseconds', created_at)::text AS since";
 /// `listAccountSelectionMemberships`
 const CHOICES: &str = "SELECT memberships.account_id AS \"accountId\", \
         COALESCE(NULLIF(TRIM(accounts.display_name), ''), accounts.name) AS \"accountName\", \
@@ -52,9 +50,8 @@ struct Waiting {
 }
 
 impl Waiting {
-    async fn find(changes: &Changes<'_>, sql: &str, token: &str) -> Result<Option<Self>, Failed> {
-        let hash = secrets::hashed(token);
-        let found = rows::all(changes.db, sql, &[Bind::Text(&hash)]).await?;
+    async fn find(changes: &Changes<'_>, hash: &str) -> Result<Option<Self>, Failed> {
+        let found = rows::all(changes.db, LOOK, &[Bind::Text(hash)]).await?;
         let read = |mut row: Map<String, Value>| {
             let mut text = |name: &str| match row.remove(name) {
                 Some(Value::String(text)) => Some(text),
@@ -100,7 +97,8 @@ fn named(body: &Value) -> Result<String, Failed> {
 
 /// The accounts to choose from. The token stays as it is.
 pub async fn choices(changes: &Changes<'_>, body: &Value) -> Result<Answer, Ended> {
-    let Some(waiting) = Waiting::find(changes, LOOK, &named(body)?).await? else {
+    let hash = secrets::hashed(&named(body)?);
+    let Some(waiting) = Waiting::find(changes, &hash).await? else {
         return Ok(over());
     };
     let user = &waiting.user;
@@ -127,13 +125,15 @@ fn called(role: &str) -> &'static str {
     known.map_or(ANY_ROLE, |(_, name)| name)
 }
 
-/// Signs in for the account they chose. The token is used up by the first who has it, whatever comes of it.
+/// Signs in for the account they chose. The token is used up together with what they are given for it, so a refused
+/// choice leaves it as it was, and one that ended meanwhile leads to nothing.
 pub async fn complete(
     changes: &Changes<'_>,
     lifetimes: Lifetimes,
     body: &Value,
 ) -> Result<Answer, Ended> {
-    let Some(waiting) = Waiting::find(changes, USE_UP, &named(body)?).await? else {
+    let hash = secrets::hashed(&named(body)?);
+    let Some(waiting) = Waiting::find(changes, &hash).await? else {
         return Ok(over());
     };
     let account = body["accountId"].as_str();
@@ -149,6 +149,7 @@ pub async fn complete(
         evidence: Evidence {
             user: &waiting.user,
             since: waiting.since.as_deref(),
+            selection: Some(&hash),
             settles: false,
         },
         method: &waiting.method,
@@ -168,7 +169,10 @@ pub async fn complete(
 
 /// Uses up a token nobody was given yet.
 pub async fn take_back(changes: &Changes<'_>, token: &str) -> Result<(), Failed> {
-    Waiting::find(changes, USE_UP, token).await.map(drop)
+    let hash = secrets::hashed(token);
+    let mut session = changes.db.session().await?;
+    session.execute(USE_UP, &[(&hash as _, Type::TEXT)]).await?;
+    Ok(())
 }
 
 #[cfg(test)]

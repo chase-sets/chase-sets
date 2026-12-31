@@ -98,7 +98,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "  async function processNextCommitBatchWorkUnit",
             "  async function processNextCreateBatchWorkUnit",
-            0x590a_8db9_f466_eaf8,
+            0x162a_4569_51d3_837c,
         ),
         (
             SHADOW,

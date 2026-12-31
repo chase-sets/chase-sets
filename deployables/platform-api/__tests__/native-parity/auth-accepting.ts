@@ -312,11 +312,9 @@ export async function refusedAccepting(bench: Bench) {
     await refused(bench, `${name}, asked`, 503, `"ambiguous"`, send(bench, asksWhat, raw(body, {})));
   }
   await refused(bench, "null without a key", 500, failed, post(bench, path, "null"));
-  // The other side still takes one without an attempt, of whose end nobody could be told.
   const { invitationId, token } = await invite(bench);
   const without = post(bench, path, { invitationId, token, password: secret });
-  const { text } = await compare.alone("without an attempt", "native", without, "front", 400);
-  compare.note("without an attempt", text.includes(invalid) ? null : `is ${text.slice(0, 200)}`);
+  for (const door of doors) await refused(bench, `without an attempt, ${door}`, 400, invalid, without, door);
   const large = accept(bench, like({ label: "x".repeat(65_536) }))("native");
   await compare.alone("an attempt, too large", "native", large, "front", 413);
 

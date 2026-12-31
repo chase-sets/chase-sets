@@ -12,6 +12,7 @@ use crate::{
 use chase_sets_catalog_admin_item_runner::history::FieldValue;
 use chase_sets_catalog_authoring_jobs_runner::item::State;
 use chase_sets_catalog_product_selection::Selected;
+use chase_sets_owner_writes::predicate;
 use chase_sets_projection_runner::js;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -513,6 +514,17 @@ pub enum Command {
 }
 
 impl Command {
+    /// What others may have decided on that this changes: `ownerPredicates` of
+    /// `createCatalogAuthoringPersistence`.
+    pub fn closes(&self, item: &str) -> Option<String> {
+        match self {
+            Self::AddCategory(category) | Self::TakeCategory(category) => {
+                Some(predicate("repricing-catalog-category", &[item, category]))
+            }
+            _ => None,
+        }
+    }
+
     /// `decideCatalogItem`. None when there is nothing to change.
     pub fn decide(self, now: Option<&Item>) -> Result<Option<Event>, Refused> {
         if let Self::Create(id, about) = self {
@@ -906,6 +918,18 @@ mod tests {
             life.refuses(take("ctg_b")),
             "Item does not belong to that category."
         );
+    }
+
+    #[test]
+    fn what_an_item_is_in_may_have_been_decided_on() {
+        let key = r#"predicate:["repricing-catalog-category","cat_1","ctg_a"]"#;
+        for command in [
+            Command::AddCategory("ctg_a".into()),
+            Command::TakeCategory("ctg_a".into()),
+        ] {
+            assert_eq!(command.closes("cat_1").as_deref(), Some(key));
+        }
+        assert_eq!(Command::Archive.closes("cat_1"), None);
     }
 
     #[test]

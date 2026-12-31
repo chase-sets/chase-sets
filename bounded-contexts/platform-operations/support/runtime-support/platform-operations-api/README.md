@@ -216,10 +216,9 @@ Of a change:
     rules.
 26. A return is delivered at `deliveredAt`, or now where the body has no text there. The refund is due 120 hours
     later. The `reason` of the other steps is made a text as JavaScript makes one.
-27. `escalate-overdue` looks at the first 100 requests of the queue, or at `limit` of them, 1 to 250, and takes
-    to support what is late and not there yet. The first one that the rules refuse ends it with 400, and one
-    that somebody else changed meanwhile with 409. Those before it stay with support. A `limit` that is no
-    whole number is 500, as in the TypeScript.
+27. `escalate-overdue` looks at the first 100 late requests without an end, or at `limit` of them, 1 to 250, and
+    takes to support what is not there yet. One that ended or was changed after its page was read counts as
+    skipped, and the rest go on. A `limit` that is no whole number is 500, as in the TypeScript.
 28. A body of support's that is no JSON is 500 for `/escalate` and `/cancel`, and says nothing for the others.
     With half of a surrogate pair it is 500 for `/return-delivery` too, where the TypeScript answers 400. A
     text with a null character is 400 in words of this host. A stored event nobody writes, and a connection or

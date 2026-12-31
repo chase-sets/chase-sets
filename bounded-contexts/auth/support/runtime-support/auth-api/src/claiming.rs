@@ -172,6 +172,7 @@ pub async fn by_token(
         user: &user,
         since: Some(&since),
         settles: false,
+        selection: None,
     };
     let of = (guest.account.as_str(), evidence, "magic-link");
     let given = claim(changes, lifetimes, &identity, of).await?;
@@ -223,6 +224,7 @@ pub async fn by_passkey(
         user: &user,
         since: Some(&since),
         settles: false,
+        selection: None,
     };
     passkey_making::keep_first(changes, &identity, evidence, &new, body).await?;
     let of = (guest.account.as_str(), evidence, "passkey");
@@ -282,6 +284,7 @@ pub async fn by_link(
         user: &user,
         since: Some(&stands.since),
         settles: stands.has_ended,
+        selection: None,
     };
     let of = (account, evidence, "magic-link");
     let given = claim(changes, lifetimes, &identity, of).await?;

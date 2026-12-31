@@ -46,8 +46,12 @@ it("gives the native API host the events each TypeScript subscription handles", 
             // A reaction keeps to its checkpoint: what it appends comes after the receipt.
             if (group.handlerKind === "reaction") return [runner.checkpointKey, null] as const;
             expect(runner.eventTypes?.length, runner.checkpointKey).toBeGreaterThan(0);
+            // The conditions of `findPendingProjectionFreshness` that a subscription settles itself.
+            const isInline =
+              runner.inlineApply === true && runner.errorPolicy !== "global-strict" && group.sideEffectOnly !== true;
             const said = {
               projectionRevision: group.projectionRevision,
+              ...(isInline ? { inlineApply: true } : {}),
               eventTypes: [...runner.eventTypes!].sort(),
               streamPrefixes: runner.streamPrefixes ? [...runner.streamPrefixes] : null,
             };

@@ -432,6 +432,7 @@ async fn signed_in(
         user: &person.id,
         since,
         settles: has_ended,
+        selection: None,
     };
     if person.is_to_link {
         // Read before it is looked at: a link that a first proof overtakes is dated before that proof, which ends it.

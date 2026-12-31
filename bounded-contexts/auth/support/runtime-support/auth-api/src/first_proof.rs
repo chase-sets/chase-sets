@@ -183,7 +183,7 @@ async fn record(
 ) -> Result<Stored, Ended> {
     let mut session = transaction::begin(changes.db).await?;
     let done = async {
-        changes::hold_all(&mut session, user).await?;
+        changes::hold(&mut session, user).await?;
         let ids = json!(unconfirmed.map_or(&[][..], Vec::as_slice)).to_string();
         let of = [
             (&user as _, Type::TEXT),

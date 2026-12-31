@@ -13,7 +13,7 @@ pub fn response(answer: Answer) -> Response {
 }
 
 /// The same, with what `body` makes of the text.
-pub fn response_of(answer: Answer, body: impl FnOnce(String) -> Body) -> Response {
+pub fn response_of(mut answer: Answer, body: impl FnOnce(String) -> Body) -> Response {
     if answer.is_empty() {
         let mut response = Response::new(Body::empty());
         *response.status_mut() = answer.status;
@@ -22,7 +22,9 @@ pub fn response_of(answer: Answer, body: impl FnOnce(String) -> Body) -> Respons
         }
         return response;
     }
-    let text = js::stringify(&answer.body);
+    let text = answer
+        .take_written()
+        .unwrap_or_else(|| js::stringify(&answer.body));
     drop(answer.body);
     let mut response = Response::new(body(text));
     *response.status_mut() = answer.status;

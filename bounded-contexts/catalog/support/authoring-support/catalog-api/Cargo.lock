@@ -126,6 +126,7 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
@@ -186,6 +187,7 @@ dependencies = [
  "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-set-keys",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "http",
@@ -301,6 +303,18 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "url",
+]
+
+[[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]

@@ -162,7 +162,7 @@ describeDb("channel-allocation-change-fan-out / channel-allocation-sale-fan-out"
     ]);
   });
 
-  it("persists the allocation fact before reaction-first reconciliation drains", async () => {
+  it("waits for the allocation fact when the reaction hears of the allocation first", async () => {
     const services = createTestChannelServices();
     const inventoryServices = inventoryModule.createServices(pools.inventory, {});
     await createTargetItem(createPostgresEventStore({ pool: pools.inventory }));
@@ -174,47 +174,40 @@ describeDb("channel-allocation-change-fan-out / channel-allocation-sale-fan-out"
       quantity: 10,
     });
 
-    const subscriptions = subscriptionsFor(services);
-    const runners = createRunners(subscriptions);
+    const runners = createRunners(subscriptionsFor(services));
+    await drainAllocationPipeline(runners);
     await setAllocation(inventoryServices.channelStockAllocations, 0, [
       { channelConnectionId: "connection-a", units: 2 },
       { channelConnectionId: "connection-b", units: 4 },
     ]);
 
-    await drain(runners.inventoryReaction);
-    const causallyPersisted = await pools.channels.query<{
-      allocation_stream_version: string;
-      partitions: unknown;
-    }>(
-      "SELECT allocation_stream_version::text,partitions FROM channels_inventory_allocation_facts WHERE item_id='item-target'",
+    await expect(drain(runners.inventoryReaction)).rejects.toThrow(
+      "channel-inventory-publication-facts has not applied inventory.channel-stock-allocation.set",
     );
-    expect(causallyPersisted.rows).toEqual([
-      {
-        allocation_stream_version: "1",
-        partitions: [
-          { channelConnectionId: "connection-a", units: 2 },
-          { channelConnectionId: "connection-b", units: 4 },
-        ],
-      },
-    ]);
-
     await drain(runners.channelsReaction);
-    const reactionFirstChanges = (await desiredStates(pools.channels)).slice(beforeAllocation.length);
-    expect(reactionFirstChanges).toContainEqual({
-      connectionId: "connection-a",
-      listingId: "listing-target",
-      quantity: 2,
-    });
+    expect(await desiredStates(pools.channels)).toEqual(beforeAllocation);
 
-    await drain(runners.inventoryProjection);
-    expect(await desiredStates(pools.channels)).toEqual([...beforeAllocation, ...reactionFirstChanges]);
+    await drainAllocationPipeline(runners);
+    expect((await desiredStates(pools.channels)).slice(beforeAllocation.length)).toEqual([
+      { connectionId: "connection-a", listingId: "listing-target", quantity: 2 },
+      { connectionId: "connection-b", listingId: "listing-target", quantity: 4 },
+    ]);
     expect(
       await pools.channels.query(
         "SELECT allocation_stream_version::text,partitions FROM channels_inventory_allocation_facts WHERE item_id='item-target'",
       ),
-    ).toMatchObject({ rows: causallyPersisted.rows });
+    ).toMatchObject({
+      rows: [
+        {
+          allocation_stream_version: "1",
+          partitions: [
+            { channelConnectionId: "connection-a", units: 2 },
+            { channelConnectionId: "connection-b", units: 4 },
+          ],
+        },
+      ],
+    });
   });
-
   it.each([false, true])(
     "tcgplayer-sale-fan-out: connector=%s sale adjusts every other connection without replay writes",
     async (connector) => {

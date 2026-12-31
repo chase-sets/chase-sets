@@ -205,6 +205,7 @@ export function createInventoryStockReservations(
     resourceKey: string,
     command: Readonly<Record<string, unknown>>,
     context: EventStoreContext,
+    listingId?: string,
   ) {
     const prior = await pool.query<{
       payload: { command: Readonly<Record<string, unknown>>; context: EventStoreContext };
@@ -212,6 +213,8 @@ export function createInventoryStockReservations(
     const payload = prior.rows[0]?.payload ?? {
       command,
       context: { tenantId: context.tenantId, audit: context.audit },
+      // Beside the command: a retry must match the stored command, and may name another Listing or none.
+      ...(listingId !== undefined ? { listingId } : {}),
     };
     if (reservationIdentity(payload.command) !== reservationIdentity(command))
       throw new InventoryDomainError("Inbound sale identity was reused.");

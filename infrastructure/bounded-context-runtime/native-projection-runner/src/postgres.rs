@@ -52,6 +52,11 @@ pub trait Projection {
     /// no positions, as the incumbent's do for every projection. It keeps its
     /// own checkpoint stride and has no cascades. Never set with `REACTION`.
     const SIGNALS: bool = false;
+    /// Its handler asks something outside the database, such as Stripe. A page that
+    /// failed for a passing reason is then left to the next pass, not applied
+    /// again in this one, which would ask twice. One whose append can meet a
+    /// reserved owner key (`Error::Unsettled`) is still applied twice.
+    const ASKS: bool = false;
     /// Where the request terminals of the owner keys its writes close are.
     const TERMINALS: Terminals = Terminals::Target;
     /// The further contexts its handler reads (`Handler::read_context`) and the work
@@ -71,7 +76,8 @@ pub trait Projection {
     /// Each event keeps its own ledger row, and a rejection is recorded for the event
     /// it belongs to: when `next` cannot answer for one before it, its handler returns
     /// a transient error, and the page's events run again one by one. Never for a
-    /// reaction, a signalling projection or one with cascades.
+    /// reaction or a signalling projection. With cascades, neither event may visit a
+    /// site: one that does ends the page the same way.
     fn leaves(&self, event: &Fact, next: &Fact) -> bool {
         let _ = (event, next);
         false

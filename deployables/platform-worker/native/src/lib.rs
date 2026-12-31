@@ -1,3 +1,6 @@
+// Some compilers count the layout of a pass's nested futures past the default limit of 128.
+#![recursion_limit = "256"]
+
 use std::future::Future;
 
 mod founder_generation;
@@ -197,6 +200,7 @@ async fn admit_founder_replay<'lease, E>(
 /// the incumbent projection-group lease on the shared control plane, and
 /// uses the same monotonic clock as acquisition/renewal. Bootstrap, reset
 /// and generation cutover still belong to the incumbent.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_founder_replay<S: FounderClaimSource, D: FounderReplayTarget>(
     target: &mut D,
     source: &S,
@@ -242,6 +246,7 @@ pub async fn run_founder_replay<S: FounderClaimSource, D: FounderReplayTarget>(
 /// undrained pass. Readiness publication uses the host's bounded work-signal
 /// capability, never a connection selected from a row or event. This does not
 /// install a scheduler or select Rust over TS.
+#[allow(clippy::too_many_arguments)]
 async fn run_founder_poll_session<
     S: FounderClaimSource,
     D: FounderReplayTarget,

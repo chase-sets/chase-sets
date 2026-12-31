@@ -131,9 +131,9 @@ export async function unmade(bench: Bench) {
     await noted(bench, name, failed);
   }
   const half = at(`${kinds.invitations}?${code}&ratings=4.5,2`, operator);
-  await compare.alone("a file by half a rating", "typescript", half, "front", 500);
-  await compare.alone("a file by half a rating", "native", half, "front", 400);
-  await noted(bench, "a file by half a rating", { ...failed, filters: { ratings: [2, 4.5] } });
+  await compare.alone("a file by half a star", "typescript", half, "front", 500);
+  await compare.alone("a file by half a star", "native", half, "front", 400);
+  await noted(bench, "a file by half a star", { ...failed, filters: { ratings: [2, 4.5] } });
   // No column holds a zero, and neither does the note of it.
   const zero = await count(bench);
   await compare.same("a file by a zero", 500, at(`${kinds.invitations}?${code}&states=%00`, operator));

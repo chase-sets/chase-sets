@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, answers, attention, configuration, connections, coverage, differences, drift,
+    CONTEXT, answers, attention, closing, configuration, connections, coverage, differences, drift,
     earnings, ebay, history, holds, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{Access, Waits};
@@ -114,6 +114,21 @@ const CHARGES: &str =
     include_str!("../../../../../../settlement/features/wallets/read-model/sale-charges.ts");
 const OWN_SALES: &str =
     include_str!("../../../../../../../deployables/platform-api/src/chase-sets-sales.ts");
+const EPOCHS: &str = include_str!("../../owner-epochs.ts");
+const POLICIES: &str = include_str!("../../policy-authority.ts");
+const STAGED_IMPORT: &str = include_str!("../../../../tcgplayer-csv/domain/policy.ts");
+const SETTINGS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/config-schema.ts");
+const PLACES: &str =
+    include_str!("../../../../../../inventory/features/storage-locations/api/authority.ts");
+const PLACE: &str =
+    include_str!("../../../../../../inventory/features/storage-locations/domain/domain.ts");
+const LIFECYCLE: &str = include_str!("../../../../connection-attention/api/lifecycle.ts");
+const ATTENTION_CODECS: &str = include_str!("../../../../connection-attention/domain/codecs.ts");
+const ATTENTION_CONTRACTS: &str =
+    include_str!("../../../../connection-attention/domain/contracts.ts");
+const HEALTH_RUNTIME: &str = include_str!("../../../../connection-health/api/runtime.ts");
+const HEALTH_POLICY: &str = include_str!("../../../../connection-health/api/policy.ts");
 const MANUAL_ROUTES: &str = include_str!("../../../../manual-sync/api/route.ts");
 const EBAY_ROUTES: &str = include_str!("../../../../ebay-connection/api/route.ts");
 const STAFF_ROUTES: &str = include_str!("../../../../ebay-account-deletion/api/staff-route.ts");
@@ -915,6 +930,186 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xd157_9ac6_9d8f_7d4a,
         ),
+        (
+            EPOCHS,
+            "const connectionStream =",
+            "\n/** Every Channels store.",
+            0x72b8_fb07_c1ad_17d8,
+        ),
+        (
+            EPOCHS,
+            "export function createConnectionEpochs(",
+            "\n}\n",
+            0x14e5_b45a_ee34_7f56,
+        ),
+        (
+            EPOCHS,
+            "export function createConnectionPersistence(",
+            "\n}\n",
+            0x0d8c_5d3a_9022_6aad,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x4a80_8e50_5aad_693b,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/:id/resume\", async (c) => {",
+            "\n  });\n",
+            0x0ba2_64e9_f098_13cd,
+        ),
+        (
+            RUNTIME,
+            "export function mapDeploymentEnvironment(",
+            "\n}\n",
+            0x9997_c5d4_5b7f_4960,
+        ),
+        (
+            RUNTIME,
+            "async function resolveSetup(",
+            "\n  }\n",
+            0xa44f_57c9_9cbf_4a0c,
+        ),
+        (
+            RUNTIME,
+            "async function guardSetup(",
+            "\n  }\n",
+            0x8559_ae39_be74_ba61,
+        ),
+        (
+            RUNTIME,
+            "connectChannel: async (",
+            "\n    },\n",
+            0x4df3_474b_bc64_1275,
+        ),
+        (
+            RUNTIME,
+            "resumeChannelConnection: async (",
+            "\n    },\n",
+            0xe217_185d_6494_4e08,
+        ),
+        (
+            RUNTIME,
+            "function storageLocationIsCurrent(",
+            "\n}\n",
+            0xa3ae_9189_7088_69ad,
+        ),
+        (
+            POLICIES,
+            "if (policyKey !== tcgplayerStagedImportPolicy.policyKey)",
+            "\n    },\n",
+            0xb2ea_ac14_a9b6_e3a7,
+        ),
+        (
+            STAGED_IMPORT,
+            "export function decodeTcgplayerStagedImportPolicyValue(",
+            "",
+            0xb5c4_5c89_6615_c954,
+        ),
+        (
+            TCGPLAYER,
+            "export const tcgplayerProviderDescriptors",
+            "\n);\n",
+            0x81d3_e7a5_668e_45ae,
+        ),
+        (
+            SETTINGS,
+            "export const DEPLOYMENT_ENVIRONMENTS",
+            ";",
+            0x8efc_cae4_cd7b_fc98,
+        ),
+        (
+            SETTINGS,
+            "export function getOptionalEnv(",
+            "\n}\n",
+            0x376d_e67e_2941_e939,
+        ),
+        (
+            SETTINGS,
+            "export function resolveEnumEnv<",
+            "\n}\n",
+            0x7179_1f86_0736_5972,
+        ),
+        (
+            SETTINGS,
+            "export function loadDeploymentEnvironment(",
+            "\n}\n",
+            0x381e_9e6b_4f37_b15a,
+        ),
+        (
+            PLACES,
+            "async function loadOwned(",
+            "\n  }\n",
+            0xa5eb_67f9_7e6f_7ad0,
+        ),
+        (
+            PLACES,
+            "async resolveStorageLocationAuthority(",
+            "\n    },\n",
+            0xccb5_a237_0263_daee,
+        ),
+        (
+            PLACE,
+            "export const evolveStorageLocation:",
+            "\n};\n",
+            0x3845_bbe9_9607_dc6d,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "app.post(\"/:connectionId/attention/resolve\", async (c) => {",
+            "\n  });\n",
+            0x43c4_5bb2_bc92_8af7,
+        ),
+        (
+            ATTENTION_RUNTIME,
+            "async resolveAttention(",
+            "\n    },\n",
+            0x279f_56b8_1b50_2f2d,
+        ),
+        (
+            LIFECYCLE,
+            "export async function recordAttentionHealthTransition(",
+            "",
+            0x0f38_636b_af77_9eff,
+        ),
+        (
+            ATTENTION_CODECS,
+            "export function decodeChannelAttentionResolve(",
+            "\n}\n",
+            0x637b_becc_c44c_a3cd,
+        ),
+        (
+            ATTENTION_CODECS,
+            "export function decodeChannelAttentionFact(",
+            "\n}\n",
+            0x958f_225a_a462_096f,
+        ),
+        (
+            HEALTH_RUNTIME,
+            "async function transact<T>(",
+            "\n  }\n",
+            0x2d15_eb53_51c1_d4ae,
+        ),
+        (
+            HEALTH_RUNTIME,
+            "async function publish(",
+            "\n  }\n",
+            0x692b_d86c_ebe7_c429,
+        ),
+        (
+            HEALTH_RUNTIME,
+            "async listOpenReasonGenerations(",
+            "\n    },\n",
+            0xf298_bfc7_6dd9_0787,
+        ),
+        (
+            HEALTH_POLICY,
+            "export async function resolveChannelHealthPolicy(",
+            "",
+            0x5ad3_fefa_f28e_3fa1,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1231,7 +1426,14 @@ fn a_change_is_the_typescript_ones() {
         use history::upload::{CLOSED, SELLER};
         [CLOSED, SELLER].map(|sql| (sql, SELLERS))
     };
+    let of_connections = [
+        (closing::FIRST, EPOCHS),
+        (connections::ENDED, SELLERS),
+        (attention::HELD, HEALTH_STORE),
+        (attention::STANDS, ATTENTION_RUNTIME),
+    ];
     let of_drift = of_drift.into_iter().chain(of_others).chain(of_channels);
+    let of_drift = of_drift.chain(of_connections);
     let of_sales = of_sales.into_iter().chain(of_orders);
     let of_sales = of_sales.chain(of_files).chain(of_sellers);
     for (statement, source) in of_sales.chain(of_drift) {
@@ -1271,6 +1473,10 @@ fn a_list_of_words_is_the_typescript_ones() {
     assert_eq!(export, attention::EXPORT);
     let pull = members(ORDER_PULL, "orderPullUnknownReasons");
     assert_eq!(pull, attention::PULL);
+    let mut resolutions = members(ATTENTION_CONTRACTS, "channelAttentionResolutions");
+    // The workers alone say that something has mended itself.
+    resolutions.retain(|resolution| *resolution != "recovered-automatically");
+    assert_eq!(resolutions, attention::RESOLUTIONS);
     let dimensions = members(COMPOSED, "channelMappingDimensions");
     assert_eq!(dimensions, configuration::DIMENSIONS);
     let tiers = members(COMPOSED, "channelMappingConfidenceTiers");

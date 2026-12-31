@@ -200,6 +200,7 @@ impl Registering {
             user: &registered.user,
             since: Some(&since),
             settles: false,
+            selection: None,
         };
         let password = if registered.was_there {
             match theirs_already(db, with.passwords, &registered.user, &said).await? {

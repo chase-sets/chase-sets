@@ -108,10 +108,10 @@ const linkStart = (returnTo = page, company: Company = "google") =>
   `/api/auth/social/${company}/start?${new URLSearchParams({ journey: "link", returnTo })}`;
 
 const signedIn = (answer: Answer) => ({ cookie: `${AUTH_SESSION_COOKIE_NAME}=${secretIn(answer)}` });
-type In = Readonly<{ to?: string; door?: Door; account?: string; user?: string; isNew?: boolean }>;
+type In = Readonly<{ to?: string; door?: Door; account?: string; user?: string; isNew?: boolean; tls?: boolean }>;
 /** Signed in and sent to a page, and let in at both hosts of either side, but for somebody Auth has yet to read of. */
 async function lets(bench: Bench, name: string, ask: AskOf, how: In = {}) {
-  const { to = page, door = "front", account, user, isNew = false } = how;
+  const { to = page, door = "front", account, user, isNew = false, tls = false } = how;
   const { compare } = bench;
   const answers = await goes(bench, name, ask, door);
   const { location } = answers.native.headers;
@@ -119,8 +119,8 @@ async function lets(bench: Bench, name: string, ask: AskOf, how: In = {}) {
   const areGiven = sides.every((side) => secretIn(answers[side])?.startsWith("session_"));
   compare.note(name, areGiven ? null : "lets nobody in");
   if (!areGiven) return answers;
-  const isSecure = answers.native.headers["set-cookie"]?.includes("Secure");
-  compare.note(name, isSecure ? "is only for a page over TLS" : null);
+  const isSecure = answers.native.headers["set-cookie"]?.includes("Secure") ?? false;
+  compare.note(name, isSecure === tls ? null : isSecure ? "is only for a page over TLS" : "may go without TLS");
   for (const at of doors) {
     const title = `${name}, let in at the ${at}`;
     const ask = (side: Side) => bench.at(current, "nobody", { headers: signedIn(answers[side]) });
@@ -131,6 +131,17 @@ async function lets(bench: Bench, name: string, ask: AskOf, how: In = {}) {
   return answers;
 }
 const theirs = ({ user }: Person) => ({ user, account: accounts.owner });
+
+const overTls = { "x-forwarded-proto": "https" };
+/** The TypeScript host believes what a proxy says that it was asked, as the native one always does here. */
+async function behindProxy(run: () => Promise<unknown>) {
+  process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS = "true";
+  try {
+    await run();
+  } finally {
+    delete process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS;
+  }
+}
 
 /** Where somebody is sent, and what is kept of it until they are back. */
 export async function leaving(bench: Bench) {
@@ -159,13 +170,7 @@ export async function leaving(bench: Bench) {
     }
   };
   for (const [name, query] of pages) await leaves(name, query);
-  // As a proxy says that it was asked.
-  process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS = "true";
-  try {
-    await leaves("over TLS", "?returnTo=%2Fsell", { "x-forwarded-proto": "https" });
-  } finally {
-    delete process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS;
-  }
+  await behindProxy(() => leaves("over TLS", "?returnTo=%2Fsell", overTls));
   for (const by of ["owner", "agent", "checkout guest", "expired session"] as const) {
     await goes(bench, `leaving as the ${by}`, at(start, by));
     await goes(bench, `leaving to link as the ${by}`, at(`${start}?journey=link&returnTo=%2Faccount`, by));
@@ -274,6 +279,14 @@ export async function comingBack(bench: Bench) {
     const ask = (side: Side) => back(bench, secretIn(left[side]) ?? "", said);
     await lets(bench, `${name}, and back`, ask, { ...theirs(who), door: other(door) });
   }
+  // A page over TLS is given cookies that go nowhere else, though the API itself is asked without it.
+  await behindProxy(async () => {
+    for (const door of doors) {
+      const who = await person(bench, plain);
+      const ask = await backNew(bench, google(subject(), who.email), {}, overTls);
+      await lets(bench, `over TLS, ${door}`, ask, { ...theirs(who), door, tls: true });
+    }
+  });
   // A login that somebody signs in with by now shows an address of theirs that nobody had confirmed.
   const later = subject();
   const unconfirmed = await withLogin(bench, later, { number: true });

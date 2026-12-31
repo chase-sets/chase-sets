@@ -85,12 +85,27 @@ export function imageCommands({ root, run = runCommand, log = console.log }) {
   };
 }
 
+/**
+ * Build arguments that replace a native host's stage with files main already compiled, which
+ * native-release-hosts.mjs has checked. A host it did not accept has no entry and compiles here.
+ */
+function hostContexts(contexts = "") {
+  return contexts
+    .split(/\s+/)
+    .filter(Boolean)
+    .flatMap((context) => {
+      if (!/^(?:category-host|api-host)=\/\S+$/.test(context)) throw new Error("NATIVE_HOST_CONTEXTS is invalid.");
+      return ["--build-context", context];
+    });
+}
+
 export function buildReleaseImage(env, { root, run, log = console.log } = {}) {
   if (!root) throw new Error("Usage: build-release-image.mjs <workspace>");
   const commit = required(env, "RELEASE_COMMIT", /^[0-9a-f]{40}$/);
   const repository = required(env, "PLATFORM_IMAGE_REPOSITORY");
   const releaseRegistry = required(env, "DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK");
   const recovery = required(env, "STAGING_RECOVERY_ONLY", /^(?:true|false)$/) === "true";
+  const reused = hostContexts(env.NATIVE_HOST_CONTEXTS);
   const { execute, exists, digestOf, openRegistry, assertWritable, cacheFrom } = imageCommands({ root, run, log });
   const registry = openRegistry(releaseRegistry, { recovery });
 
@@ -124,6 +139,7 @@ export function buildReleaseImage(env, { root, run, log = console.log } = {}) {
     "build",
     "--pull",
     ...cacheFrom(tagged),
+    ...reused,
     "--cache-to",
     "type=inline",
     "--load",
