@@ -283,6 +283,7 @@ stored it.
 8. A label EasyPost refuses to refund stays bought and can be used. With `withoutRefund` its seller gives it up all
    the same, and pays for it. The label of a test account is always given up.
 9. When EasyPost does not answer, the void is stored, the package says so, and the reconciliation asks again.
+
 ## What the packing slips of a batch say
 
 1. `documents` tells one slip for each package, in the order of the batch, and which packages each sheet of
