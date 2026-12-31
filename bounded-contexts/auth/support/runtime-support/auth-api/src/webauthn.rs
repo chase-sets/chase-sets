@@ -77,6 +77,7 @@ pub enum Unfit {
     Credential,
     PublicKey,
     Attestation,
+    Label,
 }
 
 /// `parseWebAuthnResponse`: an object, or the JSON text of one.

@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { admitted, founders } from "./auth-links";
 import { identityEvent, made, person, recorded, updating, type Loss } from "./auth-codes";
 import { asks, did, signedOutBeneath, somebody, type By, type Did } from "./auth-password-change";
@@ -233,14 +233,11 @@ export async function refusedAdding(bench: Bench) {
   await refused(bench, stranger, 500, failed, await anew(bench, stranger, fresh(), { by: unknown }));
   await did(bench, stranger, unknown, [0, 0, 0]);
   const twice = await somebody(bench, {});
-  for (const [name, by, more, told] of [
-    ["one that somebody has", twice, {}, 2],
-    ["one that no table holds", twice, { body: { label: "a\u0000" } }, 3],
-    ["one that counts too high", twice, { making: { count: 2 ** 31 } }, 4],
-    ["one they have", who, {}, 3],
-  ] as const satisfies readonly (readonly [string, By, More, number])[]) {
-    const it = name.endsWith("has") || name.endsWith("have") ? passkey : fresh();
-    await refused(bench, name, 500, failed, await anew(bench, name, it, { ...more, by }));
+  for (const [name, by, told] of [
+    ["one that somebody has", twice, 2],
+    ["one they have", who, 3],
+  ] as const) {
+    await refused(bench, name, 500, failed, await anew(bench, name, passkey, { by }));
     await did(bench, name, by, [by === who ? 1 : 0, 0, told]);
   }
   await has(bench, "one that somebody has", twice, 0);
@@ -309,8 +306,24 @@ const ed25519 = () => {
   const key = Buffer.concat([Buffer.from("a4010103272006215820", "hex"), Buffer.from(x!, "base64url")]);
   return key.toString("base64url");
 };
-/** What the native host refuses, and the other side may take. */
-const stricter: readonly Copy[] = [
+/** The same x with a y that is not its. */
+const offCurve = ({ key }: Passkey) => {
+  const bytes = Buffer.from(key, "base64url");
+  bytes.writeUInt8(bytes.at(-1)! ^ 1, bytes.length - 1);
+  return bytes.toString("base64url");
+};
+const long = { ...fresh(), external: randomBytes(1_024).toString("base64url") };
+secrets.push(long.external);
+const pointless = fresh();
+type Stricter = readonly [...Copy, more?: Readonly<{ of?: Passkey; label?: unknown }>];
+/** What the native host refuses before anybody is told, and the other side may take or fail at. */
+const stricter: readonly Stricter[] = [
+  ["one that counts too high", { count: 2 ** 31 }],
+  ["one with a point that is on no curve", { key: offCurve(pointless) }, undefined, { of: pointless }],
+  ["one with a long id", {}, undefined, { of: long }],
+  ["one with a label that no table holds", {}, undefined, { label: "a\u0000" }],
+  ["one with a list of them", {}, undefined, { label: ["a\u0000"] }],
+  ["one with a label that is no text", {}, undefined, { label: { toString: 1 } }],
   ["one of another kind", { key: ed25519() }],
   ["one that was made with another id", { ownId: text("another") }],
   ["one that names another kind than its own", { signs: -257 }],
@@ -336,13 +349,13 @@ export async function unfitMakings(bench: Bench) {
     await refused(bench, name, 401, over, makes(bench, passkey, asking, { ...more, making, sent }), doors[turn % 2]);
     await refused(bench, `${name}, put right`, 401, over, makes(bench, passkey, asking, more));
   }
-  for (const [name, making, sent] of stricter) {
+  for (const [name, making, sent, { of: its = passkey, label: called = label } = {}] of stricter) {
     const asking = await asked(bench, name);
-    const more = { by: who, body: adds };
+    const more = { by: who, body: { ...adds, label: called } };
     const { text } = await compare.alone(
       name,
       "native",
-      makes(bench, passkey, asking, { ...more, making, sent })("native"),
+      makes(bench, its, asking, { ...more, making, sent })("native"),
       "front",
       401,
     );
@@ -526,6 +539,11 @@ export async function storedMakings({ compare, hosts }: Bench) {
   ] as const)
     for (const secret of [...secrets, label, "A passkey was added", "Keyholder"])
       compare.note(name, text.includes(secret) ? "hold something of a new passkey" : null);
+  // Which check refused is told by its name.
+  const lines = hosts.logs().split("\n");
+  const refusals = lines.filter((line) => line.includes("auth.passkey.refused") && line.includes("webauthn.create"));
+  for (const check of ["Challenge", "UserPresence", "PublicKey", "Counter", "Label"])
+    compare.note("the logs", refusals.some((line) => line.includes(check)) ? null : `say nothing of ${check}`);
 }
 
 /** Many at once, half of them at either host. */

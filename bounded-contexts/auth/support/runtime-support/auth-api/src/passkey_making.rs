@@ -11,11 +11,11 @@ use crate::{
     reached,
     sites::Site,
     starting::{Lifetimes, Proven},
-    webauthn::{self, Asked},
+    webauthn::{self, Asked, Unfit},
     webauthn_new::{self, New},
 };
 use chase_sets_api_mounts::{
-    Answer, Commits,
+    Answer, Commits, coerce,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Type, create_id};
@@ -115,28 +115,29 @@ pub async fn make(
         };
         let named = body["externalCredentialId"].as_str();
         let named = named.filter(|named| !named.is_empty());
-        // Refused before anybody is registered, because no text that is stored may hold it.
-        if body["label"]
-            .as_str()
-            .is_some_and(|label| label.contains('\0'))
-        {
-            return None;
-        }
         let made = webauthn_new::verify(body.get("webauthnResponse"), asked, named);
+        let made = made.and_then(|new| Ok((new, label(body)?)));
         webauthn::passed("webauthn.create", made)
     });
-    let Some(new) = new else {
+    let Some((new, label)) = new else {
         return Ok(passkey_sign_in::expired());
     };
+    let new = (&*label, &new);
     match adding {
-        Some(adding) => add(changes, with.0, adding, &new, body).await,
+        Some(adding) => add(changes, with.0, adding, new, body).await,
         // Whoever has the address signs in first. A passkey proves nothing about them.
         None if asked["user_id"].is_string() => Ok(sign_in_first()),
         None => {
             let email = asked["email"].as_str().unwrap_or_default();
-            begin(changes, lifetimes, with, email, &new, body).await
+            begin(changes, lifetimes, with, email, new, body).await
         }
     }
+}
+
+/// What they call it. It is refused before anybody is registered where it could not be stored.
+fn label(body: &Value) -> Result<String, Unfit> {
+    let label = coerce::text(body.get("label")).filter(|label| !label.contains('\0'));
+    label.ok_or(Unfit::Label)
 }
 
 /// Another way for whoever is signed in.
@@ -144,7 +145,7 @@ async fn add(
     changes: &Changes<'_>,
     identity: &Pool,
     Adding { asker, pages, .. }: Adding<'_>,
-    new: &New,
+    (label, new): (&str, &New),
     body: &Value,
 ) -> Result<Answer, Ended> {
     let named = body["userId"].as_str().filter(|user| !user.is_empty());
@@ -161,8 +162,7 @@ async fn add(
     let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
     let id = create_id("crd");
     identity.attach_passkey(asker.user, &id).await?;
-    let label = member(body, "label")?;
-    match keep(changes, evidence, (&id, &label, new), Some((asker, pages))).await {
+    match keep(changes, evidence, (&id, label, new), Some((asker, pages))).await {
         // They proved an address or a number elsewhere since this sign-in, which ended it.
         Err(Ended::Over) => {
             let (code, why) = ("recent_sign_in_required", RECENT_REQUIRED);
@@ -180,7 +180,7 @@ async fn begin(
     lifetimes: Lifetimes,
     (identity, admission): (&Pool, &Admission),
     email: &str,
-    new: &New,
+    (label, new): (&str, &New),
     body: &Value,
 ) -> Result<Answer, Ended> {
     let since = first_proof::clock(changes).await?;
@@ -216,8 +216,7 @@ async fn begin(
     };
     let id = create_id("crd");
     identity.attach_passkey(&registered.user, &id).await?;
-    let label = member(body, "label")?;
-    keep(changes, evidence, (&id, &label, new), None).await?;
+    keep(changes, evidence, (&id, label, new), None).await?;
     let memberships = [reached::owner_of(&registered)];
     let proven = Proven {
         evidence,
@@ -307,6 +306,21 @@ mod tests {
             let refused = adding.refused().unwrap();
             assert_eq!(refused.status, StatusCode::FORBIDDEN);
             assert_eq!(refused.body["error"]["code"], code);
+        }
+    }
+
+    #[test]
+    fn a_label_is_whatever_can_be_stored_as_a_text() {
+        for (sent, called) in [
+            (json!({}), ""),
+            (json!({ "label": null }), ""),
+            (json!({ "label": 7 }), "7"),
+            (json!({ "label": ["a", null, 1] }), "a,,1"),
+        ] {
+            assert_eq!(label(&sent).as_deref(), Ok(called));
+        }
+        for sent in [json!("a\0"), json!(["a\0"]), json!({ "toString": 1 })] {
+            assert_eq!(label(&json!({ "label": sent })), Err(Unfit::Label));
         }
     }
 

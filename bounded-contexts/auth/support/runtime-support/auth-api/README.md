@@ -232,7 +232,8 @@ is `passkey_challenge_expired`:
    that the passkey itself signed is taken, if it names the kind of its own key.
 4. An answer whose `id` is not the one that the passkey was made with.
 5. What could not be kept or used later: a point that is not on the curve, an RSA key that `ring` does not take, an
-   `id` of over 1,023 bytes, a count of over 2,147,483,647, and a `label` with a zero character.
+   `id` of over 1,023 bytes, a count of over 2,147,483,647, and a `label` that holds a zero character or that JavaScript
+   makes no text of.
 
 ## Setting and changing a password
 
