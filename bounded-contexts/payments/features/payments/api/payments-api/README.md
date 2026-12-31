@@ -39,6 +39,11 @@ has a key for Stripe.
 5. Choosing the method an account pays with needs `orders.manage`, also for an agent. The body names the
    account the caller was shown, and another one is 409 `account_changed`.
 
+6. Checkout's quote of a cart asks what paying by card costs. The TypeScript asks
+   `GET /account/checkout/preview-status` over HTTP. Checkout's native route calls `for_checkout.rs` instead,
+   which is the same work for the same callers. It reads the fee policy in Commercial Terms and nothing else,
+   and does so even where the environment does not name `payments`.
+
 ## The method an account pays with
 
 1. The caller gives each change an id, a random UUID in small letters. The change has a stream of its

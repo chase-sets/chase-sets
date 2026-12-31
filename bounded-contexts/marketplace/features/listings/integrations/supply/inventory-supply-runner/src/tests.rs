@@ -1173,3 +1173,38 @@ fn a_seller_is_trusted_by_reviews_or_a_badge() {
     assert!(!proves(json!([]), &none, 2));
     assert!(proves(json!([]), &none, 3));
 }
+
+#[test]
+fn the_requirements_on_record_are_the_last_ones() {
+    let requirements = |hash: &str| json!({ "requirementHash": hash });
+    let recorded = |kind: &str, hash: &str| {
+        let payload = json!({ "evidenceRequirements": requirements(hash) });
+        fact(kind, payload)
+    };
+    let mut history = vec![];
+    assert_eq!(listing::required(&history), None);
+    history.push(fact("marketplace.listing.created", json!({})));
+    assert_eq!(listing::required(&history), None);
+    history[0] = recorded("marketplace.listing.created", "a");
+    history.push(fact(listing::PUBLISHED, json!({})));
+    assert_eq!(listing::required(&history), Some("a"));
+    history.push(recorded(listing::REFRESHED, "b"));
+    history.push(recorded(listing::REFRESHED, "c"));
+    history.push(fact(listing::PAUSED, json!({})));
+    assert_eq!(listing::required(&history), Some("c"));
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn the_same_requirements_are_recorded_once() {
+    let requirements = |hash: Value| json!({ "requirementHash": hash });
+    let on_record = json!({ "evidenceRequirements": requirements("a".into()) });
+    let history = [fact(listing::REFRESHED, on_record)];
+    let is_recorded = |history: &[Fact], hash: Value| {
+        postgres::refreshed_once(history, requirements(hash)).is_some()
+    };
+    assert!(!is_recorded(&history, "a".into()));
+    assert!(is_recorded(&history, "b".into()));
+    assert!(is_recorded(&[], "a".into()));
+    assert!(is_recorded(&[], Value::Null));
+}

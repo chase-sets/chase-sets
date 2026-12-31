@@ -521,7 +521,7 @@ pub(crate) fn hash(body: &Value) -> String {
 }
 
 /// `canonicalJson`: the keys in the order of their UTF-16 units, without the one that is left out.
-fn canonical(value: &Value, without: Option<&str>, out: &mut String) {
+pub(crate) fn canonical(value: &Value, without: Option<&str>, out: &mut String) {
     match value {
         Value::Array(items) => {
             out.push('[');

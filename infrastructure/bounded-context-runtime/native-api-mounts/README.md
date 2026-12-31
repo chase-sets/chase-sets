@@ -75,6 +75,11 @@ other context it is `answer`.
 `Acting::signed_in_within` whether they signed in recently enough for a route that asks for that, and
 `withheld` what the role grants once the caller's email is verified.
 
+`launch` says whether buyers can check out yet. The TypeScript API asks that in front of every route that begins
+or goes on with a purchase, whichever context it is of. Here each of those routes asks for itself, before it
+reads the body, and its context needs `CHASE_SETS_CHECKOUT_CLOSED`. A test of the host reads the TypeScript's
+list and fails for a context that has such a route without the setting.
+
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
 conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, and `Limiter` is the

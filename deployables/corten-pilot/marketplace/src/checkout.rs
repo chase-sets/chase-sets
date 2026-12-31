@@ -54,6 +54,7 @@ use crate::{
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
     email_verification::{self, Purpose},
+    payment::Held,
     payment_start::terms_reason,
     printing::{Printings, named},
     text::{CheckoutMsg, Pilot},
@@ -563,6 +564,8 @@ pub struct Screen {
     /// Pay now may have reached Checkout, but one read of the session showed neither a payment
     /// nor an offer: Pay now is off until the buyer refreshes (`confirmationAmbiguous`).
     pub ambiguous: bool,
+    /// What Payments said when that is why Pay now is off.
+    pub held: Option<Held>,
     /// Where the buyer verifies their email while Auth withholds `orders.manage` pending it:
     /// Pay now becomes this link, as Checkout would refuse the payment (`paymentVerifyEmailHref`).
     pub verify_email: Option<String>,
@@ -984,6 +987,7 @@ impl Screen {
             cancelled,
             error,
             ambiguous: false,
+            held: None,
             verify_email: None,
             card: None,
             add_funds: None,
@@ -1167,6 +1171,8 @@ enum Answer {
     Short(Vec<ShortLine>),
     /// Pay now may have reached Checkout and one read could not tell.
     Ambiguous,
+    /// Payments has a payment for the orders already, or does not know yet how it ended.
+    Held(Held),
     /// A guest's contact was not saved, so the write wrote nothing.
     Contact(ContactStop),
 }
@@ -1203,7 +1209,7 @@ async fn render(
             return recovery(req, Some(viewer), Recovery::WrongAccount).await;
         }
         // Unless Pay now may have arrived: the page then does not say that nothing was paid.
-        Err(error) if cart_changed(&error) && !matches!(answer, Answer::Ambiguous) => {
+        Err(error) if cart_changed(&error) && !matches!(answer, Answer::Ambiguous | Answer::Held(_)) => {
             return recovery(req, Some(viewer), Recovery::CartChanged).await;
         }
         Err(error) => {
@@ -1247,12 +1253,13 @@ async fn render(
     };
     let (contact, start) = tokio::join!(contact, start);
     let mut start_ambiguous = false;
+    let mut held = if let Answer::Held(held) = &answer { Some(*held) } else { None };
     match start {
         Some(Ok(PaymentStart::Recorded { payment_id })) if contact != Some(GuestContact::Unavailable) => {
             return to_payment(req, guest, &payment_id, None);
         }
         Some(Ok(PaymentStart::Recorded { .. })) | Some(Ok(PaymentStart::NotStarted)) | None => {}
-        Some(Ok(PaymentStart::Ambiguous)) => start_ambiguous = true,
+        Some(Ok(PaymentStart::Ambiguous)) => held = held.or(Some(Held::Checking)),
         Some(Err(error)) => {
             tracing::warn!("Payments could not say whether the session's payment started: {error}");
             start_ambiguous = true;
@@ -1351,11 +1358,13 @@ async fn render(
         Answer::Contact(ContactStop::Attempt(_)) => (StatusCode::UNPROCESSABLE_ENTITY, None),
         Answer::Contact(ContactStop::Shown { locked: true, .. }) => (StatusCode::CONFLICT, None),
         Answer::Contact(ContactStop::Shown { .. }) => (StatusCode::SERVICE_UNAVAILABLE, None),
-        Answer::Nothing | Answer::Ambiguous => (StatusCode::OK, None),
+        Answer::Held(Held::Already) => (StatusCode::CONFLICT, None),
+        Answer::Nothing | Answer::Ambiguous | Answer::Held(Held::Checking) => (StatusCode::OK, None),
     };
     let shown = Place { after_write: None, ..place.clone() };
     let mut screen = Screen::new(reads, place, error);
-    screen.ambiguous = matches!(answer, Answer::Ambiguous) || start_ambiguous;
+    screen.ambiguous = matches!(answer, Answer::Ambiguous) || start_ambiguous || held.is_some();
+    screen.held = held;
     // A payment may already have started, so the page does not say the orders wait for one.
     screen.notice = screen.notice.take().filter(|n| !screen.ambiguous || !matches!(n, Notice::AwaitingPayment));
     match answer {
@@ -1364,7 +1373,7 @@ async fn render(
         Answer::Contact(ContactStop::Shown { locked, .. }) => {
             screen.contact_locked = locked && screen.bound_contact().is_some();
         }
-        Answer::Nothing | Answer::Refused(..) | Answer::Ambiguous => {}
+        Answer::Nothing | Answer::Refused(..) | Answer::Ambiguous | Answer::Held(_) => {}
     }
     screen.contact_sign_in = (screen.guest && !screen.offer)
         .then(|| url::SignIn { ask: crate::sign_in::Ask::back_to(&url::BuyCheckout { id, place: shown.clone() }.href()) }.href());
@@ -1918,8 +1927,18 @@ pub(crate) async fn write(
                     tracing::warn!("Pay now with a new card may have started a payment, so Payments is asked: {error}");
                     match caller.checkout_payment_start(&id).await {
                         Ok(PaymentStart::Recorded { payment_id }) => to_payment(&req, viewer.guest(), &payment_id, None),
+                        Ok(PaymentStart::Ambiguous) => {
+                            render(&req, &viewer, &config, &headers, client, &id, here, Answer::Held(Held::Checking)).await
+                        }
                         _ => render(&req, &viewer, &config, &headers, client, &id, here, Answer::Ambiguous).await,
                     }
+                }
+                // Payments has a payment for these orders: the page again with Pay now held back,
+                // as nothing more may be sent until that one is known.
+                Err(error) if Held::of(&error).is_some() => {
+                    tracing::warn!("Pay now was refused for a payment the orders already have: {error}");
+                    let answer = Held::of(&error).map_or(Answer::Ambiguous, Answer::Held);
+                    render(&req, &viewer, &config, &headers, client, &id, here, answer).await
                 }
                 // Pay now may have reached Checkout: it is never sent again. One read decides; a
                 // started payment or a submitted offer is its first result, anything else stays

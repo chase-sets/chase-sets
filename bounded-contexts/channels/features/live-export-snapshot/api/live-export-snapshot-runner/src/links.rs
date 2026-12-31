@@ -1,5 +1,6 @@
 //! Which TCGplayer listing each of a seller's listings manages: `skuOf` and
 //! `planListingLinks`.
+pub use chase_sets_channels_desired_state_runner::awaiting::{external, parse};
 use chase_sets_inventory_channel_sku_read_port::is_sku;
 use chase_sets_projection_runner::js;
 use serde_json::Value;
@@ -59,30 +60,6 @@ impl LiveRow {
         let sku = sku(&external)?.to_owned();
         Some(Self { sku, external })
     }
-}
-
-/// `tcgplayerExternalListingId`.
-pub fn external(key: &str, condition: Option<&str>) -> String {
-    let condition = condition.unwrap_or_default();
-    let (of_key, of_condition) = (js::length(key), js::length(condition));
-    format!("tcgplayer:{of_key}:{key}:{of_condition}:{condition}")
-}
-
-/// `parseTcgplayerExternalListingId`: the key and the condition a listing's
-/// identity names. None for anything that is not one.
-pub fn parse(identity: &str) -> Option<(&str, Option<&str>)> {
-    let (length, rest) = identity.strip_prefix("tcgplayer:")?.split_once(':')?;
-    let length: usize = length.parse().ok()?;
-    let mut units = 0;
-    let end = rest.char_indices().find(|(_, character)| {
-        let before = units;
-        units += character.len_utf16();
-        before >= length
-    });
-    let (key, rest) = rest.split_at(end.map_or(rest.len(), |(at, _)| at));
-    let (_, condition) = rest.strip_prefix(':')?.split_once(':')?;
-    let condition = (!condition.is_empty()).then_some(condition);
-    (external(key, condition) == identity).then_some((key, condition))
 }
 
 /// `skuOf`: exports key each row `product:<sku>`, and the bare form is older.
