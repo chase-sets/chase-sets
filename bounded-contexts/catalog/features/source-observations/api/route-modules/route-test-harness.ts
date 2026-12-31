@@ -71,7 +71,7 @@ export function buildApp(
   app.route(
     "/source-observations",
     sourceObservationRoutes(
-      services,
+      { listProfileLifecycleBlockingJobs: async () => ({ count: 0, jobs: [] }), ...services },
       profileVersions,
       readCountSpend,
       listRefreshSchedules,
