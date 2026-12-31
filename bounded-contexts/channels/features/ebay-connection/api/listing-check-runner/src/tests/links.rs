@@ -42,6 +42,7 @@ pub fn offer(change: impl FnOnce(&mut Offer)) -> Observed {
         sold_out: false,
         ended: false,
         undescribed: false,
+        unknown_quantity: None,
         blockers: Vec::new(),
     }
 }

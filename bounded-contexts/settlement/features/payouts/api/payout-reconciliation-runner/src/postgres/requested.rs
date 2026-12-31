@@ -3,8 +3,8 @@
 //!
 //! They only ask Stripe about payouts that it has. One that was never sent waits for the
 //! scheduled pass, and so does whatever a check leaves to be done later.
-use super::{Claimed, Counts, Fault, Reason, SETTLEMENT, payout, sql};
-use crate::Refused;
+use super::{Claimed, Counts, Fault, Reason, SETTLEMENT, payout};
+use crate::{Refused, sql};
 use chase_sets_projection_runner::postgres::{
     Endpoint, Error, Handler,
     append::{Context, now},

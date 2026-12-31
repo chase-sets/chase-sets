@@ -1,6 +1,7 @@
 //! The two headers that can name an actor, read as the TypeScript API reads them.
 
 use chase_sets_projection_runner::js;
+use http::{HeaderMap, HeaderName, HeaderValue, header};
 
 const SESSION_COOKIE: &str = "chase_sets_session";
 const GUEST_COOKIE: &str = "chase_sets_guest_checkout";
@@ -14,6 +15,23 @@ pub struct Credentials {
 }
 
 impl Credentials {
+    /// The two headers as Node's server hands them on.
+    pub fn of(headers: &HeaderMap) -> Self {
+        let joined = |name: HeaderName, by: &str| {
+            let mut values = headers.get_all(name).iter().peekable();
+            values.peek()?;
+            let latin1 = |value: &HeaderValue| -> String {
+                let bytes = value.as_bytes().iter();
+                bytes.map(|byte| char::from(*byte)).collect()
+            };
+            Some(values.map(latin1).collect::<Vec<_>>().join(by))
+        };
+        Self {
+            cookie: joined(header::COOKIE, "; "),
+            authorization: joined(header::AUTHORIZATION, ", "),
+        }
+    }
+
     pub(crate) fn bearer(&self) -> Option<&str> {
         let token = self.authorization.as_deref()?.strip_prefix("Bearer ")?;
         Some(js::trim(token)).filter(|token| !token.is_empty())
@@ -23,6 +41,14 @@ impl Credentials {
     pub(crate) fn session_token(&self) -> Option<String> {
         self.cookie(SESSION_COOKIE)
             .or_else(|| self.bearer().map(str::to_owned))
+    }
+
+    /// The same, unless a connector asks, who has no Session.
+    pub(crate) fn own_session_token(&self) -> Option<String> {
+        let is_connector = self
+            .bearer()
+            .is_some_and(|token| token.starts_with(crate::CONNECTOR));
+        self.session_token().filter(|_| !is_connector)
     }
 
     pub(crate) fn guest_token(&self) -> Option<String> {
@@ -65,6 +91,24 @@ fn decoded(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_connector_has_no_session_of_its_own() {
+        let asked = |cookie: Option<&str>, authorization: Option<&str>| {
+            let held = Credentials {
+                cookie: cookie.map(str::to_owned),
+                authorization: authorization.map(str::to_owned),
+            };
+            held.own_session_token()
+        };
+        let cookie = Some("chase_sets_session=one");
+        assert_eq!(asked(cookie, None).as_deref(), Some("one"));
+        assert_eq!(asked(cookie, Some("Bearer two")).as_deref(), Some("one"));
+        assert_eq!(asked(None, Some("Bearer two")).as_deref(), Some("two"));
+        assert_eq!(asked(cookie, Some("Bearer cc_three")), None);
+        assert_eq!(asked(None, Some("Bearer cc_three")), None);
+        assert_eq!(asked(None, None), None);
+    }
+
     use super::*;
 
     fn cookies(header: &str) -> Credentials {
@@ -145,5 +189,25 @@ mod tests {
                 "{header}"
             );
         }
+    }
+
+    #[test]
+    fn repeated_credentials_are_one_text_as_in_node() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("cookie", "a=1"),
+            ("authorization", "Bearer one"),
+            ("cookie", "b=\u{e9}"),
+            ("authorization", "Bearer two"),
+        ] {
+            headers.append(name, HeaderValue::from_bytes(value.as_bytes()).unwrap());
+        }
+        let read = Credentials::of(&headers);
+        assert_eq!(read.cookie.as_deref(), Some("a=1; b=\u{c3}\u{a9}"));
+        assert_eq!(
+            read.authorization.as_deref(),
+            Some("Bearer one, Bearer two")
+        );
+        assert!(Credentials::of(&HeaderMap::new()).cookie.is_none());
     }
 }
