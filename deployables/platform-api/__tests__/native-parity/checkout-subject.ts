@@ -35,4 +35,9 @@ export const checkout: Subject = {
 };
 
 /** The same, with cards that Checkout, Ordering and Inventory all know. */
-export const checkoutEntry: Subject = { ...checkout, seed: seedCheckoutEntry };
+export const checkoutEntry: Subject = {
+  ...checkout,
+  // Inventory's projections follow these two as well.
+  others: [...(checkout.others ?? []), "fulfillment", "pricing"],
+  seed: seedCheckoutEntry,
+};
