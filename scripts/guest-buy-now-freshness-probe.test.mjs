@@ -2152,6 +2152,46 @@ describe("guest Buy Now freshness probe", () => {
     ]);
   });
 
+  it.each([
+    ["read ECONNRESET", "platform-temporary-unavailable", 3],
+    ["socket hang up", "platform-temporary-unavailable", 3],
+    ["unexpected answer", "browser-runtime-error", 1],
+  ])("records a request that ended with %s without its cookies and tokens", async (cause, failureReason, attempts) => {
+    const directory = await mkdtemp(join(tmpdir(), "chase-sets-guest-buy-now-canary-"));
+    temporaryDirectories.push(directory);
+    const outFile = join(directory, "guest-buy-now-request-failure.json");
+    // The last cookie ends past the length kept, and Playwright adds a call log with every header.
+    const cookies =
+      "chase_sets_session=raw-session; chase_sets_guest_checkout=raw-guest; afterWrite=raw-write; postWriteToken=raw-post; ";
+    const evidence = await runGuestBuyNowFreshnessProbe({
+      outPath: outFile,
+      baseUrl: "https://marketplace.staging.chasesets.com",
+      itemPath: "/items/canary",
+      fixtureKey: "canary-fixture",
+      guestEmail: "guest-buy-now-canary@example.test",
+      flow: "account",
+      environment: "staging",
+      checkedAt: baseOptions.checkedAt,
+      diagnosticCorrelationId: "diag_123",
+      maxAttempts: 3,
+      observe: async () => {
+        throw new Error(`post: ${cause} ${cookies.repeat(5)}\nCall log:\n  - authorization: Bearer raw-bearer`);
+      },
+    });
+
+    expect(evidence).toMatchObject({ promotionDecision: "abort", failureReason, attemptCount: attempts });
+    expect(evidence.runtimeFailure.message).toContain(cause);
+    expect(evidence.runtimeFailure.message).toHaveLength(500);
+    const written = await readFile(outFile, "utf8");
+    expect(JSON.parse(written)).toEqual(evidence);
+    expect(written).not.toMatch(/raw-(?:session|guest|write|post|bearer)|Call log/);
+  });
+
+  it("still names a cookie or token that was not redacted", () => {
+    for (const leak of ["chase_sets_session=x", "chase_sets_guest_checkout=x", "afterWrite=x", "postWriteToken=x"]) {
+      expect(assertRedactedEvidence({ message: `${leak} chase_sets_session: [redacted]` })).toEqual([leak]);
+    }
+  });
   it("writes runtime timeout evidence when every attempt fails before observation", async () => {
     const directory = await mkdtemp(join(tmpdir(), "chase-sets-guest-buy-now-canary-"));
     temporaryDirectories.push(directory);

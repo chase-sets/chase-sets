@@ -69,6 +69,8 @@ const SESSION_COOKIE_PATTERN = /chase_sets_session=[^;\s]+/gi;
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const WAKE_STATUS_FETCH_FAILURE_STAGES = Object.freeze(["sign-in", "wake-status"]);
 const TRANSPORT_CAUSE_CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;
+const DROPPED_CONNECTION_PATTERN =
+  /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT)\b|socket hang up|net::ERR_CONNECTION_(?:RESET|CLOSED|REFUSED)\b/;
 const PLATFORM_ERROR_PATTERN = /Error code:\s*(?:502|503|504)|Well,\s*This is unexpected/i;
 const PERMANENT_NOT_FOUND_PATTERN = /Checkout session not found|We could not find this checkout session/i;
 const PERMANENT_RECOVERY_PATTERN =
@@ -1918,19 +1920,23 @@ function normalizeRuntimeError(error, fallbackStage = "observe-buy-now-checkout"
     stage,
     reason: /timeout/i.test(rawMessage)
       ? "browser-navigation-timeout"
-      : (normalizeString(error?.reason) ?? "browser-runtime-error"),
+      : (normalizeString(error?.reason) ??
+        (DROPPED_CONNECTION_PATTERN.test(rawMessage) ? "platform-temporary-unavailable" : "browser-runtime-error")),
     message,
   };
 }
 
+// Playwright's call log lists every header of the request, so the message ends before it.
+// Without the `=`, a redacted value cannot be taken for a leaked one by assertRedactedEvidence.
 function sanitizeRuntimeErrorMessage(message) {
   return String(message ?? "")
+    .replace(/\s*Call log:[\s\S]*/i, "")
     .replace(/https?:\/\/[^\s")]+/gi, "[redacted-url]")
-    .replace(RAW_AFTER_WRITE_PATTERN, "afterWrite=[redacted]")
-    .replace(RAW_POST_WRITE_TOKEN_PATTERN, "postWriteToken=[redacted]")
+    .replace(RAW_AFTER_WRITE_PATTERN, "afterWrite: [redacted]")
+    .replace(RAW_POST_WRITE_TOKEN_PATTERN, "postWriteToken: [redacted]")
     .replace(CHECKOUT_SESSION_ID_PATTERN, "chk_[redacted]")
-    .replace(GUEST_COOKIE_PATTERN, "chase_sets_guest_checkout=[redacted]")
-    .replace(SESSION_COOKIE_PATTERN, "chase_sets_session=[redacted]")
+    .replace(GUEST_COOKIE_PATTERN, "chase_sets_guest_checkout: [redacted]")
+    .replace(SESSION_COOKIE_PATTERN, "chase_sets_session: [redacted]")
     .replace(EMAIL_PATTERN, "[redacted-email]")
     .replace(/\s+/g, " ")
     .trim()
