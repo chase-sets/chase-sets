@@ -102,6 +102,7 @@ describe("TCGdex reads of an import while the provider cannot answer", () => {
     ["503", refused(503)],
     ["504", refused(504)],
     ["429", refused(429)],
+    ...[520, 521, 522, 523, 524].map((status) => [String(status), refused(status)] as const),
     ["a refused connection", dropped],
     ["a connection that drops within the answer", cutOff],
   ])("asks for the card again after %s", async (_name, answer) => {
@@ -131,7 +132,7 @@ describe("TCGdex reads of an import while the provider cannot answer", () => {
     expect(timesOf(cardUrl)).toHaveLength(4);
   });
 
-  it.each([400, 403, 404, 408, 500, 501])("fails at once on %i", async (status) => {
+  it.each([400, 403, 404, 408, 500, 501, 525])("fails at once on %i", async (status) => {
     const { fetch, timesOf } = provider({ [cardUrl]: [refused(status)] });
     expect((await settled(importSet(fetch))).message).toBe(`TCGdex request failed with ${status} for ${cardUrl}.`);
     expect(timesOf(cardUrl)).toEqual([0]);
@@ -204,6 +205,31 @@ describe("TCGdex reads of an import while the provider cannot answer", () => {
     // The set, the card twice, and the refused one.
     expect(debit).toHaveBeenCalledTimes(4);
     expect(timesOf(cardUrl)).toHaveLength(2);
+  });
+
+  it("asks for an import's list of sets again, and fails with the words of a list", async () => {
+    const seriesUrl = "https://api.tcgdex.net/v2/en/series/neo";
+    const answered: Answer = () =>
+      Response.json({ id: "neo", name: "Neo", sets: [{ id: "neo4", name: "Neo Destiny" }] });
+    const listSets = (fetch: typeof globalThis.fetch, onWaiting: () => void) =>
+      fetchTcgdexExpansionOptions({
+        profile: tcgdexPokemonTcgProviderProfile,
+        languageCode: "en",
+        seriesId: "neo",
+        fetch,
+        onWaiting,
+      });
+
+    const once = provider({ [seriesUrl]: [refused(502), answered] });
+    const onWaiting = vi.fn();
+    expect((await settled(listSets(once.fetch, onWaiting))).value).toMatchObject([{ expansionId: "neo4" }]);
+    expect(once.timesOf(seriesUrl)).toEqual([0, 1_000]);
+    expect(onWaiting).toHaveBeenCalled();
+
+    const down = provider({ [seriesUrl]: Array.from({ length: 5 }, () => refused(503)) });
+    const { message } = await settled(listSets(down.fetch, onWaiting));
+    expect(message).toBe("TCGdex option query failed with upstream HTTP 503.");
+    expect(down.timesOf(seriesUrl)).toEqual([0, 1_000, 5_000, 20_000]);
   });
 
   it("leaves a list that somebody waits for as it was", async () => {
