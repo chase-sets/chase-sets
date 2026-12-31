@@ -2,14 +2,13 @@
 //! channel-fulfillment/api/postage.ts), and what paying for it records in the seller's
 //! wallet (`createChannelLabelFunding`).
 use crate::text;
+use chase_sets_projection_runner::time::{self, Parsed};
+use chase_sets_settlement_fulfillment_source_runner::wallet::{Charge, Event};
 /// The wallet whose money pays for labels, and where its events are.
 pub use chase_sets_settlement_fulfillment_source_runner::wallet::{
     Wallet, stream as wallet_stream,
 };
-use chase_sets_settlement_fulfillment_source_runner::{
-    Stop,
-    wallet::{Charge, Event},
-};
+pub use chase_sets_settlement_fulfillment_source_runner::{Stop, wallet::Event as WalletEvent};
 use serde_json::{Value, json};
 
 /// The events that record a confirmation: one, or a first and its parts.
@@ -21,6 +20,13 @@ pub const ANOTHER: &str = "fulfillment.channel-postage-batch.confirmed-another";
 /// `labelHoldReason` of a charge, by which a hold says that the charge ended it.
 const CHARGED: &str = "channel-label-purchased";
 const NOT_BOUGHT: &str = "label-purchase-failed";
+const EXPIRED: &str = "expired";
+
+/// How long a purchase keeps its hold (`LABEL_HOLD_TTL_MS`).
+const HOLDS_FOR: i64 = 24 * 60 * 60 * 1_000;
+/// A hold with less time left could be returned while its label is bought
+/// (`LABEL_HOLD_MIN_LEFT_MS`).
+const LEAST_LEFT: i64 = 60 * 60 * 1_000;
 
 /// Why a confirmation cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,7 +180,70 @@ pub struct Funds<'a> {
     pub package: &'a Package,
 }
 
+/// Whether the whole price of a label is held for its purchase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reserved {
+    Held,
+    Insufficient,
+    /// Its money was returned or charged before, so it is never held again.
+    Unavailable,
+}
+
+fn millis(at: &str) -> Result<i64, Stop> {
+    match time::parse(at) {
+        Parsed::Ms(ms) => Ok(ms),
+        _ => Err(Stop::Time),
+    }
+}
+
 impl Funds<'_> {
+    /// `reserve`: holds the whole price. A hold that expired, or is about to, gives way to a new
+    /// one, so a label is only ever bought on money that stays held while it is bought. There can
+    /// be events to store whatever it comes to.
+    pub fn reserve(&self, wallet: &Wallet, at: &str) -> Result<(Vec<Event>, Reserved), Stop> {
+        if !self.package.currency.trim().eq_ignore_ascii_case("usd") {
+            return Err(Stop::Poison);
+        }
+        let (id, now) = (hold(self.operation), millis(at)?);
+        let mut wallet = wallet.clone();
+        let mut events = Vec::new();
+        let active = wallet.placed(&id).into_iter().find(|hold| hold.is_active);
+        let ending = match active.and_then(|hold| Some((hold.id, hold.expires?))) {
+            Some((own, expires)) if millis(expires)? < now + LEAST_LEFT => Some(own.to_owned()),
+            _ => None,
+        };
+        if let Some(ending) = ending {
+            let released = wallet.release(&ending, EXPIRED, Some(&json!(at)))?;
+            wallet.record(&released)?;
+            events.extend(released);
+        }
+        let holds = wallet.placed(&id);
+        let active = holds.iter().find(|hold| hold.is_active);
+        let is_over = || holds.iter().any(|hold| hold.ended != Some(EXPIRED));
+        if wallet.has(&charge(self.operation)) || active.is_none() && is_over() {
+            return Ok((events, Reserved::Unavailable));
+        }
+        let place = match active {
+            Some(hold) => hold.id.to_owned(),
+            None if holds.is_empty() => id.clone(),
+            None => format!("{id}_{}", holds.len()),
+        };
+        let opened = wallet.open(self.seller, Some(&json!(at)))?;
+        wallet.record(&opened)?;
+        events.extend(opened);
+        let until = time::iso(now + HOLDS_FOR).ok_or(Stop::Time)?;
+        let placed = wallet.place_whole(&place, self.package.cents, at, &until)?;
+        wallet.record(&placed)?;
+        events.extend(placed);
+        let holds = wallet.placed(&id);
+        let reserved = match holds.iter().find(|hold| hold.id == place) {
+            None => Reserved::Insufficient,
+            Some(hold) if hold.is_active => Reserved::Held,
+            Some(_) => Reserved::Unavailable,
+        };
+        Ok((events, reserved))
+    }
+
     /// `settle`: charges the label once, with what its hold reserved, and says whether no
     /// hold was left to end. A test label's hold is only returned.
     pub fn settle(
@@ -200,7 +269,7 @@ impl Funds<'_> {
         events.extend(wallet.charge(&Charge {
             account: self.seller.to_owned(),
             hold: active.unwrap_or(id),
-            entry: format!("led_channel_label_{}", self.operation),
+            entry: charge(self.operation),
             cents: label.cents.unwrap_or(self.package.cents),
             reason: CHARGED,
             description: format!(
@@ -219,6 +288,10 @@ impl Funds<'_> {
 
 fn hold(operation: &str) -> String {
     format!("hold_channel_label_{operation}")
+}
+
+fn charge(operation: &str) -> String {
+    format!("led_channel_label_{operation}")
 }
 
 /// `release`: returns the hold of a purchase that will not be charged. Most never held

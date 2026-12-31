@@ -20,6 +20,8 @@ const query = `query DbDurationCompletionBounds($ids: [ID!]!) {
 const dbJobNames = new Set([
   "DB Profile Tests",
   "DB Profile Tests (api)",
+  "DB Profile Tests (api-1)",
+  "DB Profile Tests (api-2)",
   "DB Profile Tests (other)",
   "DB Profile Tests (other-1)",
   "DB Profile Tests (other-2)",

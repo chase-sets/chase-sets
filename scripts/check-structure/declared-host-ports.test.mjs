@@ -30,7 +30,7 @@ const unsuppliedPorts = {
   inventory: ["importProductRollout"],
   ordering: ["shippingQuotePolicy"],
   payments: ["evidenceWindowDisposition"],
-  settlement: ["negativeBalancePolicy", "payoutDestinationFrictionPolicy", "sensitiveActionVerifier"],
+  settlement: ["negativeBalancePolicy", "payoutDestinationFrictionPolicy"],
 };
 
 const contextsRoot = path.join(repoRoot, "bounded-contexts");

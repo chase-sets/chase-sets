@@ -5,7 +5,7 @@
 use crate::{
     Row,
     channel_labels::{Labels, target},
-    packages::uuid,
+    packages::{texts, uuid},
     pick_list::{CHOSEN, LABELED, UNSENT, histories, record, record_stream},
     pick_queue::is_hex,
     pick_session::REFRESH,
@@ -63,6 +63,12 @@ WHERE record_id = $1
 /// One order's lock, which a purchase of its label takes too. It ends with the transaction.
 const LOCK: &str = "\
 SELECT pg_advisory_xact_lock(hashtextextended('fulfillment-channel-ship-to:' || $1::text, 0))";
+
+/// The corrections of some orders, each by its stamp, once their locks are taken.
+const STAMPS: &str = "\
+SELECT record_id, revision::text || ':' || attempt
+FROM fulfillment_channel_ship_to_corrections
+WHERE record_id = ANY($1)";
 
 const STANDING: &str = "\
 SELECT seller_account_id, revision, attempt, ship_to::text
@@ -145,7 +151,7 @@ impl Address {
     }
 
     /// `correctedShipTo`: the address a seller entered, or the parts of it that no label prints.
-    fn entered(sent: &Value) -> Result<Self, Vec<&'static str>> {
+    pub fn entered(sent: &Value) -> Result<Self, Vec<&'static str>> {
         let mut parts: [String; 6] = Default::default();
         let mut wrong = Vec::new();
         for (at, (name, longest)) in FIELDS.into_iter().enumerate() {
@@ -311,6 +317,11 @@ impl Correction {
             received: named("original_received_at")?,
             is_old: row.get("is_old") == Some(&Value::Bool(true)),
         })
+    }
+
+    /// `shipToCorrectionStamp`: another one for every change.
+    pub fn stamp(&self) -> String {
+        format!("{}:{}", self.revision, self.attempt)
     }
 }
 
@@ -726,7 +737,7 @@ impl ShipTo<'_> {
         let Some(received) = received else {
             return;
         };
-        let stamp = format!("{}:{}", correction.revision, correction.attempt);
+        let stamp = correction.stamp();
         let seller = self.seller();
         let binds: [Param<'_>; 4] = [
             (&id, Type::TEXT),
@@ -742,6 +753,33 @@ impl ShipTo<'_> {
             tracing::warn!(%error, "A corrected address could not be kept longer.");
         }
     }
+
+    /// `shipToCorrectionsUnchanged`: whether the correction of each of these orders is still the one it was
+    /// planned with, or none where its stamp is empty. It is asked under the orders' locks, which are taken
+    /// in one order, so that two that ask never wait for each other.
+    pub async fn are_unchanged(&self, mut stamps: Vec<(&str, &str)>) -> Result<bool, Failed> {
+        if stamps.is_empty() {
+            return Ok(true);
+        }
+        stamps.sort_unstable();
+        let records: Vec<&str> = stamps.iter().map(|(record, _)| *record).collect();
+        let records = records.as_slice();
+        let mut session = self.labels.db.session().await?;
+        session.begin().await?;
+        for record in records {
+            session.query(LOCK, &[(record, Type::TEXT)]).await?;
+        }
+        let rows = session.query(STAMPS, &[texts(&records)]).await?;
+        let mut now: HashMap<String, String> = HashMap::new();
+        for row in &rows {
+            now.insert(column(row, 0)?, column(row, 1)?);
+        }
+        session.commit().await?;
+        Ok(stamps
+            .into_iter()
+            .all(|(record, stamp)| now.get(record).map_or("", String::as_str) == stamp))
+    }
+
     /// `correctShipTo`
     async fn correct(&self, change: Change<'_>) -> Result<Answer, Stop> {
         let seen = self.see(change.record).await?;
@@ -928,7 +966,7 @@ impl Save<'_> {
 }
 
 /// The fields of a request, where it has these and no others.
-fn fields<'a>(body: Option<&'a Value>, names: &[&str]) -> Option<&'a Map<String, Value>> {
+pub fn fields<'a>(body: Option<&'a Value>, names: &[&str]) -> Option<&'a Map<String, Value>> {
     let fields = body?.as_object()?;
     let is_all = fields.len() == names.len() && names.iter().all(|name| fields.contains_key(*name));
     is_all.then_some(fields)
@@ -939,7 +977,7 @@ fn is_digest(text: &str) -> bool {
     text.len() == 64 && is_hex(text)
 }
 
-fn record_of(fields: &Map<String, Value>) -> Option<&str> {
+pub fn record_of(fields: &Map<String, Value>) -> Option<&str> {
     let id = fields.get("recordId")?.as_str()?;
     id.strip_prefix("cfr_").is_some_and(is_digest).then_some(id)
 }

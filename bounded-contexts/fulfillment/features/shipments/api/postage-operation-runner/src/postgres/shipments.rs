@@ -1,6 +1,6 @@
 //! `fulfillment.postage-operation-reconciliation`: a shipment's own label purchases and
 //! voids that their request left unfinished.
-use super::{FULFILLMENT, REJECTED, release};
+use super::{FULFILLMENT, release};
 use crate::{
     PROVIDER,
     carrier::{Answer, Closed, Lost, purchase, sold, void, voided},
@@ -114,12 +114,6 @@ pub(crate) const FIND: &str = "SELECT operation_kind, seller_account_id, status,
       AND authority.tenant_id = operation.tenant_id
       AND authority.seller_account_id = operation.seller_account_id
   )";
-/// `expireInvokingPostageOperation`, with the worker's time, as every other statement here
-/// has it.
-pub(crate) const EXPIRE: &str = "UPDATE fulfillment_postage_label_operations
-     SET status = 'ambiguous', closed_reason = 'invocation-outcome-unknown',
-         claim_token = NULL, claim_expires_at = NULL, updated_at = $3::text::timestamptz
-     WHERE operation_id = $1 AND tenant_id = $2 AND status = 'invoking' AND claim_expires_at <= now()";
 /// `quarantineShipmentTenantBinding`
 pub(crate) const QUARANTINE: &str = "UPDATE fulfillment_shipment_tenant_resolutions
      SET status = 'quarantined', tenant_id = NULL, seller_account_id = NULL,

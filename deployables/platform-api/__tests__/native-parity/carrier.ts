@@ -25,9 +25,11 @@ export type Script = Readonly<Partial<Record<Act, Reply | ((sent: Parcel) => Rep
 export type Asked = Readonly<{ act: string; about: string; body: unknown }>;
 export type Carrier = Awaited<ReturnType<typeof startCarrier>>;
 
+type Address = Readonly<{ name?: string; street1?: string }>;
 type Parcel = Readonly<{
-  shipment?: Readonly<{ to_address?: Readonly<{ name?: string; street1?: string }> }>;
+  shipment?: Readonly<{ reference?: string; to_address?: Address; from_address?: Address }>;
   insurance?: string;
+  rate?: Readonly<{ id?: string }>;
 }>;
 
 /** What it knows to do, by the method and what its address names. */
@@ -51,25 +53,39 @@ const services = [
   service("Priority", "9.10"),
 ];
 
+/** The number that a name ends with. */
+const numberOf = (address?: Address) => /\d+$/u.exec(address?.name ?? "")?.[0];
+
 /**
  * Stands in for EasyPost on this machine. It sells whatever it is asked for unless its script says otherwise, and
- * calls a parcel by the number its recipient's name ends with, so both sides get the same names.
+ * calls a parcel by the number its recipient's name ends with, or its sender's, so both sides get the same names. Like EasyPost it
+ * sells a shipment once, and tells what it sold, and how its refund stands, when it is asked for the shipment.
  */
 export async function startCarrier(mode: Mode, isLive = false) {
   const asked: Asked[] = [];
   const strangers: string[] = [];
   const times = new Map<string, number>();
+  /** What each shipment was called by whoever made it, and what was sold for it. */
+  const references = new Map<string, string>();
+  const sales = new Map<string, Readonly<Record<string, unknown>>>();
+  const paid = new Set<string>();
+  /** How the refund stands that each shipment was asked for. */
+  const refunds = new Map<string, unknown>();
+  const twice: string[] = [];
   let script: Script = {};
   const usual = (act: Act, about: string, sent: Parcel | null) => {
     if (act === "rate") return { id: about, mode, rates: services };
-    if (act === "look") return { id: about, mode, refund_status: null };
+    if (act === "look") {
+      const refund_status = refunds.get(about) ?? null;
+      return { id: about, mode, rates: services, ...sales.get(about), refund_status };
+    }
     if (act === "refund") return { id: about, mode, refund_status: "submitted" };
     return {
       id: about,
       mode,
       tracking_code: about.replace("eps_", "9400"),
       postage_label: { id: about.replace("eps_", "pl_"), label_pdf_url: `https://labels.example.test/${about}.pdf` },
-      selected_rate: services[1],
+      selected_rate: services.find(({ id }) => id === sent?.rate?.id) ?? services[1],
       tracker: { public_url: `https://track.easypost.com/${about}` },
       insurance: sent?.insurance ?? null,
     };
@@ -86,18 +102,31 @@ export async function startCarrier(mode: Mode, isLive = false) {
       const act = (path && acts.get(`${request.method} ${last}`)) ?? null;
       let about = id ?? "";
       if (act === "rate") {
-        const parcel = /\d+$/u.exec(body?.shipment?.to_address?.name ?? "")?.[0] ?? "nobody";
+        const { to_address: to, from_address: from } = body?.shipment ?? {};
+        const parcel = numberOf(to) ?? numberOf(from) ?? "nobody";
         const time = (times.get(parcel) ?? 0) + 1;
         times.set(parcel, time);
         about = `eps_${parcel}_${time}`;
+        if (body?.shipment?.reference) references.set(about, body.shipment.reference);
       }
       asked.push({ act: act ?? `${request.method} ${request.url}`, about, body });
       if (act === null) return void response.writeHead(404, { "content-type": "application/json" }).end("{}");
       const given = script[act];
       const reply = typeof given === "function" ? given(body ?? {}) : given;
       await reply?.first?.();
-      if (reply?.hangsUp) return void response.destroy();
       const says = reply?.body === undefined ? { ...usual(act, about, body), ...reply?.more } : reply.body;
+      if (act === "buy") {
+        const reference = references.get(about) ?? about;
+        if (sales.has(about) || paid.has(reference)) twice.push(about);
+        // An answer that is lost was a sale all the same.
+        if ((reply?.status ?? 200) < 300) {
+          sales.set(about, says as Readonly<Record<string, unknown>>);
+          paid.add(reference);
+        }
+      }
+      if (act === "refund" && (reply?.status ?? 200) < 300)
+        refunds.set(about, (says as Readonly<{ refund_status?: unknown }>).refund_status);
+      if (reply?.hangsUp) return void response.destroy();
       response.writeHead(reply?.status ?? 200, { "content-type": "application/json" });
       response.end(typeof says === "string" ? says : JSON.stringify(says));
     })();
@@ -128,6 +157,8 @@ export async function startCarrier(mode: Mode, isLive = false) {
     asked: () => asked.splice(0),
     /** What it was asked without its key. */
     strangers,
+    /** The shipments that were to be sold when they, or others for the same label, had been. */
+    twice,
     close: async () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));

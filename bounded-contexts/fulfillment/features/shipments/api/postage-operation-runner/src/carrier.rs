@@ -1,6 +1,6 @@
 //! What a shipment's postage operation asks EasyPost, and what it stores of the answer.
 use crate::{PROVIDER, operation::BEFORE_BUYING, shipment::Kind};
-use chase_sets_easypost::{Bought, EasyPost, Label, Order, Refusal, Unsold};
+use chase_sets_easypost::{Bought, EasyPost, Label, Order, Refusal, Sold, Unsold};
 use serde_json::{Value, json};
 
 /// Why a purchase that bought nothing is closed.
@@ -84,6 +84,24 @@ pub fn sold(label: Label) -> Answer {
     });
     let ids = [label.shipment_id, label.label_id, label.tracking];
     Answer { ids, result }
+}
+
+/// The label that a channel order's shipment has, as the incumbent stores it.
+pub fn on_shipment(sold: &Sold, at: &str) -> Value {
+    json!({
+        "providerName": PROVIDER,
+        "providerMode": sold.mode.as_str(),
+        "providerShipmentId": sold.shipment_id,
+        "providerLabelId": sold.label_id,
+        "carrierName": sold.carrier,
+        "serviceLevel": sold.service,
+        "labelDocumentUrl": sold.document_url,
+        "trackingIdentifier": sold.tracking,
+        "publicTrackingUrl": sold.tracking_url,
+        "postageAmountCents": sold.amount_cents,
+        "postageCurrency": sold.currency,
+        "purchasedAt": at,
+    })
 }
 
 /// The shipment, label and tracking number a seller's void names.

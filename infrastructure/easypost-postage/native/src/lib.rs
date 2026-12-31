@@ -6,8 +6,10 @@ use serde_json::{Value, json};
 use std::{sync::OnceLock, time::Duration};
 
 pub use order::Order;
+pub use reviewed::{Declined, Missed, Reviewed};
 
 mod order;
+mod reviewed;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +25,9 @@ pub const BUY_LIMIT: Duration = Duration::from_secs(30);
 
 /// The longest a `purchase` may take: the shipment and its rates, then the label.
 pub const PURCHASE_LIMIT: Duration = LIMIT.saturating_add(BUY_LIMIT);
+
+/// The longest a `buy_reviewed` may take: its shipment, the label, and its shipment again.
+pub const REVIEWED_LIMIT: Duration = PURCHASE_LIMIT.saturating_add(LIMIT);
 
 /// The most requests one `refund` makes: how it stands, the refund, how it stands.
 pub const REFUND_REQUESTS: u32 = 3;
@@ -354,21 +359,6 @@ impl EasyPost {
     pub async fn purchase(&self, order: &Order) -> Result<Label, Unsold> {
         let (id, rate) = self.rated(order).await.map_err(Unsold::Nothing)?;
         self.buy(order, &id, &rate).await
-    }
-
-    /// What a label would cost, in cents, and in which currency (`quoteUspsLabel`). This creates a shipment
-    /// and buys nothing. Whether live labels are sold here is for the caller to know.
-    pub async fn quote(&self, order: &Order) -> Result<(i64, String), Refusal> {
-        let (shipment, rate) = self.rates(order).await?;
-        let unreadable = || Refusal::unanswered(Error::Unreadable);
-        // A shipment of another mode than this key, or of none, is not priced.
-        if shipment["mode"] != self.mode.as_str() {
-            return Err(unreadable());
-        }
-        let insurance = order.insurance.as_deref();
-        let cents = whole_price(rate.get("rate"), insurance).ok_or_else(unreadable)?;
-        let currency = text(&rate, "currency").ok().flatten();
-        Ok((cents, currency.unwrap_or_default().to_owned()))
     }
 
     /// A shipment for the label, by its path, and the rate it can be bought at. This

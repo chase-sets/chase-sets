@@ -1,4 +1,4 @@
-//! What a seller is told when their payouts go somewhere else than before: `notifyPayoutDestinationChanged` of
+//! What a seller is told when their payouts go somewhere else than before: `payoutDestinationNotice` of
 //! `payout-readiness/api/runtime.ts`, as the Postgres notification outbox stores it.
 
 use chase_sets_api_mounts::coerce::encode_uri_component;
@@ -14,7 +14,7 @@ const TITLE: &str = "Payout destination changed";
 const BODY: &str = "The payout destination for your Chase Sets account changed. If this was not you, contact support before requesting a payout.";
 const SETTINGS: &str = "/account/desk/settings";
 
-/// `enqueueNotification`. The times are the seller's report's and this host's.
+/// `enqueueNotification`. The times are when it was seen and when it is stored.
 const ENQUEUE: &str = "INSERT INTO notification_outbox ( \
         delivery_id, idempotency_key, channel, message_type, criticality, correlation_id, message_json, \
         channel_json, source_event_id, source_global_position, source_occurred_at, projection_name, status, \

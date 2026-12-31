@@ -110,6 +110,8 @@ export async function across(bench: Bench) {
   // JavaScript takes this one for something else than a name.
   const proto = `{"surfaces":{"__proto__":{"max":"ten"},"a":{}},"status":"inactive","effectiveFrom":"2070-01-01"}`;
   await compare.same("a surface that is no name", 201, post(paths.limits, proto));
+  // Nothing is put in force beside one that no page shows yet.
+  await bench.sync();
 
   const before = await stored(bench);
   const full = (name: string) => ({ ...surface(name, rule), ...during(2_071) });

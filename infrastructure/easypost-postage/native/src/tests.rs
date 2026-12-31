@@ -876,13 +876,18 @@ fn the_incumbent_still_asks_this_way() {
         "const match = /^(\\d+)(?:\\.(\\d{1,2}))?$/.exec(String(value).trim());",
         "return insured ? Math.max(100, Math.ceil(insured / 100)) : 0;",
         "return postage === null ? null : postage + insuranceCents(insuredAmount);",
+        "if (shipment.mode !== providerMode) {",
+        "requireOwnMode(shipment);\n      if (shipment.postage_label) return boughtAsAsked(shipment);\n      requireSellable();",
+        "cents === null || cents > request.maxPostage.amountCents) {",
+        "if (response.ok && body?.postage_label) return boughtAsAsked(body);",
+        "if (easyPostErrorCode(body) === \"SHIPMENT.POSTAGE.EXISTS\") {",
     ] {
         assert!(incumbent.contains(kept), "{kept}");
     }
 }
 
 /// What a quote came to, and the one request it is.
-async fn quoted(request: &Value, shipment: &Value) -> (Result<(i64, String), Error>, Value) {
+async fn quoted(request: &Value, shipment: &Value) -> (Result<(i64, String), Missed>, Value) {
     let (easypost, listener) = stand_in().await;
     let order = Order::quoted(request).unwrap();
     let (quote, requests) =
@@ -892,7 +897,6 @@ async fn quoted(request: &Value, shipment: &Value) -> (Result<(i64, String), Err
     };
     let (head, body) = request.split_once("\r\n\r\n").unwrap();
     assert_eq!(head.lines().next(), Some(RATE));
-    let quote = quote.map_err(|refusal| refusal.error);
     (quote, serde_json::from_str(body).unwrap())
 }
 
@@ -917,15 +921,193 @@ async fn a_quote_is_a_shipment_without_a_name_that_nobody_buys() {
     let mut nameless = rated();
     nameless["id"] = Value::Null;
     assert!(quoted(&order(), &nameless).await.0.is_ok());
-    for (at, value, error) in [
-        ("/mode", json!("production"), Error::Unreadable),
-        ("/mode", Value::Null, Error::Unreadable),
-        ("/rates/2/rate", json!("5.291"), Error::Unreadable),
-        ("/rates/2/rate", Value::Null, Error::Unreadable),
-        ("/rates/2/service", json!("Express"), Error::NoRate),
+    let unread = || Missed::Unknown(Error::Unreadable);
+    for (at, value, missed) in [
+        ("/mode", json!("production"), Missed::Declined(Declined::Mode)),
+        ("/mode", Value::Null, Missed::Declined(Declined::Mode)),
+        ("/rates/2/rate", json!("5.291"), unread()),
+        ("/rates/2/rate", Value::Null, unread()),
+        (
+            "/rates/2/service",
+            json!("Express"),
+            Missed::Declined(Declined::Service),
+        ),
     ] {
         let mut shipment = rated();
         *shipment.pointer_mut(at).unwrap() = value;
-        assert_eq!(quoted(&order(), &shipment).await.0, Err(error), "{at}");
+        assert_eq!(quoted(&order(), &shipment).await.0, Err(missed), "{at}");
+    }
+}
+
+mod reviewed {
+    use super::*;
+
+    const READ: &str = "GET /v2/shipments/shp_1 HTTP/1.1";
+
+    fn asked(insurance: Option<&str>) -> Reviewed<'_> {
+        Reviewed {
+            shipment: "shp_1",
+            service: "GroundAdvantage",
+            insurance,
+            cents: 529,
+            currency: "USD",
+            is_sold: true,
+        }
+    }
+
+    fn sold_as(insurance: Value) -> Value {
+        let mut shipment = bought();
+        shipment["mode"] = "test".into();
+        shipment["insurance"] = insurance;
+        shipment["selected_rate"] = json!({ "carrier": "USPS", "service": "GroundAdvantage", "rate": "5.29", "currency": "USD" });
+        shipment
+    }
+
+    /// What a purchase came to, and each request's first line.
+    async fn buys(
+        reviewed: Reviewed<'_>,
+        replies: Vec<String>,
+    ) -> (Result<Sold, Missed>, Vec<String>) {
+        let (easypost, listener) = stand_in().await;
+        let (sold, requests) =
+            tokio::join!(easypost.buy_reviewed(&reviewed), answer(listener, replies));
+        let line = |request: String| request.lines().next().unwrap().to_owned();
+        (sold, requests.into_iter().map(line).collect())
+    }
+
+    #[tokio::test]
+    async fn one_shipment_is_bought_at_the_reviewed_price() {
+        let replies = vec![ok(&rated()), ok(&sold_as(Value::Null))];
+        let (sold, requests) = buys(asked(None), replies).await;
+        let sold = sold.unwrap();
+        assert_eq!(
+            (sold.label_id.as_str(), sold.amount_cents),
+            ("pl_1", Some(529))
+        );
+        assert!(sold.insured);
+        assert_eq!(requests, [READ, BUY]);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_asked_for_that_was_not_reviewed() {
+        for (at, value, why) in [
+            ("/mode", json!("production"), Declined::Mode),
+            ("/mode", Value::Null, Declined::Mode),
+            ("/rates/2/rate", json!("5.30"), Declined::Price),
+            ("/rates/2/rate", json!("5.291"), Declined::Price),
+            ("/rates/2/currency", json!("CAD"), Declined::Price),
+            ("/rates/2/service", json!("Express"), Declined::Service),
+        ] {
+            let mut shipment = rated();
+            *shipment.pointer_mut(at).unwrap() = value;
+            let (sold, requests) = buys(asked(None), vec![ok(&shipment)]).await;
+            assert_eq!(sold, Err(Missed::Declined(why)), "{at}");
+            assert_eq!(requests, [READ]);
+        }
+        // Where no such label is sold, only one the shipment has already is the answer.
+        let unsold = Reviewed {
+            is_sold: false,
+            ..asked(None)
+        };
+        let (sold, requests) = buys(unsold, vec![ok(&rated())]).await;
+        assert_eq!(sold, Err(Missed::Declined(Declined::Mode)));
+        assert_eq!(requests, [READ]);
+        let (sold, _) = buys(unsold, vec![ok(&sold_as(Value::Null))]).await;
+        assert!(sold.is_ok());
+        // What insurance costs is part of the price.
+        let (sold, requests) = buys(asked(Some("250.00")), vec![ok(&rated())]).await;
+        assert_eq!(sold, Err(Missed::Declined(Declined::Price)));
+        assert_eq!(requests, [READ]);
+    }
+
+    #[tokio::test]
+    async fn a_shipment_bought_before_has_its_label_and_is_not_bought_again() {
+        let (sold, requests) = buys(asked(None), vec![ok(&sold_as(Value::Null))]).await;
+        assert_eq!(sold.unwrap().label_id, "pl_1");
+        assert_eq!(requests, [READ]);
+
+        let exists = reply(
+            "422 Unprocessable Entity",
+            r#"{"error":{"code":"SHIPMENT.POSTAGE.EXISTS","message":"It is."}}"#,
+        );
+        let replies = vec![ok(&rated()), exists.clone(), ok(&sold_as(Value::Null))];
+        let (sold, requests) = buys(asked(None), replies).await;
+        assert_eq!(sold.unwrap().label_id, "pl_1");
+        assert_eq!(requests, [READ, BUY, READ]);
+
+        let (sold, _) = buys(asked(None), vec![ok(&rated()), exists, ok(&rated())]).await;
+        assert_eq!(sold, Err(Missed::Unknown(Error::Refused(422))));
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_certain_is_unknown() {
+        let mut other = sold_as(Value::Null);
+        other["id"] = "shp_2".into();
+        for (replies, error) in [
+            (vec![reply("500 Oops", "{}")], Error::Refused(500)),
+            (vec![ok(&json!([]))], Error::Unreadable),
+            (vec![ok(&rated()), ok(&rated())], Error::Unreadable),
+            (vec![ok(&rated()), ok(&other)], Error::Unreadable),
+            (
+                vec![ok(&rated()), reply("402 No", "{}")],
+                Error::Refused(402),
+            ),
+            (
+                vec![ok(&rated()), reply("504 No", "gone")],
+                Error::Unreadable,
+            ),
+        ] {
+            let (sold, _) = buys(asked(None), replies).await;
+            assert_eq!(sold, Err(Missed::Unknown(error)));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_label_without_its_insurance_is_named() {
+        let reviewed = Reviewed {
+            cents: 779,
+            ..asked(Some("250.00"))
+        };
+        let insured = ok(&sold_as(json!("250.0")));
+        let (sold, _) = buys(reviewed, vec![ok(&rated()), insured]).await;
+        assert_eq!(sold.unwrap().amount_cents, Some(779));
+        for insurance in [Value::Null, json!("50.00")] {
+            let (sold, _) = buys(reviewed, vec![ok(&rated()), ok(&sold_as(insurance))]).await;
+            let bought = Bought {
+                shipment_id: "shp_1".into(),
+                label_id: "pl_1".into(),
+                tracking: Some("9400".into()),
+            };
+            assert_eq!(sold, Err(Missed::Uninsured(bought)));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shipment_is_made_without_buying() {
+        let made = async |shipment: Value| {
+            let (easypost, listener) = stand_in().await;
+            let order = Order::read("cs_ful_1", &order()).unwrap();
+            let (made, requests) = tokio::join!(
+                easypost.create(&order),
+                answer(listener, vec![ok(&shipment)])
+            );
+            assert!(requests[0].starts_with(RATE));
+            assert!(requests[0].contains(r#""reference":"cs_ful_1""#));
+            made
+        };
+        assert_eq!(made(rated()).await, Ok("shp_1".to_owned()));
+        for (at, value, why) in [
+            (
+                "/mode",
+                json!("production"),
+                Missed::Declined(Declined::Mode),
+            ),
+            ("/rates", json!([]), Missed::Declined(Declined::Service)),
+            ("/id", Value::Null, Missed::Unknown(Error::Unreadable)),
+        ] {
+            let mut shipment = rated();
+            *shipment.pointer_mut(at).unwrap() = value;
+            assert_eq!(made(shipment).await, Err(why), "{at}");
+        }
     }
 }

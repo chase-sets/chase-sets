@@ -853,6 +853,73 @@ mod purchases {
     }
 
     #[test]
+    fn the_whole_price_is_held_once_and_again_only_when_that_hold_ran_out() {
+        let package = own();
+        let funds = Funds {
+            seller: "acc_1",
+            operation: "pop_1",
+            package: &package,
+        };
+        let hold = "hold_channel_label_pop_1";
+        let day = |of: &str| format!("2026-12-{of}.000Z");
+        let holding = |id: &str, until: &str| {
+            let payload = json!({
+                "accountId": "acc_1", "holdId": id, "amount": "4.50", "currencyCode": "usd",
+                "placedAt": day("20T10:00:00"), "expiresAt": until,
+            });
+            fact(wallet::HOLD_PLACED, payload)
+        };
+        let ended = |id: &str, why: &str| {
+            let payload = json!({
+                "accountId": "acc_1", "holdId": id, "amount": "4.50", "reason": why,
+                "releasedAt": day("20T11:00:00"),
+            });
+            fact(wallet::HOLD_RELEASED, payload)
+        };
+        let fold = |more: Vec<Fact>| {
+            let mut history = vec![opened(), entry("led_other", true, "4.50")];
+            history.extend(more);
+            Wallet::fold(&history).unwrap()
+        };
+        let at = day("20T12:00:00");
+        let reserve = |wallet: &Wallet| {
+            let (events, reserved) = funds.reserve(wallet, &at).unwrap();
+            (told(events), reserved)
+        };
+        let placed = |id: &str| format!("spend-hold-placed {id} 4.50 -");
+        let expired = |id: &str| format!("spend-hold-released {id} 4.50 expired");
+        assert_eq!(reserve(&fold(vec![])), (vec![placed(hold)], Reserved::Held));
+        let events = funds.reserve(&fold(vec![]), &at).unwrap().0;
+        assert_eq!(events[0].1["expiresAt"], day("21T12:00:00"));
+        // What it has an hour more is still its own.
+        let last = day("20T13:00:00");
+        let own_hold = fold(vec![holding(hold, &last)]);
+        assert_eq!(reserve(&own_hold), (vec![], Reserved::Held));
+        let ending = fold(vec![holding(hold, &day("20T12:59:59"))]);
+        let again = format!("{hold}_1");
+        assert_eq!(
+            reserve(&ending),
+            (vec![expired(hold), placed(&again)], Reserved::Held)
+        );
+        let gone = fold(vec![holding(hold, &last), ended(hold, "expired")]);
+        assert_eq!(reserve(&gone), (vec![placed(&again)], Reserved::Held));
+        // Its money went back, or it was charged: it is never held again.
+        for why in ["label-purchase-failed", "channel-label-purchased"] {
+            let over = fold(vec![holding(hold, &last), ended(hold, why)]);
+            assert_eq!(reserve(&over), (vec![], Reserved::Unavailable), "{why}");
+        }
+        let charged = fold(vec![entry("led_channel_label_pop_1", false, "1.00")]);
+        assert_eq!(reserve(&charged), (vec![], Reserved::Unavailable));
+        // Another purchase holds the money.
+        let other = fold(vec![holding("hold_channel_label_pop_2", &last)]);
+        assert_eq!(reserve(&other), (vec![], Reserved::Insufficient));
+        // A seller without a wallet gets one, and nothing is held in it.
+        let (events, reserved) = funds.reserve(&Wallet::default(), &at).unwrap();
+        assert_eq!((events.len(), events[0].0), (1, wallet::OPENED));
+        assert_eq!(reserved, Reserved::Insufficient);
+    }
+
+    #[test]
     fn a_stored_label_is_read_whole_or_not_at_all() {
         assert!(label(json!({ "providerMode": "test" })).is_test);
         for (field, wrong) in [
@@ -1110,17 +1177,20 @@ mod sql {
 
     #[test]
     fn the_purchase_statements_are_the_incumbent_s() {
-        use crate::postgres::purchases::*;
+        use crate::{operation::VOID_LABEL, postgres::purchases::*};
         let authority = authority();
         let returns = include_str!("../../../../channel-fulfillment/read-model/return-labels.ts")
             .replace("\r\n", "\n");
         for (sql, text) in [(OPEN, &authority), (OPEN_RETURNS, &returns)] {
             assert!(text.contains(from(sql, "WHERE")), "{sql}");
         }
-        let columns = from(VOID, "INSERT INTO").split("SELECT").next().unwrap();
+        let columns = from(VOID_LABEL, "INSERT INTO")
+            .split("SELECT")
+            .next()
+            .unwrap();
         assert!(authority.contains(columns), "{columns}");
         // The authority over the order that the incumbent asks for in the same statement.
-        let bound = from(VOID, "SELECT 1 FROM fulfillment_channel")
+        let bound = from(VOID_LABEL, "SELECT 1 FROM fulfillment_channel")
             .split(')')
             .next()
             .unwrap();

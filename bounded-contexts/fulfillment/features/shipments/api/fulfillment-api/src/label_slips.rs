@@ -514,16 +514,20 @@ impl Postage<'_> {
         stands.await
     }
 
-    /// `readChannelRecords` of orders that may have left: those that are the seller's, and to which nothing
-    /// else happened.
     async fn slipped(&self, batch: &Batch) -> Result<Vec<Order>, Failed> {
         let records = batch.packages.iter().flat_map(|package| &package.orders);
         let records: Vec<&str> = records.map(|(record, _)| record.as_str()).collect();
-        let binds = [Bind::Text(self.seller()), Bind::Texts(&records)];
+        self.sent(batch.size, &records).await
+    }
+
+    /// `readChannelRecords` of orders that may have left: those that are the seller's, and to which nothing
+    /// else happened. `held` is what is kept beside them.
+    pub async fn sent(&self, held: usize, records: &[&str]) -> Result<Vec<Order>, Failed> {
+        let binds = [Bind::Text(self.seller()), Bind::Texts(records)];
         let known = all(self.db, RECORDS, &binds).await?;
         let is_whole = |row: &&Row| row.get("is_whole") == Some(&Value::Bool(true));
         let known: Vec<&Row> = known.iter().filter(is_whole).collect();
-        self.orders(batch.size, &known, &SENT).await
+        self.orders(held, &known, &SENT).await
     }
 
     /// What the labels of a batch are planned with again. A package that names its own sender needs only the

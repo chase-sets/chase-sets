@@ -28,9 +28,9 @@ use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
     carrier::{self, Closed, Lost},
     operation::{
-        ACCOUNT_CHANGED, AMBIGUOUS, APPLIED, BEFORE_BUYING, FAILED, INVOKING, Move, NOT_NEEDED,
-        NOT_PURCHASED, PAYMENT_DISPUTED, SUCCEEDED, UNINSURED, UNINSURED_CODE, UNINSURED_WORDS,
-        UNKNOWN,
+        ACCOUNT_CHANGED, AMBIGUOUS, APPLIED, BEFORE_BUYING, FAILED, FAILED_BEFORE_CARRIER,
+        INVOKING, Move, NOT_NEEDED, NOT_PURCHASED, PAYMENT_DISPUTED, SUCCEEDED, UNINSURED,
+        UNINSURED_CODE, UNINSURED_WORDS, UNKNOWN,
     },
     shipment::{Event, Halt, Kind, Shipment, Sold},
 };
@@ -308,7 +308,7 @@ impl Maker<'_> {
             Reserved::Earlier(earlier) => return self.bought_before(*earlier).await,
         };
         if let Err(held) = is_free(self.db, shipment.order()).await {
-            return Err(self.unasked(&claim, held).await);
+            return Err(self.unasked(&claim, "purchase", held).await);
         }
         let key = provider_key(&self.digest);
         let label = match carrier::purchase(self.easypost, &key, &wanted.request).await {
@@ -460,7 +460,7 @@ impl Maker<'_> {
     }
 
     /// Stores the operation and takes it to `invoking`, or finds the one this key has already. Unless the
-    /// commit is certain the carrier is not asked: the reconciliation closes what may have been stored.
+    /// commit is certain the carrier is not asked, and what may have been stored is closed.
     async fn reserve(
         &self,
         kind: &str,
@@ -489,8 +489,15 @@ impl Maker<'_> {
         if let Some(id) = self.owner.reserve(&mut session, &new, false).await? {
             let claim = self.owner.take(&mut session, id).await?;
             let claim = claim.ok_or(Failed("a new operation that could not be taken".into()))?;
-            session.commit().await?;
-            return Ok(Reserved::New(claim));
+            let Err(error) = session.commit().await else {
+                return Ok(Reserved::New(claim));
+            };
+            let stop = error.into();
+            if matches!(self.find().await, Ok(None)) {
+                return Err(stop);
+            }
+            let act = if kind == VOID { "void" } else { "purchase" };
+            return Err(self.unasked(&claim, act, stop).await);
         }
         if let Some(earlier) = self.owner.find(&mut session, &self.digest).await? {
             session.rollback().await?;
@@ -665,19 +672,32 @@ impl Maker<'_> {
         }
     }
 
-    /// Ends a purchase whose order was held, or could not be looked at, after its operation was stored. The
-    /// carrier was not asked, and the reconciliation ends one it finds held the same way.
-    async fn unasked(&self, claim: &Claim, stop: Stop) -> Stop {
+    /// Ends an operation that did not get as far as the carrier: its order was held, or something failed. So the
+    /// reconciliation does not finish later what its seller was told had failed.
+    async fn unasked(&self, claim: &Claim, act: &str, stop: Stop) -> Stop {
+        let is_held = matches!(stop, Stop::Disputed(_));
+        if let Stop::Failed(error) = &stop {
+            tracing::warn!(operation = claim.id, act, %error, "A label failed before the carrier was asked.");
+        }
         let at = now();
         let to = Move {
             invoked: Some(false),
-            why: matches!(stop, Stop::Disputed(_)).then_some(PAYMENT_DISPUTED),
+            why: Some(if is_held {
+                PAYMENT_DISPUTED
+            } else {
+                FAILED_BEFORE_CARRIER
+            }),
             completed: Some(&at),
             ..Move::to(FAILED)
         };
-        match self.answered(claim, &to).await {
-            Ok(_) => stop,
-            Err(failed) => failed,
+        let moved = self.answered(claim, &to).await;
+        if let Err(Stop::Failed(error)) = &moved {
+            tracing::warn!(operation = claim.id, act, %error, "Its operation could not be closed.");
+        }
+        match moved {
+            _ if is_held => stop,
+            Ok(Moved::Now | Moved::Before) => is_unsent(act),
+            Ok(Moved::Lost) | Err(_) => is_pending(act),
         }
     }
 
@@ -886,6 +906,12 @@ fn is_pending(act: &str) -> Stop {
     Stop::Told(format!("Postage label {act} is pending durable reconciliation.").into())
 }
 
+fn is_unsent(act: &str) -> Stop {
+    let words =
+        format!("Postage label {act} was closed before it reached the carrier. Start a new one.");
+    Stop::Told(words.into())
+}
+
 /// `unfinishedPostageOperation`
 fn unfinished(operation: &Operation, act: &str) -> Stop {
     if operation.status == AMBIGUOUS {
@@ -904,12 +930,7 @@ fn unfinished(operation: &Operation, act: &str) -> Stop {
     match operation.why.as_deref() {
         Some(BEFORE_BUYING | NOT_PURCHASED) => Stop::told(UNSOLD),
         _ if operation.was_invoked => is_pending(act),
-        _ => {
-            let words = format!(
-                "Postage label {act} was closed before it reached the carrier. Start a new one."
-            );
-            Stop::Told(words.into())
-        }
+        _ => is_unsent(act),
     }
 }
 
@@ -940,6 +961,7 @@ mod tests {
             (FAILED, Some(BEFORE_BUYING), false, UNSOLD),
             (FAILED, Some(NOT_PURCHASED), true, UNSOLD),
             (FAILED, Some(ACCOUNT_CHANGED), false, unsent),
+            (FAILED, Some(FAILED_BEFORE_CARRIER), false, unsent),
             (
                 FAILED,
                 Some("shipment-refuses-postage-operation"),

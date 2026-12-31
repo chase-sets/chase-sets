@@ -61,7 +61,7 @@ type Address = Readonly<Record<string, string | null | undefined>>;
 const senderOf = (name: string, { line1, line2, city, state, postalCode, country, ...from }: Address = shop) =>
   sha([recordOf(name), from.name, line1, line2 || null, city, state, postalCode, country]);
 /** `shipmentInputs` of the plan these orders are recorded with. */
-const inputsOf = (to: Address, from: Address = shop) => {
+export const inputsOf = (to: Address, from: Address = shop) => {
   const [sender, recipient] = [from, to].map(({ name, line1, line2, city, state, postalCode, country, phone }) => ({
     name,
     street1: line1,
@@ -693,7 +693,12 @@ export async function withoutAccount(bench: Bench) {
 export async function stored({ compare, databases, hosts, carriers, fixture }: Bench) {
   for (const [name, key, row] of [
     [table, "record_id", "to_jsonb(row)"],
-    ["fulfillment_postage_label_operations", "tenant_id, key_digest", "to_jsonb(row)"],
+    // How long a claim holds that nobody needs any more is each side's own.
+    [
+      "fulfillment_postage_label_operations",
+      "tenant_id, key_digest",
+      "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[]",
+    ],
     ["event_store_events", "stream_id, stream_version", "to_jsonb(row) - 'global_position'"],
   ] as const) {
     const sql = `SELECT (${row})::text AS row FROM ${name} row ORDER BY ${key}`;

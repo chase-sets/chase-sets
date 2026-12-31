@@ -117,6 +117,13 @@ pub static NOTHING: Reason = reason(
 pub const NO_RATES: &str = "We couldn't get USPS rates right now.";
 pub const TRY_AGAIN: &str = "Try again in a moment.";
 
+/// A confirmation of a review that is not what it was.
+pub const REVIEW_CHANGED: &str = "Rates or orders changed since you reviewed. Nothing was bought.";
+pub const REVIEW_AGAIN: &str = "Review the new total, then buy.";
+/// Of more orders than one confirmation can hold.
+pub const TOO_MANY: &str = "Buy labels for at most 500 orders at a time.";
+pub const SELECT_FEWER: &str = "Select fewer orders.";
+
 const SERVICE_UNUSED: &str =
     "We couldn't use the service you chose for order {order}. It ships with the one shown here.";
 
@@ -154,7 +161,7 @@ impl<'a> Named<'a> {
         }
     }
 
-    fn says(self, text: &str) -> String {
+    pub fn says(self, text: &str) -> String {
         let channel = if self.is_ebay { "eBay" } else { "TCGplayer" };
         text.replace("{channel}", channel)
             .replace("{order}", self.reference)
@@ -250,6 +257,10 @@ pub fn all() -> Vec<(String, &'static str)> {
         ("anotherSeveralVoidAction", VOID_ONE),
         ("ratesUnavailable", NO_RATES),
         ("ratesUnavailableAction", TRY_AGAIN),
+        ("reviewChanged", REVIEW_CHANGED),
+        ("reviewChangedAction", REVIEW_AGAIN),
+        ("tooMany", TOO_MANY),
+        ("tooManyAction", SELECT_FEWER),
         ("noteServiceUnused", SERVICE_UNUSED),
         ("anotherNewSeveral", NEW_AFTER_SEVERAL),
         ("anotherNewReplacement", NEW_REPLACEMENT),

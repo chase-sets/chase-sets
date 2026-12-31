@@ -11,7 +11,7 @@ use crate::{
     postage::{KEPT, Postage},
     preferences::POLICY,
     recovery::{has_gap, said},
-    ship_to::{Address, Market, ShipTo, Worth, is_correctable},
+    ship_to::{Address, Correction, Market, ShipTo, Worth, is_correctable},
     text,
 };
 use chase_sets_api_mounts::{
@@ -79,6 +79,8 @@ pub struct Place {
     pub is_lapsed: bool,
     /// The channel says that it is no longer ready to be shipped.
     pub is_on_hold: bool,
+    /// Which correction it was read with, where it may have one: empty for none.
+    pub stamp: Option<String>,
 }
 
 /// An address with a phone number, where one is known.
@@ -91,7 +93,7 @@ pub fn called(address: &Value, phone: Option<&Value>) -> Value {
 }
 
 /// An address, with when the marketplace's read of it was received where it has such a read.
-type Given = (Value, Option<String>);
+pub type Given = (Value, Option<String>);
 
 /// Where the orders of a request ship between now.
 pub struct Addressed {
@@ -197,7 +199,7 @@ impl Postage<'_> {
     /// The address the marketplace gives for each order now, with when it was received, or none for one
     /// that is no longer to be shipped. An order whose address cannot be read is left out, and holds up none
     /// of another connection. None at all where a channel keeps the addresses itself, and has to be asked.
-    async fn market<'o>(&self, orders: &'o [Order]) -> Option<HashMap<&'o str, Option<Given>>> {
+    pub async fn market<'o>(&self, orders: &'o [Order]) -> Option<HashMap<&'o str, Option<Given>>> {
         let mut market = HashMap::new();
         let mut asked: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
         for order in orders {
@@ -232,8 +234,7 @@ impl Postage<'_> {
         let ids = orders.iter().flat_map(Order::places);
         let ids: HashSet<&str> = ids.collect();
         let ids: Vec<&str> = ids.into_iter().collect();
-        let binds = [Bind::Texts(&ids), Bind::Text(self.seller())];
-        let origins = values(&self.sources.inventory, ORIGINS, &binds).await;
+        let origins = self.origins(&ids).await;
         let ship_to = ShipTo {
             sources: self.sources,
             labels: self.labels,
@@ -256,6 +257,9 @@ impl Postage<'_> {
                 ..Place::default()
             };
             let correction = corrections.kept.get(id);
+            if is_correctable(&order.record) {
+                place.stamp = Some(correction.map(Correction::stamp).unwrap_or_default());
+            }
             let chosen = correction.and_then(|it| Some((it, it.address.as_ref()?)));
             place.corrected = chosen.map(|(_, address)| address.told());
             if place.is_lapsed {
@@ -288,6 +292,12 @@ impl Postage<'_> {
             origins: known(origins, "origins"),
             places,
         }))
+    }
+
+    /// The address each of these stock locations ships from now.
+    pub async fn origins(&self, ids: &[&str]) -> Result<HashMap<String, Value>, Failed> {
+        let binds = [Bind::Texts(ids), Bind::Text(self.seller())];
+        values(&self.sources.inventory, ORIGINS, &binds).await
     }
 
     /// What the packages of these orders are planned with.

@@ -14,6 +14,7 @@ chase-sets-fulfillment-order-observation-runner = { path = "../../../channel-ful
 chase-sets-fulfillment-order-source-runner = { path = "../../integrations/source/order-source-runner" }
 chase-sets-fulfillment-postage-operation-runner = { path = "../postage-operation-runner", features = ["easypost"] }
 chase-sets-fulfillment-return-label-runner = { path = "../../../return-shipments/api/return-label-runner" }
+chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"

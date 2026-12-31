@@ -1,6 +1,6 @@
 use crate::{
     PROVIDER, Request,
-    operation::{APPLIED, CLAIM, FAILED, RESERVED, SUCCEEDED},
+    operation::{APPLIED, CLAIM, CLOSE_PURCHASE, FAILED, REJECTED, RESERVED, SUCCEEDED},
 };
 use chase_sets_easypost::{EasyPost, Mode, RefundStatus};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
@@ -51,9 +51,6 @@ impl LabelVoids {
     };
 }
 
-/// Why a void the carrier refused is closed.
-pub(crate) const REJECTED: &str = "provider-refund-rejected";
-
 /// `listOpenChannelLabelVoids`, of what this job reads.
 pub(crate) const OPEN_VOIDS: &str = "SELECT operation_id, tenant_id, seller_account_id, subject_id, status, lifecycle_generation, request_json
       FROM fulfillment_postage_label_operations
@@ -79,17 +76,6 @@ pub(crate) const TRANSITION: &str = "UPDATE fulfillment_postage_label_operations
          updated_at = $5::text::timestamptz
      WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
        AND lifecycle_generation = $4 AND claim_expires_at > $5::text::timestamptz AND status = $10";
-/// What `closeGivenUpLabel` closes with the void: the label's purchase and the holds of
-/// the orders it was combined with.
-pub(crate) const CLOSE_PURCHASE: &str = "UPDATE fulfillment_postage_label_operations
-     SET status = 'failed-safe', closed_reason = 'label-voided',
-         claim_token = NULL, claim_expires_at = NULL, lifecycle_generation = lifecycle_generation + 1,
-         completed_at = COALESCE(completed_at, $6::text::timestamptz), updated_at = $6::text::timestamptz
-     WHERE tenant_id = $1 AND seller_account_id = $2
-       AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
-       AND ((operation_id = $3 AND status = 'effect-applied')
-         OR (subject_id = ANY($4::text[]) AND status IN ('reserved', 'effect-applied')
-           AND request_json->>'batch' = $5 AND request_json->>'combinedInto' = $7))";
 
 /// One leased pass of `fulfillment.postage-label-void-reconciliation`. The host names
 /// the EasyPost account (`chase_sets_easypost::keep`) and Settlement's database before
@@ -227,7 +213,7 @@ async fn follow(steps: &mut Steps<'_>, easypost: &EasyPost, claim: &Claim) -> Re
     let real = easypost.mode() == Mode::Production;
     // The carrier's first answer gives the label up, whatever becomes of its money. A
     // real one it refuses stays usable, unless the seller agreed to lose its postage.
-    let gives_up = void.status == RESERVED && (!refused || !real || request.without_refund);
+    let gives_up = void.status == RESERVED && (!refused || request.gives_up(real));
     if refused || gives_up {
         let recorded = steps
             .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {

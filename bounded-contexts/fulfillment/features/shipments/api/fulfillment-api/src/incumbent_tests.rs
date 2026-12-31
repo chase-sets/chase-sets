@@ -3,12 +3,12 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, actions, changes, command_center, intake, label_words,
+    CONTEXT, actions, changes, command_center, evidence, intake, label_words,
     packing::{self, Command},
-    pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
-    review_words,
+    pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, return_words,
+    returns, review_words,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
-    ship_to, shipments,
+    ship_to, shipments, taking,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -32,6 +32,8 @@ const FUNDING: &str =
     include_str!("../../../../../../settlement/features/wallets/api/channel-label-funding.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
 const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
+const HOST_START: &str = include_str!("../../../../../../../deployables/platform-api/src/main.ts");
+const CONFIG: &str = include_str!("../../../../../../../deployables/platform-api/src/config.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
 const PICK_SESSION: &str = include_str!("../../../../channel-fulfillment/api/pick-session.ts");
 const PICK_CONTRACT: &str = include_str!("../../../../channel-fulfillment/api/pick-contract.ts");
@@ -66,6 +68,11 @@ const PACKAGE_EVENTS: &str =
     include_str!("../../../../channel-fulfillment/integrations/package-events.ts");
 const CHANNEL_RUNTIME: &str = include_str!("../../../../channel-fulfillment/api/runtime.ts");
 const BATCHES: &str = include_str!("../../../../channel-fulfillment/api/postage.ts");
+const RETURN_LABELS: &str = include_str!("../../../../channel-fulfillment/api/return-label.ts");
+const RETURN_LABEL_RULES: &str =
+    include_str!("../../../../channel-fulfillment/domain/return-label.ts");
+const RETURN_LABEL_STORE: &str =
+    include_str!("../../../../channel-fulfillment/read-model/return-labels.ts");
 const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/postage-contract.ts");
 const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
 const PLANNED_WITH: &str = include_str!("../../../../channel-fulfillment/api/package-rules.ts");
@@ -119,6 +126,7 @@ const RETURN_QUERIES: &str = include_str!("../../../../return-shipments/read-mod
 const RETURN_EVENTS: &str = include_str!("../../../../return-shipments/domain/domain.ts");
 const INTAKE: &str = include_str!("../../../../return-shipments/domain/facility-intake.ts");
 const UNNAMED: &str = include_str!("../../../../return-shipments/domain/unidentified-package.ts");
+const EVIDENCE: &str = include_str!("../../../../return-shipments/api/evidence.ts");
 const RETURN_RULES: &str = include_str!("../../../../return-shipments/domain/common.ts");
 const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
 const COMMANDS: &str =
@@ -177,6 +185,54 @@ fn a_dispute_holds_what_the_typescript_says() {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            RETURN_LABELS,
+            "const key = (name: string)",
+            "",
+            0xf14a_36c8_a47e_e3d5,
+        ),
+        (
+            RETURN_LABEL_RULES,
+            "export const returnLabelKind",
+            "",
+            0x4c1e_7a9c_8dec_031e,
+        ),
+        (
+            RETURN_LABEL_STORE,
+            "export async function listReturnLabelPurchases(",
+            "\n}\n",
+            0xcd1b_ee89_3709_2a7f,
+        ),
+        (
+            RETURN_LABEL_STORE,
+            "export async function startReturnLabelVoid(",
+            "",
+            0xd983_390c_627d_bd3a,
+        ),
+        (
+            POSTAGE,
+            "function returnLabelOf(",
+            "\n}\n",
+            0xd903_c93b_9d7d_ace2,
+        ),
+        (
+            POSTAGE,
+            "const returnFailures",
+            "\n/** Reviews and buys",
+            0xa4a9_313e_44e4_ba41,
+        ),
+        (
+            POSTAGE,
+            "const returnLabels = postage?.returnLabels;",
+            "\n  return app;",
+            0x053c_127e_4696_717b,
+        ),
+        (
+            BATCHES,
+            "createReturnLabels({",
+            "\n    });",
+            0x485a_84e0_23b3_5824,
+        ),
         (
             ROUTES,
             "function readAddress(",
@@ -253,7 +309,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    purchaseUspsLabel: async (params, context) => {",
             "\n    },\n",
-            0xfd7a_8c1a_79aa_e31d,
+            0x36e3_744f_1aaa_febf,
         ),
         (
             RUNTIME,
@@ -758,6 +814,80 @@ fn the_typescript_is_the_one_this_follows() {
             "export function normalizeRequiredText(",
             "",
             0x61d2_2c62_11bb_e383,
+        ),
+        (
+            RETURNS,
+            "function readUnidentifiedPackageId(",
+            "\n}\n",
+            0xe785_06c0_7964_9bc4,
+        ),
+        (
+            RETURNS,
+            "  app.get(\"/evidence/:attachmentId\"",
+            "\n  });\n",
+            0xc20b_a4ec_9b8c_32a4,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/:returnShipmentId/complete\"",
+            "\n  });\n",
+            0xcf95_0f4e_55c8_8589,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/unidentified\", async",
+            "\n  });\n",
+            0xe7bf_b866_e717_9201,
+        ),
+        (
+            RETURN_RUNTIME,
+            "    completeFacilityIntake: async (",
+            "\n    uploadEvidence",
+            0x3621_f3aa_7c85_f915,
+        ),
+        (
+            RETURN_RUNTIME,
+            "    getEvidence: async (",
+            "\n    processTrackingEvent",
+            0x9846_9565_d19f_e4d3,
+        ),
+        (
+            RETURN_QUERIES,
+            "export async function getReturnIntakeEvidenceReference(",
+            "\n}\n",
+            0xb505_9765_535a_b6dc,
+        ),
+        (
+            RETURN_EVENTS,
+            "    case \"CompleteReturnShipmentFacilityIntake\": {",
+            "\n    case \"",
+            0x002e_cb89_2166_144c,
+        ),
+        (INTAKE, "function oneOf<", "\n}\n", 0x3d45_27ac_a3ef_2764),
+        (
+            INTAKE,
+            "export function normalizeReturnIntakeEvidence(",
+            "\nexport function normalizeReturnShipmentIntakeCorrection(",
+            0x09b2_c699_c16a_c43c,
+        ),
+        (UNNAMED, "function oneOf<", "\n}\n", 0x3d45_27ac_a3ef_2764),
+        (
+            UNNAMED,
+            "export const decideUnidentifiedReturnPackage:",
+            "\n    case \"ReconcileUnidentifiedReturnPackage\":",
+            0x718b_6b96_d3dc_7575,
+        ),
+        (
+            EVIDENCE,
+            "function facilityStorageSegment(",
+            "\nfunction hasExpectedSignature(",
+            0xa28c_27ff_b42c_d59a,
+        ),
+        (
+            EVIDENCE,
+            "export async function verifyStoredReturnIntakeEvidence(",
+            "",
+            0x90bc_cef4_6766_7267,
         ),
         (
             COMMAND_KEY,
@@ -1434,6 +1564,12 @@ fn the_typescript_is_the_one_this_follows() {
             "function neverStarted(",
             "\n}\n",
             0x917c_aee3_c22e_17b9,
+        ),
+        (
+            BATCHES,
+            "  async function confirmBatch(",
+            "\n  }\n",
+            0x7d96_72fc_92f4_0056,
         ),
         (
             BATCHES,
@@ -2142,24 +2278,370 @@ fn labels_are_reviewed_as_the_incumbent_does() {
     assert_eq!(changed, Vec::<String>::new());
 }
 
+/// How the labels of a review are bought once its seller confirmed it.
+#[test]
+fn labels_are_bought_as_the_incumbent_does() {
+    let pins = [
+        (POSTAGE, "const digestValue =", "\n", 0x59cc_69ae_e6b3_5d57),
+        (
+            POSTAGE,
+            "  app.post(\"/buy\"",
+            "\n  });\n",
+            0x2329_b714_e6fd_6b56,
+        ),
+        (
+            BATCHES,
+            "function storedPackage(",
+            "\n}\n",
+            0x8c06_bf87_7034_b31e,
+        ),
+        (
+            BATCHES,
+            "const maxPayloadBytes =",
+            "\n",
+            0x4c17_a72c_4575_e040,
+        ),
+        (
+            BATCHES,
+            "const legacyConfirmationOrders =",
+            "\n",
+            0x990c_7350_59b3_ee40,
+        ),
+        (
+            BATCHES,
+            "const maxConfirmationParts =",
+            "\n",
+            0xa832_824c_6de9_46a4,
+        ),
+        (
+            BATCHES,
+            "function confirmationEvents(",
+            "\n}\n",
+            0x11ba_1f05_5cb4_c0e0,
+        ),
+        (
+            BATCHES,
+            "function storedRequest(",
+            "\n}\n",
+            0x974a_e1ca_6495_7858,
+        ),
+        (
+            BATCHES,
+            "function refusedBeforeBuying(",
+            "\n}\n",
+            0xabb6_98e1_9022_86c7,
+        ),
+        (BATCHES, "function labelOf(", "\n}\n", 0xd4c2_7b01_f83e_c014),
+        (
+            BATCHES,
+            "function soldWithoutInsurance(",
+            "\n}\n",
+            0x148d_3053_2019_f6da,
+        ),
+        (BATCHES, "  const budgetMs =", "\n", 0xcfbe_fb43_7761_0da1),
+        (
+            BATCHES,
+            "  const concurrency =",
+            "\n",
+            0x1715_3c0f_0334_ac20,
+        ),
+        (
+            BATCHES,
+            "  async function heldBeside(",
+            "\n  }\n",
+            0x082a_de06_b598_5e20,
+        ),
+        (
+            BATCHES,
+            "  async function readBatch(",
+            "\n  }\n",
+            0x0e94_9e8d_db92_783c,
+        ),
+        (
+            BATCHES,
+            "  function hold(",
+            "\n  }\n",
+            0x351d_990b_8dd6_4895,
+        ),
+        (
+            BATCHES,
+            "  async function finalize(",
+            "\n  }\n",
+            0xd411_7b30_ade2_506b,
+        ),
+        (
+            BATCHES,
+            "  async function finishBought(",
+            "\n  }\n",
+            0xf6e3_d8bd_5cd3_3492,
+        ),
+        (
+            BATCHES,
+            "  async function recordBought(",
+            "\n  }\n",
+            0xc541_2692_e683_cf35,
+        ),
+        (
+            BATCHES,
+            "  async function current(",
+            "\n  }\n",
+            0x3d53_c42d_5710_f823,
+        ),
+        (
+            BATCHES,
+            "  async function giveBackUninsured(",
+            "\n  }\n",
+            0xa211_0c29_1303_bbdc,
+        ),
+        (
+            BATCHES,
+            "  async function finishClosing(",
+            "\n  }\n",
+            0xecb3_bc14_27c1_9fbe,
+        ),
+        (
+            BATCHES,
+            "  async function buyOne(",
+            "\n  }\n",
+            0x5101_a618_0123_b5d5,
+        ),
+        (
+            BATCHES,
+            "  async function work(",
+            "\n  }\n",
+            0x2807_8577_cdc7_3aac,
+        ),
+        (
+            BATCHES,
+            "  async function followPackages(",
+            "\n  }\n",
+            0x23b5_23b0_293a_8712,
+        ),
+        (
+            BATCHES,
+            "    async buy(",
+            "\n    },\n",
+            0x3d41_f76c_3ced_38b6,
+        ),
+        (
+            CORRECTIONS,
+            "export async function shipToCorrectionsUnchanged(",
+            "\n}\n",
+            0xf7ce_b08e_72be_574f,
+        ),
+        (
+            LABEL_WORK,
+            "export async function claimPostageOperationForFinalization(",
+            "\n}\n",
+            0x6a80_0076_730c_d47b,
+        ),
+        (
+            LABEL_WORK,
+            "export async function releasePostageOperationClaim(",
+            "\n}\n",
+            0xa71c_85b2_e98d_be7f,
+        ),
+        (
+            LABEL_WORK,
+            "async function channelLabelShipped(",
+            "\n}\n",
+            0xa382_60e6_ed0f_ed58,
+        ),
+        (
+            LABEL_WORK,
+            "async function reserveChannelLabelVoid(",
+            "\n}\n",
+            0x9c56_f328_58c9_bef6,
+        ),
+        (
+            LABEL_WORK,
+            "export async function giveBackUnchargedChannelLabel(",
+            "\n}\n",
+            0xb917_514e_d14f_8484,
+        ),
+        (
+            LABEL_WORK,
+            "export async function lockUnshippedChannelLabel(",
+            "\n}\n",
+            0x5dc5_161a_83c7_ee55,
+        ),
+        (
+            FUNDING,
+            "    async reserve(",
+            "\n    },\n",
+            0x7fd0_66e7_fd02_3e83,
+        ),
+        (
+            FUNDING,
+            "    async settle(",
+            "\n    },\n",
+            0xaceb_1244_1ffc_2fb0,
+        ),
+        (
+            FUNDING,
+            "    async release(",
+            "\n    },\n",
+            0x4220_afa1_348e_52f5,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
+/// How a label whose purchase nobody has the answer for is settled.
+#[test]
+fn labels_are_checked_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "  app.post(\"/check\"",
+            "\n  });\n",
+            0xaae3_b396_f50f_81e4,
+        ),
+        (
+            BATCHES,
+            "const refundedBeforeCharge =",
+            "\n",
+            0xb0a8_608f_fad2_13ec,
+        ),
+        (
+            BATCHES,
+            "  async function labelOn(",
+            "\n  }\n",
+            0xdbf1_b898_1d2a_40ab,
+        ),
+        (
+            BATCHES,
+            "  async function settleFound(",
+            "\n  }\n",
+            0x48f5_a2f1_f9bf_dde4,
+        ),
+        (
+            BATCHES,
+            "  async function settleUnknown(",
+            "\n  }\n",
+            0xb7b5_23c4_dbf2_fee1,
+        ),
+        (
+            BATCHES,
+            "    async check(",
+            "\n    },\n",
+            0x8ed7_58f6_7423_81f6,
+        ),
+        (
+            LABEL_WORK,
+            "export async function claimAmbiguousPostageOperation(",
+            "\n}\n",
+            0xa655_e280_e1cd_7c45,
+        ),
+        (
+            LABEL_WORK,
+            "export async function expireInvokingPostageOperation(",
+            "\n}\n",
+            0xaef5_1588_a7f3_bb7d,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+/// How a bought label is given back to the carrier.
+#[test]
+fn labels_are_voided_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "  app.post(\"/void\"",
+            "\n  });\n",
+            0x673b_4111_2d84_d958,
+        ),
+        (
+            POSTAGE,
+            "    case \"not_voidable\":",
+            "\n    default:",
+            0xfc84_95e9_8f05_242c,
+        ),
+        (
+            POSTAGE,
+            "function selection(",
+            "\n}\n",
+            0x69e7_d8e8_d22c_c09d,
+        ),
+        (
+            BATCHES,
+            "  function refunds(",
+            "\n  }\n",
+            0xe64a_7a02_c0c6_82df,
+        ),
+        (
+            BATCHES,
+            "  async function settleVoid(",
+            "\n  }\n",
+            0x7be0_8737_d902_f7df,
+        ),
+        (
+            BATCHES,
+            "    async void(",
+            "\n    },\n",
+            0x02e8_fed9_a9ba_4fb3,
+        ),
+        (
+            LABEL_WORK,
+            "export function givesUpRefusedLabel(",
+            "\n}\n",
+            0xcdc3_d2de_00d8_8256,
+        ),
+        (
+            LABEL_WORK,
+            "async function closeGivenUpLabel(",
+            "\n}\n",
+            0xdd66_850e_3c0f_367d,
+        ),
+        (
+            LABEL_WORK,
+            "export async function startChannelLabelVoid(",
+            "\n}\n",
+            0xda1a_25ab_fe88_09d4,
+        ),
+        (
+            LABEL_WORK,
+            "export async function recordChannelLabelVoided(",
+            "\n}\n",
+            0xa33d_880b_28e7_d003,
+        ),
+        (
+            FUNDING,
+            "    async refund(",
+            "\n    },\n",
+            0x72f9_f9ce_7d5e_2074,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 14] = [
-    "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
-    "POST /api/marketplace/account/sales/channel-postage/buy",
-    "POST /api/marketplace/account/sales/channel-postage/check",
+/// What the TypeScript still answers: it draws labels as sheets, and keeps files.
+const LEFT: [&str; 2] = [
     "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/account/sales/channel-postage/return-label",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/buy",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/check",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/find",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/review",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/void",
-    "POST /api/marketplace/account/sales/channel-postage/void",
     "POST /api/marketplace/operations/return-intake/evidence",
-    "POST /api/marketplace/operations/return-intake/unidentified",
-    "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
 ];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
@@ -2392,6 +2874,94 @@ fn a_caller_reads_the_same_words() {
         ),
         (UNNAMED, &[intake::NOT_RECORDED, intake::ANOTHER_RETURN]),
         (UNNAMED, &[intake::NO_RECONCILER, intake::NO_RECONCILING]),
+        (RETURNS, &[taking::NO_PACKAGE_ID]),
+        (RETURNS, &[evidence::NOT_FOUND, evidence::EXPIRED]),
+        (
+            EVIDENCE,
+            &[evidence::ELSEWHERE, evidence::MISSING, evidence::ALTERED],
+        ),
+        (RETURN_EVENTS, &[taking::NO_REMEDY, taking::NOT_OURS]),
+        (RETURN_EVENTS, &[taking::OTHER_FACILITY, taking::NOT_ROUTED]),
+        (
+            INTAKE,
+            &[
+                taking::NOT_UPLOADED,
+                taking::NOT_RETAINED,
+                taking::SHORT_RETENTION,
+            ],
+        ),
+        (
+            INTAKE,
+            &[
+                taking::OTHER_RETENTION,
+                taking::LATE_EVIDENCE,
+                taking::NOT_CLEAN,
+            ],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_TYPE, taking::OTHER_EVIDENCE, taking::UNSHOWN],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_OWNER, taking::NO_NEXT, taking::NOT_RECEIVED],
+        ),
+        (
+            INTAKE,
+            &[
+                taking::NO_EVIDENCE,
+                taking::EVIDENCE_TWICE,
+                taking::NO_STATE,
+            ],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_DISPOSITION, taking::NOT_DONE, taking::NO_WEIGHT],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_FACILITY, taking::NO_STATION, taking::NO_OPERATOR],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_PACKAGE, taking::NO_SEAL, taking::NO_CUSTODY],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_REUSED,
+                taking::UNNAMED_OTHER,
+                taking::UNNAMED_NOT_RECEIVED,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_NO_EVIDENCE,
+                taking::UNNAMED_EVIDENCE_TWICE,
+                taking::UNNAMED_NO_WEIGHT,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_NO_FACILITY,
+                taking::UNNAMED_NO_STATION,
+                taking::UNNAMED_NO_OPERATOR,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_NO_PACKAGE,
+                taking::UNNAMED_NO_SEAL,
+                taking::UNNAMED_NO_CUSTODY,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[taking::UNNAMED_NO_OWNER, taking::UNNAMED_NO_NEXT],
+        ),
     ] {
         for told in told {
             let is_said = source.contains(&format!("\"{told}\""));
@@ -2439,6 +3009,11 @@ fn a_caller_reads_the_same_words() {
     }
     for (key, told) in label_words::all().into_iter().chain(review_words::all()) {
         let key = format!("fulfillment.features.channelFulfillment.postage.{key}");
+        let line = format!("\"{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    for (key, told) in return_words::all() {
+        let key = format!("fulfillment.features.channelFulfillment.returnLabel.{key}");
         let line = format!("\"{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
@@ -2510,4 +3085,65 @@ fn a_card_is_known_by_the_same_words() {
         let line = format!(" {name}: \"{id}\" as SeedFieldId,");
         assert_eq!(SEED.matches(&line).count(), 1, "{name}");
     }
+}
+
+/// What a facility can find, in the words of the TypeScript, and how long a picture of it is kept.
+#[test]
+fn what_a_facility_finds_is_named_the_same() {
+    for (list, known) in [
+        ("returnIntakeDiscrepancyTypes", &taking::TYPES[..]),
+        ("returnIntakePackageConditions", &taking::PACKAGES),
+        ("returnIntakeSealConditions", &taking::SEALS),
+        ("returnIntakeDispositions", &taking::DISPOSITIONS),
+    ] {
+        let list = format!("export const {list} = [");
+        assert_eq!(listed(INTAKE, &list, "]"), known, "{list}");
+    }
+    let days = format!(
+        "export const RETURN_INTAKE_EVIDENCE_RETENTION_DAYS = {};",
+        taking::RETENTION_DAYS
+    );
+    assert_eq!(INTAKE.matches(&days).count(), 1);
+    assert_eq!(evidence::MOST, 10 * 1024 * 1024);
+    let most = "export const RETURN_INTAKE_EVIDENCE_MAX_BYTES = 10 * 1024 * 1024;";
+    assert_eq!(EVIDENCE.matches(most).count(), 1);
+    let kinds = part(EVIDENCE, "const contentTypeExtensions = {", "}");
+    let kinds: Vec<&str> = kinds.split('"').skip(1).step_by(2).collect();
+    let known = evidence::KINDS.map(|(kind, ending)| [kind, ending]);
+    assert_eq!(kinds, known.concat());
+    let [none, long, odd] = taking::KEY_WORDS;
+    let name = "The idempotency key";
+    assert_eq!(
+        COMMAND_KEY.matches(&format!("name = \"{name}\"")).count(),
+        1
+    );
+    for (told, words) in [
+        (none, "`${name} is required.`"),
+        (long, "`${name} must be ${maxLength} characters or fewer.`"),
+        (odd, "`${name} contains characters that cannot be used.`"),
+    ] {
+        assert_eq!(COMMAND_KEY.matches(words).count(), 1, "{words}");
+        let words = words
+            .replace("${name}", name)
+            .replace("${maxLength}", "200");
+        assert_eq!(words, format!("`{told}`"));
+    }
+}
+
+/// The bucket is the one that the TypeScript API is given for the pictures of a listing.
+#[test]
+fn a_bucket_is_named_as_the_typescript_names_it() {
+    let names = part(CONFIG, "function loadListingPhotoStorageConfig(", "\n}\n");
+    for setting in evidence::SETTINGS {
+        let named = format!("EnvName: \"{}\",", setting.name);
+        assert_eq!(names.matches(&named).count(), 1, "{}", setting.name);
+    }
+    let made = part(
+        HOST_START,
+        "function createReturnIntakeEvidenceStorage(",
+        "\n  }\n",
+    );
+    assert!(made.contains("createS3ObjectStorage({ ...storageConfig,"));
+    let given = "createReturnIntakeEvidenceStorage(config.listingPhotoStorage)";
+    assert_eq!(HOST_START.matches(given).count(), 1);
 }

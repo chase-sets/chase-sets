@@ -77,6 +77,23 @@ describe("refresh workspace test duration hints", () => {
     ]);
   });
 
+  it("adds the partitions of a split DB suite, and keeps the hints when one is missing", () => {
+    const part = (script, actualDurationMs) => ({ ...task("@chase-sets/catalog", actualDurationMs), script });
+    const before = {
+      ...registry,
+      entries: [
+        ...registry.entries,
+        { workspace: "@chase-sets/catalog", script: "test:db", estimatedDurationSeconds: 982 },
+      ],
+    };
+    const partitions = new Map([["@chase-sets/catalog", ["test:db:1", "test:db:2"]]]);
+    const unit = summary([task("@chase-sets/catalog", 1_000), task("@chase-sets/channels", 1_000)]);
+    const refresh = (...parts) =>
+      refreshDurationHints(before, [unit, ...parts.map((entry) => summary([entry]))], partitions).entries.at(-1);
+    expect(refresh(part("test:db:1", 432_000), part("test:db:2", 255_000)).estimatedDurationSeconds).toBe(687);
+    expect(refresh(part("test:db:1", 432_000)).estimatedDurationSeconds).toBe(982);
+  });
+
   it("refuses a run that skipped, failed or repeated a workspace", () => {
     const catalog = task("@chase-sets/catalog", 1);
     const channels = task("@chase-sets/channels", 1);

@@ -11,7 +11,7 @@ import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { startCarrier, type Carrier, type Mode } from "./carrier";
 import { companies } from "./companies";
-import { Comparison, type Ask } from "./compare";
+import { Comparison, type Ask, type Door } from "./compare";
 import type { ParityConfig } from "./config";
 import {
   control as platform,
@@ -31,6 +31,7 @@ import {
   type NativeHosts,
   type TypeScriptApi,
 } from "./hosts";
+import { startPictures, type Pictures } from "./pictures";
 import { startStripe, type StripeStandIns } from "./stripe";
 import { startVoyage, voyageKey, voyageKeyBehind, type Voyage } from "./voyage";
 
@@ -129,6 +130,8 @@ export type Bench = Readonly<{
   voyage: Voyage;
   /** Each side's carrier, for a subject that has one. */
   carriers?: Readonly<Record<Side, Carrier>>;
+  /** What stands in for the bucket with a facility's pictures, for every host. */
+  pictures: Pictures;
   /** Where each side is asked now. */
   ports: () => Ports;
   /** The native host that is in front now. */
@@ -228,6 +231,8 @@ export async function openBench(
     const { callers, secrets } = fixture!;
     const voyage = await startVoyage();
     opened.push(voyage.close);
+    const pictures = await startPictures();
+    opened.push(pictures.close);
     const keys = { typescript: voyageKey, native: voyageKeyBehind } as const;
     const incumbent = (
       side: Side,
@@ -259,10 +264,12 @@ export async function openBench(
     const hosts = await nativeHosts(config, databases, behind.port, owned, voyage, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
+    /** Which of Stripe's interfaces for accounts is used, once it was said. */
+    let accountsApi: Readonly<Record<string, string>> = {};
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
       await native.stop("SIGTERM");
       const upstream = { PLATFORM_API_UPSTREAM: `http://127.0.0.1:${behind.port}` };
-      native = await hosts.start({ ...setting(handledEvents), ...upstream, ...settings });
+      native = await hosts.start({ ...setting(handledEvents), ...upstream, ...accountsApi, ...settings });
     };
     const replace = async (next: TypeScriptApi, settings: Readonly<Record<string, string>>) => {
       const last = alone;
@@ -288,6 +295,7 @@ export async function openBench(
       stripe,
       voyage,
       carriers,
+      pictures,
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {
@@ -295,7 +303,8 @@ export async function openBench(
       },
       keepAccountsWith: async (api) => {
         const next = await incumbent("typescript", handledEvents, api);
-        await replace(next, { STRIPE_CONNECT_ACCOUNTS_API: api });
+        accountsApi = { STRIPE_CONNECT_ACCOUNTS_API: api };
+        await replace(next, {});
       },
       admit: async (admission, logins = {}) => {
         const next = await incumbent("typescript", handledEvents, undefined, admission, logins);
@@ -357,9 +366,15 @@ export async function everyCaller({ compare, fixture, at }: Bench, needs: Needs,
         );
 }
 
-/** Asks for all of it at once, half at either host of the native side. */
-export async function atOnce({ compare }: Bench, name: string, allowed: readonly number[], asks: readonly Ask[]) {
-  const answers = await Promise.all(asks.map((ask, n) => compare.alone(name, "native", ask, n % 2 ? "back" : "front")));
+/** Asks for all of it at once, half at either host of the native side unless `doors` says otherwise. */
+export async function atOnce(
+  { compare }: Bench,
+  name: string,
+  allowed: readonly number[],
+  asks: readonly Ask[],
+  doors: readonly Door[] = ["front", "back"],
+) {
+  const answers = await Promise.all(asks.map((ask, n) => compare.alone(name, "native", ask, doors[n % doors.length])));
   const other = answers.filter(({ status }) => !allowed.includes(status));
   compare.note(name, other.length === 0 ? null : other.map(({ status, text }) => `${status} ${text}`).join(" | "));
   return answers;
