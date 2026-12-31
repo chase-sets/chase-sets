@@ -155,7 +155,7 @@ export async function activates(bench: Bench) {
     `{"storageLocationIds":["${"a".repeat(129)}"]}`,
     from(places.open, places.open),
     many(201),
-    here.replace("}", ',"more":1}'),
+    `${here.slice(0, -1)},"more":1}`,
   ])
     await refuses(bench, `places in ${body?.slice(0, 60)}`, connection, "activate", invalid, 400, body);
   const stale = "binding-not-current";
