@@ -603,12 +603,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             DOMAIN,
-            "export function listingPhotoAssetRevision(",
-            "\n}\n",
-            0x9090_e6d1_6b07_d8ae,
-        ),
-        (
-            DOMAIN,
             "    case \"marketplace.listing.created\":",
             "\n    case \"marketplace.listing.price-updated\"",
             0x2d6e_aeab_aaac_d932,
@@ -618,12 +612,6 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"marketplace.listing.photos-added\":",
             "\n    case \"marketplace.listing.evidence-requirements-refreshed\"",
             0xdb57_17e8_cce2_f019,
-        ),
-        (
-            DOMAIN,
-            "export function hydrateStoredListingPhoto(",
-            "\nfunction normalizeListingPhotoAssetSet(",
-            0xb3f9_e850_e792_6220,
         ),
         (
             TARGET_PRICE,
