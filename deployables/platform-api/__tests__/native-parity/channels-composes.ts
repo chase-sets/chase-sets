@@ -12,7 +12,7 @@ import type { Answers, Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
-import { ago, day } from "./times";
+import { ago, day, minute } from "./times";
 import { deaths, times } from "./writes";
 
 const ask = (
@@ -40,7 +40,6 @@ type Change = Readonly<{
   /** The last price of a listing that is withdrawn. */
   over?: Readonly<{ amountMinor: number; currency: string }> | null;
   own?: Row;
-  next?: "waits";
 }>;
 
 let last = 20_000;
@@ -59,12 +58,12 @@ async function wants(bench: Bench, connection: number, changes: readonly Change[
         ? { kind: "draft", draft: { ...draft, quantity, price: { amountMinor: price, currency } } }
         : { kind: "delist", delist: { ...delist, lastPublishedPrice: change.over } };
     await wished(bench, connection, n, {
-      next: change.next,
       linked: { external_listing_id: linked },
       change: {
         operation_kind: change.over === undefined ? "update" : "delist",
         payload,
         payload_digest: print(JSON.stringify(payload)),
+        next_attempt_at: ago(minute),
         ...change.own,
       },
     });
@@ -202,7 +201,6 @@ export async function runs(bench: Bench) {
     [false, { own: { ...far, last_rejection_code: "staged-raise-recheck" } }],
     [true, { own: { last_rejection_code: "staged-raise-recheck" } }],
     [true, { own: { attempt_count: 2, claim_generation: 2, first_claimed_at: ago(day), revision: 7 } }],
-    [true, { next: "waits" }],
     [true, { own: { operation_kind: "publish" } }],
     [false, {}],
     [false, {}],
@@ -378,7 +376,7 @@ export async function refusals(bench: Bench) {
       verification_snapshot_id: rows[0]!.id,
       verification_snapshot_generation: 1,
       csv_header: ["TCGplayer Id"],
-      member_count: 0,
+      member_count: 1,
       member_digest: print("none"),
       created_at: ago(day),
       updated_at: ago(day),

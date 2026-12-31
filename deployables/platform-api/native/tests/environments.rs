@@ -3,7 +3,7 @@
 
 use chase_sets_api_mounts::{Asked, Rule};
 use chase_sets_platform_api::{CONTEXTS, config::Config};
-use corten::http::{HeaderMap, HeaderName, HeaderValue, Method};
+use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
@@ -207,6 +207,7 @@ fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
                 HeaderName::from_static(name),
                 HeaderValue::from_static("some"),
             )),
+            Some(Asked::Larger(_)) => Some((CONTENT_LENGTH, HeaderValue::from_static("0"))),
             _ => None,
         });
         let headers: HeaderMap = needed.collect();

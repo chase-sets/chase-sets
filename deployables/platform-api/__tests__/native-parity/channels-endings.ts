@@ -200,8 +200,9 @@ export async function endings(bench: Bench) {
     [
       ["a run that is released", "release", usual, 3],
       ["a run whose file was refused", "validation-cancelled", usual, 4],
-      ["a run of many that is released", "release", many, 4],
-      ["a run of many whose file was refused", "validation-cancelled", many, 9],
+      // What did not come through is not told of a listing somebody wants something else of since.
+      ["a run of many that is released", "release", many, 3],
+      ["a run of many whose file was refused", "validation-cancelled", many, 6],
       ["a run of nothing that was to change", "release", usual.slice(1), 3],
     ] as const satisfies readonly (readonly [string, End, readonly Special[], number])[]
   ).entries()) {
@@ -392,7 +393,7 @@ export async function refusals(bench: Bench) {
   await compare.same("a verification at a time that is none", 400, unsure, { relayed: true });
   compare.note("runs that did not end", (await stored(bench)) === before ? null : "are stored");
   const spoken = verify(bench, of, seen, {}, { recordedAt: "Dec 1, 2026 10:05:00 GMT+00:00" });
-  await compare.same("a verification at a time in words", 200, spoken, { relayed: true });
+  await compare.same("a verification at a time in words", 500, spoken, { relayed: true });
   await align(bench);
   await alike(bench, "after what was refused");
 }

@@ -49,6 +49,15 @@ const reason = ({ inboundCoverage }: Panel) => inboundCoverage.reason;
 const anew = ["ingest-live", "ingest-staged", "compose"];
 export const later = "2099-01-01T00:00:00Z";
 const upload = { upload_attempted_at: "2026-12-01T09:40:00Z", upload_file_name: "import.csv" };
+/** What TCGplayer showed the extension after its import, and before it goes live. */
+const staged = {
+  ...upload,
+  basis_kind: "connector-readback",
+  basis_snapshot_id: null,
+  basis_snapshot_generation: null,
+  basis_digest: print("basis"),
+  staged_readback: { kind: "applied", counts: { preRows: 3, postRows: 3, members: 3 } },
+};
 const extension = { claimant_kind: "connector", manual_claim_lease_policy_snapshot: null };
 
 /** Every state a run may be in, and what can be done next. */
@@ -65,8 +74,8 @@ export async function panels(bench: Bench) {
     ["superseded", anew],
     ["stale-basis", anew],
     ["abandoned", anew],
-    ["staged-applied", anew, upload],
-    ["awaiting-live-verification", null, upload],
+    ["staged-applied", null, staged],
+    ["awaiting-live-verification", null, { ...staged, move_attempted_at: "2026-12-01T09:41:00Z" }],
   ] as const satisfies readonly (readonly [string, readonly string[] | null, Row?])[]) {
     if (byHand) {
       const of = await sync.run(bench, { state, ...change });
@@ -296,6 +305,7 @@ export async function offered(bench: Bench) {
   }
 
   const [first, second] = [await paused.pausing(bench), await paused.pausing(bench)];
+  for (const { runId } of [first, second]) await ends(runId);
   const joined = [named(first.connection), second.runId];
   for (const table of ["channel_sync_runs", "channels_manual_sync_clamp_status"])
     await everywhere(bench, `UPDATE ${table} SET connection_id = $1 WHERE run_id = $2`, joined);
@@ -304,7 +314,6 @@ export async function offered(bench: Bench) {
     "UPDATE marketplace_channel_inbound_clamps SET connection_id = $1 WHERE run_id = $2",
     joined,
   );
-  for (const { runId } of [first, second]) await ends(runId);
   await shows(bench, "listings of two runs", back(bench, first.connection), isPaused, false);
   await paused.settle(bench);
   for (const of of [first, second]) await paused.holds(bench, "listings of two runs", of, "released", 0);

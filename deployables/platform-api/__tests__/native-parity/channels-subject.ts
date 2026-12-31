@@ -89,6 +89,9 @@ export const channels: Subject = {
       `SELECT ON marketplace_listing_pages, marketplace_supply_items, marketplace_supply_locations,
         marketplace_supply_holds, marketplace_catalog_items, marketplace_account_pages, platform_policy_documents,
         platform_policy_document_history`,
+      // Whether the Catalog's word on a listing's item has arrived.
+      `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+        event_projection_recovery_markers, event_subscription_applications, event_subscription_checkpoints`,
       "SELECT, INSERT ON event_store_events",
       "SELECT, INSERT, UPDATE ON event_store_streams, event_owner_stream_invalidations",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
