@@ -300,6 +300,9 @@ struct Unit {
     unused: Vec<String>,
 }
 
+/// The orders that may have a label, by their place, with its plan, and what is told of the others.
+type Candidates = (Vec<(usize, Plan)>, Vec<Value>);
+
 impl<'a> Selection<'a> {
     fn id(&self, at: usize) -> &'a str {
         self.orders[at].id()
@@ -329,10 +332,7 @@ impl<'a> Selection<'a> {
 
     /// The orders that can get a label, each planned on its own, and why the others get none. `held` are
     /// those that have a label, or one that is being bought.
-    fn candidates(
-        &self,
-        held: &HashMap<String, bool>,
-    ) -> Result<(Vec<(usize, Plan)>, Vec<Value>), Stop> {
+    fn candidates(&self, held: &HashMap<String, bool>) -> Result<Candidates, Stop> {
         let mut candidates = Vec::new();
         let mut excluded = Vec::new();
         for (at, order) in self.orders.iter().enumerate() {
