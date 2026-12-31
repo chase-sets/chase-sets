@@ -105,6 +105,10 @@ fn built(config: config::Config) -> (App, Option<Streams>) {
         .api(|api| native::agents::api(api).errors(errors::shape))
         .api(|api| native::agent_access::api(api).errors(errors::shape))
         .api(|api| native::agent_shop::api(api).errors(errors::shape))
+        .api(|api| {
+            let slow = native::slow::api(api).errors(errors::shape);
+            slow.deadline(native::SLOWLY)
+        })
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native));

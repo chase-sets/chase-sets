@@ -5,9 +5,9 @@
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
     batches::sha256, commands, consent, drafts, evidence_policy, evidence_steps, gate, listing,
-    listing_changes, listing_reports, listings, offer_acceptance, offer_changes, offers,
-    policy_changes, previews, public, reports, reviews, routes, seller_settings, time_away,
-    unlisted, unlisted_changes,
+    listing_changes, listing_photo_files, listing_reports, listings, offer_acceptance,
+    offer_changes, offers, policy_changes, previews, public, reports, reviews, routes,
+    seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -20,6 +20,8 @@ const ROUTES: &str = include_str!("../../route.ts");
 const PAGES: &str = include_str!("../../page-query.ts");
 const ERRORS: &str = include_str!("../../listing-errors.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const PHOTO_LINE: &str = include_str!("../../listing-photo-line.ts");
+const PHOTO_BUDGET: &str = include_str!("../../../domain/evidence-governance.ts");
 const REQUESTS: &str = include_str!("../../listing-request-error.ts");
 const SHIPS_FROM: &str = include_str!("../../../domain/ship-from-address.ts");
 const FEE_QUOTES: &str = include_str!("../../../../../support/runtime-support/fee-quotes.ts");
@@ -187,6 +189,115 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ROUTES,
+            "async function fileToPhotoUpload(",
+            "\n}\n",
+            0xaf5a_c22c_3d64_5b0e,
+        ),
+        (
+            ROUTES,
+            "async function parseListingPhotoUploads(",
+            "\n}\n",
+            0xde43_274f_3c9a_0df5,
+        ),
+        (
+            ROUTES,
+            "\nfunction formValue(",
+            "\n}\n",
+            0x0d4d_26df_2060_4b2f,
+        ),
+        (
+            ROUTES,
+            "const jpegRateLimiter = ",
+            "\n  });\n",
+            0xf963_6f81_fce6_cf90,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/photos\", ",
+            "\n  });\n",
+            0x7a1a_90a2_ef0d_76ef,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/photos/:photoId/replace\", ",
+            "\n  });\n",
+            0x96c9_16b6_72b7_d7fc,
+        ),
+        (
+            RUNTIME,
+            "async function normalizePhotoUploads(",
+            "\n  }\n",
+            0xa29d_86cc_72ec_59b0,
+        ),
+        (
+            RUNTIME,
+            "  async function addListingPhotos(",
+            "\n  }\n",
+            0xbba0_360c_5ca3_9cf3,
+        ),
+        (
+            RUNTIME,
+            "    getListingPhotoJpeg: async (params) => {",
+            "\n    },\n",
+            0x3961_8a9f_c578_22ce,
+        ),
+        (
+            RUNTIME,
+            "    replaceListingPhoto: async (params, context) => {",
+            "\n    },\n",
+            0x0f43_9e13_1721_9520,
+        ),
+        (PHOTO_LINE, "", "", 0x6f73_9960_e114_c95b),
+        (
+            DOMAIN,
+            "case \"AddListingPhotos\":",
+            "\n    case \"",
+            0xa2c9_ad6e_7d4b_3904,
+        ),
+        (
+            DOMAIN,
+            "case \"ReplaceListingPhoto\": {",
+            "\n    case \"",
+            0xdf2b_447b_b6f4_46c0,
+        ),
+        (
+            DOMAIN,
+            "function normalizeCaptureTime(",
+            "\n}\n",
+            0x49ba_b79f_4e11_77b7,
+        ),
+        (
+            DOMAIN,
+            "function normalizeListingPhotos(",
+            "\n}\n",
+            0xd2b2_7f19_8f3e_735f,
+        ),
+        (
+            DOMAIN,
+            "function assertSafeNewPhotoAltTexts(",
+            "\n}\n",
+            0xc5da_8ac8_591c_56db,
+        ),
+        (
+            DOMAIN,
+            "function mergeListingPhotos(",
+            "\n}\n",
+            0xbe38_2c47_395b_0ec8,
+        ),
+        (
+            PHOTO_BUDGET,
+            "export function assertEvidenceCountAndBytesWithinBudget(",
+            "\n}\n",
+            0x5c1b_8f92_c2dc_564b,
+        ),
+        (
+            PRIMITIVE_IDS,
+            "export function parseStrictTypedUlid<",
+            "\n}\n",
+            0x2f6a_782b_0c36_c850,
+        ),
         (PAGES, "function parsePage(", "\n}\n", 0xff76_d7e6_3e0e_2290),
         (ROUTES, "const momentSchema", "\n}\n", 0x1ec9_4e57_370c_8632),
         (
@@ -3214,19 +3325,14 @@ fn a_listing_is_read_with_the_same_columns() {
 
 const BASE: &str = "/api/marketplace";
 
-/// A photo from the file store and the seller's desk, which ask other contexts.
-const LEFT: [&str; 2] = [
-    "GET /account/listings/{id}/photos/{photoId}/jpeg",
-    "GET /account/seller-attention-queue",
-];
+/// The seller's desk, which asks other contexts.
+const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 5] = [
+const LEFT_CHANGES: [&str; 3] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/views",
-    "POST /account/listings/{id}/photos/{photoId}/replace",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -3640,7 +3746,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 53);
+    assert_eq!(count, 55);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -3767,7 +3873,8 @@ fn a_setting_is_refused_in_the_same_words() {
     let settings = seller_settings::told().into_iter();
     let refusals = settings
         .chain(commands::told())
-        .chain(listing_changes::told());
+        .chain(listing_changes::told())
+        .chain(listing_photo_files::refusals());
     for (refused, answer) in refusals {
         let text = |name: &str| answer.body["error"][name].as_str().unwrap();
         let (status, code, told) = (answer.status.as_u16(), text("code"), text("message"));

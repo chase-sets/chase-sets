@@ -182,7 +182,6 @@ export function composeTypeScriptApi(
       })
     : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
-  const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
     runtimeLifecycle,
@@ -211,7 +210,7 @@ export function composeTypeScriptApi(
           })
         : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
-      listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
+      listingPhotoStorage: { ...pictureStorage(photos), publicDelivery: delivery },
       returnIntakeEvidenceStorage: pictureStorage(),
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
