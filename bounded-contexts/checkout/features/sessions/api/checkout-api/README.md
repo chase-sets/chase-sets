@@ -299,7 +299,8 @@ READMEs list, even where the environment does not name them:
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
     The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
     then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
-20. An address that is too long for an event is 400 `payload_too_large` here. The TypeScript route says 500.
+20. An address that is too long for an event is 400 `payload_too_large` here, and a card bought at once or an Offer
+    that is started with too much text is 400 `cart_too_large`. The TypeScript routes say 500.
 21. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
 22. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
     on to its end. Sent again it is told what became of it, or that the payment is in progress.
