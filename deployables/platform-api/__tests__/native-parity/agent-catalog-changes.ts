@@ -226,7 +226,7 @@ export async function categories(bench: Bench) {
     { ...made, ...later, parentCategoryId: made.categoryId },
     null,
   );
-  await change(bench, "a category without a key", revise, { ...made, ...later, key: " " }, null);
+  await next("a category without a key", revise, { ...later, key: " " });
   await change(bench, "a draft that ends", "catalog.deprecate-category", made, null);
   await next("a category in use", "catalog.publish-category", {}, "active");
   await change(bench, "a category in use, once more", "catalog.publish-category", made, null);
@@ -405,7 +405,7 @@ export async function failures(bench: Bench) {
     for (const side of sides) await bench.databases.on(side, "catalog").query(`ALTER TABLE ${from} RENAME TO ${to}`);
   };
   for (const [table, tool, given] of [
-    ["catalog_blueprints", "catalog.clear-field-value", { catalogItemId: item.kept, fieldId: field.active }],
+    ["event_store_events", "catalog.clear-field-value", { catalogItemId: item.kept, fieldId: field.active }],
     ["event_store_streams", "catalog.set-tags", { catalogItemId: item.plain, tags: ["a"] }],
   ] as const) {
     const ask = asks(tool, given, operator(bench));

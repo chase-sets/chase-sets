@@ -206,7 +206,12 @@ The refusal to publish an item says what the item lacks. The host keeps the keys
 ([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find), 7). A text that holds the
 character NUL, which PostgreSQL cannot store, is refused, while the TypeScript API answers that something failed.
 
-What works on many records at once, the other records, sets, observations and jobs stay with the TypeScript API for
+Ten more tools in `agents/many.rs` publish, end or edit many items at once, or publish or end many Blueprints or
+Categories. A preview stores nothing. What an agent confirms becomes the job that the route adds, and `catalog.get-authoring-job`
+tells how far it is. A filter of Blueprints or Categories is refused where it matches more than 10,500, and the refusal
+asks for a narrower one or for ids.
+
+The other records, sets, observations and jobs stay with the TypeScript API for
 agents, and so does the tool that takes a promotion's keys from an item.
 
 ## Database access

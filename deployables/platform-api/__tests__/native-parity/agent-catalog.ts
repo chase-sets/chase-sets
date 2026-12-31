@@ -204,7 +204,7 @@ async function lists(bench: Bench, headers: Headers) {
         ...texts("search", "card"),
         ...texts("status", "published", "archived"),
         ...flags("hasComponents", "hasFieldRules", "hasDimensionRules"),
-        [{ limit: 2, offset: 1 }, [Object.keys(blueprint).length - 1, 2]],
+        [{ limit: 2, offset: 1 }, [6, 2]],
       ],
     ],
     [
@@ -291,7 +291,7 @@ async function contents(bench: Bench, headers: Headers) {
     "cat_\u0000",
   ];
   await asking(bench, headers, holds, [
-    [{ containerCatalogItemId: item.held }, [1, 1]],
+    [{ containerCatalogItemId: item.held }, [2, 2]],
     [{ containerCatalogItemId: item.missing }, [0, 0]],
     ...ids.map((containerCatalogItemId) => [{ containerCatalogItemId }] as const),
     ...ids.map((containerCatalogItemId) => [{ containerCatalogItemId, containerSelectedOptions: [] }] as const),
@@ -317,7 +317,7 @@ async function contents(bench: Bench, headers: Headers) {
     [{}],
   ]);
   await asking(bench, headers, held, [
-    [{ containedCatalogItemId: item.plain }, [1, 1]],
+    [{ containedCatalogItemId: item.plain }, [2, 2]],
     ...ids.map((containedCatalogItemId) => [{ containedCatalogItemId }] as const),
     [{}],
   ]);
@@ -435,11 +435,7 @@ export async function settings(bench: Bench) {
   const { compare, fixture, restart } = bench;
   const { headers } = fixture.callers.owner;
   const relay = { relayed: true };
-  for (const tool of [
-    "catalog.preview-bulk-publish-catalog-items",
-    "catalog.create-reference-record",
-    "discovery.get-item-detail",
-  ])
+  for (const tool of ["catalog.run-provider-refresh", "catalog.create-reference-record", "discovery.get-item-detail"])
     await same(compare, tool, 200, call(tool, {}, headers), relay);
   const [one, all] = ["catalog.get-item", "catalog.search-items"] as const;
   for (const [name, setting, isLeft] of [

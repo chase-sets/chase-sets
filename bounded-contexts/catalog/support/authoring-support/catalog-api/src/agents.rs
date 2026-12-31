@@ -2,6 +2,7 @@
 //! and what that route reads answers it. All are for who operates the platform.
 
 pub mod changes;
+pub mod many;
 
 use crate::{
     NAME, Stop, batches, blueprints, categories, contents, coverage, discoveries, fields, items,
@@ -155,8 +156,14 @@ async fn read(db: &Pool, call: &ToolCall) -> Result<Value, Stopped> {
         MEASURES => measures::list(db).await.map_err(refusal)?,
         SCHEDULES => schedule::list(db).await.map_err(refusal)?,
         SCOPES_SEEN => discoveries::observations(db, asked).await?,
-        PROPOSALS => discoveries::proposals(db, asked).await?,
-        INBOX => mappings::inbox(db, asked).await?,
+        PROPOSALS => {
+            counted(call, "offset")?;
+            discoveries::proposals(db, asked).await?
+        }
+        INBOX => {
+            counted(call, "limit")?;
+            mappings::inbox(db, asked).await?
+        }
         COVERAGE => {
             let id = required(call, "scopeRecordId")?;
             found(coverage::one(db, &id).await?, NO_SCOPE)?
@@ -226,6 +233,15 @@ fn asked(call: &ToolCall) -> Query {
         Some(format!("{name}={}", coerce::encode_uri_component(&value)))
     });
     Query::parse(Some(&said.collect::<Vec<_>>().join("&")))
+}
+
+/// The database fails at a number it cannot count to, where the tool hands it on as it came.
+fn counted(call: &ToolCall, name: &str) -> Result<(), Failed> {
+    let number = call.arguments.get(name).and_then(Value::as_f64);
+    match number.is_some_and(|number| number >= 2f64.powi(63)) {
+        true => Err(Failed(format!("{name} is more than the database counts"))),
+        false => Ok(()),
+    }
 }
 
 /// `z.int()`: a page is refused whose numbers are past those that are counted one by one, in the library's words.
@@ -313,6 +329,15 @@ mod tests {
         assert_eq!(asked.decoded("status"), Some(""));
         assert_eq!(asked.decoded("limit"), Some("1e+300"));
         assert_eq!(asked.decoded("offset"), Some("0"));
+        for (number, is_counted) in [
+            (9.2e18, true),
+            (9_223_372_036_854_775_808.0, false),
+            (1e300, false),
+        ] {
+            let call = call(INBOX, json!({ "limit": number }));
+            assert_eq!(counted(&call, "limit").is_ok(), is_counted, "{number}");
+        }
+        assert!(counted(&call(INBOX, json!({})), "limit").is_ok());
         assert_eq!(asked.decoded("valueType"), None);
     }
 
