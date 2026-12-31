@@ -1,4 +1,8 @@
-import type { ContextProjectionGroup, ContextSubscriptionRunner } from "@chase-sets/bounded-context-runtime";
+import {
+  createProjectionDependencyWaitError,
+  type ContextProjectionGroup,
+  type ContextSubscriptionRunner,
+} from "@chase-sets/bounded-context-runtime";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
@@ -1115,6 +1119,8 @@ describe("delegated projection wakes", () => {
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("step failed");
     f.port.recover.mockResolvedValueOnce({ kind: "failed", overran: true });
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("ran out of time on its host");
+    f.port.recover.mockResolvedValueOnce({ kind: "failed", waits: true });
+    await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("waits for another projection");
     // Once the rebuild started, a failed step fails the call but records the
     // start, so the caller's retry continues it as a recovery.
     const failed = { started: false };
@@ -1382,6 +1388,33 @@ describe("delegated projection wakes", () => {
       await vi.advanceTimersByTimeAsync(22_500);
       await pump.stop();
       expect(asked).toEqual([0, 2, 4, 6, 8, 10, 16, 22]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps asking every few polls for a recovery that waits for another projection", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      f.state.recovery = true;
+      const asked: number[] = [];
+      const outcomes: string[] = [];
+      f.port.recover.mockImplementation(async () => {
+        asked.push(Date.now() / 1_000);
+        return { kind: "failed", waits: true };
+      });
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure: vi.fn(),
+        recover: createNativeProjectionDispatchRecovery(f.dispatch),
+        onRecovery: (outcome) => outcomes.push(outcome),
+      });
+      await vi.advanceTimersByTimeAsync(18_000);
+      await pump.stop();
+      expect(asked).toEqual([0, 1, 3, 7, 12, 17]);
+      expect(outcomes).toEqual(asked.map(() => "failed"));
     } finally {
       vi.useRealTimers();
     }
@@ -2612,6 +2645,34 @@ describe("projection wake scheduler", () => {
       await poller.stop();
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    ["completes the intent when only another source of the group waits", 120n, true],
+    ["fails the intent when its own source is the one that waits", 90n, false],
+  ])("%s", async (_, reaches, completes) => {
+    const projection = checkoutProjection({ position: 90n, headPosition: 120n });
+    const claimed = projection.group.subscriptionRunners[0]!;
+    const wait = createProjectionDependencyWaitError("other-projection has not applied evt_1 yet.", "evt_1");
+    const refuse = { ...claimed, runOnce: async () => Promise.reject(wait) };
+    const waiting = { ...refuse, checkpointKey: "checkout-session-pages:catalog:v1", sourceContextName: "catalog" };
+    const own = completes ? { ...claimed, order: 1 } : { ...refuse, order: 1 };
+    const store = recordingSchedulerStore([claimedIntent({ requiredPosition: 102n })]);
+    const [runner] = createProjectionWakeSchedulerRunners({
+      workerId: "worker-a",
+      controlPlane: recordingControlPlane().controlPlane,
+      workSignalStore: store.store,
+      projectionGroups: [
+        { ...projection.group, sourceContextNames: ["catalog", "checkout"], subscriptionRunners: [waiting, own] },
+      ],
+      lanes: [{ lane: "hot", runnerCount: 1 }],
+    });
+    await runner!.runOnce();
+    expect(BigInt(claimed.getStatus().lastGlobalPosition)).toBe(reaches);
+    expect(store.completions).toHaveLength(completes ? 1 : 0);
+    expect(store.failures.map(({ error }) => error)).toMatchObject(
+      completes ? [] : [{ reason: "projection-run-failed", message: wait.message }],
+    );
   });
 
   it("fails the intent durably and ends the pass when the projection run fails", async () => {

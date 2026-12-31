@@ -3052,6 +3052,7 @@ fn multi_source_replies_name_each_member_that_ran() {
             owner_id: "native-affected-line-0".into(),
             fencing_token: 9,
             members: vec![member(41, 3), member(40, 0)],
+            waits: false,
         }))),
         "applied native-affected-line-0 9 2 41 3 40 0\n"
     );
@@ -3060,8 +3061,18 @@ fn multi_source_replies_name_each_member_that_ran() {
             owner_id: "o".into(),
             fencing_token: 9,
             members: vec![member(41, 3)],
+            waits: false,
         }))),
         "applied o 9 1 41 3\n"
+    );
+    assert_eq!(
+        reply(Ok(Some(GroupApplied {
+            owner_id: "o".into(),
+            fencing_token: 9,
+            members: vec![member(41, 0), member(52, 7)],
+            waits: true,
+        }))),
+        "waiting o 9 2 41 0 52 7\n"
     );
     let recovered = |step| {
         reply(Ok(Some(GroupStepped::Recovered(GroupRecovered {
@@ -3086,6 +3097,7 @@ fn multi_source_replies_name_each_member_that_ran() {
     );
     assert_eq!(reply::<GroupStepped>(Ok(None)), "contended\n");
     assert_eq!(reply::<GroupApplied>(Err(Error::Lease)), "failed\n");
+    assert_eq!(reply::<GroupStepped>(Err(Error::Waiting)), "waiting\n");
 }
 
 /// A host with every registered job on, on sockets named by their order.

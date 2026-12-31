@@ -357,6 +357,8 @@ pub struct Ran {
     pub token: i64,
     /// In the order of the group's members; None for one that did not run.
     pub members: Vec<Option<RanMember>>,
+    /// An event of one of them waits for another projection.
+    pub waits: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

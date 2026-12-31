@@ -5,7 +5,8 @@
 //! group's own reset once and clears each subscription; replay rounds run each
 //! member's pass in manifest order, as the incumbent's drain does, until a
 //! round finds every member caught up; that round settles (or cuts over) the
-//! generation once no member's stream is blocked.
+//! generation once no member's stream is blocked. A round in which a member waits
+//! for another projection is no such round, and the other members go on.
 use super::{
     Endpoint, Error, Handler, Retried,
     clock::Clock,
@@ -187,6 +188,7 @@ fn recover<'a>(
                         (Err(e), drained) => return Err((e, drained)),
                     };
                     longest = longest.max(began.elapsed());
+                    let held = round.waits && !moved(&round.members);
                     accumulate(&mut totals, round.members);
                     let Some(session) = round.session else {
                         return if moved(&totals) {
@@ -195,6 +197,14 @@ fn recover<'a>(
                             Err((Error::Overrun, true))
                         };
                     };
+                    // Nothing is left but what waits, which another round would only ask again.
+                    if held {
+                        return if moved(&totals) {
+                            Ok(GroupRecovery::Replayed { members: totals })
+                        } else {
+                            Err((Error::Waiting, true))
+                        };
+                    }
                     if round.idle {
                         return match settle(members, rebuild(session)).await {
                             (Ok(()), _) => Ok(GroupRecovery::Completed { members: totals }),
