@@ -22,6 +22,14 @@ pub const SOLD: &str = "quantity-sold";
 /// The reason of a pause its seller asked for.
 pub const SELLER: &str = "seller";
 
+/// The hash of the evidence requirements a listing has on record.
+pub fn required(history: &[Fact]) -> Option<&str> {
+    let records =
+        |event: &&Fact| ["marketplace.listing.created", REFRESHED].contains(&event.kind.as_str());
+    let recorded = history.iter().rfind(records)?;
+    recorded.payload["evidenceRequirements"]["requirementHash"].as_str()
+}
+
 /// What a stored value is refused as when no command writes it.
 fn stalled<T>(value: Option<T>) -> Result<T, Stop> {
     value.ok_or(Stop::Stall)

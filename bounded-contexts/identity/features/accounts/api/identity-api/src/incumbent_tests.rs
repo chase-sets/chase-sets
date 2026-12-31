@@ -20,6 +20,8 @@ const ENFORCEMENT: &str = include_str!("../../account-enforcement.ts");
 const CLOSURE: &str = include_str!("../../account-closure.ts");
 const WALLET: &str =
     include_str!("../../../../../../settlement/features/wallets/api/account-wallet-reader.ts");
+const PAYOUTS: &str =
+    include_str!("../../../../../../settlement/features/payouts/read-model/unfinished-payouts.ts");
 const WALLET_QUERIES: &str =
     include_str!("../../../../../../settlement/features/wallets/read-model/queries.ts");
 const MONEY: &str = include_str!("../../../../../../../contracts/localization/money.ts");
@@ -107,6 +109,7 @@ const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-m
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
 const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
+const SWITCHED_OFF: &str = include_str!("../../../../users/api/switched-off-methods.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
 const USER_QUERIES: &str = include_str!("../../../../users/read-model/queries.ts");
@@ -294,7 +297,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "async function planPersonalIdentityRegistration(",
             "\n}\n",
-            0x6b53_f7a2_07ab_65c6,
+            0xe99f_73ea_b015_d481,
         ),
         (
             API,
@@ -312,7 +315,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "async function enableSmsCodeForAuth(",
             "\n}\n",
-            0x371f_0ab9_0065_1523,
+            0xb789_a3f4_cd87_7a3b,
         ),
         (
             API,
@@ -342,7 +345,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0x2d0d_a579_0794_18a1,
+            0xf0e4_49e3_8f21_3160,
         ),
         (
             API,
@@ -390,31 +393,31 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "async function enablePasswordCredentialForAuth(",
             "\n}\n",
-            0xdae2_b39f_9f2c_72a1,
+            0x0c54_5236_0846_d233,
         ),
         (
             API,
             "  app.post(\"/internal/auth/users/:id/password-credential\", async (c) => {",
             "\n  });\n",
-            0x46a9_bc8d_92f8_6fb8,
+            0x502e_e6ff_842a_edcd,
         ),
         (
             API,
             "async function registerPasskeyCredentialForAuth(",
             "\n}\n",
-            0xed41_8072_21a7_d28e,
+            0x63fd_c5ec_0ad1_d8fe,
         ),
         (
             API,
             "async function disablePasskeySignInForAuth(",
             "\n}\n",
-            0xa3bb_6997_1a3f_4fc8,
+            0x5023_03f7_30a3_483e,
         ),
         (
             API,
             "  app.post(\"/internal/auth/users/:id/passkey-credential\", async (c) => {",
             "\n  });\n",
-            0x9430_9d14_b1a4_558e,
+            0x1677_0891_e392_738b,
         ),
         (
             API,
@@ -438,13 +441,13 @@ fn the_typescript_is_the_one_this_follows() {
             OWNERSHIP,
             "export function parseSocialLoginLinkBody(",
             "\n}\n",
-            0x3526_b682_2116_a77b,
+            0xcc8c_178b_53cc_c4da,
         ),
         (
             OWNERSHIP,
             "export async function linkSocialLogin(",
             "\n}\n",
-            0xf592_2f0b_4688_c3bd,
+            0x09aa_3230_50c2_d002,
         ),
         (
             USER_DOMAIN,
@@ -1597,13 +1600,19 @@ fn the_typescript_is_the_one_this_follows() {
             CLOSURE,
             "export type AccountWallet = ",
             "",
-            0x7aba_7ad2_7d47_edb7,
+            0xb8a9_227a_2fce_32d9,
         ),
         (
             WALLET,
             "export function createAccountWalletReader(",
             "",
-            0x137b_0dbe_1fb7_44bf,
+            0xf00a_4605_2928_21ce,
+        ),
+        (
+            PAYOUTS,
+            "export type UnfinishedPayouts = ",
+            "",
+            0x7b97_a728_e201_fb07,
         ),
         (
             WALLET_QUERIES,
@@ -1621,7 +1630,7 @@ fn the_typescript_is_the_one_this_follows() {
             WORDS,
             "  \"identity.features.accounts.api.closure.available\":",
             "isn't finished yet.\",",
-            0x6cf7_d60d_9e1b_9443,
+            0x572b_e7ee_ea44_0ee6,
         ),
         (
             ACCOUNT_ROUTES,
@@ -1681,7 +1690,37 @@ fn the_typescript_is_the_one_this_follows() {
             USER_ROUTES,
             "  app.post(\"/:id/contact-methods\", async (c) => {",
             "\n  app.get(",
-            0x0d14_ed71_1c14_6920,
+            0x4a0e_af69_a57e_5203,
+        ),
+        (
+            SWITCHED_OFF,
+            "const MAX_ATTEMPTS = 5;\n",
+            "",
+            0xa3e3_466d_0333_72d2,
+        ),
+        (
+            USER_RUNTIME,
+            "    enableOwnAuthMethod: (params) =>\n",
+            "    getUserByEmail:",
+            0xdc74_700e_367f_d10e,
+        ),
+        (
+            MEMBERSHIP_QUERIES,
+            "export async function isPlatformAdminUser(",
+            "\n}\n",
+            0xcb13_c63c_5f37_f9e0,
+        ),
+        (
+            COMMON,
+            "export const IDENTITY_BOOTSTRAP_USER_ID = ",
+            ";\n",
+            0xc669_68ca_6e4c_74b6,
+        ),
+        (
+            API,
+            "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
+            "\n  });\n",
+            0xf0e4_49e3_8f21_3160,
         ),
         (
             HOLDER,
@@ -1711,7 +1750,7 @@ fn the_typescript_is_the_one_this_follows() {
             USER_DOMAIN,
             "    case \"AddContactMethod\":\n",
             "    case \"AttachPasswordCredential\":\n",
-            0x6912_c8fc_6029_f88f,
+            0xd63a_234f_8a3c_9e3e,
         ),
         (
             USER_DOMAIN,
@@ -1897,7 +1936,7 @@ fn the_typescript_is_the_one_this_follows() {
             ACTIVATION_ROUTES,
             "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
             "",
-            0x0fbe_fb0c_b90f_18fb,
+            0x4639_a220_1f77_d941,
         ),
         (
             HOST_CONFIG,
@@ -2315,6 +2354,7 @@ fn a_caller_reads_the_same_words() {
             "users.api.route.auth.method.invalid",
             user_commands::NO_SUCH_WAY,
         ),
+        ("users.api.route.auth.method.last", user_commands::LAST),
         (
             "users.api.route.contact.method.in.use",
             user_commands::IN_USE,

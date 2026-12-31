@@ -329,17 +329,19 @@ describe("multi-source group dispatch", () => {
   function fixture(budget?: number, hold?: ScheduleHold) {
     const bound = budget === undefined ? binding : cascading(budget);
     // `marker` null stands for a checkpoint with no recovery marker; otherwise the marker covers it.
+    // `saved` false stands for one that no pass has saved yet.
     const state = members.map(() => ({
       position: 5n,
       head: 9n,
       owner: "old" as string,
       token: 1n,
       marker: undefined as null | undefined,
+      saved: true,
     }));
     const markerRestores: unknown[] = [];
     const status = (i: number) => ({
       checkpointKey: members[i]!.checkpointKey,
-      initialized: true,
+      initialized: state[i]!.saved,
       lastGlobalPosition: String(state[i]!.position),
       sourceHeadGlobalPosition: String(state[i]!.head),
       blockedStreamCount: 0,
@@ -366,10 +368,10 @@ describe("multi-source group dispatch", () => {
       return {
         rows: [
           {
-            position: String(s.position),
+            position: s.saved ? String(s.position) : null,
             marker: s.marker === null ? null : String(s.position),
             owner: s.owner,
-            token: String(s.token),
+            token: s.saved ? String(s.token) : null,
           },
         ],
       };
@@ -409,7 +411,8 @@ describe("multi-source group dispatch", () => {
         if (to === undefined) continue;
         const s = state[i]!;
         const processed = Number(to - s.position);
-        if (to !== s.position) Object.assign(s, { position: to, owner: OWNER, token: fence });
+        if (to !== s.position || !s.saved)
+          Object.assign(s, { position: to, owner: OWNER, token: fence, marker: undefined, saved: true });
         ran.push({ checkpoint: to, processed });
       }
       return { kind: "applied" as const, ownerId: OWNER, fencingToken: fence, members: ran };
@@ -711,6 +714,33 @@ describe("multi-source group dispatch", () => {
     await expect(f.dispatch.pass()).rejects.toThrow("handback");
     expect(f.port.run).toHaveBeenCalledTimes(1);
     expect(f.markerRestores).toHaveLength(1);
+  });
+
+  it("starts a member that has no checkpoint yet at its first event, and refuses one that lost it", async () => {
+    const f = fixture();
+    // Its version was raised, so no pass has saved the new checkpoint.
+    Object.assign(f.state[1]!, { position: 0n, head: 3n, marker: null, saved: false });
+    f.port.run.mockImplementationOnce(async () => f.apply([9n, undefined]));
+    await expect(f.dispatch.pass()).resolves.toMatchObject({ kind: "applied", processed: 4 });
+    expect(f.markerRestores).toEqual([members[1]!.checkpointKey]);
+    f.port.run.mockImplementationOnce(async () => f.apply([9n, 3n]));
+    await expect(f.dispatch.pass()).resolves.toMatchObject({ kind: "applied", processed: 3 });
+    expect(f.markerRestores).toHaveLength(1);
+    await expect(f.dispatch.pass()).resolves.toMatchObject({ kind: "satisfied" });
+
+    Object.assign(f.state[1]!, { position: 0n, saved: false });
+    await expect(f.dispatch.pass()).rejects.toThrow("handback");
+    expect(f.port.run).toHaveBeenCalledTimes(2);
+
+    // Also one that had not moved from 0, when it goes missing during a pass.
+    const g = fixture();
+    Object.assign(g.state[1]!, { position: 0n, head: 0n });
+    g.port.run.mockImplementationOnce(async () => {
+      const reply = g.apply([9n, 0n]);
+      g.state[1]!.saved = false;
+      return reply;
+    });
+    await expect(g.dispatch.pass()).rejects.toThrow("handback");
   });
 
   it("accepts a member the host did not run only if it has not moved", async () => {

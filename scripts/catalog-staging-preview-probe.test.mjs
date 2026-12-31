@@ -9,6 +9,7 @@ import { catalogProviderProfileVersionIngestionUnitKey } from "../bounded-contex
 import { listProviderScopeDiscoveryTargets } from "../bounded-contexts/catalog/features/provider-scope-discovery/api/discovery-targets.ts";
 import { classifyProviderScopeDiscoveryTarget } from "../bounded-contexts/catalog/features/provider-scope-discovery/api/scope-observation-matcher.ts";
 import { listCatalogProviderProfileVersionReviews } from "../bounded-contexts/catalog/features/source-observations/api/providers/provider-profile-review.ts";
+import { catalogPrimaryWorkbenchSurfaceParts } from "../bounded-contexts/catalog/features/source-observations/api/admin/primary-workbench-surface-read.ts";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../bounded-contexts/catalog/features/source-observations/ui/primary-workbench-read-model.ts";
 import {
   buildScopeSyncBatchPreviewProbeReceipt,
@@ -286,7 +287,9 @@ function surfaceLoaderData(surface, requestUrl, reviews) {
     controlPlaneOverview: null,
     canManageCatalog: true,
   });
-  return clone({ route: { readModel } });
+  // Only what the route sends reaches the page.
+  const sent = catalogPrimaryWorkbenchSurfaceParts[surface].map((part) => [part, readModel[part]]);
+  return clone({ route: { readModel: Object.fromEntries(sent) } });
 }
 
 function providerDetailReader(reviews, reads, omittedUnitKey = null) {

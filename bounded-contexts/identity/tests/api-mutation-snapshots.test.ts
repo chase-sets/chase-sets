@@ -119,6 +119,7 @@ function createServices(
           pending: "0.00",
           prepaid: "0.00",
           unfinished: false,
+          payoutUnderWay: false,
         })),
       },
       projectors: [],
@@ -128,6 +129,7 @@ function createServices(
         const status = input.command.type === "SuspendUser" ? "suspended" : "active";
         return commandResult(21, status);
       }),
+      switchOffAuthMethod: vi.fn(async () => commandResult(21, "active")),
       listUsers: vi.fn(async () => ({ items: [], total: 0 })),
       getUser: vi.fn(async (userId: string) =>
         userId.startsWith("usr_")

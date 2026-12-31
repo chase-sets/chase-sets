@@ -613,7 +613,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorBody(",
             "\nconst savedCheckoutInstrumentUnavailableCode",
-            0xe038_d0c9_8cbe_d50c,
+            0xb195_21b8_df58_9226,
         ),
         (
             SESSION_ROUTES,
@@ -637,7 +637,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorCode(",
             "\n}\n",
-            0x8b89_03de_1edd_a016,
+            0x734e_e80e_1cfc_aef8,
         ),
         (
             SESSION_RUNTIME,
@@ -1135,7 +1135,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_DOMAIN,
             "function normalizeFulfillmentPreviewSnapshot(",
             "\nfunction normalizeShippingAddress(",
-            0x4cf5_8030_28ae_095f,
+            0x4dd9_ef19_2a78_c263,
         ),
         (
             SESSION_DOMAIN,

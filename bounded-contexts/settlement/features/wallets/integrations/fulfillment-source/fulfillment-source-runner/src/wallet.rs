@@ -140,6 +140,8 @@ struct Entry {
     payment: Option<String>,
     /// Its `payoutId` is null.
     unpaid: bool,
+    /// The payout it is of, as text.
+    payout: Option<String>,
     /// Its `availableAt` is not null: pending funds that were released.
     cleared: bool,
     /// The money added by card that it moved.
@@ -266,6 +268,10 @@ impl Wallet {
                     order: optional(data, "orderId")?,
                     payment: optional(data, "paymentId")?,
                     unpaid: data.get("payoutId") == Some(&Value::Null),
+                    payout: data
+                        .get("payoutId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                     cleared: false,
                     portions: prepaid::portions(data)?,
                     returns: optional(data, "refundOfLedgerEntryId")?,

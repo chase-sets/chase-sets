@@ -9,7 +9,6 @@ import {
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { sumMoneyAmounts, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { AccountId, CheckoutSessionId } from "@chase-sets/primitives/typed-ids";
-import type { UcpPaymentHandlerHandoff } from "@chase-sets/payments/server";
 import { previewBuyNowCheckoutSupplyThroughOrdering } from "../request-support/checkout-confirmation";
 import type { CheckoutServices } from "../runtime-support/services";
 import { CheckoutDomainError } from "../runtime-support/common";
@@ -69,7 +68,6 @@ export type CheckoutUcpHandlers = Readonly<{
 
 type CheckoutUcpOptions = Readonly<{
   checkoutClosed?: boolean;
-  paymentHandoff?: Pick<UcpPaymentHandlerHandoff, "payment">;
   getPublicListingById: (listingId: string) => Promise<CheckoutUcpListing | null>;
   getOrderFacts: (orderIds: readonly string[], accountId: string) => Promise<readonly CheckoutUcpOrderFact[]>;
   now?: () => Date;

@@ -5091,6 +5091,8 @@ pub struct CommandCenterItem {
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
     pub observed_at: String,
+    /// As [`ShipmentDetail::payment_hold`].
+    pub payment_hold: Option<String>,
     pub plan: ActionPlan,
 }
 
@@ -5327,6 +5329,9 @@ pub struct ShipmentDetail {
     pub exceptions: Vec<ShipmentException>,
     pub postage_label_operations: Vec<PostageOperation>,
     pub postage_provider_events: Vec<PostageProviderEvent>,
+    /// While a dispute of the payment keeps a parcel that has not left from being packed or shipped:
+    /// `open` or `lost`. Only the seller's read says it, and a bank's inquiry holds nothing.
+    pub payment_hold: Option<String>,
     /// What the shipment's state lets its seller do next; only the seller's read carries it.
     pub action_plan: Option<ActionPlan>,
 }
@@ -10630,6 +10635,9 @@ pub struct SupportRequest {
     pub opened_by_role: String,
     pub opened_at: String,
     pub seller_response_due_at: Option<String>,
+    /// The seller can't ship while the payment is disputed, so their time to answer stands still and
+    /// has no end for now.
+    pub seller_response_paused: bool,
     pub support_review_due_at: Option<String>,
     pub seller_condition_attestation_due_at: Option<String>,
     pub checklist: Vec<SupportChecklistItem>,
@@ -12364,6 +12372,11 @@ pub enum PairingState {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectorPairing {
     pub state: PairingState,
+    /// Which pairing this is, as Unpair names it back.
+    #[serde(default)]
+    pub pairing_id: Option<String>,
+    #[serde(default)]
+    pub revision: Option<u64>,
     /// When the waiting request ends.
     #[serde(default)]
     pub code_expires_at: Option<String>,
@@ -12907,6 +12920,9 @@ pub trait ChannelCalls {
     /// earlier request, a pairing that is no longer live or one whose grantor has left the account,
     /// and Channels refuses it with 409 while someone on the account has the extension paired.
     async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError>;
+    /// End the pairing the seller was shown (`channels.manage`). Channels does nothing when it has
+    /// already ended, and refuses with 409 when another pairing has taken its place.
+    async fn unpair_connector(&self, id: &str, pairing_id: &str, revision: u64) -> Result<(), ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -13008,6 +13024,13 @@ impl ChannelCalls for Caller<'_> {
         let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/code", segment(id));
         let body = serde_json::json!({ "keepPaired": true });
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn unpair_connector(&self, id: &str, pairing_id: &str, revision: u64) -> Result<(), ApiError> {
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/unpair", segment(id));
+        let body = serde_json::json!({ "pairingId": pairing_id, "revision": revision });
+        self.write::<serde::de::IgnoredAny>(self.request(Method::POST, &path, CHANNELS).json(&body)).await?;
+        Ok(())
     }
 
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError> {

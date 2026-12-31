@@ -744,7 +744,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0xa30c_bff5_c4e4_dd58,
+            0x7609_d98c_e429_181f,
         ),
         (
             POLICIES,
@@ -3052,7 +3052,7 @@ const LEFT: [&str; 3] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 10] = [
+const LEFT_CHANGES: [&str; 9] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings/{id}/photos",
@@ -3061,7 +3061,6 @@ const LEFT_CHANGES: [&str; 10] = [
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
     "POST /listing-evidence-policy/drafts/{id}/activate",
-    "POST /listing-evidence-policy/evaluation",
     "POST /policies/offer-payment-consent/activate",
 ];
 

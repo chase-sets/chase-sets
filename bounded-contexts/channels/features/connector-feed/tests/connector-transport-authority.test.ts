@@ -24,6 +24,8 @@ function harness(
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => {
       calls.push(sql.startsWith("UPDATE") ? "E2" : "pairing-fence");
       if (windowBusy && sql.includes("channel_connector_dispatch_windows")) return { rows: [] };
+      // No browser paired before this one is still sending.
+      if (sql.includes("pairing_id<>$2")) return { rows: [] };
       return { rows: [{ revision: 2, pairing_id: "pair_test" }] };
     }),
     connect: async (): Promise<never> => {

@@ -469,7 +469,7 @@ describe("inline-seed-direct-lease", () => {
       await Promise.all(plane.renewals);
       await new Promise((resolve) => setImmediate(resolve));
     };
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const hooks: TargetProjectionHooks =
         caller === "admin"

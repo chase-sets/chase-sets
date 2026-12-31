@@ -85,6 +85,21 @@ export function configuredSandboxPostgresSettings(composeSource) {
   return settings;
 }
 
+// The API calls its own Identity routes when it signs somebody in, so it needs its own address. Without one it
+// would call the host the browser named, which need not serve them.
+export function createPlatformApiDevProcessDefinition(sandbox, platformEnvironment) {
+  return {
+    name: "platform-api",
+    workspace: "@chase-sets/app-platform-api",
+    env: {
+      ...platformEnvironment,
+      CHASE_SETS_INTERNAL_API_ORIGIN: sandbox.urls.platformApi,
+      PORT: String(sandbox.ports.platformApi),
+    },
+    port: sandbox.ports.platformApi,
+  };
+}
+
 // The admin host's base definition. It names no workspace: admin is the Corten pilot's, and only the Corten
 // admin browser target runs it, through the pilot binary that applyDevTargetEnvOverrides puts in its place.
 export function createAdminWebDevProcessDefinition(sandbox, sandboxEnvironment) {

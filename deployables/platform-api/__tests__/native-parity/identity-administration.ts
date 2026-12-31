@@ -455,7 +455,7 @@ export async function enforced(bench: Bench) {
       .query("DELETE FROM identity_consent_current_states WHERE policy_key = $1", [terms]);
 }
 
-/** What the native host answers over a history of a text that nobody writes. Nothing is stored. */
+/** A history of a text that nobody writes. Both say that they cannot tell, and nothing is stored. */
 async function misread(bench: Bench) {
   const ask = text(bench, "deactivate", payments, {});
   const before = await stored(bench);
@@ -467,7 +467,7 @@ async function misread(bench: Bench) {
     ["a time that is none", 2, "payload", "jsonb_set(payload, '{activation,activatedAt}', '\"2026-13-01T00:00:00Z\"')"],
   ] as const)
     await altered(bench, [streamOf(payments), version, column, value], async () => {
-      const native = await bench.compare.alone(`ending a text with ${name}`, "native", ask, "front", 503);
+      const { native } = await bench.compare.same(`ending a text with ${name}`, 503, ask);
       const code = native.json<Coded>().error?.code;
       bench.compare.note(`ending a text with ${name}`, code === "activation_unavailable" ? null : `is ${code}`);
     });

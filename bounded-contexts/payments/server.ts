@@ -26,8 +26,6 @@ export type {
 export type { PaymentsServices } from "./support/runtime-support/services";
 export type { PaymentProcessorGateway, PaymentProcessorPublicConfig } from "@chase-sets/payment-processing";
 export { isPaymentConfirmationTokenId } from "@chase-sets/payment-processing";
-export { createPaymentsUcpPublicHandoff } from "./support/ucp-support/payment-handlers";
-export type { UcpPaymentHandlerHandoff } from "./support/ucp-support/payment-handlers";
 export {
   createPaymentsRequestApiClient,
   hasPaymentsFreshReadAfterWriteSource,

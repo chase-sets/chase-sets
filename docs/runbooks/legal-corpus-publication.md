@@ -1,13 +1,30 @@
 # Legal Corpus Publication
 
-This is an operator procedure, not approval to publish or activate. The checked-in seven policy artifacts remain pending counsel review. A syntactically valid approval reference is necessary but never sufficient legal evidence. No environment variable, seed, payout attestation, or synthetic test supplies approval.
+This is an operator procedure, not approval to publish or activate. Terms of Service `v2` is approved by the owner and is on its page to read; it is not in effect. The other six policy artifacts remain pending review. A syntactically valid approval reference is necessary but never sufficient evidence of an approval. No environment variable, seed, payout attestation, or synthetic test supplies approval.
+
+## Two Kinds Of Approval
+
+- `owner-approved` with `ownerApprovalReference`: the business owner decided to go ahead. [Todd's interim decision](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6115402920) allows this before general availability only. It is not a lawyer's review. Never describe it as one, in the artifact, on a page or in evidence, and never put its reference in `counselApprovalReference`.
+- `counsel-approved` with `counselApprovalReference`: qualified counsel reviewed the exact text. General availability and the launch-mode copy audit still need it. A text counsel changes ships as a new version.
+
+An automatic charge text (Offer payments, automatic fills) is not part of this corpus and still needs counsel's approval of its exact version.
 
 ## Approved Publication
 
-1. Before editing source, obtain attributable counsel approval tied to the exact reviewed content/version or the existing offline legal packet. Counsel must dispose metadata and every rendered operative section, not just required subjects, including canonical unresolved disclosures, assumptions and additional copy. Keep privileged advice outside the repository. Use the existing Public Presence legal packet/corpus tooling; do not create a second packet owner.
+1. Before marking an artifact approved, record who approved the exact text: the owner before general availability, or counsel through the existing offline legal packet. Approval must cover metadata and every rendered operative section, not just required subjects, including canonical unresolved disclosures, assumptions and additional copy. Keep privileged advice outside the repository. Use the existing Public Presence legal packet/corpus tooling; do not create a second packet owner.
 2. Confirm approved final wording matches actual shipped product behavior. Resolve material product changes through their behavior owner before making the legal promise effective. For Terms, retain explicit disposition of notice email, governing law, and the unratified injunctive-relief carveout. Adjacent rulings are not approval of those claims.
-3. Edit only the approved artifact: exact version, `published`, valid UTC `effectiveAt`, genuine non-placeholder non-privileged `counselApprovalReference`, reviewed rollout/product limits, and `counsel-approved` operative sections. Run `pnpm --filter @chase-sets/public-presence run compile:public-policies` and its `check:public-policies`. The content fingerprint covers operative copy. The per-artifact registry pin still constrains all pending siblings; do not relax it globally.
-4. Merge and deploy through the normal authorized process. Before activation, capture the exact source/compiled fingerprint, deployed commit/image, canonical rendered metadata and effective posture at the public route. Confirm serving builds converge; do not activate against pending, stale, mixed or withdrawn content. Structural readiness is not counsel approval.
+3. Edit only the approved artifact: exact version, `approved-not-in-effect`, the matching approval reference, reviewed rollout/product limits, and `owner-approved` or `counsel-approved` operative sections. Leave `effectiveAt` as `null`: the page then shows the approved text and says it is not in effect, and `consentActivatable` stays `false`, so nobody can be asked to accept it. Run `pnpm --filter @chase-sets/public-presence run compile:public-policies` and its `check:public-policies`. The content fingerprint covers operative copy. The per-artifact registry pin still constrains all pending siblings; do not relax it globally.
+4. Merge and deploy through the normal authorized process. Publishing changes a page only. It activates nothing.
+
+## Putting A Published Text Into Effect
+
+Set `published` and a valid UTC `effectiveAt` in its own release, just before the activation window, because the page states that date as the effective date as soon as it deploys. Do this only when all of these hold:
+
+1. The sign-up pages show the server's registration bundle and send the person's own agreement (#6119). Activating Terms or Privacy before that refuses every new registration.
+2. The native Auth, Identity and Payments hosts ask for the consent as the TypeScript hosts do. Their tests fail on `consentActivatable: true` until they do; port the rule, never edit the expectation alone.
+3. The version is one nobody has a recorded consent for that they gave to another text. Acceptance matches the exact version, so an earlier version's consents never count for a later one. Terms `v1` has old recorded consents and must not be activated.
+
+Before activation, capture the exact source/compiled fingerprint, deployed commit/image, canonical rendered metadata and effective posture at the public route. Confirm serving builds converge; do not activate against pending, stale, mixed or withdrawn content. Structural readiness is not approval or an activation decision. If activation does not follow, go back to `approved-not-in-effect` without a date in the next release, so the page does not claim an effect the text does not have.
 
 ## Document And Activation
 
@@ -38,7 +55,7 @@ Capture request key/version/document/fingerprint, redacted actor permission and 
 
 `authentication_required`, `actor_context_mismatch`, `permission_required` and `recent_authentication_required` distinguish authorization failures. `invalid_policy_key`, `invalid_activation_input` and `invalid_deactivation_input` reject malformed requests without writing. Publication failures are `publication_not_activatable`, `publication_key_mismatch`, `publication_version_mismatch` and `publication_fingerprint_mismatch`.
 
-Document failures are `document_not_found`, `document_policy_mismatch`, `document_invalid` and `document_version_mismatch`. `activation_concurrency_conflict` requires rereading the document, publication and authority before retry, never blindly retrying stale data. `atomic_append_unavailable`, `history_too_long` and `activation_unavailable` require investigation, not a bypass. Authority lifecycle errors such as `invalid_transition` remain explicit. Do not weaken tests or timeouts to obtain an activation.
+Document failures are `document_not_found`, `document_policy_mismatch`, `document_invalid` and `document_version_mismatch`. `activation_concurrency_conflict` requires rereading the document, publication and authority before retry, never blindly retrying stale data. `atomic_append_unavailable`, `history_too_long` and `activation_unavailable` require investigation, not a bypass. When the stored history of a consent key cannot be read, activation and deactivation store nothing and answer `activation_unavailable` with status 503; the API log line `consent_activation_history_unreadable` names what is wrong with it. Authority lifecycle errors such as `invalid_transition` remain explicit. Do not weaken tests or timeouts to obtain an activation.
 
 ## Re-Prompt And Version Change
 
