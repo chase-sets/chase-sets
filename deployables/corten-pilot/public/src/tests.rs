@@ -999,23 +999,24 @@ async fn a_refused_signup_keeps_the_layout_it_was_sent_from() {
 }
 
 #[tokio::test]
-async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
+async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/terms", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Terms | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/terms""#), "{page}");
-    // The terms stay indexable while counsel reviews them; their posture is in the metadata.
+    // The terms are indexable before they take effect; their posture is in the metadata.
     assert!(!page.contains("noindex"), "{page}");
     assert!(page.contains(r#"<meta name="chase-sets:policy-key" content="terms-of-service""#), "{page}");
-    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="counsel-review-required""#), "{page}");
+    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="approved-not-in-effect""#), "{page}");
     assert!(!page.contains("chase-sets:policy-effective-at"), "{page}");
-    assert!(page.contains(r#"data-policy-publication-status="counsel-review-required" data-policy-effective-at="""#), "{page}");
+    assert!(page.contains(r#"data-policy-publication-status="approved-not-in-effect" data-policy-effective-at="""#), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     assert!(page.contains(">Terms of service</h1>"), "{page}");
     // The terms' own words; Print waits for the script.
-    assert!(page.contains("Counsel review required before these terms take effect"), "{page}");
+    assert!(page.contains("This version isn&#39;t in effect yet") || page.contains("This version isn't in effect yet"), "{page}");
+    assert!(page.contains("It applies to you only once it takes effect and you accept it."), "{page}");
     assert!(page.contains(r#"role="alert""#), "{page}");
     assert!(page.contains(r#"type="button" hidden"#) && page.contains(">Print terms</button>"), "{page}");
     assert!(
@@ -1023,14 +1024,14 @@ async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
         "Print's handlers are in the shell's script: {page}"
     );
     assert!(
-        page.contains("Version v1") && page.contains("Effective date pending counsel approval") && page.contains("Locale en"),
+        page.contains("Version v2") && page.contains("Not in effect yet") && page.contains("Locale en"),
         "{page}"
     );
-    // The contents link each section, whose heading carries the id; a pending section has its badge.
+    // The contents link each section, whose heading carries the id; an approved section has no badge.
     assert!(page.contains(r##"<a href="#wallet-nature-custody-interest">Wallet nature, custody, and interest</a>"##), "{page}");
     assert!(page.contains(r#"aria-labelledby="wallet-nature-custody-interest""#), "{page}");
     assert!(page.contains(r#"id="wallet-nature-custody-interest">Wallet nature, custody, and interest</h2>"#), "{page}");
-    assert_eq!(page.matches("Counsel-approved language required").count(), 22, "every section of the draft");
+    assert!(!page.contains("Counsel-approved") && !page.contains("Effective date"), "{page}");
     // A mention of a sibling document links to its page here; an unresolved claim says what the
     // registry says.
     assert!(page.contains(r#"<a href="/seller-agreement">chasesets.com/seller-agreement</a>"#), "{page}");
@@ -1046,6 +1047,7 @@ async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
     assert!(page.contains("Counsel review required before this document takes effect"), "{page}");
+    assert!(page.contains(r#"content="counsel-review-required""#), "{page}");
     assert!(page.contains(">Print document</button>") && page.contains("Seller agreement"), "{page}");
 
     // The founders' terms are shared: indexable, with the founders' social card.

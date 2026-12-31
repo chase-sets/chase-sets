@@ -153,7 +153,7 @@ describe("public policy artifact closed schema", () => {
       sections: [{ ...firstSection, reviewStatus: "approved" }, ...rest],
     } as unknown as PublicPolicyArtifact;
     expect(validatePublicPolicyArtifactStructure(withBadReviewStatus)).toContain(
-      "Terms of Service section 'wallet-nature-custody-interest' review status must be one of counsel-required, counsel-approved.",
+      "Terms of Service section 'wallet-nature-custody-interest' review status must be one of counsel-required, owner-approved, counsel-approved.",
     );
   });
 
@@ -172,20 +172,93 @@ describe("public policy artifact closed schema", () => {
   });
 });
 
+describe("owner approval", () => {
+  const { ownerApprovalReference: _none, ...withoutOwner } = termsOfServicePolicyArtifact.metadata;
+  const publish = (
+    reviewStatuses: readonly PublicPolicyArtifact["sections"][number]["reviewStatus"][],
+    references: { counsel?: string; owner?: string },
+  ): PublicPolicyArtifact => ({
+    ...termsOfServicePolicyArtifact,
+    metadata: {
+      ...withoutOwner,
+      publicationStatus: "published",
+      effectiveAt: "2026-09-01T00:00:00.000Z",
+      counselApprovalReference: references.counsel ?? null,
+      ...(references.owner === undefined ? {} : { ownerApprovalReference: references.owner }),
+    },
+    sections: termsOfServicePolicyArtifact.sections.map((section, index) => ({
+      ...section,
+      reviewStatus: reviewStatuses[index % reviewStatuses.length]!,
+    })),
+  });
+  const errors = (artifact: PublicPolicyArtifact) =>
+    evaluatePublicPolicyPublicationReadiness(artifact, requiredTermsOfServiceSubjectIds).errors;
+  const noOwner = "Terms of Service publication requires a non-placeholder owner approval reference.";
+  const noCounsel = "Terms of Service publication requires a non-placeholder counsel approval reference.";
+
+  it("needs the reference of each kind of approval the text records", () => {
+    const owner = "todd-ruling-4388-6115402920";
+    const counsel = "LEGAL-WALLET-TERMS-2026-08-15";
+    expect(errors(publish(["owner-approved"], { owner }))).toEqual([]);
+    expect(errors(publish(["owner-approved"], { counsel }))).toEqual([noOwner]);
+    expect(errors(publish(["owner-approved"], { owner: "pending approval" }))).toEqual([noOwner]);
+    expect(errors(publish(["counsel-approved"], { owner }))).toEqual([noCounsel]);
+    expect(errors(publish(["owner-approved", "counsel-approved"], { owner }))).toEqual([noCounsel]);
+    expect(errors(publish(["owner-approved", "counsel-approved"], { owner, counsel }))).toEqual([]);
+  });
+
+  it("does not let the owner's reference carry a section nobody approved", () => {
+    const found = errors(publish(["counsel-required"], { owner: "todd-ruling-4388-6115402920" }));
+    expect(found).toContain(noCounsel);
+    expect(found.filter((error) => error.includes("requires counsel-approved copy"))).toHaveLength(
+      requiredTermsOfServiceSubjectIds.length,
+    );
+  });
+
+  it("cannot be activated, or dated, while it is not in effect", () => {
+    const approved = publish(["owner-approved"], { owner: "todd-ruling-4388-6115402920" });
+    expect(isConsentActivatable(approved, requiredTermsOfServiceSubjectIds)).toBe(true);
+    const waiting = {
+      ...approved,
+      metadata: { ...approved.metadata, publicationStatus: "approved-not-in-effect" as const },
+    };
+    expect(isConsentActivatable(waiting, requiredTermsOfServiceSubjectIds)).toBe(false);
+    expect(validatePublicPolicyArtifactStructure(waiting)).toEqual([
+      "Terms of Service artifact cannot have an effective date while it is not in effect.",
+    ]);
+  });
+
+  it("refuses an approved status on a text that nobody approved", () => {
+    const unapproved = publish(["owner-approved", "counsel-required"], { owner: "todd-ruling-4388-6115402920" });
+    const found = validatePublicPolicyArtifactStructure({
+      ...unapproved,
+      metadata: { ...unapproved.metadata, effectiveAt: null, publicationStatus: "approved-not-in-effect" },
+    });
+    expect(found).toContain(noCounsel);
+    expect(found.filter((error) => error.endsWith("is not approved."))).toHaveLength(
+      requiredTermsOfServiceSubjectIds.length / 2,
+    );
+  });
+});
+
 describe("publication-to-activation invariant", () => {
   it("rejects publication and activation while the Terms liability floor is still a placeholder", () => {
     const sectionId = "disclaimers-and-liability-limits";
-    const draftText = termsOfServicePolicyArtifact.sections.find((section) => section.id === sectionId)?.draftText;
+    const draftText = termsOfServicePolicyArtifact.sections
+      .find((section) => section.id === sectionId)!
+      .draftText.replace("US$100", "[LIABILITY-CAP-FLOOR-AMOUNT]");
     expect(draftText).toContain("[LIABILITY-CAP-FLOOR-AMOUNT]");
-    expect(validatePublicPolicyArtifactStructure(termsOfServicePolicyArtifact)).toEqual([]);
-
-    const approved = approvedTermsArtifact();
-    const artifact: PublicPolicyArtifact = {
-      ...approved,
-      sections: approved.sections.map((section) =>
-        section.id === sectionId ? { ...section, draftText: draftText ?? "" } : section,
-      ),
+    const withPlaceholder = (artifact: PublicPolicyArtifact): PublicPolicyArtifact => ({
+      ...artifact,
+      sections: artifact.sections.map((section) => (section.id === sectionId ? { ...section, draftText } : section)),
+    });
+    const draft = {
+      ...termsOfServicePolicyArtifact,
+      metadata: { ...termsOfServicePolicyArtifact.metadata, publicationStatus: "counsel-review-required" as const },
     };
+    expect(validatePublicPolicyArtifactStructure(withPlaceholder(draft))).toEqual([]);
+
+    const artifact = withPlaceholder(approvedTermsArtifact());
 
     const error = "Terms of Service section 'disclaimers-and-liability-limits' contains an operative placeholder.";
     expect(validatePublicPolicyArtifactStructure(artifact)).toContain(error);

@@ -220,16 +220,28 @@ export function validatePublicPolicyArtifactStructure(artifact: PublicPolicyArti
     errors.push(`${label} artifact requires at least one section.`);
   } else {
     const seenIds = new Set<string>();
-    const published = metadata?.publicationStatus === "published";
+    const approved = metadata !== undefined && metadata.publicationStatus !== "counsel-review-required";
     for (const section of raw.sections as readonly unknown[]) {
-      validateSection(errors, label, section, seenIds, published);
+      validateSection(errors, label, section, seenIds, approved);
+    }
+  }
+
+  if (errors.length === 0 && artifact.metadata.publicationStatus === "approved-not-in-effect") {
+    if (artifact.metadata.effectiveAt !== null) {
+      errors.push(`${label} artifact cannot have an effective date while it is not in effect.`);
+    }
+    errors.push(...approvalReferenceErrors(artifact, label));
+    for (const section of artifact.sections) {
+      if (section.reviewStatus === "counsel-required") {
+        errors.push(`${label} section '${section.id}' is not approved.`);
+      }
     }
   }
 
   return errors;
 }
 
-function validateSection(errors: string[], label: string, section: unknown, seenIds: Set<string>, published: boolean) {
+function validateSection(errors: string[], label: string, section: unknown, seenIds: Set<string>, approved: boolean) {
   if (!isPlainObject(section)) {
     errors.push(`${label} artifact sections must be objects.`);
     return;
@@ -251,7 +263,7 @@ function validateSection(errors: string[], label: string, section: unknown, seen
   }
   if (typeof raw.draftText !== "string") {
     errors.push(`${sectionLabel} draft text must be a string.`);
-  } else if (published && operativePlaceholderPattern.test(raw.draftText)) {
+  } else if (approved && operativePlaceholderPattern.test(raw.draftText)) {
     errors.push(`${sectionLabel} contains an operative placeholder.`);
   }
   if (
@@ -375,14 +387,24 @@ function validateSection(errors: string[], label: string, section: unknown, seen
   }
 }
 
+/** Each kind of approval the text records needs its own reference: the owner's never stands in for counsel's. */
+function approvalReferenceErrors(artifact: PublicPolicyArtifact, label: string): readonly string[] {
+  const errors: string[] = [];
+  const ownerApproved = artifact.sections.filter((section) => section.reviewStatus === "owner-approved").length;
+  if (ownerApproved < artifact.sections.length && !isApprovalReference(artifact.metadata.counselApprovalReference)) {
+    errors.push(`${label} publication requires a non-placeholder counsel approval reference.`);
+  }
+  if (ownerApproved > 0 && !isApprovalReference(artifact.metadata.ownerApprovalReference ?? null)) {
+    errors.push(`${label} publication requires a non-placeholder owner approval reference.`);
+  }
+  return errors;
+}
+
 /**
  * The readiness evaluation shared by every corpus document. The structural
  * closed-schema validation runs first, so a malformed artifact can never read
  * as publication-ready. Each section needs counsel's approval or, before
- * general availability, the owner's, and each kind needs its own reference:
- * the owner's reference never stands in for counsel's. A published document
- * without `effectiveAt` is approved but not in effect, and nobody can be
- * asked to accept it.
+ * general availability, the owner's, with the matching reference.
  */
 export function evaluatePublicPolicyPublicationReadiness(
   artifact: PublicPolicyArtifact,
@@ -402,13 +424,7 @@ export function evaluatePublicPolicyPublicationReadiness(
   if (!isPublicPolicyEffectiveAt(metadata.effectiveAt)) {
     errors.push(`${label} publication requires an effective ISO timestamp.`);
   }
-  const ownerApproved = artifact.sections.filter((section) => section.reviewStatus === "owner-approved").length;
-  if (ownerApproved < artifact.sections.length && !isApprovalReference(metadata.counselApprovalReference)) {
-    errors.push(`${label} publication requires a non-placeholder counsel approval reference.`);
-  }
-  if (ownerApproved > 0 && !isApprovalReference(metadata.ownerApprovalReference ?? null)) {
-    errors.push(`${label} publication requires a non-placeholder owner approval reference.`);
-  }
+  errors.push(...approvalReferenceErrors(artifact, label));
   if (metadata.rolloutJurisdictionsOrProductLimits.length === 0) {
     errors.push(`${label} publication requires at least one reviewed rollout jurisdiction or product limit.`);
   }
