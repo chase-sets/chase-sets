@@ -361,21 +361,6 @@ impl EasyPost {
         self.buy(order, &id, &rate).await
     }
 
-    /// What a label would cost, in cents, and in which currency (`quoteUspsLabel`). This creates a shipment
-    /// and buys nothing. Whether live labels are sold here is for the caller to know.
-    pub async fn quote(&self, order: &Order) -> Result<(i64, String), Refusal> {
-        let (shipment, rate) = self.rates(order).await?;
-        let unreadable = || Refusal::unanswered(Error::Unreadable);
-        // A shipment of another mode than this key, or of none, is not priced.
-        if shipment["mode"] != self.mode.as_str() {
-            return Err(unreadable());
-        }
-        let insurance = order.insurance.as_deref();
-        let cents = whole_price(rate.get("rate"), insurance).ok_or_else(unreadable)?;
-        let currency = text(&rate, "currency").ok().flatten();
-        Ok((cents, currency.unwrap_or_default().to_owned()))
-    }
-
     /// A shipment for the label, by its path, and the rate it can be bought at. This
     /// buys nothing.
     async fn rated(&self, order: &Order) -> Result<(String, Value), Refusal> {

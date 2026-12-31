@@ -56,13 +56,30 @@ impl EasyPost {
     /// A new shipment for a label, by its id. It buys nothing. Whether labels that cost money are
     /// sold here is for the caller to know.
     pub async fn create(&self, order: &Order) -> Result<String, Missed> {
-        let rated = self.rates(order).await;
-        let (shipment, _) = rated.map_err(|refusal| match refusal.error {
+        let (shipment, _) = self.made(order).await?;
+        Ok(shipment_id(&shipment)?.to_owned())
+    }
+
+    /// What a label would cost, in cents, and in which currency (`quoteUspsLabel`). This creates a shipment
+    /// and buys nothing. Whether live labels are sold here is for the caller to know.
+    pub async fn quote(&self, order: &Order) -> Result<(i64, String), Missed> {
+        let (_, rate) = self.made(order).await?;
+        let cents = whole_price(rate.get("rate"), order.insurance.as_deref());
+        let currency = text(&rate, "currency").ok().flatten();
+        Ok((
+            cents.ok_or(Error::Unreadable)?,
+            currency.unwrap_or_default().to_owned(),
+        ))
+    }
+
+    /// A new shipment of this account's own mode, and its rate for the service asked for.
+    async fn made(&self, order: &Order) -> Result<(Value, Value), Missed> {
+        let made = self.rates(order).await.map_err(|refusal| match refusal.error {
             Error::NoRate => Missed::Declined(Declined::Service),
             error => Missed::Unknown(error),
         })?;
-        self.is_own(&shipment)?;
-        Ok(shipment_id(&shipment)?.to_owned())
+        self.is_own(&made.0)?;
+        Ok(made)
     }
 
     /// Buys the label of one shipment, at the reviewed price or less. The shipment is read first, so

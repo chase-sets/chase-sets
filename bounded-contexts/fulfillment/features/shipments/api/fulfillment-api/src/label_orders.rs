@@ -234,8 +234,7 @@ impl Postage<'_> {
         let ids = orders.iter().flat_map(Order::places);
         let ids: HashSet<&str> = ids.collect();
         let ids: Vec<&str> = ids.into_iter().collect();
-        let binds = [Bind::Texts(&ids), Bind::Text(self.seller())];
-        let origins = values(&self.sources.inventory, ORIGINS, &binds).await;
+        let origins = self.origins(&ids).await;
         let ship_to = ShipTo {
             sources: self.sources,
             labels: self.labels,
@@ -293,6 +292,12 @@ impl Postage<'_> {
             origins: known(origins, "origins"),
             places,
         }))
+    }
+
+    /// The address each of these stock locations ships from now.
+    pub async fn origins(&self, ids: &[&str]) -> Result<HashMap<String, Value>, Failed> {
+        let binds = [Bind::Texts(ids), Bind::Text(self.seller())];
+        values(&self.sources.inventory, ORIGINS, &binds).await
     }
 
     /// What the packages of these orders are planned with.

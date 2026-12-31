@@ -161,7 +161,7 @@ impl<'a> Named<'a> {
         }
     }
 
-    fn says(self, text: &str) -> String {
+    pub fn says(self, text: &str) -> String {
         let channel = if self.is_ebay { "eBay" } else { "TCGplayer" };
         text.replace("{channel}", channel)
             .replace("{order}", self.reference)

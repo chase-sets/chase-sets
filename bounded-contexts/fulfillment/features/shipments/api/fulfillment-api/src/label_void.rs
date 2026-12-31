@@ -32,6 +32,18 @@ WHERE tenant_id = $1
   AND subject_kind = 'channel-fulfillment-record'
   AND operation_kind = 'void-label'";
 
+/// The row of a bought return label, held until its void is stored.
+const RETURN: &str = "\
+SELECT 1
+FROM fulfillment_postage_label_operations
+WHERE operation_id = $1
+  AND tenant_id = $2
+  AND seller_account_id = $3
+  AND subject_kind = 'channel-fulfillment-record'
+  AND operation_kind = 'purchase-return-label'
+  AND status = 'effect-applied'
+FOR UPDATE";
+
 /// A void as it was read.
 struct Given<'a> {
     id: String,
@@ -109,7 +121,6 @@ impl Labels<'_> {
         purchase: &'p Purchase,
         asked: &Value,
     ) -> Result<Option<Given<'p>>, Failed> {
-        let of = [&*purchase.tenant, &*purchase.subject, &*purchase.id];
         let request = Request::read(asked).ok_or_else(unread)?;
         let mut session = self.db.session().await?;
         session.begin().await?;
@@ -120,29 +131,69 @@ impl Labels<'_> {
             session.rollback().await?;
             return Ok(None);
         }
-        let void = match self.void_of(&mut session, of).await? {
-            Some(void) => void,
-            None => {
-                let (text, at) = (js::stringify(asked), now());
-                let new: [Param<'_>; 4] = [
-                    (&purchase.id, Type::TEXT),
-                    (&purchase.tenant, Type::TEXT),
-                    (&text, Type::TEXT),
-                    (&at, Type::TEXT),
-                ];
-                session.query(VOID_LABEL, &new).await?;
-                let stored = self.void_of(&mut session, of).await?;
-                stored.ok_or_else(|| {
-                    Failed("an order whose seller and tenant are not known".into())
-                })?
-            }
-        };
+        let void = self.stores_void(&mut session, purchase, asked).await?;
         // The carrier answers once. Where it refused before, the label is given up without asking again.
         if void.status == FAILED && request.gives_up(purchase.is_real) {
             self.gives_up(&mut session, &void, &request).await?;
         }
         session.commit().await?;
         Ok(Some(void))
+    }
+
+    /// Stores the void of a label whose row this transaction holds, or finds the one it has.
+    async fn stores_void<'p>(
+        &self,
+        session: &mut Session,
+        purchase: &'p Purchase,
+        asked: &Value,
+    ) -> Result<Given<'p>, Failed> {
+        let of = [&*purchase.tenant, &*purchase.subject, &*purchase.id];
+        if let Some(void) = self.void_of(session, of).await? {
+            return Ok(void);
+        }
+        let (text, at) = (js::stringify(asked), now());
+        let new: [Param<'_>; 4] = [
+            (&purchase.id, Type::TEXT),
+            (&purchase.tenant, Type::TEXT),
+            (&text, Type::TEXT),
+            (&at, Type::TEXT),
+        ];
+        session.query(VOID_LABEL, &new).await?;
+        let stored = self.void_of(session, of).await?;
+        stored.ok_or_else(|| Failed("an order whose seller and tenant are not known".into()))
+    }
+
+    /// `startReturnLabelVoid` and `settleVoid` of a return label, or whether it is not bought any more. Its
+    /// purchase stays as it is: the void says how the label stands.
+    pub async fn void_return(
+        &self,
+        easypost: &EasyPost,
+        purchase: &Purchase,
+        asked: &Value,
+    ) -> Result<bool, Failed> {
+        let mut session = self.db.session().await?;
+        session.begin().await?;
+        let of: [Param<'_>; 3] = [
+            (&purchase.id, Type::TEXT),
+            (&purchase.tenant, Type::TEXT),
+            (&self.context.for_account_id, Type::TEXT),
+        ];
+        if session.query(RETURN, &of).await?.is_empty() {
+            session.rollback().await?;
+            return Ok(false);
+        }
+        let void = self.stores_void(&mut session, purchase, asked).await?;
+        session.commit().await?;
+        drop(session);
+        self.settle_asked(easypost, &void).await;
+        Ok(true)
+    }
+
+    /// Asks for the refund of a void that is stored. Without an answer now the reconciliation asks again.
+    async fn settle_asked(&self, easypost: &EasyPost, void: &Given<'_>) {
+        if let Err(error) = self.settle_void(easypost, void).await {
+            tracing::warn!(operation = %void.id, %error, "A label's refund could not be asked for.");
+        }
     }
 
     /// `settleVoid`: takes a void as far as the carrier's answer allows. Each step is stored before the
@@ -271,7 +322,7 @@ impl Labels<'_> {
 }
 
 /// `ChannelLabelVoidRequest`
-fn request(
+pub fn request(
     batch: &str,
     package: &Package,
     (purchase, shipment): (&str, &str),
@@ -331,11 +382,8 @@ impl Postage<'_> {
             let Some(void) = labels.start_void(&purchase, &asked).await? else {
                 return Ok(not_voidable());
             };
-            // It is stored, so without an answer now the package says that it is asked for, and the
-            // reconciliation asks again.
-            if let Err(error) = labels.settle_void(carrier.easypost, &void).await {
-                tracing::warn!(operation = %void.id, %error, "A label's refund could not be asked for.");
-            }
+            // Without an answer now the package says that it is asked for.
+            labels.settle_asked(carrier.easypost, &void).await;
         }
         Ok(Answer::ok(self.told(batch, None).await?))
     }

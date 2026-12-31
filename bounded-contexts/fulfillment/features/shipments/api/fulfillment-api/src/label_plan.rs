@@ -98,7 +98,7 @@ pub fn verified_cents(record: &Value) -> Option<i64> {
 }
 
 /// `address`: a snapshot as the carrier is asked with it.
-fn party(snapshot: &Value) -> Value {
+pub fn party(snapshot: &Value) -> Value {
     let mut party = Map::new();
     for (name, from, is_optional) in [
         ("name", "name", false),
@@ -304,18 +304,8 @@ impl Plan {
         }
     }
 
-    /// `shipmentInputs`: one hash of everything the label is bought with.
     pub fn inputs(&self) -> String {
-        let parts = [
-            "sender",
-            "recipient",
-            "package",
-            "serviceLevel",
-            "deliveryConfirmation",
-            "insuranceAmount",
-            "labelSize",
-        ];
-        hex(js::stringify(&json!(parts.map(|name| &self.request[name]))))
+        inputs(&self.request)
     }
 
     /// `printedSender`: the sender as a slip prints it.
@@ -326,6 +316,20 @@ impl Plan {
         }
         printed(&sender)
     }
+}
+
+/// `shipmentInputs`: one hash of everything a label is bought with.
+pub fn inputs(request: &Value) -> String {
+    let parts = [
+        "sender",
+        "recipient",
+        "package",
+        "serviceLevel",
+        "deliveryConfirmation",
+        "insuranceAmount",
+        "labelSize",
+    ];
+    hex(js::stringify(&json!(parts.map(|name| &request[name]))))
 }
 
 /// `addressKey` of an order's record.

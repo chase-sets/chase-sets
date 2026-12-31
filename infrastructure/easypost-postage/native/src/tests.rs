@@ -887,7 +887,7 @@ fn the_incumbent_still_asks_this_way() {
 }
 
 /// What a quote came to, and the one request it is.
-async fn quoted(request: &Value, shipment: &Value) -> (Result<(i64, String), Error>, Value) {
+async fn quoted(request: &Value, shipment: &Value) -> (Result<(i64, String), Missed>, Value) {
     let (easypost, listener) = stand_in().await;
     let order = Order::quoted(request).unwrap();
     let (quote, requests) =
@@ -897,7 +897,6 @@ async fn quoted(request: &Value, shipment: &Value) -> (Result<(i64, String), Err
     };
     let (head, body) = request.split_once("\r\n\r\n").unwrap();
     assert_eq!(head.lines().next(), Some(RATE));
-    let quote = quote.map_err(|refusal| refusal.error);
     (quote, serde_json::from_str(body).unwrap())
 }
 
@@ -922,16 +921,21 @@ async fn a_quote_is_a_shipment_without_a_name_that_nobody_buys() {
     let mut nameless = rated();
     nameless["id"] = Value::Null;
     assert!(quoted(&order(), &nameless).await.0.is_ok());
-    for (at, value, error) in [
-        ("/mode", json!("production"), Error::Unreadable),
-        ("/mode", Value::Null, Error::Unreadable),
-        ("/rates/2/rate", json!("5.291"), Error::Unreadable),
-        ("/rates/2/rate", Value::Null, Error::Unreadable),
-        ("/rates/2/service", json!("Express"), Error::NoRate),
+    let unread = || Missed::Unknown(Error::Unreadable);
+    for (at, value, missed) in [
+        ("/mode", json!("production"), Missed::Declined(Declined::Mode)),
+        ("/mode", Value::Null, Missed::Declined(Declined::Mode)),
+        ("/rates/2/rate", json!("5.291"), unread()),
+        ("/rates/2/rate", Value::Null, unread()),
+        (
+            "/rates/2/service",
+            json!("Express"),
+            Missed::Declined(Declined::Service),
+        ),
     ] {
         let mut shipment = rated();
         *shipment.pointer_mut(at).unwrap() = value;
-        assert_eq!(quoted(&order(), &shipment).await.0, Err(error), "{at}");
+        assert_eq!(quoted(&order(), &shipment).await.0, Err(missed), "{at}");
     }
 }
 

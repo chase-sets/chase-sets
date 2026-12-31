@@ -17,6 +17,7 @@ mod label_plan;
 mod label_purchase;
 mod label_request;
 mod label_review;
+mod label_sale;
 mod label_slips;
 mod label_void;
 mod label_words;

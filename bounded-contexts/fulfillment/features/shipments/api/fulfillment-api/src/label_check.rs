@@ -8,6 +8,7 @@ use crate::{
     label_orders::known,
     label_purchase::{Buying, Current},
     label_review::Carrier,
+    label_sale::Sale,
     packages::uuid,
     postage::{Batch, Package, Postage},
     ship_to::{fields, record_of},
@@ -25,7 +26,7 @@ use serde_json::Value;
 const REFUNDED: &str = "label-refunded-at-provider";
 
 /// `FoundLabel`: what is on the shipment of a purchase.
-enum Found {
+pub enum Found {
     Label(Box<Sold>),
     /// Its label came without the insurance that was asked for. Its shipment and its label, by name.
     Uninsured([String; 2]),
@@ -46,9 +47,84 @@ fn unanswered(error: chase_sets_easypost::Error) -> Failed {
     Failed(error.code())
 }
 
+impl Sale<'_> {
+    /// `settleFound`: a label that stands is recorded and charged. One the carrier refunded is not charged,
+    /// and while it decides on a refund nothing is charged and nothing closes.
+    pub async fn settle(
+        &self,
+        package: &Package,
+        claim: &Claim,
+        found: Result<Option<Found>, Failed>,
+    ) -> Result<(), Failed> {
+        let found = found.unwrap_or_else(|error| {
+            tracing::warn!(operation = %claim.id, %error, "What came of buying a label is still not known.");
+            None
+        });
+        match found {
+            Some(Found::Uninsured([shipment, label])) => {
+                self.give_back(package, claim, AMBIGUOUS, [&shipment, &label])
+                    .await
+            }
+            Some(Found::Label(sold)) => match sold.refund {
+                Some(RefundStatus::Refunded) => {
+                    self.close(claim, package, AMBIGUOUS, REFUNDED).await
+                }
+                // A charge now would be for a label that may yet be refunded.
+                Some(RefundStatus::Submitted) => {
+                    self.lets_go(claim, package).await;
+                    Ok(())
+                }
+                Some(RefundStatus::Rejected) | None => {
+                    self.bought(package, claim, AMBIGUOUS, &sold).await
+                }
+            },
+            // The next check can try again at once.
+            None => {
+                self.lets_go(claim, package).await;
+                Ok(())
+            }
+        }
+    }
+
+    /// `labelOn`: the label on the one shipment of a purchase, where it has one. Asking never buys.
+    pub async fn look(&self, asked: &Reviewed<'_>) -> Result<Option<Found>, Failed> {
+        let sold = self.carrier.easypost.sold(asked.shipment, asked.insurance);
+        match sold.await.map_err(unanswered)? {
+            Some(sold) if sold.shipment_id != asked.shipment => {
+                Err(Failed("a carrier that answers for another shipment".into()))
+            }
+            sold => Ok(sold.map(Found::of)),
+        }
+    }
+
+    /// Buys that same shipment now, which had no label. None as long as nobody can say what came of it.
+    pub async fn buy_again(
+        &self,
+        package: &Package,
+        claim: &Claim,
+        asked: &Reviewed<'_>,
+    ) -> Result<Option<Found>, Failed> {
+        // A hold that ended by itself is placed again, if the seller's wallet covers it.
+        let paid = self.paid_for(package)?;
+        let held = self.postage.labels.hold(&self.funds(claim, &paid)).await?;
+        if held != Reserved::Held {
+            return Ok(None);
+        }
+        match self.carrier.easypost.buy_reviewed(asked).await {
+            Ok(sold) => Ok(Some(Found::of(sold))),
+            Err(Missed::Uninsured(bought)) => Ok(Some(Found::Uninsured([
+                bought.shipment_id,
+                bought.label_id,
+            ]))),
+            // The first request for it may still be on its way, so this does not say that nothing was bought.
+            Err(Missed::Declined(_)) => Ok(None),
+            Err(Missed::Unknown(error)) => Err(unanswered(error)),
+        }
+    }
+}
+
 impl Buying<'_> {
-    /// `settleUnknown` and `settleFound`: a label that stands is recorded and charged. One the carrier
-    /// refunded is not charged, and while it decides on a refund nothing is charged and nothing closes.
+    /// `settleUnknown`
     async fn settle(&self, package: &Package, purchase: &Purchase) -> Result<(), Failed> {
         let named = purchase
             .shipment
@@ -57,7 +133,8 @@ impl Buying<'_> {
         let Some((shipment, service)) = named else {
             return Ok(());
         };
-        let Some(claim) = self.postage.labels.claim(purchase, BUYS).await? else {
+        let labels = &self.sale.postage.labels;
+        let Some(claim) = labels.claim(purchase, BUYS).await? else {
             return Ok(());
         };
         let asked = Reviewed {
@@ -66,37 +143,10 @@ impl Buying<'_> {
             insurance: purchase.insurance.as_deref(),
             cents: package.cents,
             currency: package.stored["currency"].as_str().unwrap_or_default(),
-            is_sold: self.is_sold(),
+            is_sold: self.sale.is_sold(),
         };
         let found = self.find(package, &claim, &asked).await;
-        let found = found.unwrap_or_else(|error| {
-            tracing::warn!(operation = %claim.id, %error, "What came of buying a label is still not known.");
-            None
-        });
-        match found {
-            Some(Found::Uninsured([shipment, label])) => {
-                self.give_back(package, &claim, AMBIGUOUS, [&shipment, &label])
-                    .await
-            }
-            Some(Found::Label(sold)) => match sold.refund {
-                Some(RefundStatus::Refunded) => {
-                    self.close(&claim, package, AMBIGUOUS, REFUNDED).await
-                }
-                // A charge now would be for a label that may yet be refunded.
-                Some(RefundStatus::Submitted) => {
-                    self.lets_go(&claim, package).await;
-                    Ok(())
-                }
-                Some(RefundStatus::Rejected) | None => {
-                    self.bought(package, &claim, AMBIGUOUS, &sold).await
-                }
-            },
-            // The next check can try again at once.
-            None => {
-                self.lets_go(&claim, package).await;
-                Ok(())
-            }
-        }
+        self.sale.settle(package, &claim, found).await
     }
 
     /// The label on the one shipment of a purchase. Where it has none it is bought now, if its package can
@@ -107,38 +157,18 @@ impl Buying<'_> {
         claim: &Claim,
         asked: &Reviewed<'_>,
     ) -> Result<Option<Found>, Failed> {
-        let easypost = self.carrier.easypost;
-        let sold = easypost.sold(asked.shipment, asked.insurance).await;
-        if let Some(sold) = sold.map_err(unanswered)? {
-            if sold.shipment_id != asked.shipment {
-                return Err(Failed("a carrier that answers for another shipment".into()));
-            }
-            return Ok(Some(Found::of(sold)));
+        if let Some(found) = self.sale.look(asked).await? {
+            return Ok(Some(found));
         }
         let records: Vec<&str> = package.orders.iter().map(|(id, _)| id.as_str()).collect();
-        let orders = known(self.postage.ready_orders(&records).await, "orders");
+        let orders = known(self.sale.postage.ready_orders(&records).await, "orders");
         let Some(orders) = orders else {
             return Ok(None);
         };
         let Current::Buys(..) = self.current(package, orders).await? else {
             return Ok(None);
         };
-        // A hold that ended by itself is placed again, if the seller's wallet covers it.
-        let paid = self.paid_for(package)?;
-        let held = self.postage.labels.hold(&self.funds(claim, &paid)).await?;
-        if held != Reserved::Held {
-            return Ok(None);
-        }
-        match easypost.buy_reviewed(asked).await {
-            Ok(sold) => Ok(Some(Found::of(sold))),
-            Err(Missed::Uninsured(bought)) => Ok(Some(Found::Uninsured([
-                bought.shipment_id,
-                bought.label_id,
-            ]))),
-            // The first request for it may still be on its way, so this does not say that nothing was bought.
-            Err(Missed::Declined(_)) => Ok(None),
-            Err(Missed::Unknown(error)) => Err(unanswered(error)),
-        }
+        self.sale.buy_again(package, claim, asked).await
     }
 }
 
@@ -168,7 +198,7 @@ impl Postage<'_> {
             }
             let buying = Buying::of(self, carrier, batch)?;
             if purchase.is(SUCCEEDED) {
-                buying.finish(package, &purchase).await?;
+                buying.sale.finish(package, &purchase).await?;
             } else if purchase.is(AMBIGUOUS) {
                 buying.settle(package, &purchase).await?;
             }

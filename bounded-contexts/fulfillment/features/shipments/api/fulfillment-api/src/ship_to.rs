@@ -151,7 +151,7 @@ impl Address {
     }
 
     /// `correctedShipTo`: the address a seller entered, or the parts of it that no label prints.
-    fn entered(sent: &Value) -> Result<Self, Vec<&'static str>> {
+    pub fn entered(sent: &Value) -> Result<Self, Vec<&'static str>> {
         let mut parts: [String; 6] = Default::default();
         let mut wrong = Vec::new();
         for (at, (name, longest)) in FIELDS.into_iter().enumerate() {

@@ -41,7 +41,9 @@ macro_rules! purchases {
   operation.request_json->'serviceLevel' AS service,
   operation.request_json->'insuranceAmount' AS insurance,
   operation.request_hash, operation.provider_shipment_id,
-  operation.provider_result_json AS label
+  operation.provider_result_json AS label,
+  operation.operation_kind AS kind, operation.created_at AS made,
+  CASE WHEN operation.operation_kind = 'purchase-return-label' THEN operation.request_json END AS intent
 FROM fulfillment_postage_label_operations AS operation
 WHERE operation.seller_account_id = $2
   AND operation.subject_kind = 'channel-fulfillment-record'
@@ -67,6 +69,19 @@ const ACTIVE: &str = purchases!(
     "operation.subject_id = ANY($3)
   AND operation.operation_kind = 'purchase-usps-label'
   AND operation.status IN ('reserved', 'invoking', 'ambiguous', 'provider-succeeded', 'effect-applied')"
+);
+
+/// `listReturnLabelPurchases`: those of one order that are open or bought, in the order they were confirmed.
+const RETURNS: &str = concat!(
+    purchases!(
+        "operation.tenant_id = $3
+  AND operation.subject_id = $4
+  AND operation.operation_kind = 'purchase-return-label'
+  AND operation.provider_mode = $5
+  AND operation.status IN ('reserved', 'invoking', 'ambiguous', 'provider-succeeded', 'effect-applied')"
+    ),
+    "
+ORDER BY operation.created_at, operation.operation_id"
 );
 
 /// `lockUnshippedChannelLabel`: a label that was bought, held until the transaction ends. Marking its
@@ -118,7 +133,7 @@ pub const TAKEN: &str = "active-target-conflict";
 #[derive(Clone, Debug)]
 pub struct Purchase {
     pub id: String,
-    key: String,
+    pub key: String,
     /// The order it is made for, the first of its package.
     pub subject: String,
     pub tenant: String,
@@ -145,6 +160,11 @@ pub struct Purchase {
     pub shipment: Option<String>,
     pub replaces: Option<String>,
     pub label: Value,
+    pub kind: String,
+    /// When it was recorded.
+    pub made: String,
+    /// All that was recorded of what a return label is bought for.
+    pub intent: Value,
 }
 
 impl Purchase {
@@ -174,6 +194,9 @@ impl Purchase {
             shipment: named("provider_shipment_id"),
             replaces: maybe(row, "replaces"),
             label: row.get("label").cloned().unwrap_or_default(),
+            kind: text(row, "kind")?.to_owned(),
+            made: text(row, "made")?.to_owned(),
+            intent: row.get("intent").cloned().unwrap_or_default(),
         })
     }
 
@@ -197,6 +220,23 @@ impl Purchase {
         let rest = self.target.as_deref();
         let rest = rest.and_then(|target| target.strip_prefix(first.as_str()));
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(":another:"))
+    }
+}
+
+#[cfg(test)]
+impl Purchase {
+    /// One of a return label, with nothing but how it stands.
+    pub fn told(status: &str, is_real: bool) -> Self {
+        let mode = if is_real { "production" } else { "test" };
+        let row = serde_json::json!({
+            "operation_id": "pop_1", "key_digest": "key", "subject_id": "cfr_1", "tenant_id": "tnt_1",
+            "status": status, "provider_name": PROVIDER, "provider_mode": mode, "generation": 0,
+            "kind": "purchase-return-label", "made": "2026-12-28T11:58:00.000Z",
+        });
+        let Value::Object(row) = row else {
+            unreachable!("a row is an object")
+        };
+        Self::read(&row).unwrap_or_else(|_| unreachable!("a whole row"))
     }
 }
 
@@ -289,6 +329,19 @@ pub struct First<'a> {
     pub request: &'a Value,
 }
 
+/// A purchase to record.
+pub struct Recorded<'a> {
+    /// Names the confirmation, so that the same one again finds the same purchase.
+    pub key: &'a str,
+    pub kind: &'a str,
+    pub hash: &'a str,
+    /// Of all purchases that want the same one, one gets it.
+    pub target: &'a str,
+    pub record: &'a str,
+    pub tenant: &'a str,
+    pub request: &'a Value,
+}
+
 impl Another<'_> {
     /// The same for every request that means this label, whether it buys or drops it.
     fn hash(&self) -> String {
@@ -341,6 +394,38 @@ impl Labels<'_> {
         }
         let more: [Param<'_>; 2] = [(&tenant, Type::TEXT), texts(&keys)];
         self.find(BY_KEYS, &more).await
+    }
+
+    /// The purchase, or the void, that a key names.
+    pub async fn by_key(&self, tenant: &str, key: &str) -> Result<Option<Purchase>, Failed> {
+        let found = self.by_keys(tenant, &[key]).await?;
+        Ok(found.into_iter().next())
+    }
+
+    /// The return labels of an order that are open or bought, the oldest first, each with its void where its
+    /// seller asked for one.
+    pub async fn returns(
+        &self,
+        tenant: &str,
+        record: &str,
+    ) -> Result<Vec<(Purchase, Option<Purchase>)>, Failed> {
+        let more: [Param<'_>; 3] = [
+            (&tenant, Type::TEXT),
+            (&record, Type::TEXT),
+            (&self.mode, Type::TEXT),
+        ];
+        let purchases = self.find(RETURNS, &more).await?;
+        let bought = purchases.iter().filter(|purchase| purchase.is(APPLIED));
+        let keys: Vec<String> = bought.map(|purchase| void_key(&purchase.id)).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let voids = self.by_keys(tenant, &keys).await?.into_iter();
+        let mut voids: HashMap<String, Purchase> =
+            voids.map(|void| (void.key.clone(), void)).collect();
+        let purchases = purchases.into_iter().map(|purchase| {
+            let void = voids.remove(&void_key(&purchase.id));
+            (purchase, void)
+        });
+        Ok(purchases.collect())
     }
 
     /// The purchases that are open or have a label, for these orders.
@@ -576,7 +661,7 @@ impl Labels<'_> {
             tenant: another.tenant,
             request: another.plan.unwrap_or(&unplanned),
         };
-        self.record(&first, &target, &another.hash()).await
+        self.record_label(&first, &target, &another.hash()).await
     }
 
     /// Records the purchase of an order's first label, or finds the one there is. It is closed where another
@@ -584,30 +669,43 @@ impl Labels<'_> {
     pub async fn reserve_first(&self, first: &First<'_>) -> Result<Purchase, Failed> {
         let hash = crate::recovery::hex(js::stringify(first.request));
         let target = target(first.record, self.mode);
-        self.record(first, &target, &hash).await
+        self.record_label(first, &target, &hash).await
     }
 
-    /// `reservePostageOperation`
-    async fn record(
+    async fn record_label(
         &self,
         first: &First<'_>,
         target: &str,
         hash: &str,
     ) -> Result<Purchase, Failed> {
-        let (key, at) = (label_key(first.batch, first.record), now());
-        let new = New {
-            digest: &key,
+        let recorded = Recorded {
+            key: &label_key(first.batch, first.record),
             kind: PURCHASE,
             hash,
             target,
-            mode: self.mode,
+            record: first.record,
+            tenant: first.tenant,
             request: first.request,
+        };
+        self.record(&recorded).await
+    }
+
+    /// `reservePostageOperation`: records a purchase, or finds the one there is.
+    pub async fn record(&self, recorded: &Recorded<'_>) -> Result<Purchase, Failed> {
+        let at = now();
+        let new = New {
+            digest: recorded.key,
+            kind: recorded.kind,
+            hash: recorded.hash,
+            target: recorded.target,
+            mode: self.mode,
+            request: recorded.request,
             at: &at,
         };
         let owner = Owner {
-            tenant: first.tenant,
+            tenant: recorded.tenant,
             seller: self.seller(),
-            subject: first.record,
+            subject: recorded.record,
         };
         for is_late in [false, true] {
             let mut session = self.db.session().await?;
@@ -615,11 +713,10 @@ impl Labels<'_> {
                 .reserve_for_record(&mut session, &new, is_late)
                 .await?;
             drop(session);
-            let found = self.by_keys(first.tenant, &[&key]).await?;
-            if let Some(found) = found.into_iter().next() {
-                let is_same = found.subject == first.record
-                    && found.target.as_deref() == Some(target)
-                    && found.hash.as_deref() == Some(hash);
+            if let Some(found) = self.by_key(recorded.tenant, recorded.key).await? {
+                let is_same = found.subject == recorded.record
+                    && found.target.as_deref() == Some(recorded.target)
+                    && found.hash.as_deref() == Some(recorded.hash);
                 return is_same.then_some(found).ok_or_else(|| {
                     Failed("a purchase whose key was used for another label".into())
                 });
@@ -632,8 +729,7 @@ impl Labels<'_> {
 
     /// A purchase as it stands now.
     pub async fn again(&self, purchase: &Purchase) -> Result<Option<Purchase>, Failed> {
-        let found = self.by_keys(&purchase.tenant, &[&purchase.key]).await?;
-        Ok(found.into_iter().next())
+        self.by_key(&purchase.tenant, &purchase.key).await
     }
 
     /// `expireInvoking`: a purchase whose request stopped answering, as one of which nobody knows what came.

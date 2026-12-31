@@ -146,7 +146,7 @@ ORDER BY confirmed.global_position DESC
 LIMIT 20";
 
 /// `quoteFreshMs`: how long the price of another label stands once it was confirmed.
-const FRESH: i64 = 15 * 60 * 1_000;
+pub const FRESH: i64 = 15 * 60 * 1_000;
 /// `unfinishedBatchLimit`
 const LISTED: usize = 5;
 /// What each byte of a confirmation comes to while its batch is read, and again when it is told.
@@ -337,7 +337,7 @@ impl Batch {
     }
 }
 
-fn millis(at: &str) -> Result<i64, Failed> {
+pub fn millis(at: &str) -> Result<i64, Failed> {
     match time::parse(at) {
         Parsed::Ms(at) => Ok(at),
         _ => Err(unread()),
