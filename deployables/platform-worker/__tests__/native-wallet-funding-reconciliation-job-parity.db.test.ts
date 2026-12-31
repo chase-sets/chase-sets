@@ -185,7 +185,7 @@ function about(method: string, url: URL, form: URLSearchParams) {
   const path = url.pathname.replace(/^\/v1\/(?:payment_intents\/|charges\/|refunds\/?)/u, "");
   if (path === "search")
     return "FIND " + /^metadata\['payment_id'\]:'(.*)'$/u.exec(url.searchParams.get("query") ?? "")?.[1];
-  if (path === "disputes") return "DISPUTES " + url.searchParams.get("payment_intent");
+  if (path === "/v1/disputes") return "DISPUTES " + url.searchParams.get("payment_intent");
   if (path) return method + " " + path;
   if (method === "POST") return "REFUND " + form.get("metadata[refund_id]");
   const after = url.searchParams.get("starting_after");
