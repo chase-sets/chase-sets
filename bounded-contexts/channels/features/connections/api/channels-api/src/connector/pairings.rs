@@ -170,7 +170,7 @@ fn comes(state: State, is_open: bool, has_time: bool, is_granted: bool) -> Comes
 /// whoever holds one must not wait for another.
 enum Beside<'a> {
     Held(&'a mut Session),
-    Own(Session),
+    Own(Box<Session>),
 }
 
 impl Deref for Beside<'_> {
@@ -203,7 +203,7 @@ impl Connector {
         if self.auth.shares_connections_with(&self.db) {
             return Ok(Beside::Held(held));
         }
-        Ok(Beside::Own(self.auth.session().await?))
+        Ok(Beside::Own(Box::new(self.auth.session().await?)))
     }
 
     async fn hold(&self, which: Which<'_>) -> Result<Held, Refusal> {
