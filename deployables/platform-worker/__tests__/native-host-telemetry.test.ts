@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { loadNativeTelemetryMode } from "../src/config.ts";
-import { nativeHostTelemetry } from "../src/native-host-telemetry.ts";
+import { loadNativeTelemetryMode } from "../src/config";
+import { nativeHostTelemetry } from "../src/native-host-telemetry";
 
 const collector = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" };
 
