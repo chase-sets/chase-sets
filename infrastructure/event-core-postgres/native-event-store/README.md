@@ -27,7 +27,7 @@ What a caller has to know:
    whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts.
 
 A host that calls `watch` is told of each page read and each append: its name, whether it was done and how long it
-took. The native API counts them as `observeEventStoreOperation` does.
+took. The native API counts them under the names `observeEventStoreOperation` has, with the operation as a label.
 
 Not here, because no native API route needs it yet: a time of occurrence for one of several streams, owner
 predicates, configuration grants, request terminals, snapshots and projections applied inside the

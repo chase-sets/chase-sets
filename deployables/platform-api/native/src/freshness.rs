@@ -14,7 +14,8 @@ use opentelemetry::{
 use std::{collections::BTreeSet, sync::LazyLock, time::Duration};
 
 const TARGET: &str = "chase-sets-read-target-context";
-const MOST: usize = 100;
+/// The two counts multiply, and a meter keeps only so many label sets.
+const MOST: usize = 3;
 
 /// The mounts below another one, or with more than two segments. Every other path begins with its mount:
 /// `/api/marketplace`.
@@ -361,7 +362,7 @@ mod tests {
                 ("receipt", "present"),
                 ("target_context_header", "present_valid"),
                 ("receipt_source_count", "3"),
-                ("receipt_event_count", "100"),
+                ("receipt_event_count", "3"),
             ])
         );
         assert_eq!(told(&evaluations[1])["source_context"], "other");

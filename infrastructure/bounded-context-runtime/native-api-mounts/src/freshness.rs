@@ -232,7 +232,11 @@ impl Item {
     }
 
     fn pending(&self) -> Pending {
-        let number = |position: &str| position.parse::<f64>().unwrap_or_default();
+        // One infinite lag would make the sum of all of them so. A caller writes what is required.
+        let number = |position: &str| match position.parse::<f64>() {
+            Ok(number) if number.is_finite() => number,
+            _ => 0.0,
+        };
         Pending {
             context: self.context,
             projection: self.projection,
@@ -693,6 +697,7 @@ mod tests {
         let told = audit.pending.iter().map(|one| (one.state, one.lag));
         assert!(told.eq([("behind", 7.0), ("caught-up", 0.0)]));
         assert_eq!(audit.outcome, "timeout");
+        assert_eq!(item(&"9".repeat(400), "5").pending().lag, 0.0);
         // A route that names nothing has no receipt to miss.
         let missing = Audit::of(&MOUNT, on, &[]).map(|one| one.outcome);
         assert_eq!(missing, Some("missing-receipt"));
