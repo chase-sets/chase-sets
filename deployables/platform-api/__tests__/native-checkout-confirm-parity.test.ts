@@ -14,6 +14,12 @@ describeParity(
     "a host without an account": async () => (await confirms()).relayed,
     "confirmations at once": async () => (await confirms()).crowds,
     "a host that dies at a step": async () => (await confirms()).failures,
+    "too many payments": async () => (await confirms()).starts,
     "what is logged": async () => (await confirms()).kept,
+  },
+  // One buyer starts more payments here than Payments lets anybody start in ten minutes.
+  {
+    CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX: "5000",
+    CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_MAX: "5000",
   },
 );

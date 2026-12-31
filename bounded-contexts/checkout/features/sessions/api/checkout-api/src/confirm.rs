@@ -145,7 +145,13 @@ impl Confirming<'_> {
         if body.is_null() {
             return Err(Failed("a confirmation says nothing".into()));
         }
-        let asked = Asked::of(body, self.actor == Actor::Guest)?;
+        let asked = match Asked::of(body, self.actor == Actor::Guest) {
+            Ok(asked) => asked,
+            Err(Stop::Failed(failed)) => return Err(failed),
+            Err(Stop::Refused { code, message }) => {
+                return Ok(Answer::error(StatusCode::BAD_REQUEST, code, &message));
+            }
+        };
         let mut run = Run::default();
         match self.confirmed(body, &asked, &mut run).await {
             Ok(told) => Ok(told),

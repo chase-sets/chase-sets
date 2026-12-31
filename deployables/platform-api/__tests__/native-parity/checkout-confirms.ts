@@ -38,6 +38,8 @@ export const checkoutConfirms: Subject = {
     ordering.grants,
     marketplace.grants,
     paymentsStarts.grants,
+    // How often a guest was asked for.
+    { auth: ["SELECT, INSERT, UPDATE, DELETE ON auth_attempt_counts"] },
     { settlement: ["SELECT, INSERT ON event_store_events", "SELECT, INSERT, UPDATE ON event_store_streams"] },
   ]),
   carrier: "test",
@@ -68,6 +70,7 @@ const usual = {
 const buyers = ["owner", "stranger", "checkout guest"] as const;
 const writes = ["checkout", "inventory", "ordering", "marketplace", "payments"] as const;
 const required = "payment_quote_required";
+const stale = "fulfillment_preview_stale";
 
 const route = (opened: string) => `${sessions}/${opened}/confirm`;
 const confirm = (bench: Bench, opened: string, body: unknown = usual, caller: CallerName = "owner") =>
@@ -196,41 +199,43 @@ export async function refusals(bench: Bench) {
   const ofGuest = await open(bench, "plain", "checkout guest");
   const other = "marketplace-checkout-fee-v1|bank-account|x";
   for (const [name, status, code, body] of [
-    ["in no JSON", 409, required, "{"],
-    ["in no body", 409, required, ""],
-    ["of nothing", 409, required, {}],
+    ["in no JSON", 409, stale, "{"],
+    ["in no body", 409, stale, ""],
+    ["of nothing", 409, stale, {}],
     ["with a code for less", 409, "checkout_economics_unsupported", { ...usual, promoCode: "x" }],
     ["at the fee of another way to pay", 409, required, { ...usual, marketplaceCheckoutFeeQuoteFingerprint: other }],
     ["with a card that is none", 400, "invalid_payment_confirmation", { ...usual, confirmationTokenId: "x" }],
     [
       "of another preview",
       409,
-      "fulfillment_preview_stale",
+      stale,
       { ...usual, acknowledgedMaterialChanges: false, fulfillmentPreviewRevision: "another" },
     ],
-    ["to an odd address", 400, "", { ...usual, shippingAddress: { ...home, shippingAddressId: accounts.owner } }],
+    [
+      "to an odd address",
+      400,
+      "validation_failed",
+      { ...usual, shippingAddress: { ...home, shippingAddressId: accounts.owner } },
+    ],
     ["without a fee", 409, required, { ...usual, marketplaceCheckoutFeeQuoteFingerprint: "" }],
-  ] as const) {
-    if (code) await refused(bench, `a confirmation ${name}`, status, code, confirm(bench, opened, body));
-    else await compare.same(`a confirmation ${name}`, status, confirm(bench, opened, body));
-  }
+  ] as const)
+    await refused(bench, `a confirmation ${name}`, status, code, confirm(bench, opened, body));
   const saved = { ...usual, savedCheckoutInstrumentId: "sci_1" };
   const none = "saved_checkout_instrument_unavailable";
   await refused(bench, "a guest with a saved card", 409, none, confirm(bench, ofGuest, saved, "checkout guest"));
   await refused(bench, "who may not pay", 403, "authorization_forbidden", confirm(bench, opened, usual, "viewer"));
   await compare.same("a checkout of another", 404, confirm(bench, opened, usual, "stranger"));
-  // What has no rule of its own is 400 on one side and 500 on the other.
-  await compare.alone("null for a confirmation", "typescript", confirm(bench, opened, "null"), "front", 400);
-  await compare.alone("null for a confirmation", "native", confirm(bench, opened, "null"), "front", 500);
+  await compare.same("null for a confirmation", 500, confirm(bench, opened, "null"));
 
   const delivery = (success: boolean) => ({
-    verifications: { delivery: { success, errors: success ? [] : [{ code: "E.ADDRESS", message: "Not found" }] } },
+    verifications: { delivery: { success, errors: success ? [] : [{ code: "E.ADDRESS", message: "Undeliverable" }] } },
   });
   says(bench, { address: { more: { zip: "62701-1234", ...delivery(true) } } });
   const suggested = "address_standardization_suggested";
   await refused(bench, "to an address the carrier corrects", 409, suggested, confirm(bench, opened));
   says(bench, { address: { more: delivery(false) } });
-  await compare.same("to where nothing is delivered", 400, confirm(bench, opened));
+  const nowhere = "shipping_address_undeliverable";
+  await refused(bench, "to where nothing is delivered", 400, nowhere, confirm(bench, opened));
   says(bench);
   for (const context of ["inventory", "ordering", "payments"] as const) {
     const of = {
@@ -301,7 +306,7 @@ export async function stock(bench: Bench) {
   await ready(bench);
   says(bench);
   stripeOf(bench).answers([], makes());
-  const [first, late] = [await open(bench, "cheaper", "owner", 40), await open(bench, "cheaper", "owner", 1)];
+  const [first, late] = [await open(bench, "cheaper", "owner", 21), await open(bench, "cheaper", "owner", 21)];
   await refused(bench, "all there is", 409, required, confirm(bench, first));
   const ask = confirm(bench, late);
   const { typescript } = await working(bench, () => bench.compare.same("what is held for another", 409, ask));
@@ -369,6 +374,14 @@ export async function crowds(bench: Bench) {
   expected(bench, "the payments the checkout knows", await count(bench, started), 1);
 }
 
+/** Ordering lets go of orders it began to make for whoever stopped a minute ago. */
+async function abandoned({ databases }: Bench) {
+  for (const side of sides)
+    await databases
+      .on(side, "ordering")
+      .query("UPDATE ordering_order_source_claims SET updated_at = updated_at - interval '2 minutes'");
+}
+
 /** The host dies at a step, and whoever confirms again gets one hold, one order and at most one payment. */
 export async function failures(bench: Bench) {
   const { compare } = bench;
@@ -397,6 +410,7 @@ export async function failures(bench: Bench) {
     const ask = confirm(bench, opened, body);
     const write: Caught = isStored ? committing(kind) : inserted(kind);
     await working(bench, () => strike(bench, context, name, ask, write, isStored));
+    await abandoned(bench);
     const again = await working(bench, () => compare.alone(`${name}, again`, "native", ask, "front", 200));
     const back = await working(bench, () => compare.alone(`${name}, behind`, "native", ask, "back", 200));
     const of = (text: string) => (JSON.parse(text) as Row).payment_id;
@@ -430,6 +444,21 @@ export async function relayed(bench: Bench) {
     await bench.restart();
     await same(bench, name);
   }
+}
+
+/** Payments refuses whoever starts too many, and Checkout tells them so in words of its own. */
+export async function starts(bench: Bench) {
+  await ready(bench);
+  says(bench);
+  stripeOf(bench).answers([], makes());
+  const opened = await open(bench);
+  await bench.restart({ CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX: "1" });
+  const ask = confirm(bench, opened);
+  await working(bench, () => bench.compare.alone("the last start there is", "native", ask, "front", 409));
+  const { text } = await bench.compare.alone("one too many", "native", ask, "front", 400);
+  // As the TypeScript API answers it, with its own code and what Payments says.
+  bench.compare.note("one too many", /"validation_failed","message":"Too many requests\./u.test(text) ? null : text);
+  await bench.restart();
 }
 
 /** Neither host's logs say who bought, where it goes, or a key. */

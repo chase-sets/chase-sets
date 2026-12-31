@@ -67,8 +67,9 @@ pub struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    /// It fails for what cannot be made a text, of which its sender is told nothing.
-    pub fn of(body: &'a Value, is_guest: bool) -> Result<Self, Failed> {
+    /// It fails for what cannot be made a text, of which its sender is told nothing. An address with a name that is
+    /// none is refused.
+    pub fn of(body: &'a Value, is_guest: bool) -> Result<Self, Stop> {
         let part = |name: &str| body.get(name).filter(|part| !part.is_null());
         let text = |name: &str| body.get(name).and_then(Value::as_str);
         let is = |name: &str| body.get(name) == Some(&Value::Bool(true));
@@ -82,10 +83,7 @@ impl<'a> Asked<'a> {
             Ok::<_, Failed>(said.map(str::to_owned))
         };
         let address = part("shippingAddress").map(session_preview::address);
-        let address = address.transpose().map_err(|stop| match stop {
-            Stop::Failed(failed) => failed,
-            Stop::Refused { .. } => unread(),
-        })?;
+        let address = address.transpose()?;
         let method = text("paymentMethodCategory");
         let method = METHODS.into_iter().find(|known| method == Some(known));
         let instrument = trimmed("savedCheckoutInstrumentId")?;
@@ -206,6 +204,7 @@ fn unread() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_change::INVALID;
 
     #[test]
     fn a_confirmation_is_read_as_javascript_reads_it() {
@@ -228,12 +227,12 @@ mod tests {
         let saved = Asked::of(&saved, false).unwrap();
         assert!(saved.wants_saving && !saved.saves);
         assert!(Asked::of(&json!([1]), false).is_ok());
-        for body in [
-            json!({ "shippingAddress": { "shippingAddressId": "acc_1" } }),
-            json!({ "requestedBalanceCreditAmount": { "toString": 1 } }),
-        ] {
-            assert!(Asked::of(&body, false).is_err(), "{body}");
-        }
+        let odd = json!({ "shippingAddress": { "shippingAddressId": "acc_1" } });
+        let told = Stop::refused(INVALID, session_preview::NO_ADDRESS_ID);
+        assert_eq!(Asked::of(&odd, false).unwrap_err(), told);
+        let odd = json!({ "requestedBalanceCreditAmount": { "toString": 1 } });
+        let told = Asked::of(&odd, false);
+        assert!(matches!(told, Err(Stop::Failed(_))));
     }
 
     #[test]

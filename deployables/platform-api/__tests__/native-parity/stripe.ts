@@ -148,7 +148,9 @@ export async function startStripe(): Promise<StripeStandIns> {
       const at = one.findIndex((request, n) =>
         twins ? twins.difference(request, other[n]!) !== null : request !== other[n],
       );
-      return at < 0 ? null : `asked Stripe ${one[at]} and ${other[at]}`;
+      if (at < 0) return null;
+      const what = twins ? ` (${twins.difference(one[at]!, other[at]!)})` : "";
+      return `asked Stripe${what} ${one[at]} and ${other[at]}`;
     },
     close: async () => {
       for (const side of sides) await both[side].close();
