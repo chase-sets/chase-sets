@@ -102,6 +102,7 @@ fn offer(variation: &str) -> Observed {
         sold_out: false,
         ended: false,
         undescribed: false,
+        unknown_quantity: None,
         blockers: Vec::new(),
     }
 }

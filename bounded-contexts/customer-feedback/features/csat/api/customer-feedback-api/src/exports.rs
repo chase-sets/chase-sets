@@ -78,31 +78,42 @@ const FETCH: &str = "UPDATE customer_feedback_csat_export_audits AS audit \
         AND artifact.expires_at > $3::timestamptz \
     RETURNING artifact.artifact_content";
 
-/// `normalizePrivacyReason`: why a file is made, as a code that says nothing of its content.
 fn reason(query: &Query) -> Result<String, Answer> {
-    let given = query.get("reason").unwrap_or_default();
+    let reason = reason_code(query.get("reason").unwrap_or_default());
+    reason.ok_or_else(|| refused(StatusCode::BAD_REQUEST, "export_reason_code_required"))
+}
+
+/// `normalizePrivacyReason`: why something is done, as a code that says nothing of its content.
+pub fn reason_code(given: &str) -> Option<String> {
     let reason = js::trim(given).to_lowercase();
     let is_known = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     let is_code = (3..=64).contains(&reason.len())
         && reason.starts_with(|first: char| first.is_ascii_lowercase())
         && reason.bytes().all(is_known);
-    is_code
-        .then_some(reason)
-        .ok_or_else(|| refused(StatusCode::BAD_REQUEST, "export_reason_code_required"))
+    is_code.then_some(reason)
 }
 
-fn refused(status: StatusCode, code: &str) -> Answer {
+pub fn refused(status: StatusCode, code: &str) -> Answer {
     Answer::refused(status, code, None)
 }
 
-fn unkept(mut answer: Answer) -> Answer {
+pub fn unkept(mut answer: Answer) -> Answer {
     let header = (header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     answer.headers.push(header);
     answer
 }
 
-/// `decodeRetentionPolicy`, of which only this is needed.
-fn hours(policy: &Value) -> Option<i64> {
+/// How long something is kept by the policy that is in force at a time, or `usual` where there is none.
+pub async fn term(db: &Pool, at: &str, name: &str, usual: i64) -> Result<i64, Failed> {
+    let rows = rows::all(db, IN_FORCE, &[Bind::Text(POLICY), Bind::Text(at)]).await?;
+    match rows.first() {
+        None => Ok(usual),
+        Some(row) => decoded(&row["value"], name).ok_or_else(rows::unread),
+    }
+}
+
+/// `decodeRetentionPolicy`, of which only this term is needed.
+fn decoded(policy: &Value, name: &str) -> Option<i64> {
     let policy = policy.as_object()?;
     let term = |name: &str| {
         let number = coerce::number(policy.get(name)?)?;
@@ -112,7 +123,7 @@ fn hours(policy: &Value) -> Option<i64> {
     TERMS
         .iter()
         .all(|name| term(name).is_some())
-        .then(|| term(KEPT))?
+        .then(|| term(name))?
 }
 
 /// One request for a file, from when it was asked for.
@@ -173,12 +184,7 @@ impl<'a> Export<'a> {
         filters: Value,
     ) -> Result<Self, Failed> {
         let at = now();
-        let binds = [Bind::Text(POLICY), Bind::Text(&at)];
-        let rows = rows::all(db, IN_FORCE, &binds).await?;
-        let hours = match rows.first() {
-            None => USUAL,
-            Some(row) => hours(&row["value"]).ok_or_else(rows::unread)?,
-        };
+        let hours = term(db, &at, KEPT, USUAL).await?;
         let since = times::parse(&at).ok_or_else(rows::unread)?;
         let expires = time::iso(since + hours * HOUR).ok_or_else(rows::unread)?;
         Ok(Self {
@@ -401,7 +407,7 @@ mod tests {
                 policy[name] = 30.into();
             }
             policy[change.0] = change.1;
-            hours(&policy)
+            decoded(&policy, KEPT)
         };
         for (value, told) in [
             (json!(1), Some(1)),
@@ -423,7 +429,7 @@ mod tests {
             assert_eq!(other, told.and(Some(30)), "{value}");
         }
         for none in [json!(null), json!([]), json!("x"), json!({ KEPT: 24 })] {
-            assert_eq!(hours(&none), None, "{none}");
+            assert_eq!(decoded(&none, KEPT), None, "{none}");
         }
     }
 
