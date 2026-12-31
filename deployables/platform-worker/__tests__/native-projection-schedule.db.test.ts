@@ -1638,6 +1638,16 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     const dying = await pod("jobs-dying", "native", withJobs("native"));
     await jobsDue();
     await jobsDone(90_000);
+    const written = async () =>
+      new Map(
+        (
+          await rowsOf<{ row_key: string; count: string }>(
+            poolOf("waitlist"),
+            "SELECT row_key, count(*) FROM audit.writes GROUP BY 1",
+          )
+        ).map((row) => [row.row_key, Number(row.count)]),
+      );
+    const earlier = await written();
     const { last } = await midPass("waitlist");
     const before = await jobTimes();
     await jobsDue();
@@ -1667,7 +1677,9 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     note("run by another worker after ms " + Math.round(performance.now() - began));
     expect(told.map((row) => row.owner_id)).toEqual(everyJob.map(() => next.id));
     await level("waitlist", last, 180_000);
-    for (const group of groupNames) await proven(group);
+    // The cases before replayed the group, so only the row of this one has a write for each of its events.
+    const later = [...(await written())].filter(([row, count]) => count !== earlier.get(row));
+    expect(later.map(([row, count]) => [earlier.has(row), count])).toEqual([[false, 240]]);
     expect(await next.lines("platform-worker.runner.failed")).toEqual([]);
     expect(await next.signal("SIGTERM")).toBe(0);
   });
