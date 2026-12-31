@@ -58,8 +58,7 @@ function configuration() {
     major = process.env.WORKER_FRONT_PG_MAJOR ?? "18";
   if ([url, marker, binary].every((value) => value === undefined)) return undefined;
   const at =
-    url &&
-    /^postgresql:\/\/worker_front_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/worker_front_parity$/u.test(url)
+    url && /^postgresql:\/\/worker_front_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/worker_front_parity$/u.test(url)
       ? URL.parse(url)
       : null;
   if (
@@ -169,7 +168,9 @@ async function fill(control: PgTransactionalPool, work: PgTransactionalPool) {
     const { jobsTable, workUnitsTable } = tablesOf(stem);
     // The last one keeps no parts at all.
     const parts = i === workflows.length - 1 ? 0 : 9 + i;
-    await work.query(`INSERT INTO ${jobsTable} (job_id, job_kind, status, created_at, updated_at) VALUES ('job', 'kind', 'running', now(), now())`);
+    await work.query(
+      `INSERT INTO ${jobsTable} (job_id, job_kind, status, created_at, updated_at) VALUES ('job', 'kind', 'running', now(), now())`,
+    );
     await work.query(`INSERT INTO ${workUnitsTable} (job_id, unit_id, state, claimed_until, created_at, updated_at)
       SELECT 'job', 'unit-' || n, (ARRAY['queued', 'running', 'completed', 'failed', 'skipped'])[1 + n % 5],
         CASE WHEN n % 5 = 1 THEN now() + (n - 5) * interval '1 hour' END, now(), now()
@@ -186,8 +187,7 @@ function incumbent(control: PgTransactionalPool, work: PgTransactionalPool) {
     store: createPostgresDurableJobWorkUnitStore(work, tablesOf(stem), { workflowName }),
   }));
   return {
-    beat: (workerId: string) =>
-      plane.heartbeatWorker({ workerId, workerKind: said.workerKind, metadata: heartbeat }),
+    beat: (workerId: string) => plane.heartbeatWorker({ workerId, workerKind: said.workerKind, metadata: heartbeat }),
     snapshots: () => plane.listProjectionStatusSnapshots(),
     status: async () => ({
       status: "ok",
@@ -273,12 +273,18 @@ async function withFront(
       const tell = (line: string) => void front.stdin.write(line + "\n");
       front.stdin.on("error", () => front.kill());
       tell(
-        JSON.stringify({ control, work: units, workerId: "native", workerKind: said.workerKind, status: said, heartbeat }),
+        JSON.stringify({
+          control,
+          work: units,
+          workerId: "native",
+          workerKind: said.workerKind,
+          status: said,
+          heartbeat,
+        }),
       );
       const { port } = await next();
       await work({
-        ask: (path) =>
-          fetch(`http://127.0.0.1:${String(port)}${path}`),
+        ask: (path) => fetch(`http://127.0.0.1:${String(port)}${path}`),
         step: async (step) => {
           tell(step);
           expect(await next()).toEqual({ did: step });
@@ -382,9 +388,7 @@ it.skipIf(!config)(
           503,
           {
             status: "degraded",
-            checks: [
-              { name: "process.draining", status: "degraded", message: "Process is draining for shutdown." },
-            ],
+            checks: [{ name: "process.draining", status: "degraded", message: "Process is draining for shutdown." }],
           },
         ]);
         expect((await ask("/health/live")).status).toBe(200);
