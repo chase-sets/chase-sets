@@ -52,6 +52,13 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 const AT = "2026-12-31T00:00:00.000Z";
 const SET = "トリプレットビート";
 type Card = Readonly<{ name: string; dexId?: readonly number[]; category?: string }>;
+/** One artwork numbered above its set's count, which TCGdex gives a rarity in English only. */
+const artwork = {
+  illustrator: "Synthetic Artist",
+  hp: 90,
+  retreat: 1,
+  attacks: [{ cost: ["Grass"], name: "Synthetic Attack", damage: 40 }],
+};
 const floragato: Card = { name: "ニャローテ", dexId: [907] };
 
 describeDb("English names of promoted Japanese Pokemon cards (db)", () => {
@@ -73,25 +80,37 @@ describeDb("English names of promoted Japanese Pokemon cards (db)", () => {
   });
   afterAll(async () => snapshot?.close());
 
-  async function record(card: Card, revision = 1, languageCode = "ja") {
-    const id = "SV1a-076";
-    const observationId = `tcgdex_${languageCode}_sv1a_076_standard`;
+  async function record(
+    card: Card,
+    revision = 1,
+    languageCode = "ja",
+    print?: Readonly<{ id: string; rarity?: string }>,
+  ) {
+    const id = print?.id ?? "SV1a-076";
+    const [setId, localId] = id.split("-") as [string, string];
+    const observationId = `tcgdex_${languageCode}_${setId}_${localId}_standard`.toLowerCase();
     const observation = requireCatalogProviderSourceObservation({
       contract: tcgdexPokemonCardSourceObservationMappingContract,
       observedAt: AT,
       payload: {
         ...tcgdexCard,
         observationId,
-        externalKey: `${languageCode}:${id}`,
+        externalKey: print ? id : `${languageCode}:${id}`,
         sourceUrl: `https://api.tcgdex.net/v2/${languageCode}/cards/${id}`,
         languageCode,
-        card: { ...tcgdexCard.card, name: card.name, localId: "076" },
-        set: { id: "SV1a", name: SET },
-        mergeIdentity: { ...tcgdexCard.mergeIdentity, setId: "SV1a", cardNumber: "076" },
+        card: { ...tcgdexCard.card, name: card.name, localId, ...(print ? { rarity: print.rarity ?? null } : {}) },
+        set: { id: setId, name: SET },
+        mergeIdentity: { ...tcgdexCard.mergeIdentity, setId, cardNumber: localId },
         externalCatalogItemReferences: [],
         catalogHashMaterial: { id, name: card.name, revision },
         sourceImageUrls: [],
-        sourcePayload: { id, category: "Pokemon", ...card } as unknown as JsonObject,
+        sourcePayload: {
+          id,
+          localId,
+          category: "Pokemon",
+          ...(print ? { ...artwork, set: { id: setId, cardCount: { official: 73, total: 1 } } } : {}),
+          ...card,
+        } as unknown as JsonObject,
       },
     });
     await services.sourceObservations.commandHandler({
@@ -305,6 +324,46 @@ describeDb("English names of promoted Japanese Pokemon cards (db)", () => {
     expect(result).toMatchObject({ status: "promoted" });
     expect(await shownTitles(result.appliedCatalogItemId!)).toEqual(["Floragato (ニャローテ)"]);
   });
+
+  it.each([
+    ["within the step", 1],
+    ["and the unit is repeated", 3],
+  ])(
+    "fills the rarity once when somebody else writes to the Item before its name is published, %s",
+    async (_, times) => {
+      await record({ name: "Floragato", dexId: [907] }, 1, "en", { id: "sv02-213", rarity: "Illustration rare" });
+      const candidateId = await candidateOf(await record(floragato, 1, "ja", { id: "SV1a-076" }));
+      let interruptions = 0;
+      const interrupted: PostgresEventStore = {
+        ...store,
+        appendToStream: async (input) => {
+          if (
+            interruptions < times &&
+            input.events.some(({ eventType }) => eventType === "catalog.catalog-item.display-identity-resolved")
+          ) {
+            interruptions += 1;
+            await onItem(input.streamId.replace("catalog.item-", ""), {
+              type: "SetCatalogItemTags",
+              tags: [`synthetic-${interruptions}`],
+            });
+          }
+          return store.appendToStream(input);
+        },
+      };
+
+      const first = apply(candidateId, "job_first", interrupted);
+      if (times === 3) await expect(first).rejects.toMatchObject({ code: "concurrency_conflict" });
+      const itemId = (await first.catch(() => apply(candidateId))).appliedCatalogItemId!;
+      expect(interruptions).toBe(times);
+      expect(
+        (await history(itemId))
+          .filter(({ metadata }) => "rarityFromEnglishObservationId" in (metadata ?? {}))
+          .map(({ payload }) => (payload as JsonObject).value),
+      ).toEqual(["Illustration rare"]);
+      expect(await shownTitles(itemId)).toEqual(["Floragato (ニャローテ)"]);
+      expect(await aliases(itemId)).toHaveLength(1);
+    },
+  );
 
   it("keeps the words of an Item somebody retitled", async () => {
     const { candidateId, itemId } = await promoted({ name: "ニャローテ" });

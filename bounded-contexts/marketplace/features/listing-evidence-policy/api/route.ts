@@ -2,11 +2,7 @@ import { t } from "@chase-sets/localization";
 import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
 import { Hono } from "hono";
 import type { MarketplaceApiEnv } from "../../../api";
-import {
-  ListingEvidencePolicyError,
-  type ListingEvidenceEvaluationFacts,
-  type ListingEvidencePolicyValue,
-} from "../domain/policy";
+import { ListingEvidencePolicyError, type ListingEvidencePolicyValue } from "../domain/policy";
 import type { ListingEvidencePolicyRuntime } from "./runtime";
 
 type Permission =
@@ -145,22 +141,6 @@ export function createListingEvidencePolicyRoutes(runtime: ListingEvidencePolicy
       return c.json({ policyId: result.documentId, version: result.version, lifecycle: "draft" }, 201);
     } catch (error) {
       return c.json({ error: { code: "validation_failed", message: message(error) } }, 400);
-    }
-  });
-
-  app.post("/evaluation", async (c) => {
-    const access = requireAccess(c, "listing-evidence-policy.view");
-    if (access.response) return access.response;
-    try {
-      const body = await c.req.json<Record<string, unknown>>();
-      return c.json(
-        await runtime.evaluate(
-          body.facts as ListingEvidenceEvaluationFacts,
-          typeof body.at === "string" ? body.at : undefined,
-        ),
-      );
-    } catch (error) {
-      return c.json({ error: { code: "evaluation_failed", message: message(error) } }, 400);
     }
   });
 
