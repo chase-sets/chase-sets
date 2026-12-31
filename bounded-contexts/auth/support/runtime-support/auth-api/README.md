@@ -289,7 +289,7 @@ is `passkey_challenge_expired`:
 ### The platform's own administrator
 
 `platform_admin::set_password` stores the password that the settings have for them, whatever it was. No route leads there;
-the host's command `platform-admin` does. A weak one is refused unless it is the one they have. It needs `INSERT` and
+the host's command `seed` does. A weak one is refused unless it is the one they have. It needs `INSERT` and
 `UPDATE (user_id, secret_hash, updated_at)` on `identity_password_credentials`, and the `SELECT` that signing in needs.
 
 ## Removing a passkey
