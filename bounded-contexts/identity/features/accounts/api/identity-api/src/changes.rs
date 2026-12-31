@@ -6,6 +6,7 @@
 
 use crate::{
     NAME,
+    api_key_changes::{self as keys, Secret},
     attempts::{Action, Binding, Current, Key, MOST, Proof, RECEIPT, Receipt, Request, Unproved},
     closing, consents,
     fences::{self, Unsure},
@@ -32,7 +33,8 @@ pub const KEEP: &str = "SAVEPOINT identity_owner_work";
 pub const TAKE_BACK: &str = "ROLLBACK TO SAVEPOINT identity_owner_work";
 
 /// What came of an attempt.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub enum Outcome {
     Committed(Committed),
     /// It changed nothing, and this is how what it was about is now.
@@ -50,14 +52,27 @@ pub enum Outcome {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Committed {
     /// Whether this request did it, and not an earlier one with the same key.
     is_new: bool,
     hash: String,
     receipt: Value,
     current: Current,
-    destination: String,
+    /// None where the page would not show what was made.
+    destination: Option<String>,
+    made: Made,
+}
+
+/// The secret of a key, if one was made.
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
+enum Made {
+    None,
+    Now(Secret),
+    /// Nobody can tell it any more.
+    Earlier,
 }
 
 impl Outcome {
@@ -85,13 +100,7 @@ impl Outcome {
 
     fn json(self) -> Value {
         match self {
-            Self::Committed(told) => json!({
-                "outcome": "committed",
-                "newlyCommitted": told.is_new,
-                "receipt": told.receipt,
-                "current": told.current.json(),
-                "destination": told.destination,
-            }),
+            Self::Committed(told) => told.json(),
             Self::Conflict(code, current) => {
                 json!({ "outcome": "conflict", "code": code, "current": current.json() })
             }
@@ -233,7 +242,7 @@ impl<'a> Changes<'a> {
     fn owner<'b>(&'b self, attempt: Attempt<'b>) -> &'b str {
         match attempt.action.kind() {
             Kind::User => &self.caller.user_id,
-            Kind::Invitation | Kind::Consent | Kind::Membership => attempt.id,
+            Kind::Invitation | Kind::Consent | Kind::Membership | Kind::ApiKey => attempt.id,
             Kind::Account | Kind::Book => &self.caller.account_id,
         }
     }
@@ -260,9 +269,13 @@ impl<'a> Changes<'a> {
             Owner::Account(_) => attempt.id == account,
             Owner::Book(_) => true,
             Owner::Consent(consent) => consent.is_of(self.caller, self.is_admin),
+            Owner::ApiKey(key) => key.user().is_none_or(|of| of == self.caller.user_id),
         };
-        let named = request.and_then(|request| request.fields.get("accountId"));
-        let is_for_theirs = named.is_none_or(|named| named.as_str() == Some(account));
+        let is_own = |name: &str, own: &str| {
+            let named = request.and_then(|request| request.fields.get(name));
+            named.is_none_or(|named| named.as_str() == Some(own))
+        };
+        let is_for_theirs = is_own("accountId", account) && is_own("userId", &self.caller.user_id);
         (is_theirs && is_for_theirs)
             .then_some(())
             .ok_or(Stop::Forbidden)
@@ -291,7 +304,7 @@ impl<'a> Changes<'a> {
         let Some(stream) = self.binding().stream(key) else {
             return Outcome::Unknown;
         };
-        let id = target.map_or_else(|| Action::made(&stream), str::to_owned);
+        let id = target.map_or_else(|| action.made(&stream), str::to_owned);
         let attempt = Attempt {
             action,
             target,
@@ -323,7 +336,7 @@ impl<'a> Changes<'a> {
         let Some(stream) = self.binding().stream(key) else {
             return Outcome::Unknown;
         };
-        let id = target.map_or_else(|| Action::made(&stream), str::to_owned);
+        let id = target.map_or_else(|| action.made(&stream), str::to_owned);
         let attempt = Attempt {
             action,
             target,
@@ -437,9 +450,15 @@ impl<'a> Changes<'a> {
             role: self.role,
             now: now() as i64,
         };
-        let change = found.change(attempt.id, request, asker)?;
+        let (change, secret) = match &found {
+            Owner::ApiKey(key) => key.changed(attempt.id, request, asker)?,
+            found => {
+                let change = found.change(attempt.id, request, asker)?;
+                (change.into_iter().collect(), None)
+            }
+        };
         let (mut events, mut changed) = (Vec::new(), Vec::new());
-        if let Some(event) = change {
+        for event in change {
             found.take(self.owner(attempt), event.kind, &event.payload)?;
             let proof = Proof::new(event.kind, &event.payload);
             changed.push(Identified {
@@ -502,6 +521,18 @@ impl<'a> Changes<'a> {
             }
         }
         let stored = append_identified(session, &appends).await?;
+        match &secret {
+            Some(secret) => {
+                let user = &self.caller.user_id;
+                if !keys::keep(session, attempt.id, user, secret, version).await? {
+                    return Err(Stop::Unknown);
+                }
+            }
+            None if attempt.action == Action::RevokeApiKey => {
+                keys::forget(session, attempt.id).await?;
+            }
+            None => {}
+        }
         let last = stored.get(1).and_then(|events| events.last());
         let last = last.or(history.last().map(|recorded| &recorded.event));
         let outcome = Outcome::Committed(Committed {
@@ -510,6 +541,7 @@ impl<'a> Changes<'a> {
             receipt: told,
             current: receipt.result,
             destination: destination(attempt.action, last),
+            made: secret.map_or(Made::None, Made::Now),
         });
         Ok((outcome, stored))
     }
@@ -632,6 +664,11 @@ impl<'a> Changes<'a> {
                 attempt.action,
                 history.last().map(|recorded| &recorded.event),
             ),
+            made: if attempt.action.makes_a_secret() {
+                Made::Earlier
+            } else {
+                Made::None
+            },
         })
     }
 
@@ -669,6 +706,24 @@ struct Held {
 }
 
 impl Committed {
+    fn json(self) -> Value {
+        let mut told = json!({
+            "outcome": "committed",
+            "newlyCommitted": self.is_new,
+            "receipt": self.receipt,
+            "current": self.current.json(),
+        });
+        if let Some(destination) = self.destination {
+            told["destination"] = destination.into();
+        }
+        match self.made {
+            Made::None => {}
+            Made::Now(secret) => told["secret"] = secret.told().into(),
+            Made::Earlier => told["secretState"] = "committed-secret-unrecoverable".into(),
+        }
+        told
+    }
+
     /// To a request, which may be another one than the key was first sent with.
     fn of_request(self, hash: &str) -> Outcome {
         if self.hash == hash {
@@ -753,8 +808,9 @@ pub async fn finish<T>(session: &mut Session, done: Result<T, Stop>) -> Result<T
 }
 
 /// `ownerReadDestination`: where the caller sees it, and what that page has to wait for.
-fn destination(action: Action, last: Option<&Stored>) -> String {
-    destination_at(action.kind(), last, now())
+fn destination(action: Action, last: Option<&Stored>) -> Option<String> {
+    let is_shown = !action.makes_a_secret();
+    is_shown.then(|| destination_at(action.kind(), last, now()))
 }
 
 pub fn now() -> u64 {
@@ -798,7 +854,8 @@ mod tests {
             hash: "a".into(),
             receipt: json!({ "schemaVersion": 1 }),
             current: current(3),
-            destination: "/account/security".into(),
+            destination: Some("/account/security".into()),
+            made: Made::None,
         }
     }
 
@@ -858,6 +915,30 @@ mod tests {
             let answer = outcome.of_a_look();
             assert_eq!((answer.status, answer.headers.len()), (StatusCode::OK, 1));
         }
+    }
+
+    #[test]
+    fn a_secret_is_told_once_and_in_no_debug_text() {
+        let secret = Secret::new();
+        let told = |made: Made| {
+            let destination = None;
+            let told = Committed {
+                destination,
+                made,
+                ..committed()
+            };
+            let outcome = Outcome::Committed(told);
+            let debug = format!("{outcome:?}");
+            (debug, outcome.of_a_change().body.to_string())
+        };
+        let start = r#"{"outcome":"committed","newlyCommitted":true,"receipt":{"schemaVersion":1},"current":{"id":"usr_1","version":3,"status":"active"}"#;
+        let (debug, text) = told(Made::Now(secret.clone()));
+        let secret = secret.told();
+        assert_eq!(text, format!("{start},\"secret\":\"{secret}\"}}"));
+        assert!(!debug.contains(&secret));
+        let (_, text) = told(Made::Earlier);
+        let earlier = r#","secretState":"committed-secret-unrecoverable"}"#;
+        assert_eq!(text, format!("{start}{earlier}"));
     }
 
     #[test]

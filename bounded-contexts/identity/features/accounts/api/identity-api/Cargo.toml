@@ -14,6 +14,7 @@ chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-reported-content-facts = { path = "../../../../../../infrastructure/event-core-postgres/native-reported-content" }
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }
+getrandom = "0.4"
 hmac = "0.13"
 http = "1"
 icu_normalizer = "2"
