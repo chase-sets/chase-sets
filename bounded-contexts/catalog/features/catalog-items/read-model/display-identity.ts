@@ -141,7 +141,7 @@ type ResolutionContext = Readonly<{
   referencesByType: ReadonlyMap<string, ReferenceRecordRef>;
   referencesById: ReadonlyMap<string, ReferenceRecordRef>;
   referenceDepths: ReadonlyMap<string, number>;
-  /** Chosen accepted English alias for the item, if any qualifies and the locale prefers it. */
+  /** Chosen accepted English alias for the item, if any qualifies. */
   itemDisplayAlias: ResolvedDisplayAlias | null;
   /** Chosen accepted English alias per Reference Record (set/series display). */
   referenceDisplayAliasesById: ReadonlyMap<string, ResolvedDisplayAlias>;
@@ -172,6 +172,8 @@ type ExistingDisplayIdentityHashRow = Readonly<{
 export async function resolveCatalogItemDisplayIdentity(
   db: PgQueryable,
   item: DisplayIdentityItem,
+  /** The alias to show, when the caller knows a newer choice than the alias projection has. */
+  chosenDisplayAlias?: ResolvedDisplayAlias | null,
 ): Promise<ResolvedDisplayIdentity> {
   const fieldValues = asArray<FieldValue>(item.field_values);
   const referenceIds = fieldValues
@@ -184,7 +186,7 @@ export async function resolveCatalogItemDisplayIdentity(
     ),
     loadActiveDisplayTemplates(db),
     loadReferenceRecordMap(db, referenceIds),
-    loadCatalogItemDisplayAlias(db, item.catalog_item_id),
+    chosenDisplayAlias === undefined ? loadCatalogItemDisplayAlias(db, item.catalog_item_id) : chosenDisplayAlias,
     loadReferenceRecordDisplayAliasesById(db, referenceIds),
   ]);
 
@@ -195,18 +197,22 @@ export async function resolveCatalogItemDisplayIdentity(
 }
 
 /**
- * The Item's own title and subtitle, for an Item buyers still see by the words it was imported with.
+ * The Item's own title and subtitle, for an Item buyers still see by the words it was imported with,
+ * behind its accepted English name when it has one.
  * No Display Template is applied, so it is `degraded`, the outcome for bare metadata, and names none.
  * Nothing was looked for, so nothing is missing.
  */
-export function catalogItemOwnDisplayIdentity(item: DisplayIdentityItem): ResolvedDisplayIdentity {
+export function catalogItemOwnDisplayIdentity(
+  item: DisplayIdentityItem,
+  displayAlias: ResolvedDisplayAlias | null = null,
+): ResolvedDisplayIdentity {
   return withDisplayIdentityMetadata(item, normalizeLanguageCode(item.language_code), {
-    title: item.title,
+    title: displayAlias ? composeDisplayWithNativeSecondary(displayAlias.aliasText, item.title) : item.title,
     subtitle: item.subtitle?.trim() || null,
     templateKey: null,
     templateTargetKind: null,
     templateTargetId: null,
-    displayAlias: null,
+    displayAlias,
     resolutionStatus: "degraded",
     missingTokens: [],
   });
@@ -334,7 +340,6 @@ function resolveCatalogItemDisplayIdentityWithLoadedData(
 ): ResolvedDisplayIdentity {
   const fieldsByKey = fieldValueMap(fieldValues, fieldDefinitions);
   const languageCode = normalizeLanguageCode(item.language_code);
-  const prefersEnglishAlias = isEnglishDisplayLocale(languageCode);
   const context: ResolutionContext = {
     item,
     fieldsByKey,
@@ -343,8 +348,10 @@ function resolveCatalogItemDisplayIdentityWithLoadedData(
     referenceDepths: new Map(
       [...references.entries()].map(([referenceId, reference]) => [referenceId, reference.depth]),
     ),
-    itemDisplayAlias: prefersEnglishAlias ? aliases.itemDisplayAlias : null,
-    referenceDisplayAliasesById: prefersEnglishAlias ? aliases.referenceDisplayAliasesById : new Map(),
+    // The Item's language is the one its card is printed in. Whoever reads this reads English, so an
+    // accepted English name goes in front whatever that language is.
+    itemDisplayAlias: aliases.itemDisplayAlias,
+    referenceDisplayAliasesById: aliases.referenceDisplayAliasesById,
   };
   const selection = selectDisplayTemplate(context, templates);
   const template = selection.template;
@@ -396,10 +403,6 @@ function applyItemDisplayAlias(context: ResolutionContext, nativeTitle: string):
     return nativeTitle;
   }
   return composeDisplayWithNativeSecondary(context.itemDisplayAlias.aliasText, nativeTitle);
-}
-
-function isEnglishDisplayLocale(languageCode: string): boolean {
-  return languageCode === "en" || languageCode.startsWith("en-");
 }
 
 export async function resolveAndPersistCatalogItemDisplayIdentity(

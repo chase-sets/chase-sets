@@ -7,6 +7,7 @@ import {
 import {
   createPostgresDurableJobWorkUnitStore,
   isDurableJobWorkUnitTerminalAccepted,
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
   type DurableJobWorkUnitRecord,
   type DurableJobWorkUnitTerminalOutcome,
 } from "@chase-sets/platform-runtime/durable-job-work-units";
@@ -125,6 +126,7 @@ export function createPayoutReconciliationJobs(
       if (input.signal?.aborted) {
         throw new SettlementDomainError("Payout reconciliation job was cancelled.");
       }
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, "Payout reconciliation failed.");
       if (!claim.job.eventContext) {
         throw new SettlementDomainError("Payout reconciliation job is missing event context.");
       }
