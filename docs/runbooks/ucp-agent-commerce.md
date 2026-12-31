@@ -49,6 +49,10 @@ Two intentional Chase Sets extensions allow profile-less callers:
 
 `pnpm run smoke:platform` checks profile-less REST checkout rejection and profile-less catalog success. Pre-merge proof belongs to exact-head hosted `Compose Boot Smoke`; the first post-merge staging smoke supplies deployed proof.
 
+## Answers To Agents
+
+JSON answers under `/mcp` and `/ucp`, and those of any other route called with an agent's grant, never carry a payment provider's client secret: the field stays with `null`. `createAgentAnswerMiddleware` does this once for the whole platform API. An agent sends the buyer to the payment page instead, through `processor_redirect_url` where the answer has one.
+
 ## ChatGPT App Connector
 
 ChatGPT now calls connectors "apps." Configure Chase Sets as a data-and-action ChatGPT app from the remote MCP endpoint:
