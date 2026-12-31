@@ -98,7 +98,7 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     // The rest asks Stripe or checks what it sent, and no preview gives the host a key.
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
-    "POST /api/marketplace/account/payment-methods/setup-sessions/{setupIntentId}/reconcile",
+    "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
     "POST /api/marketplace/admin/refunds/{refundId}/resume",
     "POST /api/payments/provider/webhooks",
