@@ -162,6 +162,72 @@ describeDb("Listing Evidence Policy drafts on a real database", () => {
     });
   });
 
+  it.each([
+    ["has no end", null, startsAt],
+    ["ends after the new one starts", "2027-01-01T00:00:00.000Z", startsAt],
+    ["ends where the new one starts", startsAt, startsAt],
+    ["ends before the new one starts", "2026-12-18T00:00:00.000Z", "2026-12-18T00:00:00.000Z"],
+  ])("ends the policy in force at the new start or at its own end: it %s", async (_label, end, expected) => {
+    const old = await policyInForce(end);
+    const [draft, repeat] = [await validatedDraft("New"), await validatedDraft("Again")];
+
+    const activated = await activate(draft);
+    await project();
+
+    const stored = await rows();
+    expect(stored.get(old)).toMatchObject({ status: "active", effective_until: new Date(expected) });
+    expect(stored.get(activated.policyId)).toMatchObject({ status: "active", effective_from: new Date(startsAt) });
+    const before = await events();
+    await expect(activate(draft)).rejects.toThrow("already been activated");
+    await expect(activate(repeat)).rejects.toThrow("already covers policy");
+    expect(await events()).toEqual(before);
+  });
+
+  it("leaves the time of a scheduled policy between the one in force and the new one alone", async () => {
+    const between = "2026-12-18T00:00:00.000Z";
+    const old = await policyInForce(between);
+    const draft = await validatedDraft("New");
+    const { documentId: scheduled } = await policies.createPolicyDocument(
+      marketplaceListingEvidencePolicy,
+      {
+        value: { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, policyName: "Between", lifecycle: "active" },
+        status: "active",
+        effectiveFrom: between,
+        effectiveUntil: startsAt,
+        actorUserId: "usr_admin",
+      },
+      context,
+    );
+    await project();
+    const before = await events();
+
+    await expect(activate(draft, "2026-12-19T00:00:00.000Z")).rejects.toThrow("already covers policy");
+    expect(await events()).toEqual(before);
+
+    const activated = await activate(draft);
+    await project();
+
+    const stored = await rows();
+    expect(stored.get(old)).toMatchObject({ status: "active", effective_until: new Date(between) });
+    expect(stored.get(scheduled)).toMatchObject({
+      status: "active",
+      effective_from: new Date(between),
+      effective_until: new Date(startsAt),
+    });
+    const inForce = async (at: string) =>
+      (await policies.resolvePolicy(marketplaceListingEvidencePolicy, { at })).documentId;
+    expect(await inForce("2026-12-17T23:59:59.999Z")).toBe(old);
+    expect(await inForce(between)).toBe(scheduled);
+    expect(await inForce(startsAt)).toBe(activated.policyId);
+    const overlapping = await db().query(
+      `SELECT 1 FROM platform_policy_documents a JOIN platform_policy_documents b
+           ON a.policy_key = b.policy_key AND a.document_id < b.document_id
+          AND a.status = 'active' AND b.status = 'active'
+          AND tstzrange(a.effective_from, a.effective_until) && tstzrange(b.effective_from, b.effective_until)`,
+    );
+    expect(overlapping.rows).toEqual([]);
+  });
+
   it("puts a first policy in force when none is", async () => {
     const draft = await validatedDraft("First");
     const activated = await activate(draft, nowIso);
