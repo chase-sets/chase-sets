@@ -922,6 +922,15 @@ describe("observability stack contracts", () => {
     expect(platformApiAlerts).not.toContain("- uid: checkout-operator-alert-events");
     expect(platformApiAlerts).toContain("uid: platform-api-projection-errors");
     expect(platformApiAlerts).not.toContain("- uid: platform-api-projection-errors");
+    for (const uid of [
+      "checkout-launch-alert-events",
+      "acceptance-staging-alert-path",
+      "acceptance-production-alert-path",
+      "acceptance-final-staging",
+      "acceptance-final-production",
+    ]) {
+      expect(platformApiAlerts).toContain(`  - orgId: 1\n    uid: ${uid}\n`);
+    }
 
     const catalogAlerts = readStackFile("grafana/provisioning/alerting/catalog-integration-alerts.yml");
     expect(catalogAlerts).toMatch(/deleteRules:\n  - orgId: 1\n    uid: catalog-control-plane-blockers\n/);

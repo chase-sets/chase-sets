@@ -1,11 +1,12 @@
 //! What the tests of a promotion have in common.
 use super::{
-    Entry, Refusal,
-    aliases::{self, Alias},
+    Correction, Entry, Refusal,
+    aliases::{self, Alias, Name},
     apply::{
         Fault, Store,
         alone::{self, Observation},
     },
+    artwork,
     discovery::Reads,
     duplicate::{Items, Level, Print, PrintsOf},
     item::{self, Item, Written},
@@ -16,7 +17,10 @@ use super::{
     session::Write,
     source, text,
 };
-use chase_sets_catalog_admin_item_runner::{history::Item as Named, identity::Identity};
+use chase_sets_catalog_admin_item_runner::{
+    history::Item as Named,
+    identity::{self, Identity},
+};
 use chase_sets_catalog_set_keys as set_keys;
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap};
@@ -99,6 +103,10 @@ pub struct World {
     pub aliases: Vec<Alias>,
     /// What each Item or record is called, by a hash.
     pub published: Vec<(&'static str, String)>,
+    /// The names the row of an Item has.
+    pub names: Vec<Name>,
+    /// The cards that are stored of the sets of TCGdex.
+    pub tcgdex: Vec<artwork::Card>,
     /// Whether the name of an Item lacks something.
     pub is_nameless: bool,
     /// What an alias was found to be of before.
@@ -269,6 +277,10 @@ impl aliases::Rows for World {
         Ok(own.map(|(_, hash)| hash.clone()).collect())
     }
 
+    async fn names(&mut self, _: &str) -> Result<Vec<Name>, Refusal> {
+        Ok(self.names.clone())
+    }
+
     async fn target(&mut self, _: &Alias) -> Result<Option<String>, Refusal> {
         Ok(self.known.clone())
     }
@@ -323,14 +335,13 @@ impl Fault for Refusal {
 }
 
 impl World {
-    fn put(&mut self, write: &Write, corrects: Option<&str>) {
+    fn put(&mut self, write: &Write, corrects: Option<&Correction>) {
         let stream = self.streams.entry(write.stream.clone()).or_default();
         for event in write.events.iter().cloned() {
             // The one over PostgreSQL stores no other kinds.
             assert!(matches!(event.kind, Cow::Borrowed(_)), "{}", event.kind);
-            let corrects = corrects.map(str::to_owned);
             stream.push(Entry {
-                corrects,
+                corrects: corrects.cloned(),
                 ..event.stored()
             });
         }
@@ -378,6 +389,18 @@ impl Store for World {
         })
     }
 
+    async fn behind(
+        &mut self,
+        item: &Named,
+        alias: Option<&identity::Alias>,
+    ) -> Result<Identity, Refusal> {
+        let mut shown = self.identity(item).await?;
+        if let Some(alias) = alias {
+            shown.title = format!("{} [{}]", alias.text, shown.title);
+        }
+        Ok(shown)
+    }
+
     async fn reserve(&mut self, item: &str, categories: &[&str]) -> Result<(), Refusal> {
         let writes = self.writes;
         for category in categories {
@@ -406,10 +429,28 @@ impl Store for World {
         Ok(is_stored)
     }
 
-    async fn correct(&mut self, write: &Write, candidate: &str) -> Result<bool, Refusal> {
+    async fn correct(&mut self, write: &Write, why: &Correction) -> Result<bool, Refusal> {
         assert!(self.is_at(write));
-        self.put(write, Some(candidate));
+        self.put(write, Some(why));
         Ok(true)
+    }
+
+    async fn tcgdex_card(
+        &mut self,
+        id: &str,
+        hash: &str,
+    ) -> Result<Option<artwork::Card>, Refusal> {
+        let mut cards = self.tcgdex.iter();
+        let own = cards.find(|of| of.observation == id && of.hash == hash);
+        Ok(own.cloned())
+    }
+
+    async fn tcgdex_cards(&mut self, sets: &[&str]) -> Result<Vec<artwork::Card>, Refusal> {
+        let is_of = |of: &&artwork::Card| {
+            let set = of.set.as_deref();
+            set.is_some_and(|set| sets.contains(&set))
+        };
+        Ok(self.tcgdex.iter().filter(is_of).cloned().collect())
     }
 }
 
