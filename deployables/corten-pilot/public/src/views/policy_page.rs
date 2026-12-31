@@ -1,5 +1,5 @@
 //! A policy document's page (`PolicyArtifactPage`): the eyebrow, title and description with Print,
-//! the counsel-review banner while it is not published, its version, the contents and the
+//! the banner while it is not in effect, its version, the contents and the
 //! sections, each with its counsel badge, its text (a mention of a sibling document links to its
 //! page) and the canonical claims' disclosures. Only that renders; the review manifest is for
 //! counsel's packet.
@@ -74,18 +74,22 @@ impl Words {
 
 #[component(css)]
 pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render + 'a {
-    let words = Words::of(t, doc, policy);
+    let mut words = Words::of(t, doc, policy);
+    if policy.approved {
+        words.pending_title = t.policies_approved_title();
+        words.pending_description = t.policies_approved_description();
+        words.effective_pending = t.policies_approved_effective_pending();
+    }
     let effective = match &policy.effective_at {
         Some(at) => t.policies_metadata_effective(at).to_string(),
         None => words.effective_pending.to_owned(),
     };
-    let status = if policy.effective_at.is_some() { "published" } else { "counsel-review-required" };
     html! {
         <div
             class={Page}
             data-policy-key={&policy.key}
             data-policy-version={&policy.version}
-            data-policy-publication-status={status}
+            data-policy-publication-status={policy.status()}
             data-policy-effective-at={policy.effective_at.as_deref().unwrap_or("")}
         >
             <header class={Header}>

@@ -53,6 +53,12 @@ async function assertCorpusPublicationPin(
     if (artifact.metadata.publicationStatus === "published") {
       expect(evaluatePublicPolicyPublicationReadiness(artifact, requiredSubjectIds).errors).toEqual([]);
       expect(isConsentActivatable(artifact, requiredSubjectIds)).toBe(true);
+    } else if (artifact.metadata.publicationStatus === "approved-not-in-effect") {
+      expect(artifact.metadata.policyKey).toBe("terms-of-service");
+      expect(artifact.metadata.effectiveAt).toBeNull();
+      expect(artifact.metadata.counselApprovalReference).toBeNull();
+      expect(isConsentActivatable(artifact, requiredSubjectIds)).toBe(false);
+      for (const section of artifact.sections) expect(section.reviewStatus).toBe("owner-approved");
     } else {
       expect(artifact.metadata.publicationStatus).toBe("counsel-review-required");
       expect(artifact.metadata.effectiveAt).toBeNull();

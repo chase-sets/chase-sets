@@ -6,6 +6,7 @@ use crate::{
     Refused, Stop,
     bulk::distinct,
     counts::{Served, candidates},
+    imports,
     observations::{JOB_NOT_FOUND, family, own, select},
     queue::{Lane, Queued, Units, lane},
     reviews::said,
@@ -17,7 +18,7 @@ use chase_sets_api_mounts::{
     Answer, Body, Caller, Params, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Param, Pool, Trace, Type, room::changes_only_databases};
+use chase_sets_event_store::{Param, Pool, Session, Trace, Type, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -42,6 +43,16 @@ const REVIEW: Lane = lane!(
     "catalog_source_observation_durable_job_events",
     None,
     own
+);
+
+/// A provider's own work on its observations is a job among its imports.
+const IMPORTS: Lane = lane!(
+    "catalog_source_observation_integration_durable_jobs",
+    "catalog_source_observation_integration_job_events",
+    "catalog_source_observation_integration_work_units",
+    "catalog_source_observation_durable_job_events",
+    None,
+    imports::queued
 );
 
 const SCOPED: &str = "SELECT candidate_id FROM catalog_merge_candidates WHERE scope_record_id = $1 AND status = ANY($2::text[]) ORDER BY candidate_id ASC";
@@ -97,7 +108,8 @@ pub async fn command(
 #[derive(Debug, PartialEq)]
 struct Review {
     action: &'static str,
-    reason: String,
+    /// A promotion has none.
+    reason: Option<String>,
     ids: Vec<String>,
     /// Empty beside ids.
     scope: Map<String, Value>,
@@ -111,7 +123,7 @@ impl Review {
         let reason = reason.unwrap_or_else(|| "Deferred during Source Observation review.".into());
         Ok(Self {
             action: "defer",
-            reason,
+            reason: Some(reason),
             ids,
             scope,
         })
@@ -129,20 +141,53 @@ impl Review {
         let (ids, scope) = selected(sent, told)?;
         Ok(Self {
             action: "reject",
-            reason,
+            reason: Some(reason),
             ids,
             scope,
         })
     }
+
+    /// The job of it, with a unit for each of `units`.
+    fn queued<'a>(&self, units: &'a [String], as_draft: bool) -> Queued<'a> {
+        let mode = if self.ids.is_empty() { "filter" } else { "ids" };
+        Queued {
+            kind: self.action,
+            payload: json!({
+                "action": self.action,
+                "selectionMode": mode,
+                "observationIds": self.ids,
+                "scope": self.scope,
+                "reason": self.reason,
+                "profileSnapshot": null,
+                "reapplyProfileMode": null,
+                "promoteAsDraft": as_draft,
+            }),
+            total: units.len(),
+            units: vec![Units {
+                ids: units,
+                member: "observationId",
+                rest: json!({
+                    "profileSnapshot": null,
+                    "reapplyProfileMode": null,
+                    "promoteAsDraft": as_draft,
+                }),
+            }],
+        }
+    }
 }
 
-/// The observations a caller names, each once, or else a filter that narrows them down. `none` is
-/// what a caller reads who gives neither.
-fn selected(sent: &Value, none: &str) -> Result<(Vec<String>, Map<String, Value>), Stop> {
+/// `parseObservationIds`: the observations a caller names, each once.
+pub fn named(sent: &Value) -> Result<Vec<String>, Stop> {
     let ids = sent["observationIds"].as_array();
     let ids: Option<Vec<String>> = ids.into_iter().flatten().map(coerce::string).collect();
     let ids = ids.ok_or_else(|| Refused("observationIds must be a list of texts.".into()))?;
-    let ids: Vec<String> = distinct(&ids).into_iter().map(str::to_owned).collect();
+    Ok(distinct(&ids).into_iter().map(str::to_owned).collect())
+}
+
+/// Those, or else a filter that narrows them down. `none` is what a caller reads who gives
+/// neither.
+fn selected(sent: &Value, none: &str) -> Result<(Vec<String>, Map<String, Value>), Stop> {
+    let ids = named(sent)?;
     if !ids.is_empty() {
         return Ok((ids, Map::new()));
     }
@@ -154,7 +199,7 @@ fn selected(sent: &Value, none: &str) -> Result<(Vec<String>, Map<String, Value>
 }
 
 /// `parsePromotionScope` and `normalizeBulkJobScope`: what is no text is as good as missing.
-fn scope(sent: &Value) -> Result<Map<String, Value>, Stop> {
+pub fn scope(sent: &Value) -> Result<Map<String, Value>, Stop> {
     let text = |name: &str| sent.get(name).filter(|value| value.is_string());
     let mut scope = Map::new();
     for (name, value) in [
@@ -207,30 +252,108 @@ async fn review(of: &Asked<'_>, work: &Review) -> Result<Value, Stop> {
         found(of.db, &work.scope).await?
     };
     let units = if is_named { &work.ids } else { &filtered };
-    let queued = Queued {
-        kind: work.action,
-        payload: json!({
-            "action": work.action,
-            "selectionMode": if is_named { "ids" } else { "filter" },
-            "observationIds": work.ids,
-            "scope": work.scope,
-            "reason": work.reason,
-            "profileSnapshot": null,
-            "reapplyProfileMode": null,
-            "promoteAsDraft": false,
-        }),
-        total: units.len(),
-        units: Some(Units {
-            ids: units,
+    let queued = work.queued(units, false);
+    REVIEW.add(of.db, of.caller, of.trace, &queued).await
+}
+
+/// `enqueueBulkReviewJob` of a promotion, in the transaction that `db` has open: of the
+/// observations with these ids, or of `found`, which are those the scope finds.
+pub async fn promote(
+    db: &mut Session,
+    (caller, trace): (&Caller, Option<&Trace>),
+    (ids, scope): (&[String], &Map<String, Value>),
+    found: &[String],
+    as_draft: bool,
+) -> Result<Value, Stop> {
+    let is_named = !ids.is_empty();
+    let work = Review {
+        action: "promote",
+        reason: None,
+        ids: ids.to_vec(),
+        scope: if is_named { Map::new() } else { scope.clone() },
+    };
+    let queued = work.queued(if is_named { ids } else { found }, as_draft);
+    REVIEW.add_in(db, caller, trace, &queued).await
+}
+
+/// What was promoted and is promoted once more, by the profile versions in force or by those it was
+/// read with.
+pub struct Reapplied<'a> {
+    /// `reapplyProfileMode`
+    pub mode: &'static str,
+    /// Empty where it is about all that was promoted.
+    pub named: &'a [String],
+    /// The profile version of all of them, if there is one.
+    pub snapshot: &'a Value,
+    /// The profile version and the observations it is for.
+    pub units: &'a [(Value, Vec<String>)],
+}
+
+impl Reapplied<'_> {
+    fn units(&self, rest: impl Fn(&Value) -> Value) -> (usize, Vec<Units<'_>>) {
+        let total = self.units.iter().map(|(_, ids)| ids.len()).sum();
+        let units = self.units.iter().map(|(snapshot, ids)| Units {
+            ids,
             member: "observationId",
-            rest: json!({
-                "profileSnapshot": null,
-                "reapplyProfileMode": null,
+            rest: rest(snapshot),
+        });
+        (total, units.collect())
+    }
+
+    fn queued(&self) -> Queued<'_> {
+        let mode = if self.named.is_empty() {
+            "filter"
+        } else {
+            "ids"
+        };
+        let (total, units) = self.units(|snapshot| {
+            json!({
+                "profileSnapshot": snapshot,
+                "reapplyProfileMode": self.mode,
+                "promoteAsDraft": false,
+            })
+        });
+        Queued {
+            kind: "reapply",
+            payload: json!({
+                "action": "reapply",
+                "selectionMode": mode,
+                "observationIds": self.named,
+                "scope": {},
+                "reason": null,
+                "profileSnapshot": self.snapshot,
+                "reapplyProfileMode": self.mode,
                 "promoteAsDraft": false,
             }),
-        }),
-    };
-    REVIEW.add(of.db, of.caller, of.trace, &queued).await
+            total,
+            units,
+        }
+    }
+
+    /// `enqueueBulkReviewJob` of it.
+    pub async fn review(&self, of: &Asked<'_>) -> Result<Value, Stop> {
+        REVIEW.add(of.db, of.caller, of.trace, &self.queued()).await
+    }
+
+    /// `enqueueIntegrationJob` of all that `scope` finds.
+    pub async fn import(&self, of: &Asked<'_>, scope: &Value) -> Result<Value, Stop> {
+        let (total, units) = self.units(
+            |snapshot| json!({ "profileSnapshot": snapshot, "reapplyProfileMode": self.mode }),
+        );
+        let queued = Queued {
+            kind: "reapply",
+            payload: json!({
+                "action": "reapply",
+                "scope": scope,
+                "syncRunId": null,
+                "profileSnapshot": self.snapshot,
+                "reapplyProfileMode": self.mode,
+            }),
+            total,
+            units,
+        };
+        IMPORTS.add(of.db, of.caller, of.trace, &queued).await
+    }
 }
 
 /// What becomes of every candidate of a scope that still needs it.
@@ -291,11 +414,11 @@ async fn scoped(of: &Asked<'_>, work: &Scoped) -> Result<Value, Stop> {
         kind,
         payload,
         total: ids.len(),
-        units: Some(Units {
+        units: vec![Units {
             ids: &ids,
             member: "candidateId",
             rest: json!({}),
-        }),
+        }],
     };
     REVIEW.add(of.db, of.caller, of.trace, &queued).await
 }
@@ -391,7 +514,10 @@ mod tests {
         let Ok(work) = Review::rejection(Some(&sent)) else {
             panic!("a rejection is refused");
         };
-        assert_eq!((work.action, work.reason.as_str()), ("reject", "why"));
+        assert_eq!(
+            (work.action, work.reason.as_deref()),
+            ("reject", Some("why"))
+        );
         assert_eq!(work.ids, ["a", "b"]);
         assert!(work.scope.is_empty());
         let sent = json!({
@@ -403,7 +529,8 @@ mod tests {
         let Ok(work) = Review::deferral(&sent) else {
             panic!("a deferral is refused");
         };
-        assert_eq!(work.reason, "Deferred during Source Observation review.");
+        let reason = "Deferred during Source Observation review.";
+        assert_eq!(work.reason.as_deref(), Some(reason));
         assert!(work.ids.is_empty());
         let scope = Value::Object(work.scope);
         assert_eq!(scope["search"], "Pikachu");

@@ -199,12 +199,11 @@ impl Operation {
         } else {
             target.to_owned()
         };
-        let orders = wanted.orders.join(",");
         let new = NewRefund {
             intent: &intent,
             payment_id: asked.payment,
             refund_id: asked.id,
-            order_ids: &orders,
+            order_ids: &wanted.orders,
             amount,
             reason,
             purpose: None,
@@ -279,7 +278,7 @@ impl Operation {
             }
         };
         let code = refund::machine_code(made.failure_reason.as_deref());
-        let words = refund::undone(asked.id, outcome, code);
+        let words = refund::undone(asked.id, outcome, code, false);
         let at = now()?;
         let keep = async |handler: &mut Handler<'_>| {
             if let Err(reason) = fail(handler, &asked, [&made.word, &words, &at], code).await? {

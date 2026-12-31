@@ -1871,10 +1871,7 @@ async function assertMigrationEvidenceForActivation(input: {
     .filter(isSourceObservationProfileVersion)
     .find(
       (version) =>
-        version.providerKey === input.providerKey &&
-        version.active &&
-        version.lifecycle === "active" &&
-        catalogProviderProfileVersionsCompete(version, target),
+        version.active && version.lifecycle === "active" && catalogProviderProfileVersionsCompete(version, target),
     );
 
   if (!active || (target.profileKey === active.profileKey && target.profileVersion === active.profileVersion)) {

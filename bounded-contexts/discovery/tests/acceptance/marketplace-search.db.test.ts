@@ -3696,6 +3696,47 @@ describe("marketplace search", () => {
       expect(ids).toContain(aliasSeed.japaneseItemId);
     });
 
+    it("finds a public Japanese card by both names once its title shows them, and keeps its old address", async () => {
+      await seedAliasFixture();
+      await drainContextProcesses({ subscriptionRunners });
+      const itemRow = async () =>
+        (
+          await pools.discovery.query<{ slug: string; title: string; language_code: string }>(
+            "SELECT slug, title, language_code FROM discovery_search_catalog_items WHERE catalog_item_id = $1",
+            [aliasSeed.japaneseItemId],
+          )
+        ).rows[0]!;
+      const before = await itemRow();
+
+      await sendCommand(catalogServices.items.commandHandler, `catalog.item-${aliasSeed.japaneseItemId}`, {
+        type: "RecordCatalogItemDisplayIdentity",
+        catalogItemId: aliasSeed.japaneseItemId as never,
+        languageCode: "ja",
+        title: "Cacnea (サボネア)",
+        subtitle: "Base",
+        displayTemplateKey: null,
+        displayTemplateTargetKind: null,
+        displayTemplateTargetId: null,
+        displayIdentityHash: "synthetic-cacnea",
+        resolverVersion: 3,
+        resolvedAt: "2026-12-31T00:00:00.000Z",
+        resolutionStatus: "degraded",
+        missingTokens: [],
+      });
+      await drainContextProcesses({ subscriptionRunners });
+
+      const both = [aliasSeed.englishItemId, aliasSeed.japaneseItemId].sort();
+      expect((await searchItemIds("Cacnea")).sort()).toEqual(both);
+      expect(await searchItemIds("サボネア")).toEqual([aliasSeed.japaneseItemId]);
+      const after = await itemRow();
+      expect(after).toMatchObject({ title: "Cacnea (サボネア)", language_code: "ja" });
+      const redirect = await pools.discovery.query(
+        "SELECT entity_id, target_slug FROM discovery_slug_redirects WHERE entity_kind = 'item' AND slug = $1",
+        [before.slug],
+      );
+      expect(redirect.rows).toEqual([{ entity_id: aliasSeed.japaneseItemId, target_slug: after.slug }]);
+    });
+
     it("keeps native Japanese kana queries searchable, including substrings", async () => {
       await seedAliasFixture();
       await drainContextProcesses({ subscriptionRunners });

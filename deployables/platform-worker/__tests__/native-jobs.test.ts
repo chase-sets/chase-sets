@@ -840,6 +840,11 @@ describe("native scheduled jobs", () => {
     const stops = entries.filter(Boolean).map((entry) => {
       const game = /^GAMES\[(\d)\]\.1$/u.exec(entry);
       if (game) return games[Number(game[1])]!;
+      const pair = /^([A-Z_]+)\[(\d)\]$/u.exec(entry);
+      if (pair)
+        return strings(rollout, new RegExp(`const ${pair[1]}: \\[&str; \\d\\] = \\[([^\\]]*)\\];`, "u"))[
+          Number(pair[2])
+        ]!;
       return (
         /^"/u.test(entry) ? entry : new RegExp(`const ${entry}: &str =\\s*("[^"]+")`, "u").exec(rollout)![1]!
       ).slice(1, -1);

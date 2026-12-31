@@ -26,7 +26,7 @@ describe("findSimilarDiscoveryItems", () => {
     expect(calls[1]?.sql).toContain("status = 'active'");
     expect(calls[1]?.sql).toContain("catalog_item_id <> $2");
     expect(calls[1]?.sql).toContain("search_embedding IS NOT NULL");
-    expect(calls[1]?.sql).toContain("ORDER BY search_embedding <#> $1::halfvec(1024)");
+    expect(calls[1]?.sql).toMatch(/ORDER BY search_embedding <#> \$1::halfvec\(1024\)\s+LIMIT \$5$/);
     expect(calls[1]?.values).toEqual(["[1,0]", "charizard-base", ["pokemon-cards"], ["Pokemon Cards"], 8]);
   });
 
