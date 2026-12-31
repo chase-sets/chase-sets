@@ -160,7 +160,7 @@ pub async fn sign_in(
             public_key: &passkey.public_key,
             sign_count: passkey.sign_count,
         };
-        webauthn::verify(response, asked, known).ok()
+        webauthn::passed("webauthn.get", webauthn::verify(response, asked, known))
     });
     let Some(used) = used else {
         return Ok(refused("passkey_refused", REFUSED));

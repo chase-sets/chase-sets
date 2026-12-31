@@ -11,7 +11,7 @@ use crate::{
     reached,
     sites::Site,
     starting::{Lifetimes, Proven},
-    webauthn::Asked,
+    webauthn::{self, Asked},
     webauthn_new::{self, New},
 };
 use chase_sets_api_mounts::{
@@ -126,7 +126,15 @@ impl Used {
         };
         let named = body["externalCredentialId"].as_str();
         let named = named.filter(|named| !named.is_empty());
-        webauthn_new::verify(body.get("webauthnResponse"), asked, named).ok()
+        // Refused before anybody is registered, because no text that is stored may hold it.
+        if body["label"]
+            .as_str()
+            .is_some_and(|label| label.contains('\0'))
+        {
+            return None;
+        }
+        let made = webauthn_new::verify(body.get("webauthnResponse"), asked, named);
+        webauthn::passed("webauthn.create", made)
     }
 }
 

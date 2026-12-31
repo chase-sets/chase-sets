@@ -7,8 +7,13 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_api_mounts::coerce;
 use ciborium::Value as Cbor;
-use ring::signature::{
-    ECDSA_P256_SHA256_ASN1, RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents, UnparsedPublicKey,
+use ring::{
+    agreement::{self, ECDH_P256, EphemeralPrivateKey},
+    rand::SystemRandom,
+    signature::{
+        ECDSA_P256_SHA256_ASN1, RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents,
+        UnparsedPublicKey,
+    },
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -45,7 +50,7 @@ pub struct Used {
     pub is_backed_up: bool,
 }
 
-/// The check that refused, for the tests. Whoever signs in is told the same for each.
+/// The check that refused, for the log and the tests. Whoever signs in is told the same for each.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unfit {
     Response,
@@ -124,6 +129,19 @@ pub fn verify(sent: Option<&Value>, asked: Asked<'_>, known: Known<'_>) -> Resul
     let signed = [&authenticator_bytes[..], &Sha256::digest(&client_bytes)].concat();
     must(key.signed(&signed, &signature), Unfit::Signed)?;
     Ok(used)
+}
+
+/// What a check found, if it refused nothing. Which one refused is logged, without anything that was sent.
+pub(crate) fn passed<T>(ceremony: &'static str, checked: Result<T, Unfit>) -> Option<T> {
+    let refused = |unfit: &Unfit| {
+        tracing::info!(
+            r#type = "auth.passkey.refused",
+            ceremony,
+            check = ?unfit,
+            "Passkey refused."
+        );
+    };
+    checked.inspect_err(refused).ok()
 }
 
 pub(crate) fn must(is_so: bool, unfit: Unfit) -> Result<(), Unfit> {
@@ -291,14 +309,23 @@ impl Key {
         }
     }
 
-    /// Whether `ring` takes a key of this length, so that what it signs can be checked.
+    /// Whether `ring` takes this key, so that what it signs can be checked. It says so of a point only where
+    /// something is agreed on with it.
     pub fn is_usable(&self) -> bool {
         match self {
-            Self::Es256(_) => true,
-            Self::Rs256 { n, .. } => match n.len() {
-                256 => n[0] >= 0x80,
-                length => (257..=1024).contains(&length) && n[0] != 0,
-            },
+            Self::Es256(point) => {
+                let random = SystemRandom::new();
+                let point = agreement::UnparsedPublicKey::new(&ECDH_P256, point);
+                let own = EphemeralPrivateKey::generate(&ECDH_P256, &random);
+                own.is_ok_and(|own| agreement::agree_ephemeral(own, &point, |_| ()).is_ok())
+            }
+            Self::Rs256 { n, e } => {
+                let is_long = match n.len() {
+                    256 => n[0] >= 0x80,
+                    length => (257..=1024).contains(&length) && n[0] != 0,
+                };
+                is_long && n.last().is_some_and(|last| last % 2 == 1) && is_exponent(e)
+            }
         }
     }
 
@@ -315,6 +342,16 @@ impl Key {
         };
         checked.is_ok()
     }
+}
+
+/// Odd, from 3 to 33 bits long, and written without a zero before it.
+fn is_exponent(e: &[u8]) -> bool {
+    let is_plain = (1..=5).contains(&e.len()) && e[0] != 0;
+    let value = e
+        .iter()
+        .take(5)
+        .fold(0_u64, |value, byte| value << 8 | u64::from(*byte));
+    is_plain && value % 2 == 1 && (3..1 << 33).contains(&value)
 }
 
 #[cfg(test)]
@@ -440,6 +477,38 @@ mod tests {
         let mut plain = passkey.sent();
         plain["response"]["userHandle"] = Value::Null;
         assert_eq!(passkey.told(&plain), Ok(used));
+    }
+
+    #[test]
+    fn a_key_is_usable_only_where_its_signature_can_be_checked() {
+        assert!(Key::stored(RSA_KEY).unwrap().is_usable());
+        let key = |n: &[u8], e: &[u8]| Key::Rs256 {
+            n: n.to_vec(),
+            e: e.to_vec(),
+        };
+        let long = [0xff; 256];
+        for e in [&[3][..], &[1, 0, 1], &[1, 0xff, 0xff, 0xff, 0xff]] {
+            assert!(key(&long, e).is_usable(), "{e:?}");
+        }
+        let refused = [
+            &[][..],
+            &[0],
+            &[1],
+            &[4],
+            &[0, 3],
+            &[2, 0, 0, 0, 1],
+            &[1, 0, 0, 0, 0, 1],
+        ];
+        for e in refused {
+            assert!(!key(&long, e).is_usable(), "{e:?}");
+        }
+        let mut even = long;
+        even[255] = 0xfe;
+        let mut short = long;
+        short[0] = 0x7f;
+        for n in [&even[..], &short, &long[1..], &[0xff; 1025]] {
+            assert!(!key(n, &[1, 0, 1]).is_usable(), "{}", n.len());
+        }
     }
 
     #[test]
