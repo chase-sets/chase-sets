@@ -33,6 +33,7 @@ export type Ware = keyof typeof wares;
 export const lessAt = 653;
 
 export const seller = { usual: id("acc", 61), other: id("acc", 62) } as const;
+const shelf = (by: string) => id("loc", by === seller.usual ? 61 : 62);
 export const card = (ware: Ware) => id("cat", wares[ware]);
 export const product = (ware: Ware) => `${card(ware)}::`;
 export const listing = (n: number) => id("lst", n);
@@ -115,6 +116,13 @@ export async function seedCheckoutEntry(urls: ContextUrls): Promise<Fixture> {
         display_name: `Seller ${n}`,
         slug: `s${n}`,
       });
+    for (const by of Object.values(seller))
+      await insert(inventory, "inventory_storage_locations", {
+        storage_location_id: shelf(by),
+        account_id: by,
+        name: "A shelf",
+        ship_from_code: "AUS",
+      });
     for (const [n, by] of [...Object.values(seller), ...Object.values(accounts), guest].entries())
       await insert(ordering, "ordering_account_pages", {
         account_id: by,
@@ -147,7 +155,7 @@ export async function seedCheckoutEntry(urls: ContextUrls): Promise<Fixture> {
             productId: product(ware),
             selectedOptions: [],
             gradedCard: null,
-            storageLocationId: id("loc", 61),
+            storageLocationId: shelf(by),
             totalQuantity: of.total ?? 40,
             acquisitionCostAmount: null,
             acquisitionCostCurrencyCode: null,
