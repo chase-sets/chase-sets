@@ -1,10 +1,15 @@
 //! What operators ask of the projections: the work they start, cancel and follow, and the state of
 //! the wakes that start projections. README.md says what each route answers.
 
+mod attention;
+mod days;
+mod economics;
 mod groups;
 pub mod health;
 #[cfg(test)]
 mod incumbent_tests;
+mod insights;
+mod lookup;
 mod operations;
 mod order;
 mod routes;
