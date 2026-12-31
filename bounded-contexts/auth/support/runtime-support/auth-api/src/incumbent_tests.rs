@@ -48,8 +48,6 @@ const INTERNAL: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/internal-auth.ts");
 const PACKAGE: &str = include_str!("../../../../package.json");
 const SIGN_UP: &str = include_str!("../../../ui-support/passkey-browser.ts");
-const PILOT_SIGN_UP: &str =
-    include_str!("../../../../../../deployables/corten-pilot/platform/src/passkey.js");
 const AVAILABILITY: &str = include_str!("../../user-availability.ts");
 const OTHER_SIGN_INS: &str = include_str!("../../../../features/sign-in/api/other-sign-ins.ts");
 const PAIRS: &str = include_str!("../../../../features/sign-in/api/rate-limits.ts");
@@ -2033,7 +2031,11 @@ fn only_these_tables_are_read() {
 fn a_passkey_is_made_and_checked_as_this_crate_expects() {
     let library = "\"@simplewebauthn/server\": \"^13.3.2\"";
     assert_eq!(PACKAGE.matches(library).count(), 1);
-    for page in [SIGN_UP, PILOT_SIGN_UP] {
+    // The image is built without this page, so it is read here and not compiled in.
+    let pilot = "../../../../../deployables/corten-pilot/platform/src/passkey.js";
+    let pilot = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(pilot);
+    let pilot = std::fs::read_to_string(pilot).unwrap();
+    for page in [SIGN_UP, &pilot] {
         let kinds = page.split("alg: ").skip(1);
         let kinds: Vec<&str> = kinds.map(|it| it.split(' ').next().unwrap()).collect();
         assert_eq!(kinds, ["-7", "-257"]);
