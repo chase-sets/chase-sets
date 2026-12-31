@@ -59,6 +59,7 @@ function linksDb(exports: readonly Export[]) {
       noted.set(String(values[0]), String(values[1]));
       return result([]);
     }
+    if (sql.includes("(connection_id,links_tried_at)")) return result([]);
     if (sql.includes("last_scanned_at NULLS FIRST")) return result([]);
     throw new Error(`unexpected query: ${sql}`);
   };
