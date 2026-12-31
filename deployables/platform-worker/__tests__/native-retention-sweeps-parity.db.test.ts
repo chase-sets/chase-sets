@@ -122,6 +122,11 @@ const JOINED: Readonly<
     rows: `INSERT INTO platform_realtime_stream_leases (lease_id,connection_key,expires_at,acquired_at)
       VALUES ('lease_used','used',now()+interval '1 hour',now())`,
   },
+  "marketplace.old-unlisted-stock-review-items": {
+    values: { account_id: ["'acc_used'", "'acc_free'"] },
+    rows: `INSERT INTO marketplace_unlisted_stock_reviews (account_id,status,fixture_row)
+      VALUES ('acc_used','listing','joined-used')`,
+  },
   "collections.terminal-anonymous-saved-list-intents": {
     values: { intent_id: ["'intent_used'", "'intent_free'"] },
     rows: `INSERT INTO collections_saved_list_operations (operation_id,intent_id,status,fixture_row)
@@ -501,11 +506,11 @@ it.skipIf(!config)(
 
 const RECEIPTS: readonly string[] = [
   "held=contended",
-  "first=ran 104 104 104 | processed 340",
+  "first=ran 110 110 110 | processed 354",
   "again=not due | processed 0",
   "none-due=ran 0 0 0 | processed 0",
-  "failing=ran 104 96 0 pricing.pricing-seller-market-captures=42501 settlement.money-movement-webhook-events=- settlement.provider-idempotency-keys=- settlement.payout-request-idempotency=- settlement.wallet-spend-holds=- settlement.resolved-projection-poison-events=- settlement.resolved-projection-blocked-streams=- settlement.terminal-notification-outbox=- | processed 0",
+  "failing=ran 110 102 0 pricing.pricing-seller-market-captures=42501 settlement.money-movement-webhook-events=- settlement.provider-idempotency-keys=- settlement.payout-request-idempotency=- settlement.wallet-spend-holds=- settlement.resolved-projection-poison-events=- settlement.resolved-projection-blocked-streams=- settlement.terminal-notification-outbox=- | processed 0",
   "waiting=ran 2 0 0 catalog.stale-provider-option-query-cache=57014 catalog.terminal-item-alias-recompute-work=57014",
-  "handback=processed 12, 101 completed, 1 failed",
-  "turns=ran 99 96 0 pricing.pricing-seller-market-captures=42501 catalog.stale-provider-option-query-cache=57014 catalog.terminal-item-alias-recompute-work=57014",
+  "handback=processed 12, 107 completed, 1 failed",
+  "turns=ran 105 102 0 pricing.pricing-seller-market-captures=42501 catalog.stale-provider-option-query-cache=57014 catalog.terminal-item-alias-recompute-work=57014",
 ];
