@@ -19,6 +19,7 @@ pub mod owed;
 pub mod postgres;
 pub mod refund;
 pub mod reported;
+pub mod returned;
 pub mod reviewed;
 #[cfg(test)]
 mod tests;

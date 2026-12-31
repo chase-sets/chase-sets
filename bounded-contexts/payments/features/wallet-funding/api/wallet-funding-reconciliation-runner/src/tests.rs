@@ -956,7 +956,7 @@ fn the_facts_and_words_are_the_incumbent_s() {
 
 #[cfg(feature = "native-postgres")]
 mod sql {
-    use crate::postgres::*;
+    use crate::postgres::{returned::*, *};
     use chase_sets_stripe::{LIMIT, refunds::LOOKUP};
 
     #[test]
@@ -966,6 +966,24 @@ mod sql {
         assert!(runtime.contains(&format!("\"{RECONCILED}\"")));
         let queries = include_str!("../../../read-model/queries.ts");
         assert!(queries.contains(&format!("\"{RELEASE}\"")));
+        let queries = queries.replace("\r\n", "\n");
+        assert!(queries.contains(&format!("`{DUE}`")));
+        // The driver sends a text as a text.
+        let schedule = SCHEDULE.replace("$2::text::", "$2::");
+        assert!(queries.contains(&format!("`{schedule}`")));
+        for (name, is) in [
+            ("RETURNED_MONEY_CHECK_DAYS", DAYS),
+            ("RETURNED_MONEY_CHECK_HOURS", AFTER_AN_ANSWER),
+            ("RETURNED_MONEY_RETRY_HOURS", AFTER_NONE),
+        ] {
+            assert!(queries.contains(&format!("const {name} = {is};")), "{name}");
+        }
+        for (name, is) in [
+            ("RETURNED_MONEY_CHECKS_PER_PASS", PER_PASS),
+            ("RETURNED_MONEY_UNANSWERED_PER_PASS", UNANSWERED as i64),
+        ] {
+            assert!(runtime.contains(&format!("const {name} = {is};")), "{name}");
+        }
     }
 
     #[test]
@@ -980,9 +998,17 @@ mod sql {
             "refund-provider-outcome-unknown",
             "refund-success-after-failure-unverified",
             "time-spent",
+            NOBODY_KNOWS,
+            "funding_dispute_evidence_incomplete",
+            crate::reported::OUTCOME_CONFLICT,
+            "refund_observation_conflict",
+            "refund_provider_reference_conflict",
+            "refund_submission_required",
+            "refund_terminal_outcome_conflict",
         ]);
         for note in notes {
-            let words: Vec<_> = logged(note).split('-').collect();
+            let logged = logged(note);
+            let words: Vec<_> = logged.split('-').collect();
             assert!((2..=4).contains(&words.len()), "{note}");
             for word in words {
                 assert!((2..=20).contains(&word.len()), "{note}");
@@ -996,6 +1022,13 @@ mod sql {
         let plain = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
         let read = plain(include_str!("../../refund-attention.ts"));
         let counts = plain(ATTENTION);
+        let unanswered = "WHERE c.returned_money_unanswered_since <= now() - interval '";
+        assert!(read.contains(&format!(
+            "{unanswered}${{RETURNED_MONEY_UNKNOWN_HOURS}} hours'"
+        )));
+        assert!(read.contains("const RETURNED_MONEY_UNKNOWN_HOURS = 6;"));
+        assert!(read.contains(&format!("RETURNED_MONEY_UNKNOWN = \"{NOBODY_KNOWS}\";")));
+        assert!(counts.contains(&format!("{unanswered}6 hours'")));
         for clause in [
             "jsonb_array_elements(COALESCE(p.state->'refundAttention', '[]'::jsonb))",
             "jsonb_each(COALESCE(p.state->'refunds', '{}'::jsonb)) r",
@@ -1016,6 +1049,7 @@ mod sql {
         // How a payment stands and its cancellation, then one refund's request or list.
         assert!(STARTING + 2 * LIMIT < schedule.pass_timeout);
         assert!(REFUNDING + LOOKUP < schedule.pass_timeout);
+        assert!(REFUNDING < CHECKING && CHECKING + LIMIT < schedule.pass_timeout);
     }
 
     #[test]

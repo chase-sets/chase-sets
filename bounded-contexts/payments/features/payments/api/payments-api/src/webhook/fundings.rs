@@ -99,7 +99,7 @@ fn decide(
     if let Some(dispute) = &event.dispute {
         let told = Dispute {
             id: object,
-            lifecycle: dispute.lifecycle,
+            lifecycle: Some(dispute.lifecycle),
             amount: whole(dispute.amount)?,
             fee: dispute.fee,
         };

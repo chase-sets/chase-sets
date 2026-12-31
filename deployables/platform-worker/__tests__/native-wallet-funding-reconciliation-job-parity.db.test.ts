@@ -180,11 +180,12 @@ type Reply = Readonly<{ status?: number; body?: unknown; hangsUp?: true; first?:
 /** Replies by what a request is about, each list in the order they are asked for. */
 type Script = Readonly<Record<string, readonly Reply[]>>;
 
-/** Such as "GET pi_1", "FIND wfp_1", "POST pi_1/cancel", "REFUND wfr_1", "LIST pi_1" or "GET re_1". */
+/** Such as "GET pi_1", "FIND wfp_1", "POST pi_1/cancel", "REFUND wfr_1", "LIST pi_1", "GET re_1" or "DISPUTES pi_1". */
 function about(method: string, url: URL, form: URLSearchParams) {
   const path = url.pathname.replace(/^\/v1\/(?:payment_intents\/|charges\/|refunds\/?)/u, "");
   if (path === "search")
     return "FIND " + /^metadata\['payment_id'\]:'(.*)'$/u.exec(url.searchParams.get("query") ?? "")?.[1];
+  if (path === "disputes") return "DISPUTES " + url.searchParams.get("payment_intent");
   if (path) return method + " " + path;
   if (method === "POST") return "REFUND " + form.get("metadata[refund_id]");
   const after = url.searchParams.get("starting_after");
@@ -290,6 +291,18 @@ const refusal = (status: number, error: Record<string, unknown> = {}): Reply => 
   status,
   body: { error: { message: "2 Market St", ...error } },
 });
+/** A dispute of funding `of`, as Stripe has it. */
+const dispute = (of: string, status: string, more: Record<string, unknown> = {}) => ({
+  id: "dp_" + of,
+  object: "dispute",
+  status,
+  amount: 2603,
+  currency: "usd",
+  payment_intent: "pi_" + of,
+  charge: "ch_" + of,
+  balance_transactions: [{ id: "txn_1", fee: 1500, currency: "usd" }],
+  ...more,
+});
 /** Stripe will never make the refund as it was asked for. */
 const unmade = refusal(400, { type: "invalid_request_error", code: "charge_already_refunded" });
 
@@ -310,22 +323,17 @@ function side(
   apiBaseUrl: string,
 ): Side {
   const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
-  const processorGateway = {
-    ...createPaymentProcessorGateway(
-      {
-        kind: "stripe",
-        secretKey: key,
-        publishableKey: "pk_test_wallet_reconciliation_fixture",
-        webhookSecret: "whsec_wallet_reconciliation_fixture",
-        previousWebhookSecrets: [],
-        apiBaseUrl,
-      },
-      { evidenceWindowCorrelation },
-    ),
-    // The native job does not look for returned money whose report never arrived, so this compares
-    // everything else. Remove this line when the native job makes the same check.
-    retrievePaymentDisputes: undefined,
-  };
+  const processorGateway = createPaymentProcessorGateway(
+    {
+      kind: "stripe",
+      secretKey: key,
+      publishableKey: "pk_test_wallet_reconciliation_fixture",
+      webhookSecret: "whsec_wallet_reconciliation_fixture",
+      previousWebhookSecrets: [],
+      apiBaseUrl,
+    },
+    { evidenceWindowCorrelation },
+  );
   const authority = createSettlementPrepaidRefundAuthority(settlementDb);
   const services = payments.createServices(db, {
     processorGateway,
@@ -419,11 +427,14 @@ const heads = (db: PgQueryable) =>
     `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_fact FROM event_store_streams s
         LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
   );
-// Every column of the reservations but their times, and whose turn is next.
+// Every column of the reservations but their times, whose turn is next, and in how many hours each is asked about again.
 const reservations = (db: PgQueryable) =>
   all(
     db,
-    `SELECT to_jsonb(r)-ARRAY['created_at','reconciled_at'] AS kept,reconciled_at IS NOT NULL AS reconciled,
+    `SELECT to_jsonb(r)-ARRAY['created_at','reconciled_at','returned_money_check_at','returned_money_unanswered_since'] AS kept,
+        reconciled_at IS NOT NULL AS reconciled,returned_money_unanswered_since IS NOT NULL AS unanswered,
+        CASE WHEN returned_money_check_at<now()+interval '2 days'
+          THEN round(extract(epoch FROM returned_money_check_at-now())/3600)::int END AS hours,
         rank() OVER (ORDER BY reconciled_at NULLS FIRST,created_at)::int AS turn
         FROM payments_wallet_funding_creation_reservations r ORDER BY funding_id`,
   );
@@ -468,7 +479,7 @@ function readable(said: string) {
   return ran + pass[4]!.split("=").length - 1 <= due && acted <= ran;
 }
 /** What a pass said of each funding it left open, and how many matters it said wait for a person. */
-const leaves = (said: string) => [...said.matchAll(/ ([\w.-]+)=/gu)].map(([, item]) => item);
+const leaves = (said: string) => [...new Set([...said.matchAll(/ ([\w.-]+)=/gu)].map(([, item]) => item))];
 const amounts = (said: string) => [...said.matchAll(/Amount:(\d+)\.00/gu)].map(([, count]) => Number(count));
 
 async function withProbe(
@@ -621,6 +632,14 @@ const steps = {
   belated: (_, id) => heard(id, "succeeded", "evt_belated_" + id),
   committed: (_, id) => ({ type: "SettleRefundAuthority", refundId: "wfr_" + id, outcome: "committed", at }),
   released: (_, id) => ({ type: "SettleRefundAuthority", refundId: "wfr_" + id, outcome: "released", at }),
+  dispute_lost: (of) => ({
+    type: "RecordDispute",
+    disputeId: "dp_" + of,
+    lifecycle: "lost",
+    amount: "26.03",
+    feeAmount: "15.00",
+    at,
+  }),
 } satisfies Record<string, (of: string, id: string) => WalletFundingCommand>;
 type Step = keyof typeof steps;
 const sent: readonly Step[] = ["claimed", "created"];
@@ -702,7 +721,10 @@ it.skipIf(!config)(
       const sides = [ours, theirs] as const;
 
       let made = 0;
-      /** A funding quoted so many hours ago, and what happened to it and to its refund of the same name since. */
+      /**
+       * A funding quoted so many hours ago, and what happened to it and to its refund of the same name since. Whether its
+       * money came back is not asked until `ask` says so.
+       */
       const funds = async (id: string, hours: number, then: readonly Step[] = []) => {
         made += 1;
         const quote = {
@@ -718,7 +740,7 @@ it.skipIf(!config)(
         };
         for (const side of sides) {
           await side.db.query(
-            "INSERT INTO payments_wallet_funding_creation_reservations (funding_id,account_id,requested_amount,created_at) VALUES ($1,'acc_1',25,$2::timestamptz+$3*interval '1 second')",
+            "INSERT INTO payments_wallet_funding_creation_reservations (funding_id,account_id,requested_amount,created_at,returned_money_check_at) VALUES ($1,'acc_1',25,$2::timestamptz+$3*interval '1 second','2099-01-01')",
             [funding(id), at, made],
           );
           await side.services.walletFunding.command(funding(id), { type: "Quote", quote }, context);
@@ -1339,6 +1361,122 @@ it.skipIf(!config)(
         await comeDue([control]);
         note("n-bound", await probe(), said(stripe.asked()), await news());
         console.info("n: no Settlement");
+        await comeDue([otherControl]);
+        await incumbent(theirs);
+        stripe.asked();
+        await forget();
+        await parity();
+
+        // Stripe is asked again about money that was added: whether it was disputed, and whether a refund that was paid
+        // out came back.
+        const held = "payments_wallet_funding_creation_reservations";
+        /** Has each of these asked about in the next pass, in this order. */
+        const ask = async (...ids: string[]) => {
+          for (const { db } of sides)
+            await db.query(
+              `UPDATE ${held} r SET returned_money_check_at='2026-06-01'::timestamptz+i.turn*interval '1 minute'
+                FROM unnest($1::text[]) WITH ORDINALITY i(id,turn) WHERE r.funding_id=i.id`,
+              [ids.map(funding)],
+            );
+        };
+        const settledRefund: readonly Step[] = [...submitting, "succeeded", "committed"];
+        const disputes = (...ofIt: unknown[]): Reply => ({ body: { object: "list", has_more: false, data: ofIt } });
+        const undisputed = ["quiet", "listed", "came_back", "called_off"];
+        for (const id of ["quiet", "opened", "won_it", "lost_it", "prevented", "two"]) await funds(id, 1, paid);
+        await funds("changed_end", 1, [...paid, "dispute_lost"]);
+        for (const id of ["listed", "came_back", "called_off"]) await funds(id, 1, settledRefund);
+        await funds("not_due", 1, paid);
+        await ask("quiet", "opened", "won_it", "lost_it", "prevented", "two", "changed_end", ...undisputed.slice(1));
+        stripe.says({
+          ...Object.fromEntries(undisputed.map((id) => ["DISPUTES pi_" + id, [disputes()]])),
+          "DISPUTES pi_opened": [disputes(dispute("opened", "needs_response"))],
+          "DISPUTES pi_won_it": [disputes(dispute("won_it", "won"))],
+          "DISPUTES pi_lost_it": [disputes(dispute("lost_it", "lost"))],
+          "DISPUTES pi_prevented": [disputes(dispute("prevented", "prevented"))],
+          "DISPUTES pi_two": [
+            disputes(dispute("two", "under_review"), dispute("two", "warning_closed", { id: "dp_two_more" })),
+          ],
+          "DISPUTES pi_changed_end": [disputes(dispute("changed_end", "won"))],
+          "LIST pi_listed": [listed([refund("listed", "succeeded")])],
+          "LIST pi_came_back": [listed([refund("came_back", "failed")])],
+          "GET re_came_back": [
+            refunded("came_back", "failed", {
+              failure_reason: "lost_or_stolen_card",
+              failure_balance_transaction: "txn_9",
+            }),
+          ],
+          "LIST pi_called_off": [listed([])],
+          "GET re_called_off": [refunded("called_off", "canceled")],
+        });
+        await again("o-returned");
+        // The next day everything is as it is on record.
+        await ask("opened", "lost_it", "came_back");
+        await again("o-known");
+        await forget();
+        await parity();
+
+        // What cannot be acted on is asked about again in an hour, and what is clear in it is recorded all the same.
+        for (const id of ["unclear", "never_asked"]) await funds(id, 1, paid);
+        for (const id of ["other_amount", "untold"]) await funds(id, 1, settledRefund);
+        await ask("unclear", "other_amount", "untold", "never_asked");
+        const unclear = {
+          "DISPUTES pi_unclear": [
+            disputes(
+              dispute("unclear", "settled"),
+              dispute("unclear", "lost", { id: "dp_euros", currency: "eur" }),
+              dispute("unclear", "lost", { id: "dp_clear" }),
+            ),
+          ],
+          "DISPUTES pi_other_amount": [disputes()],
+          "LIST pi_other_amount": [listed([refund("other_amount", "succeeded", { amount: 499 })])],
+          "GET re_other_amount": [refunded("other_amount", "succeeded", { amount: 499 })],
+          "DISPUTES pi_untold": [disputes()],
+          "LIST pi_untold": [listed([refund("untold", "reversed")])],
+          "GET re_untold": [refunded("untold", "reversed")],
+          "DISPUTES pi_never_asked": [disputes()],
+        };
+        stripe.says(unclear);
+        await again("o-unclear");
+        await again("o-left-over");
+        await ask("unclear", "other_amount", "untold");
+        await again("o-unclear-again");
+        await forget();
+
+        // Nor is anything known while Stripe does not answer, answers for another payment or does not say all of it.
+        for (const id of ["silent", "half", "elsewhere"]) await funds(id, 1, paid);
+        await ask("silent", "half", "elsewhere");
+        stripe.says({
+          "DISPUTES pi_silent": [{ hangsUp: true }],
+          "DISPUTES pi_half": [{ body: { object: "list", has_more: true, data: [dispute("half", "lost")] } }],
+          "DISPUTES pi_elsewhere": [disputes(dispute("silent", "lost"))],
+        });
+        await again("o-silent");
+        // After six hours it waits for a person, and it is asked about however long ago anything was recorded of it.
+        for (const { db } of sides) {
+          await db.query(`UPDATE ${held} SET returned_money_unanswered_since=now()-interval '6 hours'`);
+          await db.query("UPDATE payments_wallet_funding_pages SET updated_at=now()-interval '541 days'");
+        }
+        await ask("silent", "half", "elsewhere");
+        await again("o-silent-for-hours");
+        await ask("silent", "half", "elsewhere");
+        stripe.says({
+          "DISPUTES pi_silent": [refusal(500)],
+          "DISPUTES pi_half": [disputes()],
+          "DISPUTES pi_elsewhere": [disputes()],
+        });
+        await again("o-answered");
+        await ask("silent", "half", "elsewhere");
+        await again("o-too-old");
+        await forget();
+
+        // Another pass may have asked about it meanwhile. When it is asked about next is then as that one said.
+        await funds("meanwhile", 1, paid);
+        await ask("meanwhile");
+        const later = () => running.db.query(`UPDATE ${held} SET returned_money_check_at=now()+interval '1 day'`);
+        stripe.says({ "DISPUTES pi_meanwhile": [{ hangsUp: true, first: later }] });
+        await again("o-meanwhile");
+        await forget();
+        console.info("o: money that came back");
       });
       // Every request of both named the account and the same version of the API, and said nothing else.
       expect([...stripe.headers]).toEqual([expect.stringMatching(/ \d{4}-\d{2}-\d{2}\.[a-z]+$/u)]);

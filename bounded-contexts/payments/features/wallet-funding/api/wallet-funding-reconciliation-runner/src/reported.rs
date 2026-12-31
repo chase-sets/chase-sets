@@ -15,13 +15,15 @@ use serde_json::{Value, json};
 mod tests;
 
 const UNKNOWN_REFUND: &str = "unknown-refund-identity";
+/// The end of a dispute is on record and Stripe says another.
+pub const OUTCOME_CONFLICT: &str = "funding_dispute_outcome_conflict";
 
 /// A dispute as Stripe reports it.
 #[derive(Debug, Clone, Copy)]
 pub struct Dispute<'a> {
     pub id: Option<&'a str>,
-    /// `won` and `lost` end it. Everything else leaves it open.
-    pub lifecycle: &'a str,
+    /// `won` and `lost` end it. Everything else leaves it open. None if nobody can tell.
+    pub lifecycle: Option<&'a str>,
     /// In minor units, like the fee.
     pub amount: Option<i64>,
     pub fee: Option<i64>,
@@ -69,10 +71,12 @@ impl Funding {
 
     /// `disputeCommand` and `RecordDispute`. An end stands.
     pub fn disputed(&mut self, told: &Dispute<'_>, at: &str) -> Result<(), Wrong> {
-        let (Some(id), Some(amount), Some(fee)) = (told.id, told.amount, told.fee) else {
+        let (Some(id), Some(amount), Some(fee), Some(lifecycle)) =
+            (told.id, told.amount, told.fee, told.lifecycle)
+        else {
             return Err(Wrong::Rule("funding_dispute_evidence_incomplete"));
         };
-        let lifecycle = match told.lifecycle {
+        let lifecycle = match lifecycle {
             ended @ ("won" | "lost") => ended,
             _ => "opened",
         };
@@ -82,7 +86,7 @@ impl Funding {
         if prior == Some(lifecycle) || has_ended && lifecycle == "opened" {
             return Ok(());
         }
-        rule(!has_ended, "funding_dispute_outcome_conflict")?;
+        rule(!has_ended, OUTCOME_CONFLICT)?;
         let mut fact = self.fact(at)?;
         fact.extend(object(json!({
             "disputeId": id,

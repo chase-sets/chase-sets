@@ -12,7 +12,7 @@ fn paid() -> Funding {
 fn dispute<'a>(id: Option<&'a str>, lifecycle: &'static str) -> Dispute<'a> {
     Dispute {
         id,
-        lifecycle,
+        lifecycle: Some(lifecycle),
         amount: Some(2060),
         fee: Some(1500),
     }
@@ -80,6 +80,10 @@ fn a_dispute_without_its_terms_is_refused() {
             ..whole
         },
         Dispute { fee: None, ..whole },
+        Dispute {
+            lifecycle: None,
+            ..whole
+        },
     ] {
         let right = Err(Wrong::Rule("funding_dispute_evidence_incomplete"));
         assert_eq!(paid().disputed(&told, AT), right);
