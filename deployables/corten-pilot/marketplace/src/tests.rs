@@ -64,6 +64,8 @@ struct Stand {
     /// intent that prepared it.
     batches: Arc<Mutex<HashMap<String, (String, Value)>>>,
     printings: Printings,
+    /// How many more reads of a new item's supply find Marketplace behind it.
+    supply_behind: Arc<Mutex<usize>>,
 }
 
 /// What Discovery answers a page that asks which printings its items are.
@@ -17422,6 +17424,14 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
     let query = uri.query().unwrap_or_default();
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     match (method.as_str(), path) {
+        ("GET", SUPPLY) if waits_for(headers).is_some() && *stand.supply_behind.lock().unwrap() > 0 => {
+            *stand.supply_behind.lock().unwrap() -= 1;
+            Some(refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "projection_freshness_timeout",
+                "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
+            ))
+        }
         ("GET", SUPPLY) => {
             let items = match query.split('&').find_map(|p| p.strip_prefix("inventoryItemId=")) {
                 Some(id @ ("inv_late" | "inv_missing")) => vec![supply_item(id, "Late box", true)],
@@ -39128,8 +39138,51 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     }
     let (status, headers, _) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), "1"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], "/account/listings/new?inventoryItemId=inv_new&priceAmount=1.00");
+    assert_eq!(headers[header::LOCATION], "/account/listings/new?inventoryItemId=inv_new&priceAmount=1.00&quantityCap=1");
     assert_eq!((pilot.writes().len(), pilot.stand.listings.lock().unwrap().len()), (writes + 3, 1));
+}
+
+/// Adds a slab from its eBay listing while Marketplace is behind for `behind` reads of the new item: where
+/// the seller lands, how often the item was read, and the drafts sent.
+async fn add_slab_while_marketplace_is_behind(pilot: &Pilot, behind: usize) -> (String, usize, usize) {
+    *pilot.stand.supply_behind.lock().unwrap() = behind;
+    let check = "/account/channels/ebay/ebay_slabs/listings";
+    let (_, _, html) = pilot.send(get(check, Some("slab_lister"))).await;
+    let links = slab_links(&html);
+    let form = format!(
+        "inventoryMutationAttemptId={}&{}&catalogItemId=cat_slab&option.dim_form=slab&option.dim_company=psa\
+         &option.dim_grade=mint&storageLocationId=loc_main",
+        new_attempt(),
+        links[0].split_once('?').unwrap().1,
+    );
+    let (status, headers, html) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let read = format!("{SUPPLY}?inventoryItemId=inv_new&limit=1&offset=0");
+    let reads = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == read).count();
+    (headers[header::LOCATION].to_str().unwrap().to_owned(), reads, create_calls(pilot))
+}
+
+#[tokio::test]
+async fn a_slab_gets_its_draft_once_marketplace_has_caught_up_with_it() {
+    let pilot = Pilot::new().await;
+    let (to, reads, drafts) = add_slab_while_marketplace_is_behind(&pilot, 2).await;
+    assert!(to.contains("/account/channels/ebay/ebay_slabs/listings?added=14800123&afterWrite="), "{to}");
+    assert_eq!((reads, drafts), (3, 1), "asked again until it has the item, then one draft");
+    assert_eq!(pilot.stand.listings.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_slab_marketplace_never_catches_up_with_goes_to_create_listing_with_what_is_known() {
+    let pilot = Pilot::new().await;
+    let (to, reads, drafts) = add_slab_while_marketplace_is_behind(&pilot, usize::MAX).await;
+    assert_eq!(to, "/account/listings/new?inventoryItemId=inv_new&priceAmount=45.00&quantityCap=1");
+    assert_eq!((reads, drafts), (4, 0), "it gives up, and no draft was sent");
+    // The page it lands on keeps the price and the quantity.
+    *pilot.stand.supply_behind.lock().unwrap() = 0;
+    let (status, _, html) = pilot.send(get(&to, Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(control(&html, "quantityCap").contains(r#" value="1""#), "{html}");
+    assert!(control(&html, "priceAmount").contains(r#" value="45.00""#), "{html}");
 }
 
 #[tokio::test]
