@@ -9754,7 +9754,7 @@ export const englishTranslations = {
   "notifications.intents.orderCancelled.title": "Order {orderReference} cancelled",
   "notifications.intents.paymentDispute.inquiry.body": "You can still ship the order. The bank's question doesn't take any money from your balance. We'll tell you if it becomes a dispute.",
   "notifications.intents.paymentDispute.inquiry.title": "The bank asked about the payment for order {orderReference}",
-  "notifications.intents.paymentDispute.inquiryClosed.body": "It ended without a dispute. Nothing was taken from your balance for it.",
+  "notifications.intents.paymentDispute.inquiryClosed.body": "The bank's question ended without a dispute. Nothing was taken from your balance for it.",
   "notifications.intents.paymentDispute.inquiryClosed.title": "The bank closed its question about order {orderReference}",
   "notifications.intents.paymentDispute.lost.body": "The bank returned the money to the buyer, so it stays out of your balance. If you haven't shipped the order, don't ship it.",
   "notifications.intents.paymentDispute.lost.title": "Payment dispute on order {orderReference} was lost",

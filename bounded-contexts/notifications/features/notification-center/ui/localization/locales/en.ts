@@ -66,7 +66,7 @@ export const notificationCenterEnglishTranslations = {
   "notifications.intents.paymentDispute.inquiryClosed.title":
     "The bank closed its question about order {orderReference}",
   "notifications.intents.paymentDispute.inquiryClosed.body":
-    "It ended without a dispute. Nothing was taken from your balance for it.",
+    "The bank's question ended without a dispute. Nothing was taken from your balance for it.",
   "notifications.intents.paymentDispute.opened.title": "Payment dispute on order {orderReference}",
   "notifications.intents.paymentDispute.opened.body":
     "The buyer's bank disputed the payment, so the money is out of your balance for now. If you haven't shipped the order, don't ship it until the dispute has ended. We'll tell you when it has ended.",
