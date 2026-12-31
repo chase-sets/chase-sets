@@ -517,6 +517,10 @@ export const doksStagingNativeProjectionGroups = [
   // The stock an order asks for, and Pricing's own copy of the platform policies.
   "order-reserve",
   "policy-pricing",
+  // The typed quantity a channel sale takes, the postage of labels, and what became of the reports on feedback cases.
+  "channel-sold",
+  "label-postage",
+  "case-delivery",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [

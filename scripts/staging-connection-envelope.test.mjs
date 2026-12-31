@@ -512,7 +512,7 @@ describe("staging aggregate direct backend envelope", () => {
         "magic-link-email",
         "refund-basis,cancel-refund,support-refund,hold-release,payment-source,funding-source",
         "coverage-reserve,coverage-recover,sold-quantity,quantity-claims",
-        "desired-state,order-reserve,policy-pricing",
+        "desired-state,order-reserve,policy-pricing,channel-sold,label-postage,case-delivery",
       ].join(","),
     );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
