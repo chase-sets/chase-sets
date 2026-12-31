@@ -21,7 +21,7 @@ import { runtimeSecretEnv } from "./apply-runtime-secret.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
-import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { GIT_LISTING_MAX_BUFFER, gitListingOptions } from "./lib/git-listing.mjs";
 import { JOB_DELETE_SECONDS, JOB_WAIT_SECONDS } from "./staging-scenario-seed-cleanup.mjs";
 import { classifyPlatformDeployRun, parsePlatformDeployIncidentOptions } from "./platform-deploy-incident.mjs";
 import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
@@ -3459,7 +3459,11 @@ describe("DigitalOcean platform configuration", () => {
     };
     // The preview cleanup worker refuses a matrix.checkout_ref other than its own commit.
     const ownCommitRefs = [undefined, "${{ github.sha }}", "${{ matrix.checkout_ref }}"];
-    const files = execFileSync("git", ["ls-files", "--", ".github/workflows", ".github/actions"], { encoding: "utf8" });
+    const files = execFileSync(
+      "git",
+      ["ls-files", "--", ".github/workflows", ".github/actions"],
+      gitListingOptions({ encoding: "utf8" }),
+    );
     let mentions = 0;
     let inits = 0;
     for (const file of files.split("\n").filter((path) => /\.ya?ml$/.test(path))) {
