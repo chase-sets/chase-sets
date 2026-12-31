@@ -5,9 +5,11 @@ edition = "2024"
 publish = false
 
 [dependencies]
-chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts", features = ["reports"] }
 chase-sets-commercial-terms-public-fee-windows = { path = "../../../../../commercial-terms/support/runtime-support/native-public-fee-windows" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-payments-payment-outcome-runner = { path = "../payment-reconciliation-runner" }
+chase-sets-payments-refund-effect-runner = { path = "../../../refunds/integrations/refund-effect-runner" }
 chase-sets-payments-wallet-funding-runner = { path = "../../../wallet-funding/read-model/wallet-funding-runner" }
 chase-sets-marketplace-public-gallery = { path = "../../../../../marketplace/features/listings/domain/native-public-gallery" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }

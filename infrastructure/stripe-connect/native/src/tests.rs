@@ -8,6 +8,7 @@ use tokio::{
 
 mod creation;
 mod disputes;
+mod events;
 mod payouts;
 mod refunds;
 mod standing;
@@ -217,6 +218,7 @@ async fn an_account_is_read_by_the_interface_it_was_created_with() {
                 base: stripe.base.clone(),
                 key: stripe.key.clone(),
                 accounts: AccountsApi::default(),
+                payments: None,
                 connect: None,
             }
             .with_accounts(accounts);

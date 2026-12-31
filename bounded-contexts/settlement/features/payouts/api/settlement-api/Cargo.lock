@@ -126,11 +126,13 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
+ "opentelemetry",
  "ryu-js",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

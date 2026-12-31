@@ -118,6 +118,8 @@ export async function startStripe(): Promise<StripeStandIns> {
       NATIVE_STRIPE_SECRET_KEY: keys.secret,
       NATIVE_STRIPE_API_BASE_URL: both.native.url,
       STRIPE_PUBLISHABLE_KEY: keys.publishable,
+      STRIPE_WEBHOOK_SECRET: keys.webhook,
+      STRIPE_WEBHOOK_SECRET_PREVIOUS: keys.webhookBefore,
       STRIPE_CONNECT_WEBHOOK_SECRET: keys.webhook,
       STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS: keys.webhookBefore,
     },

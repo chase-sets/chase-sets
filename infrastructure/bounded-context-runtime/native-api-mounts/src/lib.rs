@@ -20,6 +20,7 @@ mod page;
 pub mod product_selection;
 mod query;
 mod reaction;
+pub mod reports;
 mod route_waits;
 pub mod rows;
 

@@ -1,6 +1,7 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import type { PlatformApiContextName } from "../../src/config";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { sides, type Side } from "./databases";
@@ -65,13 +66,18 @@ async function has(bench: Bench, wallet: Row = {}, readiness: Row = {}) {
 }
 
 /** Stores events at the end of a stream, on both sides. */
-export async function tell(bench: Bench, streamId: string, events: readonly (readonly [string, JsonObject])[]) {
+export async function tell(
+  bench: Bench,
+  streamId: string,
+  events: readonly (readonly [string, JsonObject])[],
+  of: PlatformApiContextName = "settlement",
+) {
   const context = {
     tenantId: "tnt_identity",
     audit: { performedByUserId: id("usr", 9), forAccountId: account },
   } as unknown as EventStoreContext;
   for (const side of sides) {
-    const db = on(bench, side);
+    const db = bench.databases.on(side, of);
     const { rows } = await db.query<{ version: number }>(
       "SELECT count(*)::int AS version FROM event_store_events WHERE stream_id = $1",
       [streamId],
@@ -344,7 +350,14 @@ export async function reasons(bench: Bench) {
   bench.compare.note("a sale on hold", unavailable_reasons.includes("support-hold-active") ? null : "is not said");
 }
 
-export const bank = { id: "ba_1", object: "bank_account", country: "US", currency: "usd", last4: "6789", status: "new" };
+export const bank = {
+  id: "ba_1",
+  object: "bank_account",
+  country: "US",
+  currency: "usd",
+  last4: "6789",
+  status: "new",
+};
 const active = { stripe_transfers: { status: "active" }, payouts: { status: "active" } };
 const recipient = (stripe_balance: Row) => ({ recipient: { capabilities: { stripe_balance } } });
 

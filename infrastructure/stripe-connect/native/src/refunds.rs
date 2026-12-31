@@ -1,7 +1,7 @@
 //! What `createStripePaymentProcessorGateway` asks Stripe about the refunds of a payment, and
 //! how it has Stripe make one. Nothing is asked twice: what came of a request whose answer
 //! did not come is the caller's to look up.
-use super::{Error, LIMIT, Stripe, payments::text, whole};
+use super::{Error, LIMIT, Stripe, creation::named, payments::text, whole};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -18,8 +18,7 @@ pub struct NewRefund<'a> {
     pub intent: &'a str,
     pub payment_id: &'a str,
     pub refund_id: &'a str,
-    /// The orders it is for, joined by commas.
-    pub order_ids: &'a str,
+    pub order_ids: &'a [&'a str],
     /// In minor units.
     pub amount: i64,
     pub reason: &'a str,
@@ -165,15 +164,17 @@ impl Stripe {
     /// Asks for a refund.
     pub async fn refund(&self, refund: &NewRefund<'_>) -> Result<Made, NotMade> {
         let amount = refund.amount.to_string();
+        let (orders, is_whole) = named(refund.order_ids);
         let mut form = vec![
             ("payment_intent", refund.intent),
             ("amount", &amount),
             ("reason", "requested_by_customer"),
             ("metadata[payment_id]", refund.payment_id),
             ("metadata[refund_id]", refund.refund_id),
-            ("metadata[order_ids]", refund.order_ids),
-            ("metadata[refund_reason]", refund.reason),
+            ("metadata[order_ids]", &orders),
         ];
+        form.extend((!is_whole).then_some(("metadata[order_ids_truncated]", "true")));
+        form.push(("metadata[refund_reason]", refund.reason));
         form.extend(refund.purpose.map(|purpose| ("metadata[purpose]", purpose)));
         let request = self.writing(&["refunds"]).map_err(NotMade::Unsure)?;
         let request = request

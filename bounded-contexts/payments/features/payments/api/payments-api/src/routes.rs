@@ -7,12 +7,13 @@ use crate::{
     chosen, fees, funding,
     methods::{self, View},
     orders, payments,
+    webhook::{self, Ear},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit, Mount,
     Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -41,6 +42,10 @@ pub const ASKED_OF_STRIPE: Relayed = Relayed {
     path: PAYMENT,
     asked: Some(Asked::Query("readProcessorStatus", "1")),
 };
+
+/// Where Stripe reports payments and saved payment methods. The host leaves it to the TypeScript API unless it was
+/// also told how those reports are signed ([`Stripe::hearing_payments`]).
+pub const WEBHOOK: &str = "/api/payments/provider/webhooks";
 
 /// Whether an account can add to its balance now.
 pub(crate) const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
@@ -129,6 +134,16 @@ pub static CONTEXT: Context = Context {
                 refusals: REFUSALS,
                 waits: Waits::None,
             },
+            Rule {
+                method: Method::POST,
+                path: WEBHOOK,
+                access: Access::Open,
+                refusals: Refusals {
+                    signed_out: None,
+                    forbidden: None,
+                },
+                waits: Waits::None,
+            },
         ],
         relayed: &[
             ASKED_OF_STRIPE,
@@ -181,6 +196,22 @@ pub static CONTEXT: Context = Context {
             name: PROFILE,
             is_needed: false,
         },
+        Setting {
+            name: "CHASE_SETS_RATE_LIMITS_DISABLED",
+            is_needed: false,
+        },
+        Setting {
+            name: "CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_MAX",
+            is_needed: false,
+        },
+        Setting {
+            name: "CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_WINDOW_MS",
+            is_needed: false,
+        },
+        Setting {
+            name: "CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_DISABLED",
+            is_needed: false,
+        },
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -191,6 +222,7 @@ struct Routes {
     settlement: Pool,
     photos: Option<Base>,
     publishable_key: Option<String>,
+    declines: Limit,
 }
 
 impl Routes {
@@ -201,6 +233,8 @@ impl Routes {
             settlement: hosted.database(SETTLEMENT),
             photos: Base::configured(|name| hosted.setting(name)),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
+            declines: webhook::declines::USUAL
+                .configured(webhook::declines::KEY, |name| hosted.setting(name)),
         }
     }
 }
@@ -220,12 +254,36 @@ impl Answers for Routes {
             if rule.path == DEFAULT {
                 return chosen::choose(&self.payments, call, acting.as_ref()).await;
             }
+            if rule.path == WEBHOOK {
+                return self.hear(call).await;
+            }
             self.handle(rule, call).await
         })
     }
 }
 
 impl Routes {
+    /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
+    async fn hear(&self, call: Call) -> Result<Answer, Failed> {
+        changes_only_databases();
+        let signature = call.header("stripe-signature");
+        let body = match call.body.read().await {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        let stripe = stripe()?;
+        let secrets = stripe
+            .payments()
+            .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
+        let ear = Ear {
+            db: &self.payments,
+            stripe,
+            declines: self.declines,
+            commits: &call.commits,
+        };
+        Ok(ear.hear(secrets, &body, signature.as_deref()).await)
+    }
+
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.payments;
         let account = &call.signed_in()?.account_id;

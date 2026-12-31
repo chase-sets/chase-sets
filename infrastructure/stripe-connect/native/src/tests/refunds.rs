@@ -9,7 +9,7 @@ fn wanted() -> NewRefund<'static> {
         intent: "pi_1",
         payment_id: "wfp_1",
         refund_id: "wfr_1",
-        order_ids: "",
+        order_ids: &[],
         amount: 550,
         reason: "Wallet Funding Refund",
         purpose: Some("wallet-funding"),
@@ -309,7 +309,7 @@ async fn an_order_s_refund_carries_its_orders_and_says_why_it_failed() {
     let wanted = NewRefund {
         payment_id: "pay_1",
         refund_id: "ref_1",
-        order_ids: "ord_1,ord_2",
+        order_ids: &["ord_1", "ord_2"],
         reason: "Refund",
         purpose: None,
         idempotency_key: "payments:refund:ref_1",
@@ -331,6 +331,22 @@ async fn an_order_s_refund_carries_its_orders_and_says_why_it_failed() {
         let end = "&metadata%5Border_ids%5D=ord_1%2Cord_2&metadata%5Brefund_reason%5D=Refund";
         assert!(requests[0].ends_with(end), "{}", requests[0]);
     }
+
+    // Stripe keeps a value of 500 characters at most. Orders whose ids do not fit are left out, and it is told so.
+    let ids: Vec<String> = (0..20).map(|at| format!("ord_{at:030}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let many = NewRefund {
+        order_ids: &ids,
+        ..wanted
+    };
+    let ask = async |s: &Stripe| s.refund(&many).await;
+    let (_, requests) = asking(&[answer("succeeded", json!(null))], ask).await;
+    let end = format!(
+        "&metadata%5Border_ids%5D={}&metadata%5Border_ids_truncated%5D=true\
+         &metadata%5Brefund_reason%5D=Refund",
+        ids[..14].join("%2C")
+    );
+    assert!(requests[0].ends_with(&end), "{}", requests[0]);
 }
 
 #[tokio::test]

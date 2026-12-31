@@ -12,6 +12,13 @@ const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
+const INTENTS: &str = include_str!("../../webhook-intent-lookup.ts");
+const ERRORS: &str = include_str!("../../webhook-errors.ts");
+const EFFECTS: &str = include_str!("../../webhook-effects.ts");
+const RECOVERY: &str = include_str!("../../creation-recovery.ts");
+const DECLINES: &str = include_str!("../../card-decline-store.ts");
+const INBOX: &str =
+    include_str!("../../../../../../../infrastructure/provider-webhook-inbox/index.ts");
 const DEFERRED: &str = include_str!("../../../domain/deferred-checkout-payment.ts");
 const STRIPE: &str = include_str!("../../../../../../../infrastructure/stripe-payments/index.ts");
 const FEES: &str = include_str!("../../marketplace-checkout-fee-policy.ts");
@@ -20,6 +27,9 @@ const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ORDER_QUERIES: &str =
     include_str!("../../../integrations/order-input/order-input-queries.ts");
+const RETRY: &str = include_str!("../../../../refunds/integrations/refund-effect-retry.ts");
+const REFUNDS: &str = include_str!("../../../../refunds/api/runtime.ts");
+const CONTRACT: &str = include_str!("../../../../../../../contracts/payment-processing/index.ts");
 const FUNDING_ROUTES: &str = include_str!("../../../../wallet-funding/api/route.ts");
 const FUNDING_VIEW: &str = include_str!("../../../../wallet-funding/api/account-view.ts");
 const FUNDING_RUNTIME: &str = include_str!("../../../../wallet-funding/api/runtime.ts");
@@ -65,6 +75,366 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ROUTES,
+            "function providerWebhookFailureResponse(",
+            "\n}\n",
+            0xec5e_84bf_3386_b3b1,
+        ),
+        (
+            ROUTES,
+            "export function createPaymentProcessorWebhookRoutes(",
+            "\n}\n",
+            0x8fe6_1330_e06e_974e,
+        ),
+        (
+            RUNTIME,
+            "    async processWebhook(params, context) {",
+            "\n    },\n",
+            0xd7a2_4728_fde5_be27,
+        ),
+        (
+            RUNTIME,
+            "const attachingWebhookOutcomes",
+            "\n};\n",
+            0x9e09_7abc_ef46_3fc8,
+        ),
+        (
+            INTENTS,
+            "export const webhookKindsNamedByIntent",
+            "\n]);\n",
+            0xc1c8_49be_6be1_376d,
+        ),
+        (
+            INTENTS,
+            "export async function lookUpNamedIntent(",
+            "\n}\n",
+            0xbbde_4ccc_c7d9_4618,
+        ),
+        (
+            QUERIES,
+            "export async function listRecordedProviderEvents(",
+            "\n}\n",
+            0xb049_612e_3f06_075e,
+        ),
+        (
+            STRIPE,
+            "function methodToSave(",
+            "\n}\n",
+            0xe56f_6676_1bd2_8e26,
+        ),
+        (
+            STRIPE,
+            "function setupFinished(",
+            "\n}\n",
+            0xcda4_34da_c8e5_b8d8,
+        ),
+        (
+            RUNTIME,
+            "async function holdOrdersAgain(",
+            "\n}\n",
+            0x5f15_e369_b9b0_4737,
+        ),
+        (
+            RUNTIME,
+            "function savedInstrumentIdForProviderReference(",
+            "\n}\n",
+            0xcde7_0c6a_6163_ca4b,
+        ),
+        (
+            RUNTIME,
+            "async function persistProcessorSavedPaymentMethod(",
+            "\n}\n",
+            0x1131_bb6e_1809_ecdd,
+        ),
+        (
+            TRANSACTION,
+            "function transactionLock(",
+            "\n}\n",
+            0x2b34_29d6_8f42_d2df,
+        ),
+        (
+            TRANSACTION,
+            "export function createPaymentWebhookRunner(",
+            "\n}\n",
+            0x1318_724f_810d_bf42,
+        ),
+        (
+            ERRORS,
+            "export class PaymentWebhookInvariant",
+            "",
+            0x4afe_906c_d52d_f730,
+        ),
+        (
+            EFFECTS,
+            "export async function tryWebhookProviderOperation(",
+            "\n}\n",
+            0x6ae5_7d3e_695b_dafe,
+        ),
+        (
+            RECOVERY,
+            "const SAVE_PAYMENT_CONSENT_TEXT",
+            "\n\n",
+            0xf39e_1b9e_fd68_9cb8,
+        ),
+        (
+            RECOVERY,
+            "function correlatedOutcome(",
+            "\n}\n",
+            0x3a7f_e519_dd4d_706e,
+        ),
+        (
+            RECOVERY,
+            "export async function attachPaymentCreation(",
+            "\n}\n",
+            0xfaed_4b5f_c868_2060,
+        ),
+        (
+            DECLINES,
+            "export const cardDeclineSurface",
+            "",
+            0xea28_08fb_14a7_527a,
+        ),
+        (
+            INBOX,
+            "export async function recordProviderWebhookEvent(",
+            "\n}\n",
+            0x494b_7366_131b_df02,
+        ),
+        (
+            RUNTIME,
+            "function fraudRefundId(",
+            "\n}\n",
+            0xf35e_1dc0_239b_efbc,
+        ),
+        (
+            EFFECTS,
+            "export const fraudRefundOperationKey",
+            "\n",
+            0xb2e6_847c_ba73_20c0,
+        ),
+        (
+            EFFECTS,
+            "export async function submitWebhookProviderOperation(",
+            "\n}\n",
+            0x072a_c172_789e_ed62,
+        ),
+        (
+            RETRY,
+            "export async function recordRefundEffectAtProcessor(",
+            "\n}\n",
+            0xfd5c_7093_f54e_b8ce,
+        ),
+        (
+            RETRY,
+            "export async function parkRefundEffectFailedAtProcessor(",
+            "\n}\n",
+            0x2e73_27d7_6eab_d167,
+        ),
+        (
+            RETRY,
+            "export function refundFailedAtProcessorReason(",
+            "\n}\n",
+            0x74d0_c55f_a485_c2a6,
+        ),
+        (
+            RETRY,
+            "export async function refundFailedAtProcessor(",
+            "\n}\n",
+            0x42ed_1200_08fb_09a1,
+        ),
+        (
+            REFUNDS,
+            "export async function prepareRefund(",
+            "\n}\n",
+            0x5bc1_4c9b_e853_d737,
+        ),
+        (
+            REFUNDS,
+            "export async function requestedRefundProcessorAmount(",
+            "\n}\n",
+            0xbb8a_241b_891d_937e,
+        ),
+        (
+            CONTRACT,
+            "export function processorRefundUpdate(",
+            "export type",
+            0x9a95_8959_31bd_11af,
+        ),
+        (
+            QUERIES,
+            "export async function getPaymentProviderOperationStatus(",
+            "\n}\n",
+            0x3ee8_84c6_2056_8e84,
+        ),
+        (
+            QUERIES,
+            "export async function getRefundEffectOperation(",
+            "\n}\n",
+            0xb3c6_0913_0069_3a34,
+        ),
+        (
+            QUERIES,
+            "export async function parkSubmittedRefundEffectOperation(",
+            "\n}\n",
+            0xb3fb_a002_4f56_abad,
+        ),
+        (
+            QUERIES,
+            "export async function completeRefundEffectOperation(",
+            "\n}\n",
+            0xd142_064c_3a97_0b06,
+        ),
+        (
+            QUERIES,
+            "export async function recordPaymentReconciliationRun(",
+            "\n}\n",
+            0xd0a3_824b_4e02_c686,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentEarlyFraudWarning\": {",
+            "\n    case ",
+            0x5d79_606d_6879_2f82,
+        ),
+        (
+            QUERIES,
+            "export async function findPaymentIdByProcessorReference(",
+            "\n}\n",
+            0xdc87_5512_87f7_3c01,
+        ),
+        (
+            QUERIES,
+            "export async function listPaymentIdsForOrderDeadline(",
+            "\n}\n",
+            0x8e40_bb29_a206_1965,
+        ),
+        (
+            QUERIES,
+            "export async function markPaymentCreationReservationInactive(",
+            "\n}\n",
+            0x189c_be89_e903_2b5f,
+        ),
+        (
+            QUERIES,
+            "export async function restorePaymentCreationReservation(",
+            "\n}\n",
+            0x70f9_d5b7_d1d9_a3b8,
+        ),
+        (
+            QUERIES,
+            "export async function getProviderCustomer(",
+            "\n}\n",
+            0xcd41_d791_ce5c_3b2e,
+        ),
+        (
+            QUERIES,
+            "export async function getSavedCheckoutInstrumentByProviderReference(",
+            "\n}\n",
+            0x97f5_5fe1_40dd_0517,
+        ),
+        (
+            QUERIES,
+            "export async function getRevokedAgentGrant(",
+            "\n}\n",
+            0x30a6_ab37_7dc9_2176,
+        ),
+        (
+            QUERIES,
+            "export async function upsertSavedCheckoutInstrument(",
+            "\n}\n",
+            0x3e3d_cdd4_0cfc_2d2e,
+        ),
+        (
+            QUERIES,
+            "export async function markSavedCheckoutInstrumentRemoved(",
+            "\n}\n",
+            0x2378_cef0_100d_389c,
+        ),
+        (
+            QUERIES,
+            "export async function getSavedCheckoutSetupSessionByProcessorReference(",
+            "\n}\n",
+            0x37f0_1bf6_bae6_733b,
+        ),
+        (
+            QUERIES,
+            "export async function completeSavedCheckoutSetupSession(",
+            "\n}\n",
+            0xacb0_3055_8f73_8cd0,
+        ),
+        (
+            QUERIES,
+            "export async function recordPaymentProviderIdempotencyKey(",
+            "\n}\n",
+            0xa0a6_3337_5dba_27c8,
+        ),
+        (
+            QUERIES,
+            "export async function enqueueWebhookProviderOperation(",
+            "\n}\n",
+            0x1700_6530_c181_d3fa,
+        ),
+        (
+            QUERIES,
+            "export async function listPaymentProviderOperationsNeedingReconciliation(",
+            "\n}\n",
+            0x050e_6330_d1f1_60d0,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentDispute\": {",
+            "\n    case \"",
+            0x18f5_c56d_fb91_59aa,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentFraudReviewOpened\": {",
+            "\n    case \"",
+            0xf2f9_ec5a_8c1d_414f,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentFraudReviewClosed\": {",
+            "\n    case \"",
+            0x7d46_5223_3f43_529c,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentLiabilityShiftOutcome\": {",
+            "\n    default:",
+            0xad0a_2669_9b6d_60ab,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentAuthorization\":",
+            "\n    case \"",
+            0x0abb_c8db_5e3f_5cf1,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentCapture\": {",
+            "\n    case \"",
+            0x6131_dbd8_6a24_ae17,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentFailure\":",
+            "\n    case \"",
+            0xa483_1965_fa0b_7800,
+        ),
+        (
+            DOMAIN,
+            "    case \"CancelPayment\":",
+            "\n    case \"",
+            0x6828_350c_28cb_d5c6,
+        ),
+        (
+            FUNDING_QUERIES,
+            "export async function fundingIdForProcessorReference(",
+            "\n}\n",
+            0x2b1c_9a84_b0bb_d3f5,
+        ),
         (
             ROUTES,
             "function paymentAccessDecision(",
@@ -722,8 +1092,12 @@ fn a_checkout_is_refused_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The changes of these routes that are made here. Every other one asks the payment provider, or may.
-const CHANGES: [&str; 1] = ["POST /api/marketplace/account/payment-methods/{instrumentId}/default"];
+/// The changes of these routes that are made here, and what the payment provider reports. Every other one asks the
+/// provider, or may.
+const CHANGES: [&str; 2] = [
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
+    "POST /api/payments/provider/webhooks",
+];
 
 #[test]
 fn the_changes_here_are_the_ones_that_ask_no_provider() {

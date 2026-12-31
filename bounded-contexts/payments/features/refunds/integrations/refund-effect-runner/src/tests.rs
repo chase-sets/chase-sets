@@ -184,7 +184,7 @@ fn a_refund_wholly_from_wallet_balance_is_recorded_as_done() {
         "20.00"
     );
     let done = Completed {
-        refund: "rfd_1",
+        refund: Some("rfd_1"),
         orders: &ids,
         cents: 2000,
         credit: 2000,
@@ -321,6 +321,60 @@ fn what_the_bank_did_not_give_back_is_left_of_a_payment() {
     ] {
         assert_eq!(paid(created(), reports).not_returned(), left);
     }
+}
+
+#[test]
+fn a_refund_nobody_asked_for_here_is_recorded_once_by_its_reference() {
+    let mut payment = paid(created(), []);
+    let ids = orders(&["ord_1", "ord_2"]);
+    let done = Completed {
+        refund: None,
+        orders: &ids,
+        cents: 2500,
+        credit: 0,
+        reference: "re_1",
+        status: "succeeded",
+        at: AT,
+    };
+    assert_eq!((payment.left(), payment.returned_by_processor()), (3000, 0));
+    let refunded = payment.refund(done).unwrap();
+    let fact = next(&mut payment, refunded);
+    assert_eq!(fact["refundId"], Value::Null);
+    assert_eq!(
+        fact["orderRefundAmounts"],
+        json!([
+            { "orderId": "ord_1", "amount": "20.00" },
+            { "orderId": "ord_2", "amount": "5.00" },
+        ])
+    );
+    assert_eq!(
+        (payment.left(), payment.returned_by_processor()),
+        (500, 2500)
+    );
+    assert!(payment.is_issued_as("re_1") && !payment.is_issued_as("re_2"));
+    assert_eq!(payment.refund(done), Ok(None));
+    // Another one that nobody asked for is not the same one.
+    let rest = Completed {
+        reference: "re_2",
+        cents: 500,
+        ..done
+    };
+    let spent = Completed {
+        orders: &ids[..1],
+        ..rest
+    };
+    assert_eq!(
+        refused(payment.refund(spent)),
+        "Refund amount cannot exceed the remaining refundable order amount."
+    );
+    // An order that has nothing left takes no part of it.
+    let refunded = payment.refund(rest).unwrap();
+    let fact = next(&mut payment, refunded);
+    assert_eq!(
+        fact["orderRefundAmounts"],
+        json!([{ "orderId": "ord_2", "amount": "5.00" }])
+    );
+    assert_eq!(payment.status, Status::Refunded);
 }
 
 #[test]

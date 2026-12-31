@@ -1,10 +1,11 @@
 # Payments API
 
-Twelve reads of what an account pays and one change, under `/api/marketplace/account`, for the
+Twelve reads of what an account pays and one change, under `/api/marketplace/account`, and
+[what Stripe reports](#what-stripe-reports) of payments, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same
 tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with
-`payments:writes` leaves the change to the TypeScript API. Only one read
+`payments:writes` leaves the change and the reports to the TypeScript API. Only one read
 [asks Stripe](#what-asks-stripe), and only on a host that has a key for it.
 
 | Route | Handler |
@@ -22,9 +23,11 @@ tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_E
 | `GET /account/wallet-fundings` | `funding.rs` |
 | `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
 | `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
+| `POST /api/payments/provider/webhooks` | `webhook.rs` |
 
 The host relays the rest: every other write, a payment read with `readProcessorStatus=1` unless the host has
-a key for Stripe, and `wallet-fundings/availability`, which needs settings this host is not given.
+a key for Stripe, `wallet-fundings/availability`, which needs settings this host is not given, and
+[some of what Stripe reports](#what-stripe-reports).
 
 ## Who may read what
 
@@ -73,10 +76,68 @@ says which keys it takes.
    small deposits that confirm a bank account. Deposits that arrive after the year 9999 count as nothing said.
 5. Nothing is stored, and no database connection is held while Stripe is asked.
 
+## What Stripe reports
+
+The host takes reports in only with a key for Stripe and with the secret of the endpoint, `STRIPE_WEBHOOK_SECRET`.
+Without either it leaves every report to the TypeScript API.
+
+1. A report counts only when it is signed with the secret, or with one of those before it, within 5 minutes of
+   now. Otherwise it is 400 `provider_webhook_signature_invalid` with the reason, and nothing is looked at.
+2. Stripe sends a report again until it is answered with 200. What will never be taken in is 200 with `ignored`:
+   another kind of event, or a capture of a payment that was canceled here. What cannot be done now is 400
+   `provider_webhook_handler_failure`, for a payment nobody knows yet and a failing database alike. No answer and no
+   log has Stripe's words, a card's or a customer's name there.
+3. Reports of money that is added to a balance are left to the TypeScript API, and nothing of them is stored here.
+   Whether money is for a balance is looked up first. Where only Stripe knows, it is asked for the payment intent
+   (item 8), and the report is left then. One that gets its name in between is 400, and is left when it comes again.
+   JSON that cannot be held here, such as half a character, is left to it as well.
+4. Stripe is asked for what a report does not say, such as who bears a charge, which method was saved or whose a
+   payment intent is (item 8), before anything is locked and while no database connection is held.
+5. An event is remembered by its id in the transaction of everything it changes. So it changes that once, at however
+   many hosts it arrives. One that comes again is 200 with `inbox-conflict`.
+6. The transaction holds a lock on what the report is about, then on the payment, then on the account. Everybody who
+   changes a payment or an account's methods takes the same ones. The payment is decided from its own events, and the append names the
+   version that was read.
+7. A payment that was recorded before Stripe was asked for it learns from the first report what Stripe made, if the
+   report names the payment and is of the kind that was asked for. After that only reports of the same reference count.
+8. Refunds, disputes, reviews and warnings of a fraud name a payment intent alone, also for a payment that is known by its
+   Checkout Session.
+   1. When none but Stripe can tell whose the intent is, it is asked. A refund of ours always names its payment.
+   2. When the payment has a session, Stripe is asked for the intent of that session. If it names none, the report is 400.
+   3. An intent that is not the payment's own changes nothing. That is 200 with `ignored` and the
+      `failure_class` `handler-failure`, and is logged as `payment_webhook_reference_mismatch`.
+   4. While the payment is still being made, the report is 400.
+   5. What Stripe says of a session counts only while the payment still has that session once it is locked. Otherwise
+      the report is 400, and is asked for anew when it comes again.
+   6. Nothing is asked for an event that is in the inbox already.
+9. A payment that failed can still be paid, unless another payment for one of its orders may collect, wallet credit
+   was used for it, or some of the money went back already.
+10. A dispute, a review and who bears a charge are stored once for each time Stripe tells something else of them. A
+   warning of a fraud is stored once.
+11. A saved method is kept with what its buyer agreed to, and others are told of all the account's methods in the
+    same transaction. For an agent whose grant was revoked it is stored as removed. Stripe is then asked to detach it,
+    once that is on record and under one key for good. When that fails, the reconciliation of payments does it.
+12. A refund that was paid out is recorded with its request and with its payment in one transaction. It counts only
+    when Stripe gave back what was asked for: all of it, or all but the part that goes back to a balance. Whatever
+    else names a request of ours is `ignored`. A total that does not add up yet, and a request that is not here yet, are
+    400.
+13. A refund that Stripe took and then did not make stays reserved and is set aside for an operator, with a record in
+    `payments_reconciliation_runs`. While it is not known what Stripe made of the request, the report is 400.
+14. When Stripe warns of a fraud and the charge is not in dispute, all that is left of the payment is given back. That
+    is reserved with the warning, and Stripe is then asked for it once, under the refund's key. When that fails, the
+    reconciliation of payments asks again with the same key. While a dispute is open that this payment's page does not
+    show yet, the report is 400. After one that was lost nothing is given back, and an operator is told in
+    `payments_reconciliation_runs` when the bank took only a part.
+15. A declined card is counted by a digest of Stripe's print of it, once for each event, in a transaction of its own.
+    More than the limit is logged (`rate-limit.exceeded`) without the card, and refuses nothing.
+
 ## Settings
-1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The
-   webhook secrets stay with the TypeScript API, and [What asks Stripe](#what-asks-stripe) names the secret key.
-2. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
+1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public.
+   [What asks Stripe](#what-asks-stripe) and [What Stripe reports](#what-stripe-reports) name the secrets.
+2. `CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_MAX` and `_WINDOW_MS`: how often a card may be declined,
+   and in how long, before that is logged: 5 times in an hour. `_DISABLED`, or `CHASE_SETS_RATE_LIMITS_DISABLED`
+   for every limit, stops the counting.
+3. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
 
@@ -99,6 +160,17 @@ For the change it needs besides:
    `payments_saved_checkout_instrument_audit`.
 2. `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
+
+For what Stripe reports it needs besides:
+
+1. `SELECT` and `INSERT` on `payments_provider_webhook_events` and `payments_card_decline_events`, and those with
+   `UPDATE` and `DELETE` on `payments_card_decline_counters`.
+2. `SELECT`, `INSERT` and `UPDATE` on `payments_provider_idempotency_keys`, `payments_provider_operations`,
+   `payments_saved_checkout_instruments` and `payments_work_claims`.
+3. `SELECT` and `UPDATE` on `payments_payment_creation_reservations` and `payments_saved_checkout_setup_sessions`.
+4. `SELECT` on `payments_payment_orders`, `payments_provider_customers` and `payments_revoked_agent_grants`.
+5. `SELECT` and `UPDATE` on `payments_order_cancellation_refund_effects` and `payments_support_refund_effects`, and
+   `SELECT` and `INSERT` on `payments_reconciliation_runs`.
 
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Settlement on
 `settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`.
@@ -138,3 +210,5 @@ compares the status, headers and body of each answer. It is run like the one for
 on a cluster of its own.
 `native-payments-stripe-parity.test.ts` does the same for what asks Stripe, with a stand-in for it on each side,
 and compares every request the two send.
+`native-payments-webhook-parity.test.ts` sends both the same reports, late, twice and many at once, and compares what
+each stores as well. A host dies or loses a right while it stores one, and Stripe answers late, badly or not at all.

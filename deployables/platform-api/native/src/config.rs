@@ -60,6 +60,9 @@ const ASKING_STRIPE: &[&[(Method, &str)]] = &[chase_sets_settlement_api::ASKING_
 /// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
 const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
 const CONNECT_SECRETS_BEFORE: &str = "STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS";
+/// The same of its reports of payments.
+const PAYMENTS_SECRET: &str = "STRIPE_WEBHOOK_SECRET";
+const PAYMENTS_SECRETS_BEFORE: &str = "STRIPE_WEBHOOK_SECRET_PREVIOUS";
 /// The same of requests that are set apart by what they ask.
 const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
@@ -284,14 +287,21 @@ impl Config {
                     Some(name) => AccountsApi::named(&name).ok_or(StripeRefused::Accounts)?,
                 };
                 let stripe = stripe(&key, base.as_deref(), publishable.as_deref(), is_production)?;
-                let stripe = stripe.with_accounts(accounts);
-                let Some(secret) = set(CONNECT_SECRET) else {
-                    return Ok(stripe);
+                let mut stripe = stripe.with_accounts(accounts);
+                let secrets = |now, before| {
+                    let now = set(now)?;
+                    let before = set(before).unwrap_or_default();
+                    let before = before.split(',').map(str::trim);
+                    let secrets = before.filter(|secret| !secret.is_empty());
+                    Some(Secrets::new(std::iter::once(&*now).chain(secrets)))
                 };
-                let before = set(CONNECT_SECRETS_BEFORE).unwrap_or_default();
-                let before = before.split(',').map(str::trim);
-                let secrets = before.filter(|secret| !secret.is_empty());
-                Ok(stripe.hearing(Secrets::new(std::iter::once(&*secret).chain(secrets))))
+                if let Some(connect) = secrets(CONNECT_SECRET, CONNECT_SECRETS_BEFORE) {
+                    stripe = stripe.hearing(connect);
+                }
+                if let Some(payments) = secrets(PAYMENTS_SECRET, PAYMENTS_SECRETS_BEFORE) {
+                    stripe = stripe.hearing_payments(payments);
+                }
+                Ok(stripe)
             })
             .transpose()
             .map_err(ConfigRefused::Stripe)?;
@@ -307,6 +317,9 @@ impl Config {
 
         if stripe.as_ref().and_then(Stripe::connect).is_none() {
             ownership.hand_back(&Method::POST, chase_sets_settlement_api::WEBHOOK);
+        }
+        if stripe.as_ref().and_then(Stripe::payments).is_none() {
+            ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
         }
 
         // The connector still refuses every server but the preview's own.
@@ -820,20 +833,31 @@ mod tests {
                 "{more:?}"
             );
         }
-        let secret = (CONNECT_SECRET, "whsec_fixture");
-        for (more, is_heard) in [
-            (&[secret][..], false),
-            (&[key], false),
-            (&[key, (CONNECT_SECRET, " ")], false),
-            (&[key, (CONNECT_SECRETS_BEFORE, "whsec_fixture")], false),
-            (&[key, secret], true),
-            (&[key, secret, (CONNECT_SECRETS_BEFORE, "whsec_1, ,")], true),
-        ] {
-            let more = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], more].concat();
-            let config = told(&more).unwrap();
-            let webhook = chase_sets_settlement_api::WEBHOOK;
-            assert_eq!(is_native(&config, &Method::POST, webhook), is_heard);
-            assert!(!format!("{config:?}").contains("whsec"), "{more:?}");
+        let webhooks = [
+            chase_sets_settlement_api::WEBHOOK,
+            chase_sets_payments_api::WEBHOOK,
+        ];
+        let secrets = [
+            (CONNECT_SECRET, CONNECT_SECRETS_BEFORE),
+            (PAYMENTS_SECRET, PAYMENTS_SECRETS_BEFORE),
+        ];
+        for (at, (now, before)) in secrets.into_iter().enumerate() {
+            let secret = (now, "whsec_fixture");
+            for (more, is_heard) in [
+                (&[secret][..], false),
+                (&[key], false),
+                (&[key, (now, " ")], false),
+                (&[key, (before, "whsec_fixture")], false),
+                (&[key, secret], true),
+                (&[key, secret, (before, "whsec_1, ,")], true),
+            ] {
+                let more = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], more].concat();
+                let config = told(&more).unwrap();
+                let heard = webhooks.map(|webhook| is_native(&config, &Method::POST, webhook));
+                // Each secret is for its own reports alone.
+                assert_eq!(heard, [0, 1].map(|of| is_heard && of == at), "{more:?}");
+                assert!(!format!("{config:?}").contains("whsec"), "{more:?}");
+            }
         }
         let production = ("DEPLOYMENT_ENVIRONMENT", "production");
         for (more, refused) in [

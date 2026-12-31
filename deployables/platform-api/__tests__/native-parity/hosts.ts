@@ -89,6 +89,7 @@ export function composeTypeScriptApi(urls: ContextUrls, stripe?: string, account
         secretKey: keys.secret,
         publishableKey: keys.publishable,
         webhookSecret: keys.webhook,
+        previousWebhookSecrets: [keys.webhookBefore],
         apiBaseUrl: stripe,
       })
     : createFakePaymentProcessorGateway();
