@@ -228,7 +228,7 @@ misspelled hand-back cannot pass for one.
 14. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
-A route of an enabled context that point 7 or 12 leaves to the TypeScript API is named in a warning at the
+A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
 start, `platform-api.native.handed-back`, with the reason. No log line holds the value of a setting.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
