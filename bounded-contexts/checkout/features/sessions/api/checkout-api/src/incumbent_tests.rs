@@ -46,6 +46,12 @@ const TERMS_SOURCE: &str =
     include_str!("../../../../../../marketplace/features/offers/api/acceptance-terms-source.ts");
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
+const REVIEW_PLAN: &str = include_str!("../../../../sell-list/api/review-plan.ts");
+const REVIEW_PLANS: &str = include_str!("../../../../sell-list/api/review-plan-store.ts");
+const REVIEW_SELECTIONS: &str = include_str!("../../../../sell-list/api/review-plan-selections.ts");
+const PREPARATIONS: &str = include_str!("../../../../sell-list/api/handoff-preparation.ts");
+const SALE: &str = include_str!("../../../../sell-list/read-model/sale-estimate.ts");
+const LIST_READINESS: &str = include_str!("../../../../sell-list/domain/readiness.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
 const CART_RUNTIME: &str = include_str!("../../../../cart/api/runtime.ts");
 const CART_MERGE: &str = include_str!("../../../../cart/api/cart-merge.ts");
@@ -1272,6 +1278,24 @@ fn the_typescript_is_the_one_this_follows() {
             0xd42d_c9ef_7212_cfc1,
         ),
         (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/merge-to-account\"",
+            "\n  });\n",
+            0x4ad8_c6eb_194b_f04b,
+        ),
+        (
+            LIST_RUNTIME,
+            "mergeSellListIntoAccount: async (",
+            "\n    },\n",
+            0xbb6d_ec01_9a19_7503,
+        ),
+        (
+            LIST_RUNTIME,
+            "function isIdempotentMergeReplay(",
+            "\n}\n",
+            0x1c7d_aaaf_ba40_3cd9,
+        ),
+        (
             LIST_QUERIES,
             "export async function getCheckoutListingEvidenceCoverage(",
             "\n}\n",
@@ -1499,6 +1523,87 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xbe1d_b7f1_bb49_6c5e,
         ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/readiness\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x209f_7b19_9c09_4562,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/readiness\", async (c) => {\n    const ownerId",
+            "\n  });\n",
+            0x7c35_a978_7933_71ab,
+        ),
+        (
+            LIST_RUNTIME,
+            "function reviewAnswer(",
+            "\n}\n",
+            0x7a92_4fde_2f65_953f,
+        ),
+        (
+            LIST_RUNTIME,
+            "function ownedLineFromProjection(",
+            "\n}\n",
+            0x0d33_e1ea_46af_46bf,
+        ),
+        (
+            LIST_RUNTIME,
+            "async function assessSeller(",
+            "\n  }\n",
+            0x7bfc_f0c6_b3bb_6a01,
+        ),
+        (
+            LIST_RUNTIME,
+            "createReviewReadiness: async (",
+            "\n    },\n",
+            0xbdbb_a2c9_30ba_f24c,
+        ),
+        (
+            LIST_RUNTIME,
+            "getReviewReadiness: async (",
+            "\n    },\n",
+            0xe84f_8ade_b689_21a9,
+        ),
+        (
+            LIST_RUNTIME,
+            "estimateGuestSale: async (",
+            "\n    },\n",
+            0x189f_e38e_aba6_054c,
+        ),
+        (
+            LIST_RUNTIME,
+            "createReadinessSnapshot: async (",
+            "\n    },\n",
+            0x118d_6cd9_8185_5a26,
+        ),
+        (
+            REVIEW_PLAN,
+            "const MAX_LINE_OFFERS =",
+            "",
+            0xe13c_b3d7_bfdf_4179,
+        ),
+        (
+            REVIEW_PLANS,
+            "export const staleSellListReview =",
+            "",
+            0xea16_532c_5609_d6f7,
+        ),
+        (
+            REVIEW_SELECTIONS,
+            "export function parseSellListReviewSelections(",
+            "",
+            0x2d58_c011_d40f_16b7,
+        ),
+        (PREPARATIONS, "const changed =", "", 0xca35_be57_6919_4def),
+        (SALE, "function estimate(", "", 0x238f_f753_12ee_607c),
+        (
+            LIST_READINESS,
+            "export function parseSellListReadinessDecisionInput(",
+            "\nexport function applySellListReadinessToLines<",
+            0x37b7_1437_976d_1f53,
+        ),
+        (OWNER_READS, "function object(", "", 0x5644_1dfc_086a_12f2),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1824,13 +1929,8 @@ const BASE: &str = "/api/marketplace";
 /// This still answers from the TypeScript.
 const NOT_HERE: [&str; 1] = ["/api/marketplace/guest/sell-list/offer-reviews"];
 
-/// A review, a confirmation and taking a guest's list over are decided from more than the lines of a list.
-const NOT_CHANGED_HERE: [&str; 4] = [
-    "/api/marketplace/account/sell-list/confirm",
-    "/api/marketplace/account/sell-list/readiness",
-    "/api/marketplace/guest/sell-list/merge-to-account",
-    "/api/marketplace/guest/sell-list/readiness",
-];
+/// A review and a confirmation are decided from more than the lines of a list.
+const NOT_CHANGED_HERE: [&str; 1] = ["/api/marketplace/account/sell-list/confirm"];
 
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
@@ -2187,6 +2287,7 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::NO_CURRENCY),
         (SESSION_DOMAIN, session_start::NO_PRICE),
         (SESSION_DOMAIN, session_start::REGROUPED),
+        (SESSION_DOMAIN, session_start::TWICE),
         (SESSION_RUNTIME, session_cancel::TOO_FAR),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createInMemoryEventStore } from "../../../tests/in-memory-event-store";
 import { createIdentityBootstrapContext } from "../../../support/runtime-support/bootstrap-context";
 import type { AuthMethodKey } from "../../../support/runtime-support/common";
 import type { UserCommand } from "../domain/domain";
 import { createUserRuntime } from "./runtime";
-import { enableAuthMethodUnlessSwitchedOff, readSwitchedOffAuthMethods } from "./switched-off-methods";
+import { enableAuthMethodUnlessSwitchedOff, switchedOffAuthMethods } from "./switched-off-methods";
 
 const USER = "usr_person";
 const by = (userId: string): EventStoreContext => {
@@ -34,7 +35,9 @@ async function setUp() {
     });
   const send = (command: UserCommand, context = system) => sendTo(USER, command, context);
   await create(USER);
-  const off = async () => [...(await readSwitchedOffAuthMethods(eventStore, USER)).keys()];
+  const off = async () => [
+    ...switchedOffAuthMethods(await readCompleteStream(eventStore, { streamId: `identity.user-${USER}` })).keys(),
+  ];
   const enabled = async () => (await users.getUserState(USER))!.authMethods;
   return { eventStore, users, create, sendTo, send, off, enabled, switchOff, platformAdmins };
 }

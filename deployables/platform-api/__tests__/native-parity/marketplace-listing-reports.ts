@@ -164,7 +164,7 @@ export async function reportCallers(bench: Bench) {
       else await refused(bench, `an account as ${by}`, invalid, ask);
       await refused(bench, `a visitor as ${by}`, invalid, calling(ask, visitor()));
     }
-    for (const name of ["", " ", "anon", "Anon_1", "visitor_1", "x anon_1"]) {
+    for (const name of ["", " ", "anon", "anon_", "Anon_1", "visitor_1", "x anon_1"]) {
       const ask = calling(report(bench, one, "{", "nobody"), name);
       await refused(bench, `somebody called ${JSON.stringify(name)}`, "reporter_required", ask);
     }
@@ -272,7 +272,7 @@ export async function reportsMade(bench: Bench) {
   // One who checks out is known by what the page calls them, where it does.
   const guest = calling(report(bench, one, mine, "checkout guest"), by);
   await again(bench, "a visitor who checks out", second, guest);
-  await few(bench, one, ["platform admin", "checkout guest", "recovery", "anon_", "anon_caf\u00e9"], 1);
+  await few(bench, one, ["platform admin", "checkout guest", "recovery", "anon_1", "anon_caf\u00e9"], 1);
   await bench.sync();
   await compare.same("a draft that many reported", 200, at(`${all}/${one}`, seller));
 }

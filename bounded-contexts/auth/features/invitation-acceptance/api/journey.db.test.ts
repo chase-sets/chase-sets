@@ -26,6 +26,7 @@ import { ATTEMPT_STAGES } from "../domain/attempt";
 import { authRetentionSweeps } from "../../../support/runtime-support/retention-policy";
 import { invitationAttemptRollout } from "./rollout";
 import { mintRegistrationConsentResolution } from "../../../../identity/features/consents/domain/registration-consent";
+import { createIdentityBootstrapContext } from "../../../../identity/support/runtime-support/bootstrap-context";
 import { resolveRegistrationConsentSigningKeys } from "../../../../identity/support/runtime-support/registration-consent-signing";
 
 vi.mock("./rollout", () => ({ invitationAttemptRollout: { active: true, requireAttempt: true } }));
@@ -102,7 +103,7 @@ const request = new Request("http://localhost/invite/ivt_invited");
     });
     const app = new Hono<IdentityApiEnv>();
     app.use("*", async (c, next) => {
-      c.set("context", acceptanceContext);
+      c.set("context", createIdentityBootstrapContext());
       await next();
     });
     app.route("/api/identity", buildIdentityApi(identity));
