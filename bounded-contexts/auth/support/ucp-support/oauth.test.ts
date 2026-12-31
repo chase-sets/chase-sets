@@ -9,6 +9,7 @@ import {
   authUcpOAuthConsentSchemaMigrations,
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
+  CIMD_FETCH_DEADLINE_MS,
   CIMD_RESPONSE_MAX_BYTES,
   UCP_OAUTH_SUPPORTED_SCOPES,
   type UcpOAuthRoutesOptions,
@@ -3241,6 +3242,146 @@ it("limits consent POST by client address before resolving the client", async ()
   expect(fetchClientIdMetadata).not.toHaveBeenCalled();
 });
 
+describe("exchanging an authorization code for the client it was made for", () => {
+  async function approvedCode() {
+    const f = await consentFixture();
+    const response = await f.decide(await f.start());
+    const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
+    const exchange = (client?: string) =>
+      f.app.request("/ucp/oauth/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://agent.example/callback",
+          code_verifier: "synthetic-verifier",
+          ...(client === undefined ? {} : { client_id: client }),
+        }),
+      });
+    return { ...f, exchange };
+  }
+
+  it("refuses another client and leaves the code to its own", async () => {
+    const f = await approvedCode();
+    const refused = await f.exchange("ocl_another");
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: "invalid_grant",
+      error_description: "Authorization code is invalid or expired.",
+    });
+    expect([...f.db.codes.values()].map((code) => code.consumed_at)).toEqual([null]);
+    expect((await f.exchange(f.clientId)).status).toBe(200);
+  });
+
+  it.each([undefined, "", " "])("serves a public client that leaves its client_id out: %j", async (client) => {
+    expect((await (await approvedCode()).exchange(client)).status).toBe(200);
+  });
+});
+
+it.each<Record<string, string>>([
+  { grant_type: "authorization_code", code: "unused", code_verifier: "unused" },
+  { grant_type: "refresh_token", refresh_token: "unused" },
+])("limits token requests by client address before looking at the grant: $grant_type", async (body) => {
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 301 });
+  const base = createOAuthOptions();
+  const options = createOAuthOptions({ auth: { ...base.auth, db } });
+  const query = vi.spyOn(db, "query");
+  const rotate = vi.spyOn(options.linkedPlatformAuthorizations, "rotateRefreshToken");
+  const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+  const refused = await app.request("/ucp/oauth/token", {
+    method: "POST",
+    body: new URLSearchParams(body),
+    headers: { "X-Forwarded-For": "198.51.100.23" },
+  });
+
+  expect(refused.status).toBe(429);
+  await expect(refused.json()).resolves.toEqual({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(refused.headers.get("Retry-After")).toBeTruthy();
+  expect(query).toHaveBeenCalledOnce();
+  expect(rotate).not.toHaveBeenCalled();
+});
+
+describe("reading many client documents at once", () => {
+  function documents() {
+    const pending: (() => void)[] = [];
+    const options = createOAuthOptions({
+      fetchClientIdMetadata: (url) =>
+        new Promise((resolve) => {
+          pending.push(() =>
+            resolve({
+              client_id: url,
+              client_uri: "https://agent.example/.well-known/ucp",
+              redirect_uris: ["https://agent.example/callback"],
+              scope: "catalog:read",
+            }),
+          );
+        }),
+    });
+    const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+    const ask = async (count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        app.request(
+          authorizeUrl({
+            clientId: `https://agent.example/client-${i}.json`,
+            redirectUri: "https://agent.example/callback",
+            scope: "catalog:read",
+            challenge: pkceChallenge("synthetic-verifier"),
+          }),
+        ),
+      );
+    return { pending, ask };
+  }
+
+  it("reads 16 and starts the next one when a place is free", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pending, ask } = documents();
+      const answers = await ask(17);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(pending).toHaveLength(16);
+      pending[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pending).toHaveLength(17);
+      for (const answer of pending) answer();
+      expect((await Promise.all(answers)).map(({ status }) => status)).toEqual(Array(17).fill(302));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks to come back when no place is free in time, and gives every place back", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pending, ask } = documents();
+      const answers = await ask(16);
+      await vi.advanceTimersByTimeAsync(1);
+      answers.push(...(await ask(17)));
+      await vi.advanceTimersByTimeAsync(CIMD_FETCH_DEADLINE_MS);
+      expect(pending).toHaveLength(32);
+      const busy = await answers[32]!;
+      expect(busy.status).toBe(503);
+      expect(busy.headers.get("Retry-After")).toBe("5");
+      expect(await busy.json()).toEqual({
+        error: "temporarily_unavailable",
+        error_description: expect.any(String),
+      });
+      await vi.advanceTimersByTimeAsync(CIMD_FETCH_DEADLINE_MS);
+      expect((await Promise.all(answers.slice(0, 32))).map(({ status }) => status)).toEqual(Array(32).fill(400));
+
+      const later = await ask(16);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pending).toHaveLength(48);
+      for (const answer of pending) answer();
+      expect((await Promise.all(later)).map(({ status }) => status)).toEqual(Array(16).fill(302));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 function attemptCountKey(surface: string, key: string) {
   return `${surface}:${createHash("sha256").update(key.trim()).digest("hex")}`;
 }
