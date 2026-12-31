@@ -68,6 +68,7 @@ describe("notifications source event projector", () => {
     "support-cancel-order",
     "seller-cannot-fulfill",
     "inventory-unavailable",
+    "payment-dispute-lost",
     "synthetic-future-reason",
     undefined,
     null,
@@ -1057,11 +1058,21 @@ describe("notifications shipment dispatch projection", () => {
         order: 80,
         projectionHandlerSetNames: ["notifications-support-dispute-facts-projection"],
       },
+      {
+        sourceContextName: "payments",
+        subscriptionVersion: 1,
+        order: 100,
+        projectionHandlerSetNames: ["notifications-payment-dispute-outbox-projection"],
+      },
     ]);
     expect(notificationsModule.projectionGroups).toEqual([
       expect.objectContaining({
         projectionName: NOTIFICATIONS_SOURCE_FACTS_OUTBOX_PROJECTION,
         resetStrategy: "append-only-no-reset",
+      }),
+      expect.objectContaining({
+        projectionName: "notifications-payment-dispute-outbox-projection",
+        resetStrategy: "replay-only",
       }),
     ]);
 
@@ -1087,6 +1098,7 @@ describe("notifications shipment dispatch projection", () => {
       "inventory",
       "marketplace",
       "ordering",
+      "payments",
       "platform-operations",
       "pricing",
       "settlement",
