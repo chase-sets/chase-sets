@@ -38,6 +38,7 @@ import {
   shipped,
   statusOf,
   succeeded,
+  tardy,
   type Acts,
   type Confirms,
 } from "./fulfillment-purchases";
@@ -411,6 +412,7 @@ export async function answered(bench: Bench) {
   const declined: Acts = { rate: 1, look: 1 };
   for (const [name, script, states, acts] of [
     ["a price that rose", { look: rated("4.64") }, notBought, declined],
+    ["a price that rose for too long", tardy, notBought, declined],
     ["a price that fell", { look: rated("4.00") }, bought, sale(1)],
     ["a price in euros", { look: rated("4.63", "EUR") }, notBought, declined],
     ["no such service", { look: { more: { rates: [] } } }, notBought, declined],
@@ -426,10 +428,11 @@ export async function answered(bench: Bench) {
     ["a sale of another shipment", { buy: { more: { id: "eps_other" } } }, checking, sale(1)],
     ["a label without a number", { buy: { more: { tracking_code: null } } }, bought, sale(1)],
     ["a label without a document", { buy: { more: { postage_label: { id: "pl_1" } } } }, bought, sale(1)],
-  ] as const satisfies readonly (readonly [string, Script, string, Acts])[]) {
+  ] as const satisfies readonly (readonly [string, Script | typeof tardy, string, Acts])[]) {
     const order = `returns ${name}`;
     const ask = await reviews(bench, name, order, await sends(bench, order));
-    says(bench, script);
+    for (const side of sides)
+      bench.carriers![side].says(typeof script === "function" ? script(side, order, bench) : script);
     await does(bench, name, ask, states, acts);
     says(bench);
     await again(bench, name, ask, order, states);
@@ -677,8 +680,7 @@ export async function crowd(bench: Bench) {
   const { compare, carriers } = bench;
   await opened(bench);
   const all = async (name: string, allowed: readonly number[], ask: (n: number) => Ask, acts: Acts, isVoid = false) => {
-    // Two TypeScript hosts that void one label at once may lock its void and its purchase in either order, and one of
-    // them then fails. So the native host is asked alone.
+    // Only the native host is asked for many voids at once. Elsewhere both are compared one request at a time.
     await atOnce(bench, name, allowed, many(ask), isVoid ? ["front"] : doors);
     acting(bench, name, "native", carriers!.native.asked(), acts);
   };

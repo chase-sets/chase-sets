@@ -573,19 +573,17 @@ Of the others:
    anything is stored. The first 40 packages that are not bought are looked at for that. When such an order comes
    later in the batch, its package waits for the next request.
 17. Where the orders of a package cannot be read at the moment, the package waits. The TypeScript fails the request.
-18. A refusal of the carrier's that comes after the claim of its purchase lapsed is left to the reconciliation, for a
-   label of a batch and for one of a return.
-19. A label that was bought is tried to be stored for up to 20 seconds. After that the reconciliation finds it on its
+18. A label that was bought is tried to be stored for up to 20 seconds. After that the reconciliation finds it on its
    shipment.
-20. A check or a void that cannot be read is 400 `validation_failed`, and one of a batch that is not the seller's 404
+19. A check or a void that cannot be read is 400 `validation_failed`, and one of a batch that is not the seller's 404
    `not_found`. A label that cannot be voided is 409 `not_voidable`. A check of a package that would have to be bought
    now, and whose address only its channel has, is left to the TypeScript API before anything is stored.
-21. Whatever is asked of return labels and cannot be read is 400 `validation_failed`, and an address no label prints
+20. Whatever is asked of return labels and cannot be read is 400 `validation_failed`, and an address no label prints
    400 `address_invalid` with its wrong parts in `invalid`. An order or a label that is not the seller's is 409
    `selection_unavailable`, an order that has no room for one 409 `return_blocked` with how it stands in `returns`,
    and a label that cannot be given back 409 `not_voidable`. Without a price it is 503 `rates_unavailable`. A review or
    a confirmation that only JavaScript reads as JSON is left to the TypeScript API, because it may name such a part.
-22. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
+21. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
    are off. The TypeScript API does.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the

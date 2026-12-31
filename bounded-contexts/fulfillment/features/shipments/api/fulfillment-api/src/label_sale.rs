@@ -292,7 +292,11 @@ impl<'a> Sale<'a> {
             }
             // This is the first time it is asked for, so nothing was bought.
             Err(Missed::Declined(declined)) => {
-                self.close(claim, package, INVOKING, why(declined)).await
+                let labels = &self.postage.labels;
+                labels
+                    .close_refused(claim, &package.tenant, why(declined))
+                    .await
+                    .map(|_| ())
             }
             Err(Missed::Unknown(error)) => {
                 let error = error.code();
