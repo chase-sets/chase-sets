@@ -159,6 +159,9 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                 let (title, words, (first_href, first_label), second) = recovery(t, p, kind, screen);
                 <div class={Callout::WARNING} role="alert">
                     <strong>{title}</strong>
+                    if let Some(refusal) = &screen.refusal {
+                        <p>{refusal}</p>
+                    }
                     <p>{words}</p>
                     <div class={Row}>
                         <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={first_href}>

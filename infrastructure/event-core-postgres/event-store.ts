@@ -108,6 +108,7 @@ const LARGE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "checkout.session.started",
   "checkout.session.fulfillment-preview-recorded",
   "checkout.session.reservations-recorded",
+  "checkout.session.orders-created",
   "ordering.order.created",
   "ordering.order.cancelled",
   "fulfillment.shipment.created",

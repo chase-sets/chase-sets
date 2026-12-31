@@ -2620,7 +2620,7 @@
     "guest_limit_title": "Try again in a few minutes",
     "guest_limit": "Too many guest checkouts were started from your connection. You can also sign in and check out now. Nothing was ordered or charged.",
     "cart_too_large_title": "This cart is too large for one checkout",
-    "cart_too_large": "Remove some items, check out, and then buy the rest. Nothing was ordered or charged.",
+    "cart_too_large": "Nothing was ordered or charged.",
     "go": "Continue to checkout",
     "go_offer": "Continue",
     "sign_in": "Sign in",

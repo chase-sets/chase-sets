@@ -762,6 +762,29 @@ describe("checkout session routes", () => {
     expect(responseText).not.toContain("anon_raw_marker");
   });
 
+  it("lets a guest check out as many different items as a guest's cart holds", async () => {
+    const services = createServices();
+    const start = (app: ReturnType<typeof buildApp>) =>
+      app.request("/account/checkout-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: { type: "cart", readinessSnapshotId: "cr_1", readinessSourceRevision: "rev_1" },
+        }),
+      });
+
+    expect((await start(buildApp(services, createGuestBuyerActor()))).status).toBe(201);
+    expect(services.createFromCart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxCartLines: 50 }),
+      expect.any(Object),
+    );
+    expect((await start(buildApp(services))).status).toBe(201);
+    expect(services.createFromCart).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ maxCartLines: expect.anything() }),
+      expect.any(Object),
+    );
+  });
+
   it.each(["   ", "cart_not_anonymous"])(
     "does not treat malformed anonymous header %j as cart authority",
     async (headerValue) => {

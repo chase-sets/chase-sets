@@ -221,14 +221,20 @@ describeDb("a cart of as many cards as an order takes", () => {
       const buyer = await seed(sellers);
       const api = await startTypeScriptApi(urls, false, false);
       try {
-        const post = async (path: string, body: unknown): Promise<Told> => {
+        const post = async (path: string, body: unknown, more: Record<string, string> = {}): Promise<Told> => {
           const answer = await fetch(`http://127.0.0.1:${api.port}${path}`, {
             method: "POST",
-            headers: { ...buyer.headers, host: publicHost, "content-type": "application/json" },
+            headers: { ...buyer.headers, host: publicHost, "content-type": "application/json", ...more },
             body: JSON.stringify(body),
           });
           const text = await answer.text();
           return { status: answer.status, text, body: JSON.parse(text) as Row };
+        };
+        const get = async (path: string): Promise<Row> => {
+          const answer = await fetch(`http://127.0.0.1:${api.port}${path}`, {
+            headers: { ...buyer.headers, host: publicHost },
+          });
+          return (await answer.json()) as Row;
         };
         await working(api, async () => {
           const judged = await post("/api/marketplace/account/cart/readiness", {});
@@ -244,10 +250,25 @@ describeDb("a cart of as many cards as an order takes", () => {
             },
           });
           expect(started.status, started.text.slice(0, 2_000)).toBe(201);
-          const confirmation = `/api/marketplace/account/checkout-sessions/${String(started.body.session_id)}/confirm`;
+          const session = `/api/marketplace/account/checkout-sessions/${String(started.body.session_id)}`;
+          // The page asks for a quote to the address, and Pay now sends back the revision it showed.
+          const quoted = await post(`${session}/fulfillment-preview`, { shippingAddress: home });
+          expect(quoted.status, quoted.text.slice(0, 2_000)).toBe(200);
+          const recorded = (await events("checkout")).findLast(
+            ({ type }) => type === "checkout.session.fulfillment-preview-recorded",
+          )!.payload.fulfillmentPreviewRevision as string;
+          await expect
+            .poll(async () => ((await get(session)).fulfillment_preview_snapshot as Row | null)?.revision, {
+              timeout: 30_000,
+            })
+            .toBe(recorded);
+          if (sellers === CARDS) expect(recorded.length).toBeGreaterThan(EVENT_STORE_MAX_PAYLOAD_BYTES);
+
+          const confirmation = `${session}/confirm`;
           const confirmed = {
             shippingAddress: home,
-            acknowledgedMaterialChanges: true,
+            fulfillmentPreviewRevision: recorded,
+            acknowledgedMaterialChanges: false,
             paymentMethodCategory: "card",
             marketplaceCheckoutFeeQuoteFingerprint: "x",
           };
@@ -263,6 +284,28 @@ describeDb("a cart of as many cards as an order takes", () => {
           expect(paid.status, paid.text.slice(0, 2_000)).toBe(200);
           expect(paid.body).toMatchObject({ status: "confirmed", payment_id: expect.stringMatching(/^pay_/) });
           expect(paid.body.order_ids).toHaveLength(sellers);
+          const bound = (await events("checkout")).find(({ type }) => type === "checkout.session.orders-created")!;
+          expect(bound.payload).toMatchObject({ fulfillmentPreviewRevision: recorded });
+          expect(bound.payload.orderIds).toHaveLength(sellers);
+
+          // The payment provider says that the money is there.
+          const { rows } = await pools.payments.query<{ reference: string }>(
+            "SELECT processor_payment_reference AS reference FROM payments_payment_pages WHERE payment_id = $1",
+            [paid.body.payment_id],
+          );
+          const captured = await post(
+            "/api/payments/provider/webhooks",
+            {
+              eventId: "evt_large_cart",
+              kind: "payment-captured",
+              processorPaymentReference: rows[0]!.reference,
+              processorStatus: "complete",
+              occurredAt: new Date().toISOString(),
+            },
+            { "Stripe-Signature": "synthetic-authenticated" },
+          );
+          expect(captured.status, captured.text.slice(0, 2_000)).toBe(200);
+          expect(captured.body).toMatchObject({ received: true, ignored: false });
         });
         for (const context of following) await api.sync(context);
       } finally {
@@ -277,6 +320,10 @@ describeDb("a cart of as many cards as an order takes", () => {
       const orders = (await events("ordering")).filter(({ type }) => type === "ordering.order.created");
       expect(orders).toHaveLength(sellers);
       expect(orders.flatMap(({ payload }) => payload.lines as readonly Row[])).toHaveLength(CARDS);
+      const ready = (await events("ordering")).filter(
+        ({ type }) => type === "ordering.order.ready-for-fulfillment-recorded",
+      );
+      expect(ready).toHaveLength(sellers);
       const stopped = await Promise.all(
         following.map((context) =>
           pools[context].query("SELECT projection_key, stream_id FROM event_projection_blocked_streams"),

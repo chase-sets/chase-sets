@@ -343,6 +343,8 @@ pub struct StartScreen {
     pub sign_in: String,
     pub register: String,
     pub said: Option<Said>,
+    /// Checkout's own words for a refusal that has numbers in it: how much too large the cart is.
+    pub refusal: Option<String>,
 }
 
 impl StartScreen {
@@ -406,6 +408,7 @@ async fn draw(
     cart: Option<CartState>,
     cart_count: u64,
     said: Option<Said>,
+    refusal: Option<String>,
     status: StatusCode,
 ) -> HtmlResult {
     let t: CheckoutMsg = req.t();
@@ -413,7 +416,7 @@ async fn draw(
     let here = if who == Who::Visitor { without_guest_entry(uri) } else { here(uri) };
     let sign_in = sign_in_back_to(&here).map_or_else(|| "/sign-in".to_owned(), |u| u.to_string());
     let register = format!("/register?returnTo={}", segment(&here));
-    let screen = StartScreen { who, source, cart, cart_count, entry_key: new_entry_key(), here, sign_in, register, said };
+    let screen = StartScreen { who, source, cart, cart_count, entry_key: new_entry_key(), here, sign_in, register, said, refusal };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! {
         <Layout req={req} viewer={viewer} title={t.start_secure_checkout()} head={head}>
@@ -455,7 +458,7 @@ pub(crate) async fn page(
     // checkout's cart is not read here, so its count stays unknown.
     let empty = source.is_none() && who != Who::Guest && count == 0;
     let said = empty.then_some(Said::Recovery(Recovery::CartEmpty));
-    draw(&req, &config, viewer, &uri, who, source, cart, count, said, StatusCode::OK).await
+    draw(&req, &config, viewer, &uri, who, source, cart, count, said, None, StatusCode::OK).await
 }
 
 /// Starts the session with `caller`: the cart's from a fresh readiness snapshot (the guest cart
@@ -648,13 +651,18 @@ async fn start_at(
     let key = checkout_entry::key(presented);
     let refused_before_send = checkout_entry::refused_before_send(presented, source.is_none());
     let anonymous = anonymous_cart(headers);
-    let said = |who: Who, said: Said, status: StatusCode| {
+    let refused = |who: Who, said: Said, refusal: Option<String>, status: StatusCode| {
         let source = source.clone();
         // A refused start of a cart does not read it, so its count is left out.
-        async move { draw(req, config, viewer, uri, who, source, None, 0, Some(said), status).await }
+        async move { draw(req, config, viewer, uri, who, source, None, 0, Some(said), refusal, status).await }
     };
+    let said = |who: Who, said: Said, status: StatusCode| refused(who, said, None, status);
     let refuse = |who: Who, error: ApiError| async move {
         match Recovery::of(&error, who) {
+            Some(Recovery::CartTooLarge) => {
+                let words = error.refusal().map(str::to_owned);
+                refused(who, Said::Recovery(Recovery::CartTooLarge), words, Recovery::CartTooLarge.status()).await
+            }
             Some(kind) => said(who, Said::Recovery(kind), kind.status()).await,
             None => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
         }
@@ -698,7 +706,7 @@ async fn start_at(
         match caller.guest_cart_count(anonymous).await {
             Ok(0) => {
                 let said = Some(Said::Recovery(Recovery::CartEmpty));
-                return draw(req, config, None, uri, who, None, None, 0, said, Recovery::CartEmpty.status()).await;
+                return draw(req, config, None, uri, who, None, None, 0, said, None, Recovery::CartEmpty.status()).await;
             }
             Ok(_) => {}
             Err(error) => return refuse(who, error).await,
