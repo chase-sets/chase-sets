@@ -1,0 +1,264 @@
+//! The grant an operator pairs the browser extension with: who may make one, which one is there, and how
+//! it ends. README.md lists the routes and the database access they need.
+
+mod grants;
+#[cfg(test)]
+mod incumbent_tests;
+mod turn;
+
+use chase_sets_api_mounts::{
+    Access, Acting, Answer, Answering, Answers, Call, Context, Hosted, Limit, Limiter, Mount,
+    PLATFORM_ADMIN, Refusals, Rule, Setting, Waits, origin,
+};
+use chase_sets_event_store::Pool;
+use http::{HeaderValue, Method, StatusCode, header};
+use serde_json::json;
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Semaphore;
+
+/// The mount. Its rows are the Catalog's.
+pub const NAME: &str = "operator-session";
+const CATALOG: &str = "catalog";
+const IDENTITY: &str = "identity";
+
+const SESSION: &str = "/api/catalog/operator-session";
+const GRANT: &str = "/api/catalog/operator-session/grant";
+const OWN_GRANT: &str = "/api/public/catalog/operator-session/grant";
+
+/// How long ago an operator may have signed in who changes something, in minutes.
+const RECENT: f64 = 10.0;
+const AT_ONCE: usize = 4;
+const IN_ALL: Limit = Limit {
+    max: 120,
+    window_ms: 60_000,
+    disabled: false,
+};
+const OF_ONE: Limit = Limit { max: 6, ..IN_ALL };
+
+const NONE: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
+
+/// The handler refuses for itself, because no refusal may be kept either.
+const fn operators(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Optional,
+        refusals: NONE,
+        waits: Waits::None,
+    }
+}
+
+pub static CONTEXT: Context = Context {
+    mount: &Mount {
+        name: NAME,
+        rules: &[
+            operators(Method::GET, SESSION),
+            operators(Method::DELETE, SESSION),
+            operators(Method::POST, GRANT),
+            // The extension calls it, with the grant itself.
+            Rule {
+                method: Method::DELETE,
+                path: OWN_GRANT,
+                access: Access::Open,
+                refusals: NONE,
+                waits: Waits::None,
+            },
+        ],
+        relayed: &[],
+        projections: &[],
+    },
+    reads: &[CATALOG],
+    settings: &[Setting {
+        name: origin::TRUST_FORWARDED,
+        is_needed: false,
+    }],
+    answers: |hosted| Arc::new(OperatorSession::new(hosted)),
+};
+
+struct OperatorSession {
+    catalog: Pool,
+    identity: Pool,
+    trusts_forwarded: bool,
+    in_all: Limiter,
+    of_one: Limiter,
+    places: Semaphore,
+}
+
+/// Why a request was not carried out, as its caller is told.
+struct Refused(Answer);
+
+impl Refused {
+    fn told(status: StatusCode, code: &str) -> Self {
+        Self(Answer::new(status, json!({ "code": code })))
+    }
+
+    fn limited(seconds: i64) -> Self {
+        let Self(answer) = Self::told(StatusCode::TOO_MANY_REQUESTS, "rate-limited");
+        Self(answer.retry_after(seconds))
+    }
+
+    fn no_grant() -> Self {
+        Self::told(StatusCode::UNAUTHORIZED, "grant-invalid")
+    }
+
+    /// Whatever the database did not do, or may have done without saying so.
+    fn unavailable(why: &str) -> Self {
+        Self::later("custody-unavailable", why)
+    }
+
+    /// Identity could not say whether the caller operates the platform.
+    fn no_authority(why: &str) -> Self {
+        Self::later("authority-unavailable", why)
+    }
+
+    fn later(code: &str, why: &str) -> Self {
+        tracing::warn!(
+            r#type = "operator-session.unavailable",
+            code,
+            why,
+            "An operator session request could not be carried out."
+        );
+        Self::told(StatusCode::SERVICE_UNAVAILABLE, code)
+    }
+}
+
+impl OperatorSession {
+    fn new(hosted: &Hosted) -> Self {
+        Self {
+            catalog: hosted.database(CATALOG),
+            identity: hosted.database(IDENTITY),
+            trusts_forwarded: origin::trusts_forwarded(|name| hosted.setting(name)),
+            in_all: Limiter::new("operator-session", IN_ALL),
+            of_one: Limiter::new("operator-session-grant", OF_ONE),
+            places: Semaphore::new(AT_ONCE),
+        }
+    }
+
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<&Acting>,
+    ) -> Result<Answer, Refused> {
+        if rule.path != OWN_GRANT {
+            self.may(rule, &call, acting)?;
+        }
+        if let Some(seconds) = self.in_all.limited_as_made(NAME) {
+            return Err(Refused::limited(seconds));
+        }
+        let _place = self.places.try_acquire().map_err(|_| Refused::limited(1))?;
+        let grant = match rule.path {
+            OWN_GRANT => Some(grants::sent(&call).ok_or_else(Refused::no_grant)?),
+            _ => None,
+        };
+        let who = call.caller.zip(acting);
+        if rule.method != Method::GET {
+            nothing_in(call.body).await?;
+        }
+        let mut turn = turn::taken(&self.catalog).await?;
+        let work = async {
+            match (rule.path, &rule.method, grant) {
+                (SESSION, &Method::GET, _) => grants::told(&mut turn).await,
+                (SESSION, ..) => grants::end(&mut turn).await,
+                (_, _, Some(grant)) => grants::end_own(&mut turn, &grant, &self.of_one).await,
+                _ => {
+                    let (caller, acting) = who.ok_or_else(forbidden)?;
+                    grants::make(&mut turn, &self.identity, &caller, acting).await
+                }
+            }
+        };
+        match work.await {
+            // Only what is certainly stored is told.
+            Ok(told) => {
+                turn.commit().await.map_err(turn::lost)?;
+                Ok(Answer::ok(told))
+            }
+            Err(refused) => {
+                // One that cannot be rolled back goes with its connection.
+                let _ = turn.rollback().await;
+                Err(refused)
+            }
+        }
+    }
+
+    /// `operatorSessionAdminRoutes`: only operators of the platform, and for a change only from a page of
+    /// this host, soon after they signed in.
+    fn may(&self, rule: &Rule, call: &Call, acting: Option<&Acting>) -> Result<(), Refused> {
+        let refused = |status, code, message| Err(Refused(Answer::error(status, code, message)));
+        let caller = call.caller.as_ref();
+        let Some(caller) = caller.filter(|caller| !caller.account_id.is_empty()) else {
+            let (code, message) = ("authentication_required", "Authentication required.");
+            return refused(StatusCode::UNAUTHORIZED, code, message);
+        };
+        let is_read = rule.method == Method::GET;
+        let needed = if is_read {
+            "catalog.view"
+        } else {
+            "catalog.manage"
+        };
+        let is_operator = acting.is_some_and(|acting| acting.role_key == PLATFORM_ADMIN);
+        if !is_operator || !caller.may(needed) {
+            let code = "authorization_forbidden";
+            return refused(StatusCode::FORBIDDEN, code, "Forbidden.");
+        }
+        if is_read {
+            return Ok(());
+        }
+        let own = origin::of(|name| call.header(name), self.trusts_forwarded);
+        let is_ours = own.is_some() && call.header("origin") == own;
+        if !is_ours || call.header("sec-fetch-site").as_deref() == Some("cross-site") {
+            return Err(forbidden());
+        }
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = since.map_or(0, |since| since.as_millis() as i64);
+        if !acting.is_some_and(|acting| acting.signed_in_within(RECENT, now)) {
+            return Err(Refused::told(StatusCode::BAD_REQUEST, "step_up_required"));
+        }
+        Ok(())
+    }
+}
+
+fn forbidden() -> Refused {
+    Refused::told(StatusCode::FORBIDDEN, "forbidden")
+}
+
+/// `requireEmptyBody`
+async fn nothing_in(body: chase_sets_api_mounts::Body) -> Result<(), Refused> {
+    match tokio::time::timeout(turn::PATIENCE, body.read_up_to(0)).await {
+        Ok(Ok(sent)) if sent.is_empty() => Ok(()),
+        // No room to read a body at all is the host's to tell.
+        Ok(Err(answer)) if answer.status == StatusCode::SERVICE_UNAVAILABLE => Err(Refused(answer)),
+        Ok(_) => Err(Refused::told(StatusCode::BAD_REQUEST, "invalid-request")),
+        Err(_) => Err(Refused::told(
+            StatusCode::REQUEST_TIMEOUT,
+            "request-timeout",
+        )),
+    }
+}
+
+impl Answers for OperatorSession {
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move {
+            let answered = self.handle(rule, call, acting.as_ref()).await;
+            let mut answer = answered.unwrap_or_else(|Refused(answer)| answer);
+            let no_store = HeaderValue::from_static("no-store");
+            answer.headers.push((header::CACHE_CONTROL, no_store));
+            Ok(answer)
+        })
+    }
+}

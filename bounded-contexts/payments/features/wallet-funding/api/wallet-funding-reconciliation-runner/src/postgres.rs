@@ -484,7 +484,7 @@ impl Item<'_, '_> {
             intent: &submission.intent,
             payment_id: self.id,
             refund_id: id,
-            order_ids: "",
+            order_ids: &[],
             amount: submission.cents,
             reason: "Wallet Funding Refund",
             purpose: Some("wallet-funding"),

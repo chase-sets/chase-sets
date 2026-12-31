@@ -66,6 +66,7 @@ mod jobs;
 mod kept;
 mod memberships;
 mod notice;
+mod onboarding;
 mod operations;
 mod operator;
 mod page;
@@ -76,17 +77,19 @@ mod preview;
 mod readiness;
 mod reconciliation;
 mod reported;
+mod request;
 mod routes;
 mod rules;
 mod seller;
 mod setup;
 mod signals;
+mod snapshot;
 mod status;
 mod support_holds;
 mod wallet;
 mod webhook;
 
-pub use routes::{ASKING_STRIPE, CONTEXT, WEBHOOK};
+pub use routes::{ASKING_STRIPE, CONTEXT, SESSIONS, WEBHOOK};
 
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, Param, Row, Session, column};

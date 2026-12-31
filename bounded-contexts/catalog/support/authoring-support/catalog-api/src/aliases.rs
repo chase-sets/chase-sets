@@ -39,7 +39,7 @@ pub enum Trust {
 }
 
 /// `catalogAliasSourceGovernancePolicies`
-pub const SOURCES: [(&str, &str, Trust); 7] = [
+pub const SOURCES: [(&str, &str, Trust); 8] = [
     (
         "official-english-source",
         "Official English source",
@@ -61,6 +61,7 @@ pub const SOURCES: [(&str, &str, Trust); 7] = [
         Trust::Reviewed,
     ),
     ("species-reference", "Species reference", Trust::Reviewed),
+    ("species-card-name", "Species card name", Trust::Taken),
     (
         "machine-translation",
         "Machine translation",
@@ -736,16 +737,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_name_an_operator_mapped_needs_no_review() {
+    fn only_a_name_an_operator_mapped_or_a_card_settles_needs_no_review() {
         for (source, name, _) in SOURCES {
             let governed = found(json!({ "source_category": source }))
                 .governed()
                 .unwrap();
-            let is_mapped = source == "curated-operator-mapping";
-            assert_eq!(
-                (governed.eligible, governed.official),
-                (is_mapped, is_mapped)
-            );
+            let is_taken = ["curated-operator-mapping", "species-card-name"].contains(&source);
+            assert_eq!((governed.eligible, governed.official), (is_taken, is_taken));
             assert!(governed.reasons[0].starts_with(name), "{source}");
         }
         assert!(

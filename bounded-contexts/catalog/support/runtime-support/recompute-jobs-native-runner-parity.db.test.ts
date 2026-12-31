@@ -182,7 +182,7 @@ it.skipIf(!config)(
       "identities-g-revoked=ran 2 2 2 failed 0",
       "identities-g-revoked-i_card=fr:Dracaufeu ex",
       "identities-g-revoked-ref_set=fr:",
-      "identities-g-named=ran 3 3 1 failed 0",
+      "identities-g-named=ran 3 3 2 failed 0",
       "identities-g-named-i_partly=en:Known in part, Known in part (Partly known)/A subtitle/degraded/card-name/expansion",
       "identities-g-without-a-target=ran 4 3 0 failed 1",
       "identities-g-without-a-target-stands=pending, after 1, waits 1, Reference record must be created first.",

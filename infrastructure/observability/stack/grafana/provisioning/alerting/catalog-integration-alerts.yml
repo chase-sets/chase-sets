@@ -10,6 +10,7 @@ groups:
     folder: Chase Sets
     interval: 1m
     rules:
+      # The import screen first looks for stored options only. Finding none stored is normal, so it counts in neither alert.
       - uid: catalog-option-query-failures
         title: Catalog option query failures
         condition: C
@@ -20,7 +21,7 @@ groups:
               from: 900
               to: 0
             model:
-              expr: sum(rate(chase_sets_catalog_integration_option_queries_total{result="failure"}[15m]))
+              expr: sum(rate(chase_sets_catalog_integration_option_queries_total{result="failure",cache_only="false"}[15m]))
               instant: true
               refId: A
           - refId: C
@@ -53,7 +54,7 @@ groups:
               from: 900
               to: 0
             model:
-              expr: sum(rate(chase_sets_catalog_integration_option_queries_total{degraded="true"}[15m]))
+              expr: sum(rate(chase_sets_catalog_integration_option_queries_total{degraded="true",cache_status!="error"}[15m]))
               instant: true
               refId: A
           - refId: C

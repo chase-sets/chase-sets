@@ -186,6 +186,10 @@ pub struct Handler<'a> {
     appended: Option<Vec<i64>>,
     /// Whether a projection's handler may append.
     signals: bool,
+    /// Whether an append wakes the relay, where a request says so itself.
+    pub(super) wakes: Option<bool>,
+    /// The id and position of each event a request appended.
+    told: Option<Vec<(String, i64)>>,
     /// Whether it writes nothing but what it appends (`Projection::ONLY_READS`).
     pub(super) only_reads: bool,
     on_rejection: Option<OnRejection>,
@@ -282,6 +286,8 @@ impl<'a> Handler<'a> {
             progress,
             appended: None,
             signals: false,
+            wakes: None,
+            told: None,
             only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
@@ -311,11 +317,36 @@ impl<'a> Handler<'a> {
             progress: None,
             appended: None,
             signals: true,
+            wakes: None,
+            told: None,
             only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
         }
+    }
+
+    /// The scope of a request's open transaction on `target`, whose caller commits it
+    /// or rolls it back: a request does there what a job does in one of its own. It may
+    /// append, and `wakes` says whether that wakes the relay. `active` is asked before
+    /// each statement whether anybody still waits for the answer.
+    pub fn for_request(
+        db: &'a Client,
+        active: &'a dyn Fn() -> bool,
+        target: &'static str,
+        wakes: bool,
+    ) -> Self {
+        Self {
+            wakes: Some(wakes),
+            told: Some(Vec::new()),
+            ..Self::for_job(db, active, target)
+        }
+    }
+
+    /// The id and position of each event a request's work appended, in order. They are
+    /// stored once its caller commits.
+    pub fn told(&mut self) -> Vec<(String, i64)> {
+        self.told.take().unwrap_or_default()
     }
 
     /// Ends this handler's work with the time `clock` gives its fact.
@@ -380,6 +411,12 @@ impl<'a> Handler<'a> {
     pub(super) fn record_appended(&mut self, positions: Vec<i64>) {
         if let Some(appended) = self.appended.as_mut() {
             appended.extend(positions);
+        }
+    }
+
+    pub(super) fn note(&mut self, events: impl Iterator<Item = (String, i64)>) {
+        if let Some(told) = self.told.as_mut() {
+            told.extend(events);
         }
     }
 
@@ -537,6 +574,7 @@ impl<'a> Handler<'a> {
             Question::Prepared(statement) => return self.execute(statement, params).await,
             Question::Typed(sql, types) => (*sql, types),
         };
+        self.writes()?;
         self.ready().await?;
         let params = typed(params, types)?;
         let told = self.db.client()?.execute_typed(sql, &params).await;
@@ -622,7 +660,9 @@ impl<'a> Handler<'a> {
         self.unsettled = keys;
     }
 
-    pub(super) fn take_unsettled(&mut self) -> Vec<String> {
+    /// The owner keys work that ended with `Error::Unsettled` met, which are to be settled
+    /// after its rollback.
+    pub fn take_unsettled(&mut self) -> Vec<String> {
         std::mem::take(&mut self.unsettled)
     }
 
@@ -894,6 +934,20 @@ mod cursor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn one_that_only_reads_sends_no_statement_that_writes() {
+        // Its lease is over, which only a statement that is let through finds out.
+        let replay = crate::tests::fixture();
+        let known = Question::Typed("DELETE FROM kept", [].into());
+        for (only_reads, told) in [(true, Error::State), (false, Error::Lease)] {
+            let mut store = cursor_tests::Recorder::default();
+            let store = Store::Recording(&mut store);
+            let handler = Handler::with_store(store, &|| false, None, "event", &replay, false)
+                .only_reading(only_reads);
+            assert_eq!(handler.tell(&known, &[]).await, Err(told));
+            assert_eq!(handler.ask(&known, &[]).await.err(), Some(Error::Lease));
+        }
+    }
     #[test]
     fn a_complete_stream_runs_from_version_one_without_a_gap() {
         let history = |versions: &[i64]| -> Vec<Fact> {

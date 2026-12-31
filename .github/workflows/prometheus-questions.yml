@@ -1,0 +1,51 @@
+name: Prometheus Questions
+
+# Asks an environment's Prometheus one of the lists of questions in scripts/prometheus-questions.mjs. It only reads. A
+# question is reviewed in that file before anybody can ask it, and the log holds metric names, bounded label values and
+# counts.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment whose metrics are read.
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      questions:
+        description: The list of questions.
+        required: true
+        default: api-hosts
+        type: choice
+        options:
+          - api-hosts
+
+permissions: {}
+
+concurrency:
+  group: prometheus-questions-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  ask:
+    name: Ask Prometheus
+    # Only the reviewed lists are asked with the environment's token.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Ask the list of questions
+        env:
+          ASKED_ENVIRONMENT: ${{ inputs.environment }}
+          ASKED_LIST: ${{ inputs.questions }}
+          PROMETHEUS_QUERY_TOKEN: ${{ secrets.PROMETHEUS_QUERY_TOKEN }}
+        run: node scripts/prometheus-questions.mjs "$ASKED_LIST" "$ASKED_ENVIRONMENT"
