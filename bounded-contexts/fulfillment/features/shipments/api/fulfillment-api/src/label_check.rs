@@ -178,17 +178,28 @@ impl Postage<'_> {
     }
 }
 
-/// Which package of which batch a request names.
-fn asked(body: Option<&Value>) -> Option<(&str, &str)> {
-    let fields = fields(body, &["attempt", "recordId"])?;
-    Some((uuid(fields, "attempt")?, record_of(fields)?))
+/// Which package of which batch a request names, and whether its label is given up even without a refund.
+/// Only a void may say so.
+fn asked(body: Option<&Value>, is_void: bool) -> Option<(&str, &str, bool)> {
+    let named = ["attempt", "recordId"];
+    let own = |names: &[&str]| fields(body, names);
+    let (fields, without_refund) = match own(&named) {
+        Some(fields) => (fields, false),
+        None if is_void => {
+            let fields = own(&[named[0], named[1], "withoutRefund"])?;
+            (fields, fields.get("withoutRefund")?.as_bool()?)
+        }
+        None => return None,
+    };
+    Some((uuid(fields, "attempt")?, record_of(fields)?, without_refund))
 }
 
-/// Checks on one label of a batch for a caller who may. Without an account at the carrier there is no
+/// Checks on one label of a batch, or voids it, for a caller who may. Without an account at the carrier there is no
 /// `postage`, and nothing is read.
 pub async fn make(
     postage: Option<(&Postage<'_>, Carrier<'_>)>,
     body: Body,
+    is_void: bool,
 ) -> Result<Answer, Failed> {
     let body = match body.read().await {
         Ok(body) => coerce::parse(&body),
@@ -197,11 +208,15 @@ pub async fn make(
     let Some((postage, carrier)) = postage else {
         return Ok(Answer::relayed());
     };
-    let Some((attempt, record)) = asked(body.as_ref()) else {
+    let Some((attempt, record, without_refund)) = asked(body.as_ref(), is_void) else {
         let (status, code) = (StatusCode::BAD_REQUEST, "validation_failed");
         return Ok(Answer::refused(status, code, None));
     };
     match postage.batch(attempt).await? {
+        Some(batch) if is_void => {
+            let void = postage.void(&carrier, &batch, record, without_refund);
+            void.await
+        }
         Some(batch) => postage.check(&carrier, &batch, record).await,
         None => Ok(Answer::refused(StatusCode::NOT_FOUND, "not_found", None)),
     }
@@ -247,21 +262,31 @@ mod tests {
     }
 
     #[test]
-    fn a_check_names_one_package_of_one_batch() {
+    fn a_check_or_a_void_names_one_package_of_one_batch() {
         let attempt = "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f";
         let record = format!("cfr_{}", "a1".repeat(32));
         let right = json!({ "attempt": attempt, "recordId": record });
-        assert_eq!(asked(Some(&right)), Some((attempt, record.as_str())));
+        let named = |without_refund| Some((attempt, record.as_str(), without_refund));
+        for is_void in [false, true] {
+            assert_eq!(asked(Some(&right), is_void), named(false));
+        }
+        for without_refund in [false, true] {
+            let mut more = right.clone();
+            more["withoutRefund"] = without_refund.into();
+            assert_eq!(asked(Some(&more), true), named(without_refund));
+            assert_eq!(asked(Some(&more), false), None);
+        }
         for wrong in [
             json!({ "attempt": attempt }),
             json!({ "recordId": record }),
             json!({ "attempt": attempt, "recordId": "cfr_1" }),
             json!({ "attempt": attempt.to_uppercase(), "recordId": record }),
             json!({ "attempt": attempt, "recordId": record, "more": 1 }),
+            json!({ "attempt": attempt, "recordId": record, "withoutRefund": null }),
             json!([attempt, record]),
         ] {
-            assert_eq!(asked(Some(&wrong)), None, "{wrong}");
+            assert_eq!(asked(Some(&wrong), true), None, "{wrong}");
         }
-        assert_eq!(asked(None), None);
+        assert_eq!(asked(None, true), None);
     }
 }

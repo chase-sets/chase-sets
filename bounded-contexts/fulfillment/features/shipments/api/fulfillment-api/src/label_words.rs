@@ -299,6 +299,8 @@ const CHECK_EACH: &str = "Check each one below. Checking never buys a second lab
 const BEGUN: &str = "This label was already being bought, so it was not dropped.";
 const LOOK_BELOW: &str =
     "Check below how it stands. If it was bought and you don't need it, void it.";
+pub const NOT_VOIDABLE: &str = "This label can no longer be voided.";
+pub const GO_BACK: &str = "Go back to the batch to see how the package stands.";
 pub const STALE: &str = "One or more selected orders are no longer ready for labels.";
 
 fn notice(code: &str, message: String, action: &str) -> Value {
@@ -363,6 +365,8 @@ pub fn all() -> Vec<(String, &'static str)> {
         ("checkingNoticeAction", CHECK_EACH),
         ("dropRefused", BEGUN),
         ("dropRefusedAction", LOOK_BELOW),
+        ("notVoidable", NOT_VOIDABLE),
+        ("notVoidableAction", GO_BACK),
         ("stale", STALE),
     ]
     .map(|(name, text)| (name.to_owned(), text))

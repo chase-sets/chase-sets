@@ -11,7 +11,8 @@ use crate::{
 };
 use chase_sets_api_mounts::{Failed, rows::unread};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Param, Pool, StoreError, Type, append_all, column, now,
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Type,
+    append_all, column, now,
 };
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
@@ -660,6 +661,18 @@ impl Labels<'_> {
     pub async fn stands_unshipped(&self, tenant: &str, purchase: &str) -> Result<bool, Failed> {
         let mut session = self.db.session().await?;
         session.begin().await?;
+        let stands = self.is_unshipped(&mut session, tenant, purchase).await?;
+        session.commit().await?;
+        Ok(stands)
+    }
+
+    /// The same in a transaction, which keeps the label as it is until it ends.
+    pub async fn is_unshipped(
+        &self,
+        session: &mut Session,
+        tenant: &str,
+        purchase: &str,
+    ) -> Result<bool, DbError> {
         let seller = self.seller();
         let of: [Param<'_>; 3] = [
             (&purchase, Type::TEXT),
@@ -668,16 +681,12 @@ impl Labels<'_> {
         ];
         let rows = session.query(BOUGHT, &of).await?;
         let package: Option<&str> = rows.first().map(|row| column(row, 0)).transpose()?;
-        let stands = match package {
-            Some(package) => {
-                let stream = package_stream(package);
-                let sent = session.query(SHIPPED, &[(&stream, Type::TEXT)]).await?;
-                sent.is_empty()
-            }
-            None => false,
+        let Some(package) = package else {
+            return Ok(false);
         };
-        session.commit().await?;
-        Ok(stands)
+        let stream = package_stream(package);
+        let sent = session.query(SHIPPED, &[(&stream, Type::TEXT)]).await?;
+        Ok(sent.is_empty())
     }
 
     /// `closeUnstarted`: closes a purchase that is recorded and did not begin, unless somebody has it.
@@ -801,7 +810,7 @@ impl Labels<'_> {
 
     /// Stores what is made of the seller's wallet as it stands, and says what came of it. None with a test
     /// account, for whose labels nothing is ever held or charged.
-    async fn pays<T>(
+    pub async fn pays<T>(
         &self,
         make: impl Fn(&Wallet, &str) -> Result<(Vec<WalletEvent>, T), Stop>,
     ) -> Result<Option<T>, Failed> {

@@ -1,6 +1,6 @@
 //! `fulfillment.postage-operation-reconciliation`: a shipment's own label purchases and
 //! voids that their request left unfinished.
-use super::{FULFILLMENT, REJECTED, release};
+use super::{FULFILLMENT, release};
 use crate::{
     PROVIDER,
     carrier::{Answer, Closed, Lost, purchase, sold, void, voided},

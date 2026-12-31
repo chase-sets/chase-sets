@@ -89,6 +89,18 @@ pub const VOID_LABEL: &str = r"WITH digested AS (
            AND authority.seller_account_id = named.seller_account_id)
      RETURNING operation_id";
 
+/// What `closeGivenUpLabel` closes with the void: the label's purchase and the holds of
+/// the orders it was combined with.
+pub const CLOSE_PURCHASE: &str = "UPDATE fulfillment_postage_label_operations
+     SET status = 'failed-safe', closed_reason = 'label-voided',
+         claim_token = NULL, claim_expires_at = NULL, lifecycle_generation = lifecycle_generation + 1,
+         completed_at = COALESCE(completed_at, $6::text::timestamptz), updated_at = $6::text::timestamptz
+     WHERE tenant_id = $1 AND seller_account_id = $2
+       AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+       AND ((operation_id = $3 AND status = 'effect-applied')
+         OR (subject_id = ANY($4::text[]) AND status IN ('reserved', 'effect-applied')
+           AND request_json->>'batch' = $5 AND request_json->>'combinedInto' = $7))";
+
 pub const RESERVED: &str = "reserved";
 pub const INVOKING: &str = "invoking";
 pub const AMBIGUOUS: &str = "ambiguous";
@@ -98,6 +110,9 @@ pub const FAILED: &str = "failed-safe";
 
 /// Why nobody has an operation's answer.
 pub const UNKNOWN: &str = "invocation-outcome-unknown";
+
+/// Why a void the carrier refused is closed.
+pub const REJECTED: &str = "provider-refund-rejected";
 
 /// Why a reservation is closed before it reaches the carrier.
 pub const ACCOUNT_CHANGED: &str = "postage-account-changed";

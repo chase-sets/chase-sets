@@ -18,6 +18,7 @@ mod label_purchase;
 mod label_request;
 mod label_review;
 mod label_slips;
+mod label_void;
 mod label_words;
 mod labels;
 mod operator;

@@ -795,8 +795,8 @@ impl<'a> Buying<'a> {
         labels.charge(claim, &package.tenant, &funds, &label).await
     }
 
-    /// `giveBackUninsured`: its seller is charged nothing and never gets the label. The reconciliation asks
-    /// the carrier for the refund.
+    /// `giveBackUninsured`: its seller is charged nothing and never gets the label. The carrier is
+    /// asked for the refund once nothing is held for it any more.
     pub async fn give_back(
         &self,
         package: &Package,
@@ -825,7 +825,12 @@ impl<'a> Buying<'a> {
             shipment,
             "A label was sold without the insurance asked for."
         );
-        self.close(claim, package, RESERVED, UNINSURED).await
+        let closed = self.close(claim, package, RESERVED, UNINSURED).await;
+        let labels = &self.postage.labels;
+        labels
+            .refund_unused(self.carrier.easypost, package, &claim.id)
+            .await;
+        closed
     }
 
     /// `finishBought`: charges a label that an earlier request bought.

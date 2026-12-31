@@ -2345,10 +2345,90 @@ fn labels_are_checked_as_the_incumbent_does() {
         .collect();
     assert_eq!(changed, Vec::<String>::new());
 }
+/// How a bought label is given back to the carrier.
+#[test]
+fn labels_are_voided_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "  app.post(\"/void\"",
+            "\n  });\n",
+            0x673b_4111_2d84_d958,
+        ),
+        (
+            POSTAGE,
+            "    case \"not_voidable\":",
+            "\n    default:",
+            0xfc84_95e9_8f05_242c,
+        ),
+        (
+            POSTAGE,
+            "function selection(",
+            "\n}\n",
+            0x69e7_d8e8_d22c_c09d,
+        ),
+        (
+            BATCHES,
+            "  function refunds(",
+            "\n  }\n",
+            0xe64a_7a02_c0c6_82df,
+        ),
+        (
+            BATCHES,
+            "  async function settleVoid(",
+            "\n  }\n",
+            0x7be0_8737_d902_f7df,
+        ),
+        (
+            BATCHES,
+            "    async void(",
+            "\n    },\n",
+            0x302b_8e52_8b3b_a5c0,
+        ),
+        (
+            LABEL_WORK,
+            "export function givesUpRefusedLabel(",
+            "\n}\n",
+            0xcdc3_d2de_00d8_8256,
+        ),
+        (
+            LABEL_WORK,
+            "async function closeGivenUpLabel(",
+            "\n}\n",
+            0xdd66_850e_3c0f_367d,
+        ),
+        (
+            LABEL_WORK,
+            "export async function startChannelLabelVoid(",
+            "\n}\n",
+            0x97cf_b424_6b0c_8000,
+        ),
+        (
+            LABEL_WORK,
+            "export async function recordChannelLabelVoided(",
+            "\n}\n",
+            0xa33d_880b_28e7_d003,
+        ),
+        (
+            FUNDING,
+            "    async refund(",
+            "\n    },\n",
+            0x72f9_f9ce_7d5e_2074,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 12] = [
+const LEFT: [&str; 11] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/account/sales/channel-postage/return-label",
@@ -2357,7 +2437,6 @@ const LEFT: [&str; 12] = [
     "POST /api/marketplace/account/sales/channel-postage/return-label/find",
     "POST /api/marketplace/account/sales/channel-postage/return-label/review",
     "POST /api/marketplace/account/sales/channel-postage/return-label/void",
-    "POST /api/marketplace/account/sales/channel-postage/void",
     "POST /api/marketplace/operations/return-intake/evidence",
     "POST /api/marketplace/operations/return-intake/unidentified",
     "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
