@@ -23,7 +23,6 @@ import {
   type PlatformPaymentProcessorConfig,
   type PlatformPoolConfig,
   type PlatformPostageConfig,
-  type PlatformStripeEffectiveMode,
 } from "@chase-sets/platform-runtime/config-schema";
 import {
   isPlatformWorkerRuntimeProfile,
@@ -77,7 +76,6 @@ export type PlatformWorkerConfig = Readonly<{
   supportEvidenceStorage: PlatformCatalogAssetStorageConfig;
   supportEvidenceCleanupBinding: SupportEvidenceCleanupBinding;
   port: number;
-  stripeEffectiveMode: PlatformStripeEffectiveMode;
   workerId: string;
   maxConcurrentRunners: number;
   projectionMaxConcurrentRunners: number;
@@ -690,7 +688,6 @@ export function loadConfig(): PlatformWorkerConfig {
     },
     paymentProcessor: stripeProvider.paymentProcessor,
     moneyMovement: stripeProvider.moneyMovement,
-    stripeEffectiveMode: stripeProvider.effectiveMode,
     mobileMessaging:
       mobileMessagingProvider === "twilio"
         ? {
