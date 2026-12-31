@@ -1,11 +1,7 @@
 //! One pass of `channels.ebay-listing-labels`: the run or the look that has waited longest
 //! (`processListingLabels`).
-use crate::Reason;
 use chase_sets_channels_ebay::postgres::CHANNELS;
-use chase_sets_channels_ebay_listing_check_runner::{
-    Refusal,
-    postgres::{Pass, Stop, budget, state},
-};
+use chase_sets_channels_ebay_listing_check_runner::postgres::Pass;
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
     Handler,
@@ -16,15 +12,15 @@ use std::{num::NonZeroU32, sync::OnceLock, time::Duration};
 
 mod look;
 mod read;
+pub mod reading;
 pub(crate) mod run;
 pub(crate) mod store;
+
+pub(crate) use reading::{Halt, READ, on, settle, standing};
 
 /// The database a pass reads beside Channels' own, for the hold of a seller who is
 /// switching over.
 pub const FURTHER: &[&str] = &["inventory"];
-
-/// eBay's listings are read until the pass is this old, as long as the incumbent takes.
-pub(crate) const READ: Duration = Duration::from_secs(60);
 
 /// Public so the host's registry reads its schedule.
 pub struct ListingLabels;
@@ -87,116 +83,8 @@ pub async fn run_listing_labels(
     run_steps_fenced(schedule, interval_ms, target, control, owner, work).await
 }
 
-/// Why a run or a look does not go on.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Halt {
-    /// For a reason the seller may be told.
-    For(Reason),
-    /// Another worker took the run, or its connection ended, so nothing more may happen in
-    /// its name.
-    Lost,
-    Failed(Error),
-}
-
-impl Halt {
-    /// What it is where neither a seller nor another worker can be the cause.
-    fn error(self) -> Error {
-        match self {
-            Self::Failed(error) => error,
-            Self::For(_) | Self::Lost => Error::State,
-        }
-    }
-}
-
-impl From<Error> for Halt {
-    fn from(error: Error) -> Self {
-        Self::Failed(error)
-    }
-}
-
-impl From<Reason> for Halt {
-    fn from(reason: Reason) -> Self {
-        Self::For(reason)
-    }
-}
-
-impl From<Refusal> for Halt {
-    fn from(refusal: Refusal) -> Self {
-        Self::For(match refusal {
-            Refusal::CredentialNotCurrent | Refusal::InvalidSelection => Reason::Access,
-            _ => Reason::Incomplete,
-        })
-    }
-}
-
-impl From<Stop> for Halt {
-    fn from(stop: Stop) -> Self {
-        match stop {
-            Stop::Refused(refusal) => refusal.into(),
-            Stop::Failed(error) => error.into(),
-        }
-    }
-}
-
-/// One transaction in Channels, which writes nothing where `work` halts.
-async fn on<T>(
-    pass: &Pass<'_, '_>,
-    work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Halt>,
-) -> Result<T, Halt> {
-    let mut halted = None;
-    let done = pass.on(keeping(work, &mut halted)).await;
-    done.map_err(|stop| halted.unwrap_or_else(|| stop.into()))
-}
-
-/// `on` for what eBay was told already, or for giving back what was claimed: done even where
-/// the job's lease was lost meanwhile. Every change of a run asks that the run is still held.
-async fn settle<T>(
-    pass: &Pass<'_, '_>,
-    work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Halt>,
-) -> Result<T, Halt> {
-    let mut halted = None;
-    let done = pass.settle(keeping(work, &mut halted)).await;
-    done.map_err(|stop| halted.unwrap_or_else(|| stop.into()))
-}
-
-/// `work` with why it halted kept aside, so that its transaction rolls back.
-fn keeping<T>(
-    work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Halt>,
-    halted: &mut Option<Halt>,
-) -> impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Stop> {
-    async |handler: &mut Handler<'_>| {
-        work(handler).await.map_err(|halt| match halt {
-            Halt::Failed(error) => Stop::Failed(error),
-            halt => {
-                *halted = Some(halt);
-                Stop::Refused(Refusal::Incomplete)
-            }
-        })
-    }
-}
-
-/// The seller's setup and last listing check, whose binding stays locked until the
-/// transaction ends. The seller has to renew something where there is none.
-async fn standing(
-    pass: &Pass<'_, '_>,
-    handler: &Handler<'_>,
-    (account, connection): (&str, &str),
-) -> Result<state::State, Halt> {
-    let state = state::read(pass, handler, account, connection).await;
-    state.map_err(|stop| match stop {
-        Stop::Refused(_) => Reason::Access.into(),
-        Stop::Failed(error) => error.into(),
-    })
-}
-
-/// Reserves the calls of one read of a seller's listings. Labels have their own small number
-/// of reads a day, so they never use up the checks a seller asks for. The calls still count
-/// toward what all sellers together may ask of eBay.
+/// Reserves the calls of one read of a seller's listings for labels.
 async fn reserve(handler: &Handler<'_>, binding: &str) -> Result<String, Halt> {
     let name = format!("labels:{binding}");
-    let reserved = budget::reserve(handler, &name, crate::labels::READS_PER_DAY).await?;
-    reserved.map_err(|spent| match spent {
-        budget::Spent::App => Reason::AppDaily.into(),
-        budget::Spent::Seller => Reason::SellerDaily.into(),
-    })
+    reading::reserve(handler, &name, crate::labels::READS_PER_DAY).await
 }

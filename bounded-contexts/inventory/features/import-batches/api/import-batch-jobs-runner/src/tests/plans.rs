@@ -2,12 +2,14 @@
 //! domain/stock-plan.test.ts and domain/stock-refusals.test.ts have them.
 use crate::{
     plan::{
-        self, Current, Entry, Plan, Setting, Short, add, current, insufficient, plan, short, target,
+        self, Current, Entry, Plan, Setting, Short, add, current, insufficient, plan, short,
+        target, unclear,
     },
     snapshot::Mode,
 };
 use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 const RUNTIME: &str = include_str!("../../../runtime.ts");
 const REFUSALS: &str = include_str!("../../../../domain/stock-refusals.ts");
@@ -77,6 +79,43 @@ fn plans(rows: &[Setting], entries: &[Entry]) -> Vec<String> {
         }
     });
     said.collect()
+}
+
+/// What is wrong with a file is told in the file's order, and only of what is still to be imported.
+#[test]
+fn the_rows_to_refuse_are_in_the_order_the_file_names_their_stock() {
+    let target = |item: &str| [item, "prd_1", "loc_1"].map(str::to_owned);
+    let (first, second, clear) = (target("cat_9"), target("cat_1"), target("cat_5"));
+    let file = [
+        (first.clone(), row(2, 1)),
+        (second.clone(), row(3, 5)),
+        (clear.clone(), row(4, 7)),
+        (first.clone(), row(5, 2)),
+        (second.clone(), imported(row(6, 1))),
+    ];
+    let stock = HashMap::from([(clear, vec![entry("inv_1", 3)])]);
+    let found = unclear(&file, &stock);
+    let rows: Vec<_> = found.iter().map(|row| row.row.as_str()).collect();
+    assert_eq!(rows, ["imr_2", "imr_5", "imr_3"]);
+    assert!(found[0].message.starts_with("Rows 2 and 5 set the stock"));
+    assert!(found[2].message.starts_with("Row 6 already set the stock"));
+
+    // One of a graded card reads its own words, where it has some.
+    let own = found[0].graded.clone().unwrap();
+    let graded = HashSet::from(["imr_2", "imr_3"].map(str::to_owned));
+    let mut said = found.into_iter().map(|row| row.said(&graded).1);
+    assert_eq!(said.next(), Some(own));
+    assert!(
+        said.next()
+            .unwrap()
+            .starts_with("Rows 2 and 5 set the stock")
+    );
+    assert!(
+        said.next()
+            .unwrap()
+            .starts_with("Row 6 already set the stock")
+    );
+    assert_eq!(unclear(&[], &stock), []);
 }
 
 /// That every row is refused in words that start and go on so.

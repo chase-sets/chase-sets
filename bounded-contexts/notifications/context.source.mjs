@@ -130,6 +130,15 @@ export const contextManifest = {
       order: 80,
       projectionHandlerSetNames: ["notifications-support-dispute-facts-projection"],
     },
+    {
+      sourceContextName: "payments",
+      projectionName: "notifications-payment-dispute-outbox-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["payments.payment-disputed"],
+      order: 100,
+      projectionHandlerSetNames: ["notifications-payment-dispute-outbox-projection"],
+    },
   ],
   projectionGroups: [
     {
@@ -147,6 +156,14 @@ export const contextManifest = {
       ownedTables: ["notification_outbox", "notification_support_cases"],
       requiredDuringBootstrap: true,
       resetStrategy: "append-only-no-reset",
+    },
+    {
+      projectionName: "notifications-payment-dispute-outbox-projection",
+      sourceContextNames: ["payments"],
+      ownedTables: [],
+      sideEffectOnly: true,
+      requiredDuringBootstrap: false,
+      resetStrategy: "replay-only",
     },
   ],
   hostPorts: [

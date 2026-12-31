@@ -76,7 +76,7 @@ const WORKERS: &str = "WITH snapshot AS (SELECT statement_timestamp() AS snapsho
 pub const ACTIVE_MS: i64 = 60_000;
 const STALE_MS: i64 = 600_000;
 
-type Named = Map<String, Value>;
+pub type Named = Map<String, Value>;
 
 /// All of it, read one statement at a time.
 pub async fn status(db: &mut Session, is_emitting: bool) -> Result<Value, Failed> {
@@ -131,9 +131,14 @@ fn age(since: &Value, now: i64) -> Value {
     at(since).map_or(Value::Null, |since| (now - since).max(0).into())
 }
 
+/// How many wakes wait, are taken or came to nothing.
+pub async fn intents(db: &mut Session) -> Result<Named, Failed> {
+    one(db, INTENTS).await
+}
+
 async fn store(db: &mut Session) -> Result<Value, Failed> {
     let now = clock();
-    let intents = one(db, INTENTS).await?;
+    let intents = intents(db).await?;
     let breakdown = all(db, BREAKDOWN, &[]).await?;
     let readiness = one(db, READINESS).await?;
     let waiters = one(db, WAITERS).await?;

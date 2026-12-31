@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -23,6 +23,7 @@ import {
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { module as fulfillmentModule } from "@chase-sets/fulfillment";
 import {
+  createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
   type FulfillmentServices,
 } from "@chase-sets/fulfillment/server";
@@ -36,6 +37,9 @@ import { createSettlementChannelLabelFunding } from "@chase-sets/settlement/serv
 
 const name = "fulfillment_postage_operation_runner_parity";
 const job = "fulfillment.postage-label-void-reconciliation";
+const purchasesJob = "fulfillment.channel-label-purchase-reconciliation";
+/** The two jobs by what the example calls them. */
+type Job = "voids" | "purchases";
 const intervalMs = 5 * 60 * 1000;
 const key = "EZTK_label_void_fixture";
 /** Whose labels the account buys: real ones are paid from a wallet, test ones cost nothing. */
@@ -147,7 +151,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   for (const target of [native, inc]) await bootstrapContextDatabase(fulfillmentModule, target);
   for (const target of [wallets, otherWallets]) await bootstrapContextDatabase(settlementModule, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
-  await native.query("GRANT SELECT,UPDATE ON fulfillment_postage_label_operations TO postage_operation_target_writer");
+  // The purchases also read what their seller confirmed, and reserve the void of a label they give back.
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON fulfillment_postage_label_operations TO postage_operation_target_writer;
+        GRANT SELECT ON event_store_events,fulfillment_channel_fulfillment_record_tenant_resolutions TO postage_operation_target_writer`);
   await wallets.query(`GRANT SELECT,INSERT ON event_store_events TO postage_operation_wallet_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO postage_operation_wallet_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO postage_operation_wallet_writer`);
@@ -250,24 +256,30 @@ async function leased<T>(
   return result.result;
 }
 
-/** One pass of the worker's own scheduled runner: how many voids it read and could not settle, or that it failed. */
-async function incumbent(mode: Mode, { control, services }: Side) {
+/** One pass of the worker's own scheduled runner: what it counts and which purchases it names, or that it failed. */
+async function incumbent(mode: Mode, { control, services }: Side, which: Job = "voids") {
   let said = "not due";
-  const runners = createFulfillmentPostageLabelVoidReconciliationRunners({
+  const named: string[] = [];
+  const [name, create] =
+    which === "voids"
+      ? [job, createFulfillmentPostageLabelVoidReconciliationRunners]
+      : [purchasesJob, createFulfillmentChannelLabelPurchaseReconciliationRunners];
+  const runners = create({
     services: { fulfillment: services(mode) },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: {
       info: (_: string, { result }: { result: object }) => void (said = Object.values(result).join(" ")),
-      warn: () => {},
+      warn: (_: string, { operationId, problem, detail }: Record<string, string>) =>
+        void named.push([operationId, problem, detail].filter(Boolean).join(":").replace("pop_", "")),
       error: () => {},
     },
   } as never);
   expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual([
-    { name: job, kind: "job", leaseName: undefined },
+    { name, kind: "job", leaseName: undefined },
   ]);
   try {
-    await leased(control, "job:" + job, "label-void-incumbent", () => runners[0]!.runOnce({} as never));
-    return said;
+    await leased(control, "job:" + name, "label-void-incumbent", () => runners[0]!.runOnce({} as never));
+    return [said, ...named.sort()].join(" ");
   } catch (error) {
     console.info("incumbent failed: " + (error instanceof Error ? error.name : "unknown"));
     return "failed";
@@ -281,11 +293,11 @@ const facts = (db: PgQueryable) =>
   all(
     db,
     `SELECT to_jsonb(e)-ARRAY['event_id','global_position','occurred_at','recorded_at','payload'] AS kept,
-        payload-ARRAY['postedAt','recoveredAt'] AS payload,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,
+        payload-ARRAY['postedAt','recoveredAt','releasedAt'] AS payload,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,
         occurred_at=recorded_at AS one_time,recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent,
         at ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
           AND at::timestamptz BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS timed
-        FROM event_store_events e,LATERAL (SELECT COALESCE(payload->>'postedAt',payload->>'recoveredAt') AS at) t
+        FROM event_store_events e,LATERAL (SELECT COALESCE(payload->>'postedAt',payload->>'recoveredAt',payload->>'releasedAt') AS at) t
         WHERE tenant_id<>'tnt_test' ORDER BY stream_id,stream_version`,
   );
 const heads = (db: PgQueryable) =>
@@ -294,14 +306,18 @@ const heads = (db: PgQueryable) =>
     `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_fact FROM event_store_streams s
         LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
   );
+/** An operation's ID, or what it is for when the job reserved it and so named it itself. */
+const named = "CASE WHEN operation_id ~ '^pop_[0-9a-f-]{36}$' THEN target_key ELSE operation_id END";
 // Every column of the operations but their times and claims, of which only whether they are there and new can agree.
 const operations = (db: PgQueryable) =>
   all(
     db,
-    `SELECT to_jsonb(o)-ARRAY['created_at','updated_at','completed_at','claim_token','claim_expires_at'] AS kept,
+    `SELECT to_jsonb(o)-ARRAY['operation_id','provider_result_json','created_at','updated_at','completed_at','claim_token','claim_expires_at'] AS kept,
+        ${named} AS id,provider_result_json-'purchasedAt' AS result,provider_result_json->>'purchasedAt' ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$' AS timed,
+        created_at>now()-interval '10 minutes' AS made,
         claim_token IS NULL AS free,claim_expires_at IS NULL AS unclaimed,completed_at IS NULL AS open,
         completed_at>now()-interval '10 minutes' AS completed,updated_at>now()-interval '10 minutes' AS moved
-        FROM fulfillment_postage_label_operations o ORDER BY operation_id`,
+        FROM fulfillment_postage_label_operations o ORDER BY id`,
   );
 // The row count of every table: a job that wrote anywhere else would show.
 async function counts(db: PgQueryable) {
@@ -331,7 +347,7 @@ async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
   easypost: EasyPost,
-  work: (probe: (mode: Mode, interval?: number, wallets?: boolean) => Promise<string>) => Promise<void>,
+  work: (probe: (mode: Mode, interval?: number, wallets?: boolean, which?: Job) => Promise<string>) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "postage-operation-runner-"));
   try {
@@ -351,7 +367,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const probe = async (mode: Mode, interval = intervalMs, wallets = true) => {
+      const probe = async (mode: Mode, interval = intervalMs, wallets = true, which: Job = "voids") => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -362,7 +378,7 @@ async function withProbe(
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
           result += chunk;
-          if (result.length > 1024) proc.kill();
+          if (result.length > 4096) proc.kill();
         });
         const done = new Promise<boolean>((resolve) => {
           proc.once("error", () => resolve(false));
@@ -371,7 +387,7 @@ async function withProbe(
         proc.stdin.on("error", () => proc.kill());
         proc.stdin.end(
           JSON.stringify({
-            job: "voids",
+            job: which,
             target,
             control,
             ...(wallets ? { settlement } : {}),
@@ -384,8 +400,9 @@ async function withProbe(
         );
         if (!(await done)) throw new Error("label void runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
-        if (typeof receipt !== "string" || !/^[a-z0-9 :_-]+$/u.test(receipt)) throw new Error("invalid runner receipt");
-        return receipt.replaceAll("vop_", "");
+        if (typeof receipt !== "string" || !/^[a-z0-9 :._-]+$/u.test(receipt))
+          throw new Error("invalid runner receipt");
+        return receipt.replaceAll(/[vp]op_/gu, "");
       };
       // An endpoint signed by an untrusted authority is refused before any session.
       await copyFile(cert.caB, fixtureCaPath(dir));
@@ -402,7 +419,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "follows channel label voids natively with the incumbent's operations, wallet facts, requests to EasyPost and handback",
+  "follows channel label voids and finishes channel label purchases natively with the incumbent's operations, wallet facts, requests to EasyPost and handback",
   async () => {
     if (!config) throw new Error("missing label void fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -416,7 +433,12 @@ it.skipIf(!config)(
 
       const batch = "cpb_1";
       /** A row as the seller's own request leaves it. */
-      const operation = async (row: Readonly<Record<string, unknown>>, minutes: number, claimed?: number) => {
+      const operation = async (
+        row: Readonly<Record<string, unknown>>,
+        minutes: number,
+        claimed?: number,
+        made = 2 * 24 * 60,
+      ) => {
         const values = {
           idempotency_key: row.operation_key,
           key_digest: row.operation_key,
@@ -431,10 +453,10 @@ it.skipIf(!config)(
         for (const { db } of sides)
           await db.query(
             `INSERT INTO fulfillment_postage_label_operations (${names.join(",")},created_at,updated_at,completed_at,claim_token,claim_expires_at)
-              VALUES (${names.map((_, i) => "$" + (i + 1)).join(",")},now()-interval '2 days',now()-$${names.length + 1}*interval '1 minute',
+              VALUES (${names.map((_, i) => "$" + (i + 1)).join(",")},now()-$${names.length + 4}*interval '1 minute',now()-$${names.length + 1}*interval '1 minute',
                 CASE WHEN $${names.length + 2}::boolean THEN now()-interval '1 day' END,
                 CASE WHEN $${names.length + 3}::int IS NOT NULL THEN 'another-claim' END,now()+$${names.length + 3}::int*interval '1 minute')`,
-            [...Object.values(values), minutes, row.status === "effect-applied", claimed ?? null],
+            [...Object.values(values), minutes, row.status === "effect-applied", claimed ?? null, made],
           );
       };
       type Label = Readonly<{
@@ -585,6 +607,158 @@ it.skipIf(!config)(
         }
       };
 
+      /** What the carrier shows for a shipment whose label it sold. */
+      const sold = (id: string, more: Readonly<Record<string, unknown>> = {}): Reply => ({
+        body: {
+          id: "shp_" + id,
+          mode: "production",
+          postage_label: { id: "pl_" + id, label_pdf_url: `https://labels.example.test/${id}.pdf` },
+          selected_rate: { carrier: "USPS", service: "GroundAdvantage", rate: "4.63", currency: "USD" },
+          tracking_code: "94" + id,
+          ...more,
+        },
+      });
+      const label = (id: string, more: Readonly<Record<string, unknown>> = {}) => ({
+        providerName: "easypost",
+        providerMode: "production",
+        providerShipmentId: "shp_" + id,
+        providerLabelId: "pl_" + id,
+        postageAmountCents: 463,
+        postageCurrency: "USD",
+        purchasedAt: "2026-06-02T00:00:00.000Z",
+        ...more,
+      });
+      type Purchase = Readonly<{
+        mode?: Mode;
+        /** How long ago it was last touched and made. */
+        minutes?: number;
+        made?: number;
+        claimed?: number;
+        /** A return label's, which has no confirmation. */
+        returns?: true;
+        /** What its row has beyond that. */
+        row?: Readonly<Record<string, unknown>>;
+        request?: Readonly<Record<string, unknown>>;
+        /** The package as it was confirmed, and what the events that confirm it say beyond that. */
+        parcel?: Readonly<Record<string, unknown>>;
+        confirmed?: "whole" | "parts" | "another" | "never" | "elsewhere" | "half";
+        /** How many minutes ago it was confirmed. */
+        since?: number;
+        /** Whether its price is still held, which it is unless this says no. */
+        held?: false;
+        /** Its request charged it, and stopped before it could close it. */
+        charged?: true;
+        /** What else the wallet has. */
+        more?: readonly WalletFact[];
+      }>;
+      const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+      /** A purchase no request finished, as its seller confirmed it. */
+      const purchase = async (id: string, status: string, of: Purchase = {}) => {
+        const { mode = "production", minutes = 60, made = 120, claimed, returns, confirmed = "whole", since = 60 } = of;
+        const parcel = {
+          recordId: "cfr_" + id,
+          externalOrderReference: "#" + id,
+          version: 1,
+          tenantId: "tnt_test",
+          mailpiece: "parcel",
+          service: "GroundAdvantage",
+          amountCents: 463,
+          currency: "USD",
+          ...of.parcel,
+        };
+        const seller = "acc_" + id;
+        await operation(
+          {
+            operation_kind: returns ? "purchase-return-label" : "purchase-usps-label",
+            seller_account_id: seller,
+            provider_mode: mode,
+            operation_key: "pop_" + id,
+            operation_id: "pop_" + id,
+            subject_id: "cfr_" + id,
+            target_key: "label",
+            key_digest: digest(`channel-postage-package/v1\ncpb_${id}\ncfr_${id}`),
+            request_json: returns
+              ? { ...parcel, requestedBy: { tenantId: "tnt_seller", userId: "usr_seller" }, ...of.request }
+              : { batch: "cpb_" + id, serviceLevel: "GroundAdvantage", ...of.request },
+            provider_shipment_id: "shp_" + id,
+            status,
+            ...of.row,
+          },
+          minutes,
+          claimed,
+          made,
+        );
+        await wallet(id, funds(id), ...(of.more ?? []));
+        for (const { db, wallets } of sides) {
+          await db.query(
+            `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions VALUES ($1,'tnt_test',$2,'resolved','fixture',now())`,
+            ["cfr_" + id, seller],
+          );
+          const orderReferences = ["#" + id];
+          const hold = { context, sellerAccountId: seller, operationId: "pop_" + id, orderReferences };
+          const funding = createSettlementChannelLabelFunding(wallets);
+          const price = { amountCents: 463, currency: "USD" };
+          if (of.held !== false) await funding.reserve({ ...hold, ...price });
+          if (of.charged)
+            await funding.settle(
+              { ...hold, ...price },
+              { providerMode: "production", postageAmountCents: 463, postageCurrency: "USD" },
+            );
+          if (returns || confirmed === "never") continue;
+          const type = "fulfillment.channel-postage-batch.confirmed";
+          const head = { batch: "cpb_" + id, recordIds: ["cfr_" + id], separate: [], preferences: {} };
+          const other = { ...parcel, recordId: "cfr_other", externalOrderReference: "#other" };
+          const events =
+            confirmed === "another"
+              ? [
+                  {
+                    eventType: type + "-another",
+                    payload: { ...head, another: { reason: "second-box" }, packages: [parcel] },
+                  },
+                ]
+              : confirmed === "parts" || confirmed === "half"
+                ? [
+                    { eventType: type + "-in-parts", payload: { ...head, parts: 3, packages: [other] } },
+                    ...[2, 1].slice(confirmed === "half" ? 1 : 0).map((part) => ({
+                      eventType: type + "-part",
+                      payload: {
+                        batch: head.batch,
+                        part,
+                        recordIds: [],
+                        separate: [],
+                        packages: part === 2 ? [parcel] : [],
+                      },
+                    })),
+                  ]
+                : [{ eventType: type, payload: { ...head, packages: [other, parcel] } }];
+          await createPostgresEventStore({ pool: db }).appendToStream({
+            streamId: "fulfillment.channel-postage-batch-cpb_" + id,
+            expectedVersion: 0,
+            context: {
+              tenantId: "tnt_seller",
+              audit: {
+                performedByUserId: "usr_seller",
+                forAccountId: confirmed === "elsewhere" ? "acc_other" : seller,
+              },
+            } as unknown as EventStoreContext,
+            events: events as never,
+          });
+          await db.query("UPDATE event_store_events SET occurred_at=now()-$2*interval '1 minute' WHERE stream_id=$1", [
+            "fulfillment.channel-postage-batch-cpb_" + id,
+            since,
+          ]);
+        }
+      };
+      /** Purchases nobody touched for a while. */
+      const rest = async (minutes: number, ...ids: string[]) => {
+        for (const [i, id] of ids.entries())
+          for (const { db } of sides)
+            await db.query(
+              "UPDATE fulfillment_postage_label_operations SET updated_at=now()-$2*interval '1 minute' WHERE operation_id=$1",
+              ["pop_" + id, minutes - i],
+            );
+      };
+
       async function parity() {
         const kept = await facts(wallets);
         expect(kept).toEqual(await facts(otherWallets));
@@ -603,10 +777,10 @@ it.skipIf(!config)(
         const moved: string[] = [];
         for (const { id, stands } of await all(
           native,
-          "SELECT operation_id AS id,status||COALESCE('/'||closed_reason,'') AS stands FROM fulfillment_postage_label_operations ORDER BY 1",
+          `SELECT ${named} AS id,status||COALESCE('/'||closed_reason,'') AS stands FROM fulfillment_postage_label_operations ORDER BY 1`,
         )) {
           const [name, now] = [String(id), String(stands)];
-          if (standing.has(name) && standing.get(name) !== now) moved.push(name + "+" + now);
+          if (standing.has(name) ? standing.get(name) !== now : name.startsWith("void:")) moved.push(name + "+" + now);
           standing.set(name, now);
         }
         for (const { id, stream_id, event_type } of await all(
@@ -637,20 +811,20 @@ it.skipIf(!config)(
         let running: Side = ours;
         // The native job and the incumbent's over the same voids. The incumbent follows four at once, so only
         // which requests they send can agree, not their order.
-        const both = async (tag: string, mode: Mode) => {
+        const both = async (tag: string, mode: Mode, which: Job = "voids") => {
           await news();
           running = ours;
-          const ran = await probe(mode);
+          const ran = await probe(mode, intervalMs, true, which);
           const asked = easypost.asked();
           running = theirs;
-          const counted = await incumbent(mode, theirs);
+          const counted = await incumbent(mode, theirs, which);
           expect(easypost.asked().sort(), tag).toEqual([...asked].sort());
           note(tag, ran, counted, asked.join(", "), await news());
           await parity();
         };
-        const again = async (tag: string, mode: Mode) => {
+        const again = async (tag: string, mode: Mode, which?: Job) => {
           await comeDue();
-          await both(tag, mode);
+          await both(tag, mode, which);
         };
 
         // One worker runs the job at a time, at most once in its interval.
@@ -871,6 +1045,158 @@ it.skipIf(!config)(
         await incumbent("test", theirs);
         await parity();
         console.info("h: handover and handback");
+
+        // Purchases whose label is stored are charged once, with what their hold reserved.
+        const finishes = (tag: string, mode: Mode = "production") => again(tag, mode, "purchases");
+        const bought = "provider-succeeded";
+        const gone = { closed_reason: "rate-changed" };
+        const labelled = (id: string, more?: Record<string, unknown>) => ({
+          row: { provider_result_json: label(id, more) },
+        });
+        easypost.asked();
+        await both("p-empty", "production", "purchases");
+        await purchase("paid", bought, { ...labelled("paid"), minutes: 90 });
+        await purchase("unheld", bought, { ...labelled("unheld"), minutes: 89, held: false });
+        await purchase("priced", bought, { ...labelled("priced", { postageAmountCents: null }), minutes: 88 });
+        await purchase("parts", bought, { ...labelled("parts"), minutes: 87, confirmed: "parts" });
+        // One was charged before its purchase could be closed, and one is held from money added by card too.
+        await purchase("charged", bought, { ...labelled("charged"), minutes: 87, charged: true });
+        await purchase("added", bought, { ...labelled("added"), minutes: 86, more: [added("added", "3.00")] });
+        const others = [{ recordId: "cfr_more", externalOrderReference: "#more", version: 1 }];
+        await purchase("packed", bought, { ...labelled("packed"), minutes: 86, parcel: { others } });
+        await purchase("returned2", bought, { ...labelled("returned2"), minutes: 85, returns: true });
+        await purchase("taken", bought, { ...labelled("taken"), minutes: 84, claimed: 5 });
+        await purchase("early", bought, { ...labelled("early"), minutes: 4 });
+        await purchase("tested", bought, { ...labelled("tested", { providerMode: "test" }), mode: "test" });
+        await purchase("mixed", bought, { ...labelled("mixed", { providerMode: "test" }), minutes: 83 });
+        await purchase("ended", bought, { ...labelled("ended", { providerMode: "test" }), mode: "test", held: false });
+        // Those it cannot finish go behind the others.
+        await purchase("blank2", bought, { minutes: 80 });
+        await purchase("never", bought, { ...labelled("never"), minutes: 79, confirmed: "never" });
+        await purchase("else", bought, { ...labelled("else"), minutes: 78, confirmed: "elsewhere" });
+        await purchase("half", bought, { ...labelled("half"), minutes: 77, confirmed: "half" });
+        await purchase("misnamed", bought, {
+          minutes: 76,
+          row: { provider_result_json: label("misnamed"), key_digest: digest("another") },
+        });
+        await purchase("foreign", bought, { ...labelled("foreign", { postageCurrency: "CAD" }), minutes: 75 });
+        await finishes("p-bought");
+        await finishes("p-none");
+        await finishes("p-tests", "test");
+        console.info("p: bought labels");
+
+        // Of the others the carrier is asked once, on the shipment each was buying.
+        await purchase("found", "ambiguous", { minutes: 90 });
+        await purchase("letter", "ambiguous", { minutes: 89, parcel: { mailpiece: "letter" } });
+        await purchase("lapsed2", "invoking", { minutes: 88, claimed: -6 });
+        await purchase("asking", "invoking", { minutes: 87, claimed: -4 });
+        await purchase("back", "ambiguous", { minutes: 86 });
+        await purchase("nothing", "ambiguous", { minutes: 85 });
+        await purchase("deciding", "ambiguous", { minutes: 84 });
+        await purchase("lost2", "ambiguous", { minutes: 400, made: 3000 });
+        await purchase("stuck", "ambiguous", { minutes: 399, made: 3000 });
+        await purchase("refusing", "ambiguous", { minutes: 83 });
+        await purchase("nameless", "ambiguous", { minutes: 82, row: { provider_shipment_id: null } });
+        await purchase("broken", "ambiguous", { minutes: 81 });
+        await purchase("insured", "ambiguous", { minutes: 80, request: { insuranceAmount: "150.00" } });
+        await purchase("uninsured", "ambiguous", { minutes: 79, request: { insuranceAmount: "50.00" } });
+        await purchase("paidback", "ambiguous", { minutes: 78, request: { insuranceAmount: "50.00" } });
+        await purchase("sentback", "ambiguous", { minutes: 77, returns: true });
+        const unsold = (id: string): Reply => ({ body: { id: "shp_" + id, mode: "production", postage_label: null } });
+        easypost.says({
+          "GET shp_found": [sold("found", { tracker: { public_url: "https://track.easypost.com/abc" } })],
+          "GET shp_letter": [sold("letter")],
+          "GET shp_lapsed2": [sold("lapsed2", { tracking_code: "" })],
+          "GET shp_back": [sold("back", { refund_status: "refunded" })],
+          "GET shp_nothing": [unsold("nothing")],
+          "GET shp_deciding": [sold("deciding", { refund_status: "submitted" })],
+          "GET shp_lost2": [unsold("lost2")],
+          "GET shp_stuck": [sold("stuck", { refund_status: "submitted" })],
+          "GET shp_refusing": [sold("refusing", { refund_status: "rejected" })],
+          "GET shp_broken": [{ status: 500, body: refusal }],
+          "GET shp_insured": [sold("insured", { insurance: "150.00" })],
+          "GET shp_uninsured": [sold("uninsured"), refund("uninsured", null)],
+          "POST shp_uninsured/refund": [refund("uninsured", "submitted")],
+          "GET shp_paidback": [sold("paidback", { refund_status: "refunded" })],
+          "GET shp_sentback": [sold("sentback")],
+        });
+        await finishes("q-asked");
+        await rest(60, "nothing", "deciding", "broken");
+        easypost.says({
+          "GET shp_nothing": [sold("nothing")],
+          "GET shp_deciding": [sold("deciding", { refund_status: "refunded" })],
+          "GET shp_broken": [sold("nobody")],
+        });
+        await finishes("q-later");
+        // The other job follows the void of the label that was given back.
+        for (const { db } of sides)
+          await db.query(
+            "UPDATE fulfillment_postage_label_operations SET updated_at=now()-interval '7 hours' WHERE target_key='void:pop_uninsured'",
+          );
+        easypost.says(refunded("uninsured"));
+        await again("q-voided", "production");
+        console.info("q: labels of unknown purchases");
+
+        // One that began to close only finishes closing, and one nobody started closes once it is too old.
+        await purchase("closing", "reserved", { row: gone, minutes: 90 });
+        await purchase("unpaid2", "reserved", { row: gone, minutes: 89, held: false });
+        const second = { confirmed: "another", request: { another: { reason: "second-box" } } } as const;
+        await purchase("another", "reserved", { ...second, minutes: 88 });
+        await purchase("newer", "reserved", { ...second, minutes: 87, since: 5 });
+        await purchase("unasked", "reserved", { minutes: 86 });
+        await purchase("dropped", "reserved", { minutes: 85, returns: true });
+        await purchase("young", "reserved", { minutes: 10, made: 12, returns: true });
+        await finishes("r-closed");
+        console.info("r: purchases that buy nothing");
+
+        // Without the wallets nothing is charged or closed, and the next pass finishes it.
+        await purchase("owing", bought, { ...labelled("owing"), minutes: 90 });
+        await purchase("freed", "reserved", { row: gone, minutes: 89 });
+        // A label that is given back is asked back all the same.
+        await purchase("unsure", "ambiguous", { minutes: 91, request: { insuranceAmount: "50.00" } });
+        easypost.says({
+          "GET shp_unsure": [sold("unsure"), refund("unsure", null)],
+          "POST shp_unsure/refund": [refund("unsure", "submitted")],
+        });
+        for (const { wallets } of sides) await wallets.query("ALTER TABLE event_store_events RENAME TO gone");
+        await comeDue();
+        const unpaidFor = await probe("production", intervalMs, true, "purchases");
+        const asked = easypost.asked().join(", ");
+        note("s-no-wallets", unpaidFor, await incumbent("production", theirs, "purchases"), asked);
+        expect(easypost.asked().join(", ")).toBe(asked);
+        for (const { wallets } of sides) await wallets.query("ALTER TABLE gone RENAME TO event_store_events");
+        await parity();
+        await rest(60, "owing", "freed", "unsure");
+        await finishes("s-paid");
+
+        // A claim that lapsed while the carrier answered records nothing.
+        await purchase("slow2", "ambiguous");
+        const lapses = async () => {
+          await running.db.query(
+            "UPDATE fulfillment_postage_label_operations SET claim_expires_at=now()-interval '1 minute' WHERE operation_id='pop_slow2'",
+          );
+        };
+        easypost.says({ "GET shp_slow2": [{ ...sold("slow2"), first: lapses }] });
+        await finishes("s-lapsed");
+        await rest(60, "slow2");
+        easypost.says({ "GET shp_slow2": [sold("slow2")] });
+        await finishes("s-again");
+        console.info("s: wallets and claims");
+
+        // Both workers know this job too during a handover.
+        await purchase("last2", bought, labelled("last2"));
+        await comeDue();
+        note("t-incumbent", await incumbent("production", ours, "purchases"));
+        note("t-native-waits", await probe("production", intervalMs, true, "purchases"));
+        await incumbent("production", theirs, "purchases");
+        await parity();
+        await purchase("last3", bought, labelled("last3"));
+        await comeDue();
+        note("t-native", await probe("production", intervalMs, true, "purchases"));
+        note("t-incumbent-waits", await incumbent("production", ours, "purchases"));
+        await incumbent("production", theirs, "purchases");
+        await parity();
+        console.info("t: handover and handback of the purchases");
       });
       // Every request named the account, and said nothing else.
       expect([...easypost.headers]).toEqual([`Basic ${Buffer.from(key + ":").toString("base64")} application/json`]);
@@ -911,4 +1237,20 @@ const RECEIPTS = [
   "h-incumbent-waits=not due",
   "h-incumbent=2 0",
   "h-native-waits=not due",
+  "p-empty=ran 0 0 0 | 0 0 0 0 |  | ",
+  "p-bought=ran 16 10 9 unheld:charged-after-hold-ended blank2:label-not-recorded never:confirmation-unreadable else:confirmation-unreadable half:confirmation-incomplete misnamed:confirmation-unreadable foreign:wallet-refused | 16 9 1 6 blank2:label-not-recorded else:confirmation-unreadable foreign:error:SettlementDomainError half:error:IncompletePostageConfirmationError misnamed:confirmation-unreadable never:confirmation-unreadable unheld:charged-after-hold-ended |  | pop_added+effect-applied pop_charged+effect-applied pop_mixed+effect-applied pop_packed+effect-applied pop_paid+effect-applied pop_parts+effect-applied pop_priced+effect-applied pop_returned2+effect-applied pop_unheld+effect-applied acc_paid+spend-hold-released acc_paid+ledger-entry-posted acc_returned2+spend-hold-released acc_returned2+ledger-entry-posted acc_unheld+ledger-entry-posted acc_priced+spend-hold-released acc_priced+ledger-entry-posted acc_parts+spend-hold-released acc_parts+ledger-entry-posted acc_added+spend-hold-released acc_added+ledger-entry-posted acc_packed+spend-hold-released acc_packed+ledger-entry-posted acc_mixed+spend-hold-released",
+  "p-none=ran 1 1 0 | 1 0 1 0 |  | ",
+  "p-tests=ran 2 2 2 | 2 2 0 0 |  | pop_ended+effect-applied pop_tested+effect-applied",
+  "q-asked=ran 16 14 9 cfr_uninsured.uninsured:label-uninsured lost2:outcome-unknown stuck:refund-undecided back:label-refunded paidback:label-refunded nameless:carrier-not-askable broken:carrier-refused-500 | 16 9 5 2 back:label-refunded broken:error:postage_provider_error lost2:outcome-unknown nameless:carrier-not-askable paidback:label-refunded stuck:refund-undecided | GET shp_lost2, GET shp_sentback, GET shp_stuck, GET shp_found, GET shp_letter, GET shp_lapsed2, GET shp_back, GET shp_nothing, GET shp_deciding, GET shp_refusing, GET shp_broken, GET shp_insured, GET shp_uninsured, GET shp_uninsured, POST shp_uninsured/refund, GET shp_paidback | pop_back+failed-safe/label-refunded-at-provider pop_found+effect-applied pop_insured+effect-applied pop_lapsed2+effect-applied/invocation-outcome-unknown pop_letter+effect-applied pop_paidback+failed-safe/label-refunded-at-provider pop_refusing+effect-applied pop_sentback+effect-applied pop_uninsured+failed-safe/label-uninsured void:pop_uninsured+provider-succeeded acc_sentback+spend-hold-released acc_sentback+ledger-entry-posted acc_found+spend-hold-released acc_found+ledger-entry-posted acc_letter+spend-hold-released acc_letter+ledger-entry-posted acc_lapsed2+spend-hold-released acc_lapsed2+ledger-entry-posted acc_back+spend-hold-released acc_refusing+spend-hold-released acc_refusing+ledger-entry-posted acc_insured+spend-hold-released acc_insured+ledger-entry-posted acc_uninsured+spend-hold-released acc_paidback+spend-hold-released",
+  "q-later=ran 4 3 2 deciding:label-refunded broken:shipment-mismatch | 4 2 1 1 broken:error:postage_provider_error deciding:label-refunded | GET shp_nothing, GET shp_deciding, GET shp_broken | pop_deciding+failed-safe/label-refunded-at-provider pop_nothing+effect-applied acc_nothing+spend-hold-released acc_nothing+ledger-entry-posted acc_deciding+spend-hold-released",
+  "q-voided=ran 1 1 1 | 1 0 | GET shp_uninsured | void:pop_uninsured+effect-applied",
+  "r-closed=ran 6 6 4 | 6 4 2 0 |  | pop_another+failed-safe/review-expired pop_closing+failed-safe/rate-changed pop_dropped+failed-safe/review-expired pop_unpaid2+failed-safe/rate-changed acc_closing+spend-hold-released acc_dropped+spend-hold-released acc_another+spend-hold-released",
+  "s-no-wallets=ran 4 2 0 cfr_unsure.unsure:label-uninsured owing:wallet-unavailable freed:close-unfinished | 4 0 1 3 freed:close-unfinished owing:error:Error unsure:close-unfinished | GET shp_unsure, GET shp_unsure, POST shp_unsure/refund",
+  "s-paid=ran 4 4 3 | 4 3 1 0 |  | pop_freed+failed-safe/rate-changed pop_owing+effect-applied pop_unsure+failed-safe/label-uninsured acc_owing+spend-hold-released acc_owing+ledger-entry-posted acc_freed+spend-hold-released acc_unsure+spend-hold-released",
+  "s-lapsed=ran 2 2 0 | 2 0 2 0 | GET shp_slow2 | ",
+  "s-again=ran 2 2 1 | 2 1 1 0 | GET shp_slow2 | pop_slow2+effect-applied acc_slow2+spend-hold-released acc_slow2+ledger-entry-posted",
+  "t-incumbent=2 1 1 0",
+  "t-native-waits=not due",
+  "t-native=ran 2 2 1",
+  "t-incumbent-waits=not due",
 ];

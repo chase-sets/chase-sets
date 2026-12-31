@@ -1,8 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
@@ -11,33 +7,49 @@ import {
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
-import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { toTransportEvent } from "@chase-sets/event-core/transport";
-import {
-  createPostgresEventStore,
-  withPgTransaction,
-  type PgQueryable,
-  type PgTransactionalPool,
-} from "@chase-sets/event-core-postgres";
-import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { createInventoryCutoverAuthorityForPool } from "@chase-sets/inventory/server";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
-import { sealSecretEnvelope } from "@chase-sets/platform-runtime/secret-envelope";
-import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as channels } from "../../../index";
-import { buildChannelConnectionProjectionHandlers } from "../../connections/read-model/projection";
-import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
-import { encodeEnvelopeAad } from "../../credentials/domain/codecs";
 import { ebaySubjectRootKeyId } from "../../ebay-account-deletion/domain/subject";
 import { deriveChannelSelectedOptionKey } from "../../listing-composition/domain/canonical";
-import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-composition/read-model/facts-projection";
+import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
 import { parseEbayOAuthConfiguration } from "../../ebay-connection/domain/configuration";
 import { ebaySku } from "../../ebay-connection/domain/sku";
 import { startEbayStandIn, type EbayAnswer, type EbayAsked } from "../../ebay-connection/tests/ebay-stand-in";
+import {
+  DIED,
+  alike,
+  all,
+  cursorExpired,
+  cursorOf,
+  damageCredential,
+  day,
+  dueIn,
+  elsewhere,
+  everyRow,
+  foldConnection,
+  leased,
+  madeItem,
+  minute,
+  mirrorSchemas,
+  readFixture,
+  requestText,
+  scheduleOf,
+  schemaPool,
+  searched,
+  second,
+  sellerContext,
+  sellerOf,
+  until,
+  usd,
+  withProbe,
+  type Elsewhere,
+  type Made,
+  type Pass,
+} from "../../ebay-connection/tests/native-parity-support";
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
-import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
 import { ebayListingLabelsWaitingSql } from "../read-model/waiting-labels";
 
 const name = "channels_ebay_labels_parity";
@@ -63,58 +75,6 @@ const keyring = {
     [ebaySubjectRootKeyId, randomBytes(32)],
   ]),
 };
-
-function configuration() {
-  const url = process.env.CHANNELS_EBAY_LISTING_LABELS_URL,
-    marker = process.env.CHANNELS_EBAY_LISTING_LABELS_MARKER,
-    binary = process.env.CHANNELS_EBAY_LISTING_LABELS_BINARY,
-    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
-    major = process.env.CHANNELS_EBAY_LISTING_LABELS_PG_MAJOR ?? "18";
-  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
-  const u =
-    url &&
-    /^postgresql:\/\/channels_ebay_labels_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/channels_ebay_labels_parity$/u.test(
-      url,
-    )
-      ? URL.parse(url)
-      : null;
-  if (
-    !u ||
-    u.port === "5432" ||
-    !marker ||
-    !/^[a-f0-9]{64}$/u.test(marker) ||
-    !binary ||
-    !["16", "18"].includes(major) ||
-    !isAbsolute(binary) ||
-    /^[/\\]{2}/u.test(binary)
-  )
-    throw new Error("invalid channels ebay listing labels fixture");
-  return { url: u, marker, binary, major: Number(major) };
-}
-
-function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
-  const connect = async () => {
-    const client = await raw.connect();
-    try {
-      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
-      return client;
-    } catch (error) {
-      client.release(error);
-      throw error;
-    }
-  };
-  return {
-    connect,
-    async query<Row>(sql: string, values?: readonly unknown[]) {
-      const client = await connect();
-      try {
-        return await client.query<Row>(sql, values);
-      } finally {
-        client.release();
-      }
-    },
-  };
-}
 
 async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
@@ -168,40 +128,12 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   return { native, inc, passwords };
 }
 
-const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
-  (await db.query<Record<string, unknown>>(sql, values)).rows;
-
 /** Makes each database of the native job's, but for the leases, an exact copy of the incumbent's. */
-async function mirror(raw: PgTransactionalPool) {
-  await withPgTransaction(raw, async (db) => {
-    // A copy needs no triggers, and no order among tables that refer to each other.
-    await db.query("SET LOCAL session_replication_role = replica");
-    for (const [from, to] of [
-      ["incumbent_channels", "ebay_labels_native"],
-      ["incumbent_inventory", "ebay_labels_native_inventory"],
-    ]) {
-      const tables = await all(
-        db,
-        `SELECT c.relname AS name,string_agg(quote_ident(a.attname),',' ORDER BY a.attnum) AS columns
-            FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attgenerated=''
-            WHERE c.relnamespace=$1::text::regnamespace AND c.relkind='r' GROUP BY c.relname`,
-        [from],
-      );
-      await db.query("TRUNCATE " + tables.map(({ name }) => `${to}."${String(name)}"`).join(","));
-      for (const { name, columns } of tables)
-        await db.query(
-          `INSERT INTO ${to}."${String(name)}" (${String(columns)}) OVERRIDING SYSTEM VALUE SELECT ${String(columns)} FROM ${from}."${String(name)}"`,
-        );
-      const sequences = await all(
-        db,
-        "SELECT relname AS name FROM pg_class WHERE relnamespace=$1::text::regnamespace AND relkind='S'",
-        [from],
-      );
-      for (const { name } of sequences)
-        await db.query(`SELECT setval('${to}."${String(name)}"',last_value,is_called) FROM ${from}."${String(name)}"`);
-    }
-  });
-}
+const mirror = (raw: PgTransactionalPool) =>
+  mirrorSchemas(raw, [
+    ["incumbent_channels", "ebay_labels_native"],
+    ["incumbent_inventory", "ebay_labels_native_inventory"],
+  ]);
 /** What a deployment has: an application, unless it lacks one, and labels, unless they are off. */
 type Host = Readonly<{ application?: false; labels?: false }>;
 
@@ -218,21 +150,6 @@ function services({ channels: target, stock }: Side, host: Host = {}) {
     ebayListingLabelsEnabled: host.labels !== false,
     readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(stock, target).readOutboundHold,
   });
-}
-
-async function leased<T>(
-  control: PgQueryable,
-  leaseName: string,
-  owner: string,
-  work: (context: ProjectionRunContext) => Promise<T>,
-) {
-  const result = await tryRunWithRenewedLease(
-    createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
-    work,
-  );
-  if (!result.acquired) throw new Error("incumbent could not acquire its lease");
-  return result.result;
 }
 
 /** One run of the incumbent's lane, by its own count or what it threw. */
@@ -255,15 +172,9 @@ async function incumbent(side: Side, host: Host = {}) {
   }
 }
 
-const second = 1_000;
-const minute = 60 * second;
-const day = 1440 * minute;
-const usd = (value: string) => ({ value, currency: "USD" });
-
 type Row = Readonly<Record<string, unknown>>;
 type Item = Row & Readonly<{ sku: string }>;
 type Offer = Row & Readonly<{ sku: string; offerId: string; status: string }>;
-type Elsewhere = Readonly<{ listingId: string; listing: Row | null }>;
 /** A file eBay is given to work through. */
 type Task = Readonly<{ id: string; file: string | null; status: string }>;
 /**
@@ -298,46 +209,11 @@ const offerOf = (sku: string, changes: Row = {}): Offer => ({
   listing: { listingId: "listing-" + sku, listingStatus: "ACTIVE", soldQuantity: 0 },
   ...changes,
 });
-type Made = Readonly<{ sku?: string | null; epid?: string | null; quantity?: number; price?: string }>;
-const madeItem = ({ sku = null, epid = null, quantity = 1, price = "15.00" }: Made) => ({
-  sku,
-  itemSellerProduct: { productIdentifiers: { ebayProduct: epid === null ? null : { productId: epid } } },
-  itemTerms: {
-    availability: { quantityAvailable: quantity },
-    pricingTerms: { fixedPrice: { original: usd(price) } },
-  },
-});
-/** A near mint card, or several, that the seller listed without the Inventory API. */
-const elsewhere = (listingId: string, title: string, made: Made | readonly Made[], changes: Row = {}): Elsewhere => ({
-  listingId,
-  listing: {
-    __typename: "SingleSkuListing",
-    listingId,
-    marketplace: "EBAY_US",
-    listingOnHoldPolicies: null,
-    listingTerms: { listingFormat: "FIXED_PRICE", lotSize: null },
-    sellerProduct: {
-      title,
-      itemCondition: {
-        conditionDescriptors: [
-          {
-            conditionDescriptor: { conditionDescriptorId: "40001" },
-            conditionDescriptorValues: [{ conditionDescriptorValueId: "400010" }],
-            additionalInformation: null,
-          },
-        ],
-      },
-    },
-    items: [made].flat().map(madeItem),
-    ...changes,
-  },
-});
-
 /** A request by what it asks for, and of whom: a seller, or the SKU it is about. */
 function called({ about, headers, body }: Pick<EbayAsked, "about" | "headers" | "body">) {
   const [method, address] = about.split(" ") as [string, string];
   const url = new URL(address, "http://127.0.0.1");
-  const seller = /^Bearer access-for-refresh-([a-z\d-]+)$/u.exec(headers.authorization ?? "")?.[1] ?? "nobody";
+  const seller = sellerOf(headers);
   const said = (body.startsWith("{") ? JSON.parse(body) : {}) as Record<string, unknown>;
   const read = (verb: string, of: string, task = "") => ({
     verb,
@@ -412,22 +288,7 @@ async function startEbay() {
         shopOf(seller).offers.filter(({ sku }) => sku === of),
         url,
       ),
-    search: ({ seller, said }) => {
-      const all = shopOf(seller).elsewhere;
-      const { pagination } = (said.variables as { input: { pagination: { pageCursor?: string } } }).input;
-      const from = Number(/^after-(\d+)$/u.exec(pagination.pageCursor ?? "after-0")?.[1]);
-      const listings = all.slice(from, from + (paged.get(seller) ?? 200));
-      const to = from + listings.length;
-      const found = {
-        listings: listings.length ? listings : null,
-        pagination: all.length
-          ? { nextCursor: to < all.length ? "after-" + to : null, totalElements: all.length }
-          : null,
-      };
-      return {
-        gives: { data: { sellerListingSearch: { activeListings: { __typename: "SellerListings", ...found } } } },
-      };
-    },
+    search: ({ seller, said }) => ({ gives: searched(shopOf(seller).elsewhere, said, paged.get(seller)) }),
     create: ({ seller }) => {
       const { tasks } = shopOf(seller);
       const id = "task-" + seller + "-" + (tasks.length + 1);
@@ -516,70 +377,15 @@ function sought(asked: readonly EbayAsked[]) {
     .sort()
     .join(", ");
 }
-/** A request whole. The order of its headers says nothing, nor does what each runtime puts between a form's parts. */
-function text({ about, headers, body }: EbayAsked) {
-  const boundary = /^multipart\/form-data; ?boundary=(.+)$/u.exec(headers["content-type"] ?? "")?.[1];
-  const { "content-length": length, ...others } = headers;
-  const said = Object.entries(boundary ? others : { ...others, "content-length": length }).sort();
-  const whole = [about, JSON.stringify(said), body].join(" ");
-  return boundary ? whole.replaceAll(boundary, "a-boundary") : whole;
-}
-
-/** When each pass of one side began and ended. */
-type Pass = readonly [start: number, end: number];
-/** How far from a pass a time lies that it writes, however long after it began. */
-const distances = [0, 10, 20, 40, 60, 80, 120, 160, 180, 240, 320, 600, 3600, 7200, 14400, 21600, 86400].map(
-  (seconds) => seconds * second,
-);
-const instants = /\d{4}-\d\d-\d\dT\d\d(?::|%3A)\d\d(?::|%3A)\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu;
-/** A text without the times in it, which keep their form where a runtime wrote them, and those times. */
-function parted(text: string) {
-  const times: number[] = [];
-  const plain = text.replace(instants, (at) => {
-    times.push(Date.parse(at.replaceAll("%3A", ":")));
-    return at.endsWith("Z") ? at.replace(/\d/gu, "0") : "a time";
-  });
-  return { plain, times };
-}
-/** Expects the same texts, and each time in them to be the same or as far from the same pass of its own side. */
-function alike(
-  tag: string,
-  [ours, theirs]: readonly [readonly string[], readonly string[]],
-  [mine, others]: readonly [readonly Pass[], readonly Pass[]],
-) {
-  const [a, b] = [ours.map(parted), theirs.map(parted)];
-  expect(
-    a.map(({ plain }) => plain),
-    tag,
-  ).toEqual(b.map(({ plain }) => plain));
-  const within = (at: number, [start, end]: Pass, distance: number) =>
-    at - distance >= start - 5 && at - distance <= end + 5;
-  for (const [n, { plain, times }] of a.entries())
-    for (const [m, at] of times.entries()) {
-      const other = b[n]!.times[m]!;
-      if (at === other) continue;
-      const placed = mine.some((pass, k) =>
-        distances.some((distance) => within(at, pass, distance) && within(other, others[k]!, distance)),
-      );
-      if (!placed)
-        throw new Error(
-          tag + ": " + new Date(at).toISOString() + " and " + new Date(other).toISOString() + " in " + plain,
-        );
-    }
-}
-
 // What a store or chance decides. Every other column of every table is compared.
 const decided: Readonly<Record<string, readonly string[]>> = {
   event_store_events: ["global_position"],
   channels_ebay_label_runs: ["lease_id"],
 };
-/** Everything a side holds, with what each runtime makes for itself named by what it is. */
-async function kept({ channels: db }: Side) {
-  const named = new Map<string, string>();
-  const plain = (text: string) =>
+/** Everything a side holds, as either runtime may write it. */
+const kept = ({ channels: db }: Side) =>
+  everyRow(db, decided, (text) =>
     text
-      .replace(/\bevt_[0-9A-HJKMNP-TV-Z]{26}\b/gu, (id) => named.get(id) ?? id)
-      .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gu, (id) => named.get(id) ?? id)
       // The order in which an offer it had read has its members says nothing.
       .replace(/(\\"supported\\":(?:true|false)),(\\"sold\\":[^,]+,\\"soldOut\\":(?:true|false))/gu, "$2,$1")
       // Nor does the order of the listings eBay calls single.
@@ -587,160 +393,11 @@ async function kept({ channels: db }: Side) {
       // Or where they stand in what is kept of a read, which both runtimes parse.
       .replace(/(,\\"single\\":\[[^\]]*\])(,\\"legacy\\":.*?\})\}"/gu, '$2$1}"')
       // Each runtime names what it read of eBay's items by a digest of its own.
-      .replace(/(\\"census\\":\\")[0-9a-f]{64}/gu, "$1digest");
-  for (const { id, name } of await all(
-    db,
-    `SELECT reservation_id::text AS id,'budget '||row_number() OVER (PARTITION BY binding_id ORDER BY reserved_at)||' of '||binding_id AS name
-        FROM channels_ebay_listing_census_reservations`,
-  ))
-    named.set(String(id), String(name));
-  for (const { id, name } of await all(
-    db,
-    "SELECT event_id AS id,stream_id||'@'||stream_version AS name FROM event_store_events",
-  ))
-    named.set(String(id), String(name));
-  const tables = await all(
-    db,
-    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
+      .replace(/(\\"census\\":\\")[0-9a-f]{64}/gu, "$1digest"),
   );
-  const each = tables.map(({ name }) => {
-    const left = (decided[String(name)] ?? []).map((column) => "'" + column + "'").join();
-    return `SELECT '${String(name)}' AS name,(to_jsonb(t)-ARRAY[${left}]::text[])::text AS row FROM "${String(name)}" t`;
-  });
-  const found = (await all(db, each.join(" UNION ALL "))).map(({ name, row }) =>
-    [String(name), plain(String(row))].join(" "),
-  );
-  // By what they say, and only then by when.
-  const rows = found.map((row) => [parted(row), row] as const);
-  rows.sort(([a], [b]) =>
-    a.plain === b.plain ? (String(a.times) < String(b.times) ? -1 : 1) : a.plain < b.plain ? -1 : 1,
-  );
-  // What is committed at once keeps its order.
-  const events = await all(
-    db,
-    "SELECT stream_id||' '||event_type AS event FROM event_store_events ORDER BY global_position",
-  );
-  return [...rows.map(([, row]) => row), ...events.map(({ event }) => String(event))];
-}
-
-/** Only the native job has a schedule of its own. */
-const schedule = async (db: PgQueryable) =>
-  (
-    await all(
-      db,
-      `SELECT CASE WHEN next_run_at-last_started_at=interval_ms*interval '1 millisecond' THEN 'interval' ELSE 'other' END||
-          CASE WHEN last_completed_at>=last_started_at THEN ' completed' ELSE ' unfinished' END AS is
-        FROM platform_scheduled_runners WHERE runner_name=$1`,
-      [job],
-    )
-  )
-    .map((row) => String(row.is))
-    .join();
 
 /** What the native job wrote to its log since the last look. */
 const heard: string[] = [];
-type Probe = (host?: Host) => Promise<string>;
-
-/** The file the managed client trusts under RUNNER_TEMP in CI mode. */
-const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
-
-async function withProbe(
-  config: NonNullable<ReturnType<typeof configuration>>,
-  passwords: string[],
-  ebay: Ebay,
-  work: (probe: Probe, kill: () => void) => Promise<void>,
-) {
-  const dir = await mkdtemp(join(tmpdir(), "channels-ebay-labels-"));
-  try {
-    const cert = await createCertificates(dir);
-    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
-    try {
-      const [target, control, inventory] = roles.map((role, i) => {
-        const u = new URL(config.url);
-        u.username = role;
-        u.password = passwords[i]!;
-        u.hostname = "localhost";
-        u.port = String(proxy.port);
-        u.search = new URLSearchParams({
-          sslmode: "verify-full",
-          uselibpqcompat: "true",
-          sslrootcert: fixtureCaPath(dir),
-        }).toString();
-        return u.href;
-      });
-      const sealing = JSON.stringify({
-        activeKeyId: keyring.activeKeyId,
-        keys: [...keyring.keys].map(([keyId, bytes]) => ({ keyId, keyBase64: bytes.toString("base64") })),
-      });
-      let running: ChildProcess | undefined;
-      const probe: Probe = async (host = {}) => {
-        const proc = spawn(config.binary, [], {
-          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
-          stdio: ["pipe", "pipe", "pipe"],
-          // Longer than the pass, which ends itself.
-          timeout: 180_000,
-          windowsHide: true,
-        });
-        running = proc;
-        let result = "";
-        let said = "";
-        proc.stdout.setEncoding("utf8");
-        proc.stdout.on("data", (chunk: string) => {
-          result += chunk;
-          if (result.length > 128) proc.kill();
-        });
-        proc.stderr.setEncoding("utf8");
-        proc.stderr.on("data", (chunk: string) => {
-          said += chunk;
-        });
-        const done = new Promise<boolean>((resolve) => {
-          proc.once("error", () => resolve(false));
-          proc.once("close", (code) => resolve(code === 0));
-        });
-        proc.stdin.on("error", () => proc.kill());
-        const { id: client, secret, ruName } = application;
-        proc.stdin.end(
-          JSON.stringify({
-            target,
-            control,
-            inventory,
-            marker: config.marker,
-            interval: intervalMs,
-            owner: "ebay-labels-native",
-            base: ebay.base,
-            ...(host.application === false ? {} : { client, secret, ruName }),
-            keyring: sealing,
-            enabled: host.labels !== false,
-          }),
-        );
-        const ended = await done;
-        heard.push(...said.split("\n").filter(Boolean));
-        if (!ended) throw new Error("channels ebay listing labels runner exited without receipt");
-        const receipt: unknown = JSON.parse(result);
-        // Counts and fixed codes only: nothing of a seller's.
-        if (typeof receipt !== "string" || !/^(?:[a-z ]+|ran \d+ \d+ \d+)$/u.test(receipt))
-          throw new Error("invalid runner receipt");
-        return receipt;
-      };
-      // An endpoint signed by an untrusted authority is refused before any session.
-      await copyFile(cert.caB, fixtureCaPath(dir));
-      expect(await probe()).toBe("pass refused");
-      await copyFile(cert.caA, fixtureCaPath(dir));
-      await work(probe, () => running?.kill("SIGKILL"));
-    } finally {
-      await proxy.close();
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-/** Whoever asked for a list, connected a seller or changed a listing before either job ran. */
-const context = (account: string) =>
-  ({
-    tenantId: "tnt_test",
-    audit: { performedByUserId: "usr_test", forAccountId: account },
-  }) as unknown as EventStoreContext;
 const { form, condition, gradingCompany, grade } = catalogSeedIds.dimensions;
 const nearMint = [
   { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
@@ -753,7 +410,7 @@ const gemMint = [
 ];
 const secrets = /access-for-|refresh-|throwaway-app|Bearer/u;
 
-const config = configuration();
+const config = readFixture("CHANNELS_EBAY_LISTING_LABELS", name);
 it.skipIf(!config)(
   "labels a seller's eBay listings natively with the incumbent's requests, answers and handback",
   async () => {
@@ -814,15 +471,6 @@ it.skipIf(!config)(
       const targetOf = (seller: string) => ({ accountId: "acc_" + seller, connectionId: sellers.get(seller)! });
       const itemIn = (seller: string, card: string) => "itm_" + seller + "_" + card;
       const skuIn = (seller: string, card: string) => ebaySku(itemIn(seller, card));
-      /** Channels' own rows of a Connection follow what its stream says from here on. */
-      const folded = async ({ channels: db }: Side, connectionId: string, from = 0) => {
-        const kept = [buildChannelConnectionProjectionHandlers(db), buildChannelConnectionFactsProjectionHandlers(db)];
-        const events = await createPostgresEventStore({ pool: db }).readStream({
-          streamId: "channels.connection-" + connectionId,
-        });
-        for (const event of events.slice(from))
-          for (const handlers of kept) await handlers[event.eventType]?.(toTransportEvent(event));
-      };
       const setsUp = async (side: Side, seller: string, generation: number) => {
         const { channels: db } = side;
         await createEbaySellerSetupRuntime({
@@ -831,7 +479,7 @@ it.skipIf(!config)(
           ebayConnection: services(side).ebayConnection!,
           read: setupRead,
           storageLocationAuthority: { resolve: async (input) => ({ ...input, revision: 1, status: "active" }) },
-        }).select(targetOf(seller), choice(generation), context("acc_" + seller));
+        }).select(targetOf(seller), choice(generation), sellerContext("acc_" + seller));
       };
       /** The seller signs in at eBay and sells from one place of theirs. */
       const connected = async (seller: string) => {
@@ -840,10 +488,10 @@ it.skipIf(!config)(
         const ebayConnection = services(inc).ebayConnection!;
         const { authorizationUrl } = await ebayConnection.start(account, true);
         const state = new URL(authorizationUrl).searchParams.get("state")!;
-        const { connectionId } = await ebayConnection.callback(account, state, "code", context(account));
+        const { connectionId } = await ebayConnection.callback(account, state, "code", sellerContext(account));
         sellers.set(seller, connectionId);
         await setsUp(inc, seller, 0);
-        await folded(inc, connectionId);
+        await foldConnection(inc.channels, connectionId);
       };
       const lacks = (side: Side, seller: string, access: "inventoryPublication" | "listingCensus") =>
         side.channels.query(
@@ -980,7 +628,7 @@ it.skipIf(!config)(
       const asks = async (side: Side, seller: string, value: unknown) => {
         const target = targetOf(seller);
         await timed(side, () =>
-          services(side).ebayListingLabels.listingLabels(target, { value, context: context(target.accountId) }),
+          services(side).ebayListingLabels.listingLabels(target, { value, context: sellerContext(target.accountId) }),
         );
       };
       type List = Readonly<{
@@ -1034,13 +682,6 @@ it.skipIf(!config)(
       };
 
       const parts = (...some: readonly unknown[]) => some.filter(Boolean).join(" ");
-      /** When something is due, by the last pass of its side. */
-      const dueIn = (side: Side, at: unknown) => {
-        const [start, end] = passes.get(side)!.at(-1)!;
-        const due = (at as Date).getTime();
-        const distance = distances.find((distance) => due >= start - 5 + distance && due <= end + 5 + distance);
-        return distance === undefined ? (due > end ? "due later" : "due") : "due in " + distance / second + " s";
-      };
       /** How a seller's list, and each label that was sent or not, stand. */
       const stands = async (side: Side, seller: string) => {
         const { accountId, connectionId } = targetOf(seller);
@@ -1064,7 +705,7 @@ it.skipIf(!config)(
                 run.stage,
                 run.reason,
                 run.checkpoint && (run.checked_at ? "read whole" : "read partly"),
-                run.due_at && "tried " + run.attempts + ", " + dueIn(side, run.due_at),
+                run.due_at && "tried " + run.attempts + ", " + dueIn(passes.get(side)!.at(-1)!, run.due_at),
               )
             : "no run",
           list ? parts("can label", list.total, ...list.choices.map(({ listingId }) => cards.get(listingId))) : "",
@@ -1077,7 +718,7 @@ it.skipIf(!config)(
                 message && "(" + (String(message).length > 60 ? String(message).length + " long" : message) + ")",
                 looks && "looked " + looks,
                 failed_looks && "in vain " + failed_looks,
-                look_at && dueIn(side, look_at),
+                look_at && dueIn(passes.get(side)!.at(-1)!, look_at),
               ),
             )
             .join(", "),
@@ -1110,10 +751,26 @@ it.skipIf(!config)(
           )
           .sort();
 
-      await withProbe(config, passwords, ebay, async (probe, kill) => {
+      const { id: client, secret, ruName } = application;
+      const sealing = JSON.stringify({
+        activeKeyId: keyring.activeKeyId,
+        keys: [...keyring.keys].map(([keyId, bytes]) => ({ keyId, keyBase64: bytes.toString("base64") })),
+      });
+      const inputOf = (host: Host = {}) => ({
+        interval: intervalMs,
+        owner: "ebay-labels-native",
+        base: ebay.base,
+        ...(host.application === false ? {} : { client, secret, ruName }),
+        keyring: sealing,
+        enabled: host.labels !== false,
+      });
+      const logins = (["target", "control", "inventory"] as const).map(
+        (input, i) => [input, roles[i]!, passwords[i]!] as const,
+      );
+      await withProbe({ fixture: config, logins, inputOf, heard }, async (probe, kill) => {
         // An endpoint it could not trust kept it from asking anything.
         expect(ebay.asked()).toEqual([]);
-        const texts = (asked: readonly EbayAsked[]) => arranged(asked).map(text);
+        const texts = (asked: readonly EbayAsked[]) => arranged(asked).map(requestText);
         /** What happens to a side while its job runs. */
         type Happens = (side: Side, run: () => Promise<string>) => Promise<string>;
         const nothing: Happens = (_, run) => run();
@@ -1152,7 +809,7 @@ it.skipIf(!config)(
           expect(words, tag).toEqual(ofFiles(spoken));
           const about: string[] = [];
           for (const name of [seller].flat()) about.push(...(await stands(native, name)));
-          note(tag, ran, await schedule(native.control), sought(asked), processed, ...about, logged(words));
+          note(tag, ran, await scheduleOf(native.control, job), sought(asked), processed, ...about, logged(words));
           return asked;
         };
         /** The native job by itself. */
@@ -1167,7 +824,7 @@ it.skipIf(!config)(
           const asked = ebay.asked();
           const about: string[] = [];
           for (const name of [seller].flat()) about.push(...(await stands(native, name)));
-          note(tag, ran, await schedule(native.control), sought(asked), ...about, logged(ofFiles(heard)));
+          note(tag, ran, await scheduleOf(native.control, job), sought(asked), ...about, logged(ofFiles(heard)));
           return asked;
         };
         /** What a log says of files, in short. */
@@ -1296,8 +953,7 @@ it.skipIf(!config)(
         const five = { one: {}, two: {}, three: {}, four: { changes: { __typename: "VariationListing" } }, five: {} };
         await selling("c-pages", five);
         ebay.paged.set("c-pages", 2);
-        const cursor = ({ said }: Called) =>
-          (said.variables as { input: { pagination: { pageCursor?: string } } }).input.pagination.pageCursor;
+        const cursor = ({ said }: Called) => cursorOf(said);
         ebay.refuses("search c-pages", down, (asked) => cursor(asked) === "after-4");
         await lists("c-pages", "c-pages");
         await onward(20, "c-pages");
@@ -1308,20 +964,7 @@ it.skipIf(!config)(
         // A cursor that ran out starts the listings over.
         await selling("c-cursor", five);
         ebay.paged.set("c-cursor", 2);
-        const expired = { __typename: "SellerListingSearchInvalidPageCursorError" };
-        ebay.refuses(
-          "search c-cursor",
-          {
-            gives: {
-              data: {
-                sellerListingSearch: {
-                  activeListings: { __typename: "SellerListingSearchInvalidInput", validationErrors: [expired] },
-                },
-              },
-            },
-          },
-          (asked) => cursor(asked) === "after-2",
-        );
+        ebay.refuses("search c-cursor", { gives: cursorExpired }, (asked) => cursor(asked) === "after-2");
         await lists("c-cursor", "c-cursor");
         ebay.refuses("search c-cursor");
         await onward(20, "c-cursor");
@@ -1344,21 +987,7 @@ it.skipIf(!config)(
         await pass("c-read-only", "c-read-only");
         /** A credential that opens and holds no tokens, which no key cures. */
         const damage = async (seller: string) => {
-          const { rows } = await inc.channels.query<{ row_id: string }>(
-            "SELECT row_id FROM channels_connection_credentials WHERE connection_id=$1",
-            [targetOf(seller).connectionId],
-          );
-          const { row_id } = rows[0]!;
-          const envelope = (await createChannelCredentialRuntime(keyring).readMetadata(inc.channels, row_id))!;
-          const { iv, ciphertext, tag } = sealSecretEnvelope(
-            keyring.keys.get(envelope.keyId)!,
-            encodeEnvelopeAad(envelope),
-            Buffer.from("no-tokens"),
-          );
-          await inc.channels.query(
-            "UPDATE channels_connection_credentials SET iv=$2,ciphertext=$3,tag=$4 WHERE row_id=$1",
-            [row_id, iv, ciphertext, tag],
-          );
+          await damageCredential(inc.channels, keyring, targetOf(seller).connectionId);
           await copy();
         };
         await selling("c-damaged", { card: {} });
@@ -1482,10 +1111,10 @@ it.skipIf(!config)(
           await store.appendToStream({
             streamId,
             expectedVersion: known.at(-1)!.streamVersion,
-            context: context(accountId),
+            context: sellerContext(accountId),
             events: [{ eventType: "channels.connection." + to, payload: { connectionId } }],
           });
-          await folded(side, connectionId, known.length);
+          await foldConnection(side.channels, connectionId, known.length);
         };
         await brings("d-paused", "confirmed");
         await timed(inc, () => turned(inc, "d-paused", "paused"));
@@ -1833,21 +1462,15 @@ it.skipIf(!config)(
         console.info("i: damaged rows");
 
         // A worker that dies, or loses its lease or a session, leaves nothing half done, and no file goes out twice.
-        const until = async (what: string, sql: string, values: readonly unknown[] = []) => {
-          const last = Date.now() + 30_000;
-          while ((await all(pools.admin, sql, values)).length === 0) {
-            if (Date.now() > last) throw new Error("never saw " + what);
-            await new Promise((resolve) => setTimeout(resolve, 10));
-          }
-        };
         const died = (run: Promise<string>) =>
           run.catch((error: Error) => {
-            if (error.message !== "channels ebay listing labels runner exited without receipt") throw error;
+            if (error.message !== DIED) throw error;
             return "died";
           });
         /** Whoever ran before is gone, with its sessions, its lease and what it had claimed. */
         const gone = async (seller: string) => {
           await until(
+            pools.admin,
             "the sessions end",
             "SELECT WHERE NOT EXISTS (SELECT FROM pg_stat_activity WHERE usename=ANY($1::text[]))",
             [roles],
@@ -1863,7 +1486,7 @@ it.skipIf(!config)(
             await db.query(`CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(4); RETURN NEW; END $$;
               CREATE TRIGGER slow BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION slow()`);
             const ran = died(run());
-            await until("the write", "SELECT FROM pg_stat_activity WHERE wait_event='PgSleep'");
+            await until(pools.admin, "the write", "SELECT FROM pg_stat_activity WHERE wait_event='PgSleep'");
             kill();
             const came = await ran;
             await db.query(`DROP TRIGGER slow ON ${table}; DROP FUNCTION slow()`);
