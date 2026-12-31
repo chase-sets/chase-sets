@@ -29,9 +29,10 @@ the group that writes it down has applied it, as the incumbent's `facts-gate.ts`
 it: `channel-marketplace-publication-facts`, `channel-catalog-publication-facts`,
 `channel-inventory-publication-facts` or `channel-owned-publication-state`. While that
 group is behind, the change and those after it from the same source wait, and the other
-sources go on, one after the other (`Projection::INDEPENDENT`). When that group has stopped on the change's stream, the stream is
-quarantined here too and the others go on: retry it there first, then here. This group's
-own events and the two eBay listing facts wait for nothing.
+sources go on, one after the other (`Projection::INDEPENDENT`). When that group has
+stopped on the change's stream, the stream is quarantined here too and the others go on:
+retry it there first, then here. This group's own events and the two eBay listing facts
+wait for nothing.
 
 Both registered composition profiles (eBay and TCGplayer) keep the channel's own
 title, description, category, condition and attributes, so no mapping is read.

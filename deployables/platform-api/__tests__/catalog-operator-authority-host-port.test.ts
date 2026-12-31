@@ -172,6 +172,26 @@ describe("platform-api Catalog operator authority composition", () => {
         membershipId: string,
         command: Parameters<IdentityServices["memberships"]["commandHandler"]>[0]["command"],
       ) => identity.memberships.commandHandler({ streamId: `identity.membership-${membershipId}`, command, context });
+      const runAccount = (
+        accountId: string,
+        command: Parameters<IdentityServices["accounts"]["commandHandler"]>[0]["command"],
+      ) => identity.accounts.commandHandler({ streamId: `identity.account-${accountId}`, command, context });
+      const runUser = (
+        userId: string,
+        command: Parameters<IdentityServices["users"]["commandHandler"]>[0]["command"],
+      ) => identity.users.commandHandler({ streamId: `identity.user-${userId}`, command, context });
+      await runAccount("acc_creator", {
+        type: "CreateAccount",
+        accountId: "acc_creator" as never,
+        name: "Creator",
+        accountType: "personal",
+      });
+      await runUser("usr_creator", {
+        type: "CreateUser",
+        userId: "usr_creator" as never,
+        displayName: "Creator",
+        primaryEmail: "creator@example.test",
+      });
       await run("mbr_creator", {
         type: "GrantMembership",
         membershipId: "mbr_creator" as never,
@@ -183,6 +203,20 @@ describe("platform-api Catalog operator authority composition", () => {
       const granted = { kind: "granted", membershipId: creator.membershipId };
       await expect(authAuthority(actor)).resolves.toMatchObject(granted);
       await expect(catalogAuthority.forGrantCreator(creator)).resolves.toMatchObject(granted);
+
+      await runAccount("acc_creator", {
+        type: "SuspendAccount",
+        enforcement: {
+          version: 1,
+          enforcementActionId: "enf_01ARYZ6S41TSV4RRFFQ69G5FAV" as never,
+          reason: "operator-other",
+          reference: null,
+        },
+      });
+      await expect(catalogAuthority.forGrantCreator(creator)).resolves.toEqual({
+        kind: "denied",
+        reason: "inactive",
+      });
 
       await run("mbr_creator", {
         type: "ChangeMembershipRole",
