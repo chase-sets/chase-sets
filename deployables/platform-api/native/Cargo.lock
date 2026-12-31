@@ -858,6 +858,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
  "chase-sets-identity-account-state",

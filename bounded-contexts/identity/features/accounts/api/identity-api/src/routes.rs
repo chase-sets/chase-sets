@@ -14,9 +14,10 @@ use crate::{
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Commits, Context, Failed,
-    Hosted, Mount, Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
+    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
+use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, Trace};
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -35,6 +36,7 @@ const BADGES: &str = "/api/identity/accounts/{id}/badges";
 const BADGE: &str = "/api/identity/accounts/{id}/badges/{badgeKey}";
 const REPORTS: &str = "/api/identity/accounts/{accountId}/profile-reports";
 const ADDRESSES: &str = "/api/identity/accounts/{accountId}/shipping-addresses";
+const PLACE: &str = "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}";
 const USE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default";
 const ARCHIVE: &str =
@@ -89,15 +91,6 @@ const fn rule(method: Method, path: &'static str, access: Access, waits: Waits) 
             forbidden: Some(FORBIDDEN),
         },
         waits,
-    }
-}
-
-/// What came of a change that the TypeScript API makes.
-const fn look(action: &'static str) -> Relayed {
-    Relayed {
-        method: Method::GET,
-        path: ATTEMPTS,
-        asked: Some(Asked::Query("action", action)),
     }
 }
 
@@ -185,6 +178,8 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, REVOKE, INVITE),
             command(Method::POST, REINSTATE, INVITE),
             command(Method::PUT, ACCOUNT, MANAGE),
+            command(Method::POST, ADDRESSES, MANAGE),
+            command(Method::PUT, PLACE, MANAGE),
             command(Method::POST, USE, MANAGE),
             command(Method::POST, ARCHIVE, MANAGE),
             command(Method::POST, WITHDRAW, Access::SignedIn),
@@ -208,7 +203,7 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, ROTATE_KEY, SECURITY),
             command(Method::POST, REVOKE_KEY, SECURITY),
         ],
-        relayed: &[look("create"), look("update")],
+        relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "identity-account-projection": "identity" "v1";
@@ -227,14 +222,34 @@ pub static CONTEXT: Context = Context {
         },
     },
     reads: &[MARKETPLACE, SETTLEMENT],
-    settings: &[],
+    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
+const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
+const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
+const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+/// The account the environment names, or None where it names none that can be used.
+fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
+    let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
+    EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
+}
 
 struct Routes {
     db: Pool,
     marketplace: Pool,
     settlement: Pool,
+    /// Who knows whether mail can be delivered to an address, where this host may ask.
+    easypost: Option<EasyPost>,
 }
 
 impl Routes {
@@ -243,6 +258,7 @@ impl Routes {
             db: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
             settlement: hosted.database(SETTLEMENT),
+            easypost: account(|setting| hosted.setting(setting.name)),
         }
     }
 }
@@ -333,6 +349,10 @@ impl Routes {
                 Ok(body) => body,
                 Err(refused) => return Ok(refused),
             };
+            // Where nobody can be asked about an address, the TypeScript API takes the request.
+            if action.says_where() && self.easypost.is_none() {
+                return Ok(Answer::relayed());
+            }
             coerce::parse(&body).ok_or_else(|| Failed("a body that is not JSON".into()))?
         };
         let target = match target {
@@ -411,6 +431,19 @@ impl Routes {
                 let id = account()?;
                 allowed(is_admin || caller.account_id == id)?;
                 account_commands::rename(&commands, id, &body).await
+            }
+            ADDRESSES | PLACE => {
+                let id = crate::id(params.get("accountId"), "acc", "accountId")?;
+                allowed(is_admin || caller.account_id == id)?;
+                let body = body.read().await?;
+                let Some(easypost) = &self.easypost else {
+                    return Ok(Answer::relayed());
+                };
+                let body = coerce::parse(&body);
+                let body = body.ok_or_else(|| Failed("a body that is not JSON".into()))?;
+                let address = (path == PLACE).then(|| params.get("shippingAddressId"));
+                let address = address.map(|address| crate::id(address, "adr", "shippingAddressId"));
+                addresses::keep(&commands, easypost, id, address.transpose()?, &body).await
             }
             USE | ARCHIVE => {
                 let id = crate::id(params.get("accountId"), "acc", "accountId")?;
@@ -538,7 +571,8 @@ impl Routes {
         acting: Option<&'a Acting>,
         trace: Option<Trace>,
     ) -> Changes<'a> {
-        Changes::by(&self.db, &self.marketplace, caller, acting, trace)
+        let easypost = self.easypost.as_ref();
+        Changes::by(&self.db, &self.marketplace, easypost, caller, acting, trace)
     }
 
     fn commands<'a>(
@@ -567,6 +601,8 @@ fn takes_a_key(path: &str) -> Option<Action> {
         REVOKE => Action::Revoke,
         REINSTATE => Action::Reinstate,
         ACCOUNT => Action::UpdateProfile,
+        ADDRESSES => Action::CreateAddress,
+        PLACE => Action::UpdateAddress,
         USE => Action::UseAddress,
         ARCHIVE => Action::ArchiveAddress,
         KEYS => Action::CreateApiKey,
@@ -591,7 +627,7 @@ fn target<'a>(
     if action.kind() == Kind::Book {
         let account = crate::id(params.get("accountId"), "acc", "accountId")?;
         return if account == caller.account_id {
-            Ok(Some(params.get("shippingAddressId")))
+            Ok(action.of().map(|_| params.get("shippingAddressId")))
         } else {
             Err(crate::forbidden())
         };

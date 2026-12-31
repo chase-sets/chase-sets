@@ -22,6 +22,8 @@ pub const RESENT: &str = "identity.invitation.resent";
 pub const CANCELLED: &str = "identity.invitation.cancelled";
 pub const PROVABLE: &str = "identity.invitation.acceptance-token-issued";
 pub const PROFILED: &str = "identity.account.profile-updated";
+pub const PLACED: &str = "identity.shipping-address.added";
+pub const REPLACED: &str = "identity.shipping-address.updated";
 pub const USUAL: &str = "identity.shipping-address.default-set";
 pub const ARCHIVED: &str = "identity.shipping-address.archived";
 pub const WITHDRAWN: &str = "identity.consent.withdrawn";
@@ -207,7 +209,7 @@ impl Owner {
     }
 
     /// `planOwnerMutation`: what is stored to do what is asked, or nothing where it is done already. A key says
-    /// itself what comes of it, because it also makes a secret.
+    /// itself what comes of it, because it also makes a secret, and so does an address the carrier was asked about.
     pub fn change(
         &self,
         id: &str,

@@ -190,7 +190,7 @@ export function composeTypeScriptApi(
         open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
         ...(urls.control ? { db: pools.control } : {}),
       }),
-      ...(postageLabelProvider ? { postageLabelProvider } : {}),
+      ...(postageLabelProvider ? { postageLabelProvider, addressVerificationProvider: postageLabelProvider } : {}),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native

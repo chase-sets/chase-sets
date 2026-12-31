@@ -5,8 +5,10 @@ use reqwest::{Client, Method, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::{sync::OnceLock, time::Duration};
 
+pub use address::{Address, Checked, Standing};
 pub use order::Order;
 
+mod address;
 mod order;
 #[cfg(test)]
 mod tests;
@@ -291,7 +293,7 @@ impl EasyPost {
             .ok()?;
         Some(Self {
             client,
-            base: address(base.unwrap_or(LIVE))?,
+            base: base_address(base.unwrap_or(LIVE))?,
             key: key.to_owned(),
             mode,
         })
@@ -583,7 +585,7 @@ fn string(of: &Value) -> String {
 }
 
 /// A base address without its last slash.
-fn address(text: &str) -> Option<String> {
+fn base_address(text: &str) -> Option<String> {
     let url = Url::parse(text).ok()?;
     let here = matches!(url.host_str()?, "localhost" | "127.0.0.1" | "[::1]");
     let plain = url.username().is_empty()

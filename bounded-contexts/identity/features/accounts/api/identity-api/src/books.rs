@@ -1,10 +1,13 @@
-//! Where an account has things sent, as far as choosing the usual place or giving one up needs it:
+//! Where an account has things sent:
 //! `shipping-addresses/domain/domain.ts`.
 
-use crate::owners::{ARCHIVED, Invalid, Refused, USUAL, event};
+use crate::{
+    address_checks::{self, Asked},
+    owners::{ARCHIVED, Invalid, PLACED, REPLACED, Refused, USUAL, event},
+};
 use chase_sets_event_store::NewEvent;
 use chase_sets_projection_runner::time;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// The addresses of an account, in the order they were added.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -18,6 +21,9 @@ struct Place {
     is_usual: bool,
     is_archived: bool,
     updated_at: String,
+    label: String,
+    /// As its events say it.
+    address: Map<String, Value>,
 }
 
 impl Book {
@@ -36,6 +42,8 @@ impl Book {
             return Err(Invalid);
         }
         let is_usual = payload["isDefault"] == true;
+        let label = || text("label").unwrap_or_default();
+        let address = || payload["address"].as_object().cloned().unwrap_or_default();
         match kind {
             Some("added") => {
                 self.places.push(Place {
@@ -43,13 +51,20 @@ impl Book {
                     is_usual,
                     is_archived: false,
                     updated_at: text("addedAt").ok_or(Invalid)?,
+                    label: label(),
+                    address: address(),
                 });
                 if is_usual {
                     self.choose(&id);
                 }
             }
             Some("updated") => {
-                self.touch(&id, text("updatedAt"), |place| place.is_usual = is_usual)?;
+                self.touch(&id, text("updatedAt"), |place| {
+                    place.is_usual = is_usual;
+                    place.label = label();
+                    // What an event leaves out stays.
+                    place.address.extend(address());
+                })?;
             }
             Some("default-set") if place.is_some_and(|place| !place.is_usual) => {
                 self.touch(&id, text("setAt"), |place| place.is_usual = true)?;
@@ -120,6 +135,64 @@ impl Book {
     fn place(&self, id: &str) -> Result<&Place, Refused> {
         let mut places = self.places.iter();
         places.find(|place| place.id == id).ok_or(Refused::State)
+    }
+
+    /// `AddShippingAddress`. The first one that is used is the usual one.
+    pub fn added(
+        &self,
+        account: &str,
+        id: &str,
+        asked: &Asked,
+        now: i64,
+    ) -> Result<NewEvent, Refused> {
+        if self.place(id).is_ok() {
+            return Err(Refused::State);
+        }
+        let is_first = self.places.iter().all(|place| place.is_archived);
+        let (label, address) = asked.kept().map_err(Refused::Missing)?;
+        let added = json!({
+            "accountId": account,
+            "shippingAddressId": id,
+            "label": label,
+            "address": address,
+            "isDefault": asked.is_usual || is_first,
+            "addedAt": at(now)?,
+        });
+        Ok(event(PLACED, added))
+    }
+
+    /// `UpdateShippingAddress`. The usual one stays that.
+    pub fn updated(
+        &self,
+        account: &str,
+        id: &str,
+        asked: &Asked,
+        now: i64,
+    ) -> Result<NewEvent, Refused> {
+        let place = self.place(id)?;
+        if place.is_archived {
+            return Err(Refused::State);
+        }
+        let (label, address) = asked.kept().map_err(Refused::Missing)?;
+        let updated = json!({
+            "accountId": account,
+            "shippingAddressId": id,
+            "label": label,
+            "address": address,
+            "isDefault": asked.is_usual || place.is_usual,
+            "updatedAt": at(now)?,
+        });
+        Ok(event(REPLACED, updated))
+    }
+
+    /// Whether one is already as an event of it says, whenever its address was checked.
+    pub fn is_so(&self, id: &str, updated: &NewEvent) -> Result<bool, Refused> {
+        let (place, updated) = (self.place(id)?, &updated.payload);
+        let address = Value::Object(place.address.clone());
+        let address = address_checks::kept_again(&address).map_err(Refused::Missing)?;
+        Ok(address_checks::are_same(&updated["address"], &address)
+            && updated["label"] == place.label.as_str()
+            && updated["isDefault"] == place.is_usual)
     }
 
     /// `SetDefaultShippingAddress`

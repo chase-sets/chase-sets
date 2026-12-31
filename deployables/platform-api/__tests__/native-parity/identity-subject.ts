@@ -1,4 +1,5 @@
 import type { Subject } from "./bench";
+import { carrierKey } from "./carrier";
 import { seedIdentity } from "./identity-fixtures";
 
 /** What it takes to close, at its source and where it was given, a grant that rests on a membership. */
@@ -30,4 +31,14 @@ export const identity: Subject = {
     settlement: ["SELECT ON event_store_events, settlement_wallet_funding_kept_facts"],
   },
   seed: seedIdentity,
+};
+
+/** The same with an account at the carrier, which is asked about addresses. */
+export const identityAddresses: Subject = {
+  ...identity,
+  carrier: "test",
+  seed: async (urls) => {
+    const { callers, secrets } = await seedIdentity(urls);
+    return { callers, secrets: [...secrets, carrierKey] };
+  },
 };

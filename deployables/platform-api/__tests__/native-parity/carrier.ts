@@ -5,8 +5,11 @@ import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage
 /** What the hosts sign in to the stand-in with. No log holds it. */
 export const carrierKey = "parity-carrier-account";
 
-/** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, or take it back. */
-export type Act = "rate" | "buy" | "look" | "refund";
+/**
+ * What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, take
+ * it back, or say whether mail can be delivered to an address.
+ */
+export type Act = "rate" | "buy" | "look" | "refund" | "address";
 /** The mode of the account it is asked with, and what it says of all it sells. */
 export type Mode = "test" | "production";
 type Reply = Readonly<{
@@ -26,6 +29,7 @@ export type Carrier = Awaited<ReturnType<typeof startCarrier>>;
 type Parcel = Readonly<{
   shipment?: Readonly<{ to_address?: Readonly<{ name?: string; street1?: string }> }>;
   insurance?: string;
+  address?: Readonly<Record<string, unknown>>;
 }>;
 
 /** What it knows to do, by the method and what its address names. */
@@ -34,6 +38,7 @@ const acts: ReadonlyMap<string, Act> = new Map([
   ["GET one", "look"],
   ["POST buy", "buy"],
   ["POST refund", "refund"],
+  ["POST address", "address"],
 ]);
 const service = (name: string, rate: string) => ({
   id: `rate_${name}`,
@@ -59,6 +64,8 @@ export async function startCarrier(mode: Mode, isLive = false) {
   const times = new Map<string, number>();
   let script: Script = {};
   const usual = (act: Act, about: string, sent: Parcel | null) => {
+    if (act === "address")
+      return { ...sent?.address, mode, verifications: { delivery: { success: true, errors: [] } } };
     if (act === "rate") return { id: about, mode, rates: services };
     if (act === "look") return { id: about, mode, refund_status: null };
     if (act === "refund") return { id: about, mode, refund_status: "submitted" };
@@ -79,9 +86,10 @@ export async function startCarrier(mode: Mode, isLive = false) {
       const body = text ? (JSON.parse(text) as Parcel) : null;
       const path = /^\/v2\/shipments(?:\/([^/]+)(?:\/(buy|refund))?)?$/u.exec(request.url ?? "");
       const [, id, last = id === undefined ? "all" : "one"] = path ?? [];
+      const isAddress = request.url === "/v2/addresses";
       const authorization = `Basic ${Buffer.from(`${carrierKey}:`).toString("base64")}`;
       if (request.headers.authorization !== authorization) strangers.push(`${request.url}`);
-      const act = (path && acts.get(`${request.method} ${last}`)) ?? null;
+      const act = ((path || isAddress) && acts.get(`${request.method} ${isAddress ? "address" : last}`)) || null;
       let about = id ?? "";
       if (act === "rate") {
         const parcel = /\d+$/u.exec(body?.shipment?.to_address?.name ?? "")?.[0] ?? "nobody";
