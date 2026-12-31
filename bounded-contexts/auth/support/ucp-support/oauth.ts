@@ -82,13 +82,20 @@ export const authUcpOAuthConsentSchemaMigrations: readonly BcSchemaMigration[] =
 ];
 
 const ucpOAuthRegistrationIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.register.ip", {
-  max: 10,
+  max: 120,
   windowMs: 60 * 60 * 1000,
 });
 const ucpOAuthAuthorizeIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.authorize.ip", {
   max: 60,
   windowMs: 60 * 1000,
 });
+
+function publicOAuthRateLimitKey(request: Request) {
+  const key = publicClientRequestKey(request);
+  // The deployed ingress supplies a real client address. A direct local request has no
+  // trustworthy address; give it a private bucket rather than collapsing all callers into `local`.
+  return key === "local" ? `local:${randomUUID()}` : key;
+}
 
 export const authUcpOAuthSchemaSql = `
 CREATE TABLE IF NOT EXISTS identity_ucp_oauth_clients (
@@ -332,7 +339,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   app.post("/register", async (c) => {
     const rateLimitResponse = await ucpOAuthRegistrationIpRateLimiter.check(
       options.auth.db,
-      publicClientRequestKey(c.req.raw),
+      publicOAuthRateLimitKey(c.req.raw),
     );
     if (rateLimitResponse) return rateLimitResponse;
     const contentType = c.req.raw.headers.get("content-type") ?? "";
@@ -428,7 +435,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   app.get("/authorize", async (c) => {
     const rateLimitResponse = await ucpOAuthAuthorizeIpRateLimiter.check(
       options.auth.db,
-      publicClientRequestKey(c.req.raw),
+      publicOAuthRateLimitKey(c.req.raw),
     );
     if (rateLimitResponse) return rateLimitResponse;
     const url = new URL(c.req.url);
