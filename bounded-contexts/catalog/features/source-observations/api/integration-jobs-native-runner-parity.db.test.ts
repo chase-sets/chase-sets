@@ -277,7 +277,7 @@ it.skipIf(!config)(
             next_eligible_at: job.next_eligible_at === job.created_at,
           }));
         expect(await due(native)).toEqual(await due(inc));
-        expect(await heard(native)).toEqual(await heard(inc));
+        expect(await heard(native)).toEqual(await heard(inc, true));
       }
       const { asleep, working, hinder, unhinder } = disturbances(pools.admin, roles[0]);
       const ts = (

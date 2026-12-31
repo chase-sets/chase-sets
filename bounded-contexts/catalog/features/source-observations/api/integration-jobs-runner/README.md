@@ -213,7 +213,8 @@ one records nothing twice and writes what is still missing.
 - What an earlier attempt recorded is read from the streams, and for a job without a sync run too.
 - Another import of a TCGdex set in the same sync run asks only for the cards that are missing and the
   last one.
-- A TCGdex set that took longer than 20 seconds to read and then fails keeps the cards before that.
+- A TCGdex set that fails later than 20 seconds into its turn, the list of sets included, keeps the cards
+  before that.
 - English is waited for five seconds for each name. A slower one is left out, and the set is imported.
 - English is asked once for the variants of a card, and what it calls a card is kept with that card,
   whether or not the rest of the set can be recorded. A card that a worker of another kind recorded

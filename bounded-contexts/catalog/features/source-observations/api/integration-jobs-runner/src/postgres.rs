@@ -258,6 +258,8 @@ impl Lane for Imports {
             Err(Halt::Error(Error::Handler | Error::State)) => Self::FAILED.to_owned(),
             ended => return ended,
         };
+        // An operator may ask for the same job again.
+        self.forget_patience();
         let stopped = job::stopped(&claim.job().progress);
         end_failed(claim, &stopped, &words, None).await
     }

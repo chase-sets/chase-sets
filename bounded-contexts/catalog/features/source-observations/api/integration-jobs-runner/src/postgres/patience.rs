@@ -115,7 +115,7 @@ impl Imports {
         self.patience().push(patience);
     }
 
-    /// The set has its outcome, and the next one all its time to wait.
+    /// The set has its outcome or the job failed. What comes next has all its time to wait.
     pub(super) fn forget_patience(&self) {
         self.patience().clear();
     }
