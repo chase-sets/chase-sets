@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { RegistrationConsentRejectionCode, RegistrationConsentSubmission } from "@chase-sets/identity/server";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   consumeChallenge,
@@ -27,6 +26,7 @@ import {
   createOwnedUserDisplayName,
   marketplacePageOrigin,
   type IdentityAuthMutationClient,
+  type RegistrationConsentSubmission,
 } from "../../../support/api-support/support";
 import { passwordWeakness, WeakPasswordError } from "../../sign-in/domain/password-strength";
 import { isSignInMethodSwitchedOff } from "../../sign-in/api/switched-off-methods";
@@ -145,7 +145,7 @@ export async function lookupInvitationAttempt(
 
 /** The terms asked of a new person were not answered, or have changed since the page showed them. */
 export class RegistrationConsentNeededError extends Error {
-  constructor(readonly code: RegistrationConsentRejectionCode) {
+  constructor(readonly code: "registration_consent_affirmation_required" | "registration_consent_expired") {
     super("The registration terms have not been agreed to as they are now.");
     this.name = "RegistrationConsentNeededError";
   }
