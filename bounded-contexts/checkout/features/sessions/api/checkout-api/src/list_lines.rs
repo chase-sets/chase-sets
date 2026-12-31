@@ -8,7 +8,7 @@ use crate::{
 use chase_sets_event_store::{NewEvent, Stored};
 use serde_json::{Value, json};
 
-const ADDED: &str = "checkout.sell-list.line-added";
+pub(crate) const ADDED: &str = "checkout.sell-list.line-added";
 const QUANTITY: &str = "checkout.sell-list.line-quantity-set";
 const REMOVED: &str = "checkout.sell-list.line-removed";
 pub(crate) const CONFIRMED: &str = "checkout.sell-list.checkout-confirmed";

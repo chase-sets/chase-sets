@@ -96,37 +96,52 @@ pub struct Fence<'a> {
 impl Fence<'_> {
     /// Stores events of one connection, after the grants that rest on it have ended.
     pub async fn append(&self, id: &str, events: Append<'_>) -> Result<Vec<Stored>, Stop> {
-        if let Some(stored) = self.try_once(id, events).await? {
-            return Ok(stored);
+        let mut session = self.open(id, events.expected).await?;
+        let stored = append(&mut session, events).await.map_err(Stop::from);
+        transaction::finish(session, stored).await
+    }
+
+    /// The transaction of a change of one connection, in which the grants that rest on it have ended. Whoever
+    /// changes one opens it like this, so until its end the connection stays at the version it is expected at.
+    pub async fn open(&self, id: &str, expected: Expected) -> Result<Session, Stop> {
+        if let Some(session) = self.try_once(id, expected).await? {
+            return Ok(session);
         }
         self.drive(&key(id)).await?;
-        self.try_once(id, events).await?.ok_or(Stop::Pending)
+        self.try_once(id, expected).await?.ok_or(Stop::Pending)
     }
 
-    /// One transaction. None when others have to be asked first: then it leaves only that.
-    async fn try_once(&self, id: &str, events: Append<'_>) -> Result<Option<Vec<Stored>>, Stop> {
+    /// None when others have to be asked first: then it leaves only that.
+    async fn try_once(&self, id: &str, expected: Expected) -> Result<Option<Session>, Stop> {
         let mut session = transaction::begin(self.db).await?;
-        let done = self.store(&mut session, id, events).await;
-        transaction::finish(session, done).await
+        match self.close(&mut session, id, expected).await {
+            Ok(true) => Ok(Some(session)),
+            closing => {
+                transaction::finish(session, closing).await?;
+                Ok(None)
+            }
+        }
     }
 
-    async fn store(
+    /// Whether the grants have ended, and the next epoch begins with this transaction.
+    async fn close(
         &self,
         session: &mut Session,
         id: &str,
-        events: Append<'_>,
-    ) -> Result<Option<Vec<Stored>>, Stop> {
+        expected: Expected,
+    ) -> Result<bool, Stop> {
         let own = identify(session, NAME).await?;
         let key = key(id);
         lock(session, &key).await?;
-        let of: [Param<'_>; 1] = [(&events.stream, Type::TEXT)];
+        let stream = stream(id);
+        let of: [Param<'_>; 1] = [(&stream, Type::TEXT)];
         let head = session.query(HEAD, &of).await.map_err(StoreError::from)?;
         let head: Option<i64> = match head.first() {
             Some(row) => Some(column(row, 0).map_err(StoreError::from)?),
             None => None,
         };
         // A change that comes too late ends no grant of the epoch that others have begun.
-        if !is_next(events.expected, head) {
+        if !is_next(expected, head) {
             return Err(Stop::Conflict);
         }
         // Nobody holds a grant that rests on a connection there was none of.
@@ -134,11 +149,11 @@ impl Fence<'_> {
             let epochs = self.epochs(own.incarnation, Vec::new())?;
             let closing = epochs.begin_closure(session, &key).await?;
             if !closing.pending.is_empty() {
-                return Ok(None);
+                return Ok(false);
             }
             epochs.install_closure(session, &key).await?;
         }
-        Ok(Some(append(session, events).await?))
+        Ok(true)
     }
 
     /// Asks those who have not said so. Its caller holds no transaction.

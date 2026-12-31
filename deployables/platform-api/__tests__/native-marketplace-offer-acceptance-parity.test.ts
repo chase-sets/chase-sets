@@ -2,6 +2,7 @@ import { limits } from "./native-parity/marketplace-offer-limits";
 import { describeParity } from "./native-parity/spec";
 
 const accepts = () => import("./native-parity/marketplace-offer-accepts");
+const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** What sellers accept, on databases of their own. */
 describeParity(
@@ -17,6 +18,7 @@ describeParity(
     "acceptances nobody can read": async () => (await accepts()).acceptDamaged,
     "acceptances behind another change": async () => (await accepts()).acceptHeldUp,
     "acceptances that broke off": async () => (await accepts()).acceptBroken,
+    "what became of them": async () => (await attempts()).became(["offer.accept"]),
     "everything stored": async () => (await accepts()).acceptStored,
     "many at once": async () => (await accepts()).acceptRaces,
     "more than may be sent": async () => (await accepts()).acceptLimited,

@@ -554,6 +554,9 @@ export const doksProductionNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+  // Publishes, retires, edits or removes the Catalog records an operator chose. No such job may be open while a
+  // release lists it or hands it back: the other runtime starts a retiring or editing job over.
+  "job:catalog.authoring-bulk-jobs.lane-1",
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
 // email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
@@ -575,7 +578,6 @@ export const doksStagingNativeJobs = [
   "job:pricing.recommendation-jobs.lane-1",
   "job:pricing.repricing-evaluation-jobs.lane-1",
   "job:pricing.bulk-reprice-jobs.lane-1",
-  "job:catalog.authoring-bulk-jobs.lane-1",
   "marketplace.unlisted-stock-work",
   "channels-drift-reconciliation",
   "job:inventory.import-batch-jobs.lane-1",
@@ -659,7 +661,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 export const nativeApiContexts = {
   catalog: ["marketplace"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
-  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
+  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity", "fulfillment", "settlement"],
   collections: ["catalog"],
   "commercial-terms": [],
   "customer-feedback": [],
@@ -696,7 +698,15 @@ export const manualSyncRoutes = [
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
+  // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
+  "POST /api/marketplace/account/listings/{id}/photos",
+  "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
+  "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
   ...manualSyncRoutes,
+  // From which places a new connection sells. Tried in previews first.
+  "POST /api/channels/connections/{id}/activate",
+  // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
+  "POST /api/channels/connections/{id}/disconnect",
   "catalog:writes",
   "checkout:writes",
   "commercial-terms:writes",

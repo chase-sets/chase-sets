@@ -333,7 +333,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const anchors = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37, "db"],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 242, "db"],
-      ["infrastructure/event-core-postgres/types.ts", 92, "client"],
+      ["infrastructure/event-core-postgres/types.ts", 116, "client"],
       [
         "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts",
         190,

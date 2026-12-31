@@ -429,8 +429,7 @@ async fn signed_in(
     let is_proved = profile.email.is_some() && profile.is_verified && !person.is_new();
     let mut proof = None;
     if is_proved && person.is_reached {
-        let of = (person.id.as_str(), person.is_verified);
-        match reached::proved(changes, with.reached, of, contact).await {
+        match reached::proved(changes, with.reached, &person.id, contact).await {
             Err(_) => return Ok(came.refuse("provider_failed")?),
             Ok(None) => return Ok(came.refuse("user_unavailable")?),
             Ok(stands) => proof = stands,
