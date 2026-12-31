@@ -701,11 +701,9 @@ const moved = (to: string): Caught => ({
 
 const ends = (bench: Bench) =>
   until("the end of the write", async () => {
-    const { rows } = await bench.databases
-      .on("native", context)
-      .query<{
-        busy: boolean;
-      }>("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy");
+    const { rows } = await bench.databases.on("native", context).query<{
+      busy: boolean;
+    }>("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy");
     return rows[0]?.busy === false;
   });
 
