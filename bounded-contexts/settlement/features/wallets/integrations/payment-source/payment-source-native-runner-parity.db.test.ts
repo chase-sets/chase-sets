@@ -1600,7 +1600,7 @@ it.skipIf(!config)(
 
         // A dispute the processor withdrew nothing for takes nothing, however it ends, and gives
         // back what was taken for it before. Only the word that nothing was withdrawn says so.
-        const kept = { fundsWithdrawn: false };
+        const spared = { fundsWithdrawn: false };
         for (const account of ["zc", "zd", "ze"]) {
           await opened(account);
           await stored(wallet(account), "settlement.wallet.ledger-entry-posted", entry(account, {}));
@@ -1614,21 +1614,21 @@ it.skipIf(!config)(
         ] as const) {
           await created(id, [payout(id, "za", 1500)]);
           await inquiry(id, "needs_response");
-          await disputed(id, 1000, kept);
-          await disputed(id, 1000, { ...end, ...kept });
+          await disputed(id, 1000, spared);
+          await disputed(id, 1000, { ...end, ...spared });
         }
         await created("z2", [payout("z2", "zc", 1500)]);
-        await disputed("z2", 1000, { ...lost, ...kept });
-        await disputed("z2", 1000, { ...won, ...kept });
+        await disputed("z2", 1000, { ...lost, ...spared });
+        await disputed("z2", 1000, { ...won, ...spared });
         await created("z3", [payout("z3_1", "zd", 1500), payout("z3_2", "ze", 1500)]);
-        await disputed("z3", 1000, kept);
+        await disputed("z3", 1000, spared);
         // A debit of a later time than the report stays, and one of the same time does not.
         await created("z5", [payout("z5", "zf", 1500)]);
         await disputed("z5", 1000);
-        await disputed("z5", 1000, { ...kept, disputedAt: at(5) });
+        await disputed("z5", 1000, { ...spared, disputedAt: at(5) });
         await created("z6", [payout("z6", "zg", 1500)]);
         await disputed("z6", 1000);
-        await disputed("z6", 1000, kept);
+        await disputed("z6", 1000, spared);
         for (const [id, account, fundsWithdrawn] of [
           ["z7", "zh", true],
           ["z8", "zi", null],
