@@ -310,8 +310,8 @@ export async function refused(bench: Bench) {
   ]);
   await no("a look that finds it unfinished", old, [{ body: { ...theirs, payouts_enabled: false } }]);
   await no("a look that finds another bank account", old, [{ body: theirs }]);
-  const same = "ba_1:bank_account:US:usd:6789:new";
-  await has(bench, { readiness: { ...old.readiness, payout_destination_fingerprint: same } });
+  const bankAccount = "ba_1:bank_account:US:usd:6789:new";
+  await has(bench, { readiness: { ...old.readiness, payout_destination_fingerprint: bankAccount } });
   await does(bench, "a look that finds all well", 201, pays(bench), [{ body: theirs }, ...allWell], "in-transit");
 
   // Fees by a policy that costs more for the first payout of a month.
