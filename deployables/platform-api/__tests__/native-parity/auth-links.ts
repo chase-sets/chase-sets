@@ -236,6 +236,14 @@ export async function firstProofs(bench: Bench) {
     await confirmFor(bench, who, who.address);
     await letIn(bench, `${name}, confirmed again`, await useNew(bench, who), false, door);
   }
+  // Proved where they are signed in, it ends nothing, and their number lets them in as before.
+  const kept = await person(bench, { ...unproven, address: true, saidBy: "an operator" });
+  const name = "an address an operator confirmed, from inside";
+  await letIn(bench, name, use(bench, await sent(bench, kept.email), {}, { ...elsewhere(), ...kept.headers }));
+  await recorded(bench, name, kept.user, []);
+  for (const headers of kept.others)
+    await compare.same(`${name}, elsewhere`, 200, bench.at(current, "nobody", { headers }));
+  await letIn(bench, `${name}, then a code`, useCode(bench, await sentCode(bench, kept.phone)));
 }
 
 let newcomers = 0;

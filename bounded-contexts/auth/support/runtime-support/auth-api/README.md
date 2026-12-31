@@ -366,8 +366,8 @@ Two things differ from the TypeScript:
    an account, passkeys, logins of companies, extensions, and what agents may do in any account. A password waits until
    they confirm or replace it. The answer then holds `firstProof`. Made from a sign-in of their own, the proof ends
    nothing.
-6. Any other address or number that was there at the first proof lets nobody in until it is confirmed after it, by
-   whomever: 403 `user_unavailable`.
+6. Unless the first proof was made from a sign-in of their own, any other address or number that was there at it lets
+   nobody in until it is confirmed after it, by whomever: 403 `user_unavailable`.
 7. `auth_first_contact_proofs` says which proof was the first. It is written before anything ends, together with the end
    of what Auth itself keeps, and settled by the sign-in that follows. Each step can be done again, so where one fails,
    or the host ends, the next code finishes the rest.

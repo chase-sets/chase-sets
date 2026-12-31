@@ -226,6 +226,32 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_verified_without_a_time_lets_them_in() {
+        let stored = Stored {
+            before: String::new(),
+            unconfirmed: vec!["ctm_1".into()],
+            is_unfinished: false,
+            proven: "2020-01-01T00:00:00.000Z".into(),
+        };
+        let email = Sort::Email;
+        for (id, is_verified, refuses) in [
+            ("ctm_1", false, true),
+            ("ctm_1", true, false),
+            ("ctm_2", false, false),
+        ] {
+            let mut known = ContactProof::default();
+            known.contacts.push(Contact {
+                id: id.into(),
+                sort: email.name().into(),
+                value: "a@example.test".into(),
+                is_verified,
+            });
+            assert_eq!(stored.refuses(&known, (email, "a@example.test")), refuses);
+            assert!(!stored.refuses(&known, (email, "b@example.test")));
+        }
+    }
+
+    #[test]
     fn a_page_is_told_only_when_something_ended() {
         let stands = |has_ended| Stands {
             since: String::new(),
