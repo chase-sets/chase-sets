@@ -259,6 +259,8 @@ end a change that was begun. Where this differs from the TypeScript:
    `indeterminate`.
 4. EasyPost is asked before the transaction that stores an address. The TypeScript asks inside it. Either way another
    change meanwhile makes this one 409, `owner-version-conflict`.
+   Two requests with one key at the same moment may both ask EasyPost. One is stored, and a second address at EasyPost
+   stays unused.
 5. EasyPost has 15 seconds to answer. An address is kept as `unverified` after that.
 
 ## A report
