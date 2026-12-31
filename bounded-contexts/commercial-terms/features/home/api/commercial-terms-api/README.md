@@ -60,7 +60,7 @@ context and Marketplace.
    document's own, in one transaction, so two changes at once cannot both miss each other. When another writer
    was first, the change is decided again, five times at most.
 3. For the checkout fee and the authenticity fee the table is asked, and one is put in force, or changed while it
-   is, only while every other document of its policy is still as the table shows it.
+   is, only while every other document of its policy is still as the table shows it and none was made since.
 4. A schedule or an agreement from before policies were documents has events of its own kind. It is changed like
    any other, and its next event is of the new kind.
 5. There is no key to send with a change. Whoever lost the answer looks at the list before sending it again. A

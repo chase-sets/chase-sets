@@ -15,9 +15,12 @@ A context brings:
 
 1. No two documents in force may be of one policy at one time. The table is asked, and not a stream, as in the
    TypeScript. It can be behind, so a document is put in force, or changed while it is, only while every other one
-   the table shows is still at the version it shows, in force or not. The id of a new document in force comes from
-   the key and from how often a document of the policy was in force, so two that are made at once are one document,
-   and the second is refused. A change holds that id free too, so it cannot be stored beside a new one.
+   the table shows is still at the version it shows, in force or not. The id of a new document comes from the key and
+   from a count that the history of the policy gives: of the revisions in force for one that is made in force, and of
+   the documents made out of force for one that is made so. Whatever puts a document in force, or changes it while it
+   is, holds the next id of both kinds free, so it is not stored beside a new one. Where the document is ahead of what
+   the table shows, it holds one more of each for each version. Two that are made in force at once are one document,
+   and the second is refused. Two that are made out of force are both stored, the second under the id after.
    A document that is not in force is put in force only once the table shows it.
 2. A document is changed by the route of its own policy only. Any other id is refused like one that does not
    exist.

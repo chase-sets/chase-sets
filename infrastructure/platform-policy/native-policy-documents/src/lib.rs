@@ -14,7 +14,7 @@ use body::{Fields, Window, Words};
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, StoreError, Stored, Trace,
-    Type, append_all, column, create_id, now, read_stream,
+    Type, append_all, column, now, read_stream,
 };
 use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
 use http::StatusCode;
@@ -35,19 +35,23 @@ WHERE policy_key = $1 AND status = 'active' AND ($4::text IS NULL OR document_id
     && tstzrange($2::timestamptz, COALESCE($3::timestamptz, 'infinity'::timestamptz), '[)') \
 LIMIT 1";
 
-/// The documents of a policy, and how often one was put in force or changed while it was. That count only grows. One
-/// statement reads both, so that they are of one moment.
+/// The documents of a policy, how often one was put in force or changed while it was, and how many were made out of
+/// force. The two counts only grow. One statement reads it all, so that it is of one moment.
 const DOCUMENTS: &str = "\
-SELECT revisions.active_revisions, document.document_id, document.status = 'active', document.stream_version::bigint, \
+SELECT revisions.active, revisions.made_inactive, document.document_id, document.status = 'active', document.stream_version::bigint, \
   floor(extract(epoch FROM document.effective_from) * 1000)::bigint, \
   floor(extract(epoch FROM document.effective_until) * 1000)::bigint \
-FROM (SELECT count(*)::text AS active_revisions FROM platform_policy_document_history \
-  WHERE policy_key = $1 AND status = 'active') AS revisions \
+FROM (SELECT count(*) FILTER (WHERE status = 'active') AS active, \
+    count(*) FILTER (WHERE status = 'inactive' AND event_type = 'created') AS made_inactive \
+  FROM platform_policy_document_history WHERE policy_key = $1) AS revisions \
 LEFT JOIN platform_policy_documents AS document ON document.policy_key = $1";
 
 /// `POLICY_CHANGED_MESSAGE`
 const CHANGED: &str =
     "This policy was changed a moment ago. Look at it again, then repeat your change.";
+
+/// How many others may have been made out of force since the pages were read, before one more is refused.
+const MOST_TAKEN: i64 = 20;
 
 /// What is said of a time a document may not begin or end at, where a route has no words of its own.
 const WORDS: Words = Words {
@@ -366,15 +370,15 @@ struct Held {
 
 impl Held {
     fn read(row: &Row) -> Result<Option<Self>, DbError> {
-        let Some(id) = column(row, 1)? else {
+        let Some(id) = column(row, 2)? else {
             return Ok(None);
         };
         Ok(Some(Self {
             id,
-            is_active: column(row, 2)?,
-            version: column(row, 3)?,
-            begins: column(row, 4)?,
-            ends: column(row, 5)?,
+            is_active: column(row, 3)?,
+            version: column(row, 4)?,
+            begins: column(row, 5)?,
+            ends: column(row, 6)?,
         }))
     }
 
@@ -385,23 +389,53 @@ impl Held {
     }
 }
 
-/// The documents of a policy as their pages have them: `readPolicyDocuments`.
+/// A policy as its pages have it: `readPolicyDocuments`.
 #[derive(Debug)]
 struct Shown {
-    /// The id of the next one that is made in force.
-    next: String,
+    policy: &'static str,
+    /// How many of its revisions left a document in force, the first ones among them.
+    active: i64,
+    /// How many of its documents were made out of force.
+    made_inactive: i64,
     documents: Vec<Held>,
 }
 
 impl Shown {
-    async fn read(db: &Pool, policy: &str) -> Result<Self, Stop> {
+    async fn read(db: &Pool, policy: &'static str) -> Result<Self, Stop> {
         let rows = rows(db, DOCUMENTS, &[(&policy, Type::TEXT)]).await?;
-        let revisions = rows.first().map(|row| column(row, 0)).transpose()?;
+        let count = |at| rows.first().map_or(Ok(0), |row| column(row, at));
         let documents = rows.iter().map(Held::read).collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            next: next_id(policy, revisions.unwrap_or("0")),
+            policy,
+            active: count(0)?,
+            made_inactive: count(1)?,
             documents: documents.into_iter().flatten().collect(),
         })
+    }
+
+    /// The id of the next document that is made in force or out of it, after `more` others.
+    fn next_id(&self, is_active: bool, more: i64) -> String {
+        let made = if is_active {
+            self.active
+        } else {
+            self.made_inactive
+        };
+        next_id(self.policy, is_active, made + more)
+    }
+
+    /// The ids that a document can have which was made since: `unseenDocumentIds`. `changed` is the one that is
+    /// changed itself, at its version. That may be ahead of the one shown, and each version can have moved the
+    /// next id by one.
+    fn unseen(&self, changed: Option<(&str, i64)>) -> Vec<String> {
+        let ahead = changed.map_or(0, |(id, version)| {
+            let shown = self.documents.iter().find(|held| held.id == id);
+            (version - shown.map_or(0, |held| held.version)).max(0)
+        });
+        let ids = [true, false]
+            .into_iter()
+            .flat_map(|is_active| (0..=ahead).map(move |more| self.next_id(is_active, more)));
+        ids.filter(|next| changed.is_none_or(|(id, _)| next != id))
+            .collect()
     }
 
     /// All but the one that has `id`.
@@ -433,8 +467,12 @@ impl Shown {
 }
 
 /// `deriveDocumentId`: two that saw the same policy make the same document, and only one of them can.
-fn next_id(policy: &str, revisions: &str) -> String {
-    let digest = Sha256::digest(format!("{policy}\n{revisions}"));
+fn next_id(policy: &str, is_active: bool, made: i64) -> String {
+    let digest = Sha256::digest(if is_active {
+        format!("{policy}\n{made}")
+    } else {
+        format!("{policy}\ninactive\n{made}")
+    });
     let digits: String = digest.iter().map(|byte| format!("{byte:02X}")).collect();
     format!("pol_0{}", &digits[..25])
 }
@@ -452,7 +490,9 @@ fn overtaken(stop: Stop) -> Stop {
 }
 
 /// `createPolicyDocument`. One in force is made as `replacePolicyDocument` makes one in place of none: the pages can
-/// be behind, so nothing is stored unless every document they show is still at the version they show.
+/// be behind, so nothing is stored unless every document they show is still at the version they show, and none was
+/// made since. One out of force is made as `createPolicyDocumentOutOfForce` does it: it goes by the ids that others
+/// have taken since, one at a time, so that there is never a gap.
 async fn create(
     db: &Pool,
     policy: Definition,
@@ -471,23 +511,32 @@ async fn create(
         let events = [(&*stream(id), 0, event)];
         maker.append_beside(db, source, &events, held).await
     };
-    if !change.is_active {
-        let id = create_id("pol");
-        make(&id, &[]).await?;
-        return Ok(id);
-    }
     let shown = Shown::read(db, key).await?;
+    if !change.is_active {
+        for taken in 0..MOST_TAKEN {
+            let id = shown.next_id(false, taken);
+            match make(&id, &[]).await {
+                Ok(()) => return Ok(id),
+                Err(Stop::Overtaken) => {}
+                Err(stop) => return Err(stop),
+            }
+        }
+        return Err(Stop::refused(CHANGED));
+    }
     shown.has_room(policy, change.window, None)?;
-    let made = make(&shown.next, &shown.streams(None)).await;
-    made.map_err(overtaken)?;
-    Ok(shown.next)
+    let id = shown.next_id(true, 0);
+    let mut held = shown.streams(None);
+    let unseen = shown.unseen(None).into_iter().filter(|next| *next != id);
+    held.extend(unseen.map(|next| (stream(&next), 0)));
+    make(&id, &held).await.map_err(overtaken)?;
+    Ok(id)
 }
 
 /// `createPolicyDocument`, and `revisePolicyDocument` of the document that has `id`. The value has to be
 /// one of the policy.
 ///
 /// One that is in force afterwards is changed as `revisePolicyDocumentInForce` does it: every other document is still
-/// at the version its page shows, and the next one that is made in force is not there yet.
+/// at the version its page shows, and none was made since.
 pub async fn change(
     db: &Pool,
     policy: Definition,
@@ -516,15 +565,14 @@ pub async fn change(
     match shown {
         None => maker.append(db, policy.source, &events).await?,
         Some(shown) => {
-            // Who put another in force cannot have seen one that is not shown, so nothing says that it did not.
+            // An earlier release gave one that is made out of force a random id, which no change can hold.
             let is_shown = shown.documents.iter().any(|held| held.id == id);
             if !is_shown && !is_in_force(&history) {
                 return Err(Stop::refused(CHANGED));
             }
             let mut held = shown.streams(Some(id));
-            if shown.next != id {
-                held.push((stream(&shown.next), 0));
-            }
+            let unseen = shown.unseen(Some((id, version as i64)));
+            held.extend(unseen.iter().map(|next| (stream(next), 0)));
             let stored = maker.append_beside(db, policy.source, &events, &held);
             stored.await.map_err(overtaken)?;
         }
@@ -621,11 +669,56 @@ mod tests {
         assert_eq!(of_policy(&document, policy("a.c")), Err(missing()));
     }
 
-    /// The id is `deriveDocumentId`'s for the same policy and count.
+    /// The ids are `deriveDocumentId`'s for the same policy and count.
     #[test]
-    fn a_document_in_force_is_named_by_how_often_one_was() {
-        assert_eq!(next_id("a.b", "0"), "pol_02C9620E447C4096140828CD89");
-        assert_eq!(next_id("a.b", "12"), "pol_02D3A5612150E42053843A5C4C");
+    fn a_document_is_named_by_how_many_there_were() {
+        for (is_active, made, id) in [
+            (true, 0, "pol_02C9620E447C4096140828CD89"),
+            (true, 12, "pol_02D3A5612150E42053843A5C4C"),
+            (false, 0, "pol_09E72C258FFBF5386515BB30A9"),
+            (false, 12, "pol_0261B82594655D274497A9A631"),
+        ] {
+            assert_eq!(next_id("a.b", is_active, made), id);
+        }
+    }
+
+    /// Whatever was made since has one of these ids: one more of each kind for each version that the changed
+    /// document is ahead of its page.
+    #[test]
+    fn what_was_made_since_has_one_of_the_next_ids() {
+        let shown = Shown {
+            policy: "a.b",
+            active: 4,
+            made_inactive: 2,
+            documents: vec![Held {
+                id: "pol_1".into(),
+                is_active: true,
+                version: 3,
+                begins: 0,
+                ends: None,
+            }],
+        };
+        let next = |is_active, made| next_id("a.b", is_active, made);
+        let one = [next(true, 4), next(false, 2)];
+        assert_eq!(shown.unseen(None), one);
+        for version in [2, 3] {
+            assert_eq!(shown.unseen(Some(("pol_1", version))), one, "{version}");
+        }
+        let three = [
+            next(true, 4),
+            next(true, 5),
+            next(true, 6),
+            next(false, 2),
+            next(false, 3),
+            next(false, 4),
+        ];
+        assert_eq!(shown.unseen(Some(("pol_1", 5))), three);
+        // One that no page shows yet has such an id itself, and is ahead by all of its versions.
+        let own = next(true, 4);
+        assert_eq!(
+            shown.unseen(Some((&own, 1))),
+            [next(true, 5), next(false, 2), next(false, 3)]
+        );
     }
 
     #[test]
@@ -666,7 +759,9 @@ mod tests {
             ends: None,
         };
         let shown = Shown {
-            next: "pol_9".into(),
+            policy: "a.b",
+            active: 1,
+            made_inactive: 1,
             documents: vec![held("pol_1", false, 3), held("pol_2", true, 5)],
         };
         let (one, two) = (

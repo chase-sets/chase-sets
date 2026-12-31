@@ -72,7 +72,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async createPolicyDocument(",
             "\n    },\n",
-            0x7fb2_725a_f57f_4344,
+            0xf876_bf99_b8c7_8155,
         ),
         (
             RUNTIME,
@@ -162,13 +162,25 @@ fn the_typescript_is_the_one_this_follows() {
             REPLACEMENT,
             "export async function replacePolicyDocument<Value>(",
             FUNCTION,
-            0xfd83_74fb_14e8_54b2,
+            0xd06e_f563_7771_117f,
         ),
         (
             REPLACEMENT,
             "export async function revisePolicyDocumentInForce<Value>(",
             FUNCTION,
-            0x2929_128b_5765_0737,
+            0xb32a_a1e5_89ed_fcd7,
+        ),
+        (
+            REPLACEMENT,
+            "export async function createPolicyDocumentOutOfForce<Value>(",
+            FUNCTION,
+            0xa705_bbba_0c3a_89c7,
+        ),
+        (
+            REPLACEMENT,
+            "function unseenDocumentIds(",
+            FUNCTION,
+            0x24b0_498e_794c_8dfc,
         ),
         (
             REPLACEMENT,
@@ -186,7 +198,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPLACEMENT,
             "async function readPolicyDocuments(",
             FUNCTION,
-            0xf82d_e122_26cc_7829,
+            0x49cf_53f9_fad7_629a,
         ),
         (
             REPLACEMENT,
@@ -198,7 +210,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPLACEMENT,
             "function deriveDocumentId(",
             FUNCTION,
-            0xffd3_9ca8_73de_8e15,
+            0x8f3f_bb6b_8ad5_114c,
         ),
         (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
     ];

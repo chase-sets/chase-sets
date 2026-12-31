@@ -433,6 +433,18 @@ export function policyChanges(
       201,
       post(bench, kind, { ...good(kind, 2_701 + made), ...ended }),
     );
+    // Nothing is put in force beside it either, but more are made out of force, by the same ids at both hosts.
+    for (const door of doors) {
+      await refused(bench, `${which}: changed before one out of force is shown, ${door}`, change(on), moved, door);
+      await refused(bench, `${which}: made before one out of force is shown, ${door}`, next, moved, door);
+      const name = `${which}: one more out of force, ${door}`;
+      const more = await compare.same(name, 201, post(bench, kind, { ...good(kind, 2_702 + made), ...ended }), {
+        door,
+      });
+      const [one, other] = sides.map((side) => more[side].json<Made>().id);
+      compare.note(name, one === other ? null : "has an id of its own at each host");
+    }
+    await align(bench);
     const begin =
       (part: Line = {}): AskOf =>
       (side) =>
