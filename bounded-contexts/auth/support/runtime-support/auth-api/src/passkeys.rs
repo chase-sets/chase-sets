@@ -6,6 +6,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_identity_api::switched_off;
 use serde_json::{Map, Value, json};
 
 pub const OWN_SESSION: &str = "Only the person signed in can see or remove their passkeys.";
@@ -39,15 +40,25 @@ const LINKS: &str = "SELECT social_login_links AS links, \
     FROM auth_identity_users WHERE user_id = $1";
 
 /// `listOwnPasskeys`: with how they can sign in without any one of them. The one passkey that is
-/// their only way in cannot be removed.
-pub async fn listed(db: &Pool, providers: &Providers, user: &str) -> Result<Value, Failed> {
+/// their only way in cannot be removed. A way that somebody switched off for them is none, as Identity's own
+/// database says it, because Auth's copy may be behind.
+pub async fn listed(
+    db: &Pool,
+    identity: &Pool,
+    providers: &Providers,
+    user: &str,
+) -> Result<Value, Failed> {
     let items = rows::all(db, LISTED, &[Bind::Text(user)]).await?;
     let mut ways = vec![];
     if let Some(first) = items.first() {
         let first = first.get("id").and_then(Value::as_str);
         let first = first.ok_or_else(rows::unread)?;
+        let off = switched_off(identity, user).await?;
         ways = by_email(db, user, first).await?;
-        ways.extend(linked(db, providers, user).await?);
+        ways.retain(|way| !off.has(way));
+        if !off.has("social-login") {
+            ways.extend(linked(db, providers, user).await?);
+        }
     }
     Ok(told(items, ways))
 }

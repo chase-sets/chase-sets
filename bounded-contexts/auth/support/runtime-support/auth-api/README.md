@@ -148,6 +148,7 @@ Also see that the environment has both the id and the secret of a company, or ne
 8. `otherWays` is how they can sign in without any one of the passkeys: `password` for one that is in use,
    `magic-link` for a confirmed address and `passkey` for another one, which all need an address, then each
    company whose logins are taken here and linked to them. It is empty for somebody without a passkey.
+   A way that somebody switched off for them is left out, as Identity's own events say it at that moment.
    `canRemove` is false while it is empty.
 9. Whoever proves an address or a number for the first time may end what was set up before it. A password
    that was set aside for that, and a login that was linked by then, are not among the ways. When a login

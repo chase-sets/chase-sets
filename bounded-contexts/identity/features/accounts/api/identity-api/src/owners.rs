@@ -8,6 +8,7 @@ use crate::{
     members::Member,
     names,
     shapes::{self, ROLES},
+    switched_off::{SwitchedOff, is_last_passkey_gone},
 };
 use chase_sets_event_store::{NewEvent, Recorded, Stored};
 use chase_sets_identity_account_state::fold;
@@ -147,7 +148,7 @@ impl Owner {
             Kind::Membership => Self::Membership(Member::default()),
         };
         for event in history.clone() {
-            owner.take(id, &event.kind, &event.payload)?;
+            owner.take(id, &event.kind, &event.payload, &event.performed_by_user_id)?;
         }
         if kind == Kind::Account {
             // What was done to enforce a policy has rules of its own.
@@ -157,13 +158,13 @@ impl Owner {
         Ok(owner)
     }
 
-    /// One more event, which has to be one of its kind and to come where it may.
-    pub fn take(&mut self, id: &str, kind: &str, payload: &Value) -> Result<(), Invalid> {
+    /// One more event, which has to be one of its kind and to come where it may. `by` is who did it.
+    pub fn take(&mut self, id: &str, kind: &str, payload: &Value, by: &str) -> Result<(), Invalid> {
         if !shapes::is_event(kind, payload) {
             return Err(Invalid);
         }
         match self {
-            Self::User(user) => user.take(id, kind, payload),
+            Self::User(user) => user.take(id, kind, payload, by),
             Self::Invitation(invitation) => invitation.take(id, kind, payload),
             Self::Account(account) => account.take(id, kind, payload),
             Self::Book(book) => book.take(id, kind, payload),
@@ -331,6 +332,14 @@ pub struct User {
     pub contacts: Vec<Contact>,
     /// How they may sign in.
     pub ways: BTreeSet<String>,
+    /// Which of them somebody switched off, and who.
+    pub switched_off: SwitchedOff,
+    /// Auth's id of their password.
+    pub password: Option<String>,
+    /// Whether one of their passkeys is left.
+    pub has_passkey: bool,
+    /// The logins with other companies: which company, and what it calls them.
+    pub logins: BTreeSet<[String; 2]>,
     display_name: String,
     given_name: String,
     family_name: String,
@@ -343,11 +352,17 @@ pub struct Contact {
     /// `email` or `phone`.
     pub sort: String,
     pub value: String,
+    /// Whether they have shown that it is theirs.
+    pub is_verified: bool,
 }
 
 impl User {
     /// `evolveUser`
-    fn take(&mut self, id: &str, kind: &str, payload: &Value) -> Result<(), Invalid> {
+    fn take(&mut self, id: &str, kind: &str, payload: &Value, by: &str) -> Result<(), Invalid> {
+        self.switched_off.take(kind, payload, by);
+        if is_last_passkey_gone(kind, payload, by) {
+            self.has_passkey = false;
+        }
         let kind = kind.strip_prefix("identity.user.").ok_or(Invalid)?;
         comes(self.is_made, kind, &payload["userId"], id)?;
         let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
@@ -363,11 +378,13 @@ impl User {
                         id: text(first, "contactMethodId"),
                         sort: text(first, "type"),
                         value: text(first, "value"),
+                        is_verified: !first["verifiedAt"].is_null(),
                     },
                     None => Contact {
                         id: format!("{id}-primary-email"),
                         sort: "email".into(),
                         value: text(payload, "primaryEmail"),
+                        is_verified: false,
                     },
                 };
                 if kind == "created" && !first.value.is_empty() {
@@ -378,12 +395,25 @@ impl User {
                 id: text(payload, "contactMethodId"),
                 sort: text(payload, "contactMethodType"),
                 value: text(payload, "value"),
+                is_verified: false,
             }),
+            "contact-method-verified" => {
+                let id = text(payload, "contactMethodId");
+                for contact in self.contacts.iter_mut().filter(|it| it.id == id) {
+                    contact.is_verified = true;
+                }
+            }
             "auth-method-enabled" => {
                 self.ways.insert(text(payload, "authMethod"));
             }
             "auth-method-disabled" => {
                 self.ways.remove(&text(payload, "authMethod"));
+            }
+            "password-credential-attached" => self.password = Some(text(payload, "credentialId")),
+            "passkey-registered" => self.has_passkey = true,
+            "social-login-linked" => {
+                let login = ["providerName", "providerSubject"];
+                self.logins.insert(login.map(|name| text(payload, name)));
             }
             "suspended" => self.is_suspended = true,
             "reactivated" => self.is_suspended = false,

@@ -31,12 +31,14 @@ mod preferences;
 mod reports;
 mod routes;
 mod shapes;
+mod switched_off;
 mod user_commands;
 mod users;
 mod wallet;
 
 pub use history::{Membership, membership};
 pub use routes::CONTEXT;
+pub use switched_off::{SwitchedOff, switched_off};
 
 use chase_sets_api_mounts::{Answer, Failed, rows};
 use http::{HeaderValue, StatusCode, header};

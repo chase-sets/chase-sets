@@ -84,6 +84,7 @@ const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
+const SWITCHED_OFF: &str = include_str!("../../../../users/api/switched-off-methods.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
 const USER_QUERIES: &str = include_str!("../../../../users/read-model/queries.ts");
@@ -1220,7 +1221,37 @@ fn the_typescript_is_the_one_this_follows() {
             USER_ROUTES,
             "  app.post(\"/:id/contact-methods\", async (c) => {",
             "\n  app.get(",
-            0x0d14_ed71_1c14_6920,
+            0x4a0e_af69_a57e_5203,
+        ),
+        (
+            SWITCHED_OFF,
+            "const MAX_ATTEMPTS = 5;\n",
+            "",
+            0xa3e3_466d_0333_72d2,
+        ),
+        (
+            USER_RUNTIME,
+            "    enableOwnAuthMethod: (params) =>\n",
+            "    getUserByEmail:",
+            0xdc74_700e_367f_d10e,
+        ),
+        (
+            MEMBERSHIP_QUERIES,
+            "export async function isPlatformAdminUser(",
+            "\n}\n",
+            0xcb13_c63c_5f37_f9e0,
+        ),
+        (
+            COMMON,
+            "export const IDENTITY_BOOTSTRAP_USER_ID = ",
+            ";\n",
+            0xc669_68ca_6e4c_74b6,
+        ),
+        (
+            API,
+            "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
+            "\n  });\n",
+            0xf0e4_49e3_8f21_3160,
         ),
         (
             HOLDER,
@@ -1250,7 +1281,7 @@ fn the_typescript_is_the_one_this_follows() {
             USER_DOMAIN,
             "    case \"AddContactMethod\":\n",
             "    case \"AttachPasswordCredential\":\n",
-            0x6912_c8fc_6029_f88f,
+            0xd63a_234f_8a3c_9e3e,
         ),
         (
             USER_DOMAIN,
@@ -1696,6 +1727,7 @@ fn a_caller_reads_the_same_words() {
             "users.api.route.auth.method.invalid",
             user_commands::NO_SUCH_WAY,
         ),
+        ("users.api.route.auth.method.last", user_commands::LAST),
         (
             "users.api.route.contact.method.in.use",
             user_commands::IN_USE,

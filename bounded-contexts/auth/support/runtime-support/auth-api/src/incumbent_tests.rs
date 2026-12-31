@@ -20,6 +20,8 @@ const MARKETPLACE: &str =
     include_str!("../../../../../marketplace/features/listings/api/listing-consumer.ts");
 const SESSION_QUERIES: &str = include_str!("../../../../features/sessions/read-model/queries.ts");
 const PASSKEY_LIST: &str = include_str!("../../../../features/sign-in/api/passkey-removal.ts");
+const SWITCHED_OFF: &str =
+    include_str!("../../../../features/sign-in/api/switched-off-methods.ts");
 const FIRST_PROOF: &str = include_str!("../../../../features/sign-in/api/first-proof.ts");
 const STORE: &str = include_str!("../../../auth-support/store.ts");
 const USERS: &str = include_str!("../../../auth-support/identity-projection.ts");
@@ -202,7 +204,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEYS,
             "  app.get(\"/passkeys\", async (c) => {",
             "\n  });\n",
-            0xb487_85bf_c507_ed5e,
+            0x9e0f_4b50_8953_1c1c,
         ),
         (
             PASSWORDS,
@@ -232,7 +234,13 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEY_LIST,
             "export async function listOwnPasskeys(",
             "\n}\n",
-            0x4405_a2c5_e8ae_bb5d,
+            0x1c3e_143c_0b01_c434,
+        ),
+        (
+            SWITCHED_OFF,
+            "export async function readSwitchedOffMethods(",
+            "\n}\n",
+            0x9330_70df_fa86_6e15,
         ),
         (
             PASSKEY_LIST,

@@ -196,6 +196,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-auth-request-actor",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
  "chase-sets-owner-writes",
  "http",
  "serde_json",

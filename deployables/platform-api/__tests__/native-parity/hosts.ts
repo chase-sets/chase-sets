@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -42,6 +43,23 @@ const photos = "https://photos.example.test";
 
 /** The one company whose logins both hosts take. Nobody is sent to it. */
 const google = { clientId: "parity-client", clientSecret: "offline" };
+
+/** Where the TypeScript API that answers a request listens. */
+const answering = new AsyncLocalStorage<number>();
+const beyond = globalThis.fetch;
+/**
+ * One context asks another of the same API over HTTP, by the name it was called by. Nothing has that name here, so
+ * such a request goes back to the API it comes from, of which one process runs several.
+ */
+globalThis.fetch = async (input, init) => {
+  const port = answering.getStore();
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (port === undefined || url.host !== publicHost || input instanceof Request) return beyond(input, init);
+  // A page over TLS has the API ask itself over TLS too.
+  url.protocol = "http:";
+  url.host = `127.0.0.1:${port}`;
+  return beyond(url, init);
+};
 
 /** What the business signs with, made for each run: the TypeScript API has the key, the native host its public half. */
 const signingKeys: UcpBusinessSigningKeySet = {
@@ -198,7 +216,11 @@ export async function startTypeScriptApi(
       }),
   });
   const server = await new Promise<ServerType>((resolve) => {
-    const listening = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, () => resolve(listening));
+    const own: Parameters<typeof serve>[0]["fetch"] = (request, env) => {
+      const { port } = listening.address() as AddressInfo;
+      return answering.run(port, () => app.fetch(request, env));
+    };
+    const listening = serve({ fetch: own, hostname: "127.0.0.1", port: 0 }, () => resolve(listening));
   });
   return {
     port: (server.address() as AddressInfo).port,

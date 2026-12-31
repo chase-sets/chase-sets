@@ -196,6 +196,7 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     db: Pool,
+    identity: Pool,
     actors: Actors,
     marketplace: Pool,
     providers: Providers,
@@ -205,6 +206,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            identity: hosted.database(IDENTITY),
             actors: Actors::new(hosted.database(NAME), hosted.database(IDENTITY)),
             marketplace: hosted.database(changes::MARKETPLACE),
             providers: Providers::of(hosted),
@@ -250,7 +252,10 @@ impl Routes {
         let is_own = acting.session_id.is_some();
         match rule.path {
             PASSKEYS if !is_own => return Ok(not_theirs(passkeys::OWN_SESSION)),
-            PASSKEYS => return Ok(theirs(passkeys::listed(db, &self.providers, user).await?)),
+            PASSKEYS => {
+                let listed = passkeys::listed(db, &self.identity, &self.providers, user);
+                return Ok(theirs(listed.await?));
+            }
             PASSWORD if !is_own => return Ok(not_theirs(passwords::OWN_SESSION)),
             PASSWORD => return Ok(theirs(passwords::stands(db, user).await?)),
             _ => {}
