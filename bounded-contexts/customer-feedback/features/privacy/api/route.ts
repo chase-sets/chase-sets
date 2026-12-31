@@ -150,6 +150,18 @@ export function buildCustomerFeedbackPrivacyApi(runtime: PrivacyRuntime) {
           return refused("privacy_hold_active", "This response has an active hold. Release it first.", 409);
         case "privacy-hold-mismatch":
           return refused("privacy_hold_mismatch", "That isn't the hold on this response. Check it and try again.", 409);
+        case "privacy-hold-released":
+          return refused(
+            "privacy_hold_released",
+            "That hold was already released. Use a new hold ID to hold this response again.",
+            409,
+          );
+        case "privacy-key-reused":
+          return refused(
+            "idempotency_key_reused",
+            "That key was used to redact another part of this response. Use a new key.",
+            409,
+          );
         case "invalid-privacy-command":
           return refused("invalid_privacy_command", "We can't use this request. Check it and try again.");
       }

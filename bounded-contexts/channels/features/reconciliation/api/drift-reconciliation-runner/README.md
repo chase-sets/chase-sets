@@ -4,8 +4,8 @@ The opt-in `native-postgres` feature runs one pass of `channels-drift-reconcilia
 the worker job that compares what a seller's channel shows with what Chase Sets wants
 of the listings it put there. It runs on the shared runner's `run_steps_fenced` under the
 job's own lease and schedule row, so it and the TypeScript worker never run the job at
-the same time. The native host runs it when `WORKER_NATIVE_JOBS` names it, and no deployed
-worker does yet. It reads the Live exports a seller's connector already sent and contacts
+the same time. The native host runs it when `WORKER_NATIVE_JOBS` names it, as
+staging's worker does. It reads the Live exports a seller's connector already sent and contacts
 no provider.
 
 ## A pass

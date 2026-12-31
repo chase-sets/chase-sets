@@ -240,6 +240,131 @@ describeDb("Connection acknowledged epoch closure", () => {
     },
   );
 
+  function barrier() {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { open, opened };
+  }
+  const resumeWriter = writers[3];
+  /** A writer that has read the Connection and decided, and stops before it takes the Connection's lock. */
+  function heldBeforeFence(epochs: ConnectionEpochs) {
+    const decided = barrier();
+    const go = barrier();
+    const held: ConnectionEpochs = {
+      ...epochs,
+      transaction: async (...args) => {
+        decided.open();
+        await go.opened;
+        return epochs.transaction(...args);
+      },
+    };
+    return { held, decided, go };
+  }
+
+  it("a change decided on an older version leaves the grants of the newer one in force", async () => {
+    const f = await fixture(resumeWriter);
+    const paused = (await f.raw.readStream({ streamId })).at(-1)!.streamVersion;
+    await f.write();
+    const history = await f.raw.readStream({ streamId });
+    const late = createConnectionPersistence(f.raw, f.epochs).appendToStreams!([
+      {
+        streamId,
+        expectedVersion: paused,
+        context: testContext,
+        events: [{ eventType: "channels.connection.resumed", payload: { connectionId: input.connectionId } }],
+      },
+    ]);
+    await expect(late).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(await f.raw.readStream({ streamId })).toEqual(history);
+    expect(await f.source.status(key)).toMatchObject({ status: "OPEN", epoch: f.grant.epoch + 1 });
+    expect((await f.authority.capture(input)).kind).toBe("granted");
+  });
+
+  it("a change that another overtakes before its closure is stored closes nothing", async () => {
+    const f = await fixture(resumeWriter);
+    const rolledBack = barrier();
+    const go = barrier();
+    // Rolling back to the savepoint gives the Connection's lock back, so another writer can finish here.
+    const slowPool: PgTransactionalPool = {
+      query: pool.query.bind(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        return {
+          release: client.release.bind(client),
+          query: async <Row>(text: string, values?: readonly unknown[]) => {
+            const result = await client.query<Row>(text, values);
+            if (text === "ROLLBACK TO SAVEPOINT channels_connection_work") {
+              rolledBack.open();
+              await go.opened;
+            }
+            return result;
+          },
+        };
+      },
+    };
+    const paused = (await f.raw.readStream({ streamId })).at(-1)!.streamVersion;
+    const slow = createConnectionEpochs(slowPool, [{ identity: consumer, pool: terminalPool }]);
+    const overtaken = createConnectionPersistence(f.raw, slow).appendToStreams!([
+      {
+        streamId,
+        expectedVersion: paused,
+        context: testContext,
+        events: [{ eventType: "channels.connection.resumed", payload: { connectionId: input.connectionId } }],
+      },
+    ]).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    try {
+      await rolledBack.opened;
+      await f.write();
+    } finally {
+      go.open();
+    }
+    expect(await overtaken).toMatchObject({ code: "concurrency_conflict" });
+    expect(await f.raw.readStream({ streamId })).toHaveLength(paused + 1);
+    expect(await f.source.status(key)).toMatchObject({ status: "OPEN", epoch: f.grant.epoch + 1 });
+    expect((await f.authority.capture(input)).kind).toBe("granted");
+  });
+
+  it("a late resume is answered by what the Connection is now", async () => {
+    const f = await fixture(resumeWriter);
+    const { held, decided, go } = heldBeforeFence(f.epochs);
+    const late = f.write(held).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    try {
+      await decided.opened;
+      await f.write();
+    } finally {
+      go.open();
+    }
+    expect(await late).toMatchObject({ name: "ChannelConnectionError", code: "invalid-transition" });
+    expect((await f.authority.capture(input)).kind).toBe("granted");
+  });
+
+  it("a late pause of a Connection that was paused meanwhile stores nothing more", async () => {
+    const f = await fixture(writers[2]);
+    const { held, decided, go } = heldBeforeFence(f.epochs);
+    const late = f.write(held);
+    late.catch(() => {});
+    try {
+      await decided.opened;
+      await f.write();
+    } finally {
+      go.open();
+    }
+    expect(await late).toMatchObject({ state: { status: "paused" } });
+    expect((await f.raw.readStream({ streamId })).map((event) => event.eventType)).toEqual([
+      "channels.connection.connected",
+      "channels.connection.activated",
+      "channels.connection.paused",
+    ]);
+  });
+
   it("a foreign installed disconnect cannot even begin closure of an owned Connection", async () => {
     const f = await fixture(writers[1]);
     const before = await f.effects();
