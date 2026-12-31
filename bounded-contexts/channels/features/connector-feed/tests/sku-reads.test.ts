@@ -46,6 +46,10 @@ type HarnessOptions = Readonly<{
   market?: boolean;
   /** Which read held the connection's window last. With it, the window opens and closes as reads come and go. */
   lastRead?: "history" | "sku-reads";
+  /** Whether the seller's prices had no turn for a while. */
+  priceTurn?: boolean;
+  /** Whether a new order waits to be listed or read. */
+  newOrder?: boolean;
 }>;
 type Issued = {
   pairingId: string;
@@ -70,6 +74,8 @@ function harness(options: HarnessOptions = {}) {
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (text, params = []) => {
       sql.push(text);
       const value = params as unknown[];
+      if (text.includes("AS price_turn")) return { rows: [{ price_turn: options.priceTurn === true }] };
+      if (text.includes("AS new_order")) return { rows: [{ new_order: options.newOrder === true }] };
       if (text.includes("SELECT sku_reads_granted")) return { rows: [{ sku_reads_granted: options.granted === true }] };
       if (text.includes("FROM channel_connections WHERE connection_id=$1 AND account_id=$2"))
         return { rows: options.inactive ? [] : [{ "?column?": 1 }] };
@@ -368,6 +374,43 @@ describe("connector SKU reads", () => {
       true,
     );
     expect(answer).toMatchObject({ skuReads: "permission", marketEvidence: marketWork });
+    claimMarket.mockReset();
+  });
+
+  // Issue: https://github.com/chase-sets/chase-sets/issues/12497
+  it("gives market evidence its turn before SKU and order imports, but never before a new order", async () => {
+    claimMarket.mockResolvedValue(marketWork);
+    const all = { ...granted, history: "granted", newOrders: true, marketEvidence: "granted" };
+    const h = harness({ granted: true, market: true, priceTurn: true });
+    h.port.claim.mockResolvedValue([{ ...work }]);
+    const prices = await h.services.claim(h.input, all, h.identify, true);
+    expect(prices).toMatchObject({ marketEvidence: marketWork });
+    expect(prices).not.toHaveProperty("skuReads");
+    expect(prices).not.toHaveProperty("history");
+    expect(h.port.claim).not.toHaveBeenCalled();
+    // Asking for access is not a read, so it is still answered.
+    const asked = await h.services.claim(h.input, { ...all, skuReads: "required" }, h.identify, true);
+    expect(asked).toMatchObject({ marketEvidence: marketWork, skuReads: "permission" });
+
+    claimMarket.mockClear();
+    const waiting = harness({ granted: true, market: true, priceTurn: true, newOrder: true });
+    const orders = await waiting.services.claim(waiting.input, all, waiting.identify, true);
+    expect(orders).toHaveProperty("history");
+    expect(orders).not.toHaveProperty("marketEvidence");
+    // An older connector can't say which of its orders are new, so all of them go first.
+    const { newOrders: _newOrders, ...withoutNewOrders } = all;
+    const older = harness({ granted: true, market: true, priceTurn: true });
+    expect(await older.services.claim(older.input, withoutNewOrders, older.identify, true)).toHaveProperty("history");
+    expect(claimMarket).not.toHaveBeenCalled();
+
+    // No card is due: the import goes on, and the cards are looked up once.
+    claimMarket.mockResolvedValue(null);
+    const none = harness({ granted: true, market: true, priceTurn: true });
+    none.port.claim.mockResolvedValue([{ ...work }]);
+    expect(
+      await none.services.claim(none.input, { ...granted, marketEvidence: "granted" }, none.identify, true),
+    ).toMatchObject({ skuReads: { items: [work] } });
+    expect(claimMarket).toHaveBeenCalledOnce();
     claimMarket.mockReset();
   });
 

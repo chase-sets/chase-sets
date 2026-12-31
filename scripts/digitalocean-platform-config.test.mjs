@@ -5299,7 +5299,7 @@ console.log("db-prod-1");
     );
 
     const dbProfileJob = workflowJob(platformPrWorkflow, "db-tests");
-    expect(dbProfileJob).toContain("timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}");
+    expect(dbProfileJob).toContain("timeout-minutes: ${{ startsWith(matrix.db-workspace-group, 'api-') && 30 || 45 }}");
     expect(dbProfileJob).toContain(
       "image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
     );
@@ -5343,10 +5343,17 @@ console.log("db-prod-1");
       'if [[ -z "$AFFECTED_WORKSPACES" || ",$AFFECTED_WORKSPACES," == *",@chase-sets/app-platform-api,"* ]]; then',
     );
     expect(dbProfileJob).toContain("if: always() && steps.platform-api-selected.outputs.selected == 'true'");
-    expect(dbProfileJob).toContain("name: bootstrap-db-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
+    // Both platform API jobs upload evidence, and an artifact name can be used only once in a run.
+    expect(dbProfileJob).toContain(
+      "name: bootstrap-db-evidence-${{ matrix.db-workspace-group }}-${{ github.run_id }}-${{ github.run_attempt }}",
+    );
     expect(dbProfileJob).toContain("path: deployables/platform-api/artifacts/bootstrap-db-evidence");
     expect(dbProfileJob).toContain("if-no-files-found: error");
-    expect(dbProfileJob).toContain("DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}");
+    expect(selection).toContain("DB_WORKSPACE_GROUP: ${{ matrix.db-workspace-group }}");
+    expect(selection).toContain('if [[ "$DB_WORKSPACE_GROUP" != api-* ]]; then');
+    expect(dbProfileJob).toContain(
+      "DB_WORKSPACE_CONCURRENCY: ${{ startsWith(matrix.db-workspace-group, 'api-') && '2' || '3' }}",
+    );
     expect(readFileSync(resolve("package.json"), "utf8")).toContain(
       '"verify:test-db": "node ./scripts/db-test-preflight.mjs && node ./scripts/run-workspaces.mjs \\"test:db*\\" --concurrency=2"',
     );
@@ -5466,7 +5473,9 @@ console.log("db-prod-1");
   it("selects a separate Discovery parity cell from the original changed files", () => {
     const scope = parse(platformPrWorkflow).jobs["change-scope"];
     const selector = scope.steps.find((step) => step.id === "discovery-parity");
-    expect(scope.outputs.discovery_parity).toBe("${{ steps.discovery-parity.outputs.selected }}");
+    const groups = scope.steps.find((step) => step.id === "db-test-groups");
+    expect(groups.env.DISCOVERY_PARITY).toBe("${{ steps.discovery-parity.outputs.selected }}");
+    expect(scope.steps.indexOf(groups)).toBeGreaterThan(scope.steps.indexOf(selector));
     expect(selector.env.CHANGED_FILES_JSON).toBe("${{ steps.scope.outputs.changed_files_json }}");
     for (const [files, expected] of [
       ['["bounded-contexts/catalog/package.json"]', "false"],
@@ -5494,43 +5503,106 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("runs API and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+  it("runs both API partitions and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
     expect(step.env).toEqual({
       AFFECTED_WORKSPACES: "${{ needs['change-scope'].outputs.affected_workspaces }}",
       DB_WORKSPACE_GROUP: "${{ matrix.db-workspace-group }}",
     });
+    const node = `node() { case "$1" in *db-test-groups.mjs) "$REAL_NODE" "$@" ;; *) printf '%s\\n' "$@" ;; esac; }`;
     const run = (group) =>
-      spawnSync(operatorBash, ["-c", `node() { printf '%s\\n' "$@"; }\n${step.run}`], {
+      spawnSync(operatorBash, ["-c", `${node}\n${step.run}`], {
         env: {
           ...process.env,
+          REAL_NODE: process.execPath,
           AFFECTED_WORKSPACES: "@chase-sets/a,@chase-sets/b",
           DB_WORKSPACE_CONCURRENCY: "3",
           DB_WORKSPACE_GROUP: group,
         },
         encoding: "utf8",
       });
-    for (const [group, selection] of [
-      ["api", ["--db-workspace-group=api", "--command-timeout-ms=600000"]],
-      ["other-1", ["--db-workspace-group=other", "--shard=1/3", "--command-timeout-ms=900000"]],
-      ["other-2", ["--db-workspace-group=other", "--shard=2/3", "--command-timeout-ms=900000"]],
-      ["other-3", ["--db-workspace-group=other", "--shard=3/3", "--command-timeout-ms=900000"]],
+    for (const [family, shard, count, timeout] of [
+      ["api", 1, 2, 600000],
+      ["api", 2, 2, 600000],
+      ["other", 1, 3, 900000],
+      ["other", 2, 3, 900000],
+      ["other", 3, 3, 900000],
     ]) {
-      const result = run(group);
+      const result = run(`${family}-${shard}`);
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout.trim().split(/\r?\n/)).toEqual([
         "./scripts/run-workspaces.mjs",
         "test:db*",
         "--concurrency=3",
         "--workspace-list=@chase-sets/a,@chase-sets/b",
-        ...selection,
+        `--db-workspace-group=${family}`,
+        `--shard=${shard}/${count}`,
+        `--command-timeout-ms=${timeout}`,
       ]);
     }
-    for (const group of ["", "other", "other-4", "discovery-parity"]) {
+    for (const group of ["", "api", "api-3", "other", "other-4", "discovery-parity"]) {
       const result = run(group);
       expect(result.status, group).toBe(1);
       expect(result.stdout, group).toBe("");
+    }
+  });
+
+  it("builds the marketplace and its native host at once, and fails when either build fails", () => {
+    const { steps } = parse(platformPrWorkflow).jobs["corten-marketplace-browser"];
+    const build = steps.findIndex(({ name }) => name === "Build the Corten marketplace and the native Discovery host");
+    const restored = steps.findIndex(
+      ({ with: options }) => options?.path === "deployables/platform-worker/native/target",
+    );
+    expect(restored).toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(restored);
+    const root = mkdtempSync(join(tmpdir(), "marketplace-builds-"));
+    try {
+      mkdirSync(join(root, "deployables/corten-pilot"), { recursive: true });
+      mkdirSync(join(root, "deployables/platform-worker/native"), { recursive: true });
+      // Each build waits for the other to start, so running them one after the other would time out.
+      const cargo = `cargo() {
+  case "$*" in
+    *corten-pilot-marketplace*) name=marketplace; other=host; status=$MARKETPLACE_EXIT ;;
+    *discovery-projections*) name=host; other=marketplace; status=$HOST_EXIT ;;
+  esac
+  touch "$RUNNER_TEMP/$name"
+  for _ in $(seq 100); do [ -e "$RUNNER_TEMP/$other" ] && break; sleep 0.1; done
+  [ -e "$RUNNER_TEMP/$other" ] || return 99
+  echo "$name built in $(basename "$PWD")"
+  return "$status"
+}`;
+      for (const [marketplace, host] of [
+        [0, 0],
+        [101, 0],
+        [0, 101],
+        [101, 101],
+      ]) {
+        const temp = mkdtempSync(join(root, "temp-"));
+        const result = spawnSync(operatorBash, ["-c", `${cargo}\n${steps[build].run}`], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            RUNNER_TEMP: temp.replaceAll("\\", "/"),
+            MARKETPLACE_EXIT: String(marketplace),
+            HOST_EXIT: String(host),
+          },
+        });
+        expect(result.status, result.stderr).toBe(marketplace === 0 && host === 0 ? 0 : 1);
+        expect(result.stdout.split("\n").sort()).toEqual([
+          "",
+          "[native host] host built in native",
+          "marketplace built in corten-pilot",
+        ]);
+        expect(result.stderr).toBe(
+          marketplace === 0 && host === 0
+            ? ""
+            : `Build failed: marketplace exit ${marketplace}, native Discovery host exit ${host}.\n`,
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -5540,12 +5612,11 @@ cat "$GITHUB_OUTPUT"`,
     expect(job.strategy).toEqual({
       "fail-fast": false,
       matrix: {
-        "db-workspace-group":
-          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2","other-3"]\' || \'["api","other-1","other-2","other-3","discovery-parity"]\') }}',
+        "db-workspace-group": "${{ fromJSON(needs['change-scope'].outputs.db_test_groups_json) }}",
       },
     });
     expect(job["continue-on-error"]).toBeUndefined();
-    expect(job["timeout-minutes"]).toBe("${{ matrix.db-workspace-group == 'api' && 30 || 45 }}");
+    expect(job["timeout-minutes"]).toBe("${{ startsWith(matrix.db-workspace-group, 'api-') && 30 || 45 }}");
     const execution = job.steps.filter((step) => step.name === "Run DB-profile tests");
     expect(execution).toHaveLength(1);
     expect(execution[0].if).toBe("matrix.db-workspace-group != 'discovery-parity'");

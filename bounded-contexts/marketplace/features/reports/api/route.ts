@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import {
   createConfiguredInMemoryRateLimiter,
@@ -67,7 +68,7 @@ function reportRequestFields<Reason extends string>(
 
 function visitorReporterKey(c: { req: { header(name: string): string | undefined } }) {
   const value = c.req.header("x-marketplace-anonymous-report-id")?.trim() ?? "";
-  return value.startsWith("anon_") ? value : null;
+  return isGuestOwnerId(value) ? value : null;
 }
 
 /** The account a report counts for. A guest checkout's account is made without signing up, so it reports as a visitor. */

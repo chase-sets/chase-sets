@@ -909,10 +909,10 @@ export function createStripeConnectMoneyMovementGateway(
 
   return {
     providerName: "stripe",
-    // Only the idempotency key keeps a repeated call from creating a second account, and Stripe forgets a v1 key after
-    // about a day. The caller must record the returned reference and refresh that account from then on.
+    // An account that was made but never recorded is found again here. The schedule is set for a found account too,
+    // because setting it may be what failed. The caller must record the reference and refresh it from then on.
     async ensurePayoutAccount(input) {
-      const readiness = await accountStrategy.ensurePayoutAccount(input);
+      const readiness = await ensureOneAccount(input, accountsApi, accountStrategy, stripeRequest);
       await configureOnDemandPayouts(readiness.providerReference, `${input.idempotencyKey}:manual-payouts`);
 
       return readiness;
@@ -1326,6 +1326,8 @@ export function createStripeConnectMoneyMovementGateway(
 }
 
 // Declared after the gateway so that the line positions other documents cite above stay where they are.
+import { typedUlidTime } from "@chase-sets/primitives/typed-ids";
+
 type StripeListResponse<T> = Readonly<{
   data?: readonly T[];
   has_more?: boolean;
@@ -1348,6 +1350,161 @@ type StripeListedPayout = Readonly<{
   status?: string | null;
   metadata?: Readonly<Record<string, string>> | null;
 }>;
+
+type StripeListedAccount = Readonly<{ id?: string; metadata?: Readonly<Record<string, string>> | null }>;
+
+/**
+ * How long the lookup of an owner's account may take. The seller's page waits 10 seconds for payout setup, and six
+ * more requests to Stripe follow one another in it: create and read the account, set its payout schedule, set its
+ * email address, read it again and open the setup session.
+ */
+const ACCOUNT_LOOKUP_TIME_LIMIT_MS = 4_000;
+
+/** A list that Stripe never ends must not go on for as long as its answers are quick. */
+const ACCOUNT_LOOKUP_PAGE_LIMIT = 100;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * How long a repeated creation surely gets the first one's account back. Stripe keeps an idempotency key for 24 hours
+ * on Accounts v1 and for 30 days on v2 (https://docs.stripe.com/api-v2-overview#idempotency).
+ */
+const CREATION_KEY_KEPT_MS: Readonly<Record<StripeConnectAccountsApi, number>> = {
+  v1: 23 * HOUR_MS,
+  v2: 29 * 24 * HOUR_MS,
+};
+
+/**
+ * One Stripe account per owner. No Stripe account is older than its owner, so while the owner is younger than Stripe's
+ * memory of the creation key, the key alone keeps a second one away. After that the accounts Stripe has are read first,
+ * for as long as the seller can wait. Then an account is made even if there was more to read: one that was made earlier
+ * and never recorded has not been paid by us, so a second one does less harm than a seller who can't set up payouts.
+ */
+async function ensureOneAccount(
+  input: Parameters<MoneyMovementGateway["ensurePayoutAccount"]>[0],
+  accountsApi: StripeConnectAccountsApi,
+  strategy: StripeConnectAccountApiStrategy,
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+): Promise<ProviderPayoutReadiness> {
+  const ownerSince = typedUlidTime(input.accountId);
+  const find = () => findOwnersAccount(input.accountId, ownerSince, strategy, request);
+
+  if (ownerSince === null || Math.abs(Date.now() - ownerSince) >= CREATION_KEY_KEPT_MS[accountsApi]) {
+    const { account, complete } = await find();
+    if (account) {
+      return account;
+    }
+    if (!complete) {
+      await input.onAccountLookupIncomplete?.();
+    }
+    return strategy.ensurePayoutAccount(input);
+  }
+
+  try {
+    return await strategy.ensurePayoutAccount(input);
+  } catch (error) {
+    // Stripe also answers with an error when the first creation carried another email address, or repeats an old one.
+    if (!(error instanceof ProviderAdapterError) || error.providerStatus === undefined) {
+      throw error;
+    }
+    const { account } = await find().catch((lookupError: unknown) => {
+      // An unclear owner is for staff to settle. A lookup that Stripe did not answer says nothing new.
+      throw lookupError instanceof ProviderAccountOwnerError ? lookupError : error;
+    });
+    if (!account) {
+      throw error;
+    }
+    return account;
+  }
+}
+
+/**
+ * The Stripe account created for this owner, or null when none was found, and whether all accounts were read. Refuses
+ * when there are several, or when Stripe's answer can't be read.
+ */
+async function findOwnersAccount(
+  accountId: string,
+  ownerSince: number | null,
+  strategy: StripeConnectAccountApiStrategy,
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+): Promise<Readonly<{ account: ProviderPayoutReadiness | null; complete: boolean }>> {
+  const { references, complete } = await listOwnersAccounts(accountId, ownerSince, request);
+  // A closed (v2) or deleted (v1) account can't be paid, so it is not the owner's account.
+  const accounts: readonly (StripeAccountResponse & Readonly<{ closed?: boolean | null; deleted?: boolean }>)[] =
+    await Promise.all(references.map((reference) => strategy.retrieveAccount(reference)));
+  const [account, ...others] = accounts.filter(({ closed, deleted }) => closed !== true && deleted !== true);
+  if (others.length > 0) {
+    throw new ProviderAccountOwnerError("provider_account_owner_unclear");
+  }
+  if (!account) {
+    return { account: null, complete };
+  }
+  // The list only led here. The answer that gets recorded has to name the owner itself.
+  const readiness = mapAccountReadiness(account);
+  if (readiness.ownerAccountId !== accountId) {
+    throw new ProviderAccountOwnerError();
+  }
+  return { account: readiness, complete };
+}
+
+/**
+ * The references of the Stripe accounts that name this owner, and whether the list was read to its end. It is the v1
+ * list whichever Accounts API is in use: its pages hold 100 accounts and can start at a date; those of the v2 list hold
+ * 20 and can't. That the v1 list has the accounts made through v2, with their metadata, was observed in Stripe's test
+ * mode (API version 2026-10-28.endive, December 2026). Stripe does not document it.
+ */
+async function listOwnersAccounts(
+  accountId: string,
+  ownerSince: number | null,
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+): Promise<Readonly<{ references: readonly string[]; complete: boolean }>> {
+  const unclear = () => new ProviderAccountOwnerError("provider_account_owner_unclear");
+  const query = new URLSearchParams({ limit: "100" });
+  if (ownerSince !== null) {
+    // A day earlier, in case the clocks differ. There is no upper bound: v1 and v2 may date one account differently.
+    query.set("created[gte]", String(Math.floor((ownerSince - 24 * HOUR_MS) / 1000)));
+  }
+  const references: string[] = [];
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), ACCOUNT_LOOKUP_TIME_LIMIT_MS);
+  try {
+    for (let page = 1; ; page += 1) {
+      const listed: StripeListResponse<StripeListedAccount> | null = await request<
+        StripeListResponse<StripeListedAccount>
+      >(`/v1/accounts?${query}`, { method: "GET", signal: limit.signal });
+      if (!Array.isArray(listed?.data) || typeof listed.has_more !== "boolean") {
+        throw unclear();
+      }
+      for (const account of listed.data as readonly StripeListedAccount[]) {
+        if (account.metadata?.[OWNER_METADATA_KEY]?.trim() === accountId) {
+          const reference = account.id?.trim();
+          if (!reference) {
+            throw unclear();
+          }
+          references.push(reference);
+        }
+      }
+      if (!listed.has_more) {
+        return { references, complete: true };
+      }
+      const last = listed.data.at(-1)?.id?.trim();
+      if (!last) {
+        throw unclear();
+      }
+      if (page === ACCOUNT_LOOKUP_PAGE_LIMIT) {
+        return { references, complete: false };
+      }
+      query.set("starting_after", last);
+    }
+  } catch (error) {
+    if (limit.signal.aborted && error === limit.signal.reason) {
+      return { references, complete: false };
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The amount and currency of a payout as Stripe reports it. Null where it does not say. */
 function reportedPayoutMoney(payout: Readonly<{ amount?: unknown; currency?: unknown }>) {

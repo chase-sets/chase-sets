@@ -57,7 +57,7 @@ export async function draftCallers(bench: Bench) {
 export async function draftRefusals(bench: Bench) {
   const { at, compare } = bench;
   const nameless = "anonymous_listing_draft_required";
-  for (const guest of [null, "", " ", "guest_1", "Anon_1", "x anon_1"]) {
+  for (const guest of [null, "", " ", "guest_1", "Anon_1", "x anon_1", "anon_", "anon_ 1"]) {
     await refused(bench, `a draft of ${guest}`, nameless, keep(bench, guest, good));
     await refused(bench, `a claim of ${guest}`, nameless, claim(bench, guest, both("ldi_1")));
   }
