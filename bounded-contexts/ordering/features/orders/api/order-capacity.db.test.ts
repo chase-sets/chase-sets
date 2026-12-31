@@ -845,18 +845,22 @@ describeDb("ordering seller order capacity db", () => {
 
   it("does not call a checkout refused when what it had claimed could not be given back", async () => {
     await supply();
-    await runtime().createOrdersFromCheckout(checkout("chk_first"), context);
+    // Another order takes the seller's last place after this checkout was looked at and before it claims one.
+    let others = 0;
+    const wrap =
+      (db: PgQueryable): PgQueryable["query"] =>
+      async <Row = Record<string, unknown>>(sql: string, values?: readonly unknown[]) => {
+        if (sql.includes("INSERT INTO ordering_order_source_claims") && others++ === 0) {
+          await runtime().createOrdersFromCheckout(checkout("chk_first"), context);
+        }
+        if (sql.includes("SET status = 'compensating'")) throw new Error("compensation failed");
+        return db.query<Row>(sql, values);
+      };
     const failing: PgTransactionalPool = {
-      query: (sql, values) => pools.ordering.query(sql, values),
+      query: wrap(pools.ordering),
       connect: async () => {
         const client = await pools.ordering.connect();
-        return {
-          query: async (sql, values) => {
-            if (sql.includes("SET status = 'compensating'")) throw new Error("compensation failed");
-            return client.query(sql, values);
-          },
-          release: client.release.bind(client),
-        };
+        return { query: wrap(client), release: client.release.bind(client) };
       },
     };
     const refusal = "No checkout lines are currently fulfillable.";

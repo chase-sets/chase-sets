@@ -334,9 +334,9 @@ describeDb("a checkout's own holds on Postgres", () => {
   function atSupplyRead(nth: number, happens: () => Promise<unknown>): PgTransactionalPool {
     let reads = 0;
     return {
-      query: async (sql, values) => {
+      query: async <Row = Record<string, unknown>>(sql: string, values?: readonly unknown[]) => {
         if (sql.includes("ship_from_address") && ++reads === nth) await happens();
-        return pools.ordering.query(sql, values);
+        return pools.ordering.query<Row>(sql, values);
       },
       connect: () => pools.ordering.connect(),
     };
