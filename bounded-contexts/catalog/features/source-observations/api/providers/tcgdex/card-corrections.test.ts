@@ -160,11 +160,14 @@ describe("the printings TCGdex leaves out", () => {
     ["MC", "ja", "743", "A card above the count", 742, unknown],
     ["SM7a", "ja", "61", "A common card above the count", 60, standard],
     ["sv08", "en", "250", "A card of an English set", 191, standard],
-  ])("reads the finish of %s in %s, card %s (%s), that TCGdex marks as ordinary", (setId, language, localId, name, official, printings) => {
-    const version = { type: "normal", size: "standard", variantId: "endfynwn4n10gzq" };
-    const card = { localId, name, rarity: "None", set: { cardCount: { official } }, variants: ordinaryOnly };
-    expect(read(setId, { ...card, variants_detailed: [version] }, language)).toEqual(printings);
-  });
+  ])(
+    "reads the finish of %s in %s, card %s (%s), that TCGdex marks as ordinary",
+    (setId, language, localId, name, official, printings) => {
+      const version = { type: "normal", size: "standard", variantId: "endfynwn4n10gzq" };
+      const card = { localId, name, rarity: "None", set: { cardCount: { official } }, variants: ordinaryOnly };
+      expect(read(setId, { ...card, variants_detailed: [version] }, language)).toEqual(printings);
+    },
+  );
 
   it("reads an ACE SPEC card as one foil, whether TCGdex adds a reverse foil or filled its version in", () => {
     const card = { localId: "187", rarity: "None", set: { cardCount: { official: 187 } } };
@@ -200,11 +203,13 @@ describe("curated TCGdex card facts", () => {
   });
 
   it("leaves a provider value alone when TCGdex already supplies the corrected fact", () => {
-    expect(correctTcgdexCard({ name: "Empoleon LV.X", localId: "120", rarity: "Rare Holo LV.X" }, "dp1", "en")).toEqual({
-      name: "Empoleon LV.X",
-      localId: "120",
-      rarity: "Rare Holo LV.X",
-    });
+    expect(correctTcgdexCard({ name: "Empoleon LV.X", localId: "120", rarity: "Rare Holo LV.X" }, "dp1", "en")).toEqual(
+      {
+        name: "Empoleon LV.X",
+        localId: "120",
+        rarity: "Rare Holo LV.X",
+      },
+    );
     expect(correctTcgdexCard({ name: "Shauna", localId: "111a", rarity: "Ultra Rare" }, "xy10", "en")).toEqual({
       name: "Shauna",
       localId: "111a",

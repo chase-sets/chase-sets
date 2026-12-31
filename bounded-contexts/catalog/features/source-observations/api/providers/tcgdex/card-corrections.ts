@@ -123,11 +123,7 @@ const cardFactCorrections: ReadonlyMap<string, ReadonlyMap<string, CardFactCorre
   ],
 ]);
 
-export function correctTcgdexCard<Card extends CorrectableCard>(
-  card: Card,
-  setId: string,
-  languageCode: string,
-): Card {
+export function correctTcgdexCard<Card extends CorrectableCard>(card: Card, setId: string, languageCode: string): Card {
   const corrected = {
     ...card,
     ...(languageCode.toLowerCase() === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
@@ -192,7 +188,8 @@ function correctPrintings<Card extends CorrectableCard>(card: Card, setId: strin
   }
 
   const sold = soldPrintings(card.pricing);
-  const asianPrint = sold || !variants?.normal || variants.holo ? null : asianPrintMarkedOrdinary(card, setId, languageCode);
+  const asianPrint =
+    sold || !variants?.normal || variants.holo ? null : asianPrintMarkedOrdinary(card, setId, languageCode);
   if (asianPrint) {
     return {
       ...card,
