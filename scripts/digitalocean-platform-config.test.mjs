@@ -19,7 +19,6 @@ import { parse } from "yaml";
 import { ADMIN_WEB_API_DEPENDENCIES } from "./admin-shell-smoke-matrix.mjs";
 import { runtimeSecretEnv } from "./apply-runtime-secret.mjs";
 import { classifyChanges } from "./change-scope.mjs";
-import { DB_TEST_GROUPS } from "./db-test-groups.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER, gitListingOptions } from "./lib/git-listing.mjs";
@@ -5511,33 +5510,35 @@ cat "$GITHUB_OUTPUT"`,
       AFFECTED_WORKSPACES: "${{ needs['change-scope'].outputs.affected_workspaces }}",
       DB_WORKSPACE_GROUP: "${{ matrix.db-workspace-group }}",
     });
+    const node = `node() { case "$1" in *db-test-groups.mjs) "$REAL_NODE" "$@" ;; *) printf '%s\\n' "$@" ;; esac; }`;
     const run = (group) =>
-      spawnSync(operatorBash, ["-c", `node() { printf '%s\\n' "$@"; }\n${step.run}`], {
+      spawnSync(operatorBash, ["-c", `${node}\n${step.run}`], {
         env: {
           ...process.env,
+          REAL_NODE: process.execPath,
           AFFECTED_WORKSPACES: "@chase-sets/a,@chase-sets/b",
           DB_WORKSPACE_CONCURRENCY: "3",
           DB_WORKSPACE_GROUP: group,
         },
         encoding: "utf8",
       });
-    expect([...DB_TEST_GROUPS]).toEqual([
-      ["api-1", ["--db-workspace-group=api", "--shard=1/2"]],
-      ["api-2", ["--db-workspace-group=api", "--shard=2/2"]],
-      ["other-1", ["--db-workspace-group=other", "--shard=1/3"]],
-      ["other-2", ["--db-workspace-group=other", "--shard=2/3"]],
-      ["other-3", ["--db-workspace-group=other", "--shard=3/3"]],
-    ]);
-    for (const [group, selection] of DB_TEST_GROUPS) {
-      const result = run(group);
+    for (const [family, shard, count, timeout] of [
+      ["api", 1, 2, 600000],
+      ["api", 2, 2, 600000],
+      ["other", 1, 3, 900000],
+      ["other", 2, 3, 900000],
+      ["other", 3, 3, 900000],
+    ]) {
+      const result = run(`${family}-${shard}`);
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout.trim().split(/\r?\n/)).toEqual([
         "./scripts/run-workspaces.mjs",
         "test:db*",
         "--concurrency=3",
         "--workspace-list=@chase-sets/a,@chase-sets/b",
-        ...selection,
-        `--command-timeout-ms=${group.startsWith("api-") ? 600000 : 900000}`,
+        `--db-workspace-group=${family}`,
+        `--shard=${shard}/${count}`,
+        `--command-timeout-ms=${timeout}`,
       ]);
     }
     for (const group of ["", "api", "api-3", "other", "other-4", "discovery-parity"]) {
