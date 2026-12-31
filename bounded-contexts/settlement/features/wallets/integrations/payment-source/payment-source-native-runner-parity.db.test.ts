@@ -1000,7 +1000,7 @@ it.skipIf(!config)(
           { correlationId, ...wake("opened") },
           { correlationId, ...wake("ledger-entry-posted") },
           { correlationId, ...wake("ledger-entry-posted") },
-          { correlationId: "event", ...wake("ledger-entry-posted", "negative-balance-entered") },
+          { correlationId: "event", ...wake("ledger-entry-available-recorded", "ledger-entry-posted") },
         ]);
         await parity();
         console.info("w: commit wakes");
