@@ -164,11 +164,15 @@ impl Answers for Lists {
                     Ok(Answer::relayed())
                 }
                 (method, "/api/lists/{listId}/large") => {
-                    if method == "POST" {
-                        call.body.read().await.unwrap();
-                    }
                     if call.params.get("listId") == "only-stored" {
                         room::changes_only_databases();
+                    }
+                    // One of them needs nothing of the body.
+                    if method == "POST"
+                        && call.headers.get("x-body") != Some(&HeaderValue::from_static("unread"))
+                        && let Err(refused) = call.body.read().await
+                    {
+                        return Ok(refused);
                     }
                     room::makes(100 * 1024 * 1024).await?;
                     unreachable!("nothing has so much room")
@@ -694,7 +698,7 @@ async fn a_request_too_large_for_this_host_is_sent_on_as_it_came() {
     let host = host_before(listener.local_addr().unwrap()).await;
     let upstream = tokio::spawn(async move {
         let mut seen = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..4 {
             let (mut socket, _) = listener.accept().await.unwrap();
             seen.push(received(&mut socket).await);
             let answer =
@@ -704,20 +708,27 @@ async fn a_request_too_large_for_this_host_is_sent_on_as_it_came() {
         (seen, listener)
     });
     let json = &["content-type: application/json"];
-    for (line, body) in [
-        ("GET /api/lists/a/large?q=a+b", ""),
-        ("POST /api/lists/only-stored/large", "{\"n\": 1}"),
+    // Its many small members need too much before anything is made of them.
+    let many = format!("[{}0]", r#"{"":0},"#.repeat(100_000));
+    let unread = &["content-type: application/json", "x-body: unread"];
+    for (line, headers, body) in [
+        ("GET /api/lists/a/large?q=a+b", json as &[&str], ""),
+        ("POST /api/lists/only-stored/large", json, "{\"n\": 1}"),
+        ("POST /api/lists/only-stored/large", json, &many),
+        ("POST /api/lists/only-stored/large", unread, "[2]"),
     ] {
-        let sent = request(line, json, body);
+        let sent = request(line, headers, body);
         let answer = ask(host, sent, &["content-length"]).await;
         let length = vec!["content-length: 4".to_owned()];
         assert_eq!(answer, (202, length, "made".to_owned()), "{line}");
     }
     let (seen, listener) = timeout(PATIENCE, upstream).await.unwrap().unwrap();
     let seen: Vec<_> = seen.iter().map(|message| parts(message)).collect();
-    let [(read, _), (write, body)] = seen.as_slice() else {
-        panic!("two requests, not {}", seen.len())
+    let [(read, _), (write, body), (_, costly), (_, unread)] = seen.as_slice() else {
+        panic!("four requests, not {}", seen.len())
     };
+    assert_eq!(*unread, "[2]");
+    assert!(*costly == many);
     let named = ["content-type: application/json", "host: localhost"];
     assert_eq!(read[0], "GET /api/lists/a/large?q=a+b HTTP/1.1");
     assert_eq!(read[1..], named);
