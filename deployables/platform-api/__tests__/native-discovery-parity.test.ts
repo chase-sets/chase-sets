@@ -3,6 +3,7 @@ import { woken } from "./native-parity/woken";
 
 const reads = () => import("./native-parity/discovery-reads");
 const search = () => import("./native-parity/discovery-search");
+const items = () => import("./native-parity/discovery-item-search");
 const shopping = () => import("./native-parity/discovery-shopping");
 const changes = () => import("./native-parity/discovery-changes");
 const alerts = () => import("./native-parity/discovery-alerts");
@@ -26,6 +27,13 @@ describeParity(
     "the printings of items": async () => (await search()).variants,
     "items like another": async () => (await search()).similar,
     sets: async () => (await search()).sets,
+    "how a search is answered": async () => (await items()).modes,
+    "what a search is held to": async () => (await items()).filters,
+    "a search, page after page": async () => (await items()).pages,
+    "who says what words mean": async () => (await items()).provider,
+    "who searches": async () => (await items()).sessions,
+    "what a search needs": async () => (await items()).settings,
+    "a search nobody can read": async () => (await items()).unread,
     "what a seller sees beside an item": async () => (await reads()).overlays,
     "an account's own lists": async () => (await reads()).lists,
     "what goes to Google": async () => (await shopping()).shoppingRows,
@@ -49,6 +57,7 @@ describeParity(
     "every caller who asks for a job": async () => (await jobs()).writers,
     "jobs that are asked for": async () => (await jobs()).requested(heard),
     "everything stored": async () => (await changes()).stored,
+    "searches at once": async () => (await items()).crowds,
     "alerts at once": async () => (await alerts()).crowds,
     "guests at once": async () => (await guests()).crowds,
     "jobs at once": async () => (await jobs()).crowds,

@@ -835,7 +835,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function publishEvidenceWithdrawals(",
                 "async function disconnect(",
             ),
-            "9ce72085672d5bea3336a9b9326726d0c2fe442e4a52cda29a178cc908e7b112",
+            "ac5d84a22f58f6dc9b1ef30b15ba4d5d83fb3bca7b6b7c65a22771d16ed3d433",
         ),
         (
             "sellerMarketEvidenceEventContext",

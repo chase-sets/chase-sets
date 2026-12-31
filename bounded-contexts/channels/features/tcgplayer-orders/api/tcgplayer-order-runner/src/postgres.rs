@@ -81,6 +81,9 @@ impl TcgplayerOrders {
 }
 
 // The statements keep the incumbent's text; the tests compare them with it.
+/// Which of these streams have an event.
+const KNOWN: &str =
+    "SELECT stream_id FROM event_store_events WHERE stream_id=ANY($1::text[]) AND stream_version=1";
 /// `publishSellerMarketEvidenceWithdrawals`.
 pub(crate) const WITHDRAW: &str = "DELETE FROM channel_seller_market_evidence_pending_withdrawals
        WHERE subject IN (
@@ -279,8 +282,18 @@ async fn publish_withdrawals(steps: &mut Steps<'_>) -> Result<u64, Error> {
             let mut pending = pending.collect::<Result<Vec<(String, String)>, Error>>()?;
             pending.sort_unstable();
             let context = acting("acc_channels_system");
+            let stream =
+                |subject: &str| format!("channels.seller-market-evidence-withdrawn-{subject}");
+            // A subject is withdrawn once. Queued again, it only leaves the queue.
+            let streams: Vec<_> = pending.iter().map(|(subject, _)| stream(subject)).collect();
+            let known = rows(handler, KNOWN, &[&streams]).await?;
+            let known = known.iter().map(|row| get(row, 0));
+            let known = known.collect::<Result<HashSet<String>, _>>()?;
             for (subject, reason) in &pending {
-                let stream = format!("channels.seller-market-evidence-withdrawn-{subject}");
+                let stream = stream(subject);
+                if known.contains(&stream) {
+                    continue;
+                }
                 let withdrawn = Decided {
                     kind: "channels.seller-market-evidence.withdrawn",
                     payload: json!({ "subject": subject, "reason": reason, "withdrawnAt": at }),

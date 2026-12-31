@@ -115,9 +115,10 @@ export async function intents(bench: Bench) {
     body: { id: namesOf(n).session, object: "checkout.session", payment_intent: namesOf(n).intent, ...change },
   });
   const kinds = Object.keys(reports) as (keyof typeof reports)[];
-  for (const [when, known] of [
-    ["recorded after", after],
-    ["recorded before", before],
+  // Stripe gives no such name, so it is not asked for it.
+  for (const [when, known, strange] of [
+    ["recorded after", after, ["cs parity", "cs_", "parity"]],
+    ["recorded before", before, ["cs parity 2", "cs_-", "parity 2"]],
   ] as const) {
     for (const of of kinds)
       for (const [name, outcome, session] of [
@@ -139,8 +140,7 @@ export async function intents(bench: Bench) {
         askedFor(n),
         session(n),
       ]);
-    // Stripe gives no such name, so it is not asked for it.
-    for (const reference of ["cs parity", "cs_", "parity"])
+    for (const reference of strange)
       await case_("a dispute", `${when}, in "${reference}"`, "handler-failure", known(reference), (n) => [askedFor(n)]);
   }
 

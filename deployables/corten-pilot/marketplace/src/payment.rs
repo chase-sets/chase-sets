@@ -58,7 +58,7 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{AccountPayment, OrderDetail, Orders as _, PaymentCalls as _, PaymentOrder, Side},
+    api::{AccountPayment, BuyerAction, OrderDetail, Orders as _, PaymentCalls as _, PaymentOrder, Side},
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
     clock::Clock,
@@ -209,9 +209,20 @@ impl PaymentScreen {
         WatchRoute::new(&self.payment.payment_id, Watch::default(), self.guest).href()
     }
 
-    /// Waiting for the buyer: the secure payment step is on the page.
+    /// Waiting for the buyer: the secure payment step is on the page, or the deposits to confirm.
     pub fn awaits_buyer(&self) -> bool {
         awaits_buyer(&self.payment)
+    }
+
+    /// The small bank deposits the buyer has to confirm before the money is taken. The buyer has
+    /// given Stripe the bank account by then, so the page asks for these and not for the payment
+    /// details again. Payments refuses another payment for the same orders while this one waits.
+    pub fn deposits(&self) -> Option<&BuyerAction> {
+        self.payment.buyer_action.as_ref().filter(|action| {
+            self.payment.status == "pending-confirmation"
+                && action.kind == "confirm-bank-deposits"
+                && action.url.starts_with("https://")
+        })
     }
 }
 

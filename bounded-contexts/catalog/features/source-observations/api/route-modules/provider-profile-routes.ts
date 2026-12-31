@@ -21,7 +21,6 @@ import {
   CatalogProviderProfileLifecycleConsistencyError,
   CatalogProviderProfileVersionImmutableError,
   CatalogProviderProfileVersionNotFoundError,
-  type CatalogProviderProfileLifecycleBlockingJob,
 } from "../providers/provider-profile-review";
 import { CatalogProviderProfileEditableSectionChangedError } from "../providers/provider-profile-section-fingerprint";
 import {
@@ -29,14 +28,7 @@ import {
   type CatalogProviderIntegrationProfileVersionRecord,
   type CatalogProviderProfileVersionSelector,
 } from "../provider-integration-profiles";
-import type {
-  BulkReviewJobServices,
-  CatalogIntegrationEngineServices,
-  IntegrationJobServices,
-  ProviderProfileAdminServices,
-  SourceObservationBulkJob,
-  SourceObservationIntegrationJob,
-} from "../runtime";
+import type { CatalogIntegrationEngineServices, ProviderProfileAdminServices } from "../runtime";
 import { authoringAuditFromContext, isRecord, readJsonObject, toJsonValue } from "./route-helpers";
 import {
   CatalogIntegrationRolloutControlError,
@@ -47,9 +39,7 @@ import { requireCatalogIntegrationControlPlanePermission } from "../admin/admin-
 
 export type ProviderProfileRouteServices = ProviderProfileAdminServices &
   Partial<Pick<CatalogIntegrationEngineServices, "previewDuplicatePreventionCandidates">> &
-  Pick<CatalogIntegrationEngineServices, "previewProviderProfileLifecycleImpact"> &
-  Partial<Pick<IntegrationJobServices, "listActiveIntegrationJobs">> &
-  Partial<Pick<BulkReviewJobServices, "listActiveBulkReviewJobs">> &
+  Pick<CatalogIntegrationEngineServices, "previewProviderProfileLifecycleImpact" | "listProfileLifecycleBlockingJobs"> &
   Partial<Pick<CatalogIntegrationEngineServices, "assertCatalogIntegrationRolloutAllowed">>;
 
 export function providerProfileRoutes(
@@ -62,6 +52,9 @@ export function providerProfileRoutes(
   app.onError((error, c) => {
     if (error instanceof CatalogProviderProfileVersionAmbiguousError) {
       return c.json({ error: { code: error.code, message: error.message } }, 409);
+    }
+    if (error instanceof CatalogProviderProfileVersionNotFoundError) {
+      return c.json({ error: { code: error.code, message: error.message } }, 404);
     }
     throw error;
   });
@@ -198,7 +191,10 @@ export function providerProfileRoutes(
         command,
         expectedSectionFingerprint,
         audit: authoringAuditFromContext(c.get("context")),
-        activeJobs: await listProfileLifecycleBlockingJobs(services, c.get("context")),
+        activeJobs: await services.listProfileLifecycleBlockingJobs({
+          providerKey: c.req.param("providerKey"),
+          context: c.get("context"),
+        }),
       });
 
       return c.json(result);
@@ -345,7 +341,10 @@ export function providerProfileRoutes(
         providerKey: c.req.param("providerKey"),
         profileVersion: c.req.param("profileVersion"),
         ...profileVersionSelectorFromRequest(c),
-        activeJobs: await listProfileLifecycleBlockingJobs(services, c.get("context")),
+        activeJobs: await services.listProfileLifecycleBlockingJobs({
+          providerKey: c.req.param("providerKey"),
+          context: c.get("context"),
+        }),
       });
     } catch (error) {
       if (error instanceof CatalogIntegrationRolloutControlError) {
@@ -448,7 +447,10 @@ export function providerProfileRoutes(
         providerKey: c.req.param("providerKey"),
         profileVersion: c.req.param("profileVersion"),
         ...profileVersionSelectorFromRequest(c),
-        activeJobs: await listProfileLifecycleBlockingJobs(services, c.get("context")),
+        activeJobs: await services.listProfileLifecycleBlockingJobs({
+          providerKey: c.req.param("providerKey"),
+          context: c.get("context"),
+        }),
       });
     } catch (error) {
       return lifecycleConsistencyErrorResponse(c, error);
@@ -488,7 +490,10 @@ export function providerProfileRoutes(
         profileVersion: c.req.param("profileVersion"),
         ...profileVersionSelectorFromRequest(c),
         audit: authoringAuditFromContext(c.get("context")),
-        activeJobs: await listProfileLifecycleBlockingJobs(services, c.get("context")),
+        activeJobs: await services.listProfileLifecycleBlockingJobs({
+          providerKey: c.req.param("providerKey"),
+          context: c.get("context"),
+        }),
       });
     } catch (error) {
       return lifecycleConsistencyErrorResponse(c, error);
@@ -527,7 +532,10 @@ export function providerProfileRoutes(
         providerKey: c.req.param("providerKey"),
         profileVersion: c.req.param("profileVersion"),
         ...profileVersionSelectorFromRequest(c),
-        activeJobs: await listProfileLifecycleBlockingJobs(services, c.get("context")),
+        activeJobs: await services.listProfileLifecycleBlockingJobs({
+          providerKey: c.req.param("providerKey"),
+          context: c.get("context"),
+        }),
       });
     } catch (error) {
       return lifecycleConsistencyErrorResponse(c, error);
@@ -594,47 +602,6 @@ function profileVersionSelectorFromRequest(c: Context<CatalogAuthoringEnv>): Cat
   };
 }
 
-async function listProfileLifecycleBlockingJobs(
-  services: ProviderProfileRouteServices,
-  context: CatalogAuthoringEnv["Variables"]["context"],
-): Promise<readonly CatalogProviderProfileLifecycleBlockingJob[]> {
-  const [integrationJobs, bulkJobs] = await Promise.all([
-    services.listActiveIntegrationJobs?.({ context }) ?? Promise.resolve([]),
-    services.listActiveBulkReviewJobs?.({ context }) ?? Promise.resolve([]),
-  ]);
-
-  return [
-    ...integrationJobs.map(integrationJobToLifecycleBlockingJob),
-    ...bulkJobs.map(bulkReviewJobToLifecycleBlockingJob),
-  ];
-}
-
-function integrationJobToLifecycleBlockingJob(
-  job: SourceObservationIntegrationJob,
-): CatalogProviderProfileLifecycleBlockingJob {
-  return {
-    jobId: job.jobId,
-    jobKind: "integration",
-    action: job.action,
-    status: job.status,
-    providerKey: job.profileSnapshot?.providerKey ?? job.scope.provider ?? null,
-    profileVersion: job.profileSnapshot?.profileVersion ?? null,
-  };
-}
-
-function bulkReviewJobToLifecycleBlockingJob(
-  job: SourceObservationBulkJob,
-): CatalogProviderProfileLifecycleBlockingJob {
-  return {
-    jobId: job.jobId,
-    jobKind: "bulk-review",
-    action: job.action,
-    status: job.status,
-    providerKey: job.scope.provider ?? null,
-    profileVersion: null,
-  };
-}
-
 function immutableProfileVersionResponse(
   c: Context<CatalogAuthoringEnv>,
   error: CatalogProviderProfileVersionImmutableError,
@@ -652,6 +619,7 @@ function lifecycleConsistencyErrorResponse(c: Context<CatalogAuthoringEnv>, erro
       error: {
         code: error.code,
         message: error.message,
+        blockingJobCount: error.blockingJobCount,
         blockingJobs: error.blockingJobs,
       },
     },

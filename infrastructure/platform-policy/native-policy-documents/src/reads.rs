@@ -51,15 +51,19 @@ async fn history(db: &Pool, id: &str) -> Result<Vec<Row>, Failed> {
     rows::all(db, HISTORY, &[Bind::Text(id)]).await
 }
 
+/// The document of a policy that is in force at a time.
+pub async fn document_at(db: &Pool, key: &str, time: &str) -> Result<Option<Row>, Failed> {
+    let binds = [Bind::Text(key), Bind::Text(time)];
+    Ok(rows::all(db, IN_FORCE, &binds).await?.into_iter().next())
+}
+
 /// The document in force at a time, and what holds with it.
 async fn at(
     db: &Pool,
     policy: impl Policy,
     at: &str,
 ) -> Result<Result<(Option<Row>, Value), Answer>, Failed> {
-    let binds = [Bind::Text(policy.definition().key), Bind::Text(at)];
-    let document = rows::all(db, IN_FORCE, &binds).await?.into_iter().next();
-    let Some(mut document) = document else {
+    let Some(mut document) = document_at(db, policy.definition().key, at).await? else {
         return Ok(Ok((None, policy.launch())));
     };
     let stored = document.remove("value").unwrap_or_default();

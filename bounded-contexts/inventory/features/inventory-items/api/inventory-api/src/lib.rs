@@ -14,6 +14,7 @@ mod checkout_sessions;
 mod checkouts;
 mod collisions;
 mod comparison;
+mod files;
 mod holds;
 mod import_commits;
 mod import_creates;
