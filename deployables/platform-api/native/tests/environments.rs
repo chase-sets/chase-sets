@@ -123,7 +123,10 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/marketplace/guest/sell-list",
     "POST /api/marketplace/guest/sell-list/commands",
     "POST /api/marketplace/guest/sell-list/{lineId}/remove",
+    "POST /api/marketplace/account/checkout-sessions",
     "POST /api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/cancel",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview",
     "POST /api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal",
     "POST /api/marketplace/account/checkout-sessions/{sessionId}/shipping-option",
     // These two only ask, with a body: they store nothing.

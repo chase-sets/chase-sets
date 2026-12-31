@@ -196,7 +196,7 @@ fn is_bought(row: &Row) -> bool {
 }
 
 /// `hasCommittedSessionSideEffects`
-fn is_committed(row: &Row) -> bool {
+pub(crate) fn is_committed(row: &Row) -> bool {
     says(row.get("cancelled_at")) || is_bought(row)
 }
 
@@ -230,8 +230,7 @@ fn is_ahead(told: &Row, page: &Row) -> bool {
 }
 
 fn stale(code: &'static str) -> Stop {
-    let message = CHANGED;
-    Stop::Refused { code, message }
+    Stop::refused(code, CHANGED)
 }
 
 /// `assertCurrentCartReadinessForUncommittedSession`: a cart that nobody has ordered is still the one
@@ -256,8 +255,7 @@ async fn judged_again(
         return Err(stale(STALE));
     }
     if now.status != "ready" || now.unresolved > 0 {
-        let (code, message) = (UNRESOLVED, UNAVAILABLE);
-        return Err(Stop::Refused { code, message });
+        return Err(Stop::refused(UNRESOLVED, UNAVAILABLE));
     }
     let handoff = row.get("split_group_handoff");
     let is_ready = |handoff: &&Value| {
