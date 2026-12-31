@@ -2373,7 +2373,8 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             })));
         }
         // Paid, then the money went back or the buyer's bank opened a dispute.
-        // `pay_dispute_won`'s and `pay_dispute_lost`'s have ended, reported at every turn.
+        // `pay_dispute_won`'s and `pay_dispute_lost`'s have ended. Payments names the dispute's last
+        // report, so only their first order knows when it opened.
         "pay_refunded" | "pay_part_refunded" | "pay_disputed" | "pay_dispute_won" | "pay_dispute_lost" => {
             payment["processor_client_secret"] = json!(null);
             payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
@@ -2390,10 +2391,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                     payment["dispute_state"] = json!(ended);
                     payment["disputed_at"] = json!("2026-11-20T17:00:00.000Z");
                     payment["dispute_ended_at"] = json!("2026-11-20T17:00:00.000Z");
-                    events.extend(
-                        ["2026-11-02T17:00:00.000Z", "2026-11-05T17:00:00.000Z", "2026-11-20T17:00:00.000Z"]
-                            .map(|at| ("payment-disputed", at)),
-                    );
+                    payment["order_ids"] = json!([format!("ord_dispute_{ended}"), "ord_pay"]);
                 }
             } else {
                 let full = id == "pay_refunded";
@@ -13222,6 +13220,10 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
             assert!(page.contains(day), "{side} {order}: {page}");
             // Nothing is left to ship on a cancelled sale, so it says nothing about shipping it.
             assert!(!order.ends_with("_done") || !page.contains("haven’t shipped this order"), "{side} {order}: {page}");
+            // Money the bank gave back is not on its way to the seller.
+            let lost = side == "sales" && order == "lost";
+            assert_eq!(page.contains("You don’t get this amount"), lost, "{side} {order}: {page}");
+            assert!(!lost || !page.contains("This went to your balance as pending"), "{side} {order}: {page}");
         }
         // While the money may not come back, the page doesn't open with packing the order.
         let (_, _, html) = pilot.send(get(&format!("/account/sales/ord_dispute_{order}"), Some("merchant"))).await;

@@ -1065,6 +1065,7 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     let unpaid = matches!(facts.state, State::Reserving | State::AwaitingPayment | State::Confirming);
     let paid = matches!(facts.state, State::Paid | State::Preparing | State::Started | State::Unshipped);
     let o = facts.order;
+    let lost = o.payment_dispute_state.as_deref() == Some("lost");
     let (items, fee) = (cents(&o.item_subtotal_amount), cents(&o.marketplace_sales_fee_amount));
     let protection = cents(&o.protection_allowance_amount);
     let shipping = cents(&o.seller_payout_amount) - (items - fee - protection);
@@ -1089,7 +1090,12 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                     }
                     {p.order_payout_postage()}
                 </p>
-                if unpaid {
+                if lost {
+                    <p data-order-money="lost">
+                        {p.order_payout_lost()}" "
+                        <a href={crate::app::url::Money::default()}>{p.order_payout_money()}</a>
+                    </p>
+                } else if unpaid {
                     <p data-order-money="unpaid">{p.order_payout_unpaid()}</p>
                 } else if paid {
                     <p data-order-money="pending">

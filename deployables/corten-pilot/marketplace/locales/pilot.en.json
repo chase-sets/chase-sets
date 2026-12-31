@@ -1254,6 +1254,7 @@
     "payout_postage": "Postage you buy isn’t included.",
     "payout_unpaid": "Nothing is added to your balance until the buyer pays.",
     "payout_pending": "This went to your balance as pending when the buyer paid. It becomes available to pay out after the order is marked delivered and a waiting period has passed. A refund or payment dispute can still take money back, even after that.",
+    "payout_lost": "You don’t get this amount, because the bank returned the money to the buyer.",
     "payout_money": "See your balance",
     "payout_how": "How getting paid works",
     "payout_before_refund": "The amounts above are from when the order was placed. Money shows what the refund changed in your balance.",

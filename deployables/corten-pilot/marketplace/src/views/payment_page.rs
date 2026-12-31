@@ -100,10 +100,10 @@ fn history(clock: Clock, t: PaymentMsg, p: Pilot, screen: &PaymentScreen) -> Vec
         .or_else(|| recorded(&payment.failed_at, "payment-failed"))
         .or_else(|| recorded(&payment.cancelled_at, "payment-cancelled"));
     let refunded = recorded(&payment.refunded_at, "payment-refunded");
-    // The provider reports a dispute again at every turn, and `disputed_at` moves with it: the first
-    // report says when it opened.
-    let opened = payment.provider_events.iter().find(|e| e.event_kind == "payment-disputed").map(|e| e.received_at.clone());
-    let disputed = recorded(&opened.or_else(|| payment.disputed_at.clone()), "payment-disputed");
+    let disputed = recorded(
+        if screen.dispute_opened_at.is_some() { &screen.dispute_opened_at } else { &payment.disputed_at },
+        "payment-disputed",
+    );
     let ended = recorded(&payment.dispute_ended_at, DISPUTE_ENDED);
     let reported = |step: &Option<(&'static str, String)>| {
         step.as_ref().and_then(|(kind, _)| payment.provider_events.iter().rposition(|e| e.event_kind == *kind))
