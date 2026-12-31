@@ -385,11 +385,11 @@ describe("staging aggregate direct backend envelope", () => {
       rolling: 12,
       bootstrap: 6,
     });
-    // Each further listener per process adds two to production's rollout: four reach its trigger, five pass it.
+    // Each further listener per process adds two to production's rollout: three stay under its trigger, four pass it.
     expect(
-      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 6 }).productionPhases.rolling,
-    ).toBe(75);
-    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 7 })).toThrow(
+      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 5 }).productionPhases.rolling,
+    ).toBe(74);
+    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 6 })).toThrow(
       "Production direct backend envelope exceeds",
     );
     for (const key of ["apiWorkSignalPoolMax", "productionApiWorkSignalPoolMax"]) {
@@ -412,9 +412,9 @@ describe("staging aggregate direct backend envelope", () => {
     ).toEqual({ steady: 2, rolling: 4, representative: 2, advisory: 2, bootstrap: 2 });
     // Production would count a scaler as soon as it rendered one.
     expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 }).productionPhases).toEqual({
-      steady: 57,
-      rolling: 71,
-      bootstrap: 79,
+      steady: 58,
+      rolling: 72,
+      bootstrap: 80,
     });
     for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
       for (const value of [NaN, undefined, -1]) {
