@@ -1,4 +1,5 @@
 use crate::admission::{Admission, admission};
+use crate::bound;
 use crate::budget::{self, Budget, Disposition, EBAY, FALLBACK, Policy};
 use crate::holds::{self, KillSwitch, Source};
 use crate::{claim_owner, safe_integer, sql};
@@ -75,6 +76,9 @@ fn the_statements_are_the_incumbent_text() {
         (sql::RATE_LIMITED, 1),
         (sql::RATE_SUCCEEDED, 1),
         (sql::SETTLEMENT_RECEIPT, 1),
+        (sql::SETTLED, 1),
+        (sql::REPORTED_MEMBERS, 1),
+        (sql::RAISE_WAITS, 1),
     ];
     for (statement, count) in statements {
         let text = format!("`{}`", incumbent(statement));
@@ -227,6 +231,57 @@ fn the_bound_recovery_is_the_incumbent_text() {
             ),
             (
                 "    if (settlement.toState !== \"application-unknown\" || options.leaseExpired !== true) refuseSettlement();\n",
+                1,
+            ),
+        ],
+    );
+}
+
+/// How a person ends a run of theirs, and what is kept of a higher quantity that waits.
+#[test]
+fn a_reported_run_ends_as_the_incumbent_text_says() {
+    pinned(
+        include_str!("../../../domain/held-raise.ts"),
+        &[
+            (
+                &format!("export const heldRaiseReason = \"{}\";", bound::RAISE_HELD),
+                1,
+            ),
+            (
+                &format!("export const raiseRecheckReason = \"{}\";", bound::RECHECK),
+                1,
+            ),
+        ],
+    );
+    pinned(
+        RUNTIME,
+        &[
+            (
+                "    const recovered =\n      operation.lastRejectionCode === raiseRecheckReason ||\n",
+                1,
+            ),
+            (
+                "    report.outcome.kind === \"applied\" &&\n    raiseWaits &&\n    linkState === \"applied\" &&\n    (await keepWaitingRaise(db, operation, terminalAt))\n  )\n    return;\n",
+                1,
+            ),
+            (
+                "  const { context: _context, stagedReadback, liveReadback, ...identity } = settlement;\n",
+                1,
+            ),
+            (
+                "  return stagedReadback === null && liveReadback === undefined\n    ? identity\n",
+                1,
+            ),
+            (
+                "    canonicalJson(receipt.claimant) !== canonicalJson(claimant) ||\n    canonicalJson(receipt.outcomes) !== canonicalJson(outcomes) ||\n    canonicalJson(receipt.run_settlement) !== canonicalJson(settlementReceiptRunIdentity(runSettlement))\n",
+                1,
+            ),
+            (
+                "            boundRun.state !== input.runSettlement.fromState ||\n            boundRun.revision !== input.runSettlement.expectedRunRevision\n",
+                1,
+            ),
+            (
+                "        if (input.runSettlement && (pullMembers.length > 0 || liveMembers.length > 0)) membershipMismatch();\n",
                 1,
             ),
         ],
@@ -908,4 +963,75 @@ fn the_link_writer_is_the_incumbent_text() {
             ),
         ],
     );
+}
+
+/// What a seller takes for a run is chosen and claimed as the store chooses and claims it for one.
+#[cfg(feature = "runs")]
+#[test]
+fn a_reservation_is_the_incumbent_text() {
+    use crate::postgres::reserve::{CANDIDATES, CLAIM};
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let store = flat(include_str!("../../store.ts"));
+    let chosen = [
+        "WHERE operation.connection_id = $1 AND operation.operation_kind = ANY(",
+        "AND operation.status = 'pending' AND (operation.next_attempt_at <= $2 OR ",
+        "OR (operation.last_rejection_code = 'staged-liveSnapshot' AND operation.staged_hold_revision = operation.revision \
+         AND EXISTS (SELECT 1 FROM channel_inventory_snapshots AS live \
+         WHERE live.connection_id = operation.connection_id AND live.provider_key = 'tcgplayer' \
+         AND live.surface = 'live' AND live.captured_at > operation.staged_hold_at)))",
+        "AND lane.blocked_operation_id IS NULL",
+        "AND operation.operation_id = ( SELECT earliest.operation_id FROM channel_outbound_operations AS earliest \
+         WHERE earliest.connection_id=operation.connection_id \
+         AND earliest.channel_listing_id=operation.channel_listing_id AND earliest.status='pending' \
+         ORDER BY earliest.enqueued_at, \
+         CASE earliest.operation_origin WHEN 'reconciliation-repair' THEN 1 ELSE 0 END, earliest.operation_id \
+         LIMIT 1 ) AND NOT EXISTS ( SELECT 1 FROM channel_outbound_operations AS active \
+         WHERE active.connection_id = operation.connection_id \
+         AND active.channel_listing_id = operation.channel_listing_id AND active.status = 'in-flight' )",
+        "operation.enqueued_at, operation.operation_id LIMIT $3 FOR UPDATE OF operation SKIP LOCKED",
+    ];
+    for text in chosen {
+        assert!(flat(CANDIDATES).contains(text), "{text}");
+        assert_eq!(store.matches(text).count(), 1, "{text}");
+    }
+    // Who is asked for by hand waits for no staged hold and for no raise.
+    for text in [
+        "OR ($5 = 'manual' AND operation.staged_hold_count > 0) \
+         OR (operation.last_rejection_code = $7 AND ($5 = 'manual' OR $8))",
+        "const holdsRaises = capabilities !== undefined && ",
+        "if (listingKinds.length && !raiseHold) selected = await readCandidates(input.maxOperations);",
+        "[heldRaiseReason, raiseRecheckReason], raisesWait, ],",
+    ] {
+        assert_eq!(store.matches(text).count(), 1, "{text}");
+    }
+    // The store claims one after another, so it names no table for a column.
+    let claimed = flat(CLAIM).replace("operation.", "");
+    for (here, there) in [
+        (
+            "SET status = 'in-flight', revision = revision + 1, attempt_id = ",
+            "$2,",
+        ),
+        (
+            "claim_generation = claim_generation + 1, claimant_kind = ",
+            "$3, ",
+        ),
+        (
+            "claim_owner_id = ",
+            "$4, reservation_id = $5, claimed_until = $6, ",
+        ),
+        (
+            "attempt_count = attempt_count + 1, first_claimed_at = COALESCE(first_claimed_at, ",
+            "$7), ",
+        ),
+        (
+            "last_rejection_code = CASE WHEN last_rejection_code = ANY(",
+            "$12::text[]) THEN NULL ",
+        ),
+    ] {
+        assert!(claimed.contains(here), "{here}");
+        assert!(store.contains(&format!("{here}{there}")), "{here}");
+    }
+    let contracts = include_str!("../../../domain/contracts.ts");
+    let kinds = "outboundOperationKinds = [\"publish\", \"update\", \"delist\"]";
+    assert!(contracts.contains(kinds));
 }

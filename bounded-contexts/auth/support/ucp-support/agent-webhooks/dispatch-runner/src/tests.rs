@@ -842,6 +842,69 @@ mod sending {
         assert!(told.try_recv().is_err());
     }
 
+    #[tokio::test]
+    async fn a_document_is_read_once_when_it_is_a_success_and_no_longer_than_it_may_be() {
+        let told = |status: u16, body: &str| {
+            let length = body.len();
+            let head = format!("HTTP/1.1 {status} Told\r\nlocation: /other\r\n");
+            Some(format!("{head}content-length: {length}\r\n\r\n{body}"))
+        };
+        for (status, body, most, expected) in [
+            (200, "{}", 2, Some("{}")),
+            (203, "", 2, Some("")),
+            (200, "{ }", 2, None),
+            (302, "{}", 2, None),
+            (404, "{}", 2, None),
+            (500, "{}", 2, None),
+        ] {
+            let (port, mut asked) = receiver(told(status, body)).await;
+            let url = format!("http://127.0.0.1:{port}/agent.json?of=a%20b");
+            let read = here().read(&url, LIMIT, most).await;
+            assert_eq!(read.as_deref(), expected.map(str::as_bytes), "{status}");
+            let request = asked.recv().await.unwrap();
+            let mut lines: Vec<&str> = request.trim_end().lines().collect();
+            lines[1..].sort_unstable();
+            let host = format!("host: 127.0.0.1:{port}");
+            assert_eq!(
+                lines,
+                [
+                    "GET /agent.json?of=a%20b HTTP/1.1",
+                    "accept: application/json",
+                    "connection: close",
+                    &host,
+                ]
+            );
+            assert!(asked.try_recv().is_err());
+        }
+        // One that tells its length only by its end.
+        let endless = Some(format!("HTTP/1.1 200 Told\r\n\r\n{}", "x".repeat(100)));
+        let (port, _asked) = receiver(endless).await;
+        let url = format!("http://127.0.0.1:{port}/");
+        assert_eq!(here().read(&url, LIMIT, 99).await, None);
+        assert!(here().read(&url, LIMIT, 100).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_document_is_not_waited_for_and_not_read_from_this_machine() {
+        let (port, _asked) = receiver(None).await;
+        let url = format!("http://127.0.0.1:{port}/");
+        let limit = Duration::from_millis(50);
+        assert_eq!(here().read(&url, limit, 100).await, None);
+
+        let (port, mut asked) = receiver(answer(200, "")).await;
+        let (look_up, _) = look_ups(vec![ips(&["127.0.0.1"])]);
+        let public = sender(Reach::Public, LIMIT, &look_up);
+        for url in [
+            format!("https://agent.example.test:{port}/"),
+            format!("https://127.0.0.1:{port}/"),
+            format!("http://agent.example.test:{port}/"),
+            "agent.json".into(),
+        ] {
+            assert_eq!(public.read(&url, LIMIT, 100).await, None, "{url}");
+        }
+        assert!(asked.try_recv().is_err());
+    }
+
     /// Outside of tests there is one sender, and it reaches public hosts alone.
     #[tokio::test]
     async fn the_sender_of_a_worker_does_not_reach_this_machine() {

@@ -14,7 +14,7 @@ use std::{collections::HashMap, sync::Arc};
 use tokio_postgres::Row;
 
 /// `getSourceObservationDetail`
-const OBSERVATION: &str = r#"SELECT observation_id, provider_key, external_key, language_code, normalized, status,
+pub const OBSERVATION: &str = r#"SELECT observation_id, provider_key, external_key, language_code, normalized, status,
             promoted_catalog_item_id, promoted_reference_record_id,
             to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
             source_profile_key, source_profile_version, source_mapping_fingerprint
@@ -102,6 +102,30 @@ const KEEP: &str = "WITH reconciled AS (
          mapping_fingerprint = EXCLUDED.mapping_fingerprint,
          evidence = EXCLUDED.evidence,
          updated_at = EXCLUDED.updated_at";
+
+/// A row of `OBSERVATION`.
+pub fn observation(row: &Row) -> Result<Observation, Error> {
+    let facts: Value = get(row, 4)?;
+    let marker = |at| Ok::<_, Error>(get::<Option<String>>(row, at)?.unwrap_or_default());
+    let row_of = Revision {
+        id: get(row, 0)?,
+        provider: get(row, 1)?,
+        external: get(row, 2)?,
+        language: get(row, 3)?,
+        normalized: Some(Arc::new(facts)),
+        status: get(row, 5)?,
+        item: get(row, 6)?,
+        observed_at: get(row, 8)?,
+        profile: marker(9)?,
+        profile_version: marker(10)?,
+        mapping_fingerprint: marker(11)?,
+        ..Revision::default()
+    };
+    Ok(Observation {
+        row: row_of,
+        record: get(row, 7)?,
+    })
+}
 
 fn alias(row: &Row) -> Result<Alias, Error> {
     Ok(Alias {
@@ -255,26 +279,7 @@ impl alone::Rows for Catalog<'_, '_> {
         let Some(row) = rows.first() else {
             return Ok(None);
         };
-        let facts: Value = get(row, 4)?;
-        let marker = |at| Ok::<_, Error>(get::<Option<String>>(row, at)?.unwrap_or_default());
-        let row_of = Revision {
-            id: get(row, 0)?,
-            provider: get(row, 1)?,
-            external: get(row, 2)?,
-            language: get(row, 3)?,
-            normalized: Some(Arc::new(facts)),
-            status: get(row, 5)?,
-            item: get(row, 6)?,
-            observed_at: get(row, 8)?,
-            profile: marker(9)?,
-            profile_version: marker(10)?,
-            mapping_fingerprint: marker(11)?,
-            ..Revision::default()
-        };
-        Ok(Some(Observation {
-            row: row_of,
-            record: get(row, 7)?,
-        }))
+        Ok(Some(observation(row)?))
     }
 
     async fn contract(&mut self, of: &Version) -> Result<Value, Fault> {
