@@ -4,7 +4,7 @@ title: When you cannot fulfill an order
 description: How to release an order you cannot ship, what the buyer gets, and what it costs your wallet and standing.
 audience: seller
 category: selling
-reviewedAt: "2026-07-13"
+reviewedAt: "2026-12-25"
 citedPolicies: []
 relatedFlows: ["seller-cannot-fulfill"]
 claimCategories: ["protection", "payouts"]
@@ -42,4 +42,4 @@ A negative balance is not a penalty on its own: your next sale proceeds offset i
 
 ## Keep it rare
 
-Cannot-fulfill cases are the cleanest way out of an order you cannot ship, but they are a fulfillment failure, and repeated failures weigh on your seller standing and the trust signals that shorten your clearance window. The durable fix is keeping listed quantities in step with what you actually hold. See [Shipping requirements](/help/selling/shipping-requirements) for how committing to ship starts the clock the platform measures you against.
+Cannot-fulfill cases are the cleanest way out of an order you cannot ship, but they are a fulfillment failure. A sale you cancel yourself counts in your seller cancellation rate, and a case that support decides was your responsibility counts in your order-issue rate. The durable fix is keeping listed quantities in step with what you actually hold. See [Shipping requirements](/help/selling/shipping-requirements) for what each order needs when you ship it.

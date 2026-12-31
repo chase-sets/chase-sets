@@ -560,7 +560,17 @@ which sends only what the change needs. A price change carries the offer number 
 quantity change carries the offer number, the custom label and the quantity. One request can carry
 both. The title, description, photos, item specifics, condition, certificate number, shipping and
 policies are never sent, so they are not replaced. Taking a listing off sale sets its quantity to 0.
-Only when eBay refuses that is the offer withdrawn, which ends the listing.
+
+If eBay refuses a quantity of 0, the offer is withdrawn, which ends the listing, only when none of the
+item is left in stock: the total less what is on hold is 0 or less. While there is stock, the listing
+stays up on eBay and the change is tried again every 6 hours: when the seller paused it, is away, left it
+out in their settings, or limits how many eBay may show. When the last of the item sells or goes on hold,
+the change is tried again in the next pass, about a minute later, and the listing is ended. If eBay refuses
+that too, it is tried in every pass for about 10 minutes and then every 6 hours. While the stock isn't
+known, for example during a rebuild, the change is tried again within 10 minutes. The worker's log has
+eBay's reason, in the line
+"[channels] eBay refused a change to a listing". Ask the seller to change that listing in Seller Hub if it
+must stop selling before that.
 
 This has not run against a moved listing whose item lacks its condition details. Try it on one listing
 of a seller who agreed, before others manage theirs:
@@ -632,11 +642,9 @@ Limits:
 - eBay doesn't say what a card cost, so the item has no purchase cost until the seller fills it in.
 
 An account has a grading company's certificate number in stock on one item only, whichever way the item
-was added. The `inventory.certificate-records` job goes over the stock every hour and records the
-numbers of items from before this rule. While an account still has a number on two items in stock, the
-job logs `Certification numbers in stock were recorded.` with `heldTwice` and up to 10 examples, each
-with the account and its item ids. It changes no stock: the seller looks at the cards and takes the
-wrong item out.
+was added. Every way a card comes into stock takes its number in the same transaction, or is refused.
+Do not roll the API or the worker back to a release from before 4ad787329d: its eBay file imports store
+graded cards without their number, so the same card can be added a second time.
 
 Each listing stands on its own. If the request stops part way, the cards already added stay added
 and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
@@ -747,6 +755,31 @@ Two warnings name the connection and the kind of error, never an address:
 `the photos of an eBay listing were not brought in` for one card. With the switches off, photos already in a
 draft stay there. A seller removes a wrong one like any other photo.
 
+### The daily check of every listing
+
+`CHANNEL_LISTING_RECHECK_ENABLED` lets the worker compose each listing of each active connection again
+once a day and send what is not as Chase Sets wants it. It repairs a listing whose change was missed.
+It is off unless an environment sets it to `"true"` on the worker. The API has no such setting.
+
+Turn it on only once every worker runs a release in which the desired-state reaction waits for the
+publication facts. Before that, a check can compose a listing from facts that are not written yet. The first
+checks then start within a minute, so the setting also serves to repair what was missed before.
+
+The `channels.listing-recheck` job starts one connection a minute at most, the one checked longest
+ago first, and none while the last one's run is still under way. Each start logs `Channel listing check started.`
+with the connection and how many were due. A run that recorded nothing for an hour no longer holds back
+the next connection. Look at the `channel-listing-desired-state-reaction` group then.
+
+What it does not do:
+
+- A listing that is as it should be gets no event, and nothing is sent for it.
+- A listing its channel refused is not tried sooner than its own next try, unless what Chase Sets wants
+  for it is different now. That goes out as a seller's change does.
+- A connection that is paused, disconnected, still being set up or without publication settings is left out.
+- It does not ask the channel what it shows.
+
+Any run over a whole connection counts as its check, also one that a settings change asked for.
+At most 1,440 connections are checked a day. To stop, take the setting away. A run already under way still ends.
 ### Changes sellers make on eBay itself
 
 `EBAY_LISTING_COMPARISON_ENABLED` lets the worker read each eBay listing that Chase Sets manages

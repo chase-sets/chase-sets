@@ -523,6 +523,15 @@
     },
     {
       "sourceContextName": "inventory",
+      "reactionName": "marketplace-channel-sale-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["inventory.item.adjusted"],
+      "order": 98,
+      "reactionHandlerSetNames": ["marketplace-channel-sale-quantity-reaction"]
+    },
+    {
+      "sourceContextName": "inventory",
       "reactionName": "marketplace-listing-stock-reaction",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
@@ -625,6 +634,14 @@
       "handlerKind": "reaction",
       "sourceContextNames": ["ordering", "inventory"],
       "ownedTables": ["marketplace_order_listing_quantities", "marketplace_listing_quantity_start"],
+      "includeInBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace-channel-sale-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["inventory"],
+      "ownedTables": [],
       "includeInBootstrap": false,
       "resetStrategy": "replay-only"
     },

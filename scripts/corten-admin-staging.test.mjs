@@ -43,7 +43,7 @@ describe("Corten admin staging deployment", () => {
       // These production branches exclude staging-only recovery without changing Deploy Production.
       // The marker and deploy notifier also reject recovery digests outside staging-only mode.
       // Then for retiring the decommission plan input.
-      "reconcile-production-marker": "76cb3b8cd5a67c5fcc80de397ffa24018ae20b9f4c987bdddc8ce9569655eb7b",
+      "reconcile-production-marker": "8e77e7650f542de8565476121cfed4e58ce765d3ccc8a5779e29d4fc4a403525",
       // Moved for giving Terraform's provider credentials only to steps that plan or apply.
       "reconcile-managed-postgres-ca-production": "2a6e054d9e30cf1f2986c7bac9dc56ec7de1034d2c9caa6b70b52b65d4696990",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
@@ -74,7 +74,8 @@ describe("Corten admin staging deployment", () => {
       // Then for applying its runtime Secret through one tested script shared with staging.
       // Then for reading the eBay consent address real seller accounts connect through (#9305).
       // Then for naming the production branch in full when it reads the restore point's marker.
-      "deploy-production": "31dcbcf5c54502b50d74de74c01bc02d8bb487847254e55852c7b54a43a534b9",
+      // Then for reading the topic that email delivery notices come from.
+      "deploy-production": "acc8cb596bed0f7c1d60fe7b468ec3854961660638a5172a0ef4cfb9353b8b54",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.

@@ -545,7 +545,8 @@ describe("representative catalog Observation Pack replay", () => {
     });
     const put = vi.spyOn(catalogAssetStorage, "putObject").mockRejectedValue(new Error("synthetic storage failure"));
     await expect(seedRuntime.seed()).rejects.toThrow("representative-catalog-promotion-failed");
-    expect(put).toHaveBeenCalledTimes(1);
+    // The first card's source and six sizes are sent together. None of the seven cards after it is tried.
+    expect(put).toHaveBeenCalledTimes(7);
     expect(storedAssets.size).toBe(0);
     await expect(readFile(receiptPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     const promoted = await seedRuntime.pools.catalog.query<{ count: number }>(

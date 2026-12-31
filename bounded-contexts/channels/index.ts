@@ -9,6 +9,7 @@ import {
   createChannelsEbayListingStockRunners,
   createChannelsEbayListingPhotoRunners,
   createChannelsEbayListingComparisonRunners,
+  createChannelsListingRecheckRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -113,6 +114,7 @@ import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
+import { ebayFetch } from "./features/ebay-connection/api/ebay-fetch";
 import { createEbayAccountClosure } from "./features/ebay-connection/api/account-closure";
 import { createAccountClosure } from "./features/account-closure/api/account-closure";
 import { createTcgplayerAccountClosure } from "./features/account-closure/api/tcgplayer";
@@ -171,6 +173,7 @@ import {
   buildChannelMarketplaceDesiredStateReactionHandlers,
   buildChannelOwnedDesiredStateReactionHandlers,
 } from "./features/listing-composition/integrations/reactions";
+import { afterPublicationFacts } from "./features/listing-composition/integrations/facts-gate";
 import {
   channelListingCompositionSchemaMigrations,
   channelListingCompositionSchemaSql,
@@ -201,6 +204,7 @@ import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-li
 import { ebayListingPhotoRetention } from "./features/ebay-listing-photos/read-model/retention-policy";
 import { ebayListingPhotoMigrations, requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
 import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
+import { createChannelListingRecheck } from "./features/listing-composition/api/listing-recheck";
 import {
   ebayListingLookMigrations,
   ebayListingLookRetentionExemptions,
@@ -360,6 +364,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     draftListingPhotos?: DraftPhotoPort;
     /** Compares managed eBay listings with Chase Sets; absent or false, none is looked at. */
     ebayListingComparisonEnabled?: boolean;
+    /** Checks every managed listing against what Chase Sets wants once a day; absent or false, none is looked at. */
+    channelListingRecheckEnabled?: boolean;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
     /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
@@ -609,6 +615,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       ebayConnection,
       listingComposition,
       outboundSync,
+      transport: ebayFetch,
     });
     const reconciliation = createChannelReconciliationRuntime({
       db: pool,
@@ -647,6 +654,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       eventStore,
       ebayConnection,
       channelSaleRecorder: ports.channelSaleRecorder,
+      transport: ebayFetch,
     });
     const ebayOutsideChanges = createEbayOutsideChanges({
       db: pool,
@@ -655,6 +663,13 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       listingComposition,
       outboundSync,
       enabled: ports.ebayListingComparisonEnabled ?? false,
+      context: accountScopedWorkerContext,
+      transport: ebayFetch,
+    });
+    const channelListingRecheck = createChannelListingRecheck({
+      db: pool,
+      listingComposition,
+      enabled: ports.channelListingRecheckEnabled ?? false,
       context: accountScopedWorkerContext,
     });
     const ebayListingPhotos = createEbayListingPhotos({
@@ -685,6 +700,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readHold: readAdditionalOutboundHold,
         resolveBuffer,
         readPhotos: ports.sellerListingPhotos,
+        transport: ebayFetch,
       }),
       ebayListingLabels: createEbayListingLabels({
         db: pool,
@@ -692,6 +708,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         enabled: ports.ebayListingLabelsEnabled ?? false,
         readHold: readAdditionalOutboundHold,
         resolveBuffer,
+        transport: ebayFetch,
       }),
       ebayListingStock: createEbayListingStock({
         db: pool,
@@ -702,6 +719,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       }),
       ebayListingPhotos,
       ebayOutsideChanges,
+      channelListingRecheck,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,
@@ -714,6 +732,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         telemetry: ports.webhookTelemetry,
         keyAuthority: createEbayDeletionKeyAuthority(
           ports.ebayAccountDeletionConfiguration?.applicationAuthority ?? null,
+          ebayFetch,
         ),
         recordReceipt: (notice) =>
           withPgTransaction(pool, (tx) => ebayAccountDeletionReceipts.recordEbayAccountDeletionReceipt(tx, notice)),
@@ -855,13 +874,29 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         "channels.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "marketplace.channel-listing-desired-state-reaction": () =>
-          buildChannelMarketplaceDesiredStateReactionHandlers(services.db, services.listingComposition),
+          afterPublicationFacts(
+            "marketplace",
+            buildChannelMarketplaceDesiredStateReactionHandlers(services.db, services.listingComposition),
+            services.db,
+          ),
         "catalog.channel-listing-desired-state-reaction": () =>
-          buildChannelCatalogDesiredStateReactionHandlers(services.db, services.listingComposition),
+          afterPublicationFacts(
+            "catalog",
+            buildChannelCatalogDesiredStateReactionHandlers(services.db, services.listingComposition),
+            services.db,
+          ),
         "inventory.channel-listing-desired-state-reaction": () =>
-          buildChannelInventoryDesiredStateReactionHandlers(services.db, services.listingComposition),
+          afterPublicationFacts(
+            "inventory",
+            buildChannelInventoryDesiredStateReactionHandlers(services.db, services.listingComposition),
+            services.db,
+          ),
         "channels.channel-listing-desired-state-reaction": () =>
-          buildChannelOwnedDesiredStateReactionHandlers(services.listingComposition, services.outboundSync),
+          afterPublicationFacts(
+            "channels",
+            buildChannelOwnedDesiredStateReactionHandlers(services.listingComposition, services.outboundSync),
+            services.db,
+          ),
       },
     }),
   ],
@@ -880,6 +915,7 @@ export const module = {
     createChannelsEbayListingStockRunners,
     createChannelsEbayListingPhotoRunners,
     createChannelsEbayListingComparisonRunners,
+    createChannelsListingRecheckRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

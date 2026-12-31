@@ -2,7 +2,7 @@ import { t } from "@chase-sets/localization";
 import type { Context } from "hono";
 import type { AuthMethod } from "../../features/sessions/domain/auth-flow";
 import { listAccountSelectionMemberships } from "../../features/account-selection/read-model/queries";
-import { consumeAccountSelectionToken, evidenceOf, getAccountSelectionTokenByHash } from "../auth-support/store";
+import { evidenceOf, getAccountSelectionTokenByHash } from "../auth-support/store";
 import {
   AdminWorkspaceEligibilityError,
   listEligibleAdminWorkspaceMemberships,
@@ -47,7 +47,8 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
   app.post("/account-selection/complete", async (c) => {
     const body = await c.req.json();
     const selectionToken = String(body.selectionToken ?? "");
-    const selection = await consumeAccountSelectionToken(services.db, services.auth.hashSecret(selectionToken));
+    const selectionTokenHash = services.auth.hashSecret(selectionToken);
+    const selection = await getAccountSelectionTokenByHash(services.db, selectionTokenHash);
 
     if (!selection) {
       return c.json(
@@ -56,6 +57,8 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
       );
     }
 
+    // Used up with the Session Token it leads to, so a selection that ended in the meantime leads to none.
+    const evidence = { ...evidenceOf(selection), selectionTokenHash };
     const accountId = typeof body.accountId === "string" ? body.accountId : undefined;
     if (selection.admin_destination != null) {
       const destination = readAdminSocialDestination(selection.admin_destination);
@@ -63,7 +66,7 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
       try {
         const authResult = await startAdminWorkspaceAuth(services, {
           userId: selection.user_id,
-          evidence: evidenceOf(selection),
+          evidence,
           accountId,
           context: getBootstrapContext(c),
           destination,
@@ -80,7 +83,7 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
 
     const authResult = await startInteractiveAuth(services, {
       userId: selection.user_id,
-      evidence: evidenceOf(selection),
+      evidence,
       accountId,
       authenticationMethod: selection.authentication_method as AuthMethod,
       context: getBootstrapContext(c),

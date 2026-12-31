@@ -13,6 +13,8 @@ Projection operation event waits use the work-signal composite in every environm
 - `cancel_requested`: an operator asked a running worker to stop. The worker polls operation state while holding the projection lease and aborts at the next lease or transaction boundary.
 - `succeeded`, `failed`, `cancelled`: terminal states.
 
+An operation is told apart by its kind, context, projection, projection key and stream. The enqueue transaction takes an advisory lock on these and answers an equal operation that is `queued` or `running` instead of adding another. The TypeScript API and the platform API's native host take the same lock.
+
 Workers reclaim `queued` operations and expired `running` operations with `FOR UPDATE SKIP LOCKED`, so multiple workers can compete without double-claiming the same operation.
 
 ## Lease And Fencing Rules

@@ -23,7 +23,7 @@ All are for the cases and customers of every account. None tells what a customer
 ## What the host relays
 
 Everything under `/privacy`: what one customer wrote, the audit, redactions, holds, their release and runs of
-the retention. A test says when they belong here.
+the retention.
 
 A test reads the TypeScript routes and fails when one is neither served nor in this list.
 

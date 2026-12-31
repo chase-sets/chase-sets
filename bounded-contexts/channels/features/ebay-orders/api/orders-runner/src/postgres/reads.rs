@@ -62,7 +62,8 @@ pub(crate) const TOTALS: &str = "UPDATE channels_ebay_order_lines line SET order
 /// Oldest first. An unmapped sale whose item is still in no location that the Connection
 /// sells from comes last, so it never keeps out one that can be recorded.
 pub(crate) const UNRECORDED: &str = r#"SELECT line.order_id AS "orderId",line.line_item_id AS "lineItemId",line.state,line.detail,line.quantity,
-       line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId"
+       line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId",
+       link.listing_id AS "listingId"
      FROM channels_ebay_order_lines line LEFT JOIN channels_ebay_sale_links link ON link.connection_id=line.connection_id
        AND link.external_listing_id=line.external_listing_id AND link.variation=line.variation
      LEFT JOIN channel_connections connection ON connection.connection_id=line.connection_id
@@ -434,6 +435,7 @@ struct Sale {
     sold_at: i64,
     /// The stock its listing sells, where that is still known.
     stock: Option<String>,
+    listing: Option<String>,
 }
 
 /// What came of the sales Inventory still had to record.
@@ -481,6 +483,7 @@ async fn unrecorded(handler: &Handler<'_>, connection: &str) -> Result<Vec<Sale>
             unit_price: column(row, 5)?,
             sold_at: time(row, 6)?,
             stock: column(row, 7)?,
+            listing: column(row, 8)?,
         })
     };
     rows.iter().map(sale).collect()
@@ -511,7 +514,7 @@ async fn record(pass: &Pass<'_, '_>, job: &Job, sale: &Sale) -> Result<(), Stop>
         return Ok(());
     };
     let environment = pass.ebay.environment();
-    let command = Command::read(&json!({
+    let mut command = json!({
         "accountId": job.account,
         "inventoryItemId": item,
         "storageLocationId": location,
@@ -521,8 +524,11 @@ async fn record(pass: &Pass<'_, '_>, job: &Job, sale: &Sale) -> Result<(), Stop>
         "currencyCode": "USD",
         "soldAt": clock::iso(sale.sold_at).ok_or(Error::State)?,
         "connectionAuditReference": job.connection,
-    }))
-    .ok_or(UNSOUND)?;
+    });
+    if let Some(listing) = &sale.listing {
+        command["listingId"] = listing.as_str().into();
+    }
+    let command = Command::read(&command).ok_or(UNSOUND)?;
     let outcome = pass.record(&command).await?;
     pass.on(async |handler: &mut Handler<'_>| {
         let (state, detail, kept) = match &outcome {

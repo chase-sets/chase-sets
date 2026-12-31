@@ -276,6 +276,17 @@
       "enrollment": "bounded-contexts/auth/support/auth-support/store.ts::upsertSessionTokenOnClient"
     },
     {
+      "file": "bounded-contexts/auth/support/auth-support/store.ts",
+      "symbol": "stopOtherSignIns",
+      "sink": "session SQL",
+      "ordinal": 1,
+      "keys": ["session"],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/auth/support/auth-support/store.ts::stopOtherSignIns",
+      "foldTest": "bounded-contexts/auth/features/sign-in/api/sign-in-changes.db.test.ts::finishes ending the others when the first try stopped after the change",
+      "reason": "Only moves a Session Token's expiry to an earlier time, so it can refuse a grant and never extend one. The Session's own stream event follows through the enrolled append and closes what consumers hold; a repeated request finishes it."
+    },
+    {
       "file": "bounded-contexts/auth/support/runtime-support/retention-policy.ts",
       "symbol": "<module>",
       "sink": "expired",

@@ -140,8 +140,9 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
    failure (500). Nothing writes one. After a wrong one that takes less to compare, either runtime works on until
    it has taken as long as any other.
 6. Somebody with one account is signed in for it, and somebody with several for the one the request names.
-   Without a name they get a token to choose with, which lasts ten minutes and is used up by the first who
-   sends it, whatever comes of it. To look at the choices uses nothing up.
+   Without a name they get a token to choose with, which lasts ten minutes. It is used up in the transaction that
+   keeps what they are given for it, so of several at once the first alone is signed in, and one that ended
+   meanwhile is 401 `sign_in_ended`. To look at the choices uses nothing up, and neither does a refused choice.
 7. A sign-in begins in the generation of the user's sign-ins that is the current one when it is stored. Where
    that changes meanwhile it is tried again, three times in all, and then it is 409.
 8. The first proof of an address or a number ends what was begun before it: the answer is 401 `sign_in_ended`.
@@ -207,33 +208,36 @@ sends them:
 4. The new password is stored only where the one that was compared is still there, in one transaction with an email to
    each of the person's confirmed addresses. Whoever comes second is 409 `password_change_conflict`. So is somebody
    who proved an address or a number for the first time after this sign-in began.
-5. Then every other sign-in of theirs ends, with the choices of an account that are still open, and Identity's record
-   says that they sign in with a password. These are transactions of their own, in this order. Each can be done again,
-   so where one of them fails the same request finishes the rest: for ten minutes the new password counts as the
-   current one of a request that names it as the new one too.
-6. A password that a first proof set aside is confirmed by whoever still knows it. Nothing else changes then.
-7. Five wrong passwords in five minutes are the last for a person, and for the place they come from. Both routes count
+5. The same transaction first asks whether the sign-in of whoever asks lasts still, and nobody ends it meanwhile.
+   Where it does not, nothing is stored and the answer is 401 `authentication_required`. And it uses up the choices of
+   an account that are still open and what lets every other sign-in of theirs in.
+6. Then those other sign-ins end, and Identity's record says that they sign in with a password. These are transactions
+   of their own, in this order. Each can be done again, so where one of them fails the same request finishes the rest:
+   for ten minutes the new password counts as the current one of a request that names it as the new one too.
+7. A password that a first proof set aside is confirmed by whoever still knows it, while their sign-in lasts as in
+   item 5. Nothing else changes then.
+8. Five wrong passwords in five minutes are the last for a person, and for the place they come from. Both routes count
    together, as item 3 of "Signing in" says. Removing a passkey counts nothing.
-8. A password takes its turn as in item 4 of "Signing in", and the answer is 503 `unavailable` where the turn does
+9. A password takes its turn as in item 4 of "Signing in", and the answer is 503 `unavailable` where the turn does
    not come within 5 seconds. A body over 64 KiB is 413 `payload_too_large`.
-9. Identity's record is changed by [its own code](../../../../identity/features/accounts/api/identity-api/README.md),
+10. Identity's record is changed by [its own code](../../../../identity/features/accounts/api/identity-api/README.md),
    `for_auth.rs`, on Identity's database, with the events the TypeScript stores by its internal route. No transaction
    of Auth is open meanwhile, so a change holds one connection at a time.
 
 ## Removing a passkey
 
-1. Items 1 and 9 of the last section hold here too. Whoever signed in more than ten minutes ago is 403
+1. Items 1, 5 and 10 of the last section hold here too. Whoever signed in more than ten minutes ago is 403
    `recent_sign_in_required`.
 2. The passkey that is their only way in stays: 409 `last_sign_in_method`. The other ways are those of `otherWays`
    below, but that a company's login only counts where Identity says that it is theirs. Auth's copy may be behind.
 3. It is removed in one transaction with an email to each of the person's confirmed addresses. Removals by one person
    take turns, so that of two at once the second no longer counts the first one's passkey. One that waits over 5
    seconds is 409 `conflict` and removes nothing.
-4. Then every other sign-in of theirs ends, with the choices of an account that are still open. Once no passkey is
+4. Then every other sign-in of theirs ends. Once no passkey is
    left, Identity's record says that they sign in with none, and where one was added meanwhile, that they do. Each step
    can be done again, so where one of them fails the same request finishes the rest.
-5. One that is not theirs, or is gone, is answered as one that was removed. Nobody is told by email, and item 4 is done
-   all the same.
+5. One that is not theirs, or is gone, is answered as one that was removed. Nobody is told by email, and all else is
+   done all the same.
 
 ## Asking for a link or a code
 
@@ -354,8 +358,9 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 `CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
 passwords at signing in, `AUTH_PASSWORD_CHANGE_USER_FAILURES` and `AUTH_PASSWORD_CHANGE_IP_FAILURES` for wrong ones at a
-change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
-`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking, and
+change, `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
+`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking,
+`AUTH_PASSKEY_CHALLENGE_IP` for something to sign with a passkey, and
 `AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the

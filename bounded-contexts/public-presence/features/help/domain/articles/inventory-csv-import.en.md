@@ -89,12 +89,12 @@ If you leave a listing's quantity empty, it offers everything you have in stock,
 
 If you type a quantity, that is how many are for sale from then on:
 
-- Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.
+- Each one sold uses one up, whether it sells on Chase Sets, TCGplayer or eBay. If you typed 5 and 2 sell, 3 are left.
 - When the last one sells, the listing goes off sale, even if you have more in stock.
-- If an order is cancelled before it ships, its units go back on sale.
+- If a Chase Sets order is cancelled before it ships, its units go back on sale.
 - Adding stock never raises the number. To sell more, open the listing and set a new quantity.
 
-A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.
+A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock.
 
 ## Import checklist
 

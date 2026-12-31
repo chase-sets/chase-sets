@@ -11,6 +11,10 @@ use chase_sets_projection_runner::{
 };
 use std::{future::Future, pin::Pin};
 
+/// The groups that ask Stripe: each is served only with the worker's account, which comes
+/// as it does for a job (`jobs::STRIPE_KEY`).
+pub const PAID: &[&str] = &["dispute-submit"];
+
 pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 'a>>;
 
 /// One registered group: the socket name it is served under, its replay
@@ -310,6 +314,9 @@ groups! {
     "offer-work" => chase_sets_marketplace_managed_offer_request_runner,
         reaction: ManagedOfferRequest,
         streams: &[];
+    "channel-sold" => chase_sets_marketplace_listing_quantity_runner,
+        reaction: ChannelSales,
+        streams: &[];
     "collision-case" => chase_sets_support_hold_collision_runner,
         reaction: HoldCollision,
         streams: &[];
@@ -397,6 +404,9 @@ groups! {
         streams: &[];
     "account-closure" => chase_sets_channel_account_closure_runner,
         reaction: AccountClosure,
+        streams: &[];
+    "dispute-submit" => chase_sets_payments_dispute_submission_runner,
+        reaction: DisputeSubmission,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
@@ -837,6 +847,9 @@ multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,
         sources: [ordering, payments],
         members: [(ORDERING, ORDERING_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
+    "refund-basis" => chase_sets_support_order_refund_source_runner,
+        sources: [ordering, payments],
+        members: [(ORDERING, ORDERING_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
     "seller-accounts" => chase_sets_checkout_seller_accounts_runner,
         sources: [identity, marketplace],
         members: [(IDENTITY, ORDER, &[]), (MARKETPLACE, ORDER, &[])];
@@ -858,6 +871,13 @@ multi_groups! {
         sources: [settlement, payments],
         members: [(SETTLEMENT, SETTLEMENT_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
     "support-hold" => chase_sets_settlement_support_hold_runner,
+        sources: [payments, settlement, platform_operations],
+        members: [
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[])
+        ];
+    "hold-release" => chase_sets_settlement_support_hold_release_runner,
         sources: [payments, settlement, platform_operations],
         members: [
             (PAYMENTS, PAYMENTS_ORDER, &[]),
@@ -1004,6 +1024,14 @@ multi_groups! {
         sources: [inventory, marketplace],
         reaction: Stock,
         members: [(STOCK, ORDER, &[]), (LISTINGS, ORDER, &[])];
+    "sold-quantity" => chase_sets_marketplace_listing_quantity_runner,
+        sources: [ordering, inventory],
+        reaction: Orders,
+        members: [(ORDERING, ORDERING_ORDER, &[]), (INVENTORY, INVENTORY_ORDER, &[])];
+    "quantity-claims" => chase_sets_ordering_listing_quantity_runner,
+        sources: [marketplace, ordering],
+        reaction: Listings,
+        members: [(MARKETPLACE, MARKETPLACE_ORDER, &[]), (ORDERING, ORDERING_ORDER, &[])];
     "desired-state" => chase_sets_channels_desired_state_runner,
         sources: [marketplace, catalog, inventory, channels],
         named: Sources,
