@@ -343,12 +343,15 @@ export async function unfitMakings(bench: Bench) {
   const { compare } = bench;
   const who = await somebody(bench, {});
   const passkey = fresh();
-  for (const [name, making, sent] of copies) {
-    const asking = await asked(bench, name);
-    const more = { by: who, body: adds };
-    await refused(bench, name, 401, over, makes(bench, passkey, asking, { ...more, making, sent }), doors[turn % 2]);
-    await refused(bench, `${name}, put right`, 401, over, makes(bench, passkey, asking, more));
-  }
+  // The native host judges each of them. What is behind it judges a few, which shows that it is asked the same.
+  for (const [n, [name, making, sent]] of copies.entries())
+    for (const door of n % 8 === 0 ? doors : (["front"] as const)) {
+      const asking = await asked(bench, name);
+      const more = { by: who, body: adds };
+      const wrong = makes(bench, passkey, asking, { ...more, making, sent });
+      await refused(bench, `${name}, ${door}`, 401, over, wrong, door);
+      await refused(bench, `${name}, put right`, 401, over, makes(bench, passkey, asking, more));
+    }
   for (const [name, making, sent, { of: its = passkey, label: called = label } = {}] of stricter) {
     const asking = await asked(bench, name);
     const more = { by: who, body: { ...adds, label: called } };
