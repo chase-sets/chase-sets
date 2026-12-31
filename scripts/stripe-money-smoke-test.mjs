@@ -889,12 +889,14 @@ async function runOfferPauseProbe(baseUrl, options) {
       options.fetchImpl,
     );
     const code = typeof body?.error?.code === "string" ? body.error.code : "none";
-    if (response.status === 404 && code === "not_found") {
+    // A route that is missing is also "not_found", in other words.
+    const isOfTheOffer = body?.error?.message === "Submitted offer not found.";
+    if (response.status === 404 && code === "not_found" && isOfTheOffer) {
       return { status: "ok", attempts: attempt };
     }
     assert(
       response.status === 503 && code === "offer_lifecycle_closed" && attempt < attempts,
-      `Expected 404 not_found when pausing an Offer that does not exist, got ${response.status} ${code}.`,
+      `Expected to be told that the Offer to pause does not exist, got ${response.status} ${code}.`,
     );
     await delay(positiveIntegerEnv("SMOKE_OFFER_PAUSE_RETRY_MS", 5_000, options.env));
   }

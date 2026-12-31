@@ -120,7 +120,9 @@ automation is added to the preview lifecycle.
 In a preview the same smoke also pauses an Offer that does not exist
 (`SMOKE_OFFER_PAUSE`). The expected answer is `404 not_found`, which shows that
 the API reaches the control database. Nothing is stored. Staging and production
-releases do not run it.
+releases do not run it. When it ends with `503 offer_lifecycle_closed`, the
+reason is in the API's log as `offer_lifecycle_closed_refusal`: see
+[Deployment Transitions](./deployment-transitions.md).
 
 ## URLs
 

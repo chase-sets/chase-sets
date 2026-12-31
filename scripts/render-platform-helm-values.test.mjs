@@ -366,16 +366,16 @@ describe("render platform Helm values", () => {
         componentEnvValue(values.components["platform-api"], "CHASE_SETS_CHECKOUT_CLOSED"),
     ).toBe("false");
     expect(production.global.envOverrides.CHASE_SETS_CHECKOUT_CLOSED).toBe("true");
-    // Offer lifecycle producers are open on staging and production. Previews keep the closed default.
+    // Offer lifecycle producers are open on staging, production and previews, and closed by default.
     expect(componentEnvValue(values.components["platform-api"], "CHASE_SETS_OFFER_LIFECYCLE_OPEN")).toBe("false");
     expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
     expect(production.components["platform-api"].envOverrides).toEqual({
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: expect.any(String),
     });
-    expect(
-      buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
-    ).toBeUndefined();
+    expect(buildPlatformHelmPreviewValues().components["platform-api"].envOverrides).toEqual({
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+    });
     // Reads wait only for the events their projections handle, in every environment.
     expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
       "true",

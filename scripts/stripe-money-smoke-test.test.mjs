@@ -9,6 +9,7 @@ import {
   validateStripeDeliveredWebhookProofForRun,
   validateStripeKeyModeForRun,
 } from "./stripe-money-smoke-test.mjs";
+import { buildPlatformHelmPreviewValues } from "./render-platform-helm-values.mjs";
 
 describe("wallet funding optional staging smoke", () => {
   it("stays off without an amount and refuses live mode before requests", async () => {
@@ -1072,9 +1073,10 @@ describe("offer pause probe", () => {
     const result = await runSellerFlow("https://marketplace.preview.test", {
       fetchImpl: async (url, init) => {
         if (new URL(String(url)).pathname !== path) return others(url, init);
-        const [status, code] = answers[Math.min(asked.length, answers.length - 1)];
+        const [status, code, message = "words nobody should print"] =
+          answers[Math.min(asked.length, answers.length - 1)];
         asked.push(init);
-        return jsonResponse({ error: { code, message: "words nobody should print" } }, status);
+        return jsonResponse({ error: { code, message } }, status);
       },
       env: {
         ...platformAdminEnv,
@@ -1093,7 +1095,7 @@ describe("offer pause probe", () => {
   it("asks with the session the smoke already has, and again while no worker has reported in", async () => {
     const { offerPause, asked, calls } = await run([
       [503, "offer_lifecycle_closed"],
-      [404, "not_found"],
+      [404, "not_found", "Submitted offer not found."],
     ]);
     expect(offerPause).toEqual({ status: "ok", attempts: 2 });
     expect(asked.map(({ method }) => method)).toEqual(["POST", "POST"]);
@@ -1105,12 +1107,12 @@ describe("offer pause probe", () => {
 
   it.each([
     [500, "internal_error", 1],
-    [404, "route_not_found", 1],
+    [404, "not_found", 1],
     [503, "service_unavailable", 1],
     [503, "offer_lifecycle_closed", 12],
   ])("fails with the status and code alone for %s %s", async (status, code, times) => {
     const { error, asked } = await run([[status, code]]);
-    expect(error).toBe(`Expected 404 not_found when pausing an Offer that does not exist, got ${status} ${code}.`);
+    expect(error).toBe(`Expected to be told that the Offer to pause does not exist, got ${status} ${code}.`);
     expect(asked).toHaveLength(times);
   });
 
@@ -1123,5 +1125,8 @@ describe("offer pause probe", () => {
       readFileSync(`.github/workflows/${name}`, "utf8").includes("SMOKE_OFFER_PAUSE"),
     );
     expect(setting).toEqual(["platform-pr.yml"]);
+    // Where the change is closed no API reaches the database it asks.
+    const { envOverrides } = buildPlatformHelmPreviewValues().components["platform-api"];
+    expect(envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
   });
 });

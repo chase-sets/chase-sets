@@ -11,6 +11,8 @@ components:
         memory: "1408Mi"
       limits:
         memory: "1408Mi"
+    envOverrides:
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
       enabled: true
