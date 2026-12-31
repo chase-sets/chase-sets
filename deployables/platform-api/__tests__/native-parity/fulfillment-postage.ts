@@ -33,7 +33,7 @@ const about = (bench: Bench, step: "batch" | "drop", name: string, caller?: Call
 
 /** Another purchase that replaces the label of a package, or the void of that label. */
 type Later = Data & Readonly<{ batch?: string }>;
-type Box = Readonly<{
+export type Box = Readonly<{
   /** The orders it holds. */
   orders: readonly string[];
   /** What is stored of its purchase. None where there is none. */
@@ -55,7 +55,7 @@ type Batch = Readonly<{
   events?: (events: readonly Stored[]) => readonly Stored[];
 }>;
 
-const batchOf = (name: string) =>
+export const batchOf = (name: string) =>
   `cpb_${createHash("sha256")
     .update(`channel-postage-batch/v1\n${seller}\n${attemptOf(name)}`)
     .digest("hex")}`;
@@ -72,7 +72,7 @@ const bought = (box: string) => ({
 export const target = (order: string, mode = "initial") => `purchase:${recordOf(order)}:${mode}`;
 
 /** A batch the seller confirmed, on both sides, with what became of each package. */
-async function confirmed({ databases }: Bench, name: string, { boxes, as, kind = "confirmed", age, events }: Batch) {
+export async function confirmed({ databases }: Bench, name: string, { boxes, as, kind = "confirmed", age, events }: Batch) {
   const packages = Object.values(boxes).map(({ orders, as: more }, n) => {
     const [first, ...others] = orders.map((order) => ({
       recordId: recordOf(order),

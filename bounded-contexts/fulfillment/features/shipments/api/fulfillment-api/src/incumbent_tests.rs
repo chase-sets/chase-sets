@@ -61,6 +61,14 @@ const CHANNEL_RUNTIME: &str = include_str!("../../../../channel-fulfillment/api/
 const BATCHES: &str = include_str!("../../../../channel-fulfillment/api/postage.ts");
 const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/postage-contract.ts");
 const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
+const PLANNED_WITH: &str = include_str!("../../../../channel-fulfillment/api/package-rules.ts");
+const SHEETS: &str = include_str!("../../../../channel-fulfillment/api/label-sheets.ts");
+const PACKAGE_STATES: &str =
+    include_str!("../../../../channel-fulfillment/read-model/package-projection.ts");
+const PLANNED_FROM: &str =
+    include_str!("../../../../channel-fulfillment/integrations/observations.ts");
+const KNOWN_MEASURES: &str =
+    include_str!("../../../../../../catalog/features/product-measures/read-model/queries.ts");
 const SHIP_TO: &str = include_str!("../../../../channel-fulfillment/domain/ship-to.ts");
 const CORRECTIONS: &str =
     include_str!("../../../../channel-fulfillment/read-model/ship-to-corrections.ts");
@@ -1558,6 +1566,240 @@ fn the_typescript_is_the_one_this_follows() {
             "channelPickProductResolver:",
             "\n            },\n",
             0x7d51_5582_85b9_b2c4,
+        ),
+        (
+            BATCHES,
+            "    async documents(",
+            "\n    },\n",
+            0xcb10_1c88_b192_1835,
+        ),
+        (
+            BATCHES,
+            "  async function labelPlan(",
+            "\n  }\n",
+            0x3543_c2e7_5408_54d9,
+        ),
+        (
+            BATCHES,
+            "  async function chosenPlan(",
+            "\n  }\n",
+            0xe33a_e8e7_eabb_745a,
+        ),
+        (
+            BATCHES,
+            "  async function reviewedPlan(",
+            "\n  }\n",
+            0xd0dc_1f6c_193a_6408,
+        ),
+        (
+            BATCHES,
+            "  async function labelSender(",
+            "\n  }\n",
+            0x3a41_b83a_9354_4ac6,
+        ),
+        (
+            BATCHES,
+            "  function refunds(",
+            "\n  }\n",
+            0xe64a_7a02_c0c6_82df,
+        ),
+        (
+            BATCHES,
+            "function asWeighed(",
+            "\n}\n",
+            0xe4cc_8f43_a171_9a76,
+        ),
+        (
+            BATCHES,
+            "async function letterLimit(",
+            "\n}\n",
+            0xb3e7_1d2f_82fa_2dfc,
+        ),
+        (
+            BATCHES,
+            "function printedSender(",
+            "\n}\n",
+            0x41c9_4cc4_96db_41d3,
+        ),
+        (
+            BATCHES,
+            "function complete(",
+            "\n}\n",
+            0xd011_983d_65ec_e595,
+        ),
+        (
+            BATCHES,
+            "function onChannel(",
+            "\n}\n",
+            0x02cb_6f2c_344a_dae9,
+        ),
+        (
+            BATCH_RULES,
+            "export const channelPostageServices =",
+            "\n\n",
+            0x7a1c_a99c_36a6_e567,
+        ),
+        (
+            BATCH_RULES,
+            "export function postageService(",
+            "\n}\n",
+            0x6bae_b15a_e1a8_f41b,
+        ),
+        (
+            BATCH_RULES,
+            "function address(",
+            "\n}\n",
+            0xda6d_2b57_13ab_51a1,
+        ),
+        (
+            BATCH_RULES,
+            "const letterValueLimitCents =",
+            "\n",
+            0x1ade_9fe8_2b5c_773e,
+        ),
+        (
+            BATCH_RULES,
+            "export function verifiedUsdCents(",
+            "\n}\n",
+            0xc95e_d1b0_b963_d392,
+        ),
+        (
+            BATCH_RULES,
+            "export function channelLabelPlan(",
+            "\n}\n",
+            0xd565_2cf6_1648_795f,
+        ),
+        (
+            BATCH_RULES,
+            "export function withoutInsurance(",
+            "\n}\n",
+            0x641c_0973_24b4_5036,
+        ),
+        (
+            BATCH_RULES,
+            "export function weighedPlan(",
+            "\n}\n",
+            0x743b_b4bf_dc33_b62f,
+        ),
+        (
+            BATCH_RULES,
+            "export function withService(",
+            "\n}\n",
+            0xf797_e159_24f3_e165,
+        ),
+        (
+            BATCH_RULES,
+            "export function preferredService(",
+            "\n}\n",
+            0xd2b2_d0f4_dc17_a0f8,
+        ),
+        (
+            BATCH_RULES,
+            "export const letterCardsReason =",
+            "\n",
+            0x71e9_3be4_07b9_7630,
+        ),
+        (
+            BATCH_RULES,
+            "export function serviceChoices(",
+            "\n}\n",
+            0x825e_df64_047e_6b53,
+        ),
+        (
+            BATCH_RULES,
+            "export function combineKey(",
+            "\n}\n",
+            0x5653_e86f_93ff_9f69,
+        ),
+        (
+            BATCH_RULES,
+            "export function combinedOrder(",
+            "\n}\n",
+            0x0aba_473a_c396_899a,
+        ),
+        (
+            BATCH_RULES,
+            "export function shipmentInputs(",
+            "\n}\n",
+            0x9073_8681_a9f5_fd73,
+        ),
+        (
+            BATCH_RULES,
+            "export function senderKey(",
+            "\n}\n",
+            0xc8a1_aab7_e985_bf07,
+        ),
+        (
+            BATCH_RULES,
+            "export function anotherReasonsFor(",
+            "\n}\n",
+            0x5372_67aa_6c5c_cfcc,
+        ),
+        (
+            PLANNED_WITH,
+            "export type PackageRules =",
+            "",
+            0x0205_98a5_9317_6710,
+        ),
+        (
+            PLANNED_FROM,
+            "export async function planChannelRecord(",
+            "\n}\n",
+            0x7003_132b_8fa9_7393,
+        ),
+        (
+            PREFERENCE_RULES,
+            "export function letterWeightLimit(",
+            "\n}\n",
+            0x6887_7f03_0c17_bf6e,
+        ),
+        (
+            PREFERENCE_RULES,
+            "export function preferredPolicy(",
+            "\n}\n",
+            0x3e57_4506_f0b4_0aae,
+        ),
+        (
+            SHEETS,
+            "export const labelSheetSizes",
+            "\n/**",
+            0x674b_14d3_1a62_bb50,
+        ),
+        (
+            SHEETS,
+            "export const labelSheetPartPackages =",
+            "\n",
+            0x3c24_b3a2_1e37_236a,
+        ),
+        (
+            PACKAGE_STATES,
+            "export async function readChannelPackageStates(",
+            "\n}\n",
+            0x78f7_8905_387c_2df5,
+        ),
+        (
+            PACKAGE_STATES,
+            "export function applyChannelPackageEvent(",
+            "\n}\n",
+            0x4e87_eaec_8d38_8505,
+        ),
+        (
+            CARDS,
+            "export async function readSlipLines(",
+            "",
+            0x3591_c8c3_b1e2_50f1,
+        ),
+        (
+            KNOWN_MEASURES,
+            "export async function listResolvedProductMeasuresByProductIds(",
+            "\n}\n",
+            0x7ef5_d3ff_c138_638b,
+        ),
+        (
+            PLANNED_FROM,
+            "async function plan(",
+            "\n}\n",
+            0xc815_3712_5253_7194,
         ),
     ];
     let changed: Vec<String> = pins

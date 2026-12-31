@@ -15,7 +15,7 @@ export const channels = {
 } as const;
 
 /** Places whose numbers a server and a person order differently, one without a name, and a stranger's. */
-const places = { ten: id("loc", 1), nine: id("loc", 2), nameless: id("loc", 3), foreign: id("loc", 4) } as const;
+export const places = { ten: id("loc", 1), nine: id("loc", 2), nameless: id("loc", 3), foreign: id("loc", 4) } as const;
 const placed: readonly Data[] = [
   { storage_location_id: places.ten, name: "Bin 10", ship_from_code: "SF-2" },
   { storage_location_id: places.nine, name: "bin 9", ship_from_code: "SF-10" },

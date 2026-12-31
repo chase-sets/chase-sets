@@ -21,13 +21,13 @@ const table = "fulfillment_channel_ship_to_corrections";
 const [view, manage] = ["fulfillment.view", "fulfillment.manage"] as const;
 const [invalid, gone] = ["validation_failed", "selection_unavailable"] as const;
 const [locked, stale] = ["address_locked", "address_stale"] as const;
-const path = "/account/sales/channel-postage/ship-to";
+export const path = "/account/sales/channel-postage/ship-to";
 
 /** What the marketplace says, and what a seller makes of it. */
 const short = { name: `Ada ${addressWords}`, line1: "1 Main St", city: "Austin", state: "TX", postalCode: "78701" };
 const printed = { ...short, line2: "Apt 4" };
-const market = { ...printed, country: "US", phone: "+1 512 555 0100" };
-const fixed = { ...printed, line1: "12 Corrected Ave" };
+export const market = { ...printed, country: "US", phone: "+1 512 555 0100" };
+export const fixed = { ...printed, line1: "12 Corrected Ave" };
 const abroad = { ...market, country: "CA" };
 const nowhere = "0".repeat(64);
 
@@ -57,7 +57,7 @@ const saying = (name: string, attempt: string, revision: number, basis: string |
 
 let numbers = 20_000;
 /** One more order on both sides, with a card nobody linked to stock. */
-async function order({ databases }: Bench, name: string, change: Partial<Order> = {}) {
+export async function order({ databases }: Bench, name: string, change: Partial<Order> = {}) {
   numbers += 1;
   const whole = { lines: [unlinked(numbers)], ...change, record: { shipTo: market, ...change.record } };
   for (const side of sides) {
@@ -66,11 +66,11 @@ async function order({ databases }: Bench, name: string, change: Partial<Order> 
   }
 }
 /** One whose own record has no address, so that the seller's reads of it are asked. */
-const unaddressed = (bench: Bench, name: string) => order(bench, name, { record: { shipTo: null } });
+export const unaddressed = (bench: Bench, name: string) => order(bench, name, { record: { shipTo: null } });
 
 type Read = Readonly<{ shipTo?: Data | null; variant?: string; state?: string; received?: string }>;
 /** A read of an order as the seller's connector sent it. A later one has a higher `sequence`. */
-async function reads({ databases }: Bench, name: string, sequence: number, read: Read = {}) {
+export async function reads({ databases }: Bench, name: string, sequence: number, read: Read = {}) {
   const { shipTo = market, variant = "full", state = "accepted", received = ago(hour) } = read;
   const { connection } = channels.tcgplayer;
   const kind = "channel-order-fulfillment-observation/v1";
@@ -105,7 +105,7 @@ async function reads({ databases }: Bench, name: string, sequence: number, read:
   }
 }
 /** The connection whose reads are kept here, not asked of the channel. */
-async function connected({ databases }: Bench) {
+export async function connected({ databases }: Bench) {
   for (const side of sides)
     await databases.on(side, "channels").query(
       `INSERT INTO channel_connections (connection_id, account_id, provider_key, environment, status, created_at,
@@ -127,7 +127,7 @@ async function told(bench: Bench, name: string, state: string, blocked: string |
 }
 
 /** The basis of `market`, as an order that has it tells. */
-async function basisOf(bench: Bench) {
+export async function basisOf(bench: Bench) {
   const name = "whose basis is known";
   const { rows } = await bench.databases
     .on("native", context)
