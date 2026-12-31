@@ -173,17 +173,21 @@ fn told(mut row: Row, base: Option<&Base>) -> Result<Value, Failed> {
     Ok(Value::Object(row))
 }
 
+/// `getSellerListing`: a listing of the account's, with the addresses its photos were uploaded to.
+pub async fn stored(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, Failed> {
+    let sql = pages("listing_id = $1 AND account_id = $2");
+    let binds = [Bind::Text(id), Bind::Text(account)];
+    let found = rows::all(db, &sql, &binds).await?.into_iter().next();
+    found.map(|row| told(row, None)).transpose()
+}
+
 /// `GET /account/listings/{id}`, with where it is sold and whether its photos and its seller are what a
 /// buyer is promised.
 pub async fn single(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed> {
-    let sql = pages("listing_id = $1 AND account_id = $2");
-    let binds = [Bind::Text(id), Bind::Text(account)];
-    let Some(row) = rows::all(db, &sql, &binds).await?.into_iter().next() else {
+    let Some(mut told) = stored(db, account, id).await? else {
         let missing = Answer::error(StatusCode::NOT_FOUND, "not_found", listing::NOT_FOUND);
         return Ok(missing);
     };
-    // The addresses its photos were uploaded to, as the TypeScript route tells them.
-    let mut told = told(row, None)?;
     let Some(owned) = listing::owned(db, id, account, None).await? else {
         return Ok(listing::not_found());
     };

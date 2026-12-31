@@ -30,10 +30,10 @@ const CLAIM: &str = "/api/marketplace/account/listing-draft-intents/{id}/claim";
 const PREVIEW: &str = "/api/marketplace/account/listings/preview";
 const READINESS: &str = "/api/marketplace/account/listings/evidence-readiness/preview";
 const STANDARD: &str = "/api/marketplace/terms/public-standard/listing-preview";
-const LISTINGS: &str = "/api/marketplace/account/listings";
+pub(crate) const LISTINGS: &str = "/api/marketplace/account/listings";
 const TARGETS: &str = "/api/marketplace/account/listings/target-prices";
 const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
-const LISTING: &str = "/api/marketplace/account/listings/{id}";
+pub(crate) const LISTING: &str = "/api/marketplace/account/listings/{id}";
 const COVERAGE: &str = "/api/marketplace/account/listings/{id}/evidence-coverage";
 const FEES: &str = "/api/marketplace/account/listings/{id}/fee-history";
 const QUANTITY: &str = "/api/marketplace/account/listings/{id}/quantity-cap";
@@ -58,8 +58,8 @@ const CAPACITY: &str = "/api/marketplace/account/order-capacity";
 const LEAVE: &str = "/api/marketplace/account/listing-availability/disable";
 const RETURN: &str = "/api/marketplace/account/listing-availability/enable";
 const WINDOW: &str = "/api/marketplace/account/listing-availability/away-window";
-const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
-const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
+pub(crate) const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
+pub(crate) const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
 const OFFER_PRICE: &str = "/api/marketplace/account/offers/submitted/{id}/price";
 const PAUSE: &str = "/api/marketplace/account/offers/submitted/{id}/pause";
 const RESUME: &str = "/api/marketplace/account/offers/submitted/{id}/resume";
@@ -79,30 +79,30 @@ const PAYMENT_COMMAND: &str = "/api/marketplace/account/offer-payment/commands";
 const SUMMARY: &str = "/api/marketplace/products/{productId}/market-summary";
 const OFFERED: &str = "/api/marketplace/products/{productId}/listings";
 const WRITTEN: &str = "/api/marketplace/reviews/written";
-const RECEIVED: &str = "/api/marketplace/reviews/received";
+pub(crate) const RECEIVED: &str = "/api/marketplace/reviews/received";
 const OPPORTUNITY: &str = "/api/marketplace/reviews/opportunities/orders/{orderId}";
-const REVIEW: &str = "/api/marketplace/reviews/{id}";
+pub(crate) const REVIEW: &str = "/api/marketplace/reviews/{id}";
 const SUBMIT: &str = "/api/marketplace/reviews";
 const UPDATE: &str = "/api/marketplace/reviews/{id}/update";
 const WITHDRAW: &str = "/api/marketplace/reviews/{id}/withdraw";
 const REPLY: &str = "/api/marketplace/reviews/{id}/reply";
 const REPORT: &str = "/api/marketplace/reviews/{id}/report";
 const REPORT_LISTING: &str = "/api/marketplace/listings/{id}/report";
-const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
+pub(crate) const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
 const REVIEWS: &str = "/api/marketplace/accounts/{accountId}/reviews";
 const METRICS: &str = "/api/marketplace/account/seller-metrics";
 const CHIPS: &str = "/api/marketplace/accounts/{accountId}/behavioral-metrics-chips";
-const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
+pub(crate) const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
 const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
 const UNLISTED_PRICES: &str = "/api/marketplace/account/unlisted-stock/prices";
 const UNLISTED_CONFIRM: &str = "/api/marketplace/account/unlisted-stock/confirm";
 const GATE: &str = "/api/marketplace/listing-gate-policy";
 const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
-const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
+pub(crate) const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
 const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
 const ROLLBACK: &str = "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
-const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
+pub(crate) const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
 
 const PAGES: Waits = Waits::On(&["marketplace-listing-projection"]);
 
@@ -141,7 +141,7 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, LISTINGS_VIEW, WORDS, waits)
 }
 
-const LISTINGS_VIEW: &str = "listings.view";
+pub(crate) const LISTINGS_VIEW: &str = "listings.view";
 const OFFERS_MANAGE: &str = "offers.manage";
 pub const REPUTATION_VIEW: &str = "reputation.view";
 
