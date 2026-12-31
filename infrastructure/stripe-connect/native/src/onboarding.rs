@@ -4,10 +4,11 @@ use super::{
     Error, LATE, Stripe,
     accounts::AccountsApi,
     payments::{Hidden, text},
-    read,
+    read, read_within,
 };
 use reqwest::{RequestBuilder, header::CONTENT_TYPE};
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 /// Where Stripe keeps whose account it is: `OWNER_METADATA_KEY`.
 pub const OWNER: &str = "chase_sets_account_id";
@@ -34,6 +35,22 @@ impl Component {
 }
 
 const BANNER: &str = "notification_banner";
+
+/// How long the list of accounts is read (`ACCOUNT_LOOKUP_TIME_LIMIT_MS`): a seller waits for it.
+pub const LISTING: Duration = Duration::from_secs(4);
+/// `ACCOUNT_LOOKUP_PAGE_LIMIT`
+const PAGES: usize = 100;
+/// A page has a hundred accounts, each with all that Stripe knows of it.
+const LARGEST_PAGE: usize = 8 << 20;
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// The payout accounts that name one owner at Stripe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owned {
+    pub references: Vec<String>,
+    /// Whether every account was looked at.
+    pub is_whole: bool,
+}
 
 /// What lets a page show Stripe's form for a while.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +98,81 @@ impl Stripe {
         };
         let made = self.send(request.header("Idempotency-Key", key)).await?;
         Ok(text(&made, "id")?.ok_or(Error::Unreadable)?.to_owned())
+    }
+
+    /// What Stripe calls the payout accounts of `owner`, who is known here since `since`, in milliseconds
+    /// (`listOwnersAccounts`). None for a list that cannot be understood. It is the first interface's list for either:
+    /// that one has the accounts of both, and can begin at a day.
+    pub async fn accounts_of(
+        &self,
+        owner: &str,
+        since: Option<i64>,
+    ) -> Result<Option<Owned>, Error> {
+        self.accounts_within(LISTING, owner, since).await
+    }
+
+    pub(crate) async fn accounts_within(
+        &self,
+        limit: Duration,
+        owner: &str,
+        since: Option<i64>,
+    ) -> Result<Option<Owned>, Error> {
+        let end = Instant::now() + limit;
+        // A day earlier, as the clocks may differ.
+        let since = since.map(|since| (since - DAY).div_euclid(1000).to_string());
+        let mut references = Vec::new();
+        let mut after: Option<String> = None;
+        for _ in 0..PAGES {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let mut query = vec![("limit", "100")];
+            query.extend(since.as_deref().map(|since| ("created[gte]", since)));
+            query.extend(after.as_deref().map(|after| ("starting_after", after)));
+            let mut url = self.address(&["v1", "accounts"])?;
+            url.query_pairs_mut().extend_pairs(query);
+            let listed = match self.page(self.client.get(url).timeout(left)).await {
+                Err(Error::Unreachable) if Instant::now() >= end => break,
+                listed => listed?,
+            };
+            let (Some(page), Some(has_more)) =
+                (listed["data"].as_array(), listed["has_more"].as_bool())
+            else {
+                return Ok(None);
+            };
+            for account in page {
+                if text(&account["metadata"], OWNER)? == Some(owner) {
+                    let Some(reference) = text(account, "id")? else {
+                        return Ok(None);
+                    };
+                    references.push(reference.to_owned());
+                }
+            }
+            if !has_more {
+                return Ok(Some(Owned {
+                    references,
+                    is_whole: true,
+                }));
+            }
+            let last = page.last().map(|last| text(last, "id")).transpose()?;
+            let Some(last) = last.flatten() else {
+                return Ok(None);
+            };
+            after = Some(last.to_owned());
+        }
+        Ok(Some(Owned {
+            references,
+            is_whole: false,
+        }))
+    }
+
+    async fn page(&self, request: RequestBuilder) -> Result<Value, Error> {
+        let reply = self.ask(request).await?;
+        if !reply.status().is_success() {
+            return Err(Error::Refused(reply.status().as_u16()));
+        }
+        Ok(read_within(LARGEST_PAGE, reply).await?)
     }
 
     /// Has the account `reference` pay out only when it is asked to (`configureOnDemandPayouts`).
