@@ -939,7 +939,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENT_ROUTES,
             "  const allowsPending =",
             "",
-            0xa5de_a5a3_c8af_6e17,
+            0x94ed_da52_6fa7_0bbd,
         ),
         (
             CONSENT_POLICY,

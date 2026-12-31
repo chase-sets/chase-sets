@@ -192,7 +192,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function runConsentActivationCommand(",
             "\n    activate: (definition",
-            0xfcc3_9794_27a8_f2d6,
+            0x271b_da62_ce3a_4862,
         ),
         (
             RUNTIME,

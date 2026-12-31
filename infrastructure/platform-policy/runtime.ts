@@ -15,8 +15,11 @@ import {
 } from "./commands";
 import { createPolicyCache, type PolicyCache } from "./cache";
 import {
+  assertConsentCapablePolicyKey,
   consentActivationAuthorityStreamId,
   consentActivationGuardAppendInput,
+  ConsentActivationAuthorityError,
+  ConsentActivationHistoryError,
   decideConsentActivationAuthority,
   decodeConsentActivationAuthorityEvent,
   evolveConsentActivationAuthority,
@@ -294,26 +297,43 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
     decide: decideConsentActivationAuthority,
   });
 
+  async function readConsentActivation(policyKey: string) {
+    assertConsentCapablePolicyKey(policyKey);
+    try {
+      return await readConsentActivationAuthority(deps.eventStore, policyKey);
+    } catch (error) {
+      if (error instanceof ConsentActivationAuthorityError && error.code !== "history_too_long") {
+        throw new ConsentActivationHistoryError(error.code, error.message);
+      }
+      throw error;
+    }
+  }
+
   async function runConsentActivationCommand(
     policyKey: string,
     command: ConsentActivationAuthorityCommand,
     context: EventStoreContext,
   ) {
+    // The command handler folds stored events as they are, so the history is
+    // checked before anything is appended, and the append is bound to the
+    // revision that was checked.
+    const { guard } = await readConsentActivation(policyKey);
     await consentActivationCommandHandler({
       streamId: consentActivationAuthorityStreamId(policyKey),
       command,
       context,
+      expectedVersion: guard.expectedVersion,
     });
 
     // Re-read rather than deriving the snapshot from the command result: the
     // authority state and its guard token must always be minted together from
     // one replay of the authority stream.
-    return readConsentActivationAuthority(deps.eventStore, policyKey);
+    return readConsentActivation(policyKey);
   }
 
   const consentActivation: ConsentActivationAuthorityRuntime = {
     streamIdFor: consentActivationAuthorityStreamId,
-    read: (policyKey) => readConsentActivationAuthority(deps.eventStore, policyKey),
+    read: readConsentActivation,
     register: (definition, context) =>
       runConsentActivationCommand(
         definition.policyKey,
