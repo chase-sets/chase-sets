@@ -226,10 +226,11 @@ impl Labels<'_> {
             if refund.status != RefundStatus::Refunded {
                 return Ok(Came::Waits);
             }
-            // It is recorded for whoever asked for the void first.
+            // It is recorded for whoever asked for the void first, whose request is another one by now.
             let context = Context {
                 tenant_id: request.tenant.clone(),
                 performed_by_user_id: request.user.clone(),
+                trace: None,
                 ..self.context.clone()
             };
             let payer = Labels {

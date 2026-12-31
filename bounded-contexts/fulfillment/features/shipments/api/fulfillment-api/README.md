@@ -233,6 +233,8 @@ stored it.
    16 parts, all in one transaction.
 3. A request buys four packages at a time and begins none after 8 seconds. The answer tells the batch as it stands,
    and the same request goes on with the rest. Only the packages the wallet paid for in the review are bought.
+   The host answers 503 after 30 seconds. What the request began still goes on to its end, and the same request
+   sent again tells what came of it.
 4. Each package has one purchase, a row of `fulfillment_postage_label_operations`, whichever host or request came
    first. Every other order of the package gets a row of its own that waits for that one, so that no other label
    can be bought for it. Only who holds the claim of the purchase goes on with it.
