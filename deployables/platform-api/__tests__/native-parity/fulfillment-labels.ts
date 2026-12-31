@@ -605,7 +605,12 @@ export async function unfinished(bench: Bench) {
 
 const holds = "fulfillment_payment_dispute_holds";
 /** The buyer's bank disputes the payment of a shipment's order. */
-async function dispute({ databases }: Bench, n: number, state: "inquiry" | "open" | "won" | "lost", on: readonly Side[] = sides) {
+async function dispute(
+  { databases }: Bench,
+  n: number,
+  state: "inquiry" | "open" | "won" | "lost",
+  on: readonly Side[] = sides,
+) {
   for (const side of on)
     await insert(databases.on(side, context), holds, {
       provider_dispute_id: `parity-label-${n}`,
@@ -646,11 +651,9 @@ export async function disputed(bench: Bench) {
   const early = buy(bench, asked);
   await compare.same("a label for an order the bank asks about", 200, early);
   askedFor(bench, "a label for an order the bank asks about", all);
-  await everywhere(
-    bench,
-    `UPDATE ${holds} SET state = 'open', disputed_at = now() WHERE provider_dispute_id = $1`,
-    [`parity-label-${asked}`],
-  );
+  await everywhere(bench, `UPDATE ${holds} SET state = 'open', disputed_at = now() WHERE provider_dispute_id = $1`, [
+    `parity-label-${asked}`,
+  ]);
   await again(bench, "a label that was bought before the dispute", 200, early);
   const kept = await sold(bench);
   await dispute(bench, kept, "open");

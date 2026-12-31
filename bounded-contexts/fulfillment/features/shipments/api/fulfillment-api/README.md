@@ -1,15 +1,15 @@
 # Fulfillment API
 
 Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and twenty-six changes: ten of a
-shipment, two of the lists a seller picks from, three of a seller's label batches, two of where a channel's order
+comes back to a facility, and of what an operator asks about a seller, and twenty-eight changes: ten of a
+shipment, two of the lists a seller picks from, five of a seller's label batches, two of where a channel's order
 ships, three of the packages of a batch, three of how a seller ships, what an operator lets a seller do, and two
 of what a facility took in, under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all twenty-seven changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty-eight changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Three changes ask EasyPost: a shipment's label is bought or voided, and a review of labels for a channel's orders
