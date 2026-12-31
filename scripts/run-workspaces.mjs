@@ -73,6 +73,8 @@ function isWorkspaceEligibleForDurationHint(workspace, scriptName) {
   if (typeof workspace.packageJson.scripts?.[scriptName] !== "string") {
     return false;
   }
+  // The DB sweep selects by script alone, so it also runs suites outside the db profile.
+  if (scriptName === "test:db") return true;
 
   const testProfile = workspace.packageJson.chaseSets?.testProfile;
   return scriptName === "test" ? testProfile !== "db" : testProfile === "db";

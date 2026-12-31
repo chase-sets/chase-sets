@@ -10,7 +10,9 @@ use crate::{
     target::{Target, every_set, targets},
     tcgdex,
 };
-use chase_sets_catalog_bulk_review_jobs_runner::postgres::keep_aliases;
+use chase_sets_catalog_bulk_review_jobs_runner::postgres::{
+    FURTHER, Settings as Promotions, keep_aliases, pictures::Studio, promote,
+};
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
     Refusal,
     aliases::Alias,
@@ -30,7 +32,10 @@ use chase_sets_projection_runner::{
     postgres::{
         Handler,
         append::{Append, Context, Decided, now},
-        lane::{Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Record, run_lane_fenced},
+        lane::{
+            Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled, Record,
+            Unit as WorkUnit, UnitState, Units, run_lane_fenced,
+        },
     },
 };
 use serde_json::{Value, value::RawValue};
@@ -47,6 +52,9 @@ use tokio_postgres::{Row, types::FromSql};
 
 mod candidates;
 mod cards;
+mod listed;
+mod reapply;
+pub use listed::listed;
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);
@@ -137,6 +145,9 @@ const KEEP_UNIT: &str = "INSERT INTO catalog_scope_sync_state (
          last_completed_at = COALESCE(EXCLUDED.last_completed_at, catalog_scope_sync_state.last_completed_at),
          updated_at = EXCLUDED.updated_at";
 
+/// The setting that lets a provider send window be armed.
+pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
+
 /// What the worker is set up with.
 #[derive(Clone)]
 pub struct Settings {
@@ -146,16 +157,22 @@ pub struct Settings {
     works: bool,
     scryfall: Providers,
     tcgdex: Providers,
+    /// What brings promoted observations up to date.
+    promotions: Promotions,
 }
 
 impl Settings {
     /// Reads the variables the incumbent reads. A test names a `stand_in` on this machine that
     /// answers for every provider. An error names the one that cannot be read, which the
-    /// incumbent refuses too.
+    /// incumbent refuses too, or `WINDOWS` where a provider send window may be armed: nothing that is
+    /// asked here is counted against one, so the worker keeps the lane from the host there.
     pub fn read(
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
+        if variable(WINDOWS).is_some_and(|value| value != "false") {
+            return Err(WINDOWS);
+        }
         let below = |host| Providers::below(host, stand_in).ok_or("stand-in");
         Ok(Self {
             imports: Rollout::read(Work::Import, &variable)?,
@@ -163,7 +180,18 @@ impl Settings {
             works: rollout::may_work(&variable)?,
             scryfall: below(scryfall::HOST)?,
             tcgdex: below(tcgdex::HOST)?,
+            promotions: Promotions {
+                reapplies: Rollout::read(Work::Reapply, &variable)?,
+                ..Promotions::default()
+            },
         })
+    }
+
+    /// Has the lane make the pictures of cards. Without this, one whose picture has to be made stays
+    /// as it is.
+    pub fn with_pictures(mut self, studio: Arc<Studio>) -> Self {
+        self.promotions.pictures = Some(studio);
+        self
     }
 }
 
@@ -197,6 +225,14 @@ impl Lane for Imports {
     };
     const JOBS: Jobs = Jobs {
         channel: "catalog_source_observation_durable_job_events",
+        whole_first: true,
+        units: Some(Units {
+            table: reapply::WORK_UNITS,
+            kinds: reapply::KINDS,
+            workflow_limit: 1,
+            job_limit: 1,
+        }),
+        reconciled: reapply::KINDS,
         snapshot,
         ..Jobs::new(
             "catalog_source_observation_integration_durable_jobs",
@@ -205,13 +241,13 @@ impl Lane for Imports {
         )
     };
     const FAILED: &'static str = "Integration job failed.";
-    /// It writes no listing. It links references to Items, which puts none in a category, and only
-    /// that closes what a repricing reserves.
-    const TERMINALS: Option<&'static str> = None;
+    /// An Item that a reapply has join or leave a category closes what repricing requests have
+    /// reserved of it.
+    const TERMINALS: Option<&'static str> = Some(FURTHER[0]);
 
     /// `processIntegrationImportJobTurn`, and what its caller makes of its end.
     async fn run(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
-        let words = match self.turn(claim).await {
+        let words = match Box::pin(self.turn(claim)).await {
             Err(Halt::Fail(words)) => words,
             Err(Halt::Error(Error::Handler | Error::State)) => Self::FAILED.to_owned(),
             ended => return ended,
@@ -220,8 +256,40 @@ impl Lane for Imports {
         end_failed(claim, &stopped, &words, None).await
     }
 
+    /// `processIntegrationReapplyWorkUnit`
+    async fn unit(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
+        match Box::pin(promote(self, claim)).await {
+            // Here its job says whose the observation is.
+            Err(Halt::Error(Error::Handler | Error::State)) => reapply::failed(self, claim).await,
+            ended => ended,
+        }
+    }
+
+    async fn parent(&self, held: &mut Held<'_, '_>, _ended: UnitState) -> Result<Parent, Halt> {
+        reapply::parent(held).await
+    }
+
+    async fn reconcile(
+        &self,
+        handler: &mut Handler<'_>,
+        job: &Record,
+    ) -> Result<Reconciled, Error> {
+        reapply::reconcile(self, handler, job).await
+    }
+
+    fn unit_failed(&self, unit: &WorkUnit, message: &str) -> Option<Value> {
+        Some(reapply::lost(&unit.payload, message))
+    }
+
+    fn unit_stopped(&self, _job: &Record) -> &'static str {
+        reapply::FAILED
+    }
+
     async fn exhausted(&self, handler: &mut Handler<'_>, job: &Record) -> Result<(), Error> {
-        fail_linked(handler, job, job.result.as_ref(), &job.updated_at).await?;
+        // A scope is told of imports only.
+        if !reapply::KINDS.contains(&job.kind.as_str()) {
+            fail_linked(handler, job, job.result.as_ref(), &job.updated_at).await?;
+        }
         Ok(())
     }
 }
@@ -401,15 +469,18 @@ impl Imports {
         turn: &Turn<'_>,
         chosen: &Stored,
     ) -> Result<Outcome, Halt> {
-        let (observed, rows) = match turn.version.provider.as_str() {
-            "scryfall" => self.scryfall(claim, turn, chosen).await?,
+        let (observed, rows, missing) = match turn.version.provider.as_str() {
+            "scryfall" => {
+                let (observed, rows) = self.scryfall(claim, turn, chosen).await?;
+                (observed, rows, Vec::new())
+            }
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
             provider => {
                 let words = format!("Imports from '{provider}' are not served here.");
                 return Err(Halt::Fail(words));
             }
         };
-        if observed == 0 {
+        if observed == 0 && missing.is_empty() {
             let name = &turn.target.name;
             return Ok(Outcome {
                 status: "skipped",
@@ -421,10 +492,16 @@ impl Imports {
             true => None,
             false => candidates::persist(claim, turn, &rows).await?,
         };
+        // A set that lacks something is not finished, though what it has is recorded.
+        let status = match missing.is_empty() {
+            true => "imported",
+            false => "failed",
+        };
+        let reasons: Vec<_> = missing.into_iter().chain(reason).collect();
         Ok(Outcome {
-            status: "imported",
+            status,
             observed,
-            reason,
+            reason: (!reasons.is_empty()).then(|| reasons.join(" ")),
         })
     }
 
@@ -751,7 +828,9 @@ async fn histories(handler: &Handler<'_>, streams: &[String]) -> Result<Historie
     Ok(histories)
 }
 
-async fn versions(handler: &Handler<'_>, provider: &str) -> Result<Vec<Stored>, Halt> {
+/// The stored versions of a provider's profiles, or of every provider for an empty key. `Halt::Fail` says
+/// which cannot be read.
+pub async fn versions(handler: &Handler<'_>, provider: &str) -> Result<Vec<Stored>, Halt> {
     let mut versions = Vec::new();
     for row in handler.rows(PROFILES, &[&provider]).await? {
         let version = Version::read(Stated {
@@ -829,7 +908,7 @@ async fn end_failed(
 }
 
 /// The counts a scope keeps of an import: observed, imported, requested and failed.
-fn counted(result: Option<&Value>) -> [Option<i32>; 4] {
+pub fn counted(result: Option<&Value>) -> [Option<i32>; 4] {
     ["observed", "imported", "requested", "failed"].map(|member| {
         let count = result?.get(member)?.as_i64()?;
         i32::try_from(count).ok()
@@ -878,63 +957,78 @@ async fn keep_unit(
     let Some(row) = rows.first() else {
         return Ok(());
     };
-    let Some(Unit {
-        scope,
-        provider,
-        unit,
-        domain,
-        form,
-        language,
-        kind,
-        record,
-        name,
-        role,
-        requirement,
-        child,
-    }) = sync::unit(&at(row, 0)?, &Scope::read(&job.payload["scope"]))
-    else {
+    let Some(unit) = sync::unit(&at(row, 0)?, &Scope::read(&job.payload["scope"])) else {
         return Ok(());
     };
-    let state = if status == "completed" {
-        "settled"
-    } else {
-        "failed"
+    let stand = Stand {
+        state: if status == "completed" {
+            "settled"
+        } else {
+            "failed"
+        },
+        run,
+        job: Some(&job.id),
+        status,
+        counts: counted(counts),
+        error: job.error_message.as_deref(),
+        started: job.started_at.as_deref(),
+        completed: job.completed_at.as_deref(),
+        at: at_,
     };
-    let [observed, changed, requested, failed] = counted(counts);
+    keep(handler, &unit, &stand).await
+}
+
+/// How the import of a unit stands.
+pub struct Stand<'a> {
+    pub state: &'a str,
+    pub run: &'a str,
+    pub job: Option<&'a str>,
+    /// What the operator is told of it.
+    pub status: &'a str,
+    /// Those of `counted`.
+    pub counts: [Option<i32>; 4],
+    pub error: Option<&'a str>,
+    pub started: Option<&'a str>,
+    pub completed: Option<&'a str>,
+    pub at: &'a str,
+}
+
+/// `upsertCatalogScopeSyncUnitState`
+pub async fn keep(handler: &Handler<'_>, unit: &Unit, stand: &Stand<'_>) -> Result<(), Error> {
+    let [observed, changed, requested, failed] = &stand.counts;
     handler
         .run(
             KEEP_UNIT,
             &[
-                &scope,
-                &provider,
-                &unit,
-                &domain,
-                &form,
-                &language,
-                &kind,
-                &record,
-                &name,
-                &role,
-                &requirement,
-                &child,
-                &state,
-                &run,
-                &job.id,
-                &status,
-                &observed,
-                &changed,
-                &requested,
-                &failed,
-                &job.error_message,
-                &job.started_at,
-                &job.completed_at,
-                &at_,
+                &unit.scope,
+                &unit.provider,
+                &unit.unit,
+                &unit.domain,
+                &unit.form,
+                &unit.language,
+                &unit.kind,
+                &unit.record,
+                &unit.name,
+                &unit.role,
+                &unit.requirement,
+                &unit.child,
+                &stand.state,
+                &stand.run,
+                &stand.job,
+                &stand.status,
+                observed,
+                changed,
+                requested,
+                failed,
+                &stand.error,
+                &stand.started,
+                &stand.completed,
+                &stand.at,
             ],
         )
-        .await?;
-    Ok(())
+        .await
+        .map(drop)
 }
-
 /// `toSourceObservationIntegrationJobEventSnapshot`
 fn snapshot(job: &Record) -> Value {
     let status = match job.status {
@@ -964,6 +1058,18 @@ fn snapshot(job: &Record) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn does_not_start_where_a_send_window_may_be_armed() {
+        let read = |value: Option<&'static str>| {
+            let variable = |name: &str| value.filter(|_| name == WINDOWS).map(str::to_owned);
+            Settings::read(variable, None).err()
+        };
+        assert_eq!([read(None), read(Some("false"))], [None, None]);
+        for on in ["true", "", "1"] {
+            assert_eq!(read(Some(on)), Some(WINDOWS));
+        }
+    }
     use crate::candidates::plan::TOGETHER;
 
     #[test]

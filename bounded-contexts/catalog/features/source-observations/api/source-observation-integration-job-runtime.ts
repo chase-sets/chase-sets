@@ -334,6 +334,7 @@ export function createSourceObservationIntegrationJobRuntime({
     syncRunId?: string | null;
     reapplyProfileMode?: SourceObservationReapplyProfileMode | null;
     context: EventStoreContext;
+    assertMayStart?: () => Promise<void>;
   }): Promise<SourceObservationIntegrationJob> {
     const scope = normalizeIntegrationJobScope(input.scope);
     if (input.action === "import") {
@@ -388,6 +389,7 @@ export function createSourceObservationIntegrationJobRuntime({
     if (existingJob) {
       return existingJob;
     }
+    await input.assertMayStart?.();
 
     const jobId = createId("job");
     const unitObservationIds =

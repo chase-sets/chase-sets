@@ -2385,9 +2385,6 @@ importers:
         specifier: ^7.18.5
         version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
     devDependencies:
-      '@chase-sets/ordering':
-        specifier: workspace:*
-        version: link:../../bounded-contexts/ordering
       '@chase-sets/typescript-compiler-api':
         specifier: workspace:*
         version: link:../../packages/typescript-compiler-api

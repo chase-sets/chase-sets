@@ -1,42 +1,115 @@
 # Checkout API
 
-Ten reads of what an account buys and sells, under `/api/marketplace`, for the
+What is in a cart, how it is changed and whether it can be bought, what goes into a Sell List and out of it,
+three choices a buyer makes for a checkout, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read the same
-tables, so requests may be split between them. Nothing here writes or asks the payment provider.
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
+write the same tables, so requests may be split between them. Nothing here asks the payment provider.
 
 | Route | Handler |
 | --- | --- |
+| `GET /account/cart` | `cart.rs` |
+| `POST /account/cart/readiness` | `cart.rs`, `readiness.rs` |
+| `GET /guest/cart` | `cart.rs` |
+| `POST /guest/cart/readiness` | `cart.rs`, `readiness.rs` |
+| `POST /account/cart`, `/bulk`, `/commands` | `cart_commands.rs`, `cart_attempt.rs` |
+| `POST /account/cart/{lineId}/quantity`, `/fulfillment`, `/remove` | `cart_commands.rs`, `cart_attempt.rs` |
+| the same six under `/guest/cart` | `cart_commands.rs`, `cart_attempt.rs` |
+| `POST /guest/cart/merge-to-account` | `cart_merge.rs` |
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
+| `GET /account/sell-list/confirmations/{confirmationId}` | `list_confirmation.rs` |
 | `GET /account/checkout-payment-summaries/{paymentId}` | `payments.rs` |
+| `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
+| `POST /account/checkout-sessions/{sessionId}/shipping-option` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /guest/sell-list` | `sell_list.rs` |
+| `POST /account/sell-list`, `/commands`, `/{lineId}/remove` | `list_change.rs`, `list_lines.rs` |
+| the same three under `/guest/sell-list` | `list_change.rs`, `list_lines.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
+| `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
-The host relays the rest: every write, the carts, a Checkout Session itself, the review of a Sell List
-with its terms, its confirmations, and the lookup for support.
+The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
+how a checkout begins, where it is sent, what it comes to, its confirmation and its end, what a cart costs delivered, and the review of a Sell List with its terms, how it
+is confirmed and how a guest's becomes that of an account.
 
 ## Who may read what
 
-1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads what
-   its payment came to, what confirms it and its payment methods, and looks up only the command that
-   opened its own Checkout Session.
+1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads its cart,
+   what its payment came to, what confirms it and its payment methods, and looks up only the command that
+   opened its own Checkout Session. It changes no cart of an account, but for the lines it takes into the
+   cart of the account its own session is of.
 2. Everything is of the session's account. Another account's payment or session is not found. An Offer
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in
    `X-Checkout-Anonymous-Sell-List-Id`, and for a cart in `X-Checkout-Anonymous-Cart-Id`. Only an id
    that begins with `anon_` counts, so no account's list is read there. A list nobody names is empty.
-4. What confirms a payment with the provider is told only while the payment can be confirmed.
+4. A cart without an account is read by whoever knows its name, until an account claims it. Then only that
+   account reads it, with its own. An account also reads the one it names in
+   `X-Checkout-Anonymous-Cart-Id`, if nobody else has claimed it. Who has, is decided from the cart's own
+   events each time: `checkout_cart_claims` only says which to look at. A cart whose events cannot be read
+   shows nothing, and a cart of another is answered like one that is empty.
+5. A cart is changed by whoever reads it, with three differences. One that an account has claimed is
+   changed by that account alone, together with its own: under its own name it takes no more, which is 400.
+   An account adds to its own cart only. And 30 requests in ten minutes may add to carts without an account from one address, unless
+   the policy of rate limits says otherwise. The address is the first one of `X-Forwarded-For`, or that of
+   `CF-Connecting-IP` or `X-Real-IP`. Each process counts for itself.
+   A Sell List is changed by the account of the session, which is not a guest's, or under the name the caller
+   says. Adding to one without an account has the same limit, counted apart. Taking out has none.
+6. What confirms a payment with the provider is told only while the payment can be confirmed.
+7. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
+   `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
+
+## What a change stores
+
+1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
+   carries one command, or up to 250. Those that are refused store nothing, and the others go on.
+2. Every request but `merge-to-account` names an `attemptId`. What became of it is one event of a stream of
+   its own, `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
+   Sent again, to either host, it is answered from that event. With other details it is 409.
+3. A cart that changed meanwhile is read and decided again, three times in all. After that the attempt is
+   stored as refused, and is 409.
+4. The product, its words and its picture are the Catalog's. Those of a request are not read. A line
+   that is of the same product and is wanted in the same way counts up instead of being there twice.
+5. A cart without an account holds 50 lines. A line has at most 2,147,483,647 of its product.
+6. A cart whose events cannot be read is not changed, and its sender is told 500. The TypeScript API says 400
+   of an account's own cart, and refuses only the command of a claimed one.
+7. A guest's cart is taken into that of the account it signed in to, under `merge-to-account`: both are read
+   from their events, and what one gains and the other loses is one transaction. A line that is of a
+   Listing of the account stays where it is, and one the account has already is only taken out. Where a cart
+   changed meanwhile both are read again, four times in all. Whatever goes wrong is 500 `cart_merge_failed`
+   and is counted, and the buyer goes on with both carts. Nothing is stored then, unless it was the answer to
+   the commit that was lost. To ask again is safe either way: what was taken already is not there any more.
+8. A Sell List is a stream too, `checkout.sell-list-{owner}`, and rules 1 to 5 are its own as well, with these
+   differences. A request adds one line or takes out up to 250. What is refused is recorded in the attempt, and
+   is 400 `checkout_attempt_unresolved` where the request was about one line. So is a list that changed
+   meanwhile three times. With other details an attempt is 409 `checkout_attempt_conflict`.
+9. A line for an Offer takes the buyer, the quantity and the prices from Checkout's own tables. Whoever names
+   a Listing, a quantity, a price or a version must name the ones there are now, or nothing is added. The same
+   Offer added again takes its terms as they are now, in the line it has.
+10. Taking out a line its list does not have is no failure. A page that still shows it is cleared of it, and
+    that is the one row this host deletes.
+
+11. A choice for a checkout is one event of `checkout.session-{sessionId}`, a guest's as well. It is stored even
+    where it changes nothing, and what the checkout comes to has to be asked anew. It names no attempt: where
+    something else was stored meanwhile it is 400 `concurrency_conflict`, and nobody decides again for the buyer.
+    A checkout that was ordered or cancelled takes no choice, and one of an accepted Offer neither another
+    shipping option than `standard` nor the authenticity check.
 
 ## Settings
 
 `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The secret
 key and the webhook secrets stay with the TypeScript API.
+
+`CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
+whatever is not `0`, `false`, `no` or `off` closes. Then the three choices are 503 `checkout_closed` for whoever
+is signed in, before their body is read, and the refusal is logged with its route and the caller's role.
 
 ## Database access
 
@@ -47,10 +120,18 @@ The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its lo
 2. `checkout_sell_offer_pages`, `checkout_marketplace_seller_options`, `checkout_seller_accounts` and
    `checkout_buyer_offer_standing`.
 3. `checkout_session_pages`, `checkout_payment_summary_pages` and `checkout_payment_affordance_pages`.
-4. `event_projection_blocked_streams`, `event_projection_group_generations`,
+4. `checkout_cart_line_pages`, `checkout_cart_claims`, `checkout_catalog_items` and
+   `checkout_catalog_item_pictures`.
+5. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
    `event_subscription_checkpoints`.
+
+To make changes it needs besides:
+
+1. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
+2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
+3. `DELETE` on `checkout_sell_list_line_pages`.
 
 ## What it refuses and what it keeps
 
@@ -59,19 +140,55 @@ The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its lo
    cannot be read is `ambiguous`. The answer is never stored.
 2. A line for a selected Offer has the Offer's quantity, whatever the line was stored with.
 3. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
-   Checkout's. A Sell List waits for those it is made of alone. The TypeScript API waits for the same
+   Checkout's. A cart and a Sell List wait for those they are made of alone. The TypeScript API waits for the same
    ones, unless `Chase-Sets-Read-Target-Context` names another context: then it waits for that
    context's.
-4. Where writes apply the cart inside the request (`PROJECTION_INLINE_APPLY_ENABLED`), the TypeScript
-   API takes a cart event as seen once it is applied, before the checkpoint has passed it. This host
-   waits for the checkpoint, so it may wait longer and never answers from less.
-5. A time that is stored as `infinity` is 500. The TypeScript routes tell an empty text or none. Nothing
+4. Where writes apply the cart inside the request (`PROJECTION_INLINE_APPLY_ENABLED`), a cart event counts
+   as seen once it is applied, before the checkpoint has passed it. This host looks at the same record of
+   it whatever that setting is, as the TypeScript API does.
+5. What a cart comes to is judged anew from its lines and the Listings of the moment. The ids of a
+   judgement are hashes of all it was made from, so both hosts give the same cart the same ones, and a
+   checkout can tell that something has changed.
+6. What was judged is counted in `chase_sets_checkout_observability_events_total`, as the TypeScript API
+   does, without saying whose cart it was.
+7. A time that is stored as `infinity` is 500. The TypeScript routes tell an empty text or none. Nothing
    writes one.
+8. A Checkout Session is told from its page. While nothing has come of it, it is read from its events as
+   well, and they are told where they know of an order, a payment, an Offer or a cancellation that the page
+   does not. A session that is ordered and not paid is told with the quote its orders were made from.
+9. The cart of a session that nobody has ordered is judged again on every read, with what its buyer decided
+   before. If it is not the same any more, the answer is 400: `readiness_snapshot_stale`,
+   `split_group_handoff_stale` or `unresolved_fulfillment`. A cart its buyer had before signing in is part of
+   that, unless another account has claimed it since. That of a cancelled session is judged as well.
+10. Where an account is shown a guest's cart beside its own, a line whose only selected option lacks a name
+    is 500. The TypeScript route answers it without that name. Nothing writes one.
+11. A stored claim without an account, or with a snapshot that is `false`, `0` or an empty text, still closes
+    its cart here. Nothing writes one.
+12. A change is not applied to the cart's page inside the request, which the TypeScript API does where
+    `PROJECTION_INLINE_APPLY_ENABLED` is `true`. That is the best effort of
+    [ADR 0025](../../../../../../docs/adr/0025-write-path-inline-projection-apply.md): the worker applies
+    every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
+    can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
+    it on, measure there how long an addition takes until the cart shows it.
+13. A Sell List whose events cannot be read is not changed, and its sender is told 500. The TypeScript routes
+    say 400 of it, and name what they could not read.
+14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
+    allowed at that point, and has the hash it was stored with, if it has one. The TypeScript route says 400
+    of it.
+15. A checkout with an event nobody knows is 500 where it is shown. So is a choice for a checkout whose events
+    cannot be read, or that the database does not take. The TypeScript routes say 400 of each.
+16. A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API,
+    as the host's README says. It may then be counted by both. One that finds no connection is told to come
+    again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
+    a cart that could not be looked up may be told as closed.
 
 ## Proof
 
-`deployables/platform-api/__tests__/native-checkout-parity.test.ts` sends the same requests to the
-TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+`native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
+`native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts` and
+`native-checkout-session-parity.test.ts` in
+`deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
+front of a second one, on two copies of the same databases. They compare the status, headers and body of
+each answer, and what is stored. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

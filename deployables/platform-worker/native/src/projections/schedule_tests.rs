@@ -82,10 +82,13 @@ fn every_awaited_checkpoint_is_one_that_a_group_of_this_build_keeps() {
         "admin-blueprint",
         "admin-category",
         "admin-component",
+        "channel-sold",
+        "desired-state",
         "founders-window",
         "listing-photo",
         "listing-stock",
         "measure-publish",
+        "sold-quantity",
     ];
     assert_eq!(awaiting, expected);
     for kind in blueprint::EVENT_TYPES {

@@ -1,6 +1,6 @@
 use crate::{
-    CHECKPOINT, DELETE_SQL, REPLAY, STREAM_PREFIXES, Statement, Stop, UPSERT_SQL, replacement,
-    subscribed,
+    BATCH_SQL, CHECKPOINT, DELETE_SQL, REPLAY, STREAM_PREFIXES, Statement, Stop, UPSERT_SQL,
+    batches, replacement, subscribed,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -115,6 +115,29 @@ async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error
     handler.execute(&stmt, &refs).await.map(drop)
 }
 
+/// Writes the products of one run of `batches`: a single one with the incumbent's own
+/// statement, several with one statement that sends each column as a list.
+async fn write(handler: &mut Handler<'_>, upserts: &[Statement]) -> Result<(), Error> {
+    if let [only] = upserts {
+        return run(handler, only).await;
+    }
+    let mut columns: [Vec<Option<&str>>; UPSERT_PARAMS.len()] = Default::default();
+    for upsert in upserts {
+        if upsert.sql != UPSERT_SQL || upsert.values.len() != columns.len() {
+            return Err(Error::State);
+        }
+        for (column, value) in columns.iter_mut().zip(&upsert.values) {
+            column.push(value.as_deref());
+        }
+    }
+    let stmt = handler.prepare(BATCH_SQL).await?;
+    let [product, item, options, measure] = &columns;
+    handler
+        .execute(&stmt, &[product, item, options, measure])
+        .await
+        .map(drop)
+}
+
 struct Measures;
 impl Projection for Measures {
     const REPLAY: Replay = REPLAY;
@@ -148,8 +171,10 @@ impl Projection for Measures {
             None => return Err(Error::State),
         }
         .map_err(stopped)?;
-        for statement in &statements {
-            run(handler, statement).await?;
+        let (delete, upserts) = statements.split_first().ok_or(Error::State)?;
+        run(handler, delete).await?;
+        for several in batches(upserts) {
+            write(handler, several).await?;
         }
         Ok(())
     }

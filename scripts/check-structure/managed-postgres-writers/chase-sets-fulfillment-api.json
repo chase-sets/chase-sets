@@ -15,7 +15,7 @@
     "src/incumbent_tests.rs": "854ad8fbb9261306149ebbd608fd59cd525cbc7ed914acc50cbe8f523d244e8b",
     "src/intake.rs": "e4acf647222c3a570814bef1be6f3f0d761b2640460bc139185151c57e86bbd2",
     "src/lib.rs": "ade68ce378fe0d01f75158178f1af7615eac5c620d03927249de02e003ff7c5d",
-    "src/operator.rs": "da49e70ffb11c33a89e4819411403794066ca1c8cb4d772937cf5c14e91eafbf",
+    "src/operator.rs": "276d8d7f4d7e8d5bb998665cee8e05f010ecbee0522e4a18fb097cab9a419f70",
     "src/package.rs": "b0f5852ea0e8d6ebc65b2c43672cab973ae5a7589424780805f8644b9fd23b2d",
     "src/packages.rs": "7b5e2f32c48ffe5d3e557b2bbde43f509e5e187ed42809b6a1b1fee25428c717",
     "src/packing.rs": "5dc63b1ec78e7acd0de7e8ca3df83d1938e7226b355dcebb8ae49354bfb8140b",
@@ -26,7 +26,7 @@
     "src/preferences.rs": "78a6b57c23cc1abf33a759ab214c50351da32bc359348d22879cc5fec3890c59",
     "src/recovery.rs": "3be00c8a276f1b3bb3d7a42dccac5b357b52a2f0dd599004072e9992335b17f6",
     "src/returns.rs": "7fc1c45feb5156a31d3b06ad5d57f104589ff4cb919b99830fd05c7927975f80",
-    "src/routes.rs": "8b7c57f416a599a193b7035bf375c299cf6040f313fadb7fbe80187d11230302",
+    "src/routes.rs": "7a5a1d483c42b134427f665ce3868b2a0df839ce88fd871066ea38eb20ee0626",
     "src/setup.rs": "64a4af5818990595995fc9498714d16c653bafd454b22197d2838e959c1a3681",
     "src/shipments.rs": "e14717bd8c5829c1b98e0dc257481de80314869f0608a85fa893c4f2889e8f22",
     "src/unshipped.rs": "3f307e9b1adc9ddec4d110d6ce358d024a2714ca9b7215c2848411f95c09c331"

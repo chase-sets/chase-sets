@@ -189,13 +189,14 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["what one customer answered", 403, at(`/privacy/responses/${invitation(1)}`, operator)],
-    ["what was done to answers", 403, at("/privacy/audit?limit=ten", operator)],
+    ["what one customer answered", 200, at(`/privacy/responses/${invitation(1)}`, operator)],
+    ["what one customer answered, for a seller", 403, at(`/privacy/responses/${invitation(1)}`, "owner")],
+    ["what was done to answers", 400, at("/privacy/audit?limit=ten", operator)],
     ["what was done to answers, without a caller", 401, at("/privacy/audit", "nobody")],
-    ["a redaction", 403, at(`/privacy/responses/${invitation(1)}/redactions`, operator, post)],
-    ["a hold", 403, at(`/privacy/responses/${invitation(1)}/holds`, operator, post)],
-    ["the end of a hold", 403, at(`/privacy/responses/${invitation(1)}/holds/one/release`, operator, post)],
-    ["a run of the retention", 403, at("/privacy/retention/runs", operator, post)],
+    ["a redaction", 400, at(`/privacy/responses/${invitation(1)}/redactions`, operator, post)],
+    ["a hold", 400, at(`/privacy/responses/${invitation(1)}/holds`, operator, post)],
+    ["the end of a hold", 400, at(`/privacy/responses/${invitation(1)}/holds/one/release`, operator, post)],
+    ["a run of the retention", 400, at("/privacy/retention/runs", operator, post)],
     ["a change of a case that nobody knows", 404, at(`/cases/${caseId(999)}/close`, operator, post)],
     ["a path with a slash at its end", 404, at(`${toWatch}/`, operator)],
     ["the dashboard with a slash at its end", 404, at("/", operator)],

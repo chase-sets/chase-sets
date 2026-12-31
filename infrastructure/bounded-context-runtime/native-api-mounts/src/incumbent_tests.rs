@@ -12,6 +12,7 @@ const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts"
 const RATE_LIMIT_POLICY: &str = include_str!(
     "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts"
 );
+const PRODUCTS: &str = include_str!("../../../../contracts/product-selection/index.ts");
 const INSTANT: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
 const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
 const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
@@ -68,6 +69,23 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x717d_c838_f922_b84c,
+        ),
+        // `product_selection`
+        (
+            part(
+                PRODUCTS,
+                "export function getOrderedProductSelectionDimensions(",
+                "\n/** Whether a dimension is in play",
+            ),
+            0xdcfc_36cf_1dd4_908c,
+        ),
+        (
+            part(
+                PRODUCTS,
+                "export function productSelectionEntriesToRecord(",
+                "\n/** Ready-to-render field description",
+            ),
+            0xb27a_680d_f285_f4cf,
         ),
         // `Acting::is_platform_admin`
         (
@@ -243,12 +261,17 @@ fn the_typescript_is_the_one_this_follows() {
             0x964a_d46f_5fea_82f2,
         ),
         (
+            // `keptKey`: here every key is kept as its digest.
+            part(RATE_LIMIT, "const MAX_KEPT_KEY_LENGTH =", "\n}\n"),
+            0x8c9b_4929_f703_907d,
+        ),
+        (
             part(
                 RATE_LIMIT,
                 "function normalizedBucketKey(",
                 "\nexport function createInMemoryRateLimiter(",
             ),
-            0xf4c1_fbbd_b759_f185,
+            0xd34a_c4dc_888f_c11f,
         ),
         (
             part(

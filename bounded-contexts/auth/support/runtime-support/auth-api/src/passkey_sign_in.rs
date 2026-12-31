@@ -181,6 +181,7 @@ pub async fn sign_in(
         evidence: Evidence {
             user: &passkey.user,
             since: asked["since"].as_str(),
+            selection: None,
         },
         method: "passkey",
         account: body["accountId"].as_str(),
