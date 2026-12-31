@@ -2033,6 +2033,7 @@ jobs:
           STRIPE_CONNECT_WEBHOOK_SECRET: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}
           STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
+          SMOKE_SELLER_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2051,6 +2052,24 @@ jobs:
           PLATFORM_API_BASE_URL="https://${marketplace_domain}" \
             PLATFORM_AUTH_BASE_URL="https://${marketplace_domain}" \
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
+
+      # Only the host that answers a request logs it. The smoke's seller is the one who sets an open order limit here.
+      - name: Say which API host answered the staging seller changes
+        if: env.SHOULD_DEPLOY != 'false'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          answered() {
+            kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
+              -c "$1" --since=15m --tail=-1 |
+              { grep -F 'http.request.completed' || true; } |
+              { grep -F '/api/marketplace/account/order-capacity' || true; } |
+              { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
+          }
+          native="$(answered platform-api-native)"
+          typescript="$(answered platform-api)"
+          echo "Changes of the open order limit in the last 15 minutes: $native answered by the native host, $typescript by the TypeScript API." |
+            tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
