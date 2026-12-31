@@ -215,6 +215,76 @@ export async function previews(bench: Bench) {
   await compare.same("as many lines as there may be", 200, post(bench, previewPath, body(1, lines(250))));
 }
 
+/** What cannot be read for one line stops that line alone, and the buyer is not told what the failure said. */
+export async function unchecked(bench: Bench) {
+  const { compare, databases, native } = bench;
+  const says = "We couldn't check this item right now. Try again shortly.";
+  const looked = async (name: string, lines: readonly Line[], ready: number) => {
+    for (const door of ["front", "back"] as const) {
+      const told = (await compare.same(name, 200, post(bench, previewPath, body(1, lines)), { door })).native;
+      if (told.status !== 200) continue;
+      const { readyLineKeys, unavailableLines } = told.json<Preview>();
+      must(bench, name, readyLineKeys.length, ready);
+      const reasons = new Set(unavailableLines.map(({ reason }) => reason));
+      must(bench, `what is said of ${name}`, [...reasons].join(), says);
+    }
+  };
+  const beside = [locked("plain"), open("another")];
+  const unread = locked("many", 1, 1, { lockedListingId: "lst\0" });
+  await looked("a listing the database refuses", [...beside, unread], 2);
+  await looked("a product the database refuses", [open("many", 1, { productId: "p\0" }), ...beside], 2);
+  for (const [name, option] of [
+    ["an option that is nothing", null],
+    ["an option without a name", { dimensionId: null, optionId: "x" }],
+    ["an option that is a text", "x"],
+    ["an option that is a number", { dimensionId: "d", optionId: 1 }],
+  ] as const)
+    await looked(name, [open("many", 1, { selectedOptions: [option] }), ...beside], 2);
+  await looked("nothing but what cannot be read", [unread], 0);
+  await refused(bench, "one that cannot be read, confirmed", post(bench, confirmPath, body(150, [unread])), nothing);
+  const gone = async (table: string, during: () => Promise<void>) => {
+    await everywhere(bench, `ALTER TABLE ${table} RENAME TO parity_gone`);
+    try {
+      await during();
+    } finally {
+      await everywhere(bench, `ALTER TABLE parity_gone RENAME TO ${table}`);
+    }
+  };
+  // It is read only for a listing with a limit.
+  await gone("ordering_listing_purchase_limit_claims", () =>
+    looked("one whose limit cannot be read", [...beside, locked("perDay")], 2),
+  );
+  await gone("ordering_market_listing_inputs", () => looked("no listing can be read", [...beside, unread], 0));
+
+  // A connection that ends is replaced once. The other lines are read over the new one.
+  const own = databases.on("native", context);
+  await own.query("CREATE SEQUENCE parity_reads");
+  await own.query(`CREATE FUNCTION parity_ends() RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER AS $$
+    SELECT CASE WHEN nextval('parity_reads') = ANY(string_to_array(obj_description('parity_reads'::regclass), ',')::bigint[])
+      THEN pg_terminate_backend(pg_backend_pid()) ELSE true END $$`);
+  await own.query("ALTER TABLE ordering_account_pages RENAME TO parity_gone");
+  await own.query("CREATE VIEW ordering_account_pages AS SELECT * FROM parity_gone WHERE parity_ends()");
+  await own.query("GRANT SELECT ON ordering_account_pages TO platform_api_native");
+  const ending = async (reads: string) => {
+    await own.query("SELECT setval('parity_reads', 1, false)");
+    await own.query(`COMMENT ON SEQUENCE parity_reads IS '${reads}'`);
+  };
+  const asked = post(bench, previewPath, body(1, beside));
+  await ending("1");
+  const again = await compare.alone("a connection that ends", "native", asked, "back", 200);
+  must(bench, "a connection that ends", again.json<Preview>().readyLineKeys.length, 2);
+  await ending("1,2");
+  await compare.alone("two connections that end", "native", asked, "back", 500);
+  await own.query("DROP VIEW ordering_account_pages");
+  await own.query("ALTER TABLE parity_gone RENAME TO ordering_account_pages");
+  await own.query("DROP FUNCTION parity_ends()");
+  await own.query("DROP SEQUENCE parity_reads");
+
+  const said = native().log().split("A checkout line could not be checked.").length - 1;
+  compare.note("the log", said > 0 ? null : "does not say why a line was left out");
+  await compare.same("all of them again", 200, post(bench, previewPath, body(1, [...beside, locked("perDay")])));
+}
+
 /** What there is of an order that is confirmed for the first time. */
 async function made(bench: Bench, name: string, asked: Line, number: number, caller: CallerName = "owner") {
   const { native } = await bench.compare.same(name, 201, post(bench, confirmPath, asked, caller));
@@ -256,6 +326,7 @@ export async function confirms(bench: Bench) {
     [117, "too many ways", [open("wide", 5), locked("plain")], 2],
     [118, "too many ways in few parcels", [open("wide", 6)], 2, { optimizationGoal: "fewest-shipments" }],
     [119, "one that makes a large event", [locked("bulky")], 1],
+    [122, "one beside one that cannot be read", [locked("plain"), locked("many", 1, 1, { lockedListingId: "\0" })], 1],
     [120, "one without an id", [locked("plain")], 1, { checkoutSessionId: "" }],
     [121, "one with a long id", [locked("plain")], 1, { checkoutSessionId: "\u00e9".repeat(300) }],
   ] as const satisfies readonly (readonly [number, string, readonly Line[], number, Line?, CallerName?])[]) {
