@@ -291,10 +291,12 @@ export async function handledEvents(bench: Bench) {
     await compare.same(`a cart without ${name}`, 200, after(readiness, { checkout: ended }));
   }
 
-  // The native host has no address of Marketplace's database for Checkout, so it cannot look there.
   const abroad = await fresh.append(bench, "marketplace", "marketplace.parity-noted", ["marketplace.parity.noted"]);
-  const there = after(readiness, { marketplace: abroad });
-  await compare.alone("an event of another context", "typescript", there, "front", 200);
+  await compare.same("an event of another context", 200, after(readiness, { marketplace: abroad }));
+  // The native host has no address of Settlement's database for Checkout, so it cannot look there.
+  const paid = await fresh.append(bench, "settlement", "settlement.parity-noted", ["settlement.parity.noted"]);
+  const there = after(readiness, { settlement: paid });
+  await compare.alone("an event of a context only one can ask", "typescript", there, "front", 200);
   await compare.alone("an event of a context it cannot ask", "native", there, "front", 503);
 
   // More events than one look takes in.
@@ -324,6 +326,7 @@ export async function handledEvents(bench: Bench) {
   await compare.same("the setting off again", 503, after(readiness, { checkout: many }));
   await fresh.applied(bench, "checkout", "checkout", many, own);
   await fresh.applied(bench, "checkout", "marketplace", abroad, follows.marketplace);
+  await fresh.applied(bench, "checkout", "settlement", paid, follows.settlement);
 }
 
 /** What the native host logs about the wait of the one read `ask` sends. */
@@ -345,8 +348,8 @@ export async function relayed(bench: Bench) {
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
     ["a list that is confirmed", 401, at(`${list}/confirm`, "nobody", post)],
-    ["a session that is opened", 401, at("/account/checkout-sessions", "nobody", post)],
-    ["what a cart costs delivered", 401, at(`${cartPath}/delivered-quote`, "nobody")],
+    ["where a session is sent", 401, at("/account/checkout-sessions/chk_1/shipping-address", "nobody", post)],
+    ["a session that is confirmed", 401, at("/account/checkout-sessions/chk_1/confirm", "nobody", post)],
     ["a path with a slash at its end", 404, at(`${methods}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at("/account/checkout-payment-summaries/no%2Dpayment", "owner")],

@@ -25,7 +25,7 @@ import { policyDocumentStreamId } from "./policy-document-stream";
 
 export type ReplacePolicyDocumentParams<Value> = Omit<CreatePolicyDocumentParams<Value>, "documentId"> &
   Readonly<{
-    /** The document in force that ends where the new one starts, or null when none is in force. */
+    /** The document in force that ends where the new one starts, or earlier if it already does. Null when none is. */
     replacesDocumentId: string | null;
     /** Another document of the same policy that changes with it, at the version the caller read. */
     alsoRevises?: Readonly<{
@@ -84,6 +84,8 @@ export async function replacePolicyDocument<Value>(
       `The new policy must start after the one it replaces, which started at ${replaced.effectiveFrom}.`,
     );
   }
+  // One that already ends by then keeps its end: a later one would cover what is scheduled in between.
+  const endsReplaced = replaced && overlaps(replaced, { effectiveFrom: created.effectiveFrom, effectiveUntil: null });
   if (created.status === "active") {
     assertNoOverlap(
       definition.policyKey,
@@ -119,7 +121,7 @@ export async function replacePolicyDocument<Value>(
         input(
           window.documentId,
           window.streamVersion,
-          window === replaced
+          window === replaced && endsReplaced
             ? buildRevisePolicyDocumentCommand(definition, {
                 value: definition.decodeValue(window.value as JsonValue),
                 status: "active",
