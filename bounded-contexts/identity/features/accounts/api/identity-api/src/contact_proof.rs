@@ -91,15 +91,14 @@ mod tests {
         });
         let person = json!({
             "userId": "usr_1", "displayName": "A", "givenName": "A", "familyName": "B",
-            "primaryContactMethod": first,
+            "primaryEmail": "a@example.test", "primaryContactMethod": first,
         });
         recorded("created", person, by, "at-1")
     }
 
     fn confirmed(contact: &str, by: &str, at: &str) -> Recorded {
-        let payload = json!({
-            "userId": "usr_1", "contactMethodId": contact, "verifiedAt": "2020-01-01T00:00:00.000Z",
-        });
+        let payload =
+            json!({ "contactMethodId": contact, "verifiedAt": "2020-01-01T00:00:00.000Z" });
         recorded("contact-method-verified", payload, by, at)
     }
 
