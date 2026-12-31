@@ -1179,6 +1179,7 @@ const REFUSALS: string[] = [
   "This price needs a currency. Put a code such as USD in the file's Currency column.",
   "This printing isn'...'t stocked.",
   "We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00.",
+  "We couldn'...'s details from TCGplayer yet, so it isn't stocked. We keep trying.",
   "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
   "You chose to ignore this item, so it isn't stocked.",
   "acquisitionCostAmount and acquisitionCostCurrencyCode must be supplied together.",
