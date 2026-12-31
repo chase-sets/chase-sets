@@ -114,17 +114,25 @@ async function picture(db: PgTransactionalPool): Promise<Picture> {
   return parts;
 }
 
+/** A row that is there twice counts as two. */
+function numbered(rows: readonly string[]): string[] {
+  const times = new Map<string, number>();
+  return rows.map((row) => {
+    times.set(row, (times.get(row) ?? 0) + 1);
+    return times.get(row) === 1 ? row : `${row} (${times.get(row)})`;
+  });
+}
+
 /** Names what differs instead of printing two databases. */
 function differences(left: Picture, right: Picture): string[] {
   const all = new Set([...Object.keys(left), ...Object.keys(right)]);
   return [...all].flatMap((part) => {
-    const [one, other] = [left[part], right[part]];
-    if (!one || !other) return [`${part}: only one has it`];
+    if (!left[part] || !right[part]) return [`${part}: only one has it`];
+    const [one, other] = [numbered(left[part]), numbered(right[part])];
     const [first, second] = [new Set(one), new Set(other)];
     return [
       ...one.filter((row) => !second.has(row)).map((row) => `${part} -${row.slice(0, 400)}`),
       ...other.filter((row) => !first.has(row)).map((row) => `${part} +${row.slice(0, 400)}`),
-      ...(one.length === other.length ? [] : [`${part}: ${one.length} and ${other.length}`]),
     ];
   });
 }
@@ -576,7 +584,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       const side = await empty();
       const url = (name: string) => addressOf(side.database(name));
       const cwd = join(older!, "deployables/platform-api");
-      const child = spawn("npx", ["tsx", "--env-file=.env.example", "src/bootstrap.ts"], {
+      const child = spawn("npx", ["--no-install", "tsx", "--env-file=.env.example", "src/bootstrap.ts"], {
         cwd,
         stdio: ["ignore", "pipe", "pipe"],
         env: {
@@ -619,17 +627,27 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         const events = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM event_store_events");
         rows += events.rows[0]!.count;
       }
-      console.log(`${missing.length} migrations are missing, and ${rows} events are there.`);
       expect(missing.length).toBeGreaterThan(0);
       expect(rows).toBeGreaterThan(0);
 
-      await typescript(left);
       const typescriptOnly = steps.filter(({ id }) => missing.some((it) => it.id === id));
+      console.log(
+        `${missing.length} migrations are missing, ${typescriptOnly.length} of them for TypeScript, and ${rows} events are there.`,
+      );
+
+      await typescript(left);
       if (typescriptOnly.length > 0) {
         const refused = await native(right);
         expect(refused.code).toBe(1);
         for (const { id } of typescriptOnly) expect(refused.output).toContain(id);
         await same(right, await empty(names, before));
+        for (const pool of Object.values(right.pools))
+          expect((await pool.query(`SELECT to_regclass('${own}') AS made`)).rows).toEqual([{ made: null }]);
+        // The native bootstrap does those that need no TypeScript in a copy of their own.
+        const others = names.filter((name) => !typescriptOnly.some((it) => it.name === name));
+        const alone = await empty(others, before);
+        succeeded(await native(alone));
+        await same(left, alone, others);
         await typescript(right);
       }
       succeeded(await native(right));

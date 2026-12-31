@@ -63,4 +63,5 @@ unless the `PLATFORM_API_NATIVE_PARITY_*` variables name such a server and the e
 
 With `PLATFORM_API_NATIVE_PARITY_OLDER` naming a directory where an older commit is checked out and installed, it also lets
 that commit's own bootstrap make and seed the databases, and brings two copies of them to the present schema, one with each
-bootstrap. The seeds are those for a developer's machine, so tables that no seed fills are compared empty.
+bootstrap. A database that needs TypeScript on the way is brought forward by TypeScript alone. The seeds are those for a
+developer's machine, so tables that no seed fills are compared empty, and a time is only compared as being there.
