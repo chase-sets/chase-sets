@@ -128,7 +128,6 @@ const appBindings = {
     discovery: ["createDiscoveryUcpHandlers", "createDiscoveryPublicListingLookup"],
     checkout: ["createMountedCheckoutUcpHandlers", "createCheckoutUcpOrderFactsReader"],
     ordering: ["createMountedOrderingApiBindings"],
-    payments: ["createPaymentsUcpPublicHandoff"],
     auth: ["readAuthUcpOAuthServices", "createUcpOAuthRoutes"],
     identity: ["readIdentityMountedAgentAuthorizations"],
   },
