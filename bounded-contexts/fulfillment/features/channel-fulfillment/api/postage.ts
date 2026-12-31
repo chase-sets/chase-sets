@@ -3558,11 +3558,13 @@ export function createChannelPostage(deps: Deps) {
       const confirmations = new Map<string, ReturnType<typeof readConfirmation>>();
       const counts = { finished: 0, waiting: 0, left: 0 };
       await mapLimit(open, concurrency, async (operation) => {
-        const followed = await followPurchase(operation, confirmations).catch((error: unknown): PurchaseFollowUp => ({
-          state: "left",
-          problem: "error",
-          detail: error instanceof Error ? error.name : "unknown",
-        }));
+        const followed = await followPurchase(operation, confirmations).catch(
+          (error: unknown): PurchaseFollowUp => ({
+            state: "left",
+            problem: "error",
+            detail: error instanceof Error ? error.name : "unknown",
+          }),
+        );
         counts[followed.state] += 1;
         if (followed.problem)
           problems.push({
