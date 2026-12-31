@@ -225,7 +225,8 @@ async function summaries(db: PgQueryable) {
   return (
     await db.query(
       `SELECT payment_id,buyer_account_id,order_ids,amount,currency_code,processor_client_secret,status,
-        created_at::text AS created_at,updated_at::text AS updated_at,last_stream_version FROM checkout_payment_summary_pages ORDER BY payment_id`,
+        created_at::text AS created_at,updated_at::text AS updated_at,last_stream_version,
+        marketplace_checkout_fee_amount FROM checkout_payment_summary_pages ORDER BY payment_id`,
     )
   ).rows;
 }
@@ -403,13 +404,18 @@ it.skipIf(!config)(
         // falsy refund amounts that write nothing (an applicable refund is
         // scenario r); a status for a payment never created; and a
         // re-creation that resets the status at a later stream version.
-        await created("pay_a", { buyerAccountId: 42, amount: 15.5, processorClientSecret: null });
+        await created("pay_a", {
+          buyerAccountId: 42,
+          amount: 15.5,
+          processorClientSecret: null,
+          marketplaceCheckoutFeeAmount: "0.62",
+        });
         await status("pay_a", "captured", { capturedAt: "2026-12-02T00:00:00.123456+05:30" });
         await created("pay_b", { orderIds: { first: "ord_1", n: 1.0 } });
         await status("pay_b", "refunded", { refundedAt: "2026-12-03T00:00:00Z", refundedAmount: 0 });
-        await created("pay_c", { orderIds: "ord_9" });
+        await created("pay_c", { orderIds: "ord_9", marketplaceCheckoutFeeAmount: null });
         await status("pay_c", "disputed", { failedAt: null, refundedAt: "2026-12-04T00:00:00Z" });
-        await created("pay_d", { orderIds: [] });
+        await created("pay_d", { orderIds: [], marketplaceCheckoutFeeAmount: "0.00" });
         await status("pay_d", "failed", { failedAt: "" });
         await status("pay_d", "cancelled", { cancelledAt: 0 });
         await status("pay_d", "refunded", { refundedAt: "2026-12-05T00:00:00Z", refundedAmount: "" });
@@ -440,6 +446,13 @@ it.skipIf(!config)(
         // `??` takes the false capturedAt over the later cancelledAt, so nothing is written.
         expect(rows.get("pay_d")).toMatchObject({ status: "pending-confirmation", last_stream_version: 1 });
         expect(rows.get("pay_e")).toMatchObject({ amount: "21.00", status: "pending-confirmation" });
+        // The fee of a creation, also after a later status; none told, null and nothing.
+        expect(["pay_a", "pay_b", "pay_c", "pay_d"].map((id) => rows.get(id)?.marketplace_checkout_fee_amount)).toEqual([
+          "0.62",
+          null,
+          null,
+          "0.00",
+        ]);
         // Read on both sides, but its stream version 1 is not past the creation's.
         expect(rows.get("pay_x")).toMatchObject({ status: "pending-confirmation" });
         expect((await ledger(native)).map((l) => l.stream_id)).toContain("ordering.order-ord_1");
