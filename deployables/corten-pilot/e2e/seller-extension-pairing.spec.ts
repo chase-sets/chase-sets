@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { withLocalMarketplace } from "./support/local-marketplace";
+import { press } from "./support/press";
 import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // One-click extension pairing on a TCGplayer connection's page: the seller presses Pair this
@@ -16,7 +17,9 @@ const pairRequest = { type: "pair-pending-request", connectionId: "cards" };
 
 function pairingApi() {
   const requests: string[] = [];
+  const unpairs: string[] = [];
   let state: "unpaired" | "code" | "paired" = "unpaired";
+  let movedElsewhere = false;
   const json = (res: ServerResponse, body: unknown, status = 200) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
@@ -61,10 +64,19 @@ function pairingApi() {
         lastSeenAt: null,
         grantorActive: state === "paired" ? true : undefined,
       });
-    if (url.pathname === connection + "/connector-pairing/code" && req.method === "POST") {
+    const sent = async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
-      requests.push(Buffer.concat(chunks).toString("utf8"));
+      return Buffer.concat(chunks).toString("utf8");
+    };
+    if (url.pathname === connection + "/connector-pairing/unpair" && req.method === "POST") {
+      unpairs.push(await sent());
+      if (movedElsewhere) return json(res, { error: "conflict" }, 409);
+      state = "unpaired";
+      return json(res, { state });
+    }
+    if (url.pathname === connection + "/connector-pairing/code" && req.method === "POST") {
+      requests.push(await sent());
       state = "code";
       // The code is the extension's to find through the seller's sign-in; the page must never show it.
       return json(res, {
@@ -79,6 +91,11 @@ function pairingApi() {
   return {
     server: createServer((req, res) => void respond(req, res)),
     requests,
+    unpairs,
+    /** Another browser was paired after the page was drawn. */
+    moveElsewhere: () => {
+      movedElsewhere = true;
+    },
     /** The extension finished the request, as its authorize step tells Channels. */
     pair: () => {
       state = "paired";
@@ -236,8 +253,90 @@ test("seller without the extension in this browser sees what to do next @marketp
   });
 });
 
+const moveButton = (page: Page) => page.getByRole("button", { name: "Move to another browser" });
+const question = (page: Page) => page.getByRole("dialog", { name: "Unpair the extension?" });
+const fits = (page: Page) => page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth);
+
+/** Unpairs from the page after its question, with or without a script. */
+async function moveBrowser(page: Page, origin: string, api: ReturnType<typeof pairingApi>) {
+  await press(moveButton(page));
+  await expect(question(page)).toBeVisible();
+  await expect(question(page).getByText("could also sell here", { exact: false })).toBeVisible();
+  // Cancel changes nothing.
+  await press(question(page).getByRole("button", { name: "Cancel" }));
+  await expect(question(page)).toBeHidden();
+  expect(api.unpairs).toEqual([]);
+  await press(moveButton(page));
+  await press(question(page).getByRole("button", { name: "Unpair" }));
+  await expect(page).toHaveURL(origin + "/account/channels/cards#extension-pairing");
+  await expect(page.getByText("Until a browser is paired", { exact: false })).toBeVisible();
+  await expect(moveButton(page)).toHaveCount(0);
+  expect(api.unpairs).toEqual(['{"pairingId":"pair_1","revision":1}']);
+}
+
+for (const colorScheme of ["light", "dark"] as const)
+  test(`seller moves the extension to another browser (${colorScheme}) @marketplace-seller @browser-e2e-seed`, async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, local);
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    const api = pairingApi();
+    api.pair();
+    const asked = await stubExtensions(page, { [sellerExtension]: { outcome: "paired" } }, () => api.pair());
+    await withLocalMarketplace(page, api.server, async (origin) => {
+      const picture = (name: string) =>
+        page.screenshot({
+          path: test.info().outputPath(`extension-${name}-${colorScheme}-${page.viewportSize()?.width}.png`),
+          fullPage: name === "unpaired",
+        });
+      await page.goto(origin + "/account/channels/cards");
+      await page.locator("#extension-pairing").scrollIntoViewIfNeeded();
+      await picture("paired");
+      await moveButton(page).click();
+      await expect(question(page)).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await picture("question");
+      await page.keyboard.press("Escape");
+      await moveBrowser(page, origin, api);
+      await page.getByText("How pairing works").click();
+      expect(await fits(page)).toBe(true);
+      await picture("unpaired");
+      // The browser that opens the page now can pair at once.
+      expect(asked).toEqual([]);
+      await pairButton(page).click();
+      await expect(page.getByText("Your extension is paired.")).toBeVisible();
+      await expect(moveButton(page)).toBeVisible();
+    });
+  });
+
+test("seller is told when another browser was paired meanwhile, and nothing is unpaired @marketplace-seller @browser-e2e-seed", async ({
+  page,
+}) => {
+  test.skip(!onCortenMarketplace || onDeployedMarketplace, local);
+  const api = pairingApi();
+  api.pair();
+  await withLocalMarketplace(page, api.server, async (origin) => {
+    await page.goto(origin + "/account/channels/cards");
+    api.moveElsewhere();
+    await moveButton(page).click();
+    await question(page).getByRole("button", { name: "Unpair" }).click();
+    await expect(page.getByRole("alert")).toContainText("so nothing was unpaired.");
+    await expect(page.getByText("Your extension is paired.")).toBeVisible();
+  });
+});
+
 test.describe("without a script", () => {
   test.use({ javaScriptEnabled: false });
+  test("seller moves the extension with a plain form post @marketplace-seller @browser-e2e-seed", async ({ page }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, local);
+    const api = pairingApi();
+    api.pair();
+    await withLocalMarketplace(page, api.server, async (origin) => {
+      await page.goto(origin + "/account/channels/cards");
+      await moveBrowser(page, origin, api);
+      await expect(pairButton(page)).toBeVisible();
+    });
+  });
   test("seller starts pairing with a plain form post and checks it the same way @marketplace-seller @browser-e2e-seed", async ({
     page,
   }) => {
