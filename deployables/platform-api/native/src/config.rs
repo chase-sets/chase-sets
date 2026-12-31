@@ -69,6 +69,7 @@ const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
 const ASKING_STRIPE: &[&[(Method, &str)]] = &[
     chase_sets_settlement_api::ASKING_STRIPE,
     chase_sets_payments_api::ASKING_STRIPE,
+    chase_sets_checkout_api::ASKING_STRIPE,
 ];
 /// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
 /// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.

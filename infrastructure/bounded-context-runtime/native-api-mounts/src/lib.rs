@@ -36,7 +36,7 @@ pub use feed::{Feed, Next, Readers, Steps};
 pub use file::{File, Rest};
 pub use freshness::{
     Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, has_caught_up,
-    have_reached, wait,
+    have_reached, receipt_of, wait,
 };
 pub use handled::{HandledEventWaits, lists_handled_events};
 pub use limits::{Limit, Limiter, Limits};

@@ -695,6 +695,7 @@ name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-auth-api",
  "chase-sets-easypost",
  "chase-sets-event-store",
  "chase-sets-inventory-api",

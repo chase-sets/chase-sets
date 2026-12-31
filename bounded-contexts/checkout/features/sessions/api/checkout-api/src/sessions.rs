@@ -235,7 +235,7 @@ fn stale(code: &'static str) -> Stop {
 
 /// `assertCurrentCartReadinessForUncommittedSession`: a cart that nobody has ordered is still the one
 /// its session began with. That of a cancelled session is judged as well.
-async fn judged_again(
+pub(crate) async fn judged_again(
     db: &Pool,
     buyer: &str,
     row: &Row,

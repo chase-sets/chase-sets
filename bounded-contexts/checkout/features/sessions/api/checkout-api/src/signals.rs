@@ -8,11 +8,17 @@ use crate::{
     Row,
     readiness::{CONTRACT, Snapshot},
     session_state::says,
-    sessions::CART,
+    sessions::{CART, REGROUPED, STALE, UNRESOLVED},
 };
 use chase_sets_projection_runner::js;
 use opentelemetry::{KeyValue, global, metrics::Counter};
 use serde_json::Value;
+
+/// The code of a discount nobody can use yet, and of a saved way to pay that a guest names.
+pub const UNSUPPORTED: &str = "checkout_economics_unsupported";
+pub const NOT_SAVED: &str = "saved_checkout_instrument_unavailable";
+/// What a checkout that was not begun from a cart is judged by.
+const READ: &str = "checkout.session-read-model";
 
 /// Whose cart it is, as `cartReadinessActorMode` says.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,6 +73,28 @@ impl Signals {
         self.count(unassigned(actor));
     }
 
+    /// What a buyer is told cannot be done, under its code: `recordAddressServiceabilityFailure`,
+    /// `recordUnsupportedCustomerEconomicsInput` and `recordDisabledSavedInstrumentFailure`, with the two above.
+    pub fn refused(&self, code: &str, actor: Actor) {
+        if let Some(labels) = refused(code, actor) {
+            self.count(labels);
+        }
+    }
+
+    /// `recordChangedEconomicsReview`: what it comes to has changed since the buyer saw it.
+    pub fn changed(&self, session: &Row, actor: Actor) {
+        if let Some(labels) = went_on(session, actor, Step::Changed) {
+            self.count(labels);
+        }
+    }
+
+    /// `recordConfirmationPendingHandoff`: a payment has begun, now or when this was asked before.
+    pub fn paying(&self, session: &Row, actor: Actor, is_new: bool) {
+        if let Some(labels) = went_on(session, actor, Step::Paying { is_new }) {
+            self.count(labels);
+        }
+    }
+
     fn count(&self, labels: Labels) {
         let labels = labels.map(|(name, value)| KeyValue::new(name, value));
         self.0.add(1, &labels);
@@ -82,17 +110,127 @@ impl Actor {
     }
 }
 
+/// Where a checkout began, by what it is judged and how that stands. None for one that began from an Offer,
+/// which is not counted.
+fn began(session: &Row) -> Option<[&'static str; 3]> {
+    let is_from = |from: &str| session.get("source_type").is_some_and(|said| said == from);
+    if is_from("offer-intent") {
+        return None;
+    }
+    let is_judged = says(session.get("cart_readiness_snapshot"));
+    Some(match is_from(CART) {
+        true if is_judged => ["buy-cart-readiness", CONTRACT, "fresh"],
+        true => ["buy-cart-readiness", CONTRACT, "missing"],
+        false if is_from("buy-now") => ["buy-now", READ, "not-applicable"],
+        false => ["offer-intent", READ, "not-applicable"],
+    })
+}
+
+/// How a buyer went on with a checkout.
+#[derive(Clone, Copy)]
+enum Step {
+    Changed,
+    Paying { is_new: bool },
+}
+
+fn went_on(session: &Row, actor: Actor, step: Step) -> Option<Labels> {
+    let [entry, contract, snapshot] = began(session)?;
+    let shown = Shown {
+        name: "checkout.economics.changed_review_required",
+        class: "recovery",
+        alert: "support-alert",
+        needs_operator: "true",
+        entry,
+        scenario: "blocked",
+        visible: "checkout-review-visible",
+        effects: "not-attempted",
+        contract,
+        snapshot,
+        revision: "fulfillment-preview-stale",
+        has_reference: "false",
+        budget: "totals-refresh",
+        capability: "blocked",
+    };
+    let Step::Paying { is_new } = step else {
+        return Some(shown.labels(actor));
+    };
+    let shown = Shown {
+        name: "checkout.reconciliation.pending_visible",
+        class: "handoff",
+        scenario: "pending-downstream",
+        visible: "support-safe-status-visible",
+        effects: "pending-downstream",
+        contract: "downstream-owned-fact",
+        revision: "current",
+        has_reference: "true",
+        budget: "support-lookup",
+        capability: "enabled",
+        ..shown
+    };
+    Some(shown.labels(actor).map(|(name, word)| match name {
+        "provider_category" => (name, "payments"),
+        "downstream_status" if is_new => (name, "payment-started"),
+        "downstream_status" => (name, "payment-already-started"),
+        _ => (name, word),
+    }))
+}
+
+/// What is counted of a refusal while a buyer checks out, if anything is of its code.
+fn refused(code: &str, actor: Actor) -> Option<Labels> {
+    let shown = Shown {
+        name: "checkout.address.serviceability_failed",
+        class: "recovery",
+        alert: "support-alert",
+        needs_operator: "true",
+        entry: "active-session",
+        scenario: "blocked",
+        visible: "checkout-permanent-recovery-visible",
+        effects: "not-attempted",
+        contract: READ,
+        snapshot: "fresh",
+        revision: "current",
+        has_reference: "false",
+        budget: "totals-refresh",
+        capability: "blocked",
+    };
+    let unable = Shown {
+        name: "checkout.capability.promo_credit_gift_card_state",
+        class: "capability-state",
+        alert: "operator-alert",
+        scenario: "unsupported-capability",
+        visible: "checkout-review-visible",
+        snapshot: "not-applicable",
+        ..shown
+    };
+    let (shown, provider, scan) = match code {
+        STALE | REGROUPED => return Some(stale(actor)),
+        UNRESOLVED => return Some(unassigned(actor)),
+        "shipping_address_required"
+        | "shipping_address_unsupported"
+        | "shipping_address_restricted" => (shown, "fulfillment", "not-applicable"),
+        UNSUPPORTED => (unable, "payments", "not-applicable"),
+        NOT_SAVED => {
+            let shown = Shown {
+                name: "checkout.capability.accelerated_or_saved_disabled",
+                scenario: "disabled-capability",
+                ..unable
+            };
+            (shown, "payments", "blocked-before-checkout")
+        }
+        _ => return None,
+    };
+    Some(shown.labels(actor).map(|(name, word)| match name {
+        "provider_category" => (name, provider),
+        "fresh_state_scan_result" => (name, scan),
+        _ => (name, word),
+    }))
+}
+
 /// What is counted of a checkout a buyer is shown. One that began from an Offer is not.
 fn reviewed(session: &Row, actor: Actor) -> Vec<Labels> {
-    let is_from = |from: &str| session.get("source_type").is_some_and(|said| said == from);
-    let is_cart = is_from(CART);
-    if is_from("offer-intent") {
+    let is_cart = session.get("source_type").is_some_and(|from| from == CART);
+    let Some([entry, contract, snapshot]) = began(session) else {
         return Vec::new();
-    }
-    let (contract, snapshot) = match is_cart {
-        true if says(session.get("cart_readiness_snapshot")) => (CONTRACT, "fresh"),
-        true => (CONTRACT, "missing"),
-        false => ("checkout.session-read-model", "not-applicable"),
     };
     let shown = Shown {
         name: match actor {
@@ -102,11 +240,7 @@ fn reviewed(session: &Row, actor: Actor) -> Vec<Labels> {
         class: "checkout-entry",
         alert: "event-only",
         needs_operator: "false",
-        entry: match is_cart {
-            true => "buy-cart-readiness",
-            false if is_from("buy-now") => "buy-now",
-            false => "offer-intent",
-        },
+        entry,
         scenario: "normal",
         visible: "checkout-review-visible",
         effects: "forbidden-before-confirm",
@@ -152,7 +286,7 @@ fn stale(actor: Actor) -> Labels {
         scenario: "active-session-stale",
         visible: "checkout-permanent-recovery-visible",
         effects: "not-attempted",
-        contract: "checkout.session-read-model",
+        contract: READ,
         snapshot: "stale",
         revision: "stale",
         has_reference: "false",

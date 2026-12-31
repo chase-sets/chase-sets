@@ -15,7 +15,7 @@ use chase_sets_api_mounts::{
     rows::{Bind, all},
 };
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, create_id, read_stream,
+    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, create_id, now, read_stream,
 };
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -70,14 +70,18 @@ impl Buyer<'_> {
         if !(1..=MOST_COMMANDS).contains(&write.commands.len()) {
             return Err(Stop::Refused("cart_attempt_too_large", TOO_MANY.into()));
         }
-        let hash = hash(body);
-        let asked = Asked::named(self.owner, write.kind, &write.target, &hash, id);
+        self.done(&write, &hash(body), id).await
+    }
+
+    /// The same for commands that are known already, under an id that is.
+    pub(crate) async fn done(&self, write: &Write, hash: &str, id: &str) -> Result<Value, Stop> {
+        let asked = Asked::named(self.owner, write.kind, &write.target, hash, id);
         if let Some(told) = asked.known(self.db).await? {
             return Ok(told);
         }
         for _ in 0..=DECIDED_AGAIN {
             let mut result = asked.answer("committed");
-            let (carts, vector) = self.decide(&write).await?;
+            let (carts, vector) = self.decide(write).await?;
             result["vector"] = vector;
             let changes: Vec<Change<'_>> = carts.iter().map(Cart::change).collect();
             if let Some(told) = self.stored(&asked, &changes, result).await? {
@@ -153,6 +157,7 @@ impl Buyer<'_> {
             let done = match command {
                 Command::Add(add) => self.add(&mut carts, add).await?,
                 Command::Remove { line } => carts.remove(line).await?,
+                Command::CheckOut => carts.check_out(),
                 Command::Count { line, quantity } => {
                     let at = carts.holding(line).await?;
                     let event = carts.read[at].state.count(self.owner, line, *quantity);
@@ -229,7 +234,7 @@ pub(crate) struct Cart {
 
 /// What a command came to: the line, what is told of it, and the cart whose version it has.
 struct Done {
-    line: String,
+    line: Option<String>,
     status: &'static str,
     cart: Option<usize>,
 }
@@ -274,7 +279,7 @@ impl Carts<'_> {
     ) -> Outcome {
         self.read[at].take(event?);
         Ok(Done {
-            line: line.to_owned(),
+            line: Some(line.to_owned()),
             status,
             cart: Some(at),
         })
@@ -299,10 +304,21 @@ impl Carts<'_> {
             }
         }
         Ok(Ok(Done {
-            line: line.to_owned(),
+            line: Some(line.to_owned()),
             status: "removed",
             cart: first,
         }))
+    }
+
+    /// The own cart, with all that is in it.
+    fn check_out(&mut self) -> Outcome {
+        let event = self.read[OWN].state.check_out(&now())?;
+        self.read[OWN].take(event);
+        Ok(Done {
+            line: None,
+            status: "checked-out",
+            cart: Some(OWN),
+        })
     }
 }
 
@@ -481,7 +497,7 @@ fn outcome(index: usize, command: &Command, done: Outcome, carts: &[Cart]) -> Va
     let (outcome, line, status, message, version) = match &done {
         Ok(done) => (
             "succeeded",
-            Some(done.line.as_str()),
+            done.line.as_deref(),
             Some(done.status),
             None,
             done.cart.map_or(0, version),

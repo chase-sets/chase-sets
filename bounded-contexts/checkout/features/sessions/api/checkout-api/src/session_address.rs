@@ -3,6 +3,7 @@
 //! the TypeScript does.
 
 use crate::{
+    Row,
     cart_state::event,
     delivered_quote::unserved,
     session_change::{CANCELLED, Chooser, INVALID, TOO_LARGE},
@@ -14,7 +15,7 @@ use chase_sets_easypost::{
     Address, EasyPost,
     choice::{self, Decision, Judged, Verdict},
 };
-use chase_sets_event_store::{NewEvent, now};
+use chase_sets_event_store::{NewEvent, Stored, now};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -35,10 +36,10 @@ pub async fn send(
 ) -> Result<Answer, Failed> {
     let body = body.unwrap_or_else(|| json!({}));
     match sent(who, easypost, &body).await {
-        Ok(None) => Ok(Answer::ok(
+        Ok(Sent::Kept(..)) => Ok(Answer::ok(
             json!({ "session_id": who.session, "status": "shipping-address-selected" }),
         )),
-        Ok(Some(choice)) => Ok(Answer::new(StatusCode::CONFLICT, choice)),
+        Ok(Sent::Asked(choice)) => Ok(Answer::new(StatusCode::CONFLICT, choice)),
         Err(Stop::Refused { code, message }) => {
             Ok(Answer::error(StatusCode::BAD_REQUEST, code, &message))
         }
@@ -46,8 +47,19 @@ pub async fn send(
     }
 }
 
-/// What the buyer has to choose from, or None once the address is the session's.
-async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Option<Value>, Stop> {
+/// What became of an address.
+pub(crate) enum Sent {
+    /// It is the session's, which is this now, with what was stored of it.
+    Kept(Row, Vec<Stored>),
+    /// The buyer has to choose first, and from what.
+    Asked(Value),
+}
+
+pub(crate) async fn sent(
+    who: &Chooser<'_>,
+    easypost: &EasyPost,
+    body: &Value,
+) -> Result<Sent, Stop> {
     if body.is_null() {
         return Err(Stop::refused(INVALID, NO_BODY));
     }
@@ -61,7 +73,7 @@ async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Op
     let id = &said["shippingAddressId"];
     let judged = match choice::judged(address, checked, decision, &now()) {
         Verdict::Undeliverable => return Err(Stop::refused(UNDELIVERABLE, NOT_DELIVERED)),
-        Verdict::Choice(suggested) => return Ok(Some(asked_back(id, &suggested))),
+        Verdict::Choice(suggested) => return Ok(Sent::Asked(asked_back(id, &suggested))),
         Verdict::Accepted(judged) => judged,
     };
     if let Some((code, message)) = unserved(&judged.json()) {
@@ -75,7 +87,7 @@ async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Op
         Err(Stop::Refused { code, .. }) if code == TOO_LARGE => {
             Err(Stop::refused(TOO_LONG, NOT_KEPT))
         }
-        changed => changed.map(|_| None),
+        changed => changed.map(|(session, stored)| Sent::Kept(session, stored)),
     }
 }
 

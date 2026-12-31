@@ -73,6 +73,8 @@ pub enum Command {
     Remove {
         line: String,
     },
+    /// The whole cart was ordered. No request can ask for it.
+    CheckOut,
 }
 
 /// `CheckoutCartAddCommandInput`. The words and the picture somebody sends are not read.
@@ -94,12 +96,13 @@ impl Command {
             Self::Count { .. } => "quantity",
             Self::Choose { .. } => "fulfillment",
             Self::Remove { .. } => "remove",
+            Self::CheckOut => "checkout",
         }
     }
 
     pub fn line(&self) -> Option<&str> {
         match self {
-            Self::Add(_) => None,
+            Self::Add(_) | Self::CheckOut => None,
             Self::Count { line, .. } | Self::Choose { line, .. } | Self::Remove { line } => {
                 Some(line)
             }

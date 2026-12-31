@@ -13,6 +13,9 @@ const INVALID_COMPLETION: &str = "Invalid cart cleanup completion.";
 const INVALID: &str = "validation_failed";
 
 const CLEANUP: &str = "orderCartCleanup";
+/// What a confirmation said when its orders were made, and when its payment began: hashes of it.
+pub const ORDER_HASH: &str = "orderHash";
+pub const PAYMENT_HASH: &str = "paymentHash";
 
 /// Why there is no session to tell of.
 #[derive(Debug, PartialEq)]
@@ -132,6 +135,7 @@ impl State {
                     "orderAcknowledgedMaterialChanges",
                     acknowledged.unwrap_or_default(),
                 );
+                self.set(ORDER_HASH, known(data, ORDER_HASH).unwrap_or_default());
                 if let Some(revision) = known(data, "fulfillmentPreviewRevision") {
                     self.set("fulfillmentPreviewRevision", revision);
                 }
@@ -150,6 +154,7 @@ impl State {
             }
             "payment-started" => {
                 self.hear("paymentId", data, "paymentId");
+                self.set(PAYMENT_HASH, known(data, PAYMENT_HASH).unwrap_or_default());
                 self.hear("updatedAt", data, "recordedAt");
             }
             "offer-submitted" => {
@@ -302,6 +307,20 @@ impl State {
             && texts("sourceOwnerKeys") == Some(sources)
             && texts("lineIds").is_some_and(is_whole);
         fits.then_some(true).ok_or_else(|| invalid(INVALID_PLAN))
+    }
+
+    /// What is still to be taken out of the carts: each cart with the lines, if that was not done yet. Only of
+    /// a session whose plan was found to fit ([`State::retained`]).
+    pub fn unswept(&self) -> Option<(Vec<&str>, Vec<&str>)> {
+        let cleanup = self.0.get(CLEANUP)?;
+        let texts = |name: &str| {
+            let list = cleanup["plan"][name].as_array();
+            list.map(|list| list.iter().filter_map(Value::as_str).collect())
+        };
+        let is_swept = cleanup["status"] == "complete";
+        texts("sourceOwnerKeys")
+            .zip(texts("lineIds"))
+            .filter(|_| !is_swept)
     }
 
     /// `stateToCheckoutSessionRow`

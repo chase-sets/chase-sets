@@ -226,6 +226,14 @@ pub async fn has_caught_up(db: &Pool, headers: &HeaderMap, of: &Subscription) ->
     in_time(db, &[of.checkpoint], has_read).await
 }
 
+/// The receipt a request came with, as it was sent, where it still counts and names a source: for a change that
+/// asks another route to read after the same write.
+pub fn receipt_of(headers: &HeaderMap) -> Option<String> {
+    let receipt = crate::text_of(headers, READ_AFTER_WRITE)?;
+    let sources = sources(&receipt, now_ms())?;
+    (!sources.is_empty()).then_some(receipt)
+}
+
 /// The same of all these checkpoints, each of which has to reach one position: for a page that comes next and
 /// reads what was just stored.
 pub async fn have_reached(db: &Pool, checkpoints: &[&str], position: i64) -> bool {
@@ -841,6 +849,12 @@ mod tests {
         let waited = wait(&MOUNT, &read, &headers, &hosted, patience).await;
         assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
         assert_eq!((waited.has_looked, waited.handled), (true, None));
+        assert_eq!(receipt_of(&headers), Some(receipt(&now, ONE)));
+        assert_eq!(receipt_of(&HeaderMap::new()), None);
+        for sent in [receipt("1", ONE), receipt(&now, r#","sources":[]"#)] {
+            let sent = [(READ_AFTER_WRITE, sent)].map(|(name, sent)| (http::HeaderName::from_static(name), sent.parse().unwrap()));
+            assert_eq!(receipt_of(&HeaderMap::from_iter(sent)), None);
+        }
         // A second receipt makes neither one the caller's.
         headers.append(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         assert_eq!(

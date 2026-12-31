@@ -72,7 +72,7 @@ pub struct Chooser<'a> {
 pub async fn choose(who: &Chooser<'_>, way: Way, body: Option<Value>) -> Result<Answer, Failed> {
     let body = body.ok_or_else(|| Failed("the body of a request is no JSON".into()))?;
     match who.chosen(way, &body).await {
-        Ok(()) => Ok(Answer::ok(
+        Ok(_) => Ok(Answer::ok(
             json!({ "session_id": who.session, "status": way.done() }),
         )),
         Err(Stop::Refused { code, message }) => {
@@ -91,14 +91,21 @@ fn refused(code: &'static str, message: &'static str) -> Stop {
 }
 
 impl Chooser<'_> {
-    async fn chosen(&self, way: Way, body: &Value) -> Result<(), Stop> {
+    /// What the session is afterwards, and what was stored.
+    pub(crate) async fn chosen(&self, way: Way, body: &Value) -> Result<(Row, Vec<Stored>), Stop> {
         let choice = way.asked(body)?;
         let decide = |state: &State| choice.decided(state, &now()).map(Some);
-        self.change(decide).await.map(|_| ())
+        self.change(decide).await
     }
 
     /// `loadSessionStateForBuyer`, and where its stream ends.
     pub(crate) async fn state(&self, db: &mut Session) -> Result<(State, i64), Stop> {
+        let (state, history) = self.history(db).await?;
+        Ok((state, history.last().map_or(0, |event| event.version)))
+    }
+
+    /// The same with every event that made it what it is.
+    pub(crate) async fn history(&self, db: &mut Session) -> Result<(State, Vec<Stored>), Stop> {
         let history = read_stream(db, &self.stream(), usize::MAX).await;
         let history = history.map_err(Failed::from)?;
         let state = State::of(&history)?;
@@ -106,7 +113,7 @@ impl Chooser<'_> {
             return Err(invalid(NOT_FOUND));
         }
         state.retained()?;
-        Ok((state, history.last().map_or(0, |event| event.version)))
+        Ok((state, history))
     }
 
     /// `applySessionCommandForBuyer`: what the session is afterwards, and what was stored if anything
