@@ -2306,7 +2306,7 @@ describe("vector reads of a large catalog", () => {
     await largePool.query(
       `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, tags, search_embedding)
        SELECT 'item_' || n, 'item-' || n, 'Item ' || n % 40, CASE WHEN n % 3 = 0 THEN 'draft' ELSE 'active' END, '["cards"]',
-              CASE WHEN n % 50 = 1 THEN '["rare"]' ELSE '[]' END::jsonb,
+              CASE WHEN n % 2 = 1 THEN '["rare"]' ELSE '[]' END::jsonb,
               (SELECT array_agg(random() - 0.5) FROM generate_series(1, 1024) WHERE n > 0)::real[]::halfvec
        FROM generate_series(1, 4000) AS n`,
     );
@@ -2340,7 +2340,7 @@ describe("vector reads of a large catalog", () => {
       await planner.query("BEGIN");
       await planner.query("SET LOCAL enable_sort = off");
       await read(db, async (part) => {
-        const statement = asked.findLast(({ sql }) => sql.includes(part));
+        const statement = [...asked].reverse().find(({ sql }) => sql.includes(part));
         const { rows } = await planner.query<{ "QUERY PLAN": string }>(`EXPLAIN ${statement?.sql}`, [
           ...(statement?.values ?? []),
         ]);
@@ -2386,16 +2386,6 @@ describe("vector reads of a large catalog", () => {
           "SELECT search_embedding::text AS embedding FROM discovery_search_items WHERE catalog_item_id = 'item_1'",
         );
         const question = JSON.parse(stored.rows[0]?.embedding ?? "[]") as number[];
-        const exact = async (condition: string, limit: number) => {
-          const result = await db.query<{ catalog_item_id: string }>(
-            `SELECT catalog_item_id FROM discovery_search_items
-           WHERE status = 'active' AND ${condition} AND -(search_embedding <#> $1::halfvec(1024)) >= 0.52
-           ORDER BY search_embedding <#> $1::halfvec(1024), title, catalog_item_id LIMIT $2`,
-            [stored.rows[0]?.embedding, limit],
-          );
-          return result.rows.map((row) => row.catalog_item_id);
-        };
-
         const nearest = await searchDiscoverySemanticItems(db, {}, question);
         expect(nearest).toHaveLength(24);
         expect(nearest[0]?.item.catalog_item_id).toBe("item_1");
@@ -2405,13 +2395,18 @@ describe("vector reads of a large catalog", () => {
         expect(plan).toMatch(byIndex);
         expect(plan).not.toMatch(/Seq Scan/);
 
-        // Most of these are far from the question, so the index would not have come to them.
-        const rare = await exact("tags @> '[\"rare\"]'", 200);
-        expect(rare.length).toBeGreaterThan(10);
-        const filtered = await searchDiscoverySemanticItems(db, { tag: "rare" }, question, { limit: 200 });
-        expect(filtered.map(({ item }) => item.catalog_item_id)).toEqual(rare);
+        // Half of all items: of the candidates that the index gives, too few would be left.
+      const rare = await db.query<{ catalog_item_id: string }>(
+        `SELECT catalog_item_id FROM discovery_search_items
+         WHERE status = 'active' AND tags @> '["rare"]'
+         ORDER BY -(search_embedding <#> $1::halfvec(1024)) DESC, title, catalog_item_id LIMIT 24`,
+        [stored.rows[0]?.embedding],
+      );
+      const filtered = await searchDiscoverySemanticItems(db, { tag: "rare" }, question);
+      expect(filtered).toHaveLength(24);
+      expect(filtered.map(({ item }) => item.catalog_item_id)).toEqual(rare.rows.map((row) => row.catalog_item_id));
 
-        expect(await searchDiscoverySemanticItems(db, {}, question, { minimumSimilarity: 1_000 })).toEqual([]);
+      expect(await searchDiscoverySemanticItems(db, {}, question, { minimumSimilarity: 1_000 })).toEqual([]);
       }),
     120_000,
   );

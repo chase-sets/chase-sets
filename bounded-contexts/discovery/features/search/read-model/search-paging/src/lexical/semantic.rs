@@ -157,9 +157,10 @@ pub fn compile(
     let limit_slot = vector_slot + 2;
     let distance = format!("item.search_embedding <#> ${vector_slot}::halfvec({WIDTH})");
     let mut conditions = filter.conditions;
-    // PostgreSQL 16 uses the vector index only where nothing but the distance orders the
-    // rows. The index knows no filter besides the status and reads 40 candidates, more
-    // than a search asks for, so a filtered one compares every match.
+    // The vector index knows no filter besides the status and gives 40 candidates. That is
+    // more than a search asks for, but a filter could leave too few of them, so a filtered
+    // search compares every match: the index cannot give the order of the similarity, only
+    // that of the distance alone.
     let by_index = conditions.len() == 1;
     conditions.push("item.search_embedding IS NOT NULL".into());
     if !by_index {
@@ -171,39 +172,37 @@ pub fn compile(
         Binding::Float8(MINIMUM_SIMILARITY),
         Binding::Bigint(candidate_limit.clamp(1, 200) as i64),
     ]);
-    let order = if by_index {
-        ""
-    } else {
-        ", item.title ASC, item.catalog_item_id ASC"
-    };
-    let nearest = format!(
+    let matches = format!(
         "SELECT item.catalog_item_id, item.slug, item.language_code, item.title_i18n, item.title,
-                    item.subtitle_i18n, item.subtitle, item.description_i18n, item.description,
-                    item.display_badges,
-                    item.blueprint_id, item.blueprint_name, item.status, item.category_names,
-                    item.category_slugs, item.tags, item.image_urls, item.product_asset_sets,
-                    item.image_fallback, item.updated_at, -({distance}) AS semantic_similarity,
-                    {}
-             FROM {}
-             WHERE {}
-             ORDER BY {distance} ASC{order}
-             LIMIT ${limit_slot}",
+                item.subtitle_i18n, item.subtitle, item.description_i18n, item.description,
+                item.display_badges,
+                item.blueprint_id, item.blueprint_name, item.status, item.category_names,
+                item.category_slugs, item.tags, item.image_urls, item.product_asset_sets,
+                item.image_fallback, item.updated_at, -({distance}) AS semantic_similarity,
+                {}
+         FROM {}
+         WHERE {}",
         super::card_variant_column("item.catalog_item_id"),
         filter.from,
         conditions.join(" AND "),
     );
-    let sql = if by_index {
+    let rows = if by_index {
         format!(
-            "SELECT * FROM ({nearest}) AS nearest
-             WHERE semantic_similarity >= ${minimum_slot}
-             ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC"
+            "SELECT * FROM ({matches}
+             ORDER BY {distance} ASC
+             LIMIT ${limit_slot}) AS nearest
+             WHERE semantic_similarity >= ${minimum_slot}"
         )
     } else {
-        nearest
+        matches
     };
     Ok(Statement {
         kind: Some(super::StatementKind::SemanticCandidates),
-        sql,
+        sql: format!(
+            "{rows}
+             ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC
+             LIMIT ${limit_slot}"
+        ),
         bindings,
     })
 }
