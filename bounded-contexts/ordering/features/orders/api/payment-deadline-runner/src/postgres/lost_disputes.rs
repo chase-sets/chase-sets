@@ -1,26 +1,22 @@
 //! One leased pass over the paid orders whose payment was lost in a dispute before they
 //! shipped.
-use super::{BATCH, Error, FURTHER, ORDERING, STARTING, release_limits};
-use crate::{CANCELLED, Refused, cancel_lost};
-use chase_sets_payments_refund_effect_runner::{
-    Stop,
-    payment::{self, Coverage},
+use super::{
+    After, BATCH, Error, FURTHER, ORDERING, STARTING, cancel_order, payment_of, unreadable,
 };
+use crate::cancel_lost;
+use chase_sets_payments_refund_effect_runner::payment::Coverage;
 use chase_sets_projection_runner::{
+    Fact,
     postgres::{
         Endpoint, Handler,
         append::now,
-        job::{Schedule, Write},
+        job::Schedule,
         steps::{Completion, Fault, Steps, Tally, run_steps_fenced},
         sweeps::Done,
     },
     time::{self, Parsed},
 };
-use std::{
-    num::NonZeroU32,
-    sync::{Mutex, OnceLock, PoisonError},
-    time::Duration,
-};
+use std::{num::NonZeroU32, sync::OnceLock, time::Duration};
 
 /// How long a parcel's scan has to reach Ordering before the outcome of a dispute cancels
 /// its order.
@@ -99,13 +95,7 @@ pub fn is_utc_time(at: &str) -> bool {
     matches!(time::parse(at), Parsed::Ms(ms) if time::iso(ms).as_deref() == Some(at))
 }
 
-/// After which order the next pass goes on, unless the last one came to the end. A worker
-/// that starts begins with the first.
-static AFTER: Mutex<Option<String>> = Mutex::new(None);
-
-fn go_on_after(next: Option<String>) {
-    *AFTER.lock().unwrap_or_else(PoisonError::into_inner) = next;
-}
+static AFTER: After = After::none();
 
 /// One leased pass of `ordering.payment-dispute-lost`. The host names the first outcome it
 /// may act on (`from`) and Payments' database (`contexts::keep`) before the first.
@@ -127,7 +117,7 @@ pub async fn run_lost_disputes(
         };
         let settled = time::iso(ms - SETTLE_MS).ok_or(Error::State)?;
         let ended = (from.as_str(), settled.as_str());
-        let after = AFTER.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let after = AFTER.get();
         let listing =
             async |handler: &mut Handler<'_>| lost(handler, ended, Which::After(after)).await;
         let orders = steps.on(ORDERING, listing).await?;
@@ -137,7 +127,7 @@ pub async fn run_lost_disputes(
                 return Ok(told(tally));
             }
             // Orders kept for staff stay in the list, so each pass goes on after the last one.
-            go_on_after(Some(order.id.clone()));
+            AFTER.set(Some(&order.id));
             let settled = settle(steps, order, ended, &at).await;
             if matches!(&settled, Err(Fault::Failed(code)) if ![KEPT, UNCLEAR].contains(&code.as_str()))
             {
@@ -146,7 +136,7 @@ pub async fn run_lost_disputes(
             tally.count(&order.id, settled)?;
         }
         if orders.len() < BATCH as usize {
-            go_on_after(None);
+            AFTER.set(None);
         }
         Ok(told(tally))
     };
@@ -229,12 +219,8 @@ async fn settle(
 
 /// `readLostPaymentCoverage`. A payment nobody has heard of was not lost.
 async fn coverage(handler: &mut Handler<'_>, order: &Lost) -> Result<Coverage, Error> {
-    let history = handler
-        .target_stream(&payment::stream(&order.payment))
-        .await?;
-    let refused = |_: Stop| Error::Handler;
-    match payment::fold(&history).map_err(refused)? {
-        Some(payment) => payment.coverage(&order.id).map_err(refused),
+    match payment_of(handler, &order.payment).await? {
+        Some(payment) => payment.coverage(&order.id).map_err(unreadable),
         None => Ok(Coverage::NotLost),
     }
 }
@@ -251,17 +237,7 @@ async fn cancel(
     let Some(current) = current.first() else {
         return Ok(false);
     };
-    release_limits(handler, &current.id, &current.buyer).await?;
-    let stream = format!("ordering.order-{}", current.id);
-    let history = handler.target_stream(&stream).await?;
-    let cancelled = cancel_lost(&history, at, current.packing.as_deref());
-    let Some(payload) = cancelled.map_err(|Refused| Error::Handler)? else {
-        return Ok(false);
-    };
-    let write = Write {
-        stream,
-        length: history.len(),
-        events: vec![(CANCELLED, payload)],
-    };
-    handler.append_as_system(vec![write]).await
+    let packing = current.packing.as_deref();
+    let decide = |history: &[Fact]| cancel_lost(history, at, packing);
+    cancel_order(handler, &current.id, &current.buyer, decide).await
 }

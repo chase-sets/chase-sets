@@ -3449,6 +3449,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "ordering.payment-dispute-lost.run"
             ),
             (
+                payment_deadlines::RefundedOrders::SCHEDULE.name,
+                "ordering.refunded-order-cancellation.run"
+            ),
+            (
                 refund_effects::RefundDecisions::SCHEDULE.name,
                 "payments.refund-decisions.run"
             ),
