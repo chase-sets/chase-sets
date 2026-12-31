@@ -4,7 +4,7 @@ Thirty-six reads of a seller's listings, of what a product is offered for, of th
 the reviews both write, of how a seller does and of the policies of listings, eight changes of offers, two of
 what a buyer lets be done with them, twelve of listings, five of reviews, six of what a seller sets for the
 account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
-those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
+those policies, one of the text buyers consent to, and three questions of what a listing would come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -99,6 +99,10 @@ offer becomes takes its place in that of Ordering.
 | `GET /listing-evidence-policy/selectors` | `evidence_policy.rs` |
 | `POST /listing-evidence-policy/drafts` | `evidence_policy.rs`, `evidence_rules.rs` |
 | `POST /listing-evidence-policy/documents/{id}/rollback-draft` | `evidence_policy.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/validate` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/reject` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/activate` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /policies/offer-payment-consent/activate` | `consent.rs` |
 
 The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` and `LEFT`
 name the context's changes and reads among them:
@@ -109,8 +113,6 @@ name the context's changes and reads among them:
 4. A new listing that comes as a form, as one with photos does.
 5. A photo that is added to a listing or put in the place of another, and what several photos show, named at once.
 6. A listing's target price, and that it goes on sale on a channel.
-7. What is asked of a policy of evidence before it is in force, and that it is refused or comes into force.
-8. That a text of consent to the payment of offers comes into force.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -154,8 +156,10 @@ A route the TypeScript gains fails that test until it is added here or there.
     listing that is not its own, and so may a visitor, of whom only a fingerprint is stored. Whoever checks out
     without an account reports a listing as a visitor.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
-    evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
-    activating one is the TypeScript API's.
+    evidence is drafted and rejected with `listing-evidence-policy.draft`, checked with
+    `listing-evidence-policy.validate` and put in force with `listing-evidence-policy.activate`. The text a buyer
+    consents to is put in force with `platform-policy.manage` by who signed in within the last 15 minutes, and only
+    where `DEPLOYMENT_ENVIRONMENT` is `test` or `staging`: no approval of its words is recorded yet.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
@@ -221,6 +225,13 @@ in Inventory.
    [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
    and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
    runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
+   A draft is checked before it is put in force (`evidence_steps.rs`): whether Marketplace knows every id it names, and
+   of how many listings it asks something else than the policy in force, 500 at a time and each looked at. A draft that
+   names an id nobody knows is answered 422 and stays as it is. The answer carries a hash of what it told, and only
+   who sends that hash puts the draft in force. That is one append: a new document, the end of the one it follows,
+   unless that ends by then already, and the end of the draft. It is stored only while the draft and every other
+   document of the policy are as they were read. The policy is compared with the listings there were when the draft
+   was checked, and not again.
 7. What a seller sets, for the account or for one listing, carries its name in `idempotencyKey` or the header
    `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
@@ -251,6 +262,9 @@ in Inventory.
     consent text's authority in the append, so nobody agrees to a text that is no longer in force. An instrument is
     looked up when it is shown and again when it is allowed. The same `operationId` under another name is told what
     it came to the first time.
+    A text is put in force by the policy document that approves it. The text is registered first, in an append of
+    its own that puts nothing in force. The version is then stored only while the document and the authority are as
+    they were read, and only if its number is higher than that of the one in force.
 14. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
 15. A change of a listing is decided from the listing's own events and appended at the version they were read at.
@@ -408,7 +422,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
    the last one while the database fails. One that is not in the form every command stores, such as with
    its rules out of order, is 500 here, where the TypeScript API puts it in order, and one such document
    is 500 for the operators' list of them all. So is a policy of a
-   seller's metrics with a number stored as text, which the TypeScript API takes for the number.
+   seller's metrics with a number stored as text, which the TypeScript API takes for the number. A draft
+   can be checked beside an evidence policy with its rules out of order: they are put in order for that.
 5. A batch of which one target's events cannot be read is ambiguous for that target, whoever stored them.
 6. Target prices are asked for as JSON of at most 512,000 characters. One nested deeper than the reader
    goes, or with half a surrogate pair, is 400 like any other the TypeScript route refuses.
@@ -443,8 +458,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     `conflict`.
 14. A review that is stored and then cannot be shown is told as stored, and the log says that it is not shown.
 15. Limits out of their range are 400 `listing_gate_policy_invalid`. So is what the rules of every policy refuse,
-    such as a limit that is no number, two documents at one time or an id nobody has. When another writer was
-    first it is 500.
+    such as a limit that is no number, two documents at one time or an id nobody has. So is a change that
+    another writer was before.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
@@ -486,6 +501,12 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 28. A step of how offers are paid is refused with a code alone as well: 400 `invalid_authority` for a request that is
     none, and 409 with `stale_preview`, `operation_conflict`, `invalid_payment_source`, `invalid_transition` or
     `offer_payment_consent_not_approved`. Its attempt's name and its events are refused as a policy's are, in words.
+    Putting a consent text in force is refused with a code alone too: 403 `permission_required` and
+    `recent_authentication_required`, 400 `invalid_activation_input`, and 409 for a version, its words or a document
+    that is not what was published (`publication_...`, `document_...`), for a version that is not newer
+    (`version_not_newer`), for a text registered in other words (`registration_conflict`) and where another change
+    came before (`activation_concurrency_conflict`). A history that cannot be read, and a database that fails, are
+    503 `activation_unavailable`.
 29. A change of a listing is 400 `listing_command_rejected` where the listing does not allow it: one that is
     withdrawn, a price or limits of one made for a channel, a price that is none, limits that are over what is
     listed or over one another, a pause of a draft, and the number of a card that was on sale or is in no slab. A
@@ -567,7 +588,8 @@ does the same for the changes. So do `native-marketplace-listing-create-parity.t
 `native-marketplace-listing-reports-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
 listings,
 `native-marketplace-offers-parity.test.ts` and `native-marketplace-offer-acceptance-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
-for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
+for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid, and
+`native-marketplace-evidence-policies-parity.test.ts` for the steps of an evidence policy. They compare what the
 two sides stored, and end hosts while they store. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
