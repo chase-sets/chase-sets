@@ -58,7 +58,7 @@ pub use routes::CONTEXT;
 pub mod decisions {
     pub use crate::{
         Refused,
-        candidate::joined,
+        candidate::{joined, member},
         command::{Event, Record},
         counts,
         item::{About, Command, Fallback, Item, Key},

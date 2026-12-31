@@ -455,7 +455,7 @@ fn membership(of: &[Value]) -> Result<Vec<Value>, Unread> {
 }
 
 /// `normalizeObservationMember`
-fn member(of: &Value) -> Result<Value, Unread> {
+pub fn member(of: &Value) -> Result<Value, Unread> {
     let said = |member: &str, name: &str| {
         let said = of[member].as_str().ok_or(Unread(None))?;
         let words = || Unread(Some(format!("{name} is required.")));
