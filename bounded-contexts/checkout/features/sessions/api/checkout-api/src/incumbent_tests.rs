@@ -1135,7 +1135,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_DOMAIN,
             "function normalizeFulfillmentPreviewSnapshot(",
             "\nfunction normalizeShippingAddress(",
-            0x4cf5_8030_28ae_095f,
+            0x4dd9_ef19_2a78_c263,
         ),
         (
             SESSION_DOMAIN,
