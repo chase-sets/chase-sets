@@ -254,13 +254,13 @@ export async function blocked(bench: Bench) {
     await cannot(name, "ship-from");
   }
   // Two places at one address are one, and an address that lacks a part is none.
-  const moves = async (address: Data | null) => {
+  const moves = async (address: Data) => {
     for (const side of sides)
       await databases
         .on(side, "inventory")
         .query("UPDATE inventory_storage_locations SET ship_from_address = $2 WHERE storage_location_id = $1", [
           places.nine,
-          address && JSON.stringify(address),
+          JSON.stringify(address),
         ]);
   };
   await moves(shop);
@@ -269,7 +269,7 @@ export async function blocked(bench: Bench) {
   await cannot("from two places", "ship-from");
   await moves({ ...shop, city: " " });
   await cannot("from nowhere known", "ship-from");
-  await moves(null);
+  await moves({});
 
   // A label of the order itself is enough with a test account, and is no label of a return.
   await sells(bench, "with a test label");
@@ -766,8 +766,9 @@ export async function paid(bench: Bench) {
     await again(bench, name, ask, name, states);
   }
 
-  // The native host waits 30 seconds for a sale and the TypeScript API for as long as it takes, so there the answer
-  // is lost. The label is sold either way, and a check finds it.
+  // The native host answers any request within 30 seconds, waits as long for a sale and then leaves the purchase
+  // unknown. The TypeScript API waits for as long as it takes, so there the answer is lost. The label is sold either
+  // way, and a check finds it.
   const tardy = "money for a return told too late";
   const slowly = await reviews(bench, tardy, tardy, await sends(bench, tardy));
   let ended = () => {};
@@ -776,8 +777,14 @@ export async function paid(bench: Bench) {
   bench.carriers!.native.says({
     buy: { first: () => new Promise((resolve) => setTimeout(() => (resolve(), ended()), 32_000)) },
   });
-  await does(bench, tardy, slowly, checking, sale(1));
+  const [answer] = await Promise.all([
+    bench.compare.alone(tardy, "typescript", slowly("typescript"), "front", 200),
+    bench.compare.alone(tardy, "native", slowly("native"), "front", 503),
+  ]);
+  expects(bench, tardy, standOf(answer), checking);
   await saleOver;
+  acted(bench, tardy, sale(1));
+  await does(bench, `${tardy}, again`, slowly, checking);
   says(bench);
   await does(bench, `check of ${tardy}`, (await named(bench, tardy))("/check"), bought, { look: 1 });
   await again(bench, tardy, slowly, tardy, bought);

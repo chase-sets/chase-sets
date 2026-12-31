@@ -611,6 +611,7 @@ impl Postage<'_> {
         let context = Context {
             tenant_id: by("tenantId")?,
             performed_by_user_id: by("userId")?,
+            trace: None,
             ..self.labels.context.clone()
         };
         let labels = Labels {
