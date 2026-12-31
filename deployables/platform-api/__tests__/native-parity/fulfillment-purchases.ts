@@ -879,15 +879,18 @@ export async function keeps({ compare, databases, hosts, carriers, fixture }: Be
   const quotes = `${events} || CASE WHEN event_type = 'fulfillment.channel-postage-review.quoted' THEN jsonb_build_object('payload',
     payload || jsonb_build_object('quotes', (SELECT jsonb_agg(one ORDER BY one->>'key') FROM jsonb_array_elements(payload->'quotes') one)))
     ELSE '{}'::jsonb END`;
+  // The keys of a void are made of its purchase's id, which each side draws on its own.
+  const voids = `encode(sha256(convert_to(E'channel-postage-void/v1\\n' || (request_json->>'purchaseOperationId'), 'UTF8')), 'hex')`;
+  const sent = `'cs_ful_' || translate(rtrim(encode(sha256(convert_to(E'postage-provider/v1\\n' || key_digest, 'UTF8')), 'base64'), '='), '+/', '-_')`;
+  const operation = `to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)
+    || CASE WHEN operation_kind = 'void-label' THEN jsonb_build_object('key_digest', key_digest = ${voids},
+      'request_hash', request_hash = ${voids}, 'operation_key', replace(operation_key, ${voids}, 'its key'),
+      'idempotency_key', idempotency_key = ${sent}, 'provider_idempotency_key', provider_idempotency_key = ${sent})
+    ELSE '{}'::jsonb END`;
   for (const [in_, table, key, row] of [
     [context, "event_store_events", "stream_id, stream_version", quotes],
     [context, "event_store_streams", "stream_id", "to_jsonb(row)"],
-    [
-      context,
-      operations,
-      "subject_id, operation_kind, created_at, key_digest",
-      "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)",
-    ],
+    [context, operations, "subject_id, operation_kind, created_at, key_digest", operation],
     ["settlement", "event_store_events", "stream_id, stream_version", events],
     ["settlement", "event_store_streams", "stream_id", "to_jsonb(row)"],
   ] as const) {
