@@ -33,6 +33,8 @@ type Reached = How &
   Readonly<{
     /** Whether they have shown that their address, or this number, is theirs. */
     address?: true;
+    /** Their address is the one they were registered with, which is named after them. */
+    registered?: true;
     number?: true;
     /** Who else said so for them. The second is an operator who confirmed what is their own. */
     saidBy?: "an operator" | "themselves as an operator";
@@ -57,7 +59,7 @@ export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
   const n = Number(who.user.slice(-16));
   const phone = `${ours}${n}`;
   const contact = id("ctm", 10 * n + 9);
-  const address = id("ctm", 10 * n);
+  const address = how.registered ? `${who.user}-primary-email` : id("ctm", 10 * n);
   const first = { contactMethodId: address, type: "email", value: who.email };
   const contacts = [
     { ...first, verifiedAt: how.address ? then : null },
