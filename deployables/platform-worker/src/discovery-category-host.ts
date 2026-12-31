@@ -637,17 +637,19 @@ export function categoryHostSchedule(
   const { ownerId, controlUrl } = schedule;
   const control = hostPool(controlUrl, targets.control.database.role, inherited);
   const apart = jobs.map(({ name }) => name).filter(nativeJobRunsApart);
+  const deliveries = apart.filter(nativeJobDelivers);
   const fingerprint = (build: string) =>
     scheduleHostFingerprint({
       build,
       ownerId,
       apart,
+      deliveries,
       pools: namedPools(pools),
       control: control.pool,
       databases: hostDatabases(targets),
     });
   fingerprint("0".repeat(64));
-  return { ownerId, apart, controlUrl: control.url, fingerprint };
+  return { ownerId, apart, deliveries, controlUrl: control.url, fingerprint };
 }
 
 function hostDatabases(targets: HostTargets) {
@@ -856,6 +858,7 @@ export function categoryHostEnvironment(
     env.DISCOVERY_SCHEDULE_SOCKET = schedule.socket;
     env.DISCOVERY_SCHEDULE_OWNER = schedule.ownerId;
     env.DISCOVERY_SCHEDULE_APART = schedule.apart.join(",");
+    env.DISCOVERY_SCHEDULE_DELIVERIES = schedule.deliveries.join(",");
     env.DISCOVERY_CATEGORY_CONTROL_POOLED_URL = schedule.controlUrl;
   }
   return env;

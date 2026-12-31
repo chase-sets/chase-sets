@@ -194,7 +194,15 @@ impl Session<'_> {
         &self,
         statement: impl Future<Output = Result<T, tokio_postgres::Error>>,
     ) -> Result<T, Failure> {
-        let begin = begin(self.limit);
+        self.after(begin(self.limit), statement).await
+    }
+
+    /// As `alone`, after a `BEGIN` of the caller's own.
+    async fn after<T>(
+        &self,
+        begin: String,
+        statement: impl Future<Output = Result<T, tokio_postgres::Error>>,
+    ) -> Result<T, Failure> {
         // In this order: each sends its message when it is first polled.
         let (begun, done, ended) = tokio::join!(
             biased;
@@ -392,13 +400,20 @@ impl<'a> Context<'a> {
     }
 
     /// Whether a question about this context's tables finds a row: what a job that is due
-    /// every second waits for. It names each table as `{schema}.table`.
-    pub async fn finds(&self, question: &'static str) -> Result<bool, Failure> {
-        let schema = format!("\"{}\"", self.pooled.address.schema);
-        let question = question.replace("{schema}", &schema);
+    /// every second waits for, with what it compares them with, if anything. It names no
+    /// schema: the tables are found by the transaction's own search path.
+    pub async fn finds(
+        &self,
+        question: &'static str,
+        compared: Option<&str>,
+    ) -> Result<bool, Failure> {
+        let schema = self.pooled.address.schema;
+        let compared: Vec<Param<'_>> = compared.iter().map(|one| (one as _, Type::TEXT)).collect();
         self.pooled
             .with(TICK_LIMIT, async |db| {
-                Ok(!query(db, &question, &[]).await?.is_empty())
+                let begin = begin(db.limit) + &format!("; SET LOCAL search_path=\"{schema}\"");
+                let found = db.client.query_typed(question, &compared);
+                Ok(!db.after(begin, found).await?.is_empty())
             })
             .await
     }
@@ -1054,8 +1069,13 @@ impl Databases<'_> {
     }
 
     /// Whether the question finds a row in this context.
-    pub async fn finds(&self, context: &str, question: &'static str) -> Result<bool, Failure> {
-        self.of(context)?.finds(question).await
+    pub async fn finds(
+        &self,
+        context: &str,
+        question: &'static str,
+        compared: Option<&str>,
+    ) -> Result<bool, Failure> {
+        self.of(context)?.finds(question, compared).await
     }
 }
 

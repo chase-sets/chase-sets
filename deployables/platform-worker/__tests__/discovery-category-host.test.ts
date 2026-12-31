@@ -35,6 +35,7 @@ import {
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
   DELIVERY_ADMISSION_LEASE,
+  NOTIFICATION_DISPATCH_ADMISSION_LEASE,
   DELIVERY_RETRY_MS,
   createHostAdmission,
   createHostAdmissionWaitProbe,
@@ -65,7 +66,7 @@ import {
   loadNativeJobSchedule,
   loadNativeTurns,
 } from "../src/config";
-import { NATIVE_JOBS, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
+import { NATIVE_JOBS, nativeJobDelivers, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -2042,20 +2043,21 @@ describe("Discovery category host configuration", () => {
     expect(without.host.schedule).toBeUndefined();
     const { host, env } = await start({ ownerId: "worker-a", controlUrl: pooledControl });
     expect(host.schedule!.socket).toBe(host.socket.replace(/host\.sock$/u, "schedule.sock"));
-    expect(host.schedule!.fingerprint).toContain(" check=schedule owner=worker-a apart= ");
+    expect(host.schedule!.fingerprint).toContain(" check=schedule owner=worker-a apart= deliveries= ");
     expect(host.schedule!.fingerprint).toContain(`@${POOLER}/control-runtime\n`);
     expect(host.schedule!.fingerprint).not.toContain("s3cret");
     expect(Object.fromEntries(Object.entries(env).filter(([name]) => !(name in without.env)))).toEqual({
       DISCOVERY_SCHEDULE_SOCKET: host.schedule!.socket,
       DISCOVERY_SCHEDULE_OWNER: "worker-a",
       DISCOVERY_SCHEDULE_APART: "",
+      DISCOVERY_SCHEDULE_DELIVERIES: "",
       DISCOVERY_CATEGORY_CONTROL_POOLED_URL: pooledControl,
     });
     // It reads through the idle check's bindings.
     await expect(start({ ownerId: "worker-a", controlUrl: pooledControl }, null)).rejects.toThrow("refused");
   });
 
-  it("names the jobs that keep to their own admission, and refuses a control plane the host would stop at", () => {
+  it("names the jobs that keep to the other admissions, and refuses a control plane the host would stop at", () => {
     const targets = categoryHostTargets(urls);
     const environment = { DEPLOYMENT_ENVIRONMENT: "production" };
     const pools = categoryHostPools(pooledUrls, targets, false, [], environment);
@@ -2074,7 +2076,10 @@ describe("Discovery category host configuration", () => {
     // With every registered job the line still fits what the host may attest.
     const every = schedule(pooledControl, "worker-a", names);
     expect(every.apart).toEqual(apart);
-    expect(every.fingerprint(build)).toContain(` apart=${apart.join(",")} `);
+    const deliveries = apart.filter(nativeJobDelivers);
+    expect(deliveries.length).toBeGreaterThan(0);
+    expect(every.deliveries).toEqual(deliveries);
+    expect(every.fingerprint(build)).toContain(` apart=${apart.join(",")} deliveries=${deliveries.join(",")} `);
     for (const refused of [
       undefined,
       urls.control,
@@ -4539,6 +4544,7 @@ describe("Discovery category host supervisor", () => {
         build,
         ownerId: reason === "contract" ? "worker-b" : "worker-a",
         apart: [],
+        deliveries: [],
         pools,
         control: { server: POOLER, pool: "control-runtime" },
         databases,
@@ -5082,28 +5088,22 @@ describe("platform-worker category host wiring", () => {
     const own = flat.indexOf("return{...group,loop};}constloop=createWorkerRunnerLoop({", choice);
     expect(own).toBeGreaterThan(choice);
     expect(flat.slice(choice, own)).toContain("jobs:group.runners.map((runner)=>runner.name),");
-  });
-
-  it("gives the host's schedule each question that a job taking turns asks", () => {
-    const source = readFileSync(new URL("../native/src/projections/job_schedule.rs", import.meta.url), "utf8").replace(
-      /\\\s+/gu,
-      "",
+    // The host takes the two other admissions under the leases of this worker.
+    const host = readFileSync(new URL("../native/src/bin/discovery-projections.rs", import.meta.url), "utf8");
+    for (const [name, lease] of [
+      ["LONG", NOTIFICATION_DISPATCH_ADMISSION_LEASE],
+      ["DELIVERY", DELIVERY_ADMISSION_LEASE],
+    ])
+      expect(host).toContain(`const ${name}_ADMISSION: &str = "${lease!.replace("projection-host-admission:", "")}";`);
+    // It has every hosted job, and no other group has one of them.
+    expect(flat).toContain("constisHosted=(runner:WorkerRunner)=>hostedJobRunners.includes(runner);");
+    expect(flat).toContain(
+      "nativeJobSchedule?[...turnTakingJobRunners,...apartJobRunners,...jobRunners.dispatch.filter(isHosted)]:turnTakingJobRunners,",
     );
-    const known = new Map(
-      [...source.matchAll(/"([a-z.-]+)" => Some\(\(\s*"([a-z-]+)",\s*"([^"]+)",\s*\)\),/gu)].map(
-        ([, name, context, sql]) => [name!, { context, sql: sql!.replaceAll("{schema}.", "") }],
-      ),
+    expect(flat).toContain(
+      "nativeJobSchedule?jobRunners.dispatch.filter((runner)=>!isHosted(runner)):jobRunners.dispatch,",
     );
-    const asked = new Map(
-      (Object.keys(NATIVE_JOBS) as NativeJobName[]).flatMap((name) => {
-        const job = NATIVE_JOBS[name];
-        return "pendingSql" in job && !nativeJobRunsApart(name)
-          ? [[name as string, { context: job.targetContextName as string, sql: job.pendingSql as string }] as const]
-          : [];
-      }),
-    );
-    expect(asked.size).toBeGreaterThan(0);
-    expect(known).toEqual(asked);
+    expect(flat).toContain("APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobSchedule?[]:apartJobRunners,1,");
   });
 
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {

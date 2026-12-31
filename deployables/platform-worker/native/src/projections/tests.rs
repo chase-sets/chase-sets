@@ -4920,6 +4920,7 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
         ("DISCOVERY_SCHEDULE_SOCKET", Some(SOCKET)),
         ("DISCOVERY_SCHEDULE_OWNER", Some("worker-1:7")),
         ("DISCOVERY_SCHEDULE_APART", Some("")),
+        ("DISCOVERY_SCHEDULE_DELIVERIES", Some("")),
         (
             CONTROL,
             Some("postgresql://control_role:fixture@pooler:25061/control-runtime"),
@@ -4946,7 +4947,9 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
     );
     assert_eq!(
         schedule_fingerprint("build-1", schedule, &binding).unwrap(),
-        format!("fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= {binding}\n")
+        format!(
+            "fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= deliveries= {binding}\n"
+        )
     );
     let contexts = config.schedule_contexts().unwrap();
     assert_eq!(contexts.len(), 5);
@@ -4964,6 +4967,7 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
         ("DISCOVERY_SCHEDULE_OWNER", "worker 1"),
         // Not a job this host runs.
         ("DISCOVERY_SCHEDULE_APART", "search-embeddings"),
+        ("DISCOVERY_SCHEDULE_DELIVERIES", "search-embeddings"),
         ("DISCOVERY_SCHEDULE_SOCKET", IDLE_SOCKET),
         (CONTROL, "postgresql://other:fixture@pooler:25061/control"),
     ] {

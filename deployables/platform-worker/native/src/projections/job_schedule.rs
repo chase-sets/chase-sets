@@ -1,12 +1,13 @@
-//! The jobs' schedule: with it the host runs the scheduled jobs that take turns with its
-//! groups, instead of being asked for each. It is a further line of the schedule's socket:
+//! The jobs' schedule: with it the host runs its scheduled jobs and lanes by itself,
+//! instead of being asked for each. It is a further line of the schedule's socket:
 //! `jobs.run`, then a JSON line for each job and one that starts them. They are looked at
 //! until the worker sends another line or hangs up, and what they do is told as JSON lines.
 //!
 //! A job is still asked for on its own socket, which claims its row, takes its turn among
-//! the groups' and does the work. Here is only what the worker did around that: which jobs
-//! are due, whether one that is due every second has anything to do, the lease that keeps
-//! two workers from asking at once, and the job's line on the status page.
+//! the groups' or an admission beside them, and does the work. Here is only what the worker
+//! did around that: which jobs are due, whether one that is due every second has anything to
+//! do, the lease that keeps two workers from asking at once, and the job's line on the
+//! status page.
 use crate::reach::Refused;
 use crate::schedule::{ask, line, one_ends, tell};
 use crate::wait_stop;
@@ -17,13 +18,15 @@ use chase_sets_platform_runtime::{
     run_worker_lease_session,
 };
 use chase_sets_projection_schedule::{Cause, Failure, postgres::Databases};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     future::{Future, pending},
     path::Path,
     pin::{Pin, pin},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::{
@@ -47,29 +50,19 @@ const FIRST_BACKOFF: u32 = 5;
 const LONGEST_BACKOFF: Duration = Duration::from_secs(30);
 const UNANSWERED: &str = "Projection host unavailable or invalid reply.";
 
-/// What a job that is due every second waits for, and in which context: as
-/// `deployables/platform-worker/src/native-jobs.ts` asks it, but for the schema.
-fn question(job: &str) -> Option<(&'static str, &'static str)> {
-    match job {
-        "marketplace.review-opportunity-publication" => Some((
-            "marketplace",
-            "SELECT 1 FROM {schema}.marketplace_review_opportunity_work AS work WHERE generation > published_generation \
-             AND (last_fact IS NOT NULL OR EXISTS (SELECT 1 FROM {schema}.marketplace_review_order_sources AS source \
-             WHERE source.order_id = work.order_id)) LIMIT 1",
-        )),
-        "marketplace.managed-offer-work" => Some((
-            "marketplace",
-            "SELECT 1 FROM {schema}.marketplace_managed_offer_work \
-             WHERE status <> 'completed' AND available_at <= now() LIMIT 1",
-        )),
-        "auth.agent-grant-revocation-recovery" => Some((
-            "identity",
-            "SELECT 1 FROM {schema}.identity_agent_grant_revocation_work WHERE completed = false AND next_attempt_at <= now() \
-             AND EXISTS (SELECT 1 FROM {schema}.event_store_events \
-             WHERE stream_id = 'identity.agent-grant-revocation-release-v1') LIMIT 1",
-        )),
-        _ => None,
-    }
+/// What a job that is due every second waits for, and in which context: what the worker asks
+/// with, written to a file by `deployables/platform-worker/__tests__/native-jobs.test.ts`.
+#[derive(Deserialize)]
+struct Question {
+    context: String,
+    sql: String,
+}
+
+fn question(job: &str) -> Option<&'static Question> {
+    static ASKED: LazyLock<HashMap<String, Question>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("job_questions.json")).expect("the questions")
+    });
+    ASKED.get(job)
 }
 
 /// A hosted job and the socket that runs it.
@@ -81,7 +74,12 @@ pub struct ScheduledJob<'a> {
     /// The lease by which one worker at a time asks for it. The job has another of its own.
     lease: String,
     uses: Vec<&'static str>,
-    question: Option<(&'static str, &'static str)>,
+    question: Option<&'static Question>,
+    /// What the question compares the rows with.
+    compared: Option<String>,
+    /// A long one, which is looked at again as soon as it has done something: a pass is one
+    /// slice of what waits.
+    goes_on: bool,
     /// Its turn must not begin any more, though it was asked for.
     called_off: Cell<bool>,
 }
@@ -93,6 +91,8 @@ impl<'a> ScheduledJob<'a> {
         verb: &'static str,
         attested: Arc<str>,
         uses: Vec<&'static str>,
+        compared: Option<String>,
+        goes_on: bool,
     ) -> Self {
         Self {
             name,
@@ -102,6 +102,8 @@ impl<'a> ScheduledJob<'a> {
             lease: format!("native-job:{name}"),
             uses,
             question: question(name),
+            compared,
+            goes_on,
             called_off: Cell::new(false),
         }
     }
@@ -112,7 +114,11 @@ trait World {
     type Leases: WorkerLeaseStore<Error = Failure>;
     fn leases(&self) -> &Self::Leases;
     async fn due(&self, owner: &str, jobs: &[(&str, &str)]) -> Result<Vec<usize>, Failure>;
-    async fn finds(&self, context: &str, question: &'static str) -> Result<bool, Failure>;
+    async fn finds(
+        &self,
+        question: &'static Question,
+        compared: Option<&str>,
+    ) -> Result<bool, Failure>;
     async fn record(
         &self,
         sql: &'static str,
@@ -132,8 +138,12 @@ impl<'a> World for Databases<'a> {
         self.control.due(owner, jobs).await
     }
 
-    async fn finds(&self, context: &str, question: &'static str) -> Result<bool, Failure> {
-        Databases::finds(self, context, question).await
+    async fn finds(
+        &self,
+        question: &'static Question,
+        compared: Option<&str>,
+    ) -> Result<bool, Failure> {
+        Databases::finds(self, &question.context, &question.sql, compared).await
     }
 
     async fn record(
@@ -157,7 +167,7 @@ struct Pace {
     renew_ms: u64,
 }
 
-/// The hosted jobs that take turns with the groups.
+/// The hosted jobs.
 pub struct JobSchedule<'a> {
     jobs: Vec<ScheduledJob<'a>>,
     running: Cell<bool>,
@@ -169,6 +179,12 @@ impl<'a> JobSchedule<'a> {
             jobs,
             running: Cell::new(false),
         }
+    }
+
+    /// Whether the host runs them by itself now. Else the worker asks for each, and has admitted
+    /// one that runs beside the groups.
+    pub fn runs(&self) -> bool {
+        self.running.get()
     }
 
     /// Whether the turn a job has been given must be left unused: the schedule that asked
@@ -307,6 +323,8 @@ struct Schedule<'r, W> {
     refused: watch::Receiver<Refused>,
     told: UnboundedSender<String>,
     stopped: Cell<bool>,
+    /// A job has done something and may have more to do.
+    soon: Notify,
     began: Instant,
 }
 
@@ -343,6 +361,7 @@ impl<'r, W: World> Schedule<'r, W> {
             refused,
             told,
             stopped: Cell::new(false),
+            soon: Notify::new(),
             began,
         }
     }
@@ -405,17 +424,16 @@ impl<'r, W: World> Schedule<'r, W> {
     }
 
     async fn look(&self, after: Duration) -> Result<Vec<usize>, Failure> {
-        sleep(after).await;
+        // One notice that comes while this is read is kept for the next look.
+        let _ = timeout(after, self.soon.notified()).await;
         let named = |turn: &Turn<'r>| (turn.job.name, turn.job.lease.as_str());
         let jobs: Vec<_> = self.turns.iter().map(named).collect();
         self.world.due(self.owner, &jobs).await
     }
 
     async fn turn(&self, turn: &Turn<'r>) {
-        let failures = match self.attempt(turn).await {
-            Ok(()) => 0,
-            Err(()) => turn.failures.get() + 1,
-        };
+        let done = self.attempt(turn).await;
+        let failures = done.map_or(turn.failures.get() + 1, |_| 0);
         turn.failures.set(failures);
         if failures > 0 {
             let rests = backoff(self.pace.poll * FIRST_BACKOFF, failures - 1);
@@ -423,16 +441,19 @@ impl<'r, W: World> Schedule<'r, W> {
         }
         turn.job.called_off.set(false);
         turn.active.set(false);
+        if turn.job.goes_on && done.is_ok_and(|processed| processed > 0) {
+            self.soon.notify_one();
+        }
     }
 
-    /// Err when it failed, which has been told.
-    async fn attempt(&self, turn: &Turn<'r>) -> Result<(), ()> {
+    /// How much it did, nothing where it did not run. Err when it failed, which has been told.
+    async fn attempt(&self, turn: &Turn<'r>) -> Result<u64, ()> {
         let runs = self.has_work(turn.job).await;
         // One that finds nothing still says once a minute that it was looked at.
         let published = turn.published.get();
         let silent = published.is_none_or(|at| at.elapsed() >= HEARTBEAT);
         if self.stopped.get() || !runs && !silent {
-            return Ok(());
+            return Ok(0);
         }
         let session = run_worker_lease_session(
             self.world.leases(),
@@ -456,10 +477,10 @@ impl<'r, W: World> Schedule<'r, W> {
                 if matches!(stop, Expired | RenewalLost | RenewalError(_)) {
                     self.say(&json!({ "event": "lost", "job": turn.job.name }));
                 }
-                work.unwrap_or(Ok(()))
+                work.unwrap_or(Ok(0))
             }
             // Another worker has it.
-            Ok(_) => Ok(()),
+            Ok(_) => Ok(0),
             Err(_) => {
                 self.failed(turn, None, UNANSWERED);
                 Err(())
@@ -477,26 +498,26 @@ impl<'r, W: World> Schedule<'r, W> {
         }
         match job.question {
             None => true,
-            Some((context, question)) => {
-                let found = self.world.finds(context, question).await;
-                found.unwrap_or(true)
+            Some(question) => {
+                let found = self.world.finds(question, job.compared.as_deref());
+                found.await.unwrap_or(true)
             }
         }
     }
 
-    async fn leased(&self, turn: &Turn<'r>, held: &HeldWorkerLease, runs: bool) -> Result<(), ()> {
+    async fn leased(&self, turn: &Turn<'r>, held: &HeldWorkerLease, runs: bool) -> Result<u64, ()> {
         use LeasedRunnerStatus::{Completed, Failed, Starting};
         let token = Some(held.receipt().fencing_token);
         let unwritten = |()| self.failed(turn, token, "The job's status could not be written.");
         if !runs {
             let idle = self.publish(turn, held, Completed { processed: 0 });
-            return idle.await.map_err(unwritten);
+            return idle.await.map(|()| 0).map_err(unwritten);
         }
         self.publish(turn, held, Starting)
             .await
             .map_err(unwritten)?;
         if self.stopped.get() || !held.is_active(self.now()) {
-            return Ok(());
+            return Ok(0);
         }
         let name = turn.job.name;
         self.say(&json!({ "event": "began", "job": name }));
@@ -518,12 +539,12 @@ impl<'r, W: World> Schedule<'r, W> {
         }
         // A job cut off by the end of the schedule, or run without the lease, has not failed.
         if self.stopped.get() || !held.is_active(self.now()) {
-            return Ok(());
+            return Ok(0);
         }
         let Some(message) = failure else {
             let processed = processed.unwrap_or(0);
             let done = self.publish(turn, held, Completed { processed });
-            return done.await.map_err(unwritten);
+            return done.await.map(|()| processed).map_err(unwritten);
         };
         // That it failed is told in any case.
         let _ = self.publish(turn, held, Failed { message: &message }).await;
