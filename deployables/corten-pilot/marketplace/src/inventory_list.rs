@@ -665,7 +665,10 @@ pub(crate) async fn create(
                         // The slab is in stock all the same: Create listing, with what is known, says what is wrong.
                         tracing::warn!("the draft listing of a slab from eBay failed: {error}");
                         let (item, price) = (crate::api::segment(&id), crate::api::segment(&price));
-                        let to = format!("{}?inventoryItemId={item}&priceAmount={price}", url::NewListing.href());
+                        let to = format!(
+                            "{}?inventoryItemId={item}&priceAmount={price}&quantityCap={quantity}",
+                            url::NewListing.href()
+                        );
                         return req.redirect(&to.parse::<corten::http::Uri>().map_err(corten::Error::new)?);
                     }
                 }

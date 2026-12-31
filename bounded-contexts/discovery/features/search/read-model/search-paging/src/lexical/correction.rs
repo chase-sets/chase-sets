@@ -85,7 +85,10 @@ pub async fn read_corrected_page<P: CorrectionQueryPort>(
         tokens,
         expansions,
         budget,
-        async |token: String| port.correction_terms(&lookup_statement(&token)).await,
+        |token| {
+            let statement = lookup_statement(&token);
+            async move { port.correction_terms(&statement).await }
+        },
         expression,
     )
     .await
@@ -124,13 +127,16 @@ pub async fn read_corrected_page<P: CorrectionQueryPort>(
 /// Share one budget across the interpreted and original-text attempts.
 /// expression() renders one alternative as a phrase for the chosen text-search
 /// configuration; the correction rule controls group membership and order.
-pub async fn build_queries<E>(
+pub async fn build_queries<E, F>(
     tokens: &[PreparedToken],
     expansions: &BTreeMap<String, String>,
     budget: &mut Budget,
-    mut lookup: impl AsyncFnMut(String) -> Result<Terms, E>,
+    mut lookup: impl FnMut(String) -> F,
     mut expression: impl FnMut(&str, bool) -> String,
-) -> Result<Option<CorrectedQueries>, E> {
+) -> Result<Option<CorrectedQueries>, E>
+where
+    F: Future<Output = Result<Terms, E>>,
+{
     let has_protected = tokens.iter().any(|token| token.protected);
     let mut rewrites = 0;
     let mut english = Vec::new();

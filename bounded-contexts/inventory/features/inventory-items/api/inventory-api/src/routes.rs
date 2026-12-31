@@ -3,7 +3,7 @@
 
 use crate::{
     NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, checkouts,
-    holds, import_commits, import_creates, import_rows, imports, items, listing_stock,
+    files, holds, import_commits, import_creates, import_rows, imports, items, listing_stock,
     location_changes, locations, new_items, offline_sales, recovered, recovered_changes, restock,
     returned, seller_skus, stock_intake, switching, switching_changes, turnaround,
 };
@@ -45,7 +45,11 @@ const IMPORT: &str = "/api/inventory/import-batches/{id}";
 const IMPORT_COMMIT: &str = "/api/inventory/import-batches/{id}/commit";
 const IMPORT_ROW: &str = "/api/inventory/import-batches/{id}/rows/{rowId}/resolve";
 const IMPORT_JOB: &str = "/api/inventory/import-batches/jobs/{jobId}";
+const IMPORT_JOB_EVENTS: &str = "/api/inventory/import-batches/jobs/{jobId}/events";
+const IMPORT_TEMPLATE: &str = "/api/inventory/import-batches/templates/native-csv";
+const EXPORT: &str = "/api/inventory/import-batches/exports/native-csv";
 const SWITCHING: &str = "/api/inventory/switching-tools";
+const LEDGER_TEMPLATE: &str = "/api/inventory/switching-tools/template.csv";
 const ACTIVATE: &str = "/api/inventory/switching-tools/activate";
 const SELLER_SKUS: &str =
     "/api/inventory/import-batches/account-sku-mappings/resolve-inventory-items";
@@ -148,7 +152,11 @@ pub static CONTEXT: Context = Context {
             read(IMPORT_SOURCES, STOCK, Waits::All),
             read(IMPORT, STOCK, Waits::All),
             read(IMPORT_JOB, STOCK, Waits::All),
+            read(IMPORT_JOB_EVENTS, STOCK, Waits::All),
+            read(IMPORT_TEMPLATE, STOCK, Waits::All),
+            read(EXPORT, STOCK, Waits::All),
             read(SWITCHING, STOCK, Waits::All),
+            read(LEDGER_TEMPLATE, STOCK, Waits::All),
             read(SKUS, STOCK, Waits::All),
             read(SKU_ITEMS, STOCK, Waits::All),
             read(TURNAROUND, STOCK, Waits::All),
@@ -272,6 +280,10 @@ impl Routes {
             IMPORT_SOURCES => Ok(imports::sources()),
             IMPORT => imports::single(db, account, named("id"), query).await,
             IMPORT_JOB => imports::job(db, caller, named("jobId")).await,
+            IMPORT_JOB_EVENTS => imports::watched(db, call).await,
+            IMPORT_TEMPLATE => files::template(db, account).await,
+            EXPORT => files::export(db, account).await,
+            LEDGER_TEMPLATE => Ok(files::ledger()),
             SWITCHING => switching::summary(db, account, query).await,
             SKUS => channel_skus::review(db, account).await,
             SKU_ITEMS => channel_skus::items(db, caller, query).await,
@@ -659,7 +671,9 @@ mod tests {
             let told = answered(rule, "catalogItemIds=cat_1&group=needs-you").await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             match rule.path {
-                IMPORT_SOURCES => assert_eq!(told.unwrap().status, StatusCode::OK),
+                IMPORT_SOURCES | LEDGER_TEMPLATE => {
+                    assert_eq!(told.unwrap().status, StatusCode::OK)
+                }
                 // Whatever keeps a result from being told is answered alike.
                 ATTEMPT => assert_eq!(told.unwrap().status, StatusCode::NOT_FOUND),
                 path => assert!(told.is_err(), "{path}"),

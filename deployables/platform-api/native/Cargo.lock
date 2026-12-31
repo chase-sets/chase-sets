@@ -484,6 +484,7 @@ dependencies = [
  "chase-sets-discovery-similar-items",
  "chase-sets-discovery-sitemap",
  "chase-sets-discovery-suggestions",
+ "chase-sets-discovery-voyage",
  "chase-sets-event-store",
  "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
@@ -491,9 +492,12 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "http",
+ "opentelemetry",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -595,6 +599,16 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-discovery-voyage"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -979,14 +993,44 @@ name = "chase-sets-ordering-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-order-page-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
+ "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "chase-sets-ordering-offer-acceptance-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-order-page-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-ordering-order-page-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1280,12 +1324,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-public-policy-values"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-public-presence-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
+ "chase-sets-native-fresh-policy-window",
+ "chase-sets-platform-public-rate-limit-window",
+ "chase-sets-platform-support-deadline-window",
  "chase-sets-projection-runner",
+ "chase-sets-public-policy-values",
+ "chase-sets-settlement-clearance-window",
+ "chase-sets-settlement-payout-policy-windows",
  "http",
  "serde_json",
  "sha2 0.11.3",

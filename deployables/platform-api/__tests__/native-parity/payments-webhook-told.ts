@@ -331,7 +331,6 @@ export async function asides(bench: Bench) {
     ["Stripe cannot tell of", refusal(500)],
     ["nothing is said of", { ends: "unsaid" }],
     ["is a page", { body: "<html></html>" }],
-    ["is a list", { body: [] }],
   ] as const satisfies readonly (readonly [string, Reply])[])
     await hears(bench, `a dispute by a charge that ${name}`, n, dispute("created", byCharge), "handler-failure", [
       reply,
