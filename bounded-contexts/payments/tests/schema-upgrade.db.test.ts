@@ -330,7 +330,7 @@ describeDb("payments schema upgrades", () => {
     await restoreEarlierOrderSetIndex(pool, earlier);
     expect(await readOrderSetIndex(pool)).not.toBe(fresh);
     await reservePaymentCreation(pool, creation(1, 2));
-    await expect(reservePaymentCreation(pool, creation(2, 250))).rejects.toThrow("index row size");
+    await expect(reservePaymentCreation(pool, creation(2, 250))).rejects.toThrow(/index row (?:size|requires)/);
 
     await bootstrapContextDatabase(paymentsModule, pool);
 
