@@ -57,6 +57,8 @@ pub enum Problem {
     Missing,
     /// The input or the API refused it (`invalid_authority`).
     Invalid,
+    /// The offers chosen do not fit one policy (`validation_failed` to a preview).
+    TooMany,
     /// The offers or the Market Price evidence changed under the preview (`stale_preview`).
     Stale,
     /// No definite answer, and the lookup could not confirm one (`ambiguous`).
@@ -335,6 +337,7 @@ fn failed(error: ApiError, policy_id: String, posted: Option<Posted>) -> Ran {
     match (error.status(), error.code()) {
         (Some(StatusCode::UNAUTHORIZED), _) => Ran { unauthorized: true, ..Ran::default() },
         (_, Some("stale_preview")) => Ran::refused(Problem::Stale, Some(policy_id), posted),
+        (_, Some("validation_failed")) if posted.is_some() => Ran::refused(Problem::TooMany, Some(policy_id), posted),
         _ => Ran::refused(Problem::Invalid, Some(policy_id), posted),
     }
 }
