@@ -71,28 +71,34 @@ describe("the route label of the platform API's requests", () => {
     vi.restoreAllMocks();
   });
 
-  /** The route of the `http.request.completed` line, which is that of the span and the metrics. */
-  async function routeOf(method: string, path: string): Promise<unknown> {
+  /** The `http.request.completed` line of a request. Its route is that of the span and the metrics. */
+  async function completed(method: string, path: string): Promise<Record<string, unknown> | undefined> {
     const lines: string[] = [];
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "log").mockImplementation((line: unknown) => void lines.push(String(line)));
     await app.request(path, { method });
     vi.restoreAllMocks();
-    const completed = lines
+    const entries = lines
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line) as Record<string, unknown>)
       .filter((entry) => entry.type === "http.request.completed");
-    expect(completed).toHaveLength(1);
-    return completed[0]?.route;
+    expect(entries).toHaveLength(1);
+    return entries[0];
   }
+
+  const routeOf = async (method: string, path: string) => (await completed(method, path))?.route;
 
   it("is the route's pattern for an item's slug and for ids with several underscores", async () => {
     expect(await routeOf("GET", `/api/marketplace/items/${ID}`)).toBe("/api/marketplace/items/:id");
     expect(await routeOf("GET", `/api/marketplace/items/${ID}/similar`)).toBe("/api/marketplace/items/:id/similar");
-    expect(await routeOf("GET", "/api/marketplace/account/listings/lst_slab_0a1b2c3d")).toBe(
-      "/api/marketplace/account/listings/:id",
-    );
+  });
+
+  it("is the route's pattern when middleware refuses the request before its handler", async () => {
+    expect(await completed("GET", "/api/marketplace/account/listings/lst_slab_0a1b2c3d")).toMatchObject({
+      route: "/api/marketplace/account/listings/:id",
+      status: 401,
+    });
   });
 
   it("is one value for every path that no route answers", async () => {
