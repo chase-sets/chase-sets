@@ -415,6 +415,26 @@
           ]
         },
         {
+          "routePath": "/account/wallet-fundings/availability",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "dependencies": [
+            {
+              "readModelTable": "payments_wallet_funding_pages"
+            },
+            {
+              "targetContextName": "identity",
+              "readModelTable": "identity_accounts"
+            },
+            {
+              "targetContextName": "identity",
+              "readModelTable": "identity_consent_current_states"
+            }
+          ]
+        },
+        {
           "routePath": "/account/checkout/status",
           "methods": [
             "GET",

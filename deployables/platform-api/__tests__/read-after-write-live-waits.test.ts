@@ -904,13 +904,14 @@ describe("critical exact read-after-write waits", () => {
   });
 
   it.each([
-    ["payments", "/api/marketplace/account/checkout/status", false],
-    ["payments", "/api/marketplace/account/checkout/preview-status", false],
-    ["payments", "/api/marketplace/account/checkout/recovery", false],
-    ["identity", "/api/identity/consents/terms-of-service", false],
-    ["identity", "/api/identity/consents/agreements", true],
-    ["identity", "/api/identity/consents", true],
-  ] as const)("waits for the right consent projection on %s %s", async (target, path, both) => {
+    ["payments", "/api/marketplace/account/checkout/status", "personal"],
+    ["payments", "/api/marketplace/account/checkout/preview-status", "personal"],
+    ["payments", "/api/marketplace/account/checkout/recovery", "personal"],
+    ["payments", "/api/marketplace/account/wallet-fundings/availability", "account"],
+    ["identity", "/api/identity/consents/terms-of-service", "personal"],
+    ["identity", "/api/identity/consents/agreements", "both"],
+    ["identity", "/api/identity/consents", "both"],
+  ] as const)("waits for the right consent projection on %s %s", async (target, path, scope) => {
     for (const historyBehind of [true, false]) {
       const app = new Hono();
       const mounts = apiContextRegistry.flatMap((entry) =>
@@ -946,7 +947,8 @@ describe("critical exact read-after-write waits", () => {
           }),
         },
       });
-      expect(response.status).toBe(historyBehind || both ? 503 : 200);
+      const missing = scope === "both" || (scope === "personal" ? historyBehind : !historyBehind);
+      expect(response.status).toBe(missing ? 503 : 200);
     }
   });
 

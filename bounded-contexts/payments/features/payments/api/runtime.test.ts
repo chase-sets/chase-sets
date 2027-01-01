@@ -3424,6 +3424,7 @@ describe("payment runtime", () => {
 
     expect(balanceCreditResolver.resolveBalanceCredit).toHaveBeenCalledWith({
       buyerAccountId: "acc_buyer",
+      buyerUserId: "usr_1",
       currencyCode: "usd",
       requestedAmount: "10.00",
       orderTotalAmount: "24.99",
