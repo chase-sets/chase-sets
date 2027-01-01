@@ -2,7 +2,12 @@
 //! TypeScript with this crate before the new value goes in. The rules themselves are pinned by the
 //! runner that has them, in `src/promotion/text.rs`.
 
-use crate::{admission::STALE, detach::tests::refusals, reapply::NONE};
+use crate::{
+    admission::STALE,
+    detach::tests::refusals,
+    reapply::NONE,
+    starts::{AGAIN, BUSY, NEEDS_LIMIT, SINCE},
+};
 
 const ROUTES: &str = include_str!("../../../../features/catalog-items/api/route.ts");
 const RUNTIME: &str = include_str!("../../../../features/catalog-items/api/runtime.ts");
@@ -26,6 +31,7 @@ const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping
 const PROFILES: &str = observations!("api/route-modules/provider-profile-routes.ts");
 const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
 const HARNESS: &str = observations!("api/providers/provider-profile-contract-harness.ts");
+const STARTS: &str = observations!("api/route-modules/integration-job-routes.ts");
 const OFFERED: &str = observations!("api/route-modules/provider-options-routes.ts");
 const KEPT: &str = observations!("api/providers/provider-option-query-cache.ts");
 const ASKED: &str = observations!("api/providers/provider-option-queries.ts");
@@ -182,6 +188,36 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.post(\"/reapply\",",
             "\n  });\n",
             0x66ef_ec6b_e5a9_0b84,
+        ),
+        (
+            STARTS,
+            "  app.post(\"/integration-jobs\",",
+            "\n  });\n",
+            0x0000_0000_0000_0001,
+        ),
+        (
+            STARTS,
+            "  app.post(\"/catalog-sync-scope/runs\",",
+            "\n  });\n",
+            0x0000_0000_0000_0001,
+        ),
+        (
+            STARTS,
+            "function isCatalogSyncScopeValidationError(",
+            "\n}\n",
+            0x0000_0000_0000_0001,
+        ),
+        (
+            SENT,
+            "export function parseIntegrationJobScope(",
+            "\n}\n",
+            0x0000_0000_0000_0001,
+        ),
+        (
+            SENT,
+            "export function isIntegrationJobValidationError(",
+            "\n}\n",
+            0x0000_0000_0000_0001,
         ),
         (
             SENT,
@@ -411,12 +447,16 @@ fn a_caller_reads_the_same_words() {
     );
     let stale = part(WORDS, "api.route.bulk.promotion.stale.preview\":", "\n  \"");
     assert!(stale.contains(&format!("\"{STALE}\"")));
-    let none = part(
-        WORDS,
-        "api.route.reapply.requires.selection.or.scope\":",
-        "\n  \"",
-    );
-    assert!(none.contains(&format!("\"{NONE}\"")));
+    for (key, told) in [
+        ("reapply.requires.selection.or.scope", NONE),
+        ("import.again.invalid", AGAIN),
+        ("previewed.at.required", SINCE),
+        ("sync.run.busy", BUSY),
+        ("import.again.credit.limit.required", NEEDS_LIMIT),
+    ] {
+        let words = part(WORDS, &format!("api.route.{key}\":"), "\n  \"");
+        assert!(words.contains(&format!("\"{told}\"")), "{key}");
+    }
     for words in refusals() {
         assert!(ROUTES.contains(&format!("\"{words}\"")), "{words}");
     }

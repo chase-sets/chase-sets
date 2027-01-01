@@ -38,8 +38,10 @@ pub const QUEUED: &str = "/api/catalog/source-observations/integration-jobs";
 const PATIENCE: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_millis(250);
 
-const BUSY: &str = "Another request is starting this sync. Try again shortly.";
-const NEEDS_LIMIT: &str = "Scrydex spends credits, and a sync of one set has no credit limit. It only skips Scrydex units that are already imported. Preview a scope sync batch to import them, or leave them out here.";
+pub const AGAIN: &str = "importAgain must be true or false.";
+pub const SINCE: &str = "previewedAt is required to import again. Send the time the set was read.";
+pub const BUSY: &str = "Another request is starting this sync. Try again shortly.";
+pub const NEEDS_LIMIT: &str = "Scrydex spends credits, and a sync of one set has no credit limit. It only skips Scrydex units that are already imported. Preview a scope sync batch to import them, or leave them out here.";
 /// How a refusal begins that is about the scope. Any other says what the Catalog lacks.
 const OF_SCOPE: [&str; 2] = ["Catalog sync scope", "Set-name discovery requires"];
 
@@ -89,14 +91,10 @@ impl Again {
         match sent.get("importAgain") {
             None | Some(Value::Bool(false)) => return Ok(Self::No),
             Some(Value::Bool(true)) => {}
-            Some(_) => {
-                let told = "importAgain must be true or false.";
-                return Err(refused("invalid_import_again", told));
-            }
+            Some(_) => return Err(refused("invalid_import_again", AGAIN)),
         }
         let Some(at) = sent["previewedAt"].as_str() else {
-            let told = "previewedAt is required to import again. Send the time the set was read.";
-            return Err(refused("invalid_previewed_at", told));
+            return Err(refused("invalid_previewed_at", SINCE));
         };
         Ok(match time::parse(at) {
             time::Parsed::Ms(at) => time::iso(at).map_or(Self::Elsewhere, Self::Since),
