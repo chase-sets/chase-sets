@@ -738,6 +738,18 @@ Each listing stands on its own. If the request stops part way, the cards already
 and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
 nothing twice. Finding listings again drops the ones that were not added yet.
 
+When such a listing sells on eBay before Chase Sets manages it, its order is the sale of that card. It
+does not need a custom label. The sale is recorded and the order can be packed here if the card's open
+sales take all the stock it has when the order is read. If there is less or more, or the card sold less
+than a day before it was added, the seller is asked first, on the eBay orders to check. The first sale has
+to be read within 90 days after the seller confirmed the listing. Later sales of that listing keep going to
+the same card until the account is disconnected, as long as its orders are read. They are read once Chase
+Sets has managed a listing of that connection, and while it has a listing that it manages or managed until
+30 days ago, or a card added in the last 90 days. The card's row in `channels_ebay_sale_links` has the
+variation `added` and ended in 1970, which means that it never was managed: the eBay listing itself is
+never changed, and nobody is told that it ended. The first order read after this was released reads the
+last 30 days once more, which `added_cards_read_at` in `channels_ebay_order_reads` marks.
+
 #### The trial on one graded card
 
 It ran once, on 2026-12-29, and failed at step 5: the draft had no certificate number, so the listing
@@ -776,8 +788,8 @@ selling twice, with the same switch as the rest of the eBay connection:
   longer finds it for sale, the `channels.ebay-card-origins` job pauses whatever is for sale here of the card, however it
   came on sale. It looks every 30 seconds. The pause reason is `channel-inbound-dark`, the same as during a manual sync.
 
-Orders are read while the seller has at least one managed listing. Otherwise, and for a listing that ended without an
-order, the card is paused after the next listing check that finishes.
+For a seller whose orders are not read (see above), and for a listing that ended without an order, the card is paused
+after the next listing check that finishes.
 
 A check that failed, stopped early or could not use the listing search changes nothing. Neither does a listing that
 eBay was just asked to move. Cards whose listing is managed are never paused this way, because their sales on eBay are
@@ -785,7 +797,8 @@ counted here.
 
 The seller finds the cards under Channels, **Cards to check from eBay**. They record the sale on the item's page, or say
 that they still have the card, and then the job puts back the listings it paused. That answer is refused while the
-last finished check saw the eBay listing for sale. Stock changes only when the seller records a sale.
+last finished check saw the eBay listing for sale. A card is not listed there while the seller is still asked about its
+order, or once none is in stock.
 
 After a disconnect nothing can say what became of the listings, so every card that was added from that account is
 listed there. Those that were managed stay on sale, because their sales were counted until then. The others are paused.

@@ -51,7 +51,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.sales.quantityChanged":
     "eBay changed this order after the sale was counted. Check the quantity and any refund on eBay, and that your stock is right. If a refund didn’t go through and you haven’t sent the item, ship the order on eBay.",
   "channels.ebay.sales.inCheck":
-    "This sold while your listings were being checked, so your stock may not include it yet.",
+    "We can’t tell whether your stock already includes this sale. Only a sale we take out of stock can be packed and shipped here. An item with none left stays at zero.",
   "channels.ebay.sales.unmappedLocation":
     "This item’s storage location isn’t in your eBay setup. Add it there and we’ll count the sale, or change the quantity yourself and choose Done.",
   "channels.ebay.sales.unmapped":

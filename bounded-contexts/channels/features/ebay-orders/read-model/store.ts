@@ -18,6 +18,7 @@ import {
   type StoredEbayOrderLine,
 } from "../domain/orders";
 import type { EbayReadOrder } from "../domain/totals";
+import { addedCardsCountFromSql, addedCardVariation, findCountedCards, nameSoldCards } from "./added-cards";
 import { ebayOrderCheckReasonSql, type EbayOrderCheckReason } from "./check-reason";
 
 type Connection = Readonly<{ accountId: string; connectionId: string }>;
@@ -79,7 +80,7 @@ export async function startEbayListingSales(
   // The seller just confirmed a count that already includes older sales nobody recorded.
   const settled = await db.query<{ order_id: string }>(
     `DELETE FROM channels_ebay_order_lines WHERE connection_id=$1 AND external_listing_id=$2
-     AND (variation=$3 OR variation IS NULL) AND sold_at<$4 AND state NOT IN ('recording','recorded') RETURNING order_id`,
+     AND (variation IN ($3,'added') OR variation IS NULL) AND sold_at<$4 AND state NOT IN ('recording','recorded') RETURNING order_id`,
     [...identity, link.countedFrom],
   );
   await reconcileOrders(
@@ -146,15 +147,17 @@ export async function claimEbayOrderRead(
        SELECT reads.connection_id,binding.binding_id,link.counted_from FROM channels_ebay_order_reads reads
        JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=reads.connection_id
          AND binding.account_id=reads.account_id AND binding.environment=$2 AND binding.capabilities ? 'orders'
-       CROSS JOIN LATERAL (SELECT min(counted_from) AS counted_from FROM channels_ebay_sale_links
-         WHERE connection_id=reads.connection_id AND ${readLinkSql}) link
+       CROSS JOIN LATERAL (SELECT least(min(counted_from),${addedCardsCountFromSql("reads.connection_id")}) AS counted_from
+         FROM channels_ebay_sale_links WHERE connection_id=reads.connection_id AND ${readLinkSql}) link
        WHERE reads.due_at<=now() AND (reads.lease_until IS NULL OR reads.lease_until<=now())
          AND link.counted_from IS NOT NULL
        ORDER BY reads.due_at,reads.connection_id LIMIT 1 FOR UPDATE OF reads SKIP LOCKED)
      UPDATE channels_ebay_order_reads reads SET lease_id=$1,lease_until=${leaseSql}
      FROM due WHERE reads.connection_id=due.connection_id
      RETURNING reads.connection_id,reads.account_id,due.binding_id::text,now() AS now,reads.failures,due.counted_from,reads.read_through,
-       reads.recheck_through,reads.recheck_started_at`,
+       reads.recheck_through,
+       CASE WHEN reads.added_cards_read_at IS NULL AND reads.recheck_through IS NULL THEN NULL
+         ELSE reads.recheck_started_at END AS recheck_started_at`,
     [lease, environment],
   );
   const row = rows[0];
@@ -194,7 +197,9 @@ export async function finishEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob
     : new Date((progress.readThrough ?? job.now).getTime() + ebayOrderReading.pollMs);
   await db.query(
     `UPDATE channels_ebay_order_reads SET lease_id=NULL,lease_until=NULL,read_through=$3,recheck_through=$4,
-     recheck_started_at=$5,failures=0,problem=NULL,due_at=$6
+     recheck_started_at=$5,failures=0,problem=NULL,due_at=$6,
+     added_cards_read_at=CASE WHEN $4::timestamptz IS NULL AND $5::timestamptz IS NOT NULL
+       THEN coalesce(added_cards_read_at,now()) ELSE added_cards_read_at END
      WHERE connection_id=$1 AND lease_id=$2`,
     [job.connectionId, job.lease, progress.readThrough, progress.recheckThrough, progress.recheckStartedAt, due],
   );
@@ -231,17 +236,20 @@ const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
   JSON.stringify([line.orderId, line.lineItemId]);
 
 /**
- * Applies what eBay reported. Only lines that sold managed stock are kept, with what their whole order came to. A line
- * of a listing that a card here was added from says that the card sold.
+ * Applies what eBay reported. Only lines that sold managed stock, or a card added from its eBay listing, are kept, with
+ * what their whole order came to. Any sale of a listing that a card here was added from says that the card sold.
  */
 export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, orders: readonly EbayReadOrder[]) {
   await holdEbayOrderRead(db, job);
-  const observed = orders.flatMap((order) => order.lines);
+  // The daily re-read can find one order by both its dates. The later answer counts, and each line counts once.
+  const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line]));
+  const observed = await nameSoldCards(db, job, [...found.values()]);
   await recordOriginSales(
     db,
     job.bindingId,
     observed.filter((line) => !line.cancelled),
   );
+  const counted = await findCountedCards(db, job, observed);
   const links = (
     await db.query<{ listing_id: string; variation: string; counted_from: Date; sales_from: Date }>(
       `SELECT external_listing_id AS listing_id,variation,counted_from,sales_from FROM channels_ebay_sale_links
@@ -253,11 +261,18 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
       listingId: row.listing_id,
       variation: row.variation,
       countedFrom: row.counted_from.toISOString(),
-      salesFrom: row.sales_from.toISOString(),
+      salesFrom: (
+        (row.variation === addedCardVariation && counted.get(row.listing_id)) ||
+        row.sales_from
+      ).toISOString(),
     }),
   );
   const managed = new Map<string, EbaySaleLink[]>();
-  for (const link of links) managed.set(link.listingId, [...(managed.get(link.listingId) ?? []), link]);
+  for (const link of links) {
+    const others = managed.get(link.listingId) ?? [];
+    // Once the listing is managed, a line without a SKU goes by what the seller confirmed then.
+    managed.set(link.listingId, link.variation === addedCardVariation ? [...others, link] : [link, ...others]);
+  }
   const lines = new Map(observed.filter((line) => managed.has(line.listingId)).map((line) => [lineKey(line), line]));
   if (!lines.size) return;
   const stored = new Map(
@@ -488,7 +503,7 @@ export async function readEbaySalesStatus(db: PgQueryable, target: Connection): 
        (SELECT count(*)::int FROM channels_ebay_sale_links link
          WHERE link.connection_id=$1 AND link.ended_at IS NULL) AS listings,
        reads.read_through,CASE WHEN EXISTS (SELECT 1 FROM channels_ebay_sale_links link WHERE link.connection_id=$1
-         AND ${readLinkSql}) THEN reads.problem END AS problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
+         AND ${readLinkSql}) OR ${addedCardsCountFromSql("$1")} IS NOT NULL THEN reads.problem END AS problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
        (SELECT jsonb_agg(jsonb_build_object('orderId',order_id,'lineItemId',line_item_id,'title',item_title,
          'inventoryItemId',inventory_item_id,'quantity',quantity,'soldAt',sold_at,'reason',reason,'detail',detail)
          ORDER BY sold_at DESC,order_id,line_item_id) FROM shown) AS orders

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { addedCardVariation } from "../../ebay-orders/read-model/added-cards";
 import type { OriginReading } from "../domain/card-origin";
 
 // Cards that were added from an eBay listing. Anything added before this was kept, or by a process of an earlier
@@ -45,7 +46,15 @@ export const ebayCardOriginMigrations: readonly BcSchemaMigration[] = [
 
 /** Chase Sets manages its eBay listing, so a sale there is counted here. A disconnect ends this. */
 const managedSql = `EXISTS (SELECT 1 FROM channels_ebay_sale_links managed
-  WHERE managed.account_id=origin.account_id AND managed.inventory_item_id=origin.item_id)`;
+  WHERE managed.account_id=origin.account_id AND managed.inventory_item_id=origin.item_id
+    AND managed.variation<>'${addedCardVariation}')`;
+
+/** The seller is already asked about an order of the card, which comes first: its answer may take the card out of stock. */
+const orderAskedSql = `EXISTS (SELECT 1 FROM channels_ebay_sale_links link
+  JOIN channels_ebay_order_lines line ON line.connection_id=link.connection_id
+    AND line.external_listing_id=link.external_listing_id AND line.variation=link.variation
+  WHERE link.account_id=origin.account_id AND link.inventory_item_id=origin.item_id
+    AND link.variation='${addedCardVariation}' AND line.state='in-check' AND line.checked_at IS NULL)`;
 
 /** Whether nothing stands against selling the card here: it is managed, or the seller said that it is still there. */
 const settledSql = `(origin.confirmed_at IS NOT NULL OR ${managedSql})`;
@@ -168,6 +177,7 @@ export async function readMissingCards(db: PgQueryable, accountId: string) {
          AND listing.listing_status<>'withdrawn'
        ORDER BY listing.listing_status='active' DESC,listing.listing_id LIMIT 1) here ON true
      WHERE origin.account_id=$1 AND NOT ${settledSql} AND (origin.missing_at IS NOT NULL OR NOT ${reachableSql})
+       AND NOT ${orderAskedSql}
      ORDER BY origin.missing_at DESC NULLS LAST,origin.item_id LIMIT ${shownMissingCards}`,
     [accountId],
   );

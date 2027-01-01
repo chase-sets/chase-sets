@@ -690,7 +690,7 @@ fn check_words(t: ChannelsMsg, p: Pilot, reason: &str) -> &'static str {
         "unmapped" => p.orders_to_check_unmapped(),
         "location" => p.orders_to_check_location(),
         "unidentified" => p.orders_to_check_unidentified(),
-        "in-check" => t.ebay_sales_in_check(),
+        "in-check" => p.orders_to_check_in_check(),
         "cancelled" => t.ebay_sales_cancelled(),
         "late" => p.orders_to_check_late(),
         "sale-absent" => p.orders_to_check_sale_absent(),
