@@ -217,8 +217,8 @@ async function opens(bench: Bench, name: string, crowd: number) {
 const ordered = (bench: Bench) => kindsOf(bench, "ordering", "ordering.order.created");
 
 /**
- * It is told its fee, ordered and paid by the native host itself, which has the room. Each card is taken out of the cart
- * by itself, which took a release build 9 to 17 seconds and a debug build on a busy machine more than 30.
+ * It is told its fee, ordered and paid by the native host itself, which has the room. Its stock is held card by
+ * card, most of the 9 to 17 seconds this took a release build. A debug build on a busy machine took more than 30.
  */
 export const from = (crowd: number) => async (bench: Bench) => {
   const sellers = crowds[crowd]!;
