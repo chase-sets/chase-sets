@@ -19,6 +19,8 @@ const INVENTORY: &str = "inventory";
 const LISTED: usize = 100_000;
 /// `OPEN_CHUNK`: how many links one transaction opens.
 const CHUNK: usize = 5_000;
+/// `channelSkuTriesBeforeHeld`.
+pub(crate) const TRIES: i32 = 8;
 
 // The statements keep the incumbent's text; the tests compare them with it.
 pub(crate) const MARK: &str = "INSERT INTO inventory_channel_sku_listing_marks AS mark (account_id, provider_key, connection_id, export_sequence, updated_at)
@@ -37,8 +39,9 @@ pub(crate) const LOCK: &str = "SELECT sku_id FROM inventory_channel_sku_fences
      FOR UPDATE";
 pub(crate) const OPEN: &str = "INSERT INTO inventory_channel_sku_links AS link
          (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
-       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching', $4, $4
-       FROM jsonb_to_recordset($3::text::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb)
+       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching',
+         $4::timestamptz - CASE WHEN entry.in_stock THEN interval '100 years' ELSE interval '0' END, $4
+       FROM jsonb_to_recordset($3::text::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb, in_stock boolean)
        ON CONFLICT (account_id, provider_key, sku_id) DO UPDATE SET
          connection_id = EXCLUDED.connection_id,
          evidence_digest = EXCLUDED.evidence_digest,
@@ -51,6 +54,10 @@ pub(crate) const OPEN: &str = "INSERT INTO inventory_channel_sku_links AS link
          next_attempt_at = EXCLUDED.next_attempt_at, revision = link.revision + 1, updated_at = EXCLUDED.updated_at
        WHERE link.evidence_digest <> EXCLUDED.evidence_digest
        RETURNING sku_id";
+pub(crate) const AHEAD: &str = "UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - interval '100 years'
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+           AND state = 'matching' AND facts IS NULL AND NOT ignored AND attempts < $4
+           AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - interval '100 years'";
 pub(crate) const HELD: &str = "SELECT link.sku_id, link.facts, link.catalog_item_id,
        CASE WHEN NOT EXISTS (
          SELECT 1 FROM jsonb_path_query(card.product_schema, '$.dimensions[*]') AS dimension,
@@ -94,8 +101,9 @@ pub struct Product {
 }
 
 /// `noteListedSkus`: opens a link for each SKU an export lists that is new, or
-/// that the export says something else of, and returns how many. Then it opens
-/// again those held out for their printing that Catalog can place now.
+/// that the export says something else of, and returns how many. Those in stock are
+/// due before every sold-out one. Then it opens again those held out for their
+/// printing that Catalog can place now.
 ///
 /// `sequence` is the export's place in its connection's admissions. Once a newer
 /// export was noted this one opens nothing more. Each part commits by itself, and
@@ -160,6 +168,12 @@ async fn open(
     let entries = js::stringify(&entries.collect::<Vec<_>>().into());
     let values: [&(dyn ToSql + Sync); 4] = [&account, &connection, &entries, &at];
     let links = rows(handler, OPEN, &values).await?;
+    // One that waits unread from an earlier export moves ahead too.
+    let in_stock = listed.iter().filter(|listed| listed.in_stock);
+    let in_stock: Vec<&str> = in_stock.map(|listed| listed.sku()).collect();
+    if !in_stock.is_empty() {
+        execute(handler, AHEAD, &[&account, &in_stock, &at, &TRIES]).await?;
+    }
     Ok(Some(links.len() as u64))
 }
 

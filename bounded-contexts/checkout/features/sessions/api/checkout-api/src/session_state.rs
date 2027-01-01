@@ -2,7 +2,7 @@
 
 use crate::Row;
 use chase_sets_api_mounts::Failed;
-use chase_sets_event_store::Stored;
+use chase_sets_event_store::{Session, Stored, fold_stream, room};
 use serde_json::{Map, Value, json};
 use std::{borrow::Cow, collections::HashSet};
 
@@ -13,6 +13,9 @@ const INVALID_COMPLETION: &str = "Invalid cart cleanup completion.";
 const INVALID: &str = "validation_failed";
 
 const CLEANUP: &str = "orderCartCleanup";
+/// What a confirmation said when its orders were made, and when its payment began: hashes of it.
+pub const ORDER_HASH: &str = "orderHash";
+pub const PAYMENT_HASH: &str = "paymentHash";
 
 /// Why there is no session to tell of.
 #[derive(Debug, PartialEq)]
@@ -82,6 +85,21 @@ impl State {
         Ok(state)
     }
 
+    /// The session of a stream, and where that ends. Each event goes once it is taken: a large cart is in several of
+    /// them.
+    pub async fn read(db: &mut Session, stream: &str) -> Result<(Self, i64), Stop> {
+        let mut state = Self::default();
+        let take =
+            |kind: &str, payload: &Value| state.take(kind, payload.as_object().ok_or_else(unread)?);
+        let version = fold_stream(db, stream, take)
+            .await
+            .map_err(Failed::from)??;
+        room::makes(room::cost_of_fields(&state.0))
+            .await
+            .map_err(Failed::from)?;
+        Ok((state, version))
+    }
+
     pub fn take(&mut self, kind: &str, data: &Row) -> Result<(), Stop> {
         match kind.strip_prefix("checkout.session.").unwrap_or_default() {
             "started" => self.begin(data),
@@ -132,6 +150,7 @@ impl State {
                     "orderAcknowledgedMaterialChanges",
                     acknowledged.unwrap_or_default(),
                 );
+                self.set(ORDER_HASH, known(data, ORDER_HASH).unwrap_or_default());
                 if let Some(revision) = known(data, "fulfillmentPreviewRevision") {
                     self.set("fulfillmentPreviewRevision", revision);
                 }
@@ -150,6 +169,7 @@ impl State {
             }
             "payment-started" => {
                 self.hear("paymentId", data, "paymentId");
+                self.set(PAYMENT_HASH, known(data, PAYMENT_HASH).unwrap_or_default());
                 self.hear("updatedAt", data, "recordedAt");
             }
             "offer-submitted" => {
@@ -326,6 +346,38 @@ impl State {
         fits.then_some(true).ok_or_else(|| invalid(INVALID_PLAN))
     }
 
+    /// What is still to be taken out of the carts, if that was not done yet: the carts, and each line with the
+    /// copies of it that were ordered. Only of a session whose plan was found to fit ([`State::retained`]).
+    pub fn unswept(&self) -> Option<Unswept> {
+        let cleanup = self.0.get(CLEANUP)?;
+        if cleanup["status"] == "complete" {
+            return None;
+        }
+        let plan = &cleanup["plan"];
+        let all = |name: &str| plan[name].as_array().into_iter().flatten();
+        let session = self.0.get("lines").and_then(Value::as_array);
+        // A line that was ordered whole was ordered as often as the session has it.
+        let whole = all("lineIds").filter_map(|id| {
+            let line = session?
+                .iter()
+                .rev()
+                .find(|line| line["cartLineId"] == *id)?;
+            Some((id.as_str()?, &line["quantity"]))
+        });
+        let partly = all("partlyOrderedLines");
+        let partly = partly.filter_map(|one| Some((one["lineId"].as_str()?, &one["quantity"])));
+        Some(Unswept {
+            carts: all("sourceOwnerKeys")
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            lines: whole
+                .chain(partly)
+                .map(|(line, copies): (&str, &Value)| (line.to_owned(), copies.clone()))
+                .collect(),
+        })
+    }
+
     /// `leftOutCartLines`: writes the cart lines that the orders do not hold in full, where there are any.
     /// They, or their other copies, stayed in the cart.
     pub fn tell_left_out(&self, row: &mut Row) -> Result<(), Stop> {
@@ -377,6 +429,14 @@ impl State {
         self.tell_left_out(&mut row)?;
         Ok(row)
     }
+}
+
+/// What an ordered cart still has to lose.
+#[derive(Debug)]
+pub struct Unswept {
+    pub carts: Vec<String>,
+    /// Each line, and how many copies of it were ordered.
+    pub lines: Vec<(String, Value)>,
 }
 
 /// Each column of a session's page, and what a session calls it.

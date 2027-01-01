@@ -2,12 +2,14 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { allowing, knownSince, startedAt } from "./added-money";
+import { agreedAll, agreedTo, current, inForce, notAgreed, type Said } from "./agreements";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import type { Answer } from "./compare";
 import { sides } from "./databases";
 import { inputs, orderId, payment, retried, retryOf } from "./payments-fixtures";
 import { expected, unread } from "./payments-reads";
+import { tellWallet, walletOf, type WalletEvent } from "./settlement-wallets";
 import { ago, day, hour } from "./times";
 
 export const status = "/account/checkout/status";
@@ -240,11 +242,9 @@ export async function retries(bench: Bench) {
 
 type Event = readonly [kind: string, payload: JsonObject];
 
-/** A balance is never spent, and who asks for it is told why if there is one. */
-export async function balances(bench: Bench) {
-  const { compare, at, databases } = bench;
+/** The owner's wallet, as both sides have it. */
+function purseOf({ databases }: Bench) {
   const account = accounts.owner;
-  const stream = `settlement.wallet-${account}`;
   const when = ago(hour);
   const everywhere = async (sql: string, values: readonly unknown[]) => {
     for (const side of sides) await databases.on(side, "settlement").query(sql, [...values]);
@@ -278,6 +278,16 @@ export async function balances(bench: Bench) {
         updated_at: when,
       });
   };
+  return { everywhere, wallet, hold };
+}
+
+/** While nobody agreed to the Terms of Service in force no balance is spent, and who asks for it is told so. */
+export async function balances(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const { everywhere, wallet, hold } = purseOf(bench);
+  const account = accounts.owner;
+  const stream = `settlement.wallet-${account}`;
+  const when = ago(hour);
   const told = async (name: string, reasons: readonly string[], more: Query = {}) => {
     const by = { requestedBalanceCreditAmount: "3", amount: "10", ...more };
     for (const path of [
@@ -405,4 +415,128 @@ export async function balances(bench: Bench) {
   await compare.alone("a wallet nobody can read, not asked for", "native", idle, "front", 200);
   await everywhere("DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
   await wallet("0.00");
+}
+
+/** Once who pays agreed in the account to the Terms of Service in force, its balance pays what it is asked to. */
+export async function spending(bench: Bench) {
+  const { compare, at } = bench;
+  const { everywhere, wallet, hold } = purseOf(bench);
+  const { stream, opened, funded, posted } = walletOf(accounts.owner);
+  const text = "terms-of-service";
+  const total = 1_797;
+  const money = (cents: number) => (cents / 100).toFixed(2);
+  type Told = Status & Readonly<{ wallet_credit: Readonly<{ applied_amount: string; external_amount: string }> }>;
+  /** What is applied of the credit, in cents, by each way to ask what the same amount costs. */
+  const is = async (name: string, credit: string, applied: number, why: readonly string[] = [], method = "card") => {
+    const by = { requestedBalanceCreditAmount: credit, paymentMethodCategory: method };
+    for (const path of [
+      asked(preview, [], { ...by, amount: money(total) }),
+      asked(status, [inputs.plain], by),
+      asked(recovery, [inputs.pictured], by),
+    ]) {
+      const what = `${name}, ${path}`;
+      const { native } = await compare.same(what, 200, at(path, "owner"));
+      const shown = () => {
+        const answer = native.json<Told & Readonly<{ checkout_status?: Told }>>();
+        const { wallet_credit, marketplace_checkout_fee, unavailable_reasons } = answer.checkout_status ?? answer;
+        const { applied_amount, external_amount } = wallet_credit;
+        return [
+          applied_amount,
+          external_amount,
+          marketplace_checkout_fee.payment_method_category,
+          unavailable_reasons.join(),
+        ];
+      };
+      const chosen = applied === total ? "platform-credit" : method;
+      expected(bench, what, native, shown, [money(applied), money(total - applied), chosen, why.join()]);
+    }
+  };
+
+  await wallet("5.00");
+  await agreedTo(bench, text, [{}]);
+  for (const [name, kinds] of [
+    ["nobody registered", []],
+    ["are only registered", ["registered"]],
+    ["are of an older version", ["registered", "activated"]],
+    ["are not in force any more", [...current, "deactivated"]],
+    ["nobody can read", [...current, "deactivated", "deactivated"]],
+  ] as const satisfies readonly (readonly [string, readonly Said[]])[]) {
+    await inForce(bench, text, kinds);
+    await is(`terms that ${name}`, "3", 0, [terms]);
+  }
+  await inForce(bench, text, current);
+  for (const [name, all] of notAgreed[text]) {
+    await agreedTo(bench, text, all);
+    await is(`terms that ${name}`, "3", 0, [terms]);
+  }
+  for (const [name, all] of agreedAll[text]) {
+    await agreedTo(bench, text, all);
+    await is(`terms that ${name}`, "3", 300);
+  }
+  await agreedTo(bench, text, [{}]);
+  // An agent pays for whom it acts for. A colleague in the same account has to agree as well, and a guest cannot.
+  for (const [caller, applied] of [
+    ["agent that sells", "3.00"],
+    ["manager", "0.00"],
+    ["checkout guest", "0.00"],
+  ] as const satisfies readonly (readonly [CallerName, string])[]) {
+    const path = asked(preview, [], { amount: money(total), requestedBalanceCreditAmount: "3" });
+    const { native } = await compare.same(`the balance for ${caller}`, 200, at(path, caller));
+    expected(
+      bench,
+      `the balance for ${caller}`,
+      native,
+      () => native.json<Told>().wallet_credit.applied_amount,
+      applied,
+    );
+  }
+  for (const [name, credit, applied, method] of [
+    ["a part", "3", 300, "card"],
+    ["a part, by bank", " 3.5", 350, "bank-account"],
+    ["all there is", "5.00", 500, "card"],
+    ["more than there is", "17.97", 500, "card"],
+    ["a cent", "0.01", 1, "card"],
+    ["nothing", "0", 0, "card"],
+    ["a part, by the balance", "3", 300, "platform-credit"],
+  ] as const)
+    await is(name, credit, applied, [], method);
+  await wallet("50.00");
+  for (const [name, credit, applied] of [
+    ["almost all of it", "17.96", 1_796],
+    ["all of it", "17.97", total],
+    ["more than it costs", "20", total],
+  ] as const)
+    for (const method of ["card", "bank-account"]) await is(`${name}, by ${method}`, credit, applied, [], method);
+  const free = asked(preview, [], { requestedBalanceCreditAmount: "3" });
+  await compare.same("nothing to pay with it", 200, at(free, "owner"));
+
+  await wallet("5.00");
+  await hold(911, "4.99");
+  await is("a cent that is not held", "3", 1);
+  await hold(912, "0.01");
+  await is("all of it held", "3", 0);
+  await wallet("-5.00");
+  await is("money owed", "3", 0);
+
+  /** Money added by card is only told by the wallet's own events. */
+  const written = async (events: readonly WalletEvent[]) => {
+    await everywhere("DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
+    await tellWallet(bench, accounts.owner, [opened, ...events]);
+  };
+  await wallet("0.00", "10.00");
+  await written([funded("wfp_1", "10.00")]);
+  await is("money added by card", "12", 1_000);
+  await wallet("5.00", "10.00");
+  await written([funded("wfp_1", "10.00"), posted("led_1", "credit", "5.00")]);
+  await is("money added by card beside what was earned", "12", 1_200);
+  await is("all of both", "17.97", 1_500);
+  // Added money that waits pays for nothing yet.
+  await written([funded("wfp_1", "10.00", ago(hour)), posted("led_1", "credit", "5.00")]);
+  await is("added money that waits beside what was earned", "12", 500);
+
+  await everywhere("DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
+  await wallet("0.00");
+  await is("an empty wallet", "3", 0);
+  await inForce(bench, text, []);
+  await agreedTo(bench, text, []);
 }

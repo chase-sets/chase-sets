@@ -95,11 +95,9 @@ describe("identity consent active-version policy registry", () => {
   );
 
   it.each(IDENTITY_CONSENT_POLICY_KEYS)(
-    "keeps %s's placeholder default from creating a requirement, because the publication is not activatable",
+    "tracks the eligible publication in %s's default without activating it",
     (policyKey: IdentityConsentPolicyKey) => {
-      // The default is a decodable value, and the corresponding publication is
-      // not consent-activatable. A default is therefore never an activation.
-      expect(publicPolicyPublicationRecords[policyKey].consentActivatable).toBe(false);
+      expect(publicPolicyPublicationRecords[policyKey].consentActivatable).toBe(true);
       expect(identityConsentActiveVersionPolicies[policyKey].defaultValue.version).toBe(
         publicPolicyPublicationRecords[policyKey].version,
       );

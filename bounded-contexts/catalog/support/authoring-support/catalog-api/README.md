@@ -522,6 +522,9 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 70. Every version is told whole in the list. When all of them need more memory than the host gives one
     answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
     A command reads all versions of its provider and is left to TypeScript at the same size of those.
+    The history of an observation to reject, and of a container whose contents are to be authored, is read
+    500 events at a time, and only what the answer needs of it is kept. So it may be of any length. A
+    container's page is left to the TypeScript API when 500 events in a row hold more than about 6 MB.
 71. A Product Measure Profile keeps its id and its key. It names a Blueprint, a Category, a Field value or
     an Option, and matches the Products that have everything it names. A new size, weight, flag or way of
     stacking needs `confidence` with it, and counts up the version that Orders and Listings name.

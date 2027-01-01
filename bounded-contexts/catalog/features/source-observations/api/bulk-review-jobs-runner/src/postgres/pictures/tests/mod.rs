@@ -155,19 +155,22 @@ fn made(source: &str) -> String {
 fn what_the_maker_says_is_taken_apart() {
     let told = |line: &str, rest: &str| reply(format!("{line}\n{rest}").as_bytes());
     let refused = told(r#"{"error":"Input buffer is empty"}"#, "");
-    assert_eq!(refused, Some(Err(Miss::told("Input buffer is empty"))));
+    assert_eq!(
+        refused,
+        Some(Reply::Refused("Input buffer is empty".into()))
+    );
     let long = format!(r#"{{"error":"{}"}}"#, "\u{e9}".repeat(LONGEST + 1));
     let kept = "\u{e9}".repeat(LONGEST);
-    assert_eq!(told(&long, ""), Some(Err(Miss::told(kept))));
+    assert_eq!(told(&long, ""), Some(Reply::Refused(kept)));
     let held = told(r#"{"held":"00ff"}"#, "");
-    assert_eq!(held, Some(Ok(Reply::Held("00ff".into()))));
+    assert_eq!(held, Some(Reply::Held("00ff".into())));
     for (source, body, written) in [("6", "source123456", true), ("null", "123456", false)] {
-        let Some(Ok(Reply::New {
+        let Some(Reply::New {
             source,
             hash,
             prepared,
             sizes,
-        })) = told(&made(source), body)
+        }) = told(&made(source), body)
         else {
             panic!("{body}");
         };
@@ -453,6 +456,53 @@ async fn only_tcgdex_is_asked_again_or_known_to_have_no_picture() {
         let unmade = studio.make(&order).await.unwrap_err();
         assert_eq!(unmade.cause, None, "{path}");
     }
+}
+
+#[tokio::test]
+async fn what_pokemon_tcg_data_does_not_send_is_no_picture() {
+    let script = Script::new("gone", "cat > /dev/null\necho '{\"error\":\"Unread.\"}'\n");
+    let here = Here::new(|line| {
+        let path = line.rsplit('/').next().unwrap_or_default();
+        match path {
+            "dropped" => Vec::new(),
+            "large" => b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 10485761\r\nConnection: close\r\n\r\nx".to_vec(),
+            "late" => {
+                thread::sleep(Duration::from_millis(600));
+                answer("200 OK", "image/png", b"picture")
+            }
+            "round" => moved(301, "./round"),
+            "webp" => answer("200 OK", "image/webp", b"picture"),
+            "png" => answer("200 OK", "image/png", b"<p>"),
+            "untyped" => answer("200 OK", "", b"<p>"),
+            code => answer(&format!("{code} Refused"), "", b""),
+        }
+    });
+    let mut studio = studio(&here.base, &script);
+    studio.patience = Duration::from_millis(400);
+    let at = "https://images.pokemontcg.io";
+    let unread = |path| format!("Pokemon TCG Data picture cannot be read for {at}/{path}.");
+    let refused = |path| format!("TCGdex asset request failed with {path} for {at}/{path}.");
+    for (path, words) in [
+        ("404", refused("404")),
+        ("429", refused("429")),
+        ("503", refused("503")),
+        ("dropped", UNREACHED.into()),
+        ("large", ENDLESS.into()),
+        ("late", ABORTED.into()),
+        (
+            "webp",
+            format!("TCGdex high quality asset must be image/png for {at}/webp."),
+        ),
+        ("png", unread("png")),
+        ("untyped", unread("untyped")),
+    ] {
+        let order = fetch(Way::PokemonTcgData, "tcgdex", &format!("{at}/{path}"));
+        let unmade = studio.make(&order).await.unwrap_err();
+        let told = (unmade.words, unmade.cause);
+        assert_eq!(told, (words, Some(Cause::Invalid)), "{path}");
+    }
+    let order = fetch(Way::PokemonTcgData, "tcgdex", &format!("{at}/round"));
+    assert_eq!(studio.make(&order).await.unwrap_err().cause, None);
 }
 
 #[tokio::test]

@@ -189,12 +189,24 @@ pub async fn single(
     account: &str,
     id: &str,
 ) -> Result<Answer, Failed> {
+    let told = told(db, stripe, publishable_key, account, id).await?;
+    Ok(told.map_or_else(not_found, |payment| Answer::ok(payment.into())))
+}
+
+/// `getAccountPayment`
+pub(crate) async fn told(
+    db: &Pool,
+    stripe: Option<&Stripe>,
+    publishable_key: Option<&str>,
+    account: &str,
+    id: &str,
+) -> Result<Option<Row>, Failed> {
     let payment = match page(db, account, id).await? {
         Some(payment) => Some(payment),
         None => recorded(db, account, id).await?,
     };
     let Some(mut payment) = payment else {
-        return Ok(not_found());
+        return Ok(None);
     };
     let events = provider_events(db, &payment).await?;
     let mut action = None;
@@ -215,7 +227,7 @@ pub async fn single(
     told.insert("dispute_state".into(), state);
     told.insert("dispute_ended_at".into(), ended_at);
     told.extend(action.map(|action| ("buyer_action".into(), action)));
-    Ok(Answer::ok(Value::Object(told)))
+    Ok(Some(told))
 }
 
 fn reference(payment: &Row) -> Option<&str> {
@@ -328,12 +340,18 @@ pub(crate) fn exposed(mut payment: Row, publishable_key: Option<&str>, events: V
 }
 
 pub async fn timeline(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed> {
+    let happened = happened(db, account, id).await?;
+    Ok(happened.map_or_else(not_found, Answer::ok))
+}
+
+/// `getPaymentMoneyTimeline`: none for a payment that has no page yet.
+pub(crate) async fn happened(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, Failed> {
     let Some(payment) = page(db, account, id).await? else {
-        return Ok(not_found());
+        return Ok(None);
     };
     let events = provider_events(db, &payment).await?;
     let operations = all(db, OPERATIONS, &[Bind::Text(account)]).await?;
-    Ok(Answer::ok(json!({
+    Ok(Some(json!({
         "payment_id": payment["payment_id"],
         "account_id": payment["buyer_account_id"],
         "items": in_order(&payment, &operations, &events)?,

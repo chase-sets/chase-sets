@@ -5,7 +5,7 @@
 //! with the acceptance and the membership, so an attempt that is asked again is told what it did.
 
 use crate::{
-    NAME,
+    NAME, changes,
     commands::{Commands, Ended, Told},
     members::{self, Member},
     owners::{Account, Invalid, Invitation, Owner, User, event, is_grantable},
@@ -386,7 +386,10 @@ async fn store(commands: &Commands<'_>, attempt: &Attempt<'_>, found: &Found) ->
             events,
         })
         .collect();
-    registering::store_with(commands, attempt.account, true, &writes).await
+    let scope = changes::account_scope(&commands.context.tenant_id, attempt.account);
+    let scopes = [scope];
+    let stored = registering::store_with(commands.db, &scopes, true, &writes);
+    stored.await.map(drop)
 }
 
 /// `appendOnboardingCompleted`

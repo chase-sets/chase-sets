@@ -130,6 +130,7 @@ const FENCE: &str = include_str!("../../stock-reservations.ts");
 const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.ts");
 const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
 const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
+const BATCHES: &str = include_str!("../../../../holds/api/checkout-reservation-batch.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../holds/api/runtime.ts");
 const HOLD_QUERIES: &str = include_str!("../../../../holds/read-model/queries.ts");
 const BUYERS: &str = include_str!(
@@ -1767,7 +1768,7 @@ fn the_typescript_is_the_one_this_follows() {
             LISTED_SLABS,
             "export function createListedSlabServices(",
             "",
-            0xfc13_f9e4_4923_86a8,
+            0xdab7_3e25_1681_01fd,
         ),
         (
             DRAFT_DELIVERY,
@@ -2256,9 +2257,6 @@ fn every_read_is_here() {
     assert_eq!(paths, offered(&["get"]));
 }
 
-/// What the host relays.
-const LEFT: [&str; 1] = ["POST /api/inventory/checkout-reservations/batch"];
-
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
 /// is no read.
 #[test]
@@ -2275,9 +2273,27 @@ fn every_change_is_here() {
         assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
-    let mut named: Vec<String> = named.chain(LEFT.map(str::to_owned)).collect();
+    let mut named: Vec<String> = named.collect();
     named.sort_unstable();
     assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
+}
+
+#[test]
+fn a_batch_has_as_many_lines_and_as_long_as_there() {
+    let digits = |name: &str| {
+        let line = part(BATCHES, &format!("export const {name} = "), ";");
+        line.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+    };
+    let lines = digits("CHECKOUT_RESERVATIONS_PER_REQUEST");
+    assert_eq!(lines, checkouts::MOST_LINES.to_string());
+    let long = digits("CHECKOUT_RESERVATION_BATCH_BUDGET_MS");
+    assert_eq!(long, checkouts::LONGEST.as_millis().to_string());
+    for outcome in ["held", "refused", "unconfirmed", "not-tried"] {
+        let told = format!("| {{ outcome: \"{outcome}\"");
+        assert_eq!(BATCHES.matches(&told).count(), 1, "{outcome}");
+    }
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -2658,7 +2674,9 @@ fn work_is_left_as_the_typescript_leaves_it() {
     assert_eq!(flat(columns), flat(listed));
     assert!(jobs.contains(&flat(jobs::SAY)));
     assert!(units.contains(&flat(jobs::SHARE)));
-    assert!(flat(IMPORT_RUNTIME).contains(&flat(import_commits::KEEP)));
+    // The database copies the rows itself. What is stored beside them, and where, is the same.
+    let (table, _) = import_commits::KEEP.split_once(" SELECT ").unwrap();
+    assert!(flat(IMPORT_RUNTIME).contains(&flat(&format!("{table} VALUES ($1, $2"))));
     let shadow = "CASE WHEN ${isConnectorShadowSql(\"$1\")} THEN '${CONNECTOR_SHADOW_STORED_STATUS}' ELSE 'uploaded' END";
     let runtime = flat(IMPORT_RUNTIME).replace(&flat(shadow), "'uploaded'");
     assert!(runtime.contains(&flat(import_creates::OPEN)));

@@ -16,7 +16,7 @@ import { createEventStoreError, type EventStoreError } from "@chase-sets/event-c
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresAggregateSnapshotStore } from "@chase-sets/event-core-postgres";
+import { createPostgresAggregateSnapshotStore, isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import { inventoryItemIdForDraftRow } from "@chase-sets/inventory-draft-listing";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import {
@@ -38,6 +38,7 @@ import {
   type BulkAppendLaneItem,
 } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { CommercialTermsResolver } from "../../../api";
+import { isListedElsewhere } from "../../../support/request-support/outside-listing";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
 import {
   CommercialTermsDomainError,
@@ -1168,8 +1169,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return resolved.value;
   }
 
+  /**
+   * Whether another change came first, so the command can be decided again. After a COMMIT without an answer it can't:
+   * the change may be stored, also a moment later, and deciding again could refuse what was done.
+   */
   function isConcurrencyConflict(error: unknown): error is EventStoreError {
-    return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
+    return (
+      Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict") &&
+      !isPgCommitOutcomeUnknown(error)
+    );
   }
 
   /**
@@ -3377,8 +3385,12 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
           assertListingQuantityLeft(listing);
-          assertListingCertificationNumberForPublication(listing);
           assert(listing.inventoryItemId, "Listing inventory item is missing.");
+          // Only who decides to sell is asked. A system caller puts back what was on sale before.
+          if (!repricing && params.expectedVersion === undefined)
+            if (await isListedElsewhere(deps, params.accountId, listing.inventoryItemId))
+              throw new MarketplaceListingDomainError("listed-elsewhere", "The item may sell in an outside listing.");
+          assertListingCertificationNumberForPublication(listing);
           assert(listing.priceAmount, "Listing price is missing.");
           assert(listing.productMeasureSnapshot, "Listings require a resolved shipping measure before publication.");
           const evaluatedAt = new Date().toISOString();

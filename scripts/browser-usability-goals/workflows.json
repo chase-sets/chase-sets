@@ -680,6 +680,11 @@
           ]
         },
         {
+          "id": "channel-ebay-gone-cards",
+          "task": "A card you added from eBay may have sold there. Say what became of it, so that it can't sell twice.",
+          "pages": ["marketplace:/account/channels/ebay/cards"]
+        },
+        {
           "id": "price-past-sales",
           "task": "Bring your past sales from another marketplace, so that your numbers go further back.",
           "pages": ["marketplace:/account/sales/history"]

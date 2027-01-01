@@ -4,7 +4,7 @@
 use crate::{
     FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts,
     activation::{self, Activation},
-    addresses, api_key_changes, api_keys,
+    addresses, agreements, api_key_changes, api_keys,
     attempts::{Action, Key},
     capabilities::{AUTHORITY, Administration, Authority, DEPLOYMENT, INSTANCE, NODE, RELEASE},
     changes::{self, Changes, Outcome},
@@ -72,6 +72,8 @@ pub(crate) const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{account
 pub(crate) const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
 const COHORT: &str = "/api/public/identity/founders-cohort";
 const ATTEMPTS: &str = "/api/identity/account-management/attempts";
+const AGREEMENTS: &str = "/api/identity/consents/agreements";
+const AGREE: &str = "/api/identity/consents/agreements/accept";
 const TERMS: &str = "/api/identity/consents/terms-of-service";
 const ACCEPT: &str = "/api/identity/consents/terms-of-service/accept";
 const ACTIVATE: &str = "/api/identity/admin/consents/{policyKey}/activate";
@@ -189,7 +191,19 @@ pub static CONTEXT: Context = Context {
             read(HUB_USER, VIEW, Waits::All),
             read(COHORT, Access::SignedIn, Waits::All),
             read(ATTEMPTS, Access::SignedIn, Waits::All),
-            read(TERMS, Access::SignedIn, Waits::All),
+            read(
+                AGREEMENTS,
+                Access::SignedIn,
+                Waits::On(&[
+                    "identity-consent-projection",
+                    "identity-consent-current-state-projection",
+                ]),
+            ),
+            read(
+                TERMS,
+                Access::SignedIn,
+                Waits::On(&["identity-consent-projection"]),
+            ),
             read(CAPABILITY, Access::SignedIn, Waits::All),
             command(Method::PUT, USER, SECURITY),
             command(Method::POST, INVITATIONS, INVITE),
@@ -224,6 +238,7 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, ROTATE_KEY, SECURITY),
             command(Method::POST, REVOKE_KEY, SECURITY),
             command(Method::PUT, PREFERENCES, Access::SignedIn),
+            command(Method::POST, AGREE, Access::SignedIn),
             command(Method::POST, ACCEPT, Access::SignedIn),
             command(Method::POST, ACTIVATE, Access::SignedIn),
             command(Method::POST, DEACTIVATE, Access::SignedIn),
@@ -343,7 +358,17 @@ impl Routes {
             WITHDRAW => return self.withdraw(call, acting.as_ref()).await,
             REPORTS => return reports::submit(&self.db, call).await,
             TERMS => return activation::terms(&self.db, call.signed_in()?).await,
-            ACCEPT => return Ok(activation::accept_terms(call.signed_in()?)),
+            AGREEMENTS => return agreements::all(&self.db, call, acting.as_ref()).await,
+            AGREE => return agreements::agree(&self.db, call, acting.as_ref()).await,
+            ACCEPT => {
+                let caller = call.signed_in()?.clone();
+                let is_agent = acting.is_some_and(|acting| acting.grant_id.is_some());
+                let context = changes::context(&caller, call.trace);
+                let caller = (&caller, is_agent);
+                let commits = &call.commits;
+                let done = activation::accept_terms(&self.db, caller, call.body, &context, commits);
+                return done.await.or_else(Ended::answer);
+            }
             PREFERENCES if rule.method == Method::PUT => {
                 let context = changes::context(call.signed_in()?, call.trace.clone());
                 let trusts_forwarded = self.trusts_forwarded;

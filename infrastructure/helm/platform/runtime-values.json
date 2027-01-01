@@ -303,7 +303,8 @@
     {
       "name": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
       "secret": true,
-      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
+      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+      "optional": true
     }
   ],
   "productionEbayEnv": [
@@ -1906,7 +1907,15 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_NATIVE_SCHEMA_APPLY",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_NATIVE_SEED",
           "value": "false"
         },
         {

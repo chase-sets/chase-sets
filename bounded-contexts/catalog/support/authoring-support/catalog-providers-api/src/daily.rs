@@ -16,7 +16,7 @@ use chase_sets_catalog_promotions_api::{
     options::{EMPTY, Stored, whole},
     previewed,
 };
-use chase_sets_catalog_scope_sync_batch_runner::postgres::planned::{limited, planned};
+use chase_sets_catalog_scope_sync_batch_runner::postgres::planned::{limited, planned_for_page};
 use chase_sets_catalog_workbench::{
     daily::{self, Asked, Listed},
     lists::List,
@@ -180,7 +180,8 @@ async fn plan(asking: &Asking, scope: &Value) -> Option<(Value, Vec<String>)> {
     });
     let versions = versions.await.ok()??;
     let db = Connection(Mutex::new(db));
-    let plan = planned(&db, &asking.environment, &versions, scope).await;
+    // The page names units before it knows the mappings of the set, so it cannot name the one for its cards.
+    let plan = planned_for_page(&db, &asking.environment, &versions, scope).await;
     let plan = plan.ok()?.ok()?;
     let limited = limited(&db, &plan).await;
     // Where the limits are not known, no unit is offered that spends credits.

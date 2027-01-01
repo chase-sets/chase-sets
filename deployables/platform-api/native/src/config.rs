@@ -14,6 +14,7 @@ use crate::{
 use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience, Relayed};
+use chase_sets_auth_api::persona;
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, QUEUED, REAPPLY, SYNCED, Work, is_open,
@@ -80,6 +81,7 @@ const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
 const ASKING_STRIPE: &[&[(Method, &str)]] = &[
     chase_sets_settlement_api::ASKING_STRIPE,
     chase_sets_payments_api::ASKING_STRIPE,
+    chase_sets_checkout_api::ASKING_STRIPE,
 ];
 /// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
 /// API makes all of its changes, this host starts without them.
@@ -424,6 +426,21 @@ impl Config {
         let photos = chase_sets_platform_operations_api::photos_left(set);
         for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
             ownership.hand_back(&method, path);
+        }
+
+        // No host outside staging starts with the setting, whatever it answers. In staging a text that is no digest
+        // matters only to one that answers the route.
+        let mut leave = || ownership.hand_back(&Method::POST, persona::PERSONA);
+        match persona::is_open(set) {
+            Ok(true) => {}
+            Ok(false) => {
+                leave();
+            }
+            Err((name, why)) => {
+                if leave() || why == persona::ELSEWHERE {
+                    return Err(ConfigRefused::UnusableSetting(name, why));
+                }
+            }
         }
 
         // Only the mount that asks the Catalog's providers knows how they stand.
@@ -1087,10 +1104,11 @@ mod tests {
         }
     }
 
-    /// A mount that is no context waits for the projections of one, in that context's database.
+    /// A mount that is no context waits for the projections of one, in that context's database. One that is may have
+    /// reads that name a projection of another.
     #[test]
     fn every_read_that_waits_has_the_database_it_waits_in() {
-        let mut beside = Vec::new();
+        let (mut beside, mut several) = (Vec::new(), Vec::new());
         for context in crate::CONTEXTS {
             let mount = context.mount;
             if mount.rules.iter().all(|rule| rule.waits == Waits::None) {
@@ -1107,11 +1125,14 @@ mod tests {
             };
             let config = Config::from(var, crate::CONTEXTS).unwrap();
             let waits_in: Vec<_> = mount.projections.iter().map(|one| one.context).collect();
-            assert!(
-                waits_in.windows(2).all(|two| two[0] == two[1]),
-                "{} waits in several databases",
-                mount.name
-            );
+            if waits_in.windows(2).any(|two| two[0] != two[1]) {
+                assert!(
+                    waits_in.contains(&mount.name),
+                    "{} waits elsewhere",
+                    mount.name
+                );
+                several.push(mount.name);
+            }
             let reactions = mount.rules.iter().filter_map(|rule| match rule.waits {
                 Waits::Through { reaction, .. } => Some(reaction.source),
                 Waits::None | Waits::On(_) | Waits::All => None,
@@ -1120,10 +1141,11 @@ mod tests {
                 let is_there = config.databases.urls.contains_key(name);
                 assert!(is_there, "{} waits in {name}", mount.name);
             }
-            if waits_in.first().is_some_and(|name| *name != mount.name) {
+            if !waits_in.is_empty() && !waits_in.contains(&mount.name) {
                 beside.push((mount.name, waits_in[0]));
             }
         }
+        assert_eq!(several, ["payments"]);
         beside.sort_unstable();
         assert_eq!(
             beside,
@@ -1158,8 +1180,17 @@ mod tests {
     #[test]
     fn a_database_that_only_changes_read_is_needed_once_one_of_them_is_made_here() {
         let config = without_pricing("checkout:writes").unwrap();
-        assert!(!config.databases.urls.contains_key("pricing"));
-        assert_eq!(config.databases.left_out, BTreeSet::from(["pricing"]));
+        let unread = chase_sets_checkout_api::READ_BY_CHANGES;
+        assert!(unread.contains(&"pricing"));
+        assert_eq!(
+            config.databases.left_out,
+            BTreeSet::from_iter(unread.iter().copied())
+        );
+        assert!(
+            unread
+                .iter()
+                .all(|name| !config.databases.urls.contains_key(name))
+        );
 
         // All of them, and all but one.
         for except in ["", "POST /api/marketplace/account/checkout-sessions"] {
@@ -1185,7 +1216,7 @@ mod tests {
         };
         let databases = Config::from(asked, crate::CONTEXTS).unwrap().databases;
         assert!(databases.urls.contains_key("pricing"));
-        assert!(databases.left_out.is_empty());
+        assert!(!databases.left_out.contains("pricing"));
     }
 
     #[test]
@@ -1367,6 +1398,74 @@ mod tests {
             native(&[&bucket[..], &program].concat()),
             ([true; 2], [true; 3])
         );
+    }
+
+    #[test]
+    fn only_staging_starts_with_the_sign_in_of_the_drill() {
+        const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        const OURS: (&str, &str) = ("PLATFORM_INTERNAL_AUTH_SECRET", "fixture-internal-secret");
+        let started = |contexts: &'static str, name: &str, digest: &str| {
+            let (contexts, except) = contexts.split_once(" without ").unwrap_or((contexts, ""));
+            let more = [(CONTEXTS, contexts), (EXCEPT, except), OURS];
+            let vars = [&NATIVE[..], &more].concat();
+            let var = |asked: &str| match asked {
+                ENVIRONMENT => Some(name.to_owned()),
+                persona::VERIFIER => Some(digest.to_owned()),
+                _ => {
+                    let mut set = vars.iter().rev();
+                    let found = set.find(|(key, _)| *key == asked);
+                    found.map(|(_, value)| (*value).to_owned())
+                }
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let is_native = |config: &Config| {
+            let none = HeaderMap::new();
+            let route = config
+                .ownership
+                .route(&Method::POST, persona::PERSONA, None, &none);
+            route.is_some()
+        };
+        let refused = |why| ConfigRefused::UnusableSetting(persona::VERIFIER, why);
+        // Without the setting any environment starts, and leaves the route to the TypeScript API.
+        for name in ["staging", "production", "preview", ""] {
+            for digest in ["", "  "] {
+                let config = started("auth", name, digest).unwrap();
+                assert!(!is_native(&config), "{name}");
+            }
+        }
+        assert!(is_native(&started("auth", "staging", DIGEST).unwrap()));
+        assert!(!is_native(&started("", "staging", DIGEST).unwrap()));
+        for name in [
+            "production",
+            "preview",
+            "test",
+            "Staging",
+            "staging-2",
+            "",
+            " ",
+        ] {
+            for contexts in ["auth", "auth without auth:writes", "", "collections"] {
+                for digest in [DIGEST, "no digest"] {
+                    let why = started(contexts, name, digest).unwrap_err();
+                    assert_eq!(why, refused(persona::ELSEWHERE), "{name:?} {contexts:?}");
+                }
+            }
+        }
+        for wrong in [
+            &DIGEST[1..],
+            &DIGEST.to_uppercase(),
+            &DIGEST.replace('0', "g"),
+        ] {
+            let why = started("auth", "staging", wrong).unwrap_err();
+            assert_eq!(why, refused(persona::MALFORMED));
+            for contexts in ["", "auth without auth:writes"] {
+                assert!(!is_native(&started(contexts, "staging", wrong).unwrap()));
+            }
+            assert!(!format!("{why:?} {why}").contains(wrong));
+        }
+        let config = started("auth", "staging", DIGEST).unwrap();
+        assert!(!format!("{config:?}").contains(DIGEST));
     }
 
     #[test]

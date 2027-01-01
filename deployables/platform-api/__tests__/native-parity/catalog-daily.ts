@@ -16,13 +16,14 @@ const versions = "catalog_provider_integration_profile_versions";
 type Unit = Readonly<{
   providerKey: string;
   unitKey: string;
+  requirement: string;
   eligibility: string;
   needsCreditLimit: boolean;
   childExecutionScope: Row;
 }>;
 type Told = Readonly<{
   readModel: Readonly<{
-    catalogSync: Readonly<{ preview: Readonly<{ units: readonly Unit[] }> }>;
+    catalogSync: Readonly<{ scope: Row; preview: Readonly<{ units: readonly Unit[] }> }>;
     sourceObservationReview: Readonly<{ rows: readonly unknown[] }>;
     mergeCandidateReview: Readonly<{ rows: readonly unknown[] }>;
     promotionPreview: Readonly<{ currentFingerprint: string | null }>;
@@ -397,10 +398,15 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   scrydex.answer(well);
   await start();
   await store(bench, it);
-  const { rows } = await databases.on("typescript", "catalog").query<{ provider_key: string; unit: string }>(
-    `SELECT DISTINCT provider_key, ingestion_unit_key AS unit FROM ${versions}
-      WHERE active AND split_part(ingestion_unit_key, ':', 2) IN ('pokemon', 'one-piece') ORDER BY 1, 2`,
-  );
+  const activeUnits = async (games: readonly string[]) => {
+    const { rows } = await databases.on("typescript", "catalog").query<{ provider_key: string; unit: string }>(
+      `SELECT DISTINCT provider_key, ingestion_unit_key AS unit FROM ${versions}
+        WHERE active AND split_part(ingestion_unit_key, ':', 2) = ANY($1) ORDER BY 1, 2`,
+      [games],
+    );
+    return rows;
+  };
+  const rows = await activeUnits(["pokemon", "one-piece"]);
   // Scrydex, whose requests cost credits, says nothing of the first game.
   const isPaid = (unit: string) => unit.split(":")[1] === "one-piece";
   const mapping = ({ provider_key, unit }: (typeof rows)[number], n: number): Row => ({
@@ -442,9 +448,10 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   await ask("one provider of it", `${costly}?providerKey=scrydex`);
 
   // Where the marketplace lists its set: once, and twice.
-  const names = (id: string, label: string): readonly Row[] =>
-    rows
-      .filter(({ provider_key, unit }) => provider_key === "tcgplayer" && !isPaid(unit))
+  const free = rows.filter(({ unit }) => !isPaid(unit));
+  const names = (id: string, label: string, units = free, line = "3"): readonly Row[] =>
+    units
+      .filter(({ provider_key }) => provider_key === "tcgplayer")
       .map(({ unit }) => ({
         provider_key: "tcgplayer",
         unit_key: unit,
@@ -453,14 +460,22 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
         language_code: "en",
         external_id: id,
         label,
-        parents: ["3"],
-        metadata: { productLineId: "3", setNameId: `9${id.length}`, active: true, grantId: "g", cleanSetName: id },
+        parents: [line],
+        metadata: { productLineId: line, setNameId: `9${id.length}`, active: true, grantId: "g", cleanSetName: id },
         observation_hash: "h",
         scan_id: "s",
         scanned_at: after(1),
       }));
   await add("catalog_provider_scope_observations", names("Daily Set", "DS: Daily Set"));
-  await ask("a set the marketplace lists", set);
+  // The mapping of the sealed products is an English one, and the page names no form that would keep them out.
+  const sealed = "tcgplayer:pokemon:sealed-product:source-observation-import";
+  const hasSealed = (is: boolean) => (told: Told) => {
+    const { scope, preview } = told.readModel.catalogSync;
+    if (scope.productForm) return `names the form ${String(scope.productForm)}`;
+    return preview.units.some((unit) => unit.unitKey === sealed) === is ? null : `has ${is ? "no" : "the"} sealed unit`;
+  };
+  await ask("a set the marketplace lists", set, hasSealed(true));
+  await ask("another language of a set the marketplace lists", `${set}?languageCode=ja`, hasSealed(false));
   await add("catalog_provider_scope_observations", names("Another", "Daily Set"));
   await ask("a set the marketplace lists twice", set);
 
@@ -502,6 +517,60 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   await without("catalog_provider_scope_mappings", () => ask("without the mappings", costly));
   // For each page whose plan has requests to pay for, the TypeScript also asks what is left of the account.
   asks("the plans", { typescript: 7, native: 1 });
+
+  // The page of a set of a game whose cards the extension reads has the unit for that too, once the marketplace lists
+  // the set that the mapping names.
+  const ofDuels = { product_domain: "yugioh" };
+  await add("catalog_scope_records", [
+    record("duels_line", "product-line", { ...ofDuels, name: "Yu-Gi-Oh!", language_editions: [] }),
+    record("duels", "set", { ...ofDuels, product_line_scope_record_id: "csr_daily_duels_line" }),
+  ]);
+  const duels = await activeUnits(["yugioh"]);
+  await add(
+    "catalog_provider_scope_mappings",
+    duels.map((row, n) => ({
+      ...mapping(row, 20 + n),
+      scope_record_id: "csr_daily_duels",
+      ...(row.provider_key === "tcgplayer"
+        ? { product_line_id: "2" }
+        : { set_id: "LOB", series_id: null, set_name: "LOB" }),
+    })),
+  );
+  const unitOf = (game: string) => `tcgplayer:${game}:single-card:source-observation-import`;
+  const unitKey = unitOf("yugioh");
+  const offeredBy = (unitKey: string, form: string | null, is: boolean) => (told: Told) => {
+    const { scope, preview } = told.readModel.catalogSync;
+    if ((scope.productForm ?? null) !== form) return `names the form ${String(scope.productForm)}`;
+    const own = preview.units.find((unit) => unit.unitKey === unitKey);
+    if (!is) return own ? "has the unit for the cards" : null;
+    const how = own && `${own.requirement} and ${own.eligibility}`;
+    return how === "optional and eligible" ? null : `has the unit for the cards: ${how ?? "no"}`;
+  };
+  const offered = (is: boolean) => offeredBy(unitKey, "single-card", is);
+  const saysLine = (line: string | null) =>
+    both("UPDATE catalog_provider_scope_mappings SET product_line_id = $1 WHERE unit_key = $2", [line, unitKey]);
+  // The provider in the address has units that the page selects by itself.
+  const place = "/catalog/scopes/csr_daily_duels?providerKey=ygoprodeck";
+  await ask("a set whose cards nobody can ask for", place, offered(false));
+  await add("catalog_provider_scope_observations", names("Daily Set", "DD: Daily Set", duels, "2"));
+  await ask("a set whose cards can be asked for", place, offered(true));
+  await ask("the cards of another language", `${place}&languageCode=ja`, offered(false));
+  await saysLine(null);
+  await ask("the cards by a mapping without a game", place, offered(true));
+  await saysLine("3");
+  await ask("the cards by a mapping of another game", place, offered(false));
+  asks("the plans with the cards", never);
+
+  // A set whose import units are of two forms has that unit too, as its page names no form.
+  const twoForms = `${costly}?providerKey=scrydex`;
+  const beside = (is: boolean) => offeredBy(unitOf("one-piece"), null, is);
+  await ask("a set of two forms whose cards nobody can ask for", twoForms, beside(false));
+  const paidFor = rows.filter(({ unit }) => isPaid(unit));
+  await add("catalog_provider_scope_observations", names("Daily Set", "OP: Daily Set", paidFor, "68"));
+  await ask("a set of two forms whose cards can be asked for", twoForms, beside(true));
+  await ask("the cards of two forms in another language", `${twoForms}&languageCode=ja`, beside(false));
+  await ask("all providers of a set of two forms", costly);
+  asks("the plans of two forms", { typescript: 3, native: 0 });
 });
 
 /** Lists that cannot be read, and one that is not all there is. */

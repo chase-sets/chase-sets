@@ -723,8 +723,12 @@ export const nativeApiContexts = {
     "marketplace",
     "identity",
     "fulfillment",
-    "settlement",
     "pricing",
+    "settlement",
+    "payments",
+    "control",
+    "auth",
+    "catalog",
   ],
   collections: ["catalog", "pricing"],
   "commercial-terms": [],
@@ -771,7 +775,7 @@ export const nativeApiMounts = {
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
 export const nativeApiReadByChanges = {
-  checkout: ["pricing"],
+  checkout: ["pricing", "control"],
 };
 
 /** What a host reads that answers these contexts. A single excepted route leaves the others their databases. */
@@ -823,8 +827,11 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
   "POST /api/channels/connections/{id}/disconnect",
+  // Orders and pays for a checkout. Tried in previews first.
+  "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
+  "POST /api/inventory/checkout-reservations/batch",
   "payments:writes",
   "settlement:writes",
 ];
@@ -896,13 +903,16 @@ const nativeApiContextSettings = {
     "CATALOG_INTEGRATION_REAPPLY_DISABLED",
     "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
   ],
-  // What an order would cost is worked out by Ordering's code, and Marketplace counts by address the offers a
-  // confirmed Sell List accepts.
+  // What an order would cost is worked out by Ordering's code, and a confirmation asks Inventory, Ordering,
+  // Marketplace and Payments. Marketplace counts by address the offers a confirmed Sell List accepts.
   checkout: [
     "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "CHASE_SETS_OFFER_LIFECYCLE_OPEN",
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
     "STRIPE_PUBLISHABLE_KEY",
     "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+    ...listingPhotoSettings,
   ],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
@@ -939,7 +949,12 @@ const nativeApiContextSettings = {
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
   ],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
-  payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+  payments: [
+    "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "STRIPE_PUBLISHABLE_KEY",
+    ...listingPhotoSettings,
+  ],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */
@@ -955,6 +970,11 @@ const nativeApiFundingSettings = (...lists) => {
   const runtimeValues = readPlatformRuntimeValues(repoRoot);
   return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));
 };
+
+// The digest of the connector drill's secret, for the host that makes Auth's changes in staging. No other environment
+// has it, and no host starts with it elsewhere. Until then the sign-in stays with the TypeScript API.
+export const nativeApiDrillSettings = (contexts, except) =>
+  "auth" in contexts && !except.includes("auth:writes") ? ["CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"] : [];
 
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
@@ -1037,7 +1057,10 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
-  more: nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+  more: [
+    ...nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+    ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
+  ],
   connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
@@ -1418,6 +1441,18 @@ const nativeSchemaLookBootstrap = {
   job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
 };
 
+// In staging the native schema bootstrap goes first, and the TypeScript one finds nothing left to do or finishes it
+// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first). The native seed goes after the
+// TypeScript seeds, and tells what they missed (deployables/platform-api/native/README.md).
+const nativeStagingBootstrap = {
+  ...nativeSchemaLookBootstrap,
+  envOverrides: {
+    CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
+    ...nativeSchemaLookBootstrap.envOverrides,
+    CHASE_SETS_NATIVE_SEED: "true",
+  },
+};
+
 export function buildPlatformHelmStagingValues(options = {}) {
   const stagingApiValues = buildPlatformHelmValues({
     repoRoot: options.repoRoot,
@@ -1442,7 +1477,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
       },
-      "platform-bootstrap": nativeSchemaLookBootstrap,
+      "platform-bootstrap": nativeStagingBootstrap,
     },
   };
 }

@@ -49,6 +49,9 @@ export const paymentsWakeRegistryEntry = registryEntry({
     "payments.checkout-status-order-input-fresh-read",
     "payments.create-to-detail",
     "payments.detail-self-refresh",
+    "payments.payments-terms-to-funding-availability",
     "payments.terms-accept-to-wallet-status",
+    "payments.terms-to-checkout-preview",
+    "payments.terms-to-checkout-recovery",
   ],
 });

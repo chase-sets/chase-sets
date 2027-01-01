@@ -2145,7 +2145,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x3d91_d753_7d74_cb38,
+            0x086a_b49d_410a_a3ba,
         ),
         (
             RUNTIME,
@@ -2693,7 +2693,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "    previewOfferAcceptanceTerms: async (",
             "\n    listSubmittedOffers:",
-            0x449b_ab7c_1f70_40b5,
+            0x5f3b_9073_255e_eff3,
         ),
         (
             OFFER_DOMAIN,
@@ -3160,7 +3160,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/publish\", async (c) => {",
             "\n  });\n",
-            0x8d6d_5afa_93d5_b22a,
+            0xbb3e_6532_0e36_2bcf,
         ),
         (
             RUNTIME,
@@ -3208,7 +3208,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    publishListing: async (",
             "\n    },\n",
-            0x4664_d6a4_ee85_a521,
+            0x12de_5da3_162f_3b07,
         ),
         (
             DOMAIN,

@@ -3,8 +3,8 @@
 //! seller's offer was accepted on, the form (payment method and wallet credit, Continue to payment), every
 //! method's quote, and the purchases. On a phone Continue to payment is also in a bar at the bottom
 //! with the total. While Payments withholds the wallet, the card says above the form that the
-//! balance can't pay yet, as checkout does. It offers no way to accept the terms: Payments applies
-//! no balance even then. While a read after a write catches up it offers Refresh wallet status. No
+//! balance can't pay yet, as checkout does, with a link to review agreements.
+//! While a read after a write catches up it offers Refresh wallet status. No
 //! script: the form posts to the page.
 use corten::{i18n::Currency, prelude::*};
 use platform::{
@@ -153,6 +153,11 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                 <div class={Callout::INFO} role="status">
                     <p class={Strong}>{p.checkout_balance_unusable()}</p>
                     <p>{p.checkout_balance_unusable_text()}</p>
+                    if screen.review_terms {
+                        <a class={outline()} href={crate::consents::review(&format!("payment:{}", screen.order_ids.join(",")))}>
+                            {p.account_pages_agreements_link()}
+                        </a>
+                    }
                 </div>
             }
             // Anything else Payments withholds from this quote, in its words.
