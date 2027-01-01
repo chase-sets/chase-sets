@@ -6,8 +6,8 @@ stock they have not listed would be listed at, checks the prices, and confirms t
 job works out the prices, and after the confirmation puts the stock on sale.
 
 The worker's native host runs it once `WORKER_NATIVE_JOBS` names
-`job:marketplace.unlisted-stock-work`, as staging's worker does. It takes the
-incumbent's lease and schedule, so the two take turns while both know the job.
+`job:marketplace.unlisted-stock-work`, as staging's and production's
+workers do. It takes the incumbent's lease and schedule, so the two take turns while both know the job.
 
 A pass takes the review that has waited longest and does one page of it:
 

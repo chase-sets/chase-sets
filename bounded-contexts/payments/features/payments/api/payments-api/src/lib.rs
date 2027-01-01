@@ -39,17 +39,34 @@ pub mod reviewing {
     };
 }
 
-pub use availability::GOVERNED as POLICIES;
 pub use mode::is_told_here;
 pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, MODE, WEBHOOK};
 
 use chase_sets_api_mounts::{Failed, rows};
+use chase_sets_policy_documents::{
+    SOURCE,
+    governed::{Governed, decoded},
+};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "payments";
+
+/// Every policy of Payments whose values can be judged here, as an operator sets it at the policy console.
+pub static POLICIES: &[Governed] = &[
+    Governed {
+        key: "payments.wallet-funding-limits",
+        source: SOURCE,
+        decode: |value| decoded(availability::Limits, value),
+    },
+    Governed {
+        key: "payments.card-authentication",
+        source: SOURCE,
+        decode: |value| decoded(starts::Authentication, value),
+    },
+];
 
 type Row = Map<String, Value>;
 

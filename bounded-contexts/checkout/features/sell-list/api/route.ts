@@ -83,7 +83,11 @@ function writeError(c: Context<CheckoutApiEnv>, error: unknown) {
   const code = error instanceof CheckoutDomainError ? error.code : "validation_failed";
   return c.json(
     { error: { code, message: errorMessage(error) } },
-    code === "checkout_attempt_conflict" || code === "checkout_confirmation_changed" ? 409 : 400,
+    code === "checkout_attempt_conflict" ||
+      code === "checkout_confirmation_changed" ||
+      code === "checkout_sell_list_sale_open"
+      ? 409
+      : 400,
   );
 }
 
