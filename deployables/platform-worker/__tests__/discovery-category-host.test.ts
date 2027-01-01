@@ -4898,6 +4898,8 @@ async function waitFor(condition: () => boolean, timeoutMs: number) {
 
 describe("platform-worker category host wiring", () => {
   const mainSource = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  /** What the settings give the host. */
+  const parts = readFileSync(new URL("../src/native-host-parts.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
   const source = ts.createSourceFile("main.ts", mainSource, ts.ScriptTarget.ES2022, true);
   const calls = new Map<string, ts.CallExpression[]>();
   const visit = (node: ts.Node): void => {
@@ -5011,7 +5013,7 @@ describe("platform-worker category host wiring", () => {
       "requires WORKER_DISCOVERY_CATEGORY_HOST=native",
     );
     expect(() => loadDiscoverySearchHostMode("on", "native")).toThrow("must be off or native");
-    expect(mainSource.replace(/\s+/gu, "")).toContain(
+    expect(parts).toContain(
       '...(config.discoverySearchHost==="native"?{search:{aliases:aliasSearchContributionEnabled()}}:{}),',
     );
   });
@@ -5023,7 +5025,7 @@ describe("platform-worker category host wiring", () => {
       "requires WORKER_DISCOVERY_CATEGORY_HOST=native",
     );
     expect(() => loadDiscoveryPickerHostMode("on", "native")).toThrow("must be off or native");
-    expect(mainSource.replace(/\s+/gu, "")).toContain('...(config.discoveryPickerHost==="native"?{picker:true}:{}),');
+    expect(parts).toContain('...(config.discoveryPickerHost==="native"?{picker:true}:{}),');
     // Each hosted group's recovery and retry events name its own host.
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       'if(dispatch===discoveryPickerDispatch)return"discovery-picker-host";',
@@ -5058,7 +5060,8 @@ describe("platform-worker category host wiring", () => {
       'constsharedGroupDispatches=(discoveryCategory.state==="native"?nativeProjectionGroups:[]).flatMap(',
     );
     // The worker's own tax port decides whether a group may create untaxed orders.
-    expect(flat).toContain("zeroTaxOrders:taxQuoteHostPort.taxQuoteResolver===undefined,});");
+    expect(flat).toContain("...nativeHostParts(config,{...supportEvidenceCleanupHostPort,...taxQuoteHostPort}),");
+    expect(parts).toContain("zeroTaxOrders:hostPorts.taxQuoteResolver===undefined,");
     // Each group's recovery, retry and pass events name its own host.
     expect(flat).toContain(
       "constshared=sharedGroupDispatches.find((candidate)=>candidate.dispatch===dispatch);if(shared)returnshared.host;",
@@ -5075,7 +5078,7 @@ describe("platform-worker category host wiring", () => {
     expect(() => loadNativeIdleCheckMode("native", "off")).toThrow("requires WORKER_DISCOVERY_CATEGORY_HOST=native");
     expect(() => loadNativeIdleCheckMode("on", "native")).toThrow("must be off or native");
     const flat = mainSource.replace(/\s+/gu, "");
-    expect(flat).toContain(
+    expect(parts).toContain(
       '...(config.nativeIdleCheck==="native"?{idle:config.discoveryLocalHost?config.discoveryCategoryHostUrls:config.contextDatabaseUrls}:{}),',
     );
     // Every pump asks it (see dispatchRecovery), and it ends after them and before the host.
@@ -5098,7 +5101,7 @@ describe("platform-worker category host wiring", () => {
     // Taking the schedule back must not need this setting to go first.
     expect(loadNativeTurns("small", "off")).toBe("one");
     expect(() => loadNativeTurns("pages", "native")).toThrow("must be one or small");
-    expect(mainSource.replace(/\s+/gu, "")).toContain(
+    expect(parts).toContain(
       '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
     );
     expect(flat).toContain("trackWait: trackScheduleWait,");

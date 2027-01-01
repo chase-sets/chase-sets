@@ -167,7 +167,6 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["sheets of labels", 401, at("/account/sales/channel-postage/labels", "nobody", post)],
     ["a picture that is kept", 401, at("/operations/return-intake/evidence", "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.bought}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
@@ -175,6 +174,7 @@ export async function relayed(bench: Bench) {
     ["a method the path does not have", 404, at(received(1), "owner", { method: "DELETE" })],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
+  await compare.same("sheets of labels", 401, at("/account/sales/channel-postage/labels", "nobody", post));
 
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sales/shipments/command-center" });
   await compare.same("handed back", 200, at(commandCenter, "owner"), relay);
