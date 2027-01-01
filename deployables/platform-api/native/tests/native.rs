@@ -285,7 +285,7 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
     )
 }
 
-/// Every context this build knows, enabled together: each finds the databases its handlers ask for,
+/// Every context this build knows, enabled alone and together: each finds the databases its handlers ask for,
 /// no route is answered by another's rule, and those outside `/api` have an address here.
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
@@ -325,7 +325,12 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "settlement"
         ]
     );
-    let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
+    let upstream = nobody().await;
+    for name in &names {
+        // Ends here when a handler asks for a database that only another context says it reads.
+        drop(app(owning(upstream, CONTEXTS, name, "")));
+    }
+    let config = owning(upstream, CONTEXTS, &names.join(","), "");
     let mut elsewhere = Vec::new();
     for context in CONTEXTS {
         // Those without which a route of this context is relayed.

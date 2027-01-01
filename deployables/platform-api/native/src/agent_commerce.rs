@@ -255,7 +255,7 @@ pub static CONTEXT: Context = Context {
         projections: &[],
     },
     // What a checkout would come to takes a policy of Commercial Terms. One that is begun or cancelled takes
-    // what Checkout's own routes read.
+    // Checkout's own rules, whose handlers are made with the databases of all they can ask.
     reads: &[
         "discovery",
         "checkout",
@@ -263,6 +263,8 @@ pub static CONTEXT: Context = Context {
         "commercial-terms",
         "inventory",
         "marketplace",
+        "fulfillment",
+        "settlement",
         IDENTITY,
         PLATFORM_CONTROL,
     ],
