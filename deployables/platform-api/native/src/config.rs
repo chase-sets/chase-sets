@@ -459,6 +459,14 @@ impl Config {
                 None
             }
         };
+        // Who holds the streams tells of them.
+        let is_held = |path| ownership.answered().any(|rule| rule.path == path);
+        if ![realtime::ACCOUNT, realtime::PUBLIC]
+            .into_iter()
+            .all(is_held)
+        {
+            ownership.hand_back(&Method::GET, realtime::STATUS);
+        }
 
         let mut urls = BTreeMap::new();
         if !ownership.contexts().is_empty() {
@@ -1066,7 +1074,7 @@ mod tests {
     #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
         let told = |more: &[(&str, &str)]| {
-            let all = "catalog,discovery,inventory,pricing,realtime,settlement";
+            let all = "catalog,discovery,inventory,platform-control,pricing,realtime,settlement";
             let set = [
                 (CONTEXTS, all),
                 ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),
@@ -1079,6 +1087,15 @@ mod tests {
             };
             Config::from(var, crate::CONTEXTS)
         };
+        for left in [
+            "GET /api/realtime/account/events",
+            "GET /api/realtime/public/events",
+        ] {
+            let one_is_left = told(&[(CONTROL, URL), (EXCEPT, left)]).unwrap().ownership;
+            let none = HeaderMap::new();
+            let status = one_is_left.route(&Method::GET, realtime::STATUS, None, &none);
+            assert!(status.is_none(), "{left}");
+        }
         for (more, is_native) in [
             (&[][..], false),
             (&[(CONTROL, " ")], false),
@@ -1089,7 +1106,8 @@ mod tests {
         ] {
             let config = told(more).unwrap();
             assert_eq!(config.streams.is_some(), is_native, "{more:?}");
-            for route in streams::ROUTES {
+            // Who holds the streams tells of them.
+            for route in streams::ROUTES.iter().chain([&realtime::STATUS]) {
                 let path = route.replace(['{', '}'], "");
                 let none = HeaderMap::new();
                 let owned = config.ownership.route(&Method::GET, &path, None, &none);
@@ -1098,12 +1116,13 @@ mod tests {
         }
         let signed = told(&[(CONTROL, URL), (CURSOR_SECRET, "hidden")]).unwrap();
         assert!(!format!("{signed:?}").contains("hidden"));
-        for route in streams::ROUTES {
+        for route in streams::ROUTES.iter().chain([&realtime::STATUS]) {
             let path = route.replace(['{', '}'], "");
             let owned = signed
                 .ownership
                 .route(&Method::GET, &path, None, &HeaderMap::new());
-            let is_realtime = [realtime::ACCOUNT, realtime::PUBLIC].contains(&route);
+            let is_realtime =
+                [realtime::ACCOUNT, realtime::PUBLIC, realtime::STATUS].contains(route);
             assert_eq!(owned.is_some(), !is_realtime, "{path}");
         }
         let usual = told(&[(CONTROL, URL)]).unwrap();
