@@ -2430,10 +2430,10 @@ it.skipIf(!config)(
         console.info("n: commit wakes");
 
         // A card that was added from its eBay listing sells through that listing, which nobody manages here.
-        await connected("o");
+        await connected("p");
         const adds = async (listing: string, total: number, minutes: number, given: Sells = {}) => {
-          const item = "item-o" + listing;
-          const link = await sells("o", { listing, item, total, ...given });
+          const item = "item-p" + listing;
+          const link = await sells("p", { listing, item, total, ...given });
           const { channels: db } = inc;
           await db.query("DELETE FROM channels_ebay_sale_links WHERE inventory_item_id=$1", [item]);
           await db.query(
@@ -2469,19 +2469,19 @@ it.skipIf(!config)(
         );
         await copy();
         const cards = [
-          sold("o-all", 30, at("1", unnamed)),
-          sold("o-some", 30, at("2")),
-          sold("o-before", 30, at("3")),
-          sold("o-long-before", 20 + 1500, at("4")),
-          sold("o-both-1", 30, at("5", unnamed)),
-          sold("o-both-2", 25, at("5")),
-          sold("o-uncounted", 30, at("6", { quantity: 0 })),
-          sold("o-cancelled", 30, { ...at("7"), cancelStatus: { cancelState: "CANCELED" } }),
-          sold("o-unheard", 30, at("8")),
-          sold("o-managed-1", 30, at("9")),
+          sold("p-all", 30, at("1", unnamed)),
+          sold("p-some", 30, at("2")),
+          sold("p-before", 30, at("3")),
+          sold("p-long-before", 20 + 1500, at("4")),
+          sold("p-both-1", 30, at("5", unnamed)),
+          sold("p-both-2", 25, at("5")),
+          sold("p-uncounted", 30, at("6", { quantity: 0 })),
+          sold("p-cancelled", 30, { ...at("7"), cancelStatus: { cancelState: "CANCELED" } }),
+          sold("p-unheard", 30, at("8")),
+          sold("p-managed-1", 30, at("9")),
         ];
-        ebay.sells("o", ...cards);
-        await pass("o-added", "o");
+        ebay.sells("p", ...cards);
+        await pass("p-added", "p");
         const names = async (tag: string) =>
           note(
             tag,
@@ -2490,15 +2490,15 @@ it.skipIf(!config)(
               `SELECT concat_ws(' ',external_listing_id,CASE WHEN variation='added' THEN 'added' END,
                   CASE WHEN listing_id LIKE 'draft-%' THEN 'by its draft' END,CASE WHEN ended_at='epoch' THEN 'over' END) AS is
                 FROM channels_ebay_sale_links WHERE connection_id=$1 ORDER BY 1`,
-              [targetOf("o").connectionId],
+              [targetOf("p").connectionId],
             )),
           );
-        await names("o-links");
+        await names("p-links");
         // While a question is open the rest is asked about too. Then the seller answers, and another sells.
         await inc.channels.query(
           `INSERT INTO channels_inventory_item_facts
               (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
-            VALUES ('item-o8','acc_o','catalog-1','storage-1',1,$1,1)`,
+            VALUES ('item-p8','acc_p','catalog-1','storage-1',1,$1,1)`,
           [ago(200)],
         );
         // One of the listings is managed here from now on. What sold before is in the count the seller confirmed.
@@ -2506,27 +2506,27 @@ it.skipIf(!config)(
         await withPgTransaction(inc.channels, (tx) => startEbayListingSales(tx, managed, ago(0).toISOString()));
         await copy();
         ebay.sells(
-          "o",
+          "p",
           ...cards,
-          sold("o-rest", 12, at("2", { quantity: 2 })),
-          sold("o-managed-2", 12, at("9")),
-          sold("o-managed-3", 11, at("9", unnamed)),
-          sold("o-managed-4", 16, at("9", unnamed)),
+          sold("p-rest", 12, at("2", { quantity: 2 })),
+          sold("p-managed-2", 12, at("9")),
+          sold("p-managed-3", 11, at("9", unnamed)),
+          sold("p-managed-4", 16, at("9", unnamed)),
         );
-        await later("o");
-        await pass("o-more", "o");
-        await names("o-links-later");
-        await answered("o", "o-some", "handled");
-        await answered("o", "o-rest", "handled");
-        await answered("o", "o-before", "record");
-        await onBoth("UPDATE channels_inventory_item_facts SET total_quantity=1 WHERE item_id='item-o2'");
-        ebay.sells("o", ...cards, sold("o-last", 10, at("2")));
-        await later("o");
-        await pass("o-answered", "o");
+        await later("p");
+        await pass("p-more", "p");
+        await names("p-links-later");
+        await answered("p", "p-some", "handled");
+        await answered("p", "p-rest", "handled");
+        await answered("p", "p-before", "record");
+        await onBoth("UPDATE channels_inventory_item_facts SET total_quantity=1 WHERE item_id='item-p2'");
+        ebay.sells("p", ...cards, sold("p-last", 10, at("2")));
+        await later("p");
+        await pass("p-answered", "p");
         await rest();
         // The read of the last month finds an order by both its dates, and it is one sale.
-        await connected("o-twice");
-        const twice = await sells("o-twice", { listing: "1", item: "item-twice", total: 1 });
+        await connected("p-twice");
+        const twice = await sells("p-twice", { listing: "1", item: "item-twice", total: 1 });
         await inc.channels.query("DELETE FROM channels_ebay_sale_links WHERE connection_id=$1", [twice.connectionId]);
         await inc.channels.query(
           `INSERT INTO channels_ebay_listing_stock (connection_id,listing_id,account_id,listing,catalog_item_id,grade_id,
@@ -2540,12 +2540,12 @@ it.skipIf(!config)(
         );
         await copy();
         ebay.sells(
-          "o-twice",
-          sold("o-once", days(2.5), { ...at("1"), lastModifiedDate: ago(days(2.4)).toISOString() }),
+          "p-twice",
+          sold("p-once", days(2.5), { ...at("1"), lastModifiedDate: ago(days(2.4)).toISOString() }),
         );
-        await pass("o-twice", "o-twice");
+        await pass("p-twice", "p-twice");
         await rest();
-        console.info("o: cards added from their listings");
+        console.info("p: cards added from their listings");
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
