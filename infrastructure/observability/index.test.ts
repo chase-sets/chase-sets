@@ -647,6 +647,7 @@ describe("structured logging", () => {
         DEPLOYMENT_ENVIRONMENT: "production",
         OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.example.test",
         OTEL_EXPORTER_OTLP_HEADERS: "x-chase-sets-observability-token=writer-token",
+        LOG_EXPORT_QUEUE_SIZE: "1",
       }),
     );
 
@@ -751,12 +752,17 @@ describe("request metrics", () => {
       warn: vi.fn(),
       error: vi.fn(),
     };
-    const middleware = createHonoObservabilityMiddleware(logger);
+    const middleware = createHonoObservabilityMiddleware(
+      () => [
+        { method: "ALL", path: "*" },
+        { method: "GET", path: "/api/health/ready" },
+      ],
+      logger,
+    );
     const context = {
       req: {
         raw: new Request("https://admin.chasesets.com/api/health/ready"),
         method: "GET",
-        path: "/api/health/ready",
       },
       res: undefined as Response | undefined,
     };

@@ -3113,6 +3113,37 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             answer["overview"]["complete"] = json!(n > 0);
             Json(answer).into_response()
         }
+        // Every candidate is ready: what these sets' promotions say is in `scope_promotion`.
+        (
+            Method::GET,
+            path @ ("/scope-records/scp_queued/journey"
+            | "/scope-records/scp_next/journey"
+            | "/scope-records/scp_promoting/journey"
+            | "/scope-records/scp_failures/journey"
+            | "/scope-records/scp_cancelled/journey"
+            | "/scope-records/scp_stopped/journey"),
+        ) => {
+            let id = path.trim_start_matches("/scope-records/").trim_end_matches("/journey");
+            let condition = if id == "scp_promoting" { "projection-lag" } else { "ready" };
+            let stages = ["complete", "current", "upcoming", "current", "current"];
+            let mut answer = journey(scope(id, &["en"], "active"), Value::Null, condition, stages, 0);
+            answer["overview"]["cards"] = json!({ "total": 227, "ready": 227, "blocked": 0, "stale": 0, "promoted": 0 });
+            answer["overview"]["complete"] = json!(false);
+            Json(answer).into_response()
+        }
+        (Method::GET, path) if path.starts_with("/source-observations/scopes/") => {
+            scope_promotion(path.trim_start_matches("/source-observations/scopes/").trim_end_matches("/promotion"))
+        }
+        (Method::GET, "/source-observations/bulk-jobs/active")
+            if query.contains("scp_failures") && query.contains("status=completed") =>
+        {
+            let failed = |reason: &str| json!({ "status": "failed", "catalogItemId": null, "reason": reason });
+            let ended = json!({ "promoted": 224, "deferred": 0, "skippedNotEligible": 0, "failed": 3, "outcomes": [
+                failed("A picture could not be read."), failed("The set has no blueprint."), failed("A picture could not be read."),
+                { "status": "promoted", "catalogItemId": "itm_1", "reason": null },
+            ] });
+            Json(json!({ "items": [job("job_failures", "merge-candidate-promote", "completed", ended, Value::Null)] })).into_response()
+        }
         (Method::GET, "/scope-records/scp_gone/journey") => {
             refusal(StatusCode::NOT_FOUND, "not_found", "Scope record not found.")
         }
@@ -3247,6 +3278,25 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         _ => return None,
     };
     Some(answer)
+}
+
+/// How far a set's promotion is, as `/source-observations/scopes/{id}/promotion` answers it. A set not named here
+/// answers as a Catalog API of the release before, which has no such route.
+fn scope_promotion(id: &str) -> Response {
+    let (status, completed, failed, ahead, own) = match id {
+        "scp_queued" => ("queued", 0, 0, 3, json!("job_queued")),
+        "scp_next" => ("queued", 0, 0, 0, Value::Null),
+        "scp_promoting" => ("running", 120, 2, 0, Value::Null),
+        "scp_failures" => ("completed", 227, 3, 0, json!("job_failures")),
+        "scp_cancelled" => ("cancelled", 40, 0, 0, json!("job_cancelled")),
+        "scp_stopped" => ("failed", 9, 0, 0, Value::Null),
+        "scp_done" => ("completed", 227, 3, 0, Value::Null),
+        "scp_empty" => return Json(json!({ "promotion": null })).into_response(),
+        _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Not found."),
+    };
+    Json(json!({ "promotion": { "status": status, "completed": completed, "total": 227, "failed": failed, "ahead": ahead,
+                                "ownJobId": own } }))
+    .into_response()
 }
 
 /// The all-scopes alias review (`alias-review?limit=200`): a pending, flagged candidate with its
@@ -7023,6 +7073,93 @@ async fn a_scopes_journey_says_what_its_candidates_wait_for() {
     // A Catalog API that does not count them yet keeps its old words.
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_one", Some("staff"))).await;
     assert!(html.contains("No pending candidates") && html.contains("This scope is ready to promote"), "{html}");
+}
+
+/// The journey of a scope's page, and its review actions.
+async fn promotion_parts(pilot: &Pilot, id: &str) -> (String, String) {
+    let (status, _, html) = pilot.send(get(&format!("/catalog/scopes/{id}"), Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |start: &str| {
+        let start = html.find(start).expect("the part");
+        html[start..start + html[start..].find("</section>").expect("its end")].replace("&#x27;", "'").replace("&#39;", "'")
+    };
+    (part(r#"id="scope-journey""#), part(r#"id="wb-scope-review""#))
+}
+
+#[tokio::test]
+async fn a_scopes_page_says_that_its_promotion_waits_or_runs_and_does_not_offer_another() {
+    let pilot = Pilot::new().await;
+    let has = |part: &str, words: &[&str]| {
+        for words in words {
+            assert!(part.contains(words), "{words}: {part}");
+        }
+    };
+    let lacks = |part: &str, words: &[&str]| {
+        for words in words {
+            assert!(!part.contains(words), "{words}: {part}");
+        }
+    };
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+    let defer = r#"data-catalog-merge-candidate-bulk-defer="true""#;
+    // What the page said right after Promote all ready, and until the last candidate.
+    let before =
+        ["Ready to promote", "ready to promote", "Sync lagging", "Sync is lagging", "Child jobs run during an active sync"];
+
+    // Queued: how many jobs run first. It is one's own, so the page has the job with its Cancel.
+    let (journey, actions) = promotion_parts(&pilot, "scp_queued").await;
+    has(&journey, &["Promotion queued", "This scope is waiting to be promoted", "Jobs that run before it: 3"]);
+    has(&journey, &[r##"href="#scope-jobs""##, "Show the job", "Promoted: 0 of 227"]);
+    lacks(&journey, &before);
+    lacks(&journey, &["job_queued", "someone else"]);
+    has(&actions, &["A promotion of this scope is already queued.", r#"href="/catalog/scopes/scp_queued#scope-journey""#, defer]);
+    lacks(&actions, &[promote]);
+
+    // The next one, which someone else started.
+    let (journey, _) = promotion_parts(&pilot, "scp_next").await;
+    has(&journey, &["It runs next.", "Someone else started this promotion, so only they can cancel it."]);
+    lacks(&journey, &["Show the job", "Jobs that run before it"]);
+
+    // Running: how far it is, whatever the sync says.
+    let (journey, actions) = promotion_parts(&pilot, "scp_promoting").await;
+    has(&journey, &["This scope is being promoted", "Candidates done: 120 of 227", "Candidates that failed so far: 2"]);
+    has(&journey, &["Promoting: 120 of 227", "Reload the page to see how far it is."]);
+    lacks(&journey, &before);
+    has(&actions, &["A promotion of this scope is already running.", defer]);
+    lacks(&actions, &[promote]);
+
+    // The daily workbench for the same scope.
+    let daily = "/catalog/integrations?providerKey=tcgdex&expansionId=scp_queued&scopeRecordId=scp_queued&languageCode=en";
+    let (_, _, html) = pilot.send(get(daily, Some("staff"))).await;
+    assert!(!html.contains(promote), "{html}");
+}
+
+#[tokio::test]
+async fn a_scopes_page_says_how_its_last_promotion_ended() {
+    let pilot = Pilot::new().await;
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+
+    // With failures: how many, and the job, which says why.
+    let (journey, actions) = promotion_parts(&pilot, "scp_failures").await;
+    assert!(journey.contains("This scope is ready to promote") && actions.contains(promote), "{journey}");
+    assert!(journey.contains("Candidates that failed in the last promotion: 3"), "{journey}");
+    assert!(journey.contains(r##"href="#review-job-job_failures""##) && journey.contains("Show why they failed"), "{journey}");
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_failures", Some("staff"))).await;
+    assert!(html.contains(r#"id="review-job-job_failures""#) && html.contains("Why candidates failed"), "{html}");
+    assert!(html.contains("A picture could not be read. (2)") && html.contains("The set has no blueprint. (1)"), "{html}");
+
+    // Cancelled, or stopped early: how far it came.
+    let (journey, actions) = promotion_parts(&pilot, "scp_cancelled").await;
+    assert!(journey.contains("The last promotion was cancelled. Candidates done: 40 of 227"), "{journey}");
+    assert!(actions.contains(promote), "{actions}");
+    let (journey, actions) = promotion_parts(&pilot, "scp_stopped").await;
+    assert!(journey.contains("The last promotion stopped early. Candidates done: 9 of 227"), "{journey}");
+    assert!(!journey.contains("Show why they failed") && actions.contains(promote), "{journey}");
+
+    // Nothing waits any more, or there was none, or the API can't say: as before.
+    for id in ["scp_done", "scp_empty", "scp_blocked"] {
+        let (journey, actions) = promotion_parts(&pilot, id).await;
+        assert!(!journey.contains("last promotion") && actions.contains(promote), "{journey}");
+    }
 }
 
 #[tokio::test]
@@ -12914,7 +13051,8 @@ fn daily_surface(location: &str, scope: Option<&str>) -> Response {
     let mut surface = json!({
         "readModelFailures": [],
         "catalogSyncScope": { "scopeVersion": "catalog-sync-scope-v2", "productDomain": "pokemon", "productForm": "card",
-            "languageCode": "en", "reference": { "kind": "expansion", "scopeRecordId": "sr_sv1" },
+            "languageCode": "en", "reference": { "kind": "expansion",
+                "scopeRecordId": if location.contains("providerKey=cards") { "sr_cards" } else { "sr_sv1" } },
             "providerParticipation": { "requiredUnitKeys": [], "selectedUnitKeys": ["tcgplayer:pokemon:card"], "excludedUnitKeys": [] } },
         "readModel": {
             "readiness": {
@@ -13282,18 +13420,58 @@ fn scope_sync_state(sent: &Value) -> Response {
               "requirement": "optional", "state": "failed", "lastSyncRunId": "run_1", "lastJobId": "job_7",
               "observedCount": null, "changedCount": null, "lastCompletedAt": null, "updatedAt": "2026-11-04T09:00:00.000Z" }
         ])
+    } else if scope["reference"]["scopeRecordId"] == "sr_cards" {
+        let cards = |game: &str, state: &str, job: &str| {
+            json!({ "providerKey": "tcgplayer", "unitKey": format!("tcgplayer:{game}:single-card:source-observation-import"),
+                "displayName": format!("TCGplayer {game} cards"), "state": state, "lastSyncRunId": "run_1", "lastJobId": job })
+        };
+        json!([
+            cards("yugioh", "settled", "job_cards"),
+            cards("one-piece", "settled", "job_of_another"),
+            cards("yugioh", "settled", "job_all_matched"),
+            cards("one-piece", "settled", "job_broken"),
+            cards("yugioh", "settled", "job_set_names"),
+            cards("yugioh", "running", "job_running"),
+            cards("pokemon", "settled", "job_pokemon")
+        ])
     } else {
         json!([])
     };
     let total = items.as_array().map_or(0, Vec::len);
     Json(json!({ "items": items, "total": total, "count": total })).into_response()
 }
+
+/// The job that asked the operator extension for a set's cards, as the API tells its own caller of it.
+fn card_job(id: &str) -> Response {
+    let answered =
+        |outcome: Value| Json(json!({ "jobId": id, "status": "completed", "result": { "outcomes": [outcome] } })).into_response();
+    let card = |id: u64, label: &str, code: &str| json!({ "productId": id, "label": label, "code": code });
+    match id {
+        "job_cards" => answered(json!({ "observed": 9, "unlinkedProducts": [
+            card(101, "LOB-001 / Blue-Eyes <White> Dragon", "catalog-item-missing"),
+            card(102, "Card without a number", "card-number-missing"),
+            card(103, "LOB-005 / Dark Magician", "catalog-item-missing"),
+            card(104, "LOB-006 / Gaia", "a-reason-of-tomorrow")
+        ] })),
+        "job_all_matched" => answered(json!({ "observed": 5, "unlinkedProducts": [] })),
+        // A request that refreshed set names lists no cards.
+        "job_set_names" => answered(json!({ "observed": 700 })),
+        "job_of_another" => refusal(StatusCode::NOT_FOUND, "not_found", "Integration job was not found."),
+        _ => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Broken."),
+    }
+}
+
 /// The daily workbench's commands: a sync with no unit selected is refused, as is a job the API
 /// no longer has (`job_gone`) and a reject without a reason; the rest are queued.
 fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
     let rest = path.strip_prefix("/api/catalog/source-observations")?;
     if *method == Method::GET && rest == "/catalog-sync-scope/runs/run_1" {
         return Some(sync_run());
+    }
+    if *method == Method::GET
+        && let Some(id) = rest.strip_prefix("/integration-jobs/")
+    {
+        return Some(card_job(id));
     }
     if *method != Method::POST {
         return None;
@@ -15399,6 +15577,40 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     let (status, _, html) = pilot.send(get("/catalog/integrations?jobId=job_1", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("data-catalog-sync-run-id"), "{html}");
+}
+
+#[tokio::test]
+async fn the_page_names_the_tcgplayer_cards_a_sync_did_not_match_and_why() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/integrations?providerKey=cards", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |job: &str| {
+        let mark = format!(r#"data-catalog-card-matches="{job}""#);
+        let rest = html.split(&mark).nth(1).unwrap_or_else(|| panic!("{job}: {html}"));
+        rest.split("</section>").next().unwrap().to_owned()
+    };
+    let cards = part("job_cards");
+    assert!(cards.contains("4 of the 9 cards TCGplayer lists in this set are not matched"), "{cards}");
+    assert!(cards.contains("LOB-001 / Blue-Eyes &lt;White&gt; Dragon") && cards.contains("TCGplayer id 101"), "{cards}");
+    // By reason, the most cards first, each with what to do; a reason this page does not know is named as it is.
+    let (missing, number) = (
+        cards.find("No Catalog Item has this number and version").unwrap(),
+        cards.find("TCGplayer gives no card number").unwrap(),
+    );
+    assert!(missing < number, "{cards}");
+    assert!(cards.contains("Import and promote the card, then sync this set again."), "{cards}");
+    assert!(cards.contains(r#"data-catalog-card-reason="catalog-item-missing" data-count="2""#), "{cards}");
+    assert!(cards.contains("a-reason-of-tomorrow"), "{cards}");
+    // Nothing left over is said, and so is a list the viewer may not see or that did not read.
+    assert!(part("job_all_matched").contains("All 5 cards TCGplayer lists in this set are matched"), "{html}");
+    assert!(part("job_of_another").contains("The card list is unavailable for this sync."), "{html}");
+    assert!(part("job_broken").contains("could not be read"), "{html}");
+    // A set name refresh, a sync still running and another game's cards have no such list; the last two are not read.
+    for job in ["job_set_names", "job_running", "job_pokemon"] {
+        assert!(!html.contains(&format!(r#"data-catalog-card-matches="{job}""#)), "{job}: {html}");
+    }
+    let read = pilot.calls_to("/api/catalog/source-observations/integration-jobs/");
+    assert!(read.iter().all(|call| !call.path.ends_with("job_running") && !call.path.ends_with("job_pokemon")), "{read:?}");
 }
 
 #[tokio::test]

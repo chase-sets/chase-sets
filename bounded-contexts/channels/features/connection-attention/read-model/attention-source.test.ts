@@ -10,7 +10,7 @@ describe("a channel attention read that fails", () => {
     vi.restoreAllMocks();
   });
 
-  it("logs the cause and passes on only its own code", async () => {
+  it("leaves the cause to the queue, which logs it once", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const query = vi.fn(async () => {
       throw new Error("connection terminated");
@@ -18,11 +18,9 @@ describe("a channel attention read that fails", () => {
     const source = createChannelActionAttentionSourceFromReadModel({ query } as never);
 
     await expect(source.load({ accountId: "acc_seller", now: "2026-09-10T13:00:00Z" })).rejects.toThrow(
-      /^channel-action-unavailable$/,
+      "connection terminated",
     );
-    expect(warn.mock.calls).toEqual([
-      ["[channels] channel attention could not be read", { accountId: "acc_seller", error: "connection terminated" }],
-    ]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

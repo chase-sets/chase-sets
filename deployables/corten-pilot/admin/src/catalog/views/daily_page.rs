@@ -8,6 +8,7 @@
 use corten::prelude::*;
 use corten::{Href, Local};
 use platform::callout::Callout;
+use platform::fold::FoldLine;
 use platform::{
     glyphs,
     heading::SubTitle,
@@ -41,14 +42,15 @@ use super::job_status_filter::JobStatusFilter;
 use super::sync_batches::Carried;
 use crate::{
     catalog::{
-        api::AliasReview,
+        api::{AliasReview, PromotionStatus},
         daily::{
-            self, Action, CANDIDATE_COMMANDS, Candidate, CandidateInput, ContentsLine, Daily, DailyScreen, EditForm,
-            EvidenceDetail, Governance, Health, ImportJob, ImportPreview, JobInput, ObservationEvidence, PROMOTION_INTENTS,
-            PreflightPart, PromotionInput, PromotionPreview, Ran, ReviewInput, ReviewRow, Said, ScopeCandidatesInput, Stage,
-            StageState, SyncInput, SyncRun, UnitInput, UnitState, WorksetUnit, at, with_query,
+            self, Action, CANDIDATE_COMMANDS, Candidate, CandidateInput, CardList, CardMatches, ContentsLine, Daily, DailyScreen,
+            EditForm, EvidenceDetail, Governance, Health, ImportJob, ImportPreview, JobInput, ObservationEvidence,
+            PROMOTION_INTENTS, PreflightPart, PromotionInput, PromotionPreview, Ran, ReviewInput, ReviewRow, Said,
+            ScopeCandidatesInput, Stage, StageState, SyncInput, SyncRun, UnitInput, UnitState, WorksetUnit, at, with_query,
         },
         integrations,
+        scope::url::ScopePage,
         sync_batches::{BatchInput, url::SyncBatches},
         views::AliasReviewPart,
     },
@@ -352,7 +354,7 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
                                 />
                             }
                             Stage::Review => {
-                                <ScopeReviewModule t={t} model={model} context={context} manage={screen.manage} />
+                                <ScopeReviewModule t={t} screen={screen} context={context} />
                                 <CandidatesModule t={t} p={p} model={model} context={context} manage={screen.manage} />
                                 <ReviewModule
                                     t={t}
@@ -379,6 +381,9 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
             }
             if !screen.units.is_empty() {
                 <UnitStates t={t} units={&screen.units} context={context} manage={screen.manage} />
+            }
+            for cards in &screen.cards {
+                <UnmatchedCards p={p} cards={cards} />
             }
             <JobsModule
                 t={t}
@@ -993,6 +998,82 @@ fn UnitStates<'a>(t: Cat, units: &'a [UnitState], context: &'a str, manage: bool
         </div>
     }
 }
+
+/// Why a card was matched to no Item, and what an operator can do about it; none for a reason this
+/// page does not know.
+fn unmatched_reason(p: Pilot, code: &str) -> Option<(&'static str, &'static str)> {
+    Some(match code {
+        "card-number-missing" => (p.integrations_cards_number_missing(), p.integrations_cards_number_missing_next()),
+        "card-version-unknown" => (p.integrations_cards_version_unknown(), p.integrations_cards_version_unknown_next()),
+        "catalog-item-missing" => (p.integrations_cards_item_missing(), p.integrations_cards_item_missing_next()),
+        "catalog-item-ambiguous" => (p.integrations_cards_item_ambiguous(), p.integrations_cards_item_ambiguous_next()),
+        "marketplace-product-ambiguous" => {
+            (p.integrations_cards_product_ambiguous(), p.integrations_cards_product_ambiguous_next())
+        }
+        "catalog-item-has-another-product" => {
+            (p.integrations_cards_item_has_another(), p.integrations_cards_item_has_another_next())
+        }
+        "marketplace-product-on-another-item" => {
+            (p.integrations_cards_product_elsewhere(), p.integrations_cards_product_elsewhere_next())
+        }
+        "catalog-item-refused" => (p.integrations_cards_item_refused(), p.integrations_cards_item_refused_next()),
+        _ => return None,
+    })
+}
+
+/// The TCGplayer cards a unit's last sync put on no Catalog Item, folded by reason. Sellers'
+/// listings of these cannot be matched by TCGplayer's product id.
+#[component(css = DailyPage)]
+fn UnmatchedCards<'a>(p: Pilot, cards: &'a CardMatches) -> impl Render {
+    let title = p.integrations_cards_title(&cards.display_name).to_string();
+    html! {
+        <section class={Panel} aria-label={&title} data-catalog-card-matches={&cards.job_id}>
+            <p class={Strong}>{&title}</p>
+            match &cards.list {
+                CardList::NotShown => {
+                    <p class={Muted}>{p.integrations_cards_not_shown()}</p>
+                }
+                CardList::Unread => {
+                    <p class={Muted}>{p.integrations_cards_unread()}</p>
+                }
+                CardList::Read { listed, unmatched } if unmatched.is_empty() => {
+                    <p class={Muted}>{p.integrations_cards_all_matched(*listed)}</p>
+                }
+                CardList::Read { listed, unmatched } => {
+                    let count = unmatched.len() as u64;
+                    <p class={Muted}>
+                        {p.integrations_cards_not_matched(crate::text::pilot::IntegrationsCardsNotMatched { count, listed: *listed })}
+                    </p>
+                    for (code, group) in CardMatches::reasons(unmatched) {
+                        let reason = unmatched_reason(p, code);
+                        let title = reason.map_or_else(|| p.integrations_cards_unknown_reason(code).to_string(), |(title, _)| title.to_owned());
+                        let count = group.len() as u64;
+                        let line = p.integrations_cards_reason(crate::text::pilot::IntegrationsCardsReason { reason: &title, count }).to_string();
+                        <div data-catalog-card-reason={code} data-count={group.len()}>
+                            <FoldLine title={&line} open={false}>
+                                if let Some((_, next)) = reason {
+                                    <p class={Muted}>{next}</p>
+                                }
+                                <ul>
+                                    for card in group {
+                                        <li class={Words}>
+                                            {&card.label}
+                                            " "
+                                            <small class={Muted}>
+                                                {p.integrations_cards_product_id(&card.product_id.to_string())}
+                                            </small>
+                                        </li>
+                                    }
+                                </ul>
+                            </FoldLine>
+                        </div>
+                    }
+                }
+            }
+        </section>
+    }
+}
+
 fn job_tone(state: &str) -> &'static str {
     match state {
         "completed" => "success",
@@ -1382,14 +1463,21 @@ fn partition(rows: &[Candidate]) -> (usize, usize, usize) {
 
 /// Scope review actions (admin-web's `CatalogScopeBulkReviewActions`), on a scope's own surface:
 /// Promote all ready and Defer remainder, each a form that queues one job over the whole scope,
-/// which picks its candidates when it runs. The counts are this page's rows only.
+/// which picks its candidates when it runs. The counts are this page's rows only. While a promotion of the
+/// scope is queued or running, that is said instead of offering another.
 #[component(css = DailyPage)]
-fn ScopeReviewModule<'a>(t: Cat, model: &'a Daily, context: &'a str, manage: bool) -> impl Render {
+fn ScopeReviewModule<'a>(t: Cat, screen: &'a DailyScreen, context: &'a str) -> impl Render {
+    let (model, manage) = (&screen.read.read_model, screen.manage);
+    let promoting = screen.promotion.as_ref().filter(|run| run.is_open()).map(|run| match run.status {
+        PromotionStatus::Queued => t.wb_merge_bulk_promotion_queued(),
+        _ => t.wb_merge_bulk_promotion_running(),
+    });
     let scope = model.route_context.scope_record_id.as_deref().filter(|id| !id.is_empty());
     let rows = &model.merge_candidate_review.rows;
     let (ready, conflicts, rest) = partition(rows);
     let open = manage && model.readiness.rbac_allowed;
     let action = at(&daily::url::ScopeCandidates.href(), context);
+    let progress = scope.map(|id| format!("{}#scope-journey", ScopePage::of(id).href()));
     let f = ScopeCandidatesInput::FIELDS;
     let ready_text = t.wb_merge_bulk_summary_ready(ready).to_string();
     let conflict_text = t.wb_merge_bulk_summary_conflict(conflicts).to_string();
@@ -1410,18 +1498,25 @@ fn ScopeReviewModule<'a>(t: Cat, model: &'a Daily, context: &'a str, manage: boo
                 if rows.is_empty() {
                     <p class={Muted}>{t.wb_merge_bulk_empty()}</p>
                 }
-                <form method="post" action={&action} class={Row} data-catalog-merge-candidate-bulk-promote="true">
-                    <input type="hidden" name={f.intent} value="promote">
-                    <input type="hidden" name={f.scope_record_id} value={scope}>
-                    <button
-                        type="submit"
-                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
-                        disabled={!open}
-                    >
-                        {t.wb_merge_bulk_promote_all()}
-                    </button>
-                </form>
-                <p class={Muted}>{t.wb_merge_bulk_promote_all_skip(rest).to_string()}</p>
+                if let Some(promoting) = promoting {
+                    <div class={Callout::INFO} role="status">
+                        <p>{promoting}</p>
+                        <a class={Words} href={progress}>{t.wb_merge_bulk_promotion_link()}</a>
+                    </div>
+                } else {
+                    <form method="post" action={&action} class={Row} data-catalog-merge-candidate-bulk-promote="true">
+                        <input type="hidden" name={f.intent} value="promote">
+                        <input type="hidden" name={f.scope_record_id} value={scope}>
+                        <button
+                            type="submit"
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                            disabled={!open}
+                        >
+                            {t.wb_merge_bulk_promote_all()}
+                        </button>
+                    </form>
+                    <p class={Muted}>{t.wb_merge_bulk_promote_all_skip(rest).to_string()}</p>
+                }
                 <form method="post" action={&action} data-catalog-merge-candidate-bulk-defer="true">
                     <input type="hidden" name={f.intent} value="defer">
                     <input type="hidden" name={f.scope_record_id} value={scope}>

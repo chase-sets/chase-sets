@@ -1,10 +1,11 @@
 //! The routes themselves: who may call each, and the handler behind it.
 
-use crate::{CATALOG, NAME, activation, admission, detach, evidence, preview, reapply};
+use crate::{CATALOG, NAME, activation, admission, detach, evidence, options, preview, reapply};
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Mount, Refusals, Rule, Waits,
 };
 use chase_sets_catalog_api::requests::{Asked, Stop, any};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::Controls;
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use http::Method;
 use serde_json::Value;
@@ -25,11 +26,14 @@ pub const ACTIVATED: &str =
 const EVIDENCE: &str =
     "/api/catalog/source-observations/integration-control-plane/rollout-evidence";
 
+/// What a provider has that can be imported.
+const OPTIONS: &str = "/api/catalog/source-observations/integration-options";
+
 const fn post(path: &'static str) -> Rule {
     rule(Method::POST, path, "catalog.manage")
 }
 
-/// It waits for nothing: the one read is of settings.
+/// It waits for nothing: no event changes what the two reads tell.
 const fn rule(method: Method, path: &'static str, permission: &'static str) -> Rule {
     Rule {
         method,
@@ -53,6 +57,7 @@ pub static CONTEXT: Context = Context {
             post(REAPPLY),
             post(ACTIVATED),
             rule(Method::GET, EVIDENCE, "catalog.view"),
+            rule(Method::GET, OPTIONS, "catalog.view"),
         ],
         relayed: &[],
         projections: &[],
@@ -63,6 +68,7 @@ pub static CONTEXT: Context = Context {
         Arc::new(Routes {
             catalog: hosted.database(CATALOG),
             evidence: evidence::of(hosted),
+            controls: evidence::controls(hosted),
         })
     },
 };
@@ -71,6 +77,7 @@ struct Routes {
     catalog: Pool,
     /// As the settings were when the process began.
     evidence: Option<Value>,
+    controls: Option<Controls>,
 }
 
 impl Answers for Routes {
@@ -82,6 +89,11 @@ impl Answers for Routes {
                 REAPPLY => self.reapply(call).await,
                 ACTIVATED => self.activate(call).await,
                 EVIDENCE => evidence::answer(self.evidence.as_ref()).map_err(Stop::Failed),
+                OPTIONS => {
+                    let controls = self.controls.as_ref();
+                    let answer = options::answer(&self.catalog, controls, &call.query).await;
+                    answer.map_err(Stop::Failed)
+                }
                 _ => self.admit(call).await,
             };
             match answer {
@@ -150,7 +162,7 @@ mod tests {
     fn only_who_may_change_the_catalog_asks_for_a_change() {
         for rule in CONTEXT.mount.rules {
             let needed = match rule.path {
-                EVIDENCE => "catalog.view",
+                EVIDENCE | OPTIONS => "catalog.view",
                 _ => "catalog.manage",
             };
             assert_eq!(rule.access, Access::Permission(needed));

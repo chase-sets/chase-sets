@@ -17,7 +17,6 @@ import {
   catalogProviderIntegrationProfileVersions,
   catalogProviderProfileVersionIngestionUnitKey,
 } from "../bounded-contexts/catalog/features/source-observations/api/providers/registry.ts";
-import { classifyCountCaptureJob, readCountCaptureWorkflowCapabilities } from "./catalog-count-capture-deployment.mjs";
 import {
   appendCaptureOutputs,
   capture,
@@ -86,7 +85,7 @@ function jobsSelectedFor(document, journeyScope) {
   const context = { "inputs.journey_scope": journeyScope, "needs.admit-reviewed-sha.result": "success" };
   const resolves = conditionHolds(document.jobs["resolve-provider-uat-plan"].if, context);
   context["needs.resolve-provider-uat-plan.result"] = resolves ? "success" : "skipped";
-  return ["resolve-provider-uat-plan", "staging-provider-uat", "scope-sync-count-lifecycle"].filter((name) =>
+  return ["resolve-provider-uat-plan", "staging-provider-uat"].filter((name) =>
     conditionHolds(document.jobs[name].if, context),
   );
 }
@@ -147,7 +146,6 @@ describe("Scrydex cache capture workflow", () => {
     expect(scope.options).toContain("scrydex-cache-capture");
     expect(jobsSelectedFor(document, scope.default)).toEqual(["resolve-provider-uat-plan", "staging-provider-uat"]);
     expect(jobsSelectedFor(document, "scrydex-cache-capture")).toEqual(["scrydex-cache-capture"]);
-    expect(jobsSelectedFor(document, "scope-sync-count-lifecycle")).toEqual(["scope-sync-count-lifecycle"]);
     expect(document.concurrency).toEqual({
       group: "platform-staging-mutating-operations",
       "cancel-in-progress": false,
@@ -172,11 +170,6 @@ describe("Scrydex cache capture workflow", () => {
       mutate(mutant);
       expect(() => assertCaptureJobIsolated(mutant)).toThrow();
     }
-  });
-
-  it("classifies the capture job as unable to mutate staging, so it never voids a deployment binding", async () => {
-    const definitions = readCountCaptureWorkflowCapabilities(workflowSource);
-    expect(await classifyCountCaptureJob(definitions, "Scrydex Cache Capture")).toBe("non-mutating");
   });
 
   it("admits the capture only for the exact staging origin before any credential job", () => {
@@ -219,7 +212,7 @@ describe("Scrydex cache capture runner identity and reads", () => {
       { EXPECTED_SHA: "b".repeat(40) },
       { GITHUB_RUN_ID: "0" },
       { GITHUB_RUN_ATTEMPT: "" },
-      { CATALOG_STAGING_PROVIDER_UAT_SCOPE: "scope-sync-batch-preview-probe" },
+      { CATALOG_STAGING_PROVIDER_UAT_SCOPE: "full-game-preview" },
       { RUNNER_TEMP: "" },
     ]) {
       expect(() => captureRunnerIdentity(runnerEnv(patch)), JSON.stringify(patch)).toThrow(

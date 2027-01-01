@@ -28,11 +28,6 @@ export function switchedOffAuthMethods(history: readonly StoredEvent[]) {
 const readUser = (eventStore: Pick<EventStore, "readStream">, userId: string) =>
   readCompleteStream(eventStore, { streamId: `identity.user-${userId}` });
 
-/** From the User's own stream, so it is never behind. */
-export async function readSwitchedOffAuthMethods(eventStore: Pick<EventStore, "readStream">, userId: string) {
-  return switchedOffAuthMethods(await readUser(eventStore, userId));
-}
-
 /**
  * Enables a method unless somebody switched it off and `mayUndo` does not let
  * this caller undo that. The decision and the write are for the same version of

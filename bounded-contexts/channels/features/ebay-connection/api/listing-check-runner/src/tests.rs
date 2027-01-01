@@ -74,7 +74,7 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "44773cb8edea17ce3e2ea103b4c5fc601083b2a49319167dc1798595da7f55fb",
+        "70121c7133d6c5328f6c84ab7582fbf052b4d14f71b44f8e03abff4999a50ccb",
     ),
 ];
 

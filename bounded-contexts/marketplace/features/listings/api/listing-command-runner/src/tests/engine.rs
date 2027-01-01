@@ -1,5 +1,6 @@
 //! The commands of the repricing engine.
 use super::*;
+use crate::attempt::Mutation;
 use crate::engine::{self as commands, Least, MISSING, Planned, Reprice, Repriced};
 use chase_sets_marketplace_inventory_supply_runner::listing::Listing;
 
@@ -83,6 +84,41 @@ fn a_repricing_key_is_of_a_price_and_no_other() {
     assert!(repricing(&long(512)).is_some());
     assert!(repricing(&long(513)).is_none());
     assert!(Attempt::pause(SELLER, &engine_key(PAUSING), "lst 1").is_none());
+}
+
+/// Whoever asks what became of a command says the hash of what it asked for.
+#[test]
+fn a_command_is_known_by_its_hash_as_well() {
+    let sent = |kind: &str, name: &str| {
+        let mutation = Mutation::named(kind).unwrap();
+        Attempt::sent(mutation, SELLER, name, "lst_1", "0")
+    };
+    let known = sent("listing.update-price", NAMED).unwrap();
+    let made = repricing(NAMED).unwrap();
+    assert_eq!(known.prefix(), made.prefix());
+    assert_eq!(known.hashes(), (made.hashes().0, "0"));
+    let paused = Attempt::pause(SELLER, &engine_key(PAUSING), "lst_1").unwrap();
+    let known = sent("listing.pause", PAUSING).unwrap();
+    assert_eq!(known.prefix(), paused.prefix());
+    assert_eq!(known.hashes().0, paused.hashes().0);
+    assert!(sent("listing.pause", NAMED).is_none());
+    assert!(sent("listing.update-price", &format!("{:x<513}", "repricing:")).is_none());
+    assert!(sent("listing.pause", "short").is_none());
+
+    // A price that recorded no request cannot be told by a hash.
+    let mut events = history(&[
+        created(&[]),
+        ("price-updated", json!({ "priceAmount": "12.50" })),
+    ]);
+    events[1].id = format!("{NAMED}:0");
+    let bare = Stamped {
+        kind: "marketplace.listing.price-updated".into(),
+        account: SELLER.into(),
+        metadata: json!({}),
+    };
+    let asked = sent("listing.update-price", NAMED).unwrap();
+    let told = asked.receipt(&events, &[bare]);
+    assert!(matches!(told, Some(Decision::Conflict(_))), "{told:?}");
 }
 
 /// The engine's oldest prices have the key's ids and nothing else of the attempt.

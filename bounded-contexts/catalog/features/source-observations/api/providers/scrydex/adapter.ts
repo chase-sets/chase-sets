@@ -7,8 +7,6 @@ import {
   currentProviderSendBinding,
   requireCatalogProviderActivityOutsideDiagnostic,
 } from "../provider-send-admission";
-import { runCountCaptureUsage } from "../count-capture-transport";
-import { reportCountSourceWinner } from "../count-capture-winners";
 import { createHash } from "node:crypto";
 import {
   countQuerySchema,
@@ -406,7 +404,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
     },
     async planImport(scope) {
       assertScrydexOnePieceUnit(scope.unitKey);
-      const usageReadiness = await usageObservations.readLive({ purpose: "planImport", unitKey: scope.unitKey });
+      const usageReadiness = await usageObservations.readLive();
       const productDomain = scrydexProductDomainForUnit(scope.unitKey);
 
       if (
@@ -713,9 +711,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
       ];
     },
     async getUsageSnapshot() {
-      return scrydexUsageSnapshot(
-        scrydexCredentialState(options).configured ? await usageObservations.read("bootstrap") : null,
-      );
+      return scrydexUsageSnapshot(scrydexCredentialState(options).configured ? await usageObservations.read() : null);
     },
   };
 }
@@ -1205,9 +1201,7 @@ export async function readScrydexCountSource(
   } catch {
     /* Missing read authority is unavailable, never refreshed. */
   }
-  const selected = newestCountSource(cache, count);
-  reportCountSourceWinner({ query, source: selected, readAt: now });
-  return selected;
+  return newestCountSource(cache, count);
 }
 
 async function readScrydexCompletedCount(
@@ -1972,12 +1966,9 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
   let latest: ScrydexUsageObservation | null = null;
   let pending: Promise<ScrydexUsageObservation> | null = null;
 
-  async function readProvider(
-    usage: Parameters<typeof runCountCaptureUsage>[0],
-    keep: (observation: ScrydexUsageObservation) => void,
-  ): Promise<ScrydexUsageObservation> {
+  async function readProvider(keep: (observation: ScrydexUsageObservation) => void): Promise<ScrydexUsageObservation> {
     const attemptedAt = now().toISOString();
-    const readiness = await runCountCaptureUsage(usage, () => getScrydexUsageReadiness(options));
+    const readiness = await getScrydexUsageReadiness(options);
     const observation: ScrydexUsageObservation = {
       attemptedAt,
       readiness,
@@ -1991,24 +1982,24 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
     return observation;
   }
 
-  async function refresh(purpose: "readiness" | "bootstrap"): Promise<ScrydexUsageObservation> {
-    return readProvider({ purpose }, (observation) => {
+  async function refresh(): Promise<ScrydexUsageObservation> {
+    return readProvider((observation) => {
       latest = observation;
     });
   }
 
   return {
     /** A live provider read for import planning: retained, but never served from or stored in the cache. */
-    async readLive(usage: Parameters<typeof runCountCaptureUsage>[0]): Promise<ScrydexUsageReadiness> {
-      return (await readProvider(usage, () => undefined)).readiness;
+    async readLive(): Promise<ScrydexUsageReadiness> {
+      return (await readProvider(() => undefined)).readiness;
     },
-    read(purpose: "readiness" | "bootstrap" = "readiness"): Promise<ScrydexUsageObservation> {
+    read(): Promise<ScrydexUsageObservation> {
       if (latest && secondsSince(latest.attemptedAt, now()) < SCRYDEX_USAGE_FRESH_WITHIN_SECONDS) {
         return Promise.resolve(latest);
       }
       // Diagnostics may read completed observations, but never create or join a shared refresh.
       requireCatalogProviderActivityOutsideDiagnostic();
-      pending ??= refresh(purpose).finally(() => {
+      pending ??= refresh().finally(() => {
         pending = null;
       });
       return pending;

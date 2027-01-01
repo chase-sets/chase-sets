@@ -5,11 +5,13 @@ edition = "2024"
 publish = false
 
 [features]
+# What an operation asks the carrier, for a job and for the API.
+easypost = ["dep:chase-sets-easypost"]
 native-postgres = [
+  "easypost",
   "chase-sets-projection-runner/native-postgres",
   "chase-sets-settlement-fulfillment-source-runner/native-postgres",
   "chase-sets-fulfillment-order-source-runner/native-postgres",
-  "dep:chase-sets-easypost",
   "dep:tokio",
 ]
 

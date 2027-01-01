@@ -321,6 +321,61 @@ fn what_the_bank_did_not_give_back_is_left_of_a_payment() {
     ] {
         assert_eq!(paid(created(), reports).not_returned(), left);
     }
+    // For whoever asks what the bank gave back.
+    use payment::Coverage::{NotLost, Part, Whole};
+    let lost = |id: &str, amount: &str| part(id, "lost", json!(amount));
+    for (reports, covered) in [
+        (vec![], NotLost),
+        (vec![lost("dp_1", "30.00")], Whole),
+        (vec![lost("dp_1", "29.99")], Part),
+        (vec![lost("dp_1", "20.00"), lost("dp_2", "10.00")], Whole),
+        (vec![part("dp_1", "won", json!("30.00"))], NotLost),
+        (
+            vec![
+                lost("dp_1", "30.00"),
+                part("dp_2", "under_review", json!("1.00")),
+            ],
+            NotLost,
+        ),
+    ] {
+        let payment = paid(created(), reports);
+        assert_eq!(payment.coverage("ord_1"), Ok(covered));
+        assert_eq!(payment.coverage("ord_9"), Ok(NotLost));
+    }
+}
+
+#[test]
+fn an_order_is_refunded_in_full_once_all_it_can_be_refunded_went_back() {
+    let returned = |order: &str, amount: &str, total: &str| {
+        let payload = json!({
+            "orderIds": [order],
+            "amount": amount,
+            "refundedAmount": total,
+            "orderRefundAmounts": [{ "orderId": order, "amount": amount }],
+        });
+        fact(payment::REFUNDED, payload)
+    };
+    let first = [
+        returned("ord_1", "19.99", "19.99"),
+        returned("ord_1", "0.01", "20.00"),
+    ];
+    let mut payment = paid(created(), []);
+    assert!(!payment.is_refunded_in_full("ord_1"));
+    for (refund, whole) in first.iter().zip([false, true]) {
+        payment
+            .evolve(&refund.kind, refund.payload.as_object().unwrap())
+            .unwrap();
+        assert_eq!(payment.is_refunded_in_full("ord_1"), whole);
+    }
+    // Its other order kept its money, and one it does not know has none to give back.
+    assert!(!payment.is_refunded_in_full("ord_2"));
+    assert!(!payment.is_refunded_in_full("ord_9"));
+    // Without caps each order can be refunded the whole payment.
+    let open = with(created(), json!({ "orderRefundCaps": [] }));
+    let part = paid(open.clone(), [returned("ord_1", "20.00", "20.00")]);
+    assert!(!part.is_refunded_in_full("ord_1"));
+    let whole = paid(open, [returned("ord_1", "30.00", "30.00")]);
+    assert!(whole.is_refunded_in_full("ord_1"));
 }
 
 #[test]
@@ -652,7 +707,7 @@ fn what_this_was_written_from_has_not_changed() {
                 (
                     "function normalizeOrderMoneyAmounts(",
                     "export const decidePayment",
-                    0xcaf2_83c5_dd3e_5420,
+                    0xc257_3110_c117_2831,
                 ),
                 (
                     "    case \"RequestPaymentRefund\": {",

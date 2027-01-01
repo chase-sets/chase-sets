@@ -194,13 +194,14 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
       adapterOptions,
       now: () => now,
     });
+    const getCatalogSyncRun = vi.fn<Parameters<typeof createScopeSyncBatchRuntime>[0]["getCatalogSyncRun"]>();
     const participations = new Map<string, CatalogSyncProviderParticipationPreview>();
     const runtime = createScopeSyncBatchRuntime({
       db: pools.catalog,
       counts,
       now: () => now,
       enqueueCatalogSyncRun: enqueue,
-      getCatalogSyncRun: vi.fn(),
+      getCatalogSyncRun,
       cancelIntegrationJob: vi.fn(),
       previewCatalogSyncScope: async (input) => {
         const participation = previewCatalogSyncProviderParticipation({
@@ -275,6 +276,7 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
       runtime,
       fetch,
       enqueue,
+      getCatalogSyncRun,
       send,
       write,
       noEffects,
@@ -305,6 +307,29 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
     expect(f.enqueue).not.toHaveBeenCalled();
     expect(f.send).not.toHaveBeenCalled();
     expect(f.write).not.toHaveBeenCalled();
+  });
+  it("answers a confirm with the completed batch of the same plan while its runs stand", async () => {
+    const f = await fixture();
+    const { planFingerprint } = await f.runtime.preview({ selection, budget, context });
+    const confirm = () => f.runtime.confirm({ selection, budget, context, planFingerprint });
+    const { batchId } = await confirm();
+    await pools.catalog.query(
+      "UPDATE catalog_scope_sync_batches SET status='completed', completed_at=now() WHERE batch_id=$1",
+      [batchId],
+    );
+    await pools.catalog.query(
+      "UPDATE catalog_scope_sync_batch_units SET state='completed', sync_run_id='run-synthetic', completed_at=now() WHERE batch_id=$1",
+      [batchId],
+    );
+    const run = (status: string, child: string) => ({ status, childJobs: [{ status: child }] }) as never;
+    const batches = async () => (await pools.catalog.query("SELECT batch_id FROM catalog_scope_sync_batches")).rows;
+    f.getCatalogSyncRun.mockResolvedValue(run("completed", "completed"));
+    expect(await confirm()).toMatchObject({ batchId, status: "completed", fastNoOp: true });
+    expect(await batches()).toHaveLength(1);
+    // A run whose import did not complete no longer answers for its sets.
+    f.getCatalogSyncRun.mockResolvedValue(run("completed", "failed"));
+    expect((await confirm()).batchId).not.toBe(batchId);
+    expect(await batches()).toHaveLength(2);
   });
   it("#14244 counts the sets already imported and still estimates the credits of importing them again", async () => {
     const f = await fixture();

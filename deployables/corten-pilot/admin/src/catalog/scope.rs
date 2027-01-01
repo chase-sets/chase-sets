@@ -14,7 +14,8 @@
 //!
 //! The scope, with its language editions and journey as the Catalog API composes them, is the
 //! page's one required read; the coverage and the jobs are read with it, and each failed one is a
-//! banner in its own section, as admin-web's loader degrades them. An alias review the API could not
+//! banner in its own section, as admin-web's loader degrades them. How far its promotion is comes from a
+//! read of its own, because the jobs are only the viewer's; without it the journey says the rest. An alias review the API could not
 //! read is the journey's partial failure. Every write is a form that works without JavaScript and answers with the page after it
 //! (its receipt and the toast), or the page again with the API's refusal (422).
 //!
@@ -38,8 +39,8 @@ use super::{
     Sent,
     api::{
         AliasCandidate, CandidateCounts, Catalog as _, Coverage, EditionLinkState, EditionSummary, JourneyCondition,
-        JourneyOverview, JourneyStage, JourneyStageKey, JourneyStageStatus, Kind, ReviewJob, ReviewJobs, ScopeJourney,
-        ScopeRecord, Written, under,
+        JourneyOverview, JourneyStage, JourneyStageKey, JourneyStageStatus, Kind, PromotionRun, ReviewJob, ReviewJobs,
+        ScopeJourney, ScopeRecord, Written, promotion_run, under,
     },
     attention::AliasDone,
     command,
@@ -309,6 +310,8 @@ pub struct Jobs {
 pub struct ScopeScreen {
     pub scope: ScopeRecord,
     pub journey: Journey,
+    /// How far the scope's promotion is; none before its first one, or when that does not read.
+    pub promotion: Option<PromotionRun>,
     pub coverage: Option<Coverage>,
     pub jobs: Option<Jobs>,
     /// The editions, when the scope has more than one; none when it has one or none.
@@ -411,6 +414,22 @@ impl From<JourneyOverview> for Journey {
     }
 }
 
+impl Journey {
+    /// Its stages while a promotion is queued or running, which the Catalog API composes them without: its jobs are what
+    /// goes on, and a ready candidate waits for no one.
+    fn promote(&mut self) {
+        let cards = self.cards.unwrap_or_default();
+        let reviewed = self.pending == 0 && cards.blocked + cards.stale == 0;
+        for stage in &mut self.stages {
+            match stage.key {
+                StageKey::Jobs => stage.status = StageStatus::Current,
+                StageKey::Candidates if reviewed => stage.status = StageStatus::Complete,
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The candidate review jobs (`loadCandidateReviewJobs`): none when any of the three reads failed.
 async fn jobs(caller: &Caller<'_>, id: &str, cursor: Option<&str>) -> Option<Jobs> {
     let scope = format!("?scopeRecordId={}", segment(id));
@@ -440,8 +459,9 @@ async fn screen(caller: &Caller<'_>, id: &str, cursor: Option<&str>, query: &str
     use crate::catalog::daily::workspace as daily;
     let context = journey_context(query, id);
     let (journey_at, coverage_at) = (under(id, &["journey"]), format!("/coverage{}", under(id, &[])));
-    let (journey, coverage, jobs, workspace) = tokio::join!(
+    let (journey, promotion, coverage, jobs, workspace) = tokio::join!(
         caller.read_at::<ScopeJourney>(Kind::ScopeRecords, &journey_at),
+        promotion_run(caller, id),
         caller.read_at::<Coverage>(Kind::ProviderScopeMappings, &coverage_at),
         jobs(caller, id, cursor),
         daily(caller, &context, manage),
@@ -452,9 +472,15 @@ async fn screen(caller: &Caller<'_>, id: &str, cursor: Option<&str>, query: &str
     }
     let coverage = coverage.inspect_err(|error| tracing::warn!("a scope's coverage could not be read: {error}")).ok();
     let editions = language_editions.map(|review| review.editions.into_iter().map(Edition::from).collect());
+    let workspace = workspace.map(|workspace| crate::catalog::daily::DailyScreen { promotion: promotion.clone(), ..workspace });
+    let mut journey = Journey::from(overview);
+    if promotion.as_ref().is_some_and(PromotionRun::is_open) {
+        journey.promote();
+    }
     Ok(ScopeScreen {
         scope,
-        journey: Journey::from(overview),
+        journey,
+        promotion,
         coverage,
         jobs,
         editions,
@@ -935,6 +961,7 @@ mod tests {
         let screen = ScopeScreen {
             scope,
             journey: Journey::from(overview),
+            promotion: None,
             coverage: None,
             jobs: Some(Jobs { active: Vec::new(), failed: Vec::new(), completed: Vec::new(), next: Some("c1".into()) }),
             editions: language_editions.map(|review| review.editions.into_iter().map(Edition::from).collect()),

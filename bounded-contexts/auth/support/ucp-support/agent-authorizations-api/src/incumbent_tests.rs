@@ -26,6 +26,8 @@ const AUDIT: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/mcp-audit-log.ts");
 const REASONS: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/mcp-activity-reasons.ts");
+const REPEATS: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/idempotency.ts");
 const LIMITER: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/mcp-tool-call-limiter.ts");
 const ACTORS: &str = include_str!("../../../../../../contracts/auth-context/index.ts");
@@ -353,7 +355,7 @@ const PINS: [Pin; 103] = [
         REASONS,
         "const operatorAuthorityReasons",
         "/**\n * Reads",
-        0x0b04_e47c_dcb0_37bd,
+        0x5c8d_cbaa_ee23_e590,
     ),
     (
         REASONS,
@@ -783,8 +785,13 @@ fn the_reasons_are_all_there_are() {
     for text in theirs {
         assert!(ours.contains(&text), "{text}");
     }
-    for busy in ["MCP_PRINCIPAL_BUSY_REASON", "MCP_TOOL_CALLS_BUSY_REASON"] {
-        let text = part(LIMITER, &format!("export const {busy} = \""), "\";");
+    for (source, named) in [
+        (LIMITER, "MCP_PRINCIPAL_BUSY_REASON ="),
+        (LIMITER, "MCP_TOOL_CALLS_BUSY_REASON ="),
+        (REPEATS, "IDEMPOTENCY_OUTCOME_UNKNOWN ="),
+        (REPEATS, "IDEMPOTENCY_KEY_TOO_OLD ="),
+    ] {
+        let text = part(source, &format!("export const {named}"), "\";");
         let (_, text) = text.split_once('"').unwrap();
         assert!(ours.contains(&text), "{text}");
     }

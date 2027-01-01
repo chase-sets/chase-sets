@@ -26,6 +26,10 @@ const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping
 const PROFILES: &str = observations!("api/route-modules/provider-profile-routes.ts");
 const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
 const HARNESS: &str = observations!("api/providers/provider-profile-contract-harness.ts");
+const OFFERED: &str = observations!("api/route-modules/provider-options-routes.ts");
+const KEPT: &str = observations!("api/providers/provider-option-query-cache.ts");
+const ASKED: &str = observations!("api/providers/provider-option-queries.ts");
+const SCRYDEX: &str = observations!("api/providers/scrydex/adapter.ts");
 const CHANGE: &str = include_str!("../../../runtime-support/concurrent-change.ts");
 
 /// From the one place where a source says `from` to where it next says `to`.
@@ -304,6 +308,84 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/integration-control-plane/rollout-evidence\",",
             "\n  });\n",
             0x8814_4070_0c7d_f865,
+        ),
+        (
+            OFFERED,
+            "export function integrationOptionQueryFromParams(",
+            "\n}\n",
+            0xd8e6_6837_59cd_1afb,
+        ),
+        (
+            OFFERED,
+            "export function integrationOptionQueryRefusal(",
+            "\n}\n",
+            0xa922_4a43_95fe_1934,
+        ),
+        (
+            OFFERED,
+            "  app.get(\"/integration-options\",",
+            "\n  });\n",
+            0xc37a_2e7a_6142_d604,
+        ),
+        (
+            OFFERED,
+            "function positiveIntegerQueryValue(",
+            "\n}\n",
+            0x107c_a35f_b92c_d944,
+        ),
+        (
+            KEPT,
+            "export async function queryCatalogProviderIntegrationOptionsWithCache(",
+            "\n  try {\n",
+            0xddfd_0b28_7b47_2dd5,
+        ),
+        (
+            KEPT,
+            "export function cacheKeyForProviderOptionQuery(",
+            "\nfunction addSeconds(",
+            0x34d7_1385_f3cb_04c0,
+        ),
+        (
+            KEPT,
+            "    async read(request) {",
+            "\n    async write(",
+            0xcf3d_e76a_29ad_b57b,
+        ),
+        (
+            ASKED,
+            "function admitProviderOptionQuery(",
+            "\nexport async function listProviderIntegrationOptions(",
+            0x35b8_50da_dd07_9f08,
+        ),
+        (
+            ASKED,
+            "  const providerAdmission = admitProviderOptionQuery(",
+            "\n      cacheStore: ",
+            0x5663_e0ad_f191_f908,
+        ),
+        (
+            ASKED,
+            "    telemetry?.recordProviderOptionQuery?.({\n      providerKey,\n      queryKind,\n      cacheStatus: \"error\",",
+            "\n    throw error;",
+            0x4e6b_7d4d_6988_6b20,
+        ),
+        (
+            ASKED,
+            "export function profileVersionForProviderOptionQuery(",
+            "\n}\n",
+            0x9768_1c4b_f035_83ef,
+        ),
+        (
+            VERSIONS,
+            "export function isActiveProviderOptionQueryProfileVersion(",
+            "\n}\n",
+            0xab45_1d8a_dede_254d,
+        ),
+        (
+            SCRYDEX,
+            "export function scrydexLorcanaCardOptionFingerprint(",
+            "\n}\n",
+            0x1f7c_2240_088d_f4e1,
         ),
         (
             CHANGE,

@@ -54,6 +54,13 @@ const groups = {
     version: 2,
     eventTypes: ["support.support-request.resolved"],
   },
+  disputes: {
+    projection: "marketplace-seller-metrics-payment-dispute-source-projection",
+    subscription: "marketplace.seller-metrics-payment-dispute-source-projection",
+    source: "payments",
+    version: 1,
+    eventTypes: ["payments.payment-disputed"],
+  },
 } as const;
 type Group = keyof typeof groups;
 const keyOf = (g: Group) => `${groups[g].projection}:${groups[g].source}:v${groups[g].version}`;
@@ -62,6 +69,7 @@ const tables = [
   "marketplace_seller_metrics_order_sources",
   "marketplace_seller_metrics_shipment_sources",
   "marketplace_seller_metrics_support_request_sources",
+  "marketplace_seller_metrics_payment_disputes",
   "marketplace_seller_metrics_summary_pages",
 ];
 const roles = ["seller_metrics_source_reader", "seller_metrics_target_writer", "seller_metrics_lease_writer"] as const;
@@ -162,10 +170,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO seller_metrics_source_reader",
   );
   // A pass upserts and updates the sources and summaries and reads the
-  // policy documents and the payment disputes; replay-only recovery truncates nothing. The reset
+  // policy documents; replay-only recovery truncates nothing. The reset
   // clears the subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON ${tables.join(",")} TO seller_metrics_target_writer;
-        GRANT SELECT ON platform_policy_documents,marketplace_seller_metrics_payment_disputes TO seller_metrics_target_writer;
+        GRANT SELECT ON platform_policy_documents TO seller_metrics_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO seller_metrics_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO seller_metrics_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO seller_metrics_target_writer`);
@@ -177,7 +185,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 
 // The worker builds each Marketplace seller-metrics subscription from its
 // manifest; the runner reads its source from a separate schema here so the
-// native side can hold a read-only source role. All three sources share it.
+// native side can hold a read-only source role. All four sources share it.
 function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, g: Group) {
   const { projection, subscription: subscriptionName, source: sourceContextName, version, eventTypes } = groups[g];
   const services = marketplace.createServices(createProjectionAwarePool(target), {});
@@ -355,7 +363,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "replays Ordering, Fulfillment and Support facts into seller metrics natively with the incumbent's rows, summaries, ledger, quarantine, replay and handback",
+  "replays Ordering, Fulfillment, Support and Payments facts into seller metrics natively with the incumbent's rows, summaries, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing seller metrics fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -391,9 +399,18 @@ it.skipIf(!config)(
           supportRequestId: id,
           ...data,
         } as JsonObject);
+      const disputed = (id: string, orderIds: readonly string[], disputedAt: string, message: string) =>
+        appendTo("payments.payment-pay_" + id, "payments.payment-disputed", {
+          paymentId: "pay_" + id,
+          orderIds,
+          amount: "12.50",
+          providerDisputeId: "dp_" + id,
+          disputeMessage: message,
+          disputedAt,
+        });
       const ts = (g: Group, db = inc, c = otherControl, owner = "seller-metrics-incumbent") =>
         leased(c, g, owner, (ctx) => incumbent(db, source, g).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      const all: Group[] = ["orders", "shipments", "support"];
+      const all: Group[] = ["orders", "shipments", "support", "disputes"];
       for (const g of all)
         for (const [db, c] of [
           [inc, otherControl],
@@ -412,8 +429,7 @@ it.skipIf(!config)(
         receipts.push(label + "=" + receipt);
         return receipt;
       };
-      // Both sides apply the groups in the same order: the shipment and
-      // support summaries read the order sources.
+      // Both sides apply the groups in the same order: the summaries of the others read the order sources.
       async function round(label: string, probe: (input: ProbeInput) => Promise<string>) {
         for (const g of all) {
           note(label + "-" + g, await probe({ group: g }));
@@ -540,7 +556,7 @@ it.skipIf(!config)(
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
         // incumbent's own sync does on its target. The support group's key is v2.
-        for (const g of ["orders", "support"] as const) {
+        for (const g of ["orders", "support", "disputes"] as const) {
           for (const db of [native, inc])
             await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keyOf(g)]);
           note("f-" + g, await recoverUntilSettled(g, probe));
@@ -574,20 +590,14 @@ it.skipIf(!config)(
         // then is not the seller's, and the time to ship starts again when the
         // dispute is won. An inquiry holds nothing, and a dispute won after the
         // parcel left moves nothing.
-        const disputed = async (id: string, state: string, from: string | null, until: string | null) => {
-          for (const db of [native, inc])
-            await db.query(
-              `INSERT INTO marketplace_seller_metrics_payment_disputes
-                 (order_id,provider_dispute_id,state,disputed_at,reported_at,ended_at) VALUES ($1,'dp_' || $1,$2,$3,$4,$5)`,
-              [id, state, from, from ?? at(-3), until],
-            );
-        };
-        await disputed("h_1", "open", at(-2), null);
-        await disputed("h_2", "won", at(-3), at(-2));
-        await disputed("h_3", "inquiry", null, null);
-        await disputed("h_4", "won", at(-3), at(-1));
-        await disputed("h_5", "open", at(-2), null);
-        await disputed("h_6", "won", at(-3), at(0, -12));
+        await disputed("h_1", ["h_1", "h_5"], at(-2), "needs_response");
+        await disputed("h_2", ["h_2", "h_of_nobody"], at(-3), "needs_response");
+        await disputed("h_2", ["h_2", "h_of_nobody"], at(-2), "won");
+        await disputed("h_3", ["h_3"], at(-3), "warning_needs_response");
+        await disputed("h_4", ["h_4"], at(-3), "needs_response");
+        await disputed("h_4", ["h_4"], at(-1), "won");
+        await disputed("h_6", ["h_6"], at(-3), "needs_response");
+        await disputed("h_6", ["h_6"], at(0, -12), "won");
         for (let i = 1; i <= 6; i++) await order("created", "h_" + i, { sellerAccountId: "acc_3" });
         for (const id of ["h_1", "h_2", "h_3"])
           await order("cancelled", id, { cancelledAt: at(-1), reason: "seller-cancelled" });
@@ -606,6 +616,9 @@ it.skipIf(!config)(
           shipments_on_time_count: 1,
           on_time_shipment_rate: "0.3333",
         });
+        // One payment of two sellers' orders: each one's figures follow, one after the other.
+        await disputed("h_7", ["ord_4", "h_2"], at(0), "needs_response");
+        await round("i", probe);
         console.info("h: orders a payment dispute held");
 
         // The handlers' throws and PostgreSQL's rejections, each on its own
@@ -627,6 +640,7 @@ it.skipIf(!config)(
         await shipment("dispatched", "shp_3", { dispatchedAt: "not a time" });
         await order("ready-for-fulfillment-recorded", "ord_5", { readyForFulfillmentAt: "2001-06-01T12:00:00Z" });
         await order("created", "ord_7", { sellerAccountId: "acc_1" });
+        await disputed("d_1", ["ord_1"], "not a time", "needs_response");
         await round("d", probe);
         note(
           "d-blocked",
@@ -668,9 +682,11 @@ it.skipIf(!config)(
         "a-orders=applied 21 9",
         "a-shipments=applied 21 7",
         "a-support=applied 21 4",
+        "a-disputes=applied 21 0",
         "c-orders=applied 26 3",
         "c-shipments=applied 26 1",
         "c-support=applied 26 1",
+        "c-disputes=applied 26 0",
         "b-incumbent=1",
         "b-native=applied 28 1",
         "f-orders=reset,completed",
@@ -679,16 +695,25 @@ it.skipIf(!config)(
         "f-support=reset,completed",
         "f-support-incumbent=completed",
         "f-support-current=current",
+        "f-disputes=reset,completed",
+        "f-disputes-incumbent=completed",
+        "f-disputes-current=current",
         "g-steps=reset,completed",
         "g-after=applied 28 0",
-        "h-orders=applied 46 12",
-        "h-shipments=applied 46 6",
-        "h-support=applied 46 0",
+        "h-orders=applied 54 12",
+        "h-shipments=applied 54 6",
+        "h-support=applied 54 0",
+        "h-disputes=applied 54 8",
+        "i-orders=applied 55 0",
+        "i-shipments=applied 55 0",
+        "i-support=applied 55 0",
+        "i-disputes=applied 55 1",
         // Two order quarantines, the creation q2 defers and the valid ord_7.
-        "d-orders=applied 53 4",
-        "d-shipments=applied 53 1",
-        "d-support=applied 53 2",
-        'd-blocked=[["ordering.order-ord_5",0],["ordering.order-q2",1],["fulfillment.shipment-shp_3",0],["support.support-request-q1",0],["support.support-request-q3",0]]',
+        "d-orders=applied 63 4",
+        "d-shipments=applied 63 1",
+        "d-support=applied 63 2",
+        "d-disputes=applied 63 1",
+        'd-blocked=[["ordering.order-ord_5",0],["ordering.order-q2",1],["payments.payment-pay_d_1",0],["fulfillment.shipment-shp_3",0],["support.support-request-q1",0],["support.support-request-q3",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         "d-retry-incumbent=still-blocked",

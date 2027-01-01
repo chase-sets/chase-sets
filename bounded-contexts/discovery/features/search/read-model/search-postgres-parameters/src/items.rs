@@ -297,16 +297,22 @@ mod tests {
         let request: LexicalRequest =
             serde_json::from_value(json!({"search": "SV 0007/198"})).unwrap();
         let point = compile_structured_lookup(&request).unwrap().unwrap();
+        let filtered: LexicalRequest =
+            serde_json::from_value(json!({"search": "SV 0007/198", "tag": "rare"})).unwrap();
+        // Without a filter the items come out of a nested select, whose columns the outer one keeps.
         let rescue = semantic::compile(&request, &[0.25; 1024], 2).unwrap();
+        let nearest = rescue.sql().strip_prefix("SELECT * FROM (").unwrap();
+        let every_match = semantic::compile(&filtered, &[0.25; 1024], 2).unwrap();
         for (shape, sql, id) in [
             (
                 ItemListShape::Structured,
                 point.sql(),
                 "discovery_search_items.catalog_item_id",
             ),
+            (ItemListShape::Semantic, nearest, "item.catalog_item_id"),
             (
                 ItemListShape::Semantic,
-                rescue.sql(),
+                every_match.sql(),
                 "item.catalog_item_id",
             ),
         ] {

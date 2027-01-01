@@ -72,7 +72,7 @@ impl Basis {
         let now = now();
         let mut session = from.ordering.session().await?;
         let clocks = Clocks::read(&mut session, &now).await?;
-        let supply = Supply::load(&mut session, &asked, buyer, &holds).await?;
+        let supply = Supply::load(&from.ordering, session, &asked, buyer, &holds).await?;
         Ok(Self {
             postage: Postage {
                 option: asked.option,
@@ -139,7 +139,7 @@ impl Basis {
     }
 
     pub fn preview(&self) -> Result<Value, Stop> {
-        let Triage { ready, unavailable } = triage(&self.supply, &self.asked.lines)?;
+        let Triage { ready, unavailable } = triage(&self.supply, &self.asked)?;
         if ready.is_empty() {
             return Ok(self.told(&Told {
                 ready: Vec::new(),

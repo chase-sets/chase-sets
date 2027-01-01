@@ -124,6 +124,16 @@ pub struct Payment {
     disputes: Vec<Dispute>,
 }
 
+/// What the bank gave back of a payment that was lost in a dispute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    /// All of it, or all that refunds had left.
+    Whole,
+    Part,
+    /// Nothing: no dispute of it was lost, one is still open, or it is not the order's.
+    NotLost,
+}
+
 /// What a refund that was made is recorded with.
 #[derive(Debug, Clone, Copy)]
 pub struct Completed<'a> {
@@ -351,6 +361,19 @@ impl Payment {
         Ok(left.max(0))
     }
 
+    /// `readLostPaymentCoverage`, for one of its orders.
+    pub fn coverage(&self, order: &str) -> Result<Coverage, Stop> {
+        let is = |verdict| self.disputes.iter().any(|of| of.verdict == verdict);
+        let is_lost = !is(None) && is(Some(Verdict::Lost));
+        if !is_lost || !self.orders.iter().any(|id| id == order) {
+            return Ok(Coverage::NotLost);
+        }
+        Ok(match self.not_returned()? {
+            0 => Coverage::Whole,
+            _ => Coverage::Part,
+        })
+    }
+
     fn returned(&mut self, data: &Data) -> Result<(), Stop> {
         let refund = optional(data, "refundId")?;
         // The two amounts are compared as they are written.
@@ -398,6 +421,13 @@ impl Payment {
             true if self.orders.iter().any(|id| id == order) => self.amount,
             true => 0,
         }
+    }
+
+    /// `isOrderRefundedInFull`: whether completed refunds gave back all that `order` can be
+    /// refunded.
+    pub fn is_refunded_in_full(&self, order: &str) -> bool {
+        let cap = self.cap(order);
+        cap > 0 && of(&self.refunded_orders, order) >= cap
     }
 
     /// `remainingRefundableAmountForOrders`, in cents: less what open requests other than

@@ -121,6 +121,7 @@ export async function gateRefusals(bench: Bench) {
 /** One host sets, changes and ends what the other did. */
 export async function gateChanges(bench: Bench) {
   const { compare, at } = bench;
+  await bench.sync();
   const made = await compare.same("limits made in front", 201, post(bench, good(2_050)));
   const change =
     (answers: Answers, body: unknown): AskOf =>
@@ -136,6 +137,8 @@ export async function gateChanges(bench: Bench) {
     ] as const
   ).entries()) {
     const door = n % 2 ? "front" : "back";
+    // What was ended is in force again only when its page shows it as it is.
+    if (name === "in no known state") await bench.sync();
     const { native } = await compare.same(`limits ${name}`, 200, change(made, body), { door });
     expected(bench, `limits ${name}`, native, () => native.json<Made>().version, n + 2);
   }
@@ -486,6 +489,14 @@ export async function policiesTogether(bench: Bench) {
   await compare.alone("limits with an event nobody writes", "typescript", ask, "front", 400);
   await compare.alone("limits with an event nobody writes", "native", ask, "front", 500);
   await align(bench);
+  await bench.sync();
+  // Its page stays behind that event, and nothing is put in force beside such a one.
+  await everywhere(
+    bench,
+    `UPDATE platform_policy_documents SET stream_version = (SELECT current_version FROM event_store_streams
+       WHERE stream_id = 'platform-policy.document-' || document_id) WHERE document_id = $1`,
+    [strange],
+  );
 
   const { one, body, payload } = await begun(bench);
   const streamId = `platform-policy.document-${one}`;
@@ -503,7 +514,7 @@ export async function policiesTogether(bench: Bench) {
       >[1][number],
     ]);
   for (const [name, hold, status] of [
-    ["behind somebody else's", beside, 500],
+    ["behind somebody else's", beside, 400],
     ["that wait for a moment", row, 200],
   ] as const) {
     await held.blocking(
@@ -518,6 +529,7 @@ export async function policiesTogether(bench: Bench) {
       context,
     );
     await align(bench);
+    await bench.sync();
   }
   const all = strikes.deaths(revised);
   for (const death of all) {
@@ -547,7 +559,7 @@ export async function policyRaces(bench: Bench) {
   const { one, body } = await begun(bench);
   const before = await events(bench);
   const changes = strikes.times(() => put(bench, one, body));
-  const answers = await strikes.crowd(bench, "limits changed many times", [200, 500], changes, (done) => done);
+  const answers = await strikes.crowd(bench, "limits changed many times", [200, 400], changes, (done) => done);
   const versions = answers.filter(({ status }) => status === 200).map((answer) => answer.json<Made>().version);
   const inOrder = versions.sort((left, right) => left - right).every((version, n) => version === n + 2);
   bench.compare.note("versions of the limits", inOrder && (await events(bench)) > before ? null : versions.join());

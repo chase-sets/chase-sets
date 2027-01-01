@@ -9,7 +9,7 @@ use chase_sets_projection_runner::js;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod evidence;
-pub use evidence::{EVIDENCE_SETTINGS, evidence};
+pub use evidence::{Controls, EVIDENCE_SETTINGS, Stopping, evidence};
 
 /// The providers Catalog has profiles for. A stop that names another is a mistake, and ignoring it
 /// would leave the provider it meant running.
@@ -29,6 +29,8 @@ const ONE_PIECE_UNITS: [&str; 4] = [
 
 const MAGIC_SIGNOFF: &str = "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE";
 const ONE_PIECE_SIGNOFF: &str = "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE";
+const MAGIC_UNSIGNED: &str = "Magic production sync requires recorded provider-data signoff and interface-only staging UAT evidence.";
+const ONE_PIECE_UNSIGNED: &str = "One Piece production sync requires recorded provider-data signoff, redacted provider usage evidence, and interface-only staging UAT evidence.";
 /// The games whose units the registry lists, with the setting of each and what its stop says.
 const GAMES: [(&str, &str, &str); 3] = [
     (
@@ -165,7 +167,7 @@ impl Rollout {
         let says = match mode.as_str() {
             "" if is_production => Some(DRY_RUN),
             "" | "open" | "false" | "none" | "rollback-ready" => None,
-            "read-only" => Some("Catalog Integration Control Plane read-only mode is active."),
+            "read-only" => Some(READ_ONLY),
             "dry-run-only" => Some(DRY_RUN),
             _ => return Err(MODE),
         };
@@ -178,7 +180,7 @@ impl Rollout {
             let says = match small(ACTIVATION).as_str() {
                 "" if is_production => Some(FOR_TESTS),
                 "" | "open" | "false" | "none" => None,
-                "disabled" => Some("Catalog provider profile activation is disabled."),
+                "disabled" => Some(NO_ACTIVATION),
                 "test-profiles-only" => Some(FOR_TESTS),
                 _ => return Err(ACTIVATION),
             };
@@ -214,14 +216,14 @@ impl Rollout {
                 stops.push(Stop {
                     providers: owned(&MAGIC),
                     units: Vec::new(),
-                    says: "Magic production sync requires recorded provider-data signoff and interface-only staging UAT evidence.",
+                    says: MAGIC_UNSIGNED,
                 });
             }
             if !is_signed(ONE_PIECE_SIGNOFF) {
                 stops.push(Stop {
                     providers: owned(&ONE_PIECE),
                     units: owned(&ONE_PIECE_UNITS),
-                    says: "One Piece production sync requires recorded provider-data signoff, redacted provider usage evidence, and interface-only staging UAT evidence.",
+                    says: ONE_PIECE_UNSIGNED,
                 });
             }
             for (game, setting, says) in GAMES {
@@ -275,7 +277,9 @@ impl Rollout {
     }
 }
 
+const READ_ONLY: &str = "Catalog Integration Control Plane read-only mode is active.";
 const DRY_RUN: &str = "Catalog Integration Control Plane dry-run-only mode is active.";
+const NO_ACTIVATION: &str = "Catalog provider profile activation is disabled.";
 const FOR_TESTS: &str = "Catalog provider profile activation is restricted to test profiles.";
 
 impl Work {

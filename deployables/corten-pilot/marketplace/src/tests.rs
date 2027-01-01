@@ -704,7 +704,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
-            "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            "other" | "buyer" | "collector" | "blocked" | "stalled" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
             // Buyers whose cart writes change what the cart holds (`counted`).
             _ if session.starts_with("counting") => actor(&[]),
             // A buyer whose cart cannot be read.
@@ -1614,6 +1614,11 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             "readiness_snapshot_stale",
             "Cart readiness changed. Review your cart before checkout.",
         ),
+        "/api/marketplace/account/checkout-sessions"
+            if session == "stalled" || body.contains(r#""entryAttemptKey":"failing-"#) =>
+        {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
+        }
         "/api/marketplace/account/checkout-sessions" if session == "collector" => {
             refusal(StatusCode::BAD_REQUEST, "cart_too_large", CART_TOO_LARGE)
         }
@@ -6970,6 +6975,26 @@ async fn a_checkout_the_api_refuses_is_the_cart_with_its_reason() {
         let page = text(&html);
         assert!(page.contains("Checkout issue Cart readiness changed. Review your cart before checkout."), "{page}");
         assert!(page.contains("Some items need attention"), "the cart as it is now: {page}");
+    }
+}
+
+/// A session orders nothing, so the buyer may press the same button again.
+#[tokio::test]
+async fn a_checkout_that_fails_to_start_says_so_where_the_buyer_pressed() {
+    let pilot = Pilot::new().await;
+    let said = "We couldn't start your checkout. Nothing was ordered. Try again in a moment.";
+    let failing = KEY.replace(&KEY[..8], "failing-");
+    let item = buy_body("", "1", VAULT, "lst_vault", "").replace(KEY, &failing);
+    for (path, who, body) in [
+        (CHECK_OUT, "stalled", DECLINED.to_owned()),
+        (ITEM_BUY, "buyer", item),
+        ("/listings/psa-8/buy", "buyer", format!("attempt={failing}")),
+    ] {
+        let (status, headers, html) = pilot.send(post(path, who, &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {html}");
+        assert!(!headers.contains_key(header::LOCATION), "{path}");
+        let page = text(&html).replace('\u{2019}', "'").replace("&#39;", "'");
+        assert!(page.contains(said) && !page.contains("Internal server error"), "{path}: {page}");
     }
 }
 
@@ -12573,6 +12598,18 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
         "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
+        "ord_refunding" | "ord_refunded" | "ord_refunded_part" => {
+            let mut sent = order(rest, "cancelled", Some("already-cancelled"));
+            let made = rest == "ord_refunded";
+            let earlier = if rest == "ord_refunded_part" { "12.50" } else { "0.00" };
+            sent["cancelled_at"] = "2026-10-26T12:00:00.000Z".into();
+            sent["cancellation_reason"] = "support-cancel-order".into();
+            sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_3", "amount": "57.32", "currency_code": "USD",
+                "status": if made { "issued" } else { "requested" }, "requested_at": "2026-10-26T11:00:00.000Z",
+                "issued_at": made.then_some("2026-10-26T11:05:00.000Z") }]);
+            sent["money_timeline"]["refunded_amount"] = if made { "57.32" } else { earlier }.into();
+            sent
+        }
         "ord_part" | "ord_arrived" => {
             let mut sent = order(rest, "ready-for-fulfillment", Some("fulfillment-started"));
             sent["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
@@ -13218,6 +13255,27 @@ async fn cancelling_redirects_to_the_order_read_after_it_and_a_late_read_reads_a
         "{html}"
     );
     assert!(html.contains("data-corten-read-again"), "{html}");
+}
+
+#[tokio::test]
+async fn a_cancelled_order_says_what_became_of_the_money() {
+    let pilot = Pilot::new().await;
+    for (path, says) in [
+        ("/account/purchases/ord_refunding", "We\u{2019}re refunding $57.32. This page will show when it\u{2019}s sent."),
+        ("/account/purchases/ord_refunded", "We sent your refund of $57.32."),
+        ("/account/sales/ord_refunding", "Don\u{2019}t send anything for it."),
+        // An earlier partial refund is not the cancelled order's own, which is still on its way.
+        ("/account/sales/ord_refunded_part", "Don\u{2019}t send anything for it."),
+        ("/account/sales/ord_refunded", "We refunded the buyer in full. Don\u{2019}t send anything for it."),
+    ] {
+        let user = if path.contains("sales") { "merchant" } else { "shopper" };
+        let (status, _, html) = pilot.send(get(path, Some(user))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(&format!("Order cancelled Cancelled Oct 26, 2026. {says}")), "{path}: {shown}");
+        assert!(!shown.contains("If you had already paid"), "{path}: {shown}");
+        assert_eq!(shown.contains("refunded the buyer in full"), path == "/account/sales/ord_refunded", "{path}: {shown}");
+    }
 }
 
 #[tokio::test]
@@ -17773,6 +17831,8 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 { "catalogItemId": "cat_prismatic", "title": "Buneary", "subtitle": "Prismatic Evolutions #83", "slug": "prismatic", "category": "singles" },
             ], "count": 2 })).into_response(),
             "q=sv9%20120" => Json(json!({ "items": [{ "catalogItemId": "cat_ja", "title": "ノココッチex", "subtitle": "バトルパートナーズ #120", "slug": "ja", "category": "singles" }], "count": 1 })).into_response(),
+            // A Japanese card the catalog shows by its English name, with its own in brackets.
+            "q=glaceon%20211" => Json(json!({ "items": [{ "catalogItemId": "cat_named", "title": "Glaceon VSTAR (グレイシアVSTAR)", "subtitle": "VSTARユニバース #211", "slug": "named", "category": "singles" }], "count": 1 })).into_response(),
             "q=pikachu%2024" => Json(json!({ "items": [{ "catalogItemId": "cat_en", "title": "Pikachu VMAX", "subtitle": "30th Celebration #24", "slug": "en", "category": "singles" }], "count": 1 })).into_response(),
             // One name and number in a set of another year than the title begins with, and in one of that year.
             "q=gengar%2027" => Json(json!({ "items": [
@@ -17822,6 +17882,7 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 set("cat_party", "en", "Celebrations", "cel", Some(25), 2021),
                 set("cat_prismatic", "en", "Prismatic Evolutions", "pre", None, 2025),
                 set("cat_ja", "ja", "バトルパートナーズ", "sv9", Some(100), 2025),
+                set("cat_named", "ja", "VSTARユニバース", "s12a", Some(172), 2022),
                 set("cat_en", "en", "30th Celebration", "cel", Some(128), 2026),
                 set("cat_slab", "en", "Base Set", "bs", Some(102), 1999),
             ];
@@ -39872,6 +39933,15 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     let (_, _, html) = pilot.send(get(&new("Dudunsparce%20ex%20120%2F100%20SV9%20JP"), Some("slab_lister"))).await;
     assert!(html.contains(r#"name="choose" value="cat_ja""#), "{html}");
     assert!(text(&html).contains("バトルパートナーズ #120 · Japanese"), "{html}");
+    // By its English name, where the title says it is Japanese and gives no code. The link's own title names a set.
+    let new = |title: &str| new(title).replace("Base%20Set", "");
+    assert!(!new("x").contains("Base"), "{}", new("x"));
+    let glaceon = "Glaceon%20VSTAR%20211%2F172%20VSTAR%20Universe";
+    let (_, _, html) = pilot.send(get(&new(&format!("{glaceon}%20Japanese")), Some("slab_lister"))).await;
+    assert!(html.contains(r#"name="choose" value="cat_named""#), "{html}");
+    assert!(text(&html).contains("VSTARユニバース #211 · Japanese"), "{html}");
+    let (_, _, html) = pilot.send(get(&new(glaceon), Some("slab_lister"))).await;
+    assert!(!html.contains("cat_named"), "{html}");
 
     // Chosen, with the company and grade its title says.
     let (_, _, html) = pilot.send(get(&format!("{}&choose=cat_slab", links[0]), Some("slab_lister"))).await;
