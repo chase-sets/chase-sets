@@ -3,6 +3,7 @@
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
 mod address;
+pub mod agent_answers;
 pub mod agent_tools;
 mod applied;
 pub mod coerce;

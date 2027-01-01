@@ -109,15 +109,17 @@ export type PromotionTargetPlan = Readonly<{
 export type PromotionTargetSession = Readonly<{
   targetId: string;
   evidence: PromotionTargetDiscovery;
+  /** Appends to the Item, and binds the identities that are not bound yet with it. */
   append: (input: AppendToStreamInput) => Promise<readonly StoredEvent[]>;
   /** Appends what the commands decide in one transaction: every event in order, or none. */
   applyCommands: (commands: readonly CatalogItemCommand[], context: EventStoreContext) => Promise<CatalogItemState>;
   preparePlan: (plan: PromotionTargetPlan) => Promise<number>;
   /**
-   * Binds a plan that was made from this session's evidence and appends what its commands still have to do in one
-   * transaction, with the events of the stream that keeps the plan, if one does. If a stream the plan rests on has
-   * changed, nothing is stored, so the caller can plan again. A binding stored before its Item would name an Item
-   * history that another writer can still change, and then no later plan for the same identities is admitted.
+   * Appends what the commands of a plan made from this session's evidence still have to change, and binds the
+   * identities that are not bound yet, in one transaction with the events of the stream that keeps the plan, if one
+   * does. If a stream the plan rests on has changed, nothing is stored, so the caller can plan again. A binding stored
+   * before its Item would name an Item history that another writer can still change, and then no later plan for the
+   * same identities is admitted.
    */
   applyPlan: (plan: PromotionTargetPlan, context: EventStoreContext, keeper?: AppendToStreamInput) => Promise<void>;
   guard: (streamId: string, version: number) => void;
@@ -127,6 +129,8 @@ export type PromotionTargetExclusion = Readonly<{
     input: Readonly<{
       keys: readonly PromotionTargetKey[];
       additionalTargetIds: readonly string[];
+      /** The Source Observation that is promoted on its own. The Item events of its plans name it. */
+      observationId?: string;
       context: EventStoreContext;
       validateAuthority: PromotionTargetAuthority;
       selectTarget: (evidence: PromotionTargetDiscovery, guard: PromotionTargetSession["guard"]) => Promise<string>;
@@ -347,29 +351,43 @@ export function createPromotionTargetExclusion(ports: {
             throw new Error("promotion-target-bound-elsewhere");
         }
       }
-      const operationId = randomUUID();
-      const bindingInputs: AppendToStreamInput[] = [];
-      for (const [identity, key] of evidence.keys) {
+      for (const identity of evidence.keys.keys()) {
         const previous = evidence.bindings.get(identity);
         if (previous && previous.targetId !== targetId) throw new Error("promotion-target-bound-elsewhere");
-        const streamId = promotionTargetBindingStream(key);
-        bindingInputs.push({
-          streamId,
-          expectedVersion: versions.get(streamId)!,
-          context: input.context,
-          events: [
+      }
+      const operationId = randomUUID();
+      const bound = new Map(evidence.bindings);
+      /**
+       * The events that bind the identities that are not bound yet, to store in the append that writes the Item. Nothing
+       * is reserved before it, so an attempt that fails leaves no identity bound to an Item that was never written.
+       */
+      function bindKeys(
+        execution?: ReturnType<typeof bindPlan>["execution"],
+        bindsAgain: (binding: PromotionTargetBinding) => boolean = () => false,
+      ): AppendToStreamInput[] {
+        return [...evidence.keys].flatMap(([identity, key]) => {
+          const streamId = promotionTargetBindingStream(key);
+          const version = versions.get(streamId)!;
+          const previous = bound.get(identity);
+          // An earlier release could bind another spelling of the identity, on that spelling's stream.
+          if (previous && version > 0 && !bindsAgain(previous)) return [];
+          const planned = execution ?? previous?.execution;
+          const payload = promotionTargetBindingSchema.parse({
+            version: 2,
+            key,
+            targetId,
+            operationId,
+            generation: version + 1,
+            ...(planned ? { execution: planned } : {}),
+          });
+          return [
             {
-              eventType: "catalog.promotion-target.bound",
-              payload: {
-                version: 2,
-                key,
-                targetId,
-                operationId,
-                generation: (evidence.histories.get(streamId)?.length ?? 0) + 1,
-                ...(previous?.execution ? { execution: previous.execution } : {}),
-              },
+              streamId,
+              expectedVersion: version,
+              context: input.context,
+              events: [{ eventType: "catalog.promotion-target.bound", payload }],
             },
-          ],
+          ];
         });
       }
       async function append(inputs: readonly AppendToStreamInput[], keeper?: AppendToStreamInput) {
@@ -393,16 +411,21 @@ export function createPromotionTargetExclusion(ports: {
         for (const result of results) {
           if (result.streamId === keeper?.streamId) continue;
           versions.set(result.streamId, result.storedEvents.at(-1)?.streamVersion ?? versions.get(result.streamId)!);
+          for (const { eventType, payload } of result.storedEvents) {
+            if (eventType !== "catalog.promotion-target.bound") continue;
+            const binding = promotionTargetBindingSchema.parse(payload);
+            bound.set(promotionTargetKeyIdentity(binding.key), binding);
+          }
         }
         return results;
       }
-      await append(bindingInputs);
       let planPrepared = false;
-      /** How many of the plan's commands the Item holds already, and the bindings that say what all of them write. */
+      /** What all of the plan's commands write, how many of them the Item holds already, and whether it was begun before. */
       function bindPlan(plan: PromotionTargetPlan, history: readonly StoredEvent[]) {
         if (planPrepared || plan.catalogItemId !== targetId) throw new Error("promotion-target-plan-conflict");
         const actual = history.map((event) => ({ eventType: event.eventType, payload: event.payload }));
         let baselineVersion = plan.mode === "create" ? 0 : history.length;
+        let begun = false;
         const previousExecutions = [...evidence.bindings.values()].flatMap((binding) =>
           binding?.execution ? [binding.execution] : [],
         );
@@ -423,6 +446,7 @@ export function createPromotionTargetExclusion(ports: {
             )
               throw new Error("promotion-target-resume-conflict");
             baselineVersion = previous.baselineVersion;
+            begun = true;
           }
         }
         const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
@@ -454,24 +478,7 @@ export function createPromotionTargetExclusion(ports: {
           )
             throw new Error("promotion-target-poisoned-plan");
         }
-        const bindings = [...evidence.keys.values()].map((key) => {
-          const bindingStream = promotionTargetBindingStream(key);
-          const payload = promotionTargetBindingSchema.parse({
-            version: 2,
-            key,
-            targetId,
-            operationId,
-            generation: versions.get(bindingStream)! + 1,
-            execution,
-          });
-          return {
-            streamId: bindingStream,
-            expectedVersion: versions.get(bindingStream)!,
-            context: input.context,
-            events: [{ eventType: "catalog.promotion-target.bound", payload }],
-          };
-        });
-        return { completed, batches, bindings };
+        return { completed, batches, execution, begun };
       }
       return {
         targetId,
@@ -479,7 +486,7 @@ export function createPromotionTargetExclusion(ports: {
         guard,
         async append(entry) {
           if (entry.streamId !== `catalog.item-${targetId}`) throw new Error("promotion-target-wrong-target");
-          const results = await append([entry]);
+          const results = await append([...bindKeys(), entry]);
           return results.find((result) => result.streamId === entry.streamId)!.storedEvents;
         },
         async applyCommands(commands, context) {
@@ -505,15 +512,27 @@ export function createPromotionTargetExclusion(ports: {
         },
         async preparePlan(plan) {
           const history = await readCompleteStream(ports.eventStore, { streamId: `catalog.item-${targetId}` });
-          const { completed, bindings } = bindPlan(plan, history);
-          await append(bindings);
+          const { completed, execution } = bindPlan(plan, history);
+          await append(bindKeys(execution, () => true));
           planPrepared = true;
           return completed;
         },
         async applyPlan(plan, context, keeper) {
           const streamId = `catalog.item-${targetId}`;
-          const { completed, batches, bindings } = bindPlan(plan, evidence.histories.get(streamId)!);
-          const events = batches.slice(completed).flat();
+          const history = evidence.histories.get(streamId)!;
+          const { completed, batches, execution, begun } = bindPlan(plan, history);
+          const remaining = batches.slice(completed).flat();
+          // Later repairs compare the Item with a kept plan, and a resume with a bound one, so those are written whole.
+          const { observationId } = input;
+          const whole = observationId === undefined || keeper !== undefined || begun || plan.mode === "create";
+          const planned = whole
+            ? remaining
+            : changesOf(evidence.items.get(targetId)!, history, remaining, observationId);
+          const events = observationId
+            ? planned.map((event) => ({ ...event, metadata: { [promotedFromMetadataKey]: observationId } }))
+            : planned;
+          // Only what created the Item is read from a binding later. A refresh is complete in the append that binds it.
+          const bindings = plan.mode === "create" ? bindKeys(execution, (binding) => !binding.execution) : bindKeys();
           const item = { streamId, expectedVersion: versions.get(streamId)!, context, events };
           await append([...bindings, item], keeper);
           planPrepared = true;
@@ -521,20 +540,49 @@ export function createPromotionTargetExclusion(ports: {
       };
     },
   };
-  return {
-    detach,
-    sharedReferences,
-    async acquire(input) {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await boundary.acquire(input);
-        } catch (error) {
-          if (!(error instanceof Error) || !("code" in error) || error.code !== "concurrency_conflict") throw error;
-          if (attempt === 2) throw new Error("promotion-target-rediscovery-exhausted", { cause: error });
-        }
-      }
-    },
-  };
+  return boundary;
+}
+
+const pictureEventTypes: readonly string[] = [
+  "catalog.catalog-item.image-urls-set",
+  "catalog.catalog-item.product-asset-sets-set",
+] satisfies readonly CatalogItemEvent["type"][];
+
+/** Names the Source Observation whose own promotion wrote an Item event. */
+const promotedFromMetadataKey = "promotedFromObservationId";
+
+/**
+ * The events that change the Item, or that say again what another writer said last. A candidate may only correct a
+ * value it wrote last, so this record has to take over the values it repeats. The address and the sizes of a picture
+ * stay together, because an address without its sizes counts as an operator's (`operatorRemovedAddress`).
+ */
+function changesOf<T extends Readonly<{ eventType: string; payload: CatalogItemEvent["data"] }>>(
+  item: CatalogItemState,
+  history: readonly StoredEvent[],
+  events: readonly T[],
+  observationId: string,
+): readonly T[] {
+  const lastWriters = new Map(history.map((event) => [writtenPart(event), event.metadata[promotedFromMetadataKey]]));
+  let state = item;
+  const needed = new Set(
+    events.filter((event) => {
+      const before = state;
+      state = evolveCatalogItem(before, { type: event.eventType, data: event.payload } as CatalogItemEvent);
+      const part = writtenPart(event);
+      const saidByOther = lastWriters.has(part) && lastWriters.get(part) !== observationId;
+      return saidByOther || !isDeepStrictEqual(before, state);
+    }),
+  );
+  const writesPicture = [...needed].some(({ eventType }) => pictureEventTypes.includes(eventType));
+  return events.filter((event) => needed.has(event) || (writesPicture && pictureEventTypes.includes(event.eventType)));
+}
+
+/** What an event writes: one field, category or reference, or the only value of its type. */
+function writtenPart({ eventType, payload }: Readonly<{ eventType: string; payload: unknown }>): string {
+  const { fieldId, categoryId, providerKey, externalKey } = payload as Readonly<Record<string, unknown>>;
+  // An Item is created with the texts that a revision replaces.
+  const part = eventType === "catalog.catalog-item.created" ? "catalog.catalog-item.metadata-revised" : eventType;
+  return JSON.stringify([part, fieldId, categoryId, providerKey, externalKey]);
 }
 
 function assertPromotionTargetExecutionComplete(binding: PromotionTargetBinding, itemHistory: readonly StoredEvent[]) {

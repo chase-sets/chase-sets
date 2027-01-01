@@ -140,6 +140,19 @@ const redundantEventStoreIndexesMigration = {
   ],
 };
 
+// Projections read by event type or stream prefix in position order, which the two remaining indexes and the primary
+// key serve. Every append also had to write these four.
+const unneededEventStoreIndexesMigration = {
+  migrationId: "20270101_event_store_unneeded_indexes",
+  description: "Drop event indexes by tenant and by category, which no read needs.",
+  statements: [
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_type_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_type_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_global_idx;",
+  ],
+};
+
 const eventStoreWriteHotFillfactorLockTimeoutSql = `SET lock_timeout = '5s';`;
 
 const eventStoreStreamsFillfactorSql = `ALTER TABLE event_store_streams
@@ -228,6 +241,7 @@ export const contextSchemaMigrations: readonly BcSchemaMigration[] = [
   contextBackfillMigration,
   concurrentEventStoreIndexesMigration,
   redundantEventStoreIndexesMigration,
+  unneededEventStoreIndexesMigration,
   eventStoreWriteHotFillfactorMigration,
   projectionRecoveryMarkerBackfillMigration,
   configurationEpochMigration,
