@@ -27337,6 +27337,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     // Every method's quote.
     assert!(page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"), "{page}");
     assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
+    assert!(page.contains("worked out on the amount charged to your card or bank account, including the fee itself"), "{page}");
     // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
     assert!(!page.contains("Wallet balance only $0.00"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so

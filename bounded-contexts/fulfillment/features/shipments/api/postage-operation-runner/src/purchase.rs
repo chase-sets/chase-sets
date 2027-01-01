@@ -6,7 +6,7 @@ use chase_sets_projection_runner::time::{self, Parsed};
 use chase_sets_settlement_fulfillment_source_runner::wallet::{Charge, Event};
 /// The wallet whose money pays for labels, and where its events are.
 pub use chase_sets_settlement_fulfillment_source_runner::wallet::{
-    Wallet, stream as wallet_stream,
+    Funding, Rule, Wallet, stream as wallet_stream,
 };
 pub use chase_sets_settlement_fulfillment_source_runner::{Stop, wallet::Event as WalletEvent};
 use serde_json::{Value, json};
@@ -171,6 +171,11 @@ impl Label {
             at: text(of, "purchasedAt")?,
         })
     }
+
+    /// What it cost, or the price that was confirmed where it does not say.
+    fn price(&self, package: &Package) -> i64 {
+        self.cents.unwrap_or(package.cents)
+    }
 }
 
 /// A purchase's hold and its charge in the seller's wallet.
@@ -199,8 +204,14 @@ fn millis(at: &str) -> Result<i64, Stop> {
 impl Funds<'_> {
     /// `reserve`: holds the whole price. A hold that expired, or is about to, gives way to a new
     /// one, so a label is only ever bought on money that stays held while it is bought. There can
-    /// be events to store whatever it comes to.
-    pub fn reserve(&self, wallet: &Wallet, at: &str) -> Result<(Vec<Event>, Reserved), Stop> {
+    /// be events to store whatever it comes to. `rule` is for `Wallet::fundings`: money added by
+    /// card that waits is not there for a label.
+    pub fn reserve(
+        &self,
+        wallet: &Wallet,
+        at: &str,
+        rule: &Rule,
+    ) -> Result<(Vec<Event>, Reserved), Stop> {
         if !self.package.currency.trim().eq_ignore_ascii_case("usd") {
             return Err(Stop::Poison);
         }
@@ -232,7 +243,7 @@ impl Funds<'_> {
         wallet.record(&opened)?;
         events.extend(opened);
         let until = time::iso(now + HOLDS_FOR).ok_or(Stop::Time)?;
-        let placed = wallet.place_whole(&place, self.package.cents, at, &until)?;
+        let placed = wallet.place_whole(&place, self.package.cents, at, &until, rule)?;
         wallet.record(&placed)?;
         events.extend(placed);
         let holds = wallet.placed(&id);
@@ -244,13 +255,23 @@ impl Funds<'_> {
         Ok((events, reserved))
     }
 
+    /// The fundings that charging a label asks about: none while its hold covers the price.
+    pub fn fundings(&self, wallet: &Wallet, label: &Label) -> Result<Vec<Funding>, Stop> {
+        if label.is_test || wallet.has(&charge(self.operation)) {
+            return Ok(Vec::new());
+        }
+        let (active, _) = wallet.active_hold(&hold(self.operation), CHARGED);
+        wallet.fundings_past(active.as_deref(), label.price(self.package))
+    }
+
     /// `settle`: charges the label once, with what its hold reserved, and says whether no
-    /// hold was left to end. A test label's hold is only returned.
+    /// hold was left to end. A test label's hold is only returned. `rule` is for `fundings`.
     pub fn settle(
         &self,
         wallet: &Wallet,
         label: &Label,
         at: &str,
+        rule: &Rule,
     ) -> Result<(Vec<Event>, bool), Stop> {
         if label.is_test {
             return Ok((self.release(wallet, at)?, false));
@@ -270,13 +291,14 @@ impl Funds<'_> {
             account: self.seller.to_owned(),
             hold: active.unwrap_or(id),
             entry: charge(self.operation),
-            cents: label.cents.unwrap_or(self.package.cents),
+            cents: label.price(self.package),
             reason: CHARGED,
             description: format!(
                 "Shipping label for order {}",
                 self.package.orders.join(", ")
             ),
             at: Some(&at),
+            rule,
         })?);
         Ok((events, unheld))
     }

@@ -27,6 +27,10 @@ import {
   createFulfillmentPostageLabelVoidReconciliationRunners,
   type FulfillmentServices,
 } from "@chase-sets/fulfillment/server";
+import { module as identityModule } from "@chase-sets/identity";
+import { createIdentityAccountCreatedAtReader } from "@chase-sets/identity/server";
+import { module as paymentsModule } from "@chase-sets/payments";
+import { createPaymentsPrepaidSpendWait } from "@chase-sets/payments/server";
 import {
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
@@ -48,17 +52,21 @@ const roles = [
   "postage_operation_target_writer",
   "postage_operation_lease_writer",
   "postage_operation_wallet_writer",
+  "postage_operation_payments_reader",
+  "postage_operation_identity_reader",
 ] as const;
 /** Each role's own schema, then the incumbent's three. */
 const schemas = [
   "postage_operation_native",
   "postage_operation_control",
   "postage_operation_settlement",
+  "postage_operation_payments",
+  "postage_operation_identity",
   "postage_operation_incumbent",
   "incumbent_control",
   "incumbent_settlement",
 ] as const;
-/** Neither job is about the wait before added money can be spent, so none waits. */
+/** What a purchase held before either job looked at it was held while nothing waited. */
 const noSpendWait: PrepaidSpendWaitPort = {
   spendableAt: async ({ fundings }) => new Map(fundings.map(({ fundingId, capturedAt }) => [fundingId, capturedAt])),
 };
@@ -143,7 +151,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     }
   });
   const pool = (schema: (typeof schemas)[number]) => schemaPool(raw, schema);
-  const [native, control, wallets, inc, otherControl, otherWallets] = schemas.map(pool) as [
+  const [native, control, wallets, payments, identity, inc, otherControl, otherWallets] = schemas.map(pool) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
@@ -154,6 +164,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // The contexts' whole deployed schemas, their migrations included.
   for (const target of [native, inc]) await bootstrapContextDatabase(fulfillmentModule, target);
   for (const target of [wallets, otherWallets]) await bootstrapContextDatabase(settlementModule, target);
+  // Both runtimes ask the same two when money added by card can be spent.
+  await bootstrapContextDatabase(paymentsModule, payments);
+  await bootstrapContextDatabase(identityModule, identity);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   // The purchases also read what their seller confirmed, and reserve the void of a label they give back.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON fulfillment_postage_label_operations TO postage_operation_target_writer;
@@ -161,9 +174,13 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await wallets.query(`GRANT SELECT,INSERT ON event_store_events TO postage_operation_wallet_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO postage_operation_wallet_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO postage_operation_wallet_writer`);
+  await payments.query(
+    "GRANT SELECT ON platform_policy_documents,payments_wallet_funding_creation_reservations TO postage_operation_payments_reader",
+  );
+  await identity.query("GRANT SELECT ON event_store_events TO postage_operation_identity_reader");
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO postage_operation_lease_writer;
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO postage_operation_lease_writer`);
-  return { native, control, wallets, inc, otherControl, otherWallets, passwords };
+  return { native, control, wallets, payments, identity, inc, otherControl, otherWallets, passwords };
 }
 
 /** What the stand-in answers to one request. `first` happens before it does. */
@@ -235,12 +252,14 @@ function side(
   db: PgTransactionalPool,
   control: PgTransactionalPool,
   wallets: PgTransactionalPool,
+  { payments, identity }: Pick<Awaited<ReturnType<typeof setup>>, "payments" | "identity">,
   easypost: EasyPost,
 ): Side {
+  const spendWait = createPaymentsPrepaidSpendWait(payments, createIdentityAccountCreatedAtReader(identity));
   const services = (mode: Mode) =>
     fulfillmentModule.createServices(createProjectionAwarePool(db), {
       postageLabelProvider: createEasyPostPostageLabelProvider({ apiKey: key, apiBaseUrl: easypost.base, mode }),
-      channelLabelFunding: createSettlementChannelLabelFunding(wallets, noSpendWait),
+      channelLabelFunding: createSettlementChannelLabelFunding(wallets, spendWait),
     }) as FulfillmentServices;
   return { db, control, wallets, services };
 }
@@ -358,7 +377,7 @@ async function withProbe(
     const cert = await createCertificates(dir);
     const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
     try {
-      const [target, control, settlement] = roles.map((role, i) => {
+      const [target, control, settlement, payments, identity] = roles.map((role, i) => {
         const u = new URL(config.url);
         u.username = role;
         u.password = passwords[i]!;
@@ -394,7 +413,7 @@ async function withProbe(
             job: which,
             target,
             control,
-            ...(wallets ? { settlement } : {}),
+            ...(wallets ? { settlement, payments, identity } : {}),
             marker: config.marker,
             interval,
             key,
@@ -431,8 +450,8 @@ it.skipIf(!config)(
     try {
       const made = await setup(pools.admin, config.marker, config.major);
       const { native, control, wallets, inc, otherControl, otherWallets, passwords } = made;
-      const ours = side(native, control, wallets, easypost);
-      const theirs = side(inc, otherControl, otherWallets, easypost);
+      const ours = side(native, control, wallets, made, easypost);
+      const theirs = side(inc, otherControl, otherWallets, made, easypost);
       const sides = [ours, theirs] as const;
 
       const batch = "cpb_1";
@@ -544,7 +563,7 @@ it.skipIf(!config)(
       const at = "2026-06-01T00:00:00.000Z";
       type WalletFact = Readonly<{ eventType: string; payload: Readonly<Record<string, string | null>> }>;
       /** Money the seller added by card. */
-      const added = (id: string, requestedAmount: string): WalletFact => ({
+      const added = (id: string, requestedAmount: string, capturedAt = at): WalletFact => ({
         eventType: "settlement.wallet.prepaid-funded.v1",
         payload: {
           accountId: "acc_" + id,
@@ -554,7 +573,7 @@ it.skipIf(!config)(
           feeAmount: "0.50",
           grossAmount: requestedAmount.replace(".00", ".50"),
           currencyCode: "usd",
-          capturedAt: at,
+          capturedAt,
         },
       });
       const entry = (id: string, ledgerEntryId: string, direction: "credit" | "debit", amount: string): WalletFact => ({
@@ -1201,6 +1220,46 @@ it.skipIf(!config)(
         await incumbent("production", theirs, "purchases");
         await parity();
         console.info("t: handover and handback of the purchases");
+
+        // Money added by card waits before a label can use it. What a hold set aside is spent as it was;
+        // the rest, or all of it once the hold is gone, comes from earnings before it comes from what waits.
+        const today = new Date().toISOString();
+        await purchase("waiting", bought, {
+          ...labelled("waiting"),
+          minutes: 91,
+          held: false,
+          more: [added("waiting", "50.00", today)],
+        });
+        await purchase("waited", bought, {
+          ...labelled("waited"),
+          minutes: 90,
+          held: false,
+          more: [added("waited", "3.00")],
+        });
+        await purchase("dearer", bought, {
+          ...labelled("dearer", { postageAmountCents: 600 }),
+          minutes: 89,
+          more: [added("dearer", "50.00", today)],
+        });
+        await finishes("u-waits");
+        const charged = async (id: string) => {
+          const { rows } = await wallets.query<{ amount: string; portions: unknown }>(
+            `SELECT payload->>'amount' AS amount,payload->'prepaidPortions' AS portions FROM event_store_events
+              WHERE stream_id=$1 AND payload->>'ledgerEntryId'=$2`,
+            ["settlement.wallet-acc_" + id, "led_channel_label_pop_" + id],
+          );
+          return rows[0];
+        };
+        expect((await charged("waiting"))?.portions ?? []).toEqual([]);
+        expect(await charged("waited")).toEqual({
+          amount: "4.63",
+          portions: [{ fundingId: "wfp_waited", amount: "3.00" }],
+        });
+        expect(await charged("dearer")).toEqual({
+          amount: "6.00",
+          portions: [{ fundingId: "wfp_dearer", amount: "4.63" }],
+        });
+        console.info("u: added money that waits");
       });
       // Every request named the account, and said nothing else.
       expect([...easypost.headers]).toEqual([`Basic ${Buffer.from(key + ":").toString("base64")} application/json`]);
@@ -1257,4 +1316,5 @@ const RECEIPTS = [
   "t-native-waits=not due",
   "t-native=ran 2 2 1",
   "t-incumbent-waits=not due",
+  "u-waits=ran 4 4 3 waiting:charged-after-hold-ended waited:charged-after-hold-ended | 4 3 1 0 waited:charged-after-hold-ended waiting:charged-after-hold-ended |  | pop_dearer+effect-applied pop_waited+effect-applied pop_waiting+effect-applied acc_waiting+ledger-entry-posted acc_waited+ledger-entry-posted acc_dearer+spend-hold-released acc_dearer+ledger-entry-posted",
 ];

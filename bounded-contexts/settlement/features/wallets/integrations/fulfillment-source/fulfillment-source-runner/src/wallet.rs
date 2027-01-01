@@ -17,7 +17,7 @@ use prepaid::{Added, Portion};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-pub use prepaid::Prepaid;
+pub use prepaid::{Funding, Prepaid, Rule, Waiting};
 
 pub mod funding;
 pub mod outside;
@@ -25,6 +25,7 @@ pub mod placed;
 pub mod prepaid;
 pub mod refund;
 mod shown;
+pub mod waiting;
 
 pub const OPENED: &str = "settlement.wallet.opened";
 pub const POSTED: &str = "settlement.wallet.ledger-entry-posted";
@@ -91,6 +92,8 @@ pub struct Charge<'a> {
     pub reason: &'static str,
     pub description: String,
     pub at: Option<&'a Value>,
+    /// For what the hold does not cover.
+    pub rule: &'a Rule,
 }
 
 /// A `CreditSellerCapture` command: a captured payment's proceeds for one order.
@@ -442,11 +445,15 @@ impl Wallet {
 
     /// `postWalletEntryExactlyOnce` on an open wallet: `post`, and an entry
     /// that is already posted has to say the same.
-    pub fn post_exactly_once(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {
+    pub fn post_exactly_once(
+        &self,
+        posting: &Posting<'_>,
+        rule: &Rule,
+    ) -> Result<Vec<Event>, Stop> {
         if self.has(&posting.entry) {
             self.matches(posting)?;
         }
-        self.post(posting)
+        self.post_by(posting, rule)
     }
 
     /// What the entry of this name moved, or none when there is no such entry.
@@ -461,19 +468,25 @@ impl Wallet {
     }
 
     /// `postWalletEntryIdempotently` on an open wallet: the entry, and the change
-    /// of the wallet's standing it makes. Nothing when it is already posted.
+    /// of the wallet's standing it makes. Nothing when it is already posted. A spend takes
+    /// money added by card last: `post_by` has the rule that says which of it does not wait.
     pub fn post(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {
+        self.post_by(posting, &Rule::default())
+    }
+
+    /// `post` for a spend, with the rule for the fundings of `fundings_of`.
+    pub fn post_by(&self, posting: &Posting<'_>, rule: &Rule) -> Result<Vec<Event>, Stop> {
         if self.account.is_some() && self.has(&posting.entry) {
             return Ok(Vec::new());
         }
-        self.settled(self.decide(posting)?)
+        self.settled(self.decide(posting, rule)?)
     }
 
     /// `decideLedgerEntryPosting`: money added by card pays or takes back its part
     /// of the entry, and only the rest moves available balance. A refund that returns
     /// the rest of its sale takes the sale's pending money first, in the same append.
     /// Only the balance after all of it decides the wallet's standing.
-    fn decide(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {
+    fn decide(&self, posting: &Posting<'_>, rule: &Rule) -> Result<Vec<Event>, Stop> {
         // `normalizeMoneyAmount` refuses zero.
         if self.account.is_none() {
             return Err(Stop::Poison);
@@ -483,7 +496,7 @@ impl Wallet {
         }
         let refunded = self.refunded_in_full(posting)?;
         if refunded.is_empty() {
-            return self.entry(posting, self.portions(posting)?);
+            return self.entry(posting, self.portions(posting, rule)?);
         }
         let account = self.account.as_ref().ok_or(Stop::Poison)?;
         let at = timestamp(posting.at)?;
@@ -640,21 +653,24 @@ impl Wallet {
         if total > signed_cents(&applied.amount).ok_or(Stop::Poison)? {
             return Err(Stop::Poison);
         }
-        let posted = self.decide(&Posting {
-            account: account.clone(),
-            entry,
-            kind: PURCHASE,
-            credit: true,
-            cents,
-            pending: false,
-            order: None,
-            payment: Some(payment.into()),
-            description: format!("Refund of wallet balance applied to payment {payment}"),
-            overdraw: false,
-            // The prepaid part goes back to its lots, which are never paid out to a bank.
-            prepaid: Prepaid::Returns(capture),
-            at,
-        })?;
+        let posted = self.decide(
+            &Posting {
+                account: account.clone(),
+                entry,
+                kind: PURCHASE,
+                credit: true,
+                cents,
+                pending: false,
+                order: None,
+                payment: Some(payment.into()),
+                description: format!("Refund of wallet balance applied to payment {payment}"),
+                overdraw: false,
+                // The prepaid part goes back to its lots, which are never paid out to a bank.
+                prepaid: Prepaid::Returns(capture),
+                at,
+            },
+            &Rule::default(),
+        )?;
         self.settled(posted)
     }
 
@@ -800,7 +816,7 @@ impl Wallet {
         ];
         let (mut wallet, mut events) = (self.clone(), Vec::new());
         for leg in legs.iter().filter(|leg| leg.cents > 0) {
-            let posted = wallet.decide(leg)?;
+            let posted = wallet.decide(leg, &Rule::default())?;
             wallet.record(&posted)?;
             events.extend(posted);
         }
@@ -855,8 +871,9 @@ impl Wallet {
     }
 
     /// `ChargeSpendHold` on an open wallet: the hold ends and the purchase is charged in
-    /// one decision, once. What the hold reserved of the money added by card pays first,
-    /// then what nothing set aside, then available balance, below zero if need be.
+    /// one decision, once. What the hold set aside pays first, of the money added by card and
+    /// of available balance. The rest is taken as any spend's: from added money that does not
+    /// wait, then available balance, then added money that waits, then below zero.
     pub fn charge(&self, charge: &Charge<'_>) -> Result<Vec<Event>, Stop> {
         if self.account.is_none() || charge.cents <= 0 {
             return Err(Stop::Poison);
@@ -877,11 +894,10 @@ impl Wallet {
         }
         let mut holds = self.holds.iter();
         let held = holds.find(|hold| hold.active && hold.id == charge.hold.as_str());
-        let reserved = held.map_or_else(Vec::new, |hold| hold.portions.clone());
         let mut events = self.released(&charge.hold, charge.reason, charge.at)?;
         let mut wallet = self.clone();
         wallet.record(&events)?;
-        let portions = wallet.draw_released(charge.cents, &reserved);
+        let portions = wallet.draw_for(charge.cents, held, false, charge.rule)?;
         events.extend(wallet.entry(
             &Posting {
                 account: charge.account.clone(),
