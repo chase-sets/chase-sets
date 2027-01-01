@@ -729,11 +729,11 @@
       "@chase-sets/platform-runtime/projection-wake-scheduler": [
         "./infrastructure/platform-runtime/projection-wake-scheduler.ts"
       ],
-      "@chase-sets/platform-runtime/public-product-urls": [
-        "./infrastructure/platform-runtime/public-product-urls.ts"
-      ],
       "@chase-sets/platform-runtime/provider-failure": [
         "./infrastructure/platform-runtime/provider-failure.ts"
+      ],
+      "@chase-sets/platform-runtime/public-product-urls": [
+        "./infrastructure/platform-runtime/public-product-urls.ts"
       ],
       "@chase-sets/platform-runtime/pwa": [
         "./infrastructure/platform-runtime/pwa.ts"
