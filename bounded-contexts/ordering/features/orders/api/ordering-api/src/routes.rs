@@ -215,7 +215,17 @@ pub static CONTEXT: Context = Context {
     },
     // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
     // authenticity check is a policy of Commercial Terms. Inventory says what became of an order's stock.
-    reads: &["marketplace", "checkout", "commercial-terms", "inventory"],
+    // The others only for the waits, which look there for the events of a change that Ordering handles.
+    reads: &[
+        "marketplace",
+        "checkout",
+        "commercial-terms",
+        "inventory",
+        "fulfillment",
+        "catalog",
+        "payments",
+        "settlement",
+    ],
     settings: &[
         optional(PHOTO_BASE),
         optional(PHOTO_STORAGE),
