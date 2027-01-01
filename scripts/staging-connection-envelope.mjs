@@ -237,7 +237,6 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
   const advisory = readWorkflow("platform-staging-advisory-evidence");
   const deploy = readWorkflow("platform-production");
   const representative = readWorkflow("platform-staging-representative-commerce-state");
-  const fixtures = readWorkflow("platform-staging-admin-qa-actor-fixtures");
   const seedStep = advisory.jobs["staging-advisory-evidence"].steps.find(
     (step) => step.name === "Seed staging Kubernetes scenario data",
   );
@@ -477,14 +476,12 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       groupFor(deploy, "deploy-staging"),
       groupFor(deploy, "reconcile-managed-postgres-ca-staging"),
       groupFor(representative, "refresh-representative-commerce-state"),
-      groupFor(fixtures, "provision-admin-qa-actor-fixtures"),
     ],
     serializedJobsDoNotCancel: [
       doesNotCancel(advisory, "staging-advisory-evidence"),
       doesNotCancel(deploy, "deploy-staging"),
       doesNotCancel(deploy, "reconcile-managed-postgres-ca-staging"),
       doesNotCancel(representative, "refresh-representative-commerce-state"),
-      doesNotCancel(fixtures, "provision-admin-qa-actor-fixtures"),
     ].every(Boolean),
     dispatchesWithinDeploy: deploy.jobs["deploy-staging"].steps.some(
       (step) => step.name === "Dispatch advisory staging evidence",
