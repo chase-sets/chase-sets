@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ProviderImportPlan, ProviderUsageEstimate } from "../../provider-adapters/provider-adapter";
+import type { ProviderUsageEstimate } from "../../provider-adapters/provider-adapter";
 import { ProviderAdapterRegistry } from "../../provider-adapters/registry";
 import { createScrydexOnePieceProviderAdapter } from "./adapter";
 
@@ -79,7 +79,9 @@ describe("the requests of one Scrydex import", () => {
     planned: number | null,
     answer: (url: URL, asked: number) => Response,
   ) {
-    const fetch = vi.fn<typeof globalThis.fetch>(async (url) => answer(new URL(String(url)), fetch.mock.calls.length));
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async (url): Promise<Response> => answer(new URL(String(url)), fetch.mock.calls.length),
+    );
     const beforeRequest = vi.fn(async () => undefined);
     const adapter = createScrydexOnePieceProviderAdapter({
       credentials: { apiKey: "synthetic-key", teamId: "synthetic-team" },
@@ -88,12 +90,13 @@ describe("the requests of one Scrydex import", () => {
     });
     const work = async () => {
       const scope = { unitKey: unitKeys[kind], scopeKey: scopeKeys[kind], values: { expansionId: "OP-01" } };
-      const usageEstimate = { estimatedRequestCount: planned } as ProviderUsageEstimate;
+      const plan = {
+        ...(await adapter.planImport(scope)),
+        usageEstimate: { estimatedRequestCount: planned } as ProviderUsageEstimate,
+      };
+      fetch.mockClear();
       const payloads = [];
-      for await (const payload of adapter.fetchPayloads(
-        { unitKey: scope.unitKey, scope, usageEstimate } as ProviderImportPlan,
-        { beforeRequest },
-      )) {
+      for await (const payload of adapter.fetchPayloads(plan, { beforeRequest })) {
         payloads.push(payload);
       }
       return payloads;

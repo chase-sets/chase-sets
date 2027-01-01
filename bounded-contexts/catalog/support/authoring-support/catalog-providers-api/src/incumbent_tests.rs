@@ -237,7 +237,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function fetchScrydexJson(",
             "\n}\n",
-            0x4354_fa0e_e03a_a36b,
+            0xaffc_1d8b_5b51_182d,
         ),
         (
             SCRYDEX,
