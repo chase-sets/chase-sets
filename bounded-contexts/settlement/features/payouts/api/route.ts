@@ -1,10 +1,10 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
-import { isInternalFailure } from "@chase-sets/platform-runtime/internal-failure";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { SettlementApiEnv } from "../../../api";
 import { providerWebhookErrorFromUnknown } from "@chase-sets/http/provider-errors";
+import { SettlementDomainError } from "../../../support/runtime-support/common";
 import { loggablePayoutFailure } from "./payout-primitives";
 import { toPayoutReconciliationJobStatus, type PayoutServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -420,6 +420,8 @@ export function createPayoutRoutes(services: PayoutServices) {
         }),
       );
     } catch (error) {
+      // A payout that could not be read may be there.
+      if (!(error instanceof SettlementDomainError)) throw error;
       return c.json(
         {
           error: {
@@ -476,8 +478,9 @@ export function createPayoutRoutes(services: PayoutServices) {
         201,
       );
     } catch (error) {
-      // A failure of ours is no refusal. A client that took it for one would ask again under a new key.
-      if (isInternalFailure(error)) {
+      // Only words written for the caller are a refusal. A client that took anything else for one would ask again
+      // under a new key.
+      if (!(error instanceof SettlementDomainError)) {
         console.error("[settlement] a payout request could not be confirmed", loggablePayoutFailure(error));
         const message = unconfirmedPayoutMessage(idempotencyKey);
         return c.json({ error: { code: "payout_request_unconfirmed", message } }, 503);

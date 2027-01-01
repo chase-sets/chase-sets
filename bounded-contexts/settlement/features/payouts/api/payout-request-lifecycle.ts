@@ -218,6 +218,20 @@ async function resolvePayoutFeePolicy(
   };
 }
 
+type PayoutRequestLifecycle = Pick<
+  PayoutServices,
+  | "listPayouts"
+  | "getPayoutSummary"
+  | "getPayout"
+  | "getPayoutQuickAmounts"
+  | "getPayoutMoneyTimeline"
+  | "previewPayoutRequest"
+  | "requestPayout"
+  | "markPayoutInTransit"
+  | "completePayout"
+  | "failPayout"
+>;
+
 /**
  * Payout request lifecycle: request preview and commit, wallet net/fee
  * debits, provider transfer and payout submission, operator state commands,
@@ -249,19 +263,7 @@ export function createPayoutRequestLifecycle(
     | "activePayoutBaselineIds"
     | "failPayoutAndReverseWallet"
   >,
-): Pick<
-  PayoutServices,
-  | "listPayouts"
-  | "getPayoutSummary"
-  | "getPayout"
-  | "getPayoutQuickAmounts"
-  | "getPayoutMoneyTimeline"
-  | "previewPayoutRequest"
-  | "requestPayout"
-  | "markPayoutInTransit"
-  | "completePayout"
-  | "failPayout"
-> {
+): PayoutRequestLifecycle {
   const {
     commandHandler,
     repository,
@@ -299,16 +301,21 @@ export function createPayoutRequestLifecycle(
     if (!amountsMatch) {
       throw new SettlementDomainError("This idempotency key was already used for a different payout amount.");
     }
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const loaded = await repository.load(`settlement.payout-${payoutId}`);
-      if (loaded.state.payoutId) {
-        return {
-          payoutId: payoutId as PayoutId,
-          version: loaded.version,
-          payout: requirePayoutSnapshot(loaded.state, loaded.version),
-        };
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const loaded = await repository.load(`settlement.payout-${payoutId}`);
+        if (loaded.state.payoutId) {
+          return {
+            payoutId: payoutId as PayoutId,
+            version: loaded.version,
+            payout: requirePayoutSnapshot(loaded.state, loaded.version),
+          };
+        }
+        await pause(25);
       }
-      await pause(25);
+    } catch (error) {
+      // Whatever kept the payout from being read, it may be there.
+      throw new PayoutRequestUnconfirmedError(error);
     }
     throw new PayoutRequestUnconfirmedError();
   }
@@ -402,7 +409,10 @@ export function createPayoutRequestLifecycle(
       const [payout, month] = await Promise.all([
         repository.load(payoutStreamId),
         payoutMonthRepository.load(monthStreamId),
-      ]);
+      ]).catch((error: unknown) => {
+        // No earlier round stored anything, or this one would not have begun.
+        throw new PayoutRequestRejectedBeforeAppend(error);
+      });
       if (payout.state.payoutId) {
         return {
           payoutId: params.payoutId,
@@ -506,22 +516,42 @@ export function createPayoutRequestLifecycle(
           }
         }
         // Nothing is stored, and no append is left that could store it.
-        if (!conflict) {
+        if (!conflict || attempt === 4) {
           throw new PayoutRequestRejectedBeforeAppend(
             new SettlementDomainError(
               "Your payout wasn't requested, and nothing was taken from your balance. Try again.",
             ),
           );
         }
-        if (attempt === 4) {
-          throw new PayoutRequestRejectedBeforeAppend(error);
-        }
       }
     }
     throw new SettlementDomainError("Payout month selection did not converge.");
   }
 
-  return {
+  /**
+   * Answers a payout request. Only a SettlementDomainError is a refusal, and it is given only after looking once
+   * more for a payout the same key made while this request was checked: that payout can be why this one was refused.
+   * Anything else, such as a read the database did not answer, says nothing about whether a payout exists.
+   */
+  const requestPayout: PayoutServices["requestPayout"] = async (params, context) => {
+    try {
+      return await lifecycle.requestPayout(params, context);
+    } catch (error) {
+      if (error instanceof PayoutRequestUnconfirmedError) throw error;
+      if (!(error instanceof SettlementDomainError)) throw new PayoutRequestUnconfirmedError(error);
+      const idempotencyKey = normalizePayoutIdempotencyKey(params.idempotencyKey);
+      if (!idempotencyKey) throw error;
+      const existing = await findPayoutRequestIdempotency(deps.db, params.accountId, idempotencyKey).catch(
+        (unread: unknown) => {
+          throw new PayoutRequestUnconfirmedError(unread);
+        },
+      );
+      if (!existing) throw error;
+      return await replayReservedPayout(existing.payout_id, params.amount, existing.requested_amount);
+    }
+  };
+
+  const lifecycle: PayoutRequestLifecycle = {
     listPayouts: (params) => listPayouts(deps.db, params),
     async getPayoutSummary({ accountId, canRequestPayouts, evaluatedAt = new Date().toISOString() }) {
       const [rows, wallet, readiness, risk] = await Promise.all([
@@ -1359,4 +1389,6 @@ export function createPayoutRequestLifecycle(
     },
     failPayout: failPayoutAndReverseWallet,
   };
+
+  return { ...lifecycle, requestPayout };
 }
