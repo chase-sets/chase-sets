@@ -48,7 +48,9 @@ impl Plan {
             ));
         }
         let code = values.get("setCode").or_else(|| values.get("setName"));
-        let code = code.map(|code| js::trim(code)).filter(|code| !code.is_empty());
+        let code = code
+            .map(|code| js::trim(code))
+            .filter(|code| !code.is_empty());
         Ok(Self {
             code: code
                 .ok_or("MTGJSON import planning requires setCode.")?

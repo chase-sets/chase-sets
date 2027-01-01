@@ -51,7 +51,11 @@ fn a_record_keeps_what_identifies_its_set_and_the_card_as_it_was_sent() {
     assert_eq!(
         records,
         [
-            vec![record(first, ""), record(first, foil), record(first, etched)],
+            vec![
+                record(first, ""),
+                record(first, foil),
+                record(first, etched)
+            ],
             vec![record(r#"{"uuid":"u2","finishes":["foil"]}"#, foil)],
             vec![record("7", "")],
         ]
@@ -62,14 +66,31 @@ fn a_record_keeps_what_identifies_its_set_and_the_card_as_it_was_sent() {
 fn a_file_that_is_none_says_so() {
     let of = |body: &str| File::read(&plan(), body).map(|file| file.cards.len());
     let none = "MTGJSON set 'tsp' response did not include data.";
-    for body in ["null", "[]", "{}", r#"{"data":null}"#, r#"{"data":0}"#, r#"{"data":""}"#] {
+    for body in [
+        "null",
+        "[]",
+        "{}",
+        r#"{"data":null}"#,
+        r#"{"data":0}"#,
+        r#"{"data":""}"#,
+    ] {
         assert_eq!(of(body), Err(none.into()), "{body}");
     }
     let wrong = "MTGJSON set 'tsp' cannot be read.";
-    for body in ["", "<html>", r#"{"data":{}"#, r#"{"data":{"cards":{}}}"#, r#"{"data":{"name":"\ud83d"}}"#] {
+    for body in [
+        "",
+        "<html>",
+        r#"{"data":{}"#,
+        r#"{"data":{"cards":{}}}"#,
+        r#"{"data":{"name":"\ud83d"}}"#,
+    ] {
         assert_eq!(of(body), Err(wrong.into()), "{body}");
     }
-    for body in [r#"{"data":[1]}"#, r#"{"data":"x"}"#, r#"{"data":{"cards":null}}"#] {
+    for body in [
+        r#"{"data":[1]}"#,
+        r#"{"data":"x"}"#,
+        r#"{"data":{"cards":null}}"#,
+    ] {
         assert_eq!(of(body), Ok(0), "{body}");
     }
     let file = File::read(&plan(), r#"{"data":{"cards":[null]}}"#).unwrap();
