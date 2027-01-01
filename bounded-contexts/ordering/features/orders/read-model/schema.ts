@@ -160,6 +160,8 @@ CREATE TABLE IF NOT EXISTS ordering_order_source_claims (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (source_type, source_reference_id)
 );
+ALTER TABLE ordering_order_source_claims
+  ADD COLUMN IF NOT EXISTS ordered_line_keys jsonb NULL;
 
 CREATE TABLE IF NOT EXISTS ordering_evidence_window_sources (
   window_id text NOT NULL CHECK (window_id ~ '^[0-9a-f]{32}$'),

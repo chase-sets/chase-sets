@@ -357,10 +357,6 @@ function checkoutStockUnconfirmed() {
   return new CheckoutDomainError(t("checkout.support.requestSupport.checkoutConfirmation.stock.unconfirmed"));
 }
 
-function checkoutStockUnconfirmed() {
-  return new CheckoutDomainError(t("checkout.support.requestSupport.checkoutConfirmation.stock.unconfirmed"));
-}
-
 async function recoverCheckoutInventoryWrite<T>(
   api: ReturnType<typeof createInventoryRequestApiClient>,
   attemptId: string,

@@ -21,8 +21,8 @@
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
 use super::{
-    left_out::LeftOut, on_public, order_page::display_reference, printing_line::PrintingLine, product_options::options, set_page::month_day,
-    stripe_paper::StripePaper,
+    left_out::LeftOut, on_public, order_page::display_reference, printing_line::PrintingLine, product_options::options,
+    set_page::month_day, stripe_paper::StripePaper,
 };
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},

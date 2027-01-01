@@ -3160,12 +3160,13 @@ describe("union cleanup Account-only and fallback", () => {
       return;
     }
     await h.runtime().recordOrdersCreated(params, context);
+    const kept = kind === "account-lines" ? 0 : 2;
     expect((await h.cartState(h.anonymous)).lines).toHaveLength(2);
-    expect((await h.cartState(h.buyer)).lines).toHaveLength(2);
+    expect((await h.cartState(h.buyer)).lines).toHaveLength(kept);
     const before = await h.eventStore.readStream({ streamId: `checkout.cart-${h.buyer}` });
     await h.add(h.buyer);
     await h.runtime().resumeOrderCartCleanup(params, context);
-    expect((await h.cartState(h.buyer)).lines).toHaveLength(3);
+    expect((await h.cartState(h.buyer)).lines).toHaveLength(kept + 1);
     expect((await h.eventStore.readStream({ streamId: `checkout.cart-${h.buyer}` })).length).toBe(before.length + 1);
   });
 });
