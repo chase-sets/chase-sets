@@ -442,10 +442,15 @@ export async function kept(bench: Bench) {
     },
   });
   const second = { ...shared, ...several[1] };
-  const all = await told(bench, "several at a time", 200, batch, heldAs(second));
-  says(bench, "several at a time", all, heldAs(first));
-  await again(bench, "several at a time", 200, batch, all);
+  const all = await compare.same("several at a time", 200, batch, { relayed: true });
+  for (const line of [first, second]) says(bench, "several at a time", all, heldAs(line));
+  const before = await count(bench);
+  for (const door of ["back", "front"] as const)
+    await compare.same(`several again at the ${door}`, 200, batch, { door, relayed: true });
+  must(bench, "several again, what is stored", await count(bench), before);
   await keep(bench, "the second of several", reserve(bench, second, { attempt: handedOn }), { as: heldAs(second) });
+  const released = `"status":"released"`;
+  await told(bench, "the second of several, let go", 200, letGo(bench, heldAs(second), of(second)), released);
 
   // Which of its holds for the line it is may be said.
   const nth = await wished(bench, wants(n, 1));
@@ -621,11 +626,11 @@ export async function decided(bench: Bench) {
   const lost = "a request nobody can say the end of, before a checkout";
   const opening = await both(lost);
   const asks = [
-    ["a checkout", 201, reserve(bench, await wished(bench, wants(n, 1))), notKept],
-    ["more time", 200, extend(bench, hold, of(holding)), noMoreTime],
-    ["a release", 200, letGo(bench, hold, of(holding)), notReleased],
+    ["a checkout", 201, reserve(bench, await wished(bench, wants(n, 1))), 500, "internal_error"],
+    ["more time", 200, extend(bench, hold, of(holding)), 409, noMoreTime],
+    ["a release", 200, letGo(bench, hold, of(holding)), 409, notReleased],
   ] as const;
-  for (const [what, , ask, word] of asks) await told(bench, `${what} after ${lost}`, 409, ask, word);
+  for (const [what, , ask, status, word] of asks) await told(bench, `${what} after ${lost}`, status, ask, word);
   await align(bench, "inventory");
   for (const open of opening) await open();
   for (const [what, status, ask] of asks) await compare.same(`${what} once the request was found`, status, ask);
@@ -837,8 +842,9 @@ export async function races(bench: Bench) {
   await stockUp(bench);
   const { compare, databases } = bench;
   const n = stock.wantedCrowded;
-  const all = async (name: string, asks: readonly Ask[]) => {
-    const answers = await atOnce(bench, name, [200, 201, 409], asks);
+  // A checkout that others were ahead of each time is 500, and looks its attempt up.
+  const all = async (name: string, asks: readonly Ask[], allowed = [201, 409, 500]) => {
+    const answers = await atOnce(bench, name, allowed, asks);
     return answers.map(({ status, text }, nth) => ({ status, text, isNative: nth % 2 === 0 }));
   };
   const many = (ask: (nth: number) => Ask) => Array.from({ length: crowd }, (_, nth) => ask(nth));
@@ -875,6 +881,7 @@ export async function races(bench: Bench) {
   const away = await all(
     go,
     many(() => letGo(bench, heldAs(wish), of(wish))),
+    [200, 409],
   );
   compare.note(go, away.some(({ status }) => status === 200) ? null : "nobody could");
   must(bench, go, await eventsOf(bench, heldAs(wish)), 2);
