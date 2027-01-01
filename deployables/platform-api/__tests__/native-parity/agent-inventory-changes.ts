@@ -976,7 +976,8 @@ export async function unanswered(bench: Bench) {
   for (const door of doors) await tell(`a change without an answer, again, ${door}`, moved, null, door);
   is(bench, "the events of both, again", await count(bench), after);
   await held.align(bench, context);
-  await kept(bench, "what had no answer", 8, 1);
+  // Who meets a call that is under way is turned away before anything is kept.
+  await kept(bench, "what had no answer", 6, 1);
 }
 
 /** Both sides have stored the same, in every column. */
