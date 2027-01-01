@@ -123,6 +123,22 @@ around a text away, and refuses a blank name of an option or a flag. It stores n
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 
+## What a confirm leaves that stopped
+
+`src/interrupted.rs` is the worker's job `ordering.interrupted-order-release`, which the worker's native host runs every
+minute where it is listed. A confirm whose process stopped has claimed places of sellers, purchase limits and units of
+listings, and made no orders. The buyer's next confirm gives those back first. The job does the same for a buyer who
+does not come back, by the same code, once the claim is half an hour old. Each seller's place, limit and unit goes back
+behind the lock of the claim, so a confirm that was only slow writes nothing more, and a second worker finds nothing.
+
+It works through 100 claims a pass and begins none after 20 seconds, and the next pass goes on after the last of them.
+Where a confirm holds a claim's lock it waits, until the pass ends after a minute. A claim that cannot be given back is
+named with `not-stored`, `overtaken` or `claim-unreadable`, and the others get their turn. Three things differ from the
+TypeScript's job: it says which claims failed and not only how many, it begins no claim after 20 seconds, and it has one
+connection to Ordering besides the one its lease is checked on.
+
+`../interrupted-order-native-runner-parity.db.test.ts` runs both over copies of the same claims.
+
 ## What Checkout asks
 
 A checkout session keeps the preview of what it would order. The TypeScript API asks for it over HTTP, at
