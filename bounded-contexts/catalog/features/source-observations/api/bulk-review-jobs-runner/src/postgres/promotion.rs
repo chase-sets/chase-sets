@@ -9,11 +9,12 @@ use crate::{
     candidate::{self, Actor},
     observation,
     promotion::{
-        Correction, Entry, Refusal,
+        By, Entry, Refusal,
         apply::{self, Step, Store, Told, alone as single},
         artwork,
         discovery::Reads,
         duplicate::{Items, Level, Print, PrintsOf},
+        item::Written,
         keys::{Key, Pair},
         mapping::{Ids, Table},
         pictures::{Made, Order},
@@ -369,9 +370,48 @@ fn owner(item: &str, category: &str) -> String {
     named("repricing-catalog-category", &[item, category])
 }
 
-/// The events of a write, unless it only guards its stream.
-fn decided(write: &Write) -> Result<Vec<Decided>, Error> {
-    let events = write.events.iter().map(|event| match event.kind {
+/// Events that follow one another in a stream and have the same metadata.
+#[derive(Debug)]
+struct Part<'a> {
+    stream: &'a str,
+    loaded: i64,
+    metadata: Value,
+    events: Vec<Decided>,
+}
+
+/// What these append, in their order. An append has one metadata for each stream, so a stream whose
+/// events have several is in more than one.
+fn parts(writes: &[Write]) -> Result<Vec<Vec<Part<'_>>>, Error> {
+    let mut appends: Vec<Vec<Part<'_>>> = Vec::new();
+    for write in writes {
+        let mut loaded = write.expected;
+        for (at, events) in write
+            .events
+            .chunk_by(|one, next| one.by == next.by)
+            .enumerate()
+        {
+            if at > 0 || appends.is_empty() {
+                appends.push(Vec::new());
+            }
+            let metadata = events.first().and_then(|event| event.by.as_ref());
+            let part = Part {
+                stream: &write.stream,
+                loaded: count(loaded)?,
+                metadata: metadata.map_or_else(|| json!({}), By::metadata),
+                events: decided(events)?,
+            };
+            loaded += events.len();
+            if let Some(last) = appends.last_mut() {
+                last.push(part);
+            }
+        }
+    }
+    Ok(appends)
+}
+
+/// Events as they are appended.
+fn decided(events: &[Written]) -> Result<Vec<Decided>, Error> {
+    let events = events.iter().map(|event| match event.kind {
         Cow::Borrowed(kind) => Ok(Decided {
             kind,
             payload: event.payload.clone(),
@@ -458,7 +498,7 @@ impl Records for Catalog<'_, '_> {
     }
 
     async fn append(&mut self, write: Write) -> Result<(), Fault> {
-        let events = decided(&write)?;
+        let events = decided(&write.events)?;
         let expected = count(write.expected)?;
         let append = self
             .handler
@@ -637,31 +677,18 @@ impl Store for Catalog<'_, '_> {
         if !is_as_decided {
             return Ok(false);
         }
-        let mut events = Vec::new();
-        for write in writes.iter().filter(|write| !write.events.is_empty()) {
-            events.push((write, count(write.expected)?, decided(write)?));
+        for parts in parts(writes)? {
+            let appends = parts.iter().map(|part| {
+                let append = Append {
+                    stream: part.stream,
+                    loaded: part.loaded,
+                    events: &part.events,
+                };
+                (append, &part.metadata)
+            });
+            let appends: Vec<_> = appends.collect();
+            self.handler.append_all_with(self.context, &appends).await?;
         }
-        let appends = events.iter().map(|(write, loaded, events)| Append {
-            stream: &write.stream,
-            loaded: *loaded,
-            events,
-        });
-        let appends: Vec<_> = appends.collect();
-        self.handler.append_all(self.context, &appends).await?;
-        Ok(true)
-    }
-
-    async fn correct(&mut self, write: &Write, why: &Correction) -> Result<bool, Fault> {
-        let metadata = why.metadata();
-        let events = decided(write)?;
-        let append = self.handler.append_with(
-            self.context,
-            &write.stream,
-            count(write.expected)?,
-            &metadata,
-            &events,
-        );
-        append.await?;
         Ok(true)
     }
 

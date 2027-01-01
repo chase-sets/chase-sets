@@ -30,7 +30,8 @@ const nobody = id("acc", 999);
 /** How many listings the one with many has: more than a bounded count tells. */
 export const manyListings = 1_005;
 
-const seller = (account: string, slug: string, change: Row = {}) => ({
+/** An account as Discovery has it, which sells. */
+export const seller = (account: string, slug: string, change: Row = {}) => ({
   account_id: account,
   seller_slug: slug,
   seller_display_name: `Shop ${slug}`,

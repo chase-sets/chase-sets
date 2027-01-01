@@ -801,7 +801,7 @@ describe("render platform Helm values", () => {
     const poolMax = Number(envValue("DATABASE_POOL_MAX"));
 
     expect(totalRunnerConcurrency).toBe(9);
-    // One more is spare for a second slot of the job group.
+    // One is spare. Production's overlay sets its own maximum for its other job slots.
     expect(poolMax).toBe(10);
     expect(envValue("WORKER_WAKE_MAX_CONCURRENT_RUNNERS")).toBe("2");
     expect(envValue("WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT")).toBe("1");
@@ -1174,13 +1174,42 @@ describe("render platform Helm values", () => {
 
     // #4762: the projection runner group is widened to 4 so the small starved
     // projection groups drain alongside the 2 large discovery cascade groups.
-    // One connection of the pool is spare for a second slot of the job group.
     expect(envValue("WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS")).toBe("4");
-    expect(envValue("DATABASE_POOL_MAX")).toBe("14");
+    expect(envValue("WORKER_JOB_MAX_CONCURRENT_RUNNERS")).toBe("3");
+    expect(envValue("DATABASE_POOL_MAX")).toBe("15");
     expect(envValue("WORKER_WAKE_MAX_CONCURRENT_RUNNERS")).toBe("3");
     expect(envValue("WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT")).toBe("2");
-    expect(totalRunnerConcurrency).toBe(13);
+    expect(totalRunnerConcurrency).toBe(15);
     expect(totalRunnerConcurrency).toBeLessThanOrEqual(Number(envValue("DATABASE_POOL_MAX")));
+  });
+
+  it("gives production's worker two promotion lanes and a job slot beside them within its pool, and previews none", () => {
+    const worker = buildPlatformHelmProductionValues().components["platform-worker"];
+    expect(worker.envOverrides).toEqual({
+      WORKER_JOB_MAX_CONCURRENT_RUNNERS: "3",
+      SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "2",
+      SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS: "2",
+      SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB: "2",
+      DATABASE_POOL_MAX: "11",
+    });
+    const value = (name) => worker.envOverrides[name] ?? worker.env.find((entry) => entry.name === name)?.value;
+    // The group that sends listing changes has one slot and no setting.
+    const runners = [
+      "WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS",
+      "WORKER_PROJECTION_OPERATION_RUNNER_COUNT",
+      "WORKER_JOB_MAX_CONCURRENT_RUNNERS",
+      "INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS",
+      "WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS",
+      "WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS",
+      "WORKER_WAKE_MAX_CONCURRENT_RUNNERS",
+    ].reduce((total, name) => total + Number(value(name)), 1);
+    // The worker refuses to start with more runners than connections.
+    expect(runners).toBe(11);
+    expect(runners).toBeLessThanOrEqual(Number(value("DATABASE_POOL_MAX")));
+
+    const preview = buildPlatformHelmPreviewValues().components["platform-worker"];
+    expect(preview.envOverrides?.WORKER_JOB_MAX_CONCURRENT_RUNNERS).toBeUndefined();
+    expect(preview.env.find((entry) => entry.name === "WORKER_JOB_MAX_CONCURRENT_RUNNERS")?.value).toBe("1");
   });
 
   it("scales and resources only the staging DOKS API, inheriting base-chart tolerant process liveness", () => {
