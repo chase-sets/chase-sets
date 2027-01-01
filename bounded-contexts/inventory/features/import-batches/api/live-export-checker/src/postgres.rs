@@ -1,5 +1,5 @@
 use crate::{
-    ADAPTER, Export, INVALID, Identity, JOB_KIND, MODE, REUSED, SOURCE, UNIT_KIND, context,
+    ADAPTER, Export, INVALID, Identity, JOB_KIND, MODE, REUSED, SOURCE, Staged, UNIT_KIND, context,
     notification, queued, snapshot,
 };
 use chase_sets_inventory_import_retention_runner::postgres::{REPLACED, SHADOWS};
@@ -8,7 +8,10 @@ use chase_sets_projection_runner::{
     postgres::{Error, Handler, append::now, row::iso_millis, steps::Steps},
 };
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
 use tokio_postgres::{
     Row,
     types::{FromSql, ToSql},
@@ -17,6 +20,9 @@ use tokio_postgres::{
 const INVENTORY: &str = "inventory";
 /// `INVENTORY_IMPORT_SNAPSHOT_PAGE_SIZE`.
 const PAGE: usize = 100;
+/// The rows of a larger export are staged so many at a time, each part in a
+/// transaction of its own, before the one that queues the check.
+const PART: usize = 10 * PAGE;
 /// How many replaced checks an export clears away.
 const REMOVED: i64 = 20;
 /// The channel `createPostgresDurableJobStore` notifies by default.
@@ -42,6 +48,19 @@ const LOCATION: &str = "SELECT storage_location_id
      FROM inventory_storage_locations
      WHERE account_id = $1 AND is_archived = false
      ORDER BY is_archived ASC, name ASC LIMIT 1";
+/// Whether an export still waits for its check: it has no job, and no newer one is marked.
+const WAITS: &str = "SELECT NOT EXISTS (
+         SELECT 1 FROM inventory_import_connector_shadows AS newer
+         WHERE newer.account_id = $1 AND newer.connection_id = $2 AND newer.export_sequence > $3::bigint)
+       AND NOT EXISTS (SELECT 1 FROM inventory_import_batch_jobs WHERE job_id = $4)";
+/// The hash covers the location, so what was staged for another one is staged again.
+const MOVED: &str = "DELETE FROM inventory_import_batch_job_inputs
+     WHERE input_id = $1 AND account_id = $2 AND snapshot_version = 1
+       AND default_storage_location_id IS DISTINCT FROM $3";
+/// How many rows are staged. They are in the order of the file, without a gap.
+const REACHED: &str = "SELECT coalesce(max(row_index) + 1, 0)
+     FROM inventory_import_snapshot_rows WHERE input_id = $1";
+const COUNTED: &str = "SELECT count(*) FROM inventory_import_snapshot_rows WHERE input_id = $1";
 /// What `assertMatchingCreateJob` compares of a stored job.
 const JOB_OF: &str =
     "SELECT status, job_kind = $2 AND payload->>'accountId' = $3 AND payload->>'batchId' = $4
@@ -92,6 +111,8 @@ const UNITS: &str = "INSERT INTO inventory_import_batch_work_units (
 pub enum Outcome {
     /// Its check is queued, or was before.
     Queued,
+    /// So far only rows of it are staged. The same export again goes on from there.
+    Begun,
     /// A newer export already replaced it.
     Superseded,
     /// Inventory cannot read it, for this reason, which its marker keeps.
@@ -100,9 +121,13 @@ pub enum Outcome {
 
 /// `ingestConnectorLiveSnapshot`: queues the check of one export and marks the
 /// connection's older ones as replaced, in one transaction under the
-/// connection's lock. A second one ends the checks still open of those. The same
-/// export again changes nothing, so an end that is not confirmed is safe to repeat. One whose rows are not all staged by `until` of
-/// the pass is `Error::Database`, with nothing written.
+/// connection's lock. Another one after it ends the checks still open of those. The
+/// same export again changes nothing, so an end that is not confirmed is safe to repeat.
+///
+/// Rows are staged until `until` of the pass. An export of up to `PART` rows is staged in
+/// the transaction that queues it: what is not done by then is `Error::Database`, with
+/// nothing written. The rows of a larger one are staged before it, and stay. Each pass
+/// stages at least one part, so every export comes to its check however large it is.
 pub async fn check(
     steps: &mut Steps<'_>,
     export: &Export<'_>,
@@ -114,9 +139,20 @@ pub async fn check(
         return Err(Error::Handler);
     }
     let until = Instant::now() + until.saturating_sub(steps.elapsed());
+    let identity = export.identity();
+    let ahead = if export.rows.len() > PART {
+        stage_ahead(steps, export, &identity, until).await?
+    } else {
+        Ahead::Nothing
+    };
+    let staged = match ahead {
+        Ahead::Begun => return Ok(Outcome::Begun),
+        Ahead::All(staged) => Some(staged),
+        Ahead::Nothing => None,
+    };
     let outcome = steps
         .on(INVENTORY, async |handler: &mut Handler<'_>| {
-            ingest(handler, export, until).await
+            ingest(handler, export, &identity, staged, until).await
         })
         .await?;
     // It waits for the row a worker is storing, which may wait for a marker the first holds.
@@ -129,16 +165,116 @@ pub async fn check(
     Ok(outcome)
 }
 
+/// What is staged of an export before the transaction that queues its check.
+enum Ahead {
+    /// All of its rows.
+    All(Staged),
+    /// A part of them, and the time is up.
+    Begun,
+    /// Nothing, because that transaction will have no use for its rows.
+    Nothing,
+}
+
+async fn stage_ahead(
+    steps: &mut Steps<'_>,
+    export: &Export<'_>,
+    identity: &Identity,
+    until: Instant,
+) -> Result<Ahead, Error> {
+    let location = steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            lock(handler, export).await?;
+            if !waits(handler, export, identity).await? {
+                return Ok(None);
+            }
+            location(handler, export.account).await.map(Some)
+        })
+        .await?;
+    let Some(location) = location else {
+        return Ok(Ahead::Nothing);
+    };
+    let Ok(staged) = export.staged(location.as_deref()) else {
+        return Ok(Ahead::Nothing);
+    };
+    loop {
+        let part = steps
+            .on(INVENTORY, async |handler: &mut Handler<'_>| {
+                stage_part(handler, export, identity, &staged).await
+            })
+            .await?;
+        match part {
+            None => return Ok(Ahead::Nothing),
+            // It was all there, so this pass has done nothing yet.
+            Some(part) if part.is_empty() => return Ok(Ahead::All(staged)),
+            Some(_) if Instant::now() >= until => return Ok(Ahead::Begun),
+            Some(part) if part.end == export.rows.len() => return Ok(Ahead::All(staged)),
+            Some(_) => {}
+        }
+    }
+}
+
+/// Stages the next rows and says which those were. None when the export no longer waits
+/// for its check, or something else is kept under its input's id.
+async fn stage_part(
+    handler: &Handler<'_>,
+    export: &Export<'_>,
+    identity: &Identity,
+    staged: &Staged,
+) -> Result<Option<Range<usize>>, Error> {
+    lock(handler, export).await?;
+    if !waits(handler, export, identity).await? {
+        return Ok(None);
+    }
+    let of: [&(dyn ToSql + Sync); 3] = [&identity.input, &export.account, &staged.location];
+    execute(handler, MOVED, &of).await?;
+    if !head(handler, export, identity, staged).await? {
+        return Ok(None);
+    }
+    let reached = rows(handler, REACHED, &[&identity.input]).await?;
+    let reached: i32 = get(reached.first().ok_or(Error::State)?, 0)?;
+    let reached = usize::try_from(reached).map_err(|_| Error::State)?;
+    let part = reached..export.rows.len().min(reached + PART);
+    stage(handler, export, identity, staged, part.clone(), None).await?;
+    Ok(Some(part))
+}
+
+/// Held to the end, and taken before any marker is read or written.
+async fn lock(handler: &Handler<'_>, export: &Export<'_>) -> Result<(), Error> {
+    let (account, connection) = (export.account, export.connection);
+    let lock = format!("inventory-import-connector-shadow/{account}/{connection}");
+    rows(handler, LOCK, &[&lock]).await.map(drop)
+}
+
+async fn waits(
+    handler: &Handler<'_>,
+    export: &Export<'_>,
+    identity: &Identity,
+) -> Result<bool, Error> {
+    let of: [&(dyn ToSql + Sync); 4] = [
+        &export.account,
+        &export.connection,
+        &export.sequence,
+        &identity.job,
+    ];
+    let found = rows(handler, WAITS, &of).await?;
+    get(found.first().ok_or(Error::State)?, 0)
+}
+
+/// Any active location reads the rows, since the batch never moves stock.
+async fn location(handler: &Handler<'_>, account: &str) -> Result<Option<String>, Error> {
+    let found = rows(handler, LOCATION, &[&account]).await?;
+    found.first().map(|row| get(row, 0)).transpose()
+}
+
 async fn ingest(
     handler: &Handler<'_>,
     export: &Export<'_>,
+    identity: &Identity,
+    staged: Option<Staged>,
     until: Instant,
 ) -> Result<Outcome, Error> {
     let (account, connection) = (export.account, export.connection);
-    let identity = export.identity();
-    // Held to the end, and taken before any marker is read or written.
-    let lock = format!("inventory-import-connector-shadow/{account}/{connection}");
-    rows(handler, LOCK, &[&lock]).await?;
+    lock(handler, export).await?;
     let marker: [&(dyn ToSql + Sync); 8] = [
         &identity.batch,
         &account,
@@ -155,7 +291,7 @@ async fn ingest(
     let superseded = marked.first().map_or(Ok(true), |row| get(row, 0))?;
     let outcome = if superseded {
         Outcome::Superseded
-    } else if let Err(refusal) = queue(handler, export, &identity, until).await? {
+    } else if let Err(refusal) = queue(handler, export, identity, staged, until).await? {
         execute(handler, REFUSE, &[&identity.batch, &account, &refusal]).await?;
         Outcome::Refused(refusal)
     } else {
@@ -172,15 +308,17 @@ async fn queue(
     handler: &Handler<'_>,
     export: &Export<'_>,
     identity: &Identity,
+    ahead: Option<Staged>,
     until: Instant,
 ) -> Result<Result<(), String>, Error> {
     let account = export.account;
-    // Any active location reads the rows, since the batch never moves stock.
-    let location = rows(handler, LOCATION, &[&account]).await?;
-    let location: Option<&str> = location.first().map(|row| get(row, 0)).transpose()?;
-    let staged = match export.staged(location) {
-        Ok(staged) => staged,
-        Err(refusal) => return Ok(Err(refusal)),
+    let is_ahead = ahead.is_some();
+    let staged = match ahead {
+        Some(staged) => staged,
+        None => match export.staged(location(handler, account).await?.as_deref()) {
+            Ok(staged) => staged,
+            Err(refusal) => return Ok(Err(refusal)),
+        },
     };
     let same: [&(dyn ToSql + Sync); 5] = [
         &identity.job,
@@ -199,35 +337,18 @@ async fn queue(
         }
         return Ok(Ok(()));
     }
-    let count = i32::try_from(export.rows.len()).map_err(|_| Error::Handler)?;
-    let header: [&(dyn ToSql + Sync); 8] = [
-        &identity.input,
-        &account,
-        &staged.hash,
-        &count,
-        &SOURCE,
-        &ADAPTER,
-        &MODE,
-        &staged.location,
-    ];
-    execute(handler, INPUT, &header).await?;
-    if rows(handler, STAGED, &header).await?.is_empty() {
+    if !head(handler, export, identity, &staged).await? {
         return Ok(Err(INVALID.into()));
     }
-    for (page, listings) in export.rows.chunks(PAGE).enumerate() {
-        if Instant::now() >= until {
-            return Err(Error::Database);
+    let all = 0..export.rows.len();
+    if is_ahead {
+        let counted = rows(handler, COUNTED, &[&identity.input]).await?;
+        let counted: i64 = get(counted.first().ok_or(Error::State)?, 0)?;
+        if usize::try_from(counted) != Ok(all.end) {
+            return Err(Error::State);
         }
-        let kept = listings.iter().enumerate().map(|(at, listing)| {
-            let at = page * PAGE + at;
-            let mut row = listing.row(staged.location.as_deref())?;
-            row["rowIndex"] = at.into();
-            row["proof"] = staged.tree.proof(at);
-            Some(row)
-        });
-        let kept: Value = kept.collect::<Option<Vec<_>>>().ok_or(Error::State)?.into();
-        let kept = js::stringify(&kept);
-        execute(handler, ROWS, &[&identity.input, &kept]).await?;
+    } else {
+        stage(handler, export, identity, &staged, all, Some(until)).await?;
     }
     let batch: [&(dyn ToSql + Sync); 6] = [
         &identity.batch,
@@ -241,6 +362,55 @@ async fn queue(
     enqueue(handler, export, identity, &staged.hash).await?;
     units(handler, export, identity).await?;
     Ok(Ok(()))
+}
+
+/// Keeps what the input says of its rows. False when something else is kept under its id.
+async fn head(
+    handler: &Handler<'_>,
+    export: &Export<'_>,
+    identity: &Identity,
+    staged: &Staged,
+) -> Result<bool, Error> {
+    let count = i32::try_from(export.rows.len()).map_err(|_| Error::Handler)?;
+    let header: [&(dyn ToSql + Sync); 8] = [
+        &identity.input,
+        &export.account,
+        &staged.hash,
+        &count,
+        &SOURCE,
+        &ADAPTER,
+        &MODE,
+        &staged.location,
+    ];
+    execute(handler, INPUT, &header).await?;
+    Ok(!rows(handler, STAGED, &header).await?.is_empty())
+}
+
+/// Stages these rows, each with the hashes that prove it.
+async fn stage(
+    handler: &Handler<'_>,
+    export: &Export<'_>,
+    identity: &Identity,
+    staged: &Staged,
+    these: Range<usize>,
+    until: Option<Instant>,
+) -> Result<(), Error> {
+    for from in these.clone().step_by(PAGE) {
+        if until.is_some_and(|until| Instant::now() >= until) {
+            return Err(Error::Database);
+        }
+        let page = from..these.end.min(from + PAGE);
+        let kept = page.map(|at| {
+            let mut row = export.rows[at].row(staged.location.as_deref())?;
+            row["rowIndex"] = at.into();
+            row["proof"] = staged.tree.proof(at);
+            Some(row)
+        });
+        let kept: Value = kept.collect::<Option<Vec<_>>>().ok_or(Error::State)?.into();
+        let kept = js::stringify(&kept);
+        execute(handler, ROWS, &[&identity.input, &kept]).await?;
+    }
+    Ok(())
 }
 
 /// The job, its first event and the notification its readers wait for.
