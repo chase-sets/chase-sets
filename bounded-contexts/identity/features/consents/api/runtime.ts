@@ -79,6 +79,12 @@ export function agreementScope(key: IdentityConsentPolicyKey) {
   return bundle.subjectScope;
 }
 
+// Personal history is ordered by the decision time, even across hosts with different clocks.
+export function nextConsentTime(previous: string | null): string {
+  const now = Date.now();
+  return new Date(previous == null ? now : Math.max(now, new Date(previous).getTime() + 1)).toISOString();
+}
+
 export function mayAgree(actor: ResolvedActor, key: IdentityConsentPolicyKey) {
   return (
     !actor.agentGrant &&
@@ -227,7 +233,7 @@ export function createConsentRuntime(deps: IdentityRuntimeDeps): ConsentServices
       ) {
         throw new ConsentRecordingAuthorizationError(
           "consent_account_not_authorized",
-          "A person authorized for this account must agree at /account/consents.",
+          "A person authorized for this account must agree on Your agreements.",
         );
       }
       return record({ ...input, subjectType: agreementScope(policyKey) }, policyKey, {

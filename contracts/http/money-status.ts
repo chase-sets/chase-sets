@@ -22,7 +22,7 @@ export const moneyStatusLabels = {
   "support-hold-active": "Some of this money is on hold until a support request is resolved.",
   "payout-release-hold-active": "Money from recent sales is on hold until delivery and our checks are done.",
   "wallet-terms-not-accepted":
-    "A person must agree to the Terms of Service at /account/consents to pay with this balance.",
+    "A person must agree to the Terms of Service on Your agreements to pay with this balance.",
 } as const;
 
 export type MoneyStatusCode = keyof typeof moneyStatusLabels;

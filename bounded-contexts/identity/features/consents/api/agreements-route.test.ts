@@ -113,6 +113,7 @@ async function fixture(enabled = true) {
     });
     app.route("/agreements", agreementRoutes({ db, consents, policies: { consentActivation: authority } }));
     return {
+      app,
       read: async () => ((await (await app.request("/agreements")).json()) as { agreements: Item[] }).agreements,
       accept: async (item: Item, accepted = true) =>
         (
@@ -124,7 +125,7 @@ async function fixture(enabled = true) {
         ).status,
     };
   }
-  return { as, db, context, authority, consents, project, ...as(owner) };
+  return { as, db, context, authority, consents, project, memory, ...as(owner) };
 }
 
 describe("agreements for the signed-in person and account", () => {
@@ -199,12 +200,64 @@ describe("agreements for the signed-in person and account", () => {
       accepted: true,
     });
   });
+  it("checks an agent before reading a malformed body, and directs guests to sign in", async () => {
+    const h = await fixture();
+    for (const [user, code] of [
+      [{ ...owner, agentGrant: {} as NonNullable<ResolvedActor["agentGrant"]> }, "agreement_agent"],
+      [{ ...owner, roleKey: "guest-buyer", userId: "usr_guest_checkout" }, "agreement_guest"],
+    ] as const) {
+      const response = await h.as(user).app.request("/agreements/accept", { method: "POST", body: "{" });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code } });
+    }
+  });
+  it("does not append if activation changes after checking the form", async () => {
+    const h = await fixture();
+    const item = (await h.read())[0]!;
+    const key = identityConsentActiveVersionPolicyFor(item.policyKey).policyKey;
+    const next = deactivatedSnapshot(key);
+    const original = h.memory.eventStore.appendToStreams!.bind(h.memory.eventStore);
+    vi.spyOn(h.memory.eventStore, "appendToStreams").mockImplementationOnce(async (inputs) => {
+      await h.memory.eventStore.appendToStream({
+        streamId: next.streamId,
+        expectedVersion: 2,
+        context: h.context,
+        events: [{ eventType: "test.deactivate", payload: {} }],
+      });
+      const read = h.authority.read;
+      vi.spyOn(h.authority, "read").mockImplementation(async (k) => (k === key ? next : read(k)));
+      return original(inputs);
+    });
+    expect(await h.accept(item)).toBe(409);
+    expect(await h.consents.getConsentState(item.revision)).toBeNull();
+  });
   it("two simultaneous posts make just one agreement", async () => {
     const h = await fixture();
     const item = (await h.read())[0]!;
     expect((await Promise.all([h.accept(item), h.accept(item)])).sort()).toEqual([200, 201]);
     await h.project(item);
     expect((await h.read())[0]?.accepted).toBe(true);
+  });
+  it.each([0, 60000])("sorts a new decision after a withdrawal with %i ms clock skew", async (skew) => {
+    const h = await fixture();
+    const first = (await h.read())[0]!;
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-01T00:00:00Z"));
+    try {
+      expect(await h.accept(first)).toBe(201);
+      await h.consents.commandHandler({
+        streamId: `identity.consent-${first.revision}`,
+        context: h.context,
+        authorization: authorizeConsentForActor(h.context),
+        command: { type: "WithdrawConsent", withdrawnAt: "2030-01-01T00:00:00.000Z" },
+      });
+      const old = await h.project(first);
+      now.mockReturnValue(Date.parse(old.recordedAt!) - skew);
+      const next = (await h.read())[0]!;
+      expect(await h.accept(next)).toBe(201);
+      expect((await h.project(next)).recordedAt).toBe("2030-01-01T00:00:00.001Z");
+    } finally {
+      now.mockRestore();
+    }
   });
   it("withdrawal needs a new decision, not a replay of an old form", async () => {
     const h = await fixture();

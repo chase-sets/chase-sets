@@ -17,7 +17,7 @@ import {
 import { isIdentityConsentPolicyKey } from "../domain/terms-of-service-policy";
 import { agreementsElsewhere, listSubjectExactCurrentConsents } from "../read-model/queries";
 import { evaluateConsentBundleAcceptance } from "../read-model/consent-bundle-acceptance";
-import { mayAgree, type ConsentServices, type AgreementProof } from "./runtime";
+import { mayAgree, nextConsentTime, type ConsentServices, type AgreementProof } from "./runtime";
 import type { TermsRouteDeps } from "./terms-route";
 
 type Deps = Pick<TermsRouteDeps, "db" | "policies"> & { consents: Pick<ConsentServices, "recordAgreement"> };
@@ -27,6 +27,7 @@ type Agreement = AgreementProof & {
   otherAccount: boolean;
   revision: ConsentId;
   href: string;
+  previous: string | null;
 };
 
 async function agreements(deps: Deps, actor: ResolvedActor) {
@@ -73,6 +74,7 @@ async function agreements(deps: Deps, actor: ResolvedActor) {
         ...requirement,
         contentFingerprint,
         revision,
+        previous: current?.recorded_at ?? null,
         accepted: satisfied,
         otherAccount,
         canAccept: mayAgree(actor, policyKey),
@@ -108,12 +110,23 @@ export function agreementRoutes(deps: Deps) {
     if (!c.var.actor) return c.json({ error: { code: "authentication_required" } }, 401);
     const list = await agreements(deps, c.var.actor);
     if (!list) return c.json(unavailable, 503);
-    return c.json({ agreements: list });
+    return c.json({ agreements: list.map(({ previous: _previous, ...item }) => item) });
   });
   app.post("/accept", async (c) => {
     const { actor, context } = c.var;
     if (!actor || !context) return c.json({ error: { code: "authentication_required" } }, 401);
-    if (actor.agentGrant) return c.json(forbidden, 403);
+    if (actor.agentGrant)
+      return c.json(
+        {
+          error: {
+            code: "agreement_agent",
+            message: "An agent can't agree for you. Sign in yourself to review Your agreements.",
+          },
+        },
+        403,
+      );
+    if (actor.roleKey === "guest-buyer")
+      return c.json({ error: { code: "agreement_guest", message: "Sign in to your own account to agree." } }, 403);
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     const policyKey = body?.policyKey;
     if (!body || body.accepted !== true || typeof policyKey !== "string" || !isIdentityConsentPolicyKey(policyKey)) {
@@ -142,7 +155,7 @@ export function agreementRoutes(deps: Deps) {
             consentId: item.revision,
             userId: actor.userId as UserId,
             accountId: actor.accountId as AccountId,
-            recordedAt: new Date().toISOString(),
+            recordedAt: nextConsentTime(item.previous),
             policyKey,
             version: item.version,
             contentFingerprint: item.contentFingerprint,
