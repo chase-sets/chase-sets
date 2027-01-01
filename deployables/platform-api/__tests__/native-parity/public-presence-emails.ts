@@ -13,7 +13,8 @@ const choices = "public_presence_waitlist_email_choices";
 /** The emails' projection gives every other address a key of its own, which differs on each side. */
 const mine = "email LIKE 'mail-%'";
 const key = (digit: string) => `${digit}0f3`.repeat(16);
-const link = (digit: string) => `https://chasesets.com/unsubscribe?key=${key(digit)}`;
+/** Each address's emails were queued for another public origin. */
+const link = (digit: string) => `https://${digit}.example.test/unsubscribe?key=${key(digit)}`;
 const say = ({ at }: Bench, body: unknown) => elsewhere(at(path, "nobody", { method: "POST", body }));
 
 /** A delivery with the link of an address, as the emails' projection queues it. */
@@ -64,15 +65,17 @@ export async function emails(bench: Bench) {
     ["a key that is a number", { key: 1, wanted: false }],
   ] as const)
     await compare.same(`a choice of ${name}`, 400, say(bench, body));
-  // Nobody is told whether an address has the key.
+  // A key nobody has is refused like a text that is no key.
   for (const [name, unknown] of [
     ["nobody has", key("c")],
     ["that is none", "a"],
     ["in capitals", key("A")],
     ["of nothing", ""],
   ] as const) {
-    const { native } = await compare.same(`a key ${name}`, 200, say(bench, { key: unknown, wanted: false }));
-    expected(bench, `a key ${name}`, native, () => native.json(), { status: "off" });
+    const { native } = await compare.same(`a key ${name}`, 404, say(bench, { key: unknown, wanted: false }));
+    expected(bench, `a key ${name}`, native, () => native.json(), {
+      error: { code: "not_found", message: "This unsubscribe link does not work." },
+    });
   }
   const said = async () => (await events(bench, "native", own)) - before;
   compare.note("choices of nobody", (await said()) === 0 ? null : "were stored");
@@ -113,19 +116,60 @@ export async function emails(bench: Bench) {
     const wantedNow = count === 0 ? "sending,sent,pending,pending" : "failed,sent,pending,failed";
     compare.note(name, now === wantedNow ? null : `left ${now}`);
   }
-  await everyCaller(bench, "nothing", [["POST", path, 200, { body: { key: key("c"), wanted: false } }]]);
+  await everyCaller(bench, "nothing", [["POST", path, 404, { body: { key: key("c"), wanted: false } }]]);
 
-  // The row is behind its stream when an earlier request ended between the two.
-  await everywhere(bench, `UPDATE ${choices} SET stopped_at = NULL, choice_version = 2 WHERE link_key = $1`, [
+  // A request cut off between its writes has stored nothing of it, whether it stops them or asks for them again.
+  const cut = async (table: string, when: string, work: () => Promise<void>) => {
+    await everywhere(
+      bench,
+      `CREATE FUNCTION cut_off() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''cut off''; END'`,
+    );
+    await everywhere(
+      bench,
+      `CREATE TRIGGER cut_off BEFORE UPDATE ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION cut_off()`,
+    );
+    await work();
+    await everywhere(bench, "DROP FUNCTION cut_off() CASCADE");
+  };
+  const untouched = async (name: string, wanted: boolean) => {
+    const [stored, left] = [await said(), await held(`before ${name}`)];
+    for (const door of ["front", "back"] as const)
+      await compare.same(name, 500, say(bench, { key: key("a"), wanted }), { door });
+    compare.note(name, (await said()) === stored ? null : "stored an event");
+    compare.note(name, (await held(name)) === left ? null : "ended an email");
+    const rows = await databases
+      .on("native", own)
+      .query<{
+        stopped: boolean;
+      }>(`SELECT stopped_at IS NOT NULL AS stopped FROM ${choices} WHERE link_key = $1`, [key("a")]);
+    compare.note(name, rows.rows[0]?.stopped === wanted ? null : "changed the choice");
+  };
+  const ofA = `OLD.link_key = '${key("a")}'`;
+  await cut(choices, ofA, () => untouched("on, cut off after its event", true));
+  await compare.same("on, whole", 200, say(bench, { key: key("a"), wanted: true }));
+  await everywhere(
+    bench,
+    "UPDATE notification_outbox SET status = 'pending' WHERE delivery_id = 'waitlist-email:waits'",
+  );
+  await cut(choices, ofA, () => untouched("off, cut off after its event", false));
+  await cut("notification_outbox", "OLD.delivery_id = 'waitlist-email:waits'", () =>
+    untouched("off, cut off before its emails end", false),
+  );
+  await compare.same("off, whole", 200, say(bench, { key: key("a"), wanted: false }));
+  compare.note("off, whole", (await said()) === 5 ? null : `stored ${await said()}`);
+  await held("once nothing was cut off");
+
+  // The events decide should the row ever be behind them.
+  await everywhere(bench, `UPDATE ${choices} SET stopped_at = NULL, choice_version = 4 WHERE link_key = $1`, [
     key("a"),
   ]);
   await compare.same("off again", 200, say(bench, { key: key("a"), wanted: false }));
-  compare.note("off again", (await said()) === 3 ? null : "was stored twice");
+  compare.note("off again", (await said()) === 5 ? null : "was stored twice");
   await held("once a row has caught up");
 
   const headers = { "x-forwarded-for": "2001:db8:7a14::1" };
   const often = () => bench.at(path, "nobody", { method: "POST", body: { key: key("c"), wanted: false }, headers });
-  for (let asked = 0; asked < 300; asked += 1) await compare.same("a choice of many", 200, often());
+  for (let asked = 0; asked < 300; asked += 1) await compare.same("a choice of many", 404, often());
   await compare.same("a choice too many", 429, often());
   compare.note("the logs", bench.hosts.logs().includes(key("a")) ? "hold a key" : null);
 

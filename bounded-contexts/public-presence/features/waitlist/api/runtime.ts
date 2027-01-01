@@ -46,7 +46,7 @@ import {
   WAVE_ONE_ADMISSION_BAR,
   type WaveOneAdmissionBarStatus,
 } from "../read-model/campaign-admission-bar-policy";
-import { findWaitlistEmailChoice, storeWaitlistEmailChoice } from "../read-model/email-choices";
+import { lockWaitlistEmailChoice, storeWaitlistEmailChoice } from "../read-model/email-choices";
 import { buildWaitlistProjectionHandlers } from "../read-model/projection";
 import {
   getCampaignChannelAttribution,
@@ -69,7 +69,6 @@ import {
   PUBLIC_PRESENCE_WAITLIST_TRANSACTIONAL_EMAIL_PROJECTION,
   buildWaitlistTransactionalEmailProjectionHandlers,
 } from "../integrations/transactional-email/transactional-email-projector";
-import { waitlistUnsubscribeLink } from "../integrations/transactional-email/transactional-email-intents";
 import {
   buildReferralLink,
   createReferralLinkProvisioningReceipt,
@@ -96,8 +95,17 @@ type WaitlistRuntimeDeps = Readonly<{
   db: PgQueryable;
   notificationOutbox?: NotificationOutbox;
   policies: PolicyRuntime;
+  /** Runs all of its work in one transaction of this context's database, or none of it. */
+  inTransaction: <T>(work: (within: WaitlistTransaction) => Promise<T>) => Promise<T>;
+  /** The public site waitlist emails link to. */
+  publicOrigin: string;
   now?: () => Date;
   randomBytes?: SecureRandomBytes;
+}>;
+
+export type WaitlistTransaction = Readonly<{
+  db: PgQueryable;
+  eventStore: Pick<EventStore, "readStream" | "appendToStream">;
 }>;
 
 export type WaitlistServices = Readonly<{
@@ -149,14 +157,15 @@ export type WaitlistServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ signupId: string; version: number }>;
   /**
-   * Stops or resumes news and invitations for the address an unsubscribe link belongs to. It is done when this
-   * returns: waiting emails are ended and no later one is queued. A key nobody has changes nothing and is not
-   * told apart, and asking twice is asking once. Emails ended before do not come back when it resumes.
+   * Stops or resumes news and invitations for the address an unsubscribe link belongs to. The event, the choice
+   * and the end of waiting emails are stored together or not at all, so it is done when this returns and nothing
+   * of it is when this throws. False for a key nobody has, which changes nothing; one that cannot be a key is not
+   * told apart. Asking twice is asking once. Emails ended before do not come back when it resumes.
    */
   setWaitlistEmails: (
     params: Readonly<{ linkKey: string; wanted: boolean }>,
     context: EventStoreContext,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   listWaitlistSignups: (params: Parameters<typeof listWaitlistSignups>[1]) => ReturnType<typeof listWaitlistSignups>;
   getWaitlistMetrics: () => ReturnType<typeof getWaitlistMetrics>;
   /** Null when no signup with this id was ever recorded. */
@@ -412,48 +421,35 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
       return { signupId: params.signupId, version: result.version };
     },
     async setWaitlistEmails({ linkKey, wanted }, context) {
-      if (!isWaitlistEmailLinkKey(linkKey)) return;
-      for (let attempt = 0; attempt < REFERRAL_WRITE_ATTEMPT_LIMIT; attempt += 1) {
-        const choice = await findWaitlistEmailChoice(deps.db, linkKey);
-        if (!choice) return;
+      if (!isWaitlistEmailLinkKey(linkKey)) return false;
+      return deps.inTransaction(async ({ db, eventStore }) => {
+        const choice = await lockWaitlistEmailChoice(db, linkKey);
+        if (!choice) return false;
         const streamId = waitlistEmailsStreamId(choice.email);
-        // The row can be behind its stream when an earlier request ended between the two writes.
-        const later = await readCompleteStream(deps.eventStore, { streamId, fromVersion: choice.version + 1 });
+        // The events decide should the row ever be behind them, as after a restore of one without the other.
+        const later = await readCompleteStream(eventStore, { streamId, fromVersion: choice.version + 1 });
         const last = later.at(-1);
         let version = last?.streamVersion ?? choice.version;
         const stopped = last ? last.eventType === WAITLIST_EMAILS_STOPPED : choice.stopped;
         const at = now().toISOString();
         if (stopped === wanted) {
-          try {
-            // Not recorded as a commit to wait for: no projection follows this stream, and a header that only a
-            // known key gets would tell it apart.
-            await deps.eventStore.appendToStream({
-              streamId,
-              wakeSourceContextName: "public-presence",
-              expectedVersion: version,
-              context,
-              events: [
-                wanted
-                  ? { eventType: WAITLIST_EMAILS_RESUMED, payload: { resumedAt: at } }
-                  : { eventType: WAITLIST_EMAILS_STOPPED, payload: { stoppedAt: at } },
-              ],
-            });
-          } catch (error) {
-            if (isConcurrencyConflict(error)) continue;
-            throw error;
-          }
+          // Not recorded as a commit to wait for: no projection follows this stream.
+          await eventStore.appendToStream({
+            streamId,
+            wakeSourceContextName: "public-presence",
+            expectedVersion: version,
+            context,
+            events: [
+              wanted
+                ? { eventType: WAITLIST_EMAILS_RESUMED, payload: { resumedAt: at } }
+                : { eventType: WAITLIST_EMAILS_STOPPED, payload: { stoppedAt: at } },
+            ],
+          });
           version += 1;
         }
-        await storeWaitlistEmailChoice(deps.db, {
-          linkKey,
-          unsubscribeLink: waitlistUnsubscribeLink(linkKey),
-          wanted,
-          version,
-          at,
-        });
-        return;
-      }
-      throw new Error("A waitlist email choice could not settle beside others.");
+        await storeWaitlistEmailChoice(db, { linkKey, wanted, version, at });
+        return true;
+      });
     },
     listWaitlistSignups: (params) => listWaitlistSignups(deps.db, params),
     async getWaitlistMetrics() {
@@ -557,6 +553,7 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
         handlers: buildWaitlistTransactionalEmailProjectionHandlers(
           deps.db,
           notificationOutbox,
+          deps.publicOrigin,
           PUBLIC_PRESENCE_WAITLIST_TRANSACTIONAL_EMAIL_PROJECTION,
         ),
       }),

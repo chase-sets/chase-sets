@@ -1,4 +1,4 @@
-use crate::{FollowUp, Leave, Message, Outcome, render, retry_seconds};
+use crate::{FollowUp, Leave, Mail, Message, Outcome, render, retry_seconds, template::commercial};
 use chase_sets_projection_runner::postgres::{
     Audit, Handler,
     append::{Context, Decided},
@@ -176,6 +176,28 @@ pub(crate) const STRANDED: &str = "attempts exhausted after crash";
 pub(crate) const RETENTION: &str = "30 days";
 pub(crate) const REPLAYED: &str = "not sent: created after the outbox retention horizon";
 
+/// The context whose outbox holds waitlist emails.
+const WAITLIST: &str = "public-presence";
+/// The policy with our postal address.
+pub(crate) const WAITLIST_POLICY: &str = "public-presence.waitlist-emails";
+/// Its own `readWaitlistSend`, verbatim: whether the claim still holds, what the address the email's link belongs
+/// to chose, and our postal address as it is now, all at the same time.
+pub(crate) const WAITLIST_SEND: &str = "SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped,
+             (SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '')
+                FROM platform_policy_documents
+                WHERE policy_key = $5 AND status = 'active' AND effective_from <= now()
+                  AND (effective_until IS NULL OR now() < effective_until)
+                ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS postal_address
+           FROM notification_outbox AS outbox
+           LEFT JOIN public_presence_waitlist_email_choices AS choice
+             ON choice.link_key = substring(outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' FROM '[?]key=([0-9a-f]{64})$')
+           WHERE outbox.delivery_id = $1 AND outbox.claim_owner_id = $2 AND outbox.attempt_count = $3
+             AND outbox.status = 'sending' AND outbox.claimed_until > $4::timestamptz";
+/// `WAITLIST_SEND_SUPPRESSED`: why one that was queued is not sent.
+pub(crate) const NO_LINK: &str = "waitlist-emails-no-link";
+pub(crate) const STOPPED: &str = "waitlist-emails-stopped";
+pub(crate) const NO_POSTAL_ADDRESS: &str = "waitlist-emails-no-postal-address";
+
 /// How the worker sends email.
 #[derive(Clone, Copy)]
 pub enum Mailer<'a> {
@@ -261,6 +283,8 @@ enum Settled {
 enum Fault {
     /// It failed, for a reason that is short and safe to store.
     Failed(String),
+    /// Its claim is no longer this one, so whoever holds or ended it records it.
+    Lost,
     /// The pass must end, and nothing was sent.
     Ends(Error),
 }
@@ -411,9 +435,10 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
         let Some(message) = &delivery.message else {
             return Ok(Some(Settled::Unreadable));
         };
-        match self.deliver(steps, &delivery.id, message, chosen).await {
+        match self.deliver(steps, delivery, message, chosen).await {
             Ok(settled) => Ok(Some(settled)),
             Err(Fault::Failed(code)) => Ok(Some(Settled::Failed(code))),
+            Err(Fault::Lost) => Ok(None),
             Err(Fault::Ends(error)) => Err(error),
         }
     }
@@ -421,10 +446,11 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
     async fn deliver(
         &self,
         steps: &mut Steps<'_>,
-        id: &str,
+        delivery: &Delivery,
         message: &Message,
         chosen: &mut Chosen,
     ) -> Result<Settled, Fault> {
+        let id = delivery.id.as_str();
         let allowed = match message.leave() {
             Leave::NotNeeded => true,
             Leave::Refused => false,
@@ -457,6 +483,17 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
             return Ok(Settled::Suppressed("preference-filter"));
         }
         let refused = |code: &str| Fault::Failed(code.to_owned());
+        let mut mail = (message.channel() == "email")
+            .then(|| message.mail())
+            .flatten();
+        if let Some(mail) = &mut mail
+            && self.target == WAITLIST
+            && commercial(&mail.template_id)
+            && let Some(reason) = self.waitlist(steps, delivery, mail).await?
+        {
+            return Ok(Settled::Suppressed(reason));
+        }
+        // Nothing is read or waited for from here to the first request.
         match (message.channel(), self.mailer) {
             ("web", _) => {
                 let at = now();
@@ -469,7 +506,7 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
                 Ok(Settled::Sent("web-notification-feed", id.to_owned()))
             }
             ("email", Mailer::Ses(ses)) => {
-                let mail = message.mail().ok_or_else(|| refused("no-recipient"))?;
+                let mail = mail.ok_or_else(|| refused("no-recipient"))?;
                 let body = render(&mail).ok_or_else(|| refused("unrenderable"))?;
                 let sent = ses
                     .send(&Email {
@@ -496,6 +533,47 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
             }
             _ => Err(refused("no-adapter")),
         }
+    }
+
+    /// The last word on a commercial waitlist email before its one request (`createWaitlistSendCheck`): why it may
+    /// not go, or none, with our postal address brought up to date.
+    async fn waitlist(
+        &self,
+        steps: &mut Steps<'_>,
+        delivery: &Delivery,
+        mail: &mut Mail,
+    ) -> Result<Option<&'static str>, Fault> {
+        let at = now();
+        let row = steps
+            .on(self.target, async |handler: &mut Handler<'_>| {
+                let send = handler.prepare(WAITLIST_SEND).await?;
+                let Delivery { id, attempt, .. } = delivery;
+                handler
+                    .query(&send, &[id, &self.owner, attempt, &at, &WAITLIST_POLICY])
+                    .await?
+                    .pop()
+                    .map(|row| {
+                        let read = |_| Error::State;
+                        Ok((
+                            row.try_get::<_, bool>(0).map_err(read)?,
+                            row.try_get::<_, bool>(1).map_err(read)?,
+                            row.try_get::<_, Option<String>>(2).map_err(read)?,
+                        ))
+                    })
+                    .transpose()
+            })
+            .await
+            .map_err(failed("waitlist"))?;
+        let (known, stopped, address) = row.ok_or(Fault::Lost)?;
+        Ok(match address {
+            _ if !known => Some(NO_LINK),
+            _ if stopped => Some(STOPPED),
+            None => Some(NO_POSTAL_ADDRESS),
+            Some(address) => {
+                mail.data.insert("postalAddress".to_owned(), address.into());
+                None
+            }
+        })
     }
 
     /// Records what became of a delivery, whether or not the lease is still held.

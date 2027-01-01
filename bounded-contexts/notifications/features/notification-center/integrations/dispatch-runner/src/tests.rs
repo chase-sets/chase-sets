@@ -546,6 +546,12 @@ fn the_incumbent_s_code_is_unchanged() {
     let guard = source(include_str!(
         "../../../../../../customer-feedback/features/attention/integrations/notifications/delivery-authorization.ts"
     ));
+    let choices = source(include_str!(
+        "../../../../../../public-presence/features/waitlist/read-model/email-choices.ts"
+    ));
+    let waitlist = source(include_str!(
+        "../../../../../../public-presence/features/waitlist/integrations/transactional-email/waitlist-send-check.ts"
+    ));
     let end = "\n}\n";
     for (name, text, length, hash) in [
         (
@@ -628,6 +634,18 @@ fn the_incumbent_s_code_is_unchanged() {
             0x7ebb_09a8_f645_b092,
         ),
         ("the guard", guard.as_str(), 2413, 0x5f9d_1773_ceab_29a0),
+        (
+            "the last word on a waitlist email",
+            waitlist.as_str(),
+            0,
+            0,
+        ),
+        (
+            "what it reads",
+            slice(&choices, "export async function readWaitlistSend(", end),
+            0,
+            0,
+        ),
     ] {
         assert_eq!(
             (text.len(), fnv(text)),
@@ -664,6 +682,9 @@ mod sql {
         ))
         .replace("${tableName}", "web_notifications");
         let services = source(include_str!("../../../api/services.ts"));
+        let choices = source(include_str!(
+            "../../../../../../public-presence/features/waitlist/read-model/email-choices.ts"
+        ));
         for (sql, incumbent) in [
             (CLAIM_DUE, &outbox),
             (RENEW, &outbox),
@@ -671,6 +692,7 @@ mod sql {
             (MARK_FAILED, &outbox),
             (SHOW, &feed),
             (PREFERENCES, &services),
+            (WAITLIST_SEND, &choices),
         ] {
             let sql = words(&sql.replace("::text::interval", "::interval"));
             let quoted = format!("`{sql}`");
@@ -680,6 +702,16 @@ mod sql {
             assert!(outbox.contains(&format!("= \"{text}\";")), "{text}");
         }
         assert!(outbox.contains("const DEFAULT_CLAIM_TTL_MS = 60_000;"));
+        let waitlist = include_str!(
+            "../../../../../../public-presence/features/waitlist/integrations/transactional-email/waitlist-send-check.ts"
+        );
+        for reason in [NO_LINK, STOPPED, NO_POSTAL_ADDRESS] {
+            assert!(waitlist.contains(&format!("\"{reason}\"")), "{reason}");
+        }
+        assert!(
+            include_str!("../../../../../../public-presence/features/waitlist/domain/email-policy.ts")
+                .contains(&format!("policyKey: \"{WAITLIST_POLICY}\","))
+        );
     }
 
     #[test]

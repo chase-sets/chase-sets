@@ -3,6 +3,8 @@ use crate::emails::{Footer, Step, encode_component};
 use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
+/// Not the default, so that no link can be right by accident.
+const ORIGIN: &str = "https://public.example.test";
 const NOW: &str = "2026-12-21T12:00:00.000Z";
 /// Byte length and FNV-1a of each pinned incumbent source, in the order the
 /// statement test lists them.
@@ -45,6 +47,7 @@ fn fact(kind: &str, stream: &str, payload: Value, trace: Option<&str>) -> Fact {
 
 fn footer() -> Footer {
     Footer {
+        public_origin: ORIGIN.into(),
         link_key: "ab12".into(),
         postal_address: "1 Example Street, Testville".into(),
     }
@@ -200,6 +203,7 @@ fn the_context_declares_the_group_and_the_outbox_is_the_context_pool() {
           buildWaitlistTransactionalEmailProjectionHandlers(
             services.db,
             services.notificationOutbox,
+            services.publicOrigin,
             subscription.projectionName,
           ),"#
                 ))
@@ -213,7 +217,8 @@ fn the_context_declares_the_group_and_the_outbox_is_the_context_pool() {
     for line in [
         "  const db = pool as PgQueryable;\n",
         "  const notificationOutbox = ports.notificationOutbox ?? createPostgresNotificationOutbox({ db });\n",
-        "    notificationOutbox,\n    rateLimitPolicyResolver:",
+        "    notificationOutbox,\n    notificationSendCheck: createWaitlistSendCheck(db),\n    publicOrigin,\n    rateLimitPolicyResolver:",
+        "  const publicOrigin = publicSiteOrigin();\n",
     ] {
         assert_eq!(services.matches(line).count(), 1, "{line}");
     }
@@ -240,8 +245,11 @@ fn the_statements_and_messages_are_the_incumbent_text() {
         .replace("\r\n", "\n");
     let choices = include_str!("../../../../read-model/email-choices.ts").replace("\r\n", "\n");
     let mail = slice(&choices, "export async function readWaitlistMail(", "\n}\n");
-    for sql in [POSTAL_ADDRESS_SQL, LINK_KEY_SQL] {
+    for sql in [WITHHELD_SQL, WITHHOLD_SQL, POSTAL_ADDRESS_SQL, LINK_KEY_SQL] {
         assert_eq!(mail.matches(sql).count(), 1);
+    }
+    for reason in [NO_POSTAL_ADDRESS, STOPPED] {
+        assert!(mail.contains(&format!("withhold(\"{reason}\")")));
     }
     assert!(
         include_str!("../../../../domain/email-policy.ts")
@@ -347,7 +355,7 @@ fn every_email_ends_with_its_unsubscribe_link_and_our_postal_address() {
             [
                 (
                     "unsubscribeLink",
-                    "https://chasesets.com/unsubscribe?key=ab12".to_owned()
+                    format!("{ORIGIN}/unsubscribe?key=ab12")
                 ),
                 ("postalAddress", "1 Example Street, Testville".to_owned()),
             ],
@@ -450,7 +458,7 @@ fn a_recorded_signup_schedules_four_emails_from_its_recorded_time() {
         assert_eq!(
             message(statement)["templateData"]["referralLink"],
             json!(format!(
-                "https://chasesets.com/?ref={encoded}&utm_source=referral&utm_medium=waitlist_email&utm_campaign=waitlist_nurture&utm_content={step}"
+                "{ORIGIN}/?ref={encoded}&utm_source=referral&utm_medium=waitlist_email&utm_campaign=waitlist_nurture&utm_content={step}"
             ))
         );
     }
@@ -459,31 +467,31 @@ fn a_recorded_signup_schedules_four_emails_from_its_recorded_time() {
     assert_eq!(
         link(0, "foundersTermsLink"),
         json!(format!(
-            "https://chasesets.com/founders?{utm}&utm_content=founders_terms_welcome"
+            "{ORIGIN}/founders?{utm}&utm_content=founders_terms_welcome"
         ))
     );
     assert_eq!(
         link(0, "discordInviteLink"),
         json!(format!(
-            "https://chasesets.com/welcome?signup={encoded}&{utm}&utm_content=discord_invite_welcome"
+            "{ORIGIN}/welcome?signup={encoded}&{utm}&utm_content=discord_invite_welcome"
         ))
     );
     assert_eq!(
         link(1, "detailsLink"),
         json!(format!(
-            "https://chasesets.com/sales-fees?{utm}&utm_content=sales_fees_fee-lock"
+            "{ORIGIN}/sales-fees?{utm}&utm_content=sales_fees_fee-lock"
         ))
     );
     assert_eq!(
         link(2, "detailsLink"),
         json!(format!(
-            "https://chasesets.com/?{utm}&utm_content=open_offers_preview_open-offers#open-offers"
+            "{ORIGIN}/?{utm}&utm_content=open_offers_preview_open-offers#open-offers"
         ))
     );
     assert_eq!(
         link(3, "detailsLink"),
         json!(format!(
-            "https://chasesets.com/welcome?signup={encoded}&{utm}&utm_content=welcome_wave-approaching"
+            "{ORIGIN}/welcome?signup={encoded}&{utm}&utm_content=welcome_wave-approaching"
         ))
     );
 }
@@ -755,7 +763,7 @@ fn a_founders_window_becomes_one_email_to_the_account() {
     assert_eq!(
         data["detailsLink"],
         json!(format!(
-            "https://chasesets.com/welcome?signup={id}&{utm}&utm_content=complete_wave_profile_wave-admitted"
+            "{ORIGIN}/welcome?signup={id}&{utm}&utm_content=complete_wave_profile_wave-admitted"
         ))
     );
     assert_eq!(

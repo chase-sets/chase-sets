@@ -3,8 +3,9 @@
 //!
 //! Opening the link changes nothing, because mail scanners open links. A POST to the same address
 //! stops the emails, from the button here or from a mail program's own (one-click, RFC 8058), so
-//! nothing of its body is read and it is answered with the page. The link names a key, and the page
-//! says the same whether or not an address has it. It is private and kept out of search.
+//! nothing of its body is read and it is answered with the page. The link names a key. Opening it does
+//! not tell whether an address has it, and pressing the button with one that nobody has, or with a
+//! text that is no key, is answered by one page that says so (404). It is private and kept out of search.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -43,6 +44,8 @@ pub enum Said {
     Asks,
     Stopped,
     Resumed,
+    /// No address has the link's key, or it has none.
+    Unknown,
     /// Nothing was changed as far as is known: stopping or asking again can be tried once more.
     Failed {
         wanted: bool,
@@ -51,7 +54,9 @@ pub enum Said {
 }
 
 pub(crate) async fn page(req: Req, State(config): State<Shared>, Params(route): Params<files::Unsubscribe>) -> HtmlResult {
-    let key = route.link.key().ok_or_else(missing)?;
+    let Some(key) = route.link.key() else {
+        return unknown(&req, &config).await;
+    };
     render(&req, &config, key, Said::Asks, StatusCode::OK).await
 }
 
@@ -63,12 +68,15 @@ pub(crate) async fn set(
     client: Option<corten::ClientIp>,
     Params(route): Params<files::Unsubscribe>,
 ) -> HtmlResult {
-    let key = route.link.key().ok_or_else(missing)?;
+    let Some(key) = route.link.key() else {
+        return unknown(&req, &config).await;
+    };
     let wanted = route.link.again.is_some();
     let client = client.map(|corten::ClientIp(ip)| ip.to_string());
     let caller = config.platform.caller(&headers, config.proto(), None);
     let (said, status) = match caller.set_waitlist_emails(key, wanted, client.as_deref()).await {
         Ok(()) => (if wanted { Said::Resumed } else { Said::Stopped }, StatusCode::OK),
+        Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => return unknown(&req, &config).await,
         Err(error) => {
             let limited = error.status() == Some(StatusCode::TOO_MANY_REQUESTS);
             if !limited {
@@ -81,8 +89,8 @@ pub(crate) async fn set(
     render(&req, &config, key, said, status).await
 }
 
-fn missing() -> corten::Error {
-    corten::Error::status(StatusCode::NOT_FOUND)
+async fn unknown(req: &Req, config: &Shared) -> HtmlResult {
+    render(req, config, "", Said::Unknown, StatusCode::NOT_FOUND).await
 }
 
 async fn render(req: &Req, config: &Shared, key: &str, said: Said, status: StatusCode) -> HtmlResult {

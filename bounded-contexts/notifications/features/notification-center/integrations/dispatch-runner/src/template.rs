@@ -89,7 +89,7 @@ pub fn render(mail: &Mail) -> Option<Rendered> {
 }
 
 /// `isCommercialWaitlistEmail`.
-fn commercial(template: &str) -> bool {
+pub(crate) fn commercial(template: &str) -> bool {
     template.starts_with("waitlist_nurture_") || template == "waitlist_beta_invitation"
 }
 

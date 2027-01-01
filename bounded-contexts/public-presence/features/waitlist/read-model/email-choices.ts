@@ -4,17 +4,39 @@ import { waitlistEmailPolicy } from "../domain/email-policy";
 /** The error a delivery keeps that was queued when its address stopped these emails. */
 export const WAITLIST_EMAILS_STOPPED_LAST_ERROR = "not sent: the address stopped waitlist emails";
 
+export type WaitlistMailWithheldReason = "no-postal-address" | "stopped";
+
 /** What every commercial waitlist email carries, or why none may go to this address. */
 export type WaitlistMail =
   | Readonly<{ linkKey: string; postalAddress: string }>
-  | Readonly<{ withheld: "no-postal-address" | "stopped" }>;
+  | Readonly<{ withheld: WaitlistMailWithheldReason; before: boolean }>;
 
 /**
- * Reads what a commercial email to a normalized address needs, and gives the address its link key the first
- * time. The upsert locks the address's row until the caller's transaction ends, so an address that stops these
- * emails meanwhile waits for it and then finds what it queued.
+ * Reads what a commercial email to a normalized address about one fact needs, and gives the address its link key
+ * the first time. A fact whose email is withheld stays withheld, whatever changes before a replay. The upsert
+ * locks the address's row until the caller's transaction ends, so an address that stops these emails meanwhile
+ * waits for it and then finds what it queued.
  */
-export async function readWaitlistMail(db: PgQueryable, email: string): Promise<WaitlistMail> {
+export async function readWaitlistMail(
+  db: PgQueryable,
+  { email, sourceEventId }: Readonly<{ email: string; sourceEventId: string }>,
+): Promise<WaitlistMail> {
+  const before = await db.query<{ reason: WaitlistMailWithheldReason }>(
+    `SELECT reason FROM public_presence_waitlist_email_withheld WHERE source_event_id = $1`,
+    [sourceEventId],
+  );
+  if (before.rows[0]) {
+    return { withheld: before.rows[0].reason, before: true };
+  }
+  const withhold = async (reason: WaitlistMailWithheldReason) => {
+    await db.query(
+      `INSERT INTO public_presence_waitlist_email_withheld (source_event_id, reason, withheld_at)
+           VALUES ($1, $2, now())
+           ON CONFLICT (source_event_id) DO NOTHING`,
+      [sourceEventId, reason],
+    );
+    return { withheld: reason, before: false } as const;
+  };
   const policy = await db.query<{ postal_address: string | null }>(
     `SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '') AS postal_address
            FROM platform_policy_documents
@@ -25,7 +47,7 @@ export async function readWaitlistMail(db: PgQueryable, email: string): Promise<
   );
   const postalAddress = policy.rows[0]?.postal_address;
   if (!postalAddress) {
-    return { withheld: "no-postal-address" };
+    return withhold("no-postal-address");
   }
   const choice = await db.query<{ link_key: string; stopped: boolean }>(
     `INSERT INTO public_presence_waitlist_email_choices (email, link_key, created_at)
@@ -38,17 +60,56 @@ export async function readWaitlistMail(db: PgQueryable, email: string): Promise<
   if (!row) {
     throw new Error("A waitlist address has no link key.");
   }
-  return row.stopped ? { withheld: "stopped" } : { linkKey: row.link_key, postalAddress };
+  return row.stopped ? withhold("stopped") : { linkKey: row.link_key, postalAddress };
 }
 
-/** The address an unsubscribe link belongs to, with what is stored of its choice and the version that said so. */
-export async function findWaitlistEmailChoice(
+/** What a claimed commercial email may do now, or null when its claim is no longer the one that asks. */
+export type WaitlistSend = Readonly<{
+  /** False for a link no address has, so nobody could stop the email by it. */
+  known: boolean;
+  stopped: boolean;
+  postalAddress: string | null;
+}>;
+
+/**
+ * The last read before a commercial email goes to its provider: whether the claim still holds, what the address
+ * its link belongs to chose, and our postal address as it is now. It is one statement, so the three are true at
+ * the same time.
+ */
+export async function readWaitlistSend(
+  db: PgQueryable,
+  claim: Readonly<{ deliveryId: string; claimOwnerId: string; attemptCount: number; now: string }>,
+): Promise<WaitlistSend | null> {
+  const found = await db.query<{ known: boolean; stopped: boolean; postal_address: string | null }>(
+    `SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped,
+             (SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '')
+                FROM platform_policy_documents
+                WHERE policy_key = $5 AND status = 'active' AND effective_from <= now()
+                  AND (effective_until IS NULL OR now() < effective_until)
+                ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS postal_address
+           FROM notification_outbox AS outbox
+           LEFT JOIN public_presence_waitlist_email_choices AS choice
+             ON choice.link_key = substring(outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' FROM '[?]key=([0-9a-f]{64})$')
+           WHERE outbox.delivery_id = $1 AND outbox.claim_owner_id = $2 AND outbox.attempt_count = $3
+             AND outbox.status = 'sending' AND outbox.claimed_until > $4::timestamptz`,
+    [claim.deliveryId, claim.claimOwnerId, claim.attemptCount, claim.now, waitlistEmailPolicy.policyKey],
+  );
+  const row = found.rows[0];
+  return row ? { known: row.known, stopped: row.stopped, postalAddress: row.postal_address } : null;
+}
+
+/**
+ * The address an unsubscribe link belongs to, with what is stored of its choice and the version that said so. Its
+ * row stays locked until the transaction ends, so choices of one address take turns, and take turns with what is
+ * being queued for it.
+ */
+export async function lockWaitlistEmailChoice(
   db: PgQueryable,
   linkKey: string,
 ): Promise<Readonly<{ email: string; stopped: boolean; version: number }> | null> {
   const found = await db.query<{ email: string; stopped: boolean; version: string | number }>(
     `SELECT email, stopped_at IS NOT NULL AS stopped, choice_version AS version
-           FROM public_presence_waitlist_email_choices WHERE link_key = $1`,
+           FROM public_presence_waitlist_email_choices WHERE link_key = $1 FOR UPDATE`,
     [linkKey],
   );
   const row = found.rows[0];
@@ -56,14 +117,14 @@ export async function findWaitlistEmailChoice(
 }
 
 /**
- * Stores what version `version` of the address's choice says, unless a later one is stored, and then ends every
- * waiting delivery with this link if the address has stopped. The two statements commit apart on purpose: the
- * second sees all that was queued before the first. A delivery being sent can no longer be taken back, but it
- * is not tried again.
+ * Stores what version `version` of the address's choice says, and then ends every waiting delivery with this
+ * link, at whatever origin, if the address has stopped. It runs in the transaction that locked the row, so the
+ * second statement sees all that was queued before. A delivery being sent can no longer be taken back, but it is
+ * not tried again.
  */
 export async function storeWaitlistEmailChoice(
   db: PgQueryable,
-  choice: Readonly<{ linkKey: string; unsubscribeLink: string; wanted: boolean; version: number; at: string }>,
+  choice: Readonly<{ linkKey: string; wanted: boolean; version: number; at: string }>,
 ): Promise<void> {
   await db.query(
     `UPDATE public_presence_waitlist_email_choices
@@ -74,11 +135,11 @@ export async function storeWaitlistEmailChoice(
   );
   await db.query(
     `UPDATE notification_outbox AS outbox
-           SET status = 'failed', claim_owner_id = NULL, claimed_until = NULL, last_error = $3, updated_at = $4::timestamptz
+           SET status = 'failed', claim_owner_id = NULL, claimed_until = NULL, last_error = $2, updated_at = $3::timestamptz
            FROM public_presence_waitlist_email_choices AS choice
            WHERE choice.link_key = $1 AND choice.stopped_at IS NOT NULL
              AND outbox.status IN ('pending', 'sending')
-             AND outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' = $2`,
-    [choice.linkKey, choice.unsubscribeLink, WAITLIST_EMAILS_STOPPED_LAST_ERROR, choice.at],
+             AND outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' LIKE '%?key=' || choice.link_key`,
+    [choice.linkKey, WAITLIST_EMAILS_STOPPED_LAST_ERROR, choice.at],
   );
 }

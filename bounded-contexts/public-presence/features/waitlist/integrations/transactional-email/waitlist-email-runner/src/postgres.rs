@@ -1,7 +1,8 @@
 use crate::{
     ACCOUNT_STREAM_PREFIXES, ACCOUNTS, ACCOUNTS_ORDER, EMAIL_POLICY, LINK_KEY_SQL,
-    POSTAL_ADDRESS_SQL, PROFILE_SQL, Profile, SIGNUP_STREAM_PREFIXES, SIGNUPS, SIGNUPS_ORDER,
-    Statement, Stop, emails::Footer, founders_email, invitee, recipient, signup_emails,
+    NO_POSTAL_ADDRESS, POSTAL_ADDRESS_SQL, PROFILE_SQL, Profile, SIGNUP_STREAM_PREFIXES, SIGNUPS,
+    SIGNUPS_ORDER, STOPPED, Statement, Stop, WITHHELD_SQL, WITHHOLD_SQL, emails::Footer,
+    founders_email, invitee, recipient, signup_emails,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -9,12 +10,40 @@ pub use chase_sets_projection_runner::postgres::{
     GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
-    Fact, Replay,
+    Fact, Replay, js,
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
 use chrono::{SecondsFormat, Utc};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
+use url::Url;
+
+/// The public site's setting of its own origin, and what an unset one means there.
+pub const PUBLIC_ORIGIN_ENV: &str = "CHASE_SETS_PUBLIC_ORIGIN";
+pub const DEFAULT_PUBLIC_ORIGIN: &str = "https://chasesets.com";
+
+/// `publicSiteOrigin`: the site every link leads to, or none for a setting that is no origin.
+pub fn public_origin(configured: Option<&str>) -> Option<String> {
+    let configured = js::trim(configured.unwrap_or_default()).trim_end_matches('/');
+    if configured.is_empty() {
+        return Some(DEFAULT_PUBLIC_ORIGIN.to_owned());
+    }
+    let url = Url::parse(configured).ok()?;
+    (matches!(url.scheme(), "https" | "http") && url.origin().ascii_serialization() == configured)
+        .then(|| configured.to_owned())
+}
+
+/// The group's two members. The incumbent's process does not start with a setting that is no origin; here the group
+/// stalls on it.
+fn members() -> Result<(Signups, Accounts), Error> {
+    let configured = match std::env::var(PUBLIC_ORIGIN_ENV) {
+        Ok(configured) => Some(configured),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => return Err(Error::State),
+    };
+    let origin = public_origin(configured.as_deref()).ok_or(Error::State)?;
+    Ok((Signups(origin.clone()), Accounts(origin)))
+}
 
 /// Public Presence's signups, then Identity's accounts, under the group lease:
 /// each from its own source endpoint, in that order. None means contention.
@@ -28,7 +57,7 @@ pub async fn run_group_fenced(
     owner: &str,
 ) -> Result<Option<GroupApplied>, Error> {
     postgres::run_group_fenced(
-        (Signups, Accounts),
+        members()?,
         &[public_presence, identity],
         target,
         control,
@@ -48,7 +77,7 @@ pub async fn recover_group_fenced(
     request: Request,
 ) -> Result<Option<GroupRecovered>, Error> {
     postgres::recover_group_fenced(
-        (Signups, Accounts),
+        members()?,
         &[public_presence, identity],
         target,
         control,
@@ -70,7 +99,7 @@ pub async fn retry_group_fenced(
     stream: &str,
 ) -> Result<Option<Retried>, Error> {
     postgres::retry_group_fenced(
-        (Signups, Accounts),
+        members()?,
         &[public_presence, identity],
         target,
         control,
@@ -106,8 +135,12 @@ pub const PARAMS: [Type; 15] = [
 /// The profile read's columns.
 pub const PROFILE_COLUMNS: [Type; 4] = [Type::TEXT, Type::JSONB, Type::BOOL, Type::TEXT];
 
-/// The parameter of each read, and the columns of the postal address and of the link key.
+/// The parameters of the record of a withheld email.
+pub const WITHHOLD_PARAMS: [Type; 2] = [Type::TEXT, Type::TEXT];
+
+/// The parameter of each read, and the columns of a withheld email's reason, the postal address and the link key.
 pub const READ_PARAMS: [Type; 1] = [Type::TEXT];
+pub const WITHHELD_COLUMNS: [Type; 1] = [Type::TEXT];
 pub const POSTAL_ADDRESS_COLUMNS: [Type; 1] = [Type::TEXT];
 pub const LINK_KEY_COLUMNS: [Type; 2] = [Type::TEXT, Type::BOOL];
 
@@ -151,7 +184,7 @@ fn now() -> String {
 // delivery upserts the same row, keeping a sent one's message and schedule.
 const RESET: Option<Reset> = Some(Reset::ReplayOnly);
 
-struct Signups;
+struct Signups(String);
 impl Projection for Signups {
     const REPLAY: Replay = SIGNUPS;
     const ORDER: u32 = SIGNUPS_ORDER;
@@ -161,7 +194,7 @@ impl Projection for Signups {
         let Some(recipient) = recipient(row).map_err(stopped)? else {
             return Ok(());
         };
-        let Some(footer) = read_mail(handler, &recipient.address, row).await? else {
+        let Some(footer) = read_mail(handler, &self.0, &recipient.address, row).await? else {
             return Ok(());
         };
         for statement in signup_emails(row, &recipient, &footer, &now()).map_err(stopped)? {
@@ -171,7 +204,7 @@ impl Projection for Signups {
     }
 }
 
-struct Accounts;
+struct Accounts(String);
 impl Projection for Accounts {
     const REPLAY: Replay = ACCOUNTS;
     const ORDER: u32 = ACCOUNTS_ORDER;
@@ -184,7 +217,7 @@ impl Projection for Accounts {
         let Some(profile) = read_profile(handler, &invitee.signup_id).await? else {
             return Ok(());
         };
-        let Some(footer) = read_mail(handler, &invitee.address, row).await? else {
+        let Some(footer) = read_mail(handler, &self.0, &invitee.address, row).await? else {
             return Ok(());
         };
         let statement =
@@ -195,13 +228,21 @@ impl Projection for Accounts {
 
 /// What an email to `address` ends with (`readWaitlistMail`), or none where no
 /// commercial email may go: we have no postal address, which is logged, or the
-/// address stopped these emails.
+/// address stopped these emails. That is recorded, and holds for the fact from
+/// then on.
 async fn read_mail(
     handler: &mut Handler<'_>,
+    public_origin: &str,
     address: &str,
     row: &Fact,
 ) -> Result<Option<Footer>, Error> {
     let refused = |_| Error::Database;
+    if one(handler, WITHHELD_SQL, &row.id, &WITHHELD_COLUMNS)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
     let found = one(
         handler,
         POSTAL_ADDRESS_SQL,
@@ -214,6 +255,7 @@ async fn read_mail(
         None => None,
     };
     let Some(postal_address) = postal_address else {
+        withhold(handler, &row.id, NO_POSTAL_ADDRESS).await?;
         tracing::warn!(
             event_id = %row.id,
             event_type = %row.kind,
@@ -225,10 +267,27 @@ async fn read_mail(
         .await?
         .ok_or(Error::State)?;
     let stopped: bool = choice.try_get(1).map_err(refused)?;
-    Ok((!stopped).then_some(Footer {
+    if stopped {
+        withhold(handler, &row.id, STOPPED).await?;
+        return Ok(None);
+    }
+    Ok(Some(Footer {
+        public_origin: public_origin.to_owned(),
         link_key: choice.try_get(0).map_err(refused)?,
         postal_address,
     }))
+}
+
+/// Records that the fact's email is never to be sent.
+async fn withhold(handler: &mut Handler<'_>, fact: &str, reason: &str) -> Result<(), Error> {
+    let stmt = handler.prepare(WITHHOLD_SQL).await?;
+    if stmt.params() != WITHHOLD_PARAMS {
+        return Err(Error::State);
+    }
+    handler
+        .execute(&stmt, &[&TextBind(fact), &TextBind(reason)])
+        .await
+        .map(drop)
 }
 
 /// The first row of a statement with one text parameter, unless the server infers other types.
@@ -292,6 +351,30 @@ mod tests {
         }
         for ty in [Type::JSONB, Type::NUMERIC, Type::BOOL, Type::TEXT_ARRAY] {
             assert!(!TextBind::accepts(&ty));
+        }
+    }
+
+    /// The cases of the incumbent's own test.
+    #[test]
+    fn the_public_origin_is_the_setting_or_the_public_sites_default() {
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(public_origin(unset).as_deref(), Some(DEFAULT_PUBLIC_ORIGIN));
+        }
+        for (configured, origin) in [
+            ("https://staging.chasesets.com", "https://staging.chasesets.com"),
+            (" https://staging.chasesets.com/ ", "https://staging.chasesets.com"),
+            ("http://localhost:6174", "http://localhost:6174"),
+        ] {
+            assert_eq!(public_origin(Some(configured)).as_deref(), Some(origin));
+        }
+        for refused in [
+            "staging.chasesets.com",
+            "https://staging.chasesets.com/welcome",
+            "https://staging.chasesets.com?x=1",
+            "https://user@staging.chasesets.com",
+            "ftp://staging.chasesets.com",
+        ] {
+            assert_eq!(public_origin(Some(refused)), None, "{refused}");
         }
     }
 

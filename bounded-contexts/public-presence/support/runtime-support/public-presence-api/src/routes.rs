@@ -576,19 +576,20 @@ mod tests {
         }
     }
 
-    /// A key that cannot be one is answered like any other, and 300 may be told from one address.
+    /// 300 texts that are no key may be told from one address.
     #[tokio::test]
-    async fn a_key_nobody_has_is_answered_like_one_somebody_has() {
+    async fn a_text_that_is_no_key_is_refused() {
         let handlers = handlers();
         let rule = rule(EMAILS);
-        for (wanted, status) in [("true", "on"), ("false", "off")].iter().cycle().take(300) {
-            let body = match *wanted {
-                "true" => r#"{ "key": "none", "wanted": true }"#,
-                _ => r#"{ "key": "none", "wanted": false }"#,
-            };
+        let bodies = [
+            r#"{ "key": "none", "wanted": true }"#,
+            r#"{ "key": "", "wanted": false }"#,
+        ];
+        for body in bodies.iter().cycle().take(300) {
             let call = saying(rule, EMAILS, "", body);
             let told = handlers.clone().answer(rule, call).await.unwrap();
-            assert_eq!(told, Answer::ok(json!({ "status": status })));
+            let missing = Answer::error(StatusCode::NOT_FOUND, "not_found", emails::NO_LINK);
+            assert_eq!(told, missing);
         }
         let over = handlers.answer(rule, call(rule, EMAILS, "")).await.unwrap();
         assert_eq!(over, too_many());

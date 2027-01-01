@@ -170,6 +170,7 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
             let status = match choice["key"].as_str().unwrap() {
                 "down" => StatusCode::INTERNAL_SERVER_ERROR,
                 "limited" => StatusCode::TOO_MANY_REQUESTS,
+                "nobody" | "k-1 cut" => StatusCode::NOT_FOUND,
                 _ => StatusCode::OK,
             };
             CHOICES.lock().unwrap().push((choice, client));
@@ -1396,7 +1397,7 @@ async fn the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed() {
         assert_eq!(taken()[0].0, json!({ "key": "k-1", "wanted": false }), "{kind}");
     }
 
-    // What failed can be tried again, and a link without a key leads nowhere.
+    // What failed can be tried again.
     for (key, wanted) in [("down", StatusCode::BAD_GATEWAY), ("limited", StatusCode::TOO_MANY_REQUESTS)] {
         for (more, button) in [("", "Stop waitlist emails</button>"), ("&again=1", "Send them again</button>")] {
             let (status, _, page) = site.post(&format!("/unsubscribe?key={key}{more}"), "", None).await;
@@ -1406,11 +1407,32 @@ async fn the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed() {
         }
     }
     taken();
+
+    // A link nobody has, one that was cut off and one without a key are all answered alike, with no button.
+    let main = |page: &str| {
+        let (from, to) = (page.find("<main").unwrap(), page.find("</main>").unwrap());
+        page[from..to].to_owned()
+    };
+    let (status, _, refused) = site.post("/unsubscribe?key=nobody", "", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    let refused = main(&refused);
+    assert!(refused.contains("This link doesn&#39;t work</h1>"), "{refused}");
+    assert!(refused.contains("Use the unsubscribe link in your latest email from us."), "{refused}");
+    assert!(refused.contains(r#"href="/contact""#) && !refused.contains("<form"), "{refused}");
+    for path in ["/unsubscribe?key=nobody&again=1", "/unsubscribe?key=k-1%20cut"] {
+        let (status, _, page) = site.post(path, "", None).await;
+        assert_eq!((status, main(&page)), (StatusCode::NOT_FOUND, refused.clone()), "{path}");
+    }
+    assert_eq!(taken().len(), 3);
     for path in ["/unsubscribe", "/unsubscribe?key=", "/unsubscribe?key=%20"] {
-        assert_eq!(site.get(path, None).await.0, StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(site.post(path, "", None).await.0, StatusCode::NOT_FOUND, "{path}");
+        for (status, _, page) in [site.get(path, None).await, site.post(path, "", None).await] {
+            assert_eq!((status, main(&page)), (StatusCode::NOT_FOUND, refused.clone()), "{path}");
+        }
     }
     assert_eq!(taken(), []);
+    // Opening one says nothing of it, as no key is looked up.
+    let (status, _, page) = site.get("/unsubscribe?key=nobody", None).await;
+    assert!(status == StatusCode::OK && page.contains(ask), "{page}");
 }
 
 #[tokio::test]

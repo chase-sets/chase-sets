@@ -1,4 +1,6 @@
 import { createSign, generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   createSesEmailWebhookGateway,
@@ -181,6 +183,55 @@ describe("ses email adapter", () => {
     expect(onAttempt).toHaveBeenCalledTimes(2);
     expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
     expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+  });
+
+  it.each([
+    ["an email its reader can stop", "https://example.test/unsubscribe?key=ab", 1],
+    ["any other email", undefined, 9],
+  ])("asks SES for %s %#", async (_, unsubscribeUrl, requests) => {
+    let asked = 0;
+    const server = createServer((_request, response) => {
+      asked += 1;
+      response.writeHead(500, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const gateway = createSesTransactionalEmailGateway({
+        fromEmail: "no-reply@chasesets.com",
+        // The AWS client with its own retries, as the worker makes it.
+        sendRequest: createSesSendRequest({
+          region: "us-east-2",
+          clientConfig: {
+            endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+            credentials: { accessKeyId: "test", secretAccessKey: "test" },
+          },
+        }),
+        templateRenderer: {
+          render: (message) => ({
+            ...templateRenderer.render(message),
+            ...(unsubscribeUrl ? { unsubscribeUrl } : {}),
+          }),
+        },
+      });
+      await expect(
+        gateway.sendTransactionalEmail({
+          messageType: "fixture.message",
+          criticality: "operational",
+          to: [{ email: "buyer@example.com" }],
+          subject: "News",
+          templateId: "fixture",
+          templateVersion: 1,
+          locale: "en",
+          templateData: {},
+          idempotencyKey: "fixture:1",
+          correlationId: "req_abc",
+          actor: { userId: null, accountId: null },
+        }),
+      ).rejects.toThrow();
+      expect(asked).toBe(requests);
+    } finally {
+      server.close();
+    }
   });
 
   it("parses SES SNS notification envelopes", () => {

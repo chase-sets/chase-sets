@@ -42,7 +42,13 @@ them and our postal address. The runner reads the address from the policy
 `public-presence.waitlist-emails`, and logs a warning and writes nothing while
 none is set. It then reads the recipient's row in
 `public_presence_waitlist_email_choices`, or adds it with a new link key, and
-writes nothing for an address that stopped these emails.
+writes nothing for an address that stopped these emails. Either way it records
+the fact in `public_presence_waitlist_email_withheld`, which it reads first, so
+no later replay sends what was withheld.
+
+The links lead to the public site that `CHASE_SETS_PUBLIC_ORIGIN` names, or to
+`https://chasesets.com` where it is unset, as on that site. A value that is not
+an origin stalls the group. The worker passes its own value on.
 
 A replayed or repeated fact upserts the same rows: a sent email keeps its
 message, channel payload and schedule; others take the replayed message, the
@@ -112,6 +118,7 @@ checked for agreement, and a link key for the address it belongs to), both check
 The cutover needs the census above, and the runbook's readiness fingerprint and
 handback rehearsal like any other group. The native target role needs SELECT,
 INSERT and UPDATE on `notification_outbox` and
-`public_presence_waitlist_email_choices`, USAGE on the outbox's id sequence, and
-SELECT on `public_presence_waitlist_signups` and `platform_policy_documents`, as
-the parity test grants.
+`public_presence_waitlist_email_choices`, USAGE on the outbox's id sequence,
+SELECT and INSERT on `public_presence_waitlist_email_withheld`, and SELECT on
+`public_presence_waitlist_signups` and `platform_policy_documents`, as the parity
+test grants.

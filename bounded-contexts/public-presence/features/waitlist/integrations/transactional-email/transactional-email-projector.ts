@@ -44,17 +44,18 @@ type WaitlistAdmissionProfileRow = Readonly<{
 
 type WaitlistEmailRecipient = CommercialEmailFooter & Readonly<{ email: string }>;
 
-/** Who a commercial email goes to, or null where none may go. */
+/** Who a commercial email goes to, or null where none may go, which is then so for good. */
 async function emailRecipient(
   db: PgQueryable,
+  publicOrigin: string,
   email: string,
   event: Readonly<{ id: string; type: string }>,
 ): Promise<WaitlistEmailRecipient | null> {
-  const mail = await readWaitlistMail(db, normalizeEmail(email));
+  const mail = await readWaitlistMail(db, { email: normalizeEmail(email), sourceEventId: event.id });
   if (!("withheld" in mail)) {
-    return { email, ...mail };
+    return { email, publicOrigin, ...mail };
   }
-  if (mail.withheld === "no-postal-address") {
+  if (mail.withheld === "no-postal-address" && !mail.before) {
     console.warn("A waitlist email was not queued: the policy public-presence.waitlist-emails has no postal address.", {
       eventId: event.id,
       eventType: event.type,
@@ -66,6 +67,7 @@ async function emailRecipient(
 export function buildWaitlistTransactionalEmailProjectionHandlers(
   db: PgQueryable,
   outbox: NotificationOutbox,
+  publicOrigin: string,
   projectionName = PUBLIC_PRESENCE_WAITLIST_TRANSACTIONAL_EMAIL_PROJECTION,
 ) {
   return {
@@ -77,7 +79,7 @@ export function buildWaitlistTransactionalEmailProjectionHandlers(
       outbox,
       projectionName,
       on: "public-presence.waitlist-signup.recorded",
-      recipient: (data, { event }) => (data.email ? emailRecipient(db, data.email, event) : null),
+      recipient: (data, { event }) => (data.email ? emailRecipient(db, publicOrigin, data.email, event) : null),
       template: (data, { recipient, event, correlationId }) =>
         mapWaitlistSignupRecordedToNurtureEmails({
           ...recipient,
@@ -94,7 +96,7 @@ export function buildWaitlistTransactionalEmailProjectionHandlers(
       outbox,
       projectionName,
       on: "public-presence.waitlist-signup.admitted",
-      recipient: (data, { event }) => (data.email ? emailRecipient(db, data.email, event) : null),
+      recipient: (data, { event }) => (data.email ? emailRecipient(db, publicOrigin, data.email, event) : null),
       template: (data, { recipient, event, correlationId }) => ({
         message: mapWaitlistAdmissionToTransactionalEmail({
           ...recipient,
@@ -130,7 +132,7 @@ export function buildWaitlistTransactionalEmailProjectionHandlers(
           return null;
         }
 
-        const recipient = await emailRecipient(db, data.recipientEmail, event);
+        const recipient = await emailRecipient(db, publicOrigin, data.recipientEmail, event);
         return (
           recipient && {
             ...recipient,
@@ -143,6 +145,7 @@ export function buildWaitlistTransactionalEmailProjectionHandlers(
       template: (data, { recipient, correlationId }) => ({
         message: mapFoundersWindowOpenedToAdmissionEmail({
           email: recipient.email,
+          publicOrigin: recipient.publicOrigin,
           linkKey: recipient.linkKey,
           postalAddress: recipient.postalAddress,
           signupId: recipient.signupId,

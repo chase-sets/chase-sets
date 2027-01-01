@@ -1,7 +1,6 @@
 import { createTransactionalEmailNotificationMessage, type NotificationMessage } from "@chase-sets/outbound-messaging";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 
-const PUBLIC_ORIGIN = "https://chasesets.com";
 const MARKETPLACE_ORIGIN = "https://marketplace.chasesets.com";
 
 export const WAITLIST_NURTURE_SEQUENCE = [
@@ -18,9 +17,16 @@ export type WaitlistNurtureStep = (typeof WAITLIST_NURTURE_SEQUENCE)[number]["st
  * makes is one: none only confirms what somebody just did.
  */
 export type CommercialEmailFooter = Readonly<{
+  /** The public site these emails link to (`publicSiteOrigin`), which is where the link key is known. */
+  publicOrigin: string;
   linkKey: string;
   postalAddress: string;
 }>;
+
+/** Whether a delivery of Public Presence's outbox is one of these emails, by its template. */
+export function isCommercialWaitlistTemplate(templateId: string) {
+  return templateId.startsWith("waitlist_nurture_") || templateId === "waitlist_beta_invitation";
+}
 
 export type WaitlistNurtureEmailIntentInput = CommercialEmailFooter &
   Readonly<{
@@ -43,8 +49,8 @@ export type WaitlistAdmissionEmailIntentInput = WaitlistNurtureEmailIntentInput 
   }>;
 
 /** Where an address stops these emails. The link names a key, never the address. */
-export function waitlistUnsubscribeLink(linkKey: string) {
-  return `${PUBLIC_ORIGIN}/unsubscribe?key=${linkKey}`;
+export function waitlistUnsubscribeLink({ publicOrigin, linkKey }: Omit<CommercialEmailFooter, "postalAddress">) {
+  return `${publicOrigin}/unsubscribe?key=${linkKey}`;
 }
 
 export function waitlistNurtureAvailableAt(recordedAt: string, ageDays: number) {
@@ -67,8 +73,9 @@ export function mapWaitlistNurtureEmail(
   step: Exclude<WaitlistNurtureStep, "wave-admitted">,
   input: WaitlistNurtureEmailIntentInput,
 ): NotificationMessage {
-  const referralLink = trackedReferralLink(input.signupId, step);
-  const unsubscribeLink = waitlistUnsubscribeLink(input.linkKey);
+  const trackedPublicUrl = trackedPublicUrls(input.publicOrigin);
+  const referralLink = trackedReferralLink(input.publicOrigin, input.signupId, step);
+  const unsubscribeLink = waitlistUnsubscribeLink(input);
   const welcomeLink = trackedPublicUrl(`/welcome?signup=${encodeURIComponent(input.signupId)}`, step, "welcome");
   const common = {
     messageType: `public-presence.waitlist-nurture.${step}` as const,
@@ -183,11 +190,15 @@ export function mapFoundersWindowOpenedToAdmissionEmail(input: WaitlistAdmission
       missingAsk,
       detailsLink:
         input.missingCohortFields.length > 0
-          ? trackedPublicUrl(`/welcome?signup=${encodeURIComponent(input.signupId)}`, step, "complete_wave_profile")
+          ? trackedPublicUrls(input.publicOrigin)(
+              `/welcome?signup=${encodeURIComponent(input.signupId)}`,
+              step,
+              "complete_wave_profile",
+            )
           : trackedMarketplaceUrl("/account/sell-list", step, "first_listing_walkthrough"),
       preferencesLink: trackedMarketplaceUrl("/?notifications=settings", step, "email_preferences"),
-      referralLink: trackedReferralLink(input.signupId, step),
-      unsubscribeLink: waitlistUnsubscribeLink(input.linkKey),
+      referralLink: trackedReferralLink(input.publicOrigin, input.signupId, step),
+      unsubscribeLink: waitlistUnsubscribeLink(input),
       postalAddress: input.postalAddress,
     },
     idempotencyKey: `public-presence:waitlist-nurture:${input.signupId}:${step}:${input.betaAccessStartedAt}`,
@@ -196,12 +207,12 @@ export function mapFoundersWindowOpenedToAdmissionEmail(input: WaitlistAdmission
   });
 }
 
-function trackedReferralLink(signupId: string, step: WaitlistNurtureStep) {
-  return `${PUBLIC_ORIGIN}/?ref=${encodeURIComponent(signupId)}&utm_source=referral&utm_medium=waitlist_email&utm_campaign=waitlist_nurture&utm_content=${step}`;
+function trackedReferralLink(publicOrigin: string, signupId: string, step: WaitlistNurtureStep) {
+  return `${publicOrigin}/?ref=${encodeURIComponent(signupId)}&utm_source=referral&utm_medium=waitlist_email&utm_campaign=waitlist_nurture&utm_content=${step}`;
 }
 
-function trackedPublicUrl(path: string, step: WaitlistNurtureStep, content: string) {
-  return trackedUrl(PUBLIC_ORIGIN, path, step, content);
+function trackedPublicUrls(publicOrigin: string) {
+  return (path: string, step: WaitlistNurtureStep, content: string) => trackedUrl(publicOrigin, path, step, content);
 }
 
 function trackedMarketplaceUrl(path: string, step: WaitlistNurtureStep, content: string) {
@@ -241,7 +252,7 @@ export function mapWaitlistAdmissionToTransactionalEmail(
       headline: `You are invited to beta wave ${input.waveNumber}.`,
       intro: "Create your Chase Sets account with this email to enter the beta.",
       detailsLink: `${MARKETPLACE_ORIGIN}/register`,
-      unsubscribeLink: waitlistUnsubscribeLink(input.linkKey),
+      unsubscribeLink: waitlistUnsubscribeLink(input),
       postalAddress: input.postalAddress,
     },
     idempotencyKey: `public-presence:beta-invitation:${input.signupId}`,

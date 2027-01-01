@@ -1,13 +1,18 @@
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it } from "vitest";
 import {
+  isCommercialWaitlistTemplate,
   mapFoundersWindowOpenedToAdmissionEmail,
   mapWaitlistAdmissionToTransactionalEmail,
   mapWaitlistNurtureEmail,
   mapWaitlistSignupRecordedToNurtureEmails,
 } from "./transactional-email-intents";
 
-const footer = { linkKey: "ab".repeat(32), postalAddress: "1 Example Street, Testville" };
+const footer = {
+  publicOrigin: "https://public.example.test",
+  linkKey: "ab".repeat(32),
+  postalAddress: "1 Example Street, Testville",
+};
 
 describe("waitlist nurture email intents", () => {
   it("gives every email a way to stop them that does not name its reader, and our postal address", () => {
@@ -26,9 +31,22 @@ describe("waitlist nurture email intents", () => {
       }),
     ];
     expect(messages).toHaveLength(6);
-    for (const { templateData } of messages) {
-      expect(templateData.unsubscribeLink).toBe(`https://chasesets.com/unsubscribe?key=${footer.linkKey}`);
+    for (const { templateId, templateData } of messages) {
+      expect(templateData.unsubscribeLink).toBe(`https://public.example.test/unsubscribe?key=${footer.linkKey}`);
       expect(templateData.postalAddress).toBe(footer.postalAddress);
+      expect(isCommercialWaitlistTemplate(templateId)).toBe(true);
+    }
+    expect(isCommercialWaitlistTemplate("order_confirmed")).toBe(false);
+  });
+
+  it("links to the public site it is given and to no other", () => {
+    const input = { ...footer, email: "collector@example.com", signupId: "wls_collector", correlationId: "req_123" };
+    for (const { message } of mapWaitlistSignupRecordedToNurtureEmails({
+      ...input,
+      recordedAt: "2026-07-12T12:00:00.000Z",
+    })) {
+      expect(JSON.stringify(message)).not.toContain("https://chasesets.com");
+      expect(message.templateData.referralLink).toMatch(/^https:\/\/public\.example\.test\/\?ref=wls_collector&/);
     }
   });
 

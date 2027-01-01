@@ -3,6 +3,7 @@ import type { WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 import type { WorkerContextRegistryEntry } from "@chase-sets/platform-runtime/worker";
 import type { NotificationsServices } from "../../features/notification-center/api/services";
 import type { CustomerFeedbackServices } from "@chase-sets/customer-feedback/server";
+import type { NotificationSendCheck } from "@chase-sets/outbound-messaging";
 import { createNotificationOutboxDispatcher, createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import { createPostgresWebNotificationAdapter } from "@chase-sets/web-notifications";
 
@@ -43,10 +44,14 @@ export function createNotificationDispatchRunners({
     .filter((context) => notification.outboxContextNames.has(context.contextName))
     .map((context) => {
       const webNotificationDb = notificationCenterContext?.pool ?? context.pool;
+      // A context may have the last word on what leaves its own outbox.
+      const sendCheck = (context.services as Readonly<{ notificationSendCheck?: NotificationSendCheck }> | undefined)
+        ?.notificationSendCheck;
       const dispatcher = createNotificationOutboxDispatcher({
         outbox: createPostgresNotificationOutbox({ db: context.pool }),
         preferenceResolver,
         ...(deliveryGuard ? { deliveryGuard } : {}),
+        ...(sendCheck ? { sendCheck } : {}),
         ...(deliveryOutcomeReporter ? { deliveryOutcomeReporter } : {}),
         adapters: [
           notification.emailAdapter,

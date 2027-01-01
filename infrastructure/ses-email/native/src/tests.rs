@@ -280,6 +280,23 @@ async fn only_an_email_ses_did_not_take_is_tried_again() {
     assert_eq!(Error::Unreachable.to_string(), "ses-unreachable");
 }
 
+/// Its reader may have stopped it meanwhile, so whoever sends it asks again first.
+#[tokio::test]
+async fn an_email_that_can_be_stopped_gets_one_request() {
+    let to = addresses(&["a@example.test"]);
+    let news = Email {
+        unsubscribe_url: Some("https://example.test/unsubscribe?key=ab"),
+        ..email(&to)
+    };
+    for status in ["429 Too Many Requests", "503 Service Unavailable"] {
+        // A second request would wait for an answer that never comes.
+        let (result, asked) = sent(&news, &[reply(status, "", "")]).await;
+        let code = status[..3].parse().unwrap();
+        assert_eq!(result, Err(Error::Refused(code, None)));
+        assert_eq!(asked.len(), 1);
+    }
+}
+
 #[test]
 fn a_send_ends_within_its_limit() {
     assert!(RETRY + REQUEST <= LIMIT);

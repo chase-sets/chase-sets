@@ -10,11 +10,13 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { module as publicPresenceModule } from "../index";
 import { createPublicPresenceServices } from "../support/runtime-support/services";
 import { waitlistEmailPolicy } from "../features/waitlist/domain/email-policy";
 import { waitlistUnsubscribeLink } from "../features/waitlist/integrations/transactional-email/transactional-email-intents";
+import { createWaitlistSendCheck } from "../features/waitlist/integrations/transactional-email/waitlist-send-check";
 import { buildWaitlistTransactionalEmailProjectionHandlers } from "../features/waitlist/integrations/transactional-email/transactional-email-projector";
 import { WAITLIST_EMAILS_STOPPED_LAST_ERROR } from "../features/waitlist/read-model/email-choices";
 
@@ -29,6 +31,7 @@ const context: EventStoreContext = {
   audit: { performedByUserId: "usr_operator" as UserId, forAccountId: "acc_test" as AccountId },
 };
 const ADDRESS = "1 Example Street, Testville";
+const ORIGIN = "https://public.example.test";
 
 describeDb("stopping waitlist emails", () => {
   let pools: Readonly<Record<"public-presence", PgTransactionalPool>>;
@@ -52,14 +55,19 @@ describeDb("stopping waitlist emails", () => {
   const setAddress = (postalAddress: string) =>
     pool().query(
       `INSERT INTO platform_policy_documents (document_id, policy_key, context_name, schema_summary, value, status, effective_from, effective_until, created_at, updated_at)
-       VALUES ('pol_waitlist_emails', $1, 'public-presence', '{ postalAddress }', $2::jsonb, 'active', now() - interval '1 hour', NULL, now(), now())`,
+       VALUES ('pol_waitlist_emails', $1, 'public-presence', '{ postalAddress }', $2::jsonb, 'active', now() - interval '1 hour', NULL, now(), now())
+       ON CONFLICT (document_id) DO UPDATE SET value = EXCLUDED.value`,
       [waitlistEmailPolicy.policyKey, JSON.stringify({ postalAddress })],
     );
 
   /** Applies a fact as the projection does. */
   async function apply(type: string, signupId: string, email: string) {
     const services = createPublicPresenceServices(pool());
-    const handlers = buildWaitlistTransactionalEmailProjectionHandlers(services.db, services.notificationOutbox);
+    const handlers = buildWaitlistTransactionalEmailProjectionHandlers(
+      services.db,
+      services.notificationOutbox,
+      ORIGIN,
+    );
     const at = new Date().toISOString();
     await handlers[type]!({
       id: `evt_${type}_${signupId}`,
@@ -94,8 +102,13 @@ describeDb("stopping waitlist emails", () => {
   it("queues nothing without a postal address", async () => {
     await join("wls_a", "a@example.com");
     await setAddress("  ");
+    await join("wls_b", "b@example.com");
+    // Setting it later sends nothing of before, also when the facts are applied again.
+    await setAddress(ADDRESS);
     await join("wls_a", "a@example.com");
+    await join("wls_b", "b@example.com");
     expect(await statuses("wls_a")).toEqual([]);
+    expect(await statuses("wls_b")).toEqual([]);
     expect((await pool().query("SELECT 1 FROM public_presence_waitlist_email_choices")).rows).toEqual([]);
   });
 
@@ -129,6 +142,91 @@ describeDb("stopping waitlist emails", () => {
     await admit("wls_a", "a@example.com");
     expect(await statuses("wls_a2")).toEqual([]);
     expect(await statuses("wls_a")).toEqual([{ status: "sent", last_error: null }, ended, ended, ended]);
+
+    // Nor does a replay send what was withheld once the address gets these emails again.
+    await set(key, true);
+    await join("wls_a2", " A@Example.com ");
+    await admit("wls_a", "a@example.com");
+    expect(await statuses("wls_a2")).toEqual([]);
+    expect(await statuses("wls_a")).toEqual([{ status: "sent", last_error: null }, ended, ended, ended]);
+  });
+
+  it.each([
+    ["the event and the choice", "public_presence_waitlist_email_choices"],
+    ["the choice and the end of what waits", "notification_outbox"],
+  ])("changes nothing when a press is cut off between %s", async (_, table) => {
+    await setAddress(ADDRESS);
+    await join("wls_a", "a@example.com");
+    const key = await keyOf("a@example.com");
+    const stored = async () => ({
+      events: (
+        await pool().query(
+          "SELECT event_type FROM event_store_events WHERE stream_id LIKE 'public-presence.waitlist-emails-%'",
+        )
+      ).rows,
+      choices: (await pool().query("SELECT * FROM public_presence_waitlist_email_choices")).rows,
+      statuses: await statuses("wls_a"),
+    });
+    const cutOff = async (wanted: boolean) => {
+      const before = await stored();
+      await pool().query(
+        `CREATE FUNCTION cut_off() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''cut off''; END'`,
+      );
+      await pool().query(`CREATE TRIGGER cut_off BEFORE UPDATE ON ${table} EXECUTE FUNCTION cut_off()`);
+      await expect(set(key, wanted)).rejects.toThrow("cut off");
+      await pool().query("DROP FUNCTION cut_off() CASCADE");
+      expect(await stored()).toEqual(before);
+    };
+    await cutOff(false);
+    await set(key, false);
+    await cutOff(true);
+    await set(key, true);
+    expect((await stored()).events).toHaveLength(2);
+  });
+
+  it("has the last word on a claimed email: its claim, the choice and the postal address of now", async () => {
+    await setAddress(ADDRESS);
+    await join("wls_a", "a@example.com");
+    const key = await keyOf("a@example.com");
+    const claimOwnerId = "worker_1";
+    const now = () => new Date().toISOString();
+    const [delivery] = await createPostgresNotificationOutbox({
+      db: pool(),
+    }).claimPendingNotificationDeliveries({
+      claimOwnerId,
+      limit: 1,
+      claimTtlMs: 60_000,
+      now: now(),
+    });
+    const check = (by = claimOwnerId, at = now()) =>
+      createWaitlistSendCheck(pool()).checkNotificationSend(delivery!, { claimOwnerId: by, now: at });
+    await setAddress("2 New Street");
+    const found = await check();
+    expect("send" in found && found.send.channel).toMatchObject({ templateData: { postalAddress: "2 New Street" } });
+    expect("send" in found && found.send.message.templateData).toMatchObject({ postalAddress: "2 New Street" });
+
+    await expect(check("worker_2")).resolves.toEqual({ claimLost: true });
+    await expect(check(claimOwnerId, new Date(Date.now() + 120_000).toISOString())).resolves.toEqual({
+      claimLost: true,
+    });
+    await setAddress(" ");
+    await expect(check()).resolves.toEqual({ suppressedBy: "waitlist-emails-no-postal-address" });
+    await pool().query("UPDATE public_presence_waitlist_email_choices SET stopped_at = now()");
+    await expect(check()).resolves.toEqual({ suppressedBy: "waitlist-emails-stopped" });
+    await pool().query("DELETE FROM public_presence_waitlist_email_choices");
+    await expect(check()).resolves.toEqual({ suppressedBy: "waitlist-emails-no-link" });
+
+    await pool().query(
+      "INSERT INTO public_presence_waitlist_email_choices (email, link_key, created_at) VALUES ('a@example.com', $1, now())",
+      [key],
+    );
+    await set(key, false);
+    await expect(check()).resolves.toEqual({ claimLost: true });
+  });
+
+  it("refuses a key nobody has", async () => {
+    await expect(set("ab".repeat(32), false)).resolves.toBe(false);
+    await expect(set("ab", false)).resolves.toBe(false);
   });
 
   it("sends later emails again once the same link resumes them, and none of the ended ones", async () => {
@@ -146,7 +244,7 @@ describeDb("stopping waitlist emails", () => {
     );
     expect(last.rows[0]!.status).toBe("pending");
     expect(JSON.parse(last.rows[0]!.channel_json).templateData).toMatchObject({
-      unsubscribeLink: waitlistUnsubscribeLink(key),
+      unsubscribeLink: waitlistUnsubscribeLink({ publicOrigin: ORIGIN, linkKey: key }),
       postalAddress: ADDRESS,
     });
   });
@@ -156,14 +254,14 @@ describeDb("stopping waitlist emails", () => {
     await join("wls_a", "a@example.com");
     const key = await keyOf("a@example.com");
     const client = await pool().connect();
-    let stopping: Promise<void>;
+    let stopping: Promise<boolean>;
     try {
       await client.query("BEGIN");
       const services = createPublicPresenceServices(pool());
-      const { createPostgresNotificationOutbox } = await import("@chase-sets/notification-outbox");
       const handlers = buildWaitlistTransactionalEmailProjectionHandlers(
         client,
         createPostgresNotificationOutbox({ db: client }),
+        ORIGIN,
       );
       const at = new Date().toISOString();
       await handlers["public-presence.waitlist-signup.admitted"]!({

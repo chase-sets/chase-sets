@@ -75,6 +75,8 @@ describeDb("release check signups on the waitlist", () => {
       eventStore,
       checkpointStore: {} as never,
       db: pool(),
+      publicOrigin: "https://public.example.test",
+      inTransaction: () => Promise.reject(new Error("no choice is made here")),
       policies: {
         resolvePolicy: async ({ policyKey }: { policyKey: string }) => ({
           value:

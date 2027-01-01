@@ -271,8 +271,14 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
       return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
     }
 
-    // The answer is the same for a key nobody has.
-    await services.setWaitlistEmails({ linkKey: body.key, wanted: body.wanted }, publicEventStoreContext());
+    // A key nobody has and a text that is no key are refused alike.
+    const params = { linkKey: body.key, wanted: body.wanted };
+    if (!(await services.setWaitlistEmails(params, publicEventStoreContext()))) {
+      return c.json(
+        { error: { code: "not_found", message: t("publicPresence.api.waitlist.emails.link.not.found") } },
+        404,
+      );
+    }
     return c.json({ status: body.wanted ? "on" : "off" });
   });
 

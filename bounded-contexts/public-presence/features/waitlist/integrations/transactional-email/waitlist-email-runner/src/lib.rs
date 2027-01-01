@@ -8,7 +8,7 @@
 //! emails for a recorded signup, one beta invitation for an admitted one and
 //! one founders admission email for an account whose signup is stored. None is
 //! written while we have no postal address, or for an address that stopped
-//! these emails. See the README for what it does not cover.
+//! these emails, and a fact withheld so stays withheld in a replay. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js, time};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -123,6 +123,19 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO notification_outbox (
 pub const PROFILE_SQL: &str = "SELECT role, games, has_store_link, inventory_size
            FROM public_presence_waitlist_signups
            WHERE signup_id = $1";
+
+/// The incumbent's read of why a fact's email was withheld before (`readWaitlistMail`), verbatim: no row unless it
+/// was.
+pub const WITHHELD_SQL: &str =
+    "SELECT reason FROM public_presence_waitlist_email_withheld WHERE source_event_id = $1";
+
+/// The incumbent's record that a fact's email is withheld for good, verbatim.
+pub const WITHHOLD_SQL: &str = "INSERT INTO public_presence_waitlist_email_withheld (source_event_id, reason, withheld_at)
+           VALUES ($1, $2, now())
+           ON CONFLICT (source_event_id) DO NOTHING";
+/// The reasons it records.
+pub const NO_POSTAL_ADDRESS: &str = "no-postal-address";
+pub const STOPPED: &str = "stopped";
 
 /// The incumbent's read of our postal address (`readWaitlistMail`), verbatim: no row or a null one where none is set.
 pub const POSTAL_ADDRESS_SQL: &str = "SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '') AS postal_address

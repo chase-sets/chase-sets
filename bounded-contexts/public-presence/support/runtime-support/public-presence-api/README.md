@@ -182,10 +182,10 @@ Of `/cohort-quality` and `/admit`:
 Of `/waitlist/emails`:
 
 1. The body is `{ "key", "wanted" }`: the key of the unsubscribe link in a waitlist email, and whether its address
-   wants these emails. The answer is 200 `{ "status": "off" }` or `{ "status": "on" }`, also for a key nobody has. A
-   body of another shape is 400 `validation_failed`.
-2. One event says what the address chose, in a stream of its own, and then its row does. Asking twice stores one
-   event, and a row that is behind its stream is put right by whoever asks next.
+   wants these emails. The answer is 200 `{ "status": "off" }` or `{ "status": "on" }`. A key nobody has and a text that
+   is no key are 404 `not_found` with the same words, and a body of another shape is 400 `validation_failed`.
+2. One event says what the address chose, in a stream of its own, and its row does. That and the end of what waited
+   are one transaction, so a request that is cut off has changed nothing. Asking twice stores one event.
 3. Once it is stopped, what waited for the address in `notification_outbox` is `failed` and no later news or
    invitation is queued. What was ended does not come back when the address asks for emails again.
 4. An address may ask 300 times in 10 minutes, and each host counts for itself.

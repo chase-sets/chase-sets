@@ -168,9 +168,16 @@ impl Ses {
 
     /// Sends one email, trying again only when SES could not be reached or answered
     /// that it was busy or failed. The incumbent also tries again after any other
-    /// error, which can send an email twice.
+    /// error, which can send an email twice. Its reader can stop an email with an
+    /// unsubscribe link at any time, so that one gets a single request and its sender
+    /// asks again before the next.
     pub async fn send(&self, email: &Email<'_>) -> Result<Sent, Error> {
         let body = self.body(email).to_string();
+        let most = if email.unsubscribe_url.is_some() {
+            1
+        } else {
+            ATTEMPTS
+        };
         let started = Instant::now();
         let mut attempts = 1;
         loop {
@@ -189,7 +196,7 @@ impl Ses {
                 Error::Refused(status, _) => status == 429 || status >= 500,
                 Error::NoReply | Error::Unreadable => false,
             };
-            if !again || attempts == ATTEMPTS || started.elapsed() + pause >= RETRY {
+            if !again || attempts == most || started.elapsed() + pause >= RETRY {
                 return Err(error);
             }
             tokio::time::sleep(pause).await;

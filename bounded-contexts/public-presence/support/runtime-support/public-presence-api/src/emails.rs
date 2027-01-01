@@ -5,16 +5,14 @@
 
 use crate::{
     cohort,
-    referral::TRIES,
     signup::{self, Maker},
     standing::NO_ID,
     waves,
 };
 use chase_sets_api_mounts::{Answer, Failed, rows};
-use chase_sets_event_store::{
-    Append, Expected, Pool, Session, StoreError, Type, append, column, read_stream,
-};
+use chase_sets_event_store::{Append, Expected, Pool, Session, Type, append, column, read_stream};
 use chase_sets_projection_runner::js;
+use http::StatusCode;
 use serde_json::{Value, json};
 
 pub const STOPPED: &str = "public-presence.waitlist-emails.stopped";
@@ -28,12 +26,13 @@ pub const NO_TEXT: &str = "Waitlist email policy must have a postalAddress text.
 /// `POSTAL_ADDRESS_MAX_LENGTH`
 pub const LONGEST: usize = 300;
 pub const NO_ADDRESS: &str = "Set the postal address of waitlist emails before inviting a wave.";
+pub const NO_LINK: &str = "This unsubscribe link does not work.";
 
 /// More choices than one address will ever make.
 const MOST: usize = 100_000;
 
 pub const FIND: &str = "SELECT email, stopped_at IS NOT NULL AS stopped, choice_version AS version
-           FROM public_presence_waitlist_email_choices WHERE link_key = $1";
+           FROM public_presence_waitlist_email_choices WHERE link_key = $1 FOR UPDATE";
 
 pub const CHOOSE: &str = "UPDATE public_presence_waitlist_email_choices
            SET stopped_at = CASE WHEN $2::boolean THEN NULL ELSE COALESCE(stopped_at, $3::timestamptz) END,
@@ -41,11 +40,11 @@ pub const CHOOSE: &str = "UPDATE public_presence_waitlist_email_choices
            WHERE link_key = $1 AND choice_version <= $4::bigint";
 
 pub const END: &str = "UPDATE notification_outbox AS outbox
-           SET status = 'failed', claim_owner_id = NULL, claimed_until = NULL, last_error = $3, updated_at = $4::timestamptz
+           SET status = 'failed', claim_owner_id = NULL, claimed_until = NULL, last_error = $2, updated_at = $3::timestamptz
            FROM public_presence_waitlist_email_choices AS choice
            WHERE choice.link_key = $1 AND choice.stopped_at IS NOT NULL
              AND outbox.status IN ('pending', 'sending')
-             AND outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' = $2";
+             AND outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' LIKE '%?key=' || choice.link_key";
 
 /// `isWaitlistEmailLinkKey`
 fn is_key(text: &str) -> bool {
@@ -53,11 +52,6 @@ fn is_key(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// `waitlistUnsubscribeLink`
-fn link(key: &str) -> String {
-    format!("https://chasesets.com/unsubscribe?key={key}")
 }
 
 /// `waitlistEmailsStreamId`
@@ -74,7 +68,7 @@ struct Choice {
 }
 
 impl Choice {
-    /// The row can be behind its stream when an earlier request ended between the two writes.
+    /// The events decide should the row ever be behind them, as after a restore of one without the other.
     fn after<'a>(self, events: impl IntoIterator<Item = (&'a str, i64)>) -> Self {
         let last = events.into_iter().last();
         last.filter(|(_, version)| *version > self.version)
@@ -85,84 +79,85 @@ impl Choice {
     }
 }
 
-/// `POST /waitlist/emails`, whose answer is the same for a key nobody has.
+/// `POST /waitlist/emails`. A key nobody has and a text that is no key are refused alike.
 pub async fn choose(db: &Pool, body: &Value, maker: &Maker) -> Result<Answer, Failed> {
     let (Some(key), Some(wanted)) = (body["key"].as_str(), body["wanted"].as_bool()) else {
         return Ok(cohort::refused(NO_ID));
     };
-    if is_key(key) {
-        set(db, key, wanted, maker).await?;
+    if !is_key(key) || !set(db, key, wanted, maker).await? {
+        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NO_LINK));
     }
     let status = if wanted { "on" } else { "off" };
     Ok(Answer::ok(json!({ "status": status })))
 }
 
-async fn set(db: &Pool, key: &str, wanted: bool, maker: &Maker) -> Result<(), Failed> {
+/// The event, the choice and the end of what waits are stored together or not at all. False for a key nobody has.
+async fn set(db: &Pool, key: &str, wanted: bool, maker: &Maker) -> Result<bool, Failed> {
     let mut session = db.session().await?;
-    for _ in 0..TRIES {
-        let rows = session.query(FIND, &[(&key, Type::TEXT)]).await?;
-        let Some(row) = rows.first() else {
-            return Ok(());
-        };
-        let email: String = column(row, 0)?;
-        let stored = Choice {
-            stopped: column(row, 1)?,
-            version: column(row, 2)?,
-        };
-        let stream = stream_of(&email);
-        let history = read_stream(&mut session, &stream, MOST).await?;
-        let now = stored.after(history.iter().map(|event| (&*event.kind, event.version)));
-        let mut version = now.version;
-        if now.stopped == wanted {
-            let (kind, name) = match wanted {
-                true => (RESUMED, "resumedAt"),
-                false => (STOPPED, "stoppedAt"),
-            };
-            let appending = Append {
-                stream: &stream,
-                expected: Expected::Version(version),
-                context: maker.context(),
-                events: &[signup::event(kind, json!({ name: maker.at }))],
-            };
-            // The caller is not told of the commit, which no projection follows and only a known key has.
-            match append(&mut session, appending).await {
-                Ok(_) => version += 1,
-                Err(StoreError::Conflict) => continue,
-                Err(error) => return Err(error.into()),
-            }
+    session.begin().await?;
+    match stored(&mut session, key, wanted, maker).await {
+        Ok(found) => {
+            session.commit().await?;
+            Ok(found)
         }
-        return keep(&mut session, key, wanted, version, &maker.at).await;
+        Err(error) => {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            Err(error)
+        }
     }
-    Err(Failed(
-        "a waitlist email choice could not settle beside others".into(),
-    ))
 }
 
-/// `storeWaitlistEmailChoice`. The two statements commit apart on purpose: the second sees all that was queued
-/// before the first.
-async fn keep(
+async fn stored(
     session: &mut Session,
     key: &str,
     wanted: bool,
-    version: i64,
-    at: &str,
-) -> Result<(), Failed> {
-    let (text, link) = (Type::TEXT, link(key));
+    maker: &Maker,
+) -> Result<bool, Failed> {
+    let text = Type::TEXT;
+    let rows = session.query(FIND, &[(&key, text.clone())]).await?;
+    let Some(row) = rows.first() else {
+        return Ok(false);
+    };
+    let email: String = column(row, 0)?;
+    let choice = Choice {
+        stopped: column(row, 1)?,
+        version: column(row, 2)?,
+    };
+    let stream = stream_of(&email);
+    let history = read_stream(session, &stream, MOST).await?;
+    let now = choice.after(history.iter().map(|event| (&*event.kind, event.version)));
+    let mut version = now.version;
+    if now.stopped == wanted {
+        let (kind, name) = match wanted {
+            true => (RESUMED, "resumedAt"),
+            false => (STOPPED, "stoppedAt"),
+        };
+        // The caller is not told of the commit, which no projection follows.
+        let appending = Append {
+            stream: &stream,
+            expected: Expected::Version(version),
+            context: maker.context(),
+            events: &[signup::event(kind, json!({ name: maker.at }))],
+        };
+        append(session, appending).await?;
+        version += 1;
+    }
+    let at = &maker.at;
     let chosen = [
         (&key as _, text.clone()),
         (&wanted as _, Type::BOOL),
-        (&at as _, text.clone()),
+        (at as _, text.clone()),
         (&version as _, Type::INT8),
     ];
     session.query(CHOOSE, &chosen).await?;
     let ended = [
         (&key as _, text.clone()),
-        (&link as _, text.clone()),
         (&ENDED as _, text.clone()),
-        (&at as _, text),
+        (at as _, text),
     ];
     session.query(END, &ended).await?;
-    Ok(())
+    Ok(true)
 }
 
 /// Why no invitation can be sent, which whoever lets a wave in is told: nobody has set our postal address, or
@@ -219,7 +214,6 @@ mod tests {
             ),
             stream
         );
-        assert_eq!(link("ab"), "https://chasesets.com/unsubscribe?key=ab");
     }
 
     #[test]

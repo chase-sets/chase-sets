@@ -33,11 +33,22 @@ function fixture() {
     },
   };
   const memory = createInMemoryEventStore();
+  let within = Promise.resolve();
   const services = createWaitlistRuntime({
     eventStore: memory.eventStore,
     checkpointStore: {} as never,
     db: db as never,
     policies: {} as never,
+    publicOrigin: "https://public.example.test",
+    // The row's lock lets one through at a time.
+    inTransaction: (work) => {
+      const done = within.then(() => work({ db: db as never, eventStore: memory.eventStore }));
+      within = done.then(
+        () => undefined,
+        () => undefined,
+      );
+      return done;
+    },
     now: () => new Date("2027-01-02T00:00:00.000Z"),
   });
   return {
@@ -78,7 +89,7 @@ describe("the choice to get waitlist emails", () => {
     ]);
   });
 
-  it("finishes on the next press what an interrupted one left half done", async () => {
+  it("goes by its events when the row is behind them", async () => {
     const choice = fixture();
     choice.fail(true);
     await expect(choice.set(false)).rejects.toThrow("the database is away");
@@ -90,17 +101,22 @@ describe("the choice to get waitlist emails", () => {
     expect(choice.events()).toHaveLength(1);
   });
 
-  it("changes nothing for a key nobody has, and says nothing of it", async () => {
+  it("refuses a key nobody has like a text that is no key", async () => {
     const choice = fixture();
-    await expect(choice.set(false, "cd".repeat(32))).resolves.toBeUndefined();
-    await expect(choice.set(false, EMAIL)).resolves.toBeUndefined();
+    await expect(choice.set(false, "cd".repeat(32))).resolves.toBe(false);
+    await expect(choice.set(false, KEY.slice(1))).resolves.toBe(false);
+    await expect(choice.set(false, EMAIL)).resolves.toBe(false);
     expect(choice.events()).toEqual([]);
     expect(choice.sent).toHaveLength(1);
   });
 
   it("settles two presses at once as one", async () => {
     const choice = fixture();
-    await Promise.all([choice.set(false), choice.set(false), choice.set(false)]);
+    await expect(Promise.all([choice.set(false), choice.set(false), choice.set(false)])).resolves.toEqual([
+      true,
+      true,
+      true,
+    ]);
     expect(choice.events()).toHaveLength(1);
     expect(choice.row).toMatchObject({ stopped: true, version: 1 });
   });
@@ -126,6 +142,8 @@ describe("inviting a wave without a postal address", () => {
             : { value: { postalAddress: "" }, documentId: null };
         },
       } as unknown as PolicyRuntime,
+      publicOrigin: "https://public.example.test",
+      inTransaction: () => Promise.reject(new Error("no choice is made here")),
       now: () => new Date("2027-01-02T00:00:00.000Z"),
     });
     await expect(

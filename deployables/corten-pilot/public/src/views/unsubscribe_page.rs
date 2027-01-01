@@ -1,4 +1,4 @@
-//! The page of the unsubscribe link: what it does or did, and one button.
+//! The page of the unsubscribe link: what it does or did, and one button, or that the link does not work.
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
@@ -6,7 +6,11 @@ use platform::{
     heading::ReadingTitle,
 };
 
-use crate::{app::url::files::Unsubscribe, text::Pilot, unsubscribe::Said};
+use crate::{
+    app::url::{contact::Contact, files::Unsubscribe},
+    text::Pilot,
+    unsubscribe::Said,
+};
 
 #[component(css = crate::views::welcome_page::WelcomePage)]
 pub fn UnsubscribePage(p: Pilot, said: Said, stop: Unsubscribe, resume: Unsubscribe) -> impl Render {
@@ -15,6 +19,7 @@ pub fn UnsubscribePage(p: Pilot, said: Said, stop: Unsubscribe, resume: Unsubscr
         Said::Failed { wanted: true, .. } => (p.unsubscribe_again(), p.unsubscribe_again_about()),
         Said::Stopped => (p.unsubscribe_stopped(), p.unsubscribe_stopped_about()),
         Said::Resumed => (p.unsubscribe_resumed(), p.unsubscribe_resumed_about()),
+        Said::Unknown => (p.unsubscribe_unknown(), p.unsubscribe_unknown_about()),
     };
     let failed = match said {
         Said::Failed { limited: true, .. } => Some(p.unsubscribe_limited()),
@@ -26,7 +31,9 @@ pub fn UnsubscribePage(p: Pilot, said: Said, stop: Unsubscribe, resume: Unsubscr
             <header class={Header}>
                 <h1 class={ReadingTitle {}}>{title}</h1>
                 <p class={Muted}>{text}</p>
-                <p class={Muted}>{p.unsubscribe_keeps()}</p>
+                if said != Said::Unknown {
+                    <p class={Muted}>{p.unsubscribe_keeps()}</p>
+                }
             </header>
             if let Some(failed) = failed {
                 <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>{failed}</div>
@@ -46,6 +53,11 @@ pub fn UnsubscribePage(p: Pilot, said: Said, stop: Unsubscribe, resume: Unsubscr
                     <form method="post" action={stop}>
                         <button class={outline()} type="submit">{p.unsubscribe_stop()}</button>
                     </form>
+                }
+                Said::Unknown => {
+                    <p>
+                        <a class={outline()} href={Contact}>{p.unsubscribe_contact()}</a>
+                    </p>
                 }
             }
         </div>

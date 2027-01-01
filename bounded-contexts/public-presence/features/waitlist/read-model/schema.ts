@@ -73,6 +73,16 @@ CREATE TABLE IF NOT EXISTS public_presence_waitlist_email_choices (
   created_at timestamptz NOT NULL
 );
 
+-- The facts whose commercial waitlist email was withheld, because the address had
+-- stopped these emails or we had no postal address. Each stays withheld: a replay
+-- after the address resumed or ours was set sends nothing for it. Not a
+-- projection either.
+CREATE TABLE IF NOT EXISTS public_presence_waitlist_email_withheld (
+  source_event_id text PRIMARY KEY,
+  reason text NOT NULL CHECK (reason IN ('no-postal-address', 'stopped')),
+  withheld_at timestamptz NOT NULL
+);
+
 -- No index on referred_by_signup_id yet: prelaunch waitlist volume is small
 -- enough that the admin ranking query and referral-summary count scan the
 -- table directly. Add CREATE INDEX CONCURRENTLY through the schemaMigrations

@@ -128,7 +128,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             CHOICES,
-            "/** The address an unsubscribe link belongs to,",
+            "/**\n * The address an unsubscribe link belongs to,",
             "",
             0xe592_e162_54a8_b732,
         ),
@@ -898,6 +898,7 @@ fn a_caller_reads_the_same_words() {
     assert_eq!(routes::TOO_MANY, word("rate.limited"));
     assert_eq!(standing::NO_ID, word("request.failed"));
     assert_eq!(standing::NOT_FOUND, word("waitlist.signup.not.found"));
+    assert_eq!(emails::NO_LINK, word("waitlist.emails.link.not.found"));
     assert_eq!(promo::NOT_FOUND, word("promoBar.notFound"));
 }
 

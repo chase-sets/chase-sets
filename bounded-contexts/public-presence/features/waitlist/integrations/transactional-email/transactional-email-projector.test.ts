@@ -7,20 +7,32 @@ async function projectWaitlistEventToTransactionalEmail(
   outbox: Parameters<typeof buildWaitlistTransactionalEmailProjectionHandlers>[1],
   event: never,
 ) {
-  const handlers = buildWaitlistTransactionalEmailProjectionHandlers(db, outbox);
+  const handlers = buildWaitlistTransactionalEmailProjectionHandlers(db, outbox, "https://public.example.test");
   await handlers[(event as { type: string }).type]?.(event);
 }
 
 const KEY = "ab".repeat(32);
 
-/** Answers the reads before an email: our postal address, the address's choice, and the invited signup. */
+/**
+ * Answers the reads before an email: whether its fact was withheld before, our postal address, the address's
+ * choice, and the invited signup.
+ */
 function mailDb({
   postalAddress = "1 Example Street, Testville" as string | null,
   stopped = false,
   signup = undefined as Record<string, unknown> | undefined,
 } = {}) {
+  const withheld = new Map<unknown, unknown>();
   return {
-    query: vi.fn(async (sql: string) => {
+    withheld,
+    query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+      if (sql.startsWith("SELECT reason")) {
+        return { rows: withheld.has(values[0]) ? [{ reason: withheld.get(values[0]) }] : [] };
+      }
+      if (sql.startsWith("INSERT INTO public_presence_waitlist_email_withheld")) {
+        withheld.set(values[0], values[1]);
+        return { rows: [] };
+      }
       if (sql.includes("platform_policy_documents")) return { rows: [{ postal_address: postalAddress }] };
       if (sql.includes("email_choices")) return { rows: [{ link_key: KEY, stopped }] };
       return { rows: signup ? [signup] : [] };
@@ -30,9 +42,9 @@ function mailDb({
 
 describe("waitlist transactional email projector", () => {
   it.each([
-    ["the address stopped them", { stopped: true }, 0],
-    ["no postal address is set", { postalAddress: null }, 1],
-  ])("queues no news and no invitation when %s", async (_, answers, warnings) => {
+    ["the address stopped them", { stopped: true }, 0, "stopped"],
+    ["no postal address is set", { postalAddress: null }, 1, "no-postal-address"],
+  ])("queues no news and no invitation, then or in a replay, when %s", async (_, answers, warnings, reason) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const signup = { role: "buy", games: [], has_store_link: false, inventory_size: null };
     try {
@@ -59,6 +71,14 @@ describe("waitlist transactional email projector", () => {
         expect(outbox.enqueueNotification).not.toHaveBeenCalled();
         expect(warn).toHaveBeenCalledTimes(warnings);
         expect(JSON.stringify(warn.mock.calls)).not.toContain("c@example.com");
+        expect([...db.withheld]).toEqual([["evt_default", reason]]);
+
+        // The address is set and the person gets these emails again before the same fact is applied once more.
+        const later = mailDb({ signup });
+        later.withheld.set("evt_default", reason);
+        await projectWaitlistEventToTransactionalEmail(later as never, outbox, transportEvent(event) as never);
+        expect(outbox.enqueueNotification).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledTimes(warnings);
       }
     } finally {
       warn.mockRestore();
@@ -117,7 +137,7 @@ describe("waitlist transactional email projector", () => {
       }) as never,
     );
 
-    expect(db.query).toHaveBeenCalledTimes(3);
+    expect(db.query).toHaveBeenCalledTimes(4);
     expect(outbox.enqueueNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         availableAt: "2026-07-31T12:00:00.000Z",

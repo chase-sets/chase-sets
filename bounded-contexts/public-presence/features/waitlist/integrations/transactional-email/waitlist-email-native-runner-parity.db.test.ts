@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   composeModuleSchemaSql,
   createProjectionAwarePool,
@@ -33,6 +33,8 @@ import { module as publicPresence } from "../../../../index";
 import { stableWaitlistSignupId } from "../../domain/common";
 
 const name = "waitlist_email_runner_parity";
+// The setting both sides read of the public site their links lead to.
+const ORIGIN = "https://public.example.test";
 const projection = "public-presence-waitlist-transactional-email-projection";
 const keys = [projection + ":public-presence:v1", projection + ":identity:v1"] as const;
 const leaseName = "projection-group:public-presence." + projection;
@@ -164,6 +166,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // reads the postal address and the invited signup; recovery truncates nothing.
   // The reset clears both subscriptions' ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON notification_outbox,public_presence_waitlist_email_choices TO waitlist_email_target_writer;
+        GRANT SELECT,INSERT ON public_presence_waitlist_email_withheld TO waitlist_email_target_writer;
         GRANT USAGE ON notification_outbox_outbox_id_seq TO waitlist_email_target_writer;
         GRANT SELECT ON public_presence_waitlist_signups,platform_policy_documents TO waitlist_email_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO waitlist_email_target_writer;
@@ -256,6 +259,14 @@ async function rows(db: PgQueryable) {
     }),
   );
 }
+async function withheld(db: PgQueryable) {
+  return (
+    await db.query<{ source_event_id: string; reason: string; recent: boolean }>(
+      `SELECT source_event_id,reason,withheld_at > now() - interval '10 minutes' AS recent
+        FROM public_presence_waitlist_email_withheld ORDER BY source_event_id`,
+    )
+  ).rows;
+}
 async function ledger(db: PgQueryable) {
   return (
     await db.query(
@@ -288,7 +299,7 @@ async function generation(db: PgQueryable) {
   ).rows[0];
 }
 
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string; origin?: string };
 
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
@@ -313,9 +324,14 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const probe = async (input: ProbeInput = {}) => {
+      const probe = async ({ origin = ORIGIN, ...input }: ProbeInput = {}) => {
         const proc = spawn(config.binary, [], {
-          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+          env: {
+            GITHUB_ACTIONS: "true",
+            RUNNER_TEMP: dir,
+            SystemRoot: process.env.SystemRoot,
+            CHASE_SETS_PUBLIC_ORIGIN: origin,
+          },
           stdio: ["pipe", "pipe", "ignore"],
           timeout: 55_000,
           windowsHide: true,
@@ -355,6 +371,8 @@ it.skipIf(!config)(
   "replays stored waitlist signups and founders windows natively into the outbox with the incumbent's emails, checkpoints, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing waitlist email fixture");
+    vi.stubEnv("CHASE_SETS_PUBLIC_ORIGIN", ORIGIN);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
@@ -423,6 +441,7 @@ it.skipIf(!config)(
         const [n, i] = [await rows(native), await rows(inc)];
         expect(n.every((r) => r.stamped)).toBe(true);
         expect(n).toEqual(i);
+        expect(await withheld(native)).toEqual(await withheld(inc));
         expect((await checkpoints(native)).map((c) => [c.checkpoint_key, c.pos])).toEqual(
           (await checkpoints(inc)).map((c) => [c.checkpoint_key, c.pos]),
         );
@@ -469,6 +488,7 @@ it.skipIf(!config)(
 
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
+        note("bad-origin", await probe({ origin: ORIGIN + "/welcome" }));
         await ts();
         await parity();
 
@@ -542,6 +562,9 @@ it.skipIf(!config)(
         const welcome = await email(nurture("wls_a1", "welcome"));
         expect(welcome.next).toBe("2026-12-01 10:00:00+00");
         expect(welcome.message).toMatchObject({ channels: [{ to: [{ email: "second@x.test" }] }] });
+        expect(welcome.message.templateData.unsubscribeLink).toMatch(
+          /^https:\/\/public\.example\.test\/unsubscribe\?key=second@x\.test$/u,
+        );
         expect((await email(nurture("7", "wave-approaching"))).next).toBe("2027-01-04 04:30:00.5+00");
         note(
           "a-waves",
@@ -637,6 +660,53 @@ it.skipIf(!config)(
         await parity();
         note("g-after", await probe());
         console.info("g: an operator rebuild replays both subscriptions");
+
+        // What was withheld stays so: one address had stopped these emails and
+        // gets them again, and we had no postal address and have one now. A
+        // rebuild replays both facts and writes an email for neither.
+        const everywhere = async (sql: string, values: unknown[] = []) => {
+          for (const db of [native, inc]) await db.query(sql, values);
+        };
+        await everywhere("UPDATE platform_policy_documents SET value='{}'");
+        await recorded("n1", { signupId: "wls_n1", email: "n1@x.test", recordedAt: at });
+        await opened("n2", {
+          ...window,
+          betaAccessStartedAt: "2026-12-06T00:00:00.000Z",
+          recipientEmail: "buy@x.test",
+        });
+        note("n", await probe());
+        warn.mockClear();
+        await ts();
+        expect(warn).toHaveBeenCalledTimes(2);
+        await parity();
+        note(
+          "n-withheld",
+          (await withheld(native))
+            .map(({ reason }) => reason)
+            .sort()
+            .join(),
+        );
+        const before = (await rows(native)).length;
+        await everywhere("UPDATE platform_policy_documents SET value=$1::jsonb", [
+          JSON.stringify({ postalAddress: "1 Example Street, Testville" }),
+        ]);
+        await everywhere(
+          "UPDATE public_presence_waitlist_email_choices SET stopped_at=NULL WHERE email='stopped@x.test'",
+        );
+        note("n-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
+        await leased(otherControl, "waitlist-email-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, sources), ctx),
+        );
+        expect(warn).toHaveBeenCalledTimes(2);
+        await parity();
+        expect(await rows(native)).toHaveLength(before);
+        // A new fact of the address that gets them again is written.
+        await admitted("n3", { signupId: "wls_n3", email: "stopped@x.test", waveNumber: 1 });
+        note("n-after", await probe());
+        await ts();
+        await parity();
+        expect(await rows(native)).toHaveLength(before + 1);
+        console.info("n: a withheld fact stays withheld in a replay");
 
         // Facts whose handler throws quarantine their account streams while
         // others keep moving: a recipient that is not a string or not an
@@ -781,6 +851,7 @@ it.skipIf(!config)(
       // accounts; account positions start at 1001. A refused page is a stall.
       expect(receipts).toEqual([
         "empty=applied 0:0:0 0:0:0",
+        "bad-origin=pass refused",
         "a=applied 23:21:0 1011:9:0",
         "a-deliveries=37",
         "a-waves=Your Chase Sets beta wave 2 invite|Your Chase Sets beta wave 7 invite|Your Chase Sets beta wave 0 invite|Your Chase Sets beta wave 0 invite|Your Chase Sets beta wave 1 invite|Your Chase Sets beta wave 1.5 invite|Your Chase Sets beta wave NaN invite",
@@ -840,6 +911,8 @@ it.skipIf(!config)(
       ]);
     } finally {
       await closeMultiContextTestPools(pools);
+      warn.mockRestore();
+      vi.unstubAllEnvs();
     }
   },
   600_000,

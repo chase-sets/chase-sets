@@ -190,8 +190,8 @@ pub trait Presence {
     /// A signup's referrals and place in line. Its limiter keys on the visitor's address too.
     async fn referrals(&self, signup: &str, client: Option<&str>) -> Result<Referrals, ApiError>;
     async fn save_cohort(&self, signup: &str, cohort: &Cohort<'_>, client: Option<&str>) -> Result<(), ApiError>;
-    /// Stops or resumes the waitlist's emails to the address the link's key belongs to. The answer is
-    /// the same for a key nobody has.
+    /// Stops or resumes the waitlist's emails to the address the link's key belongs to. 404 for a key
+    /// nobody has and for a text that is no key.
     async fn set_waitlist_emails(&self, key: &str, wanted: bool, client: Option<&str>) -> Result<(), ApiError>;
 }
 
