@@ -786,6 +786,9 @@
       "@chase-sets/platform-runtime/web-server": [
         "./infrastructure/platform-runtime/web-server.ts"
       ],
+      "@chase-sets/platform-runtime/work-signal-composite": [
+        "./infrastructure/platform-runtime/work-signal-composite.ts"
+      ],
       "@chase-sets/platform-runtime/work-signal-store": [
         "./infrastructure/platform-runtime/work-signal-store.ts"
       ],
