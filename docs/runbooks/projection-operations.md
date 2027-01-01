@@ -243,7 +243,7 @@ With the schedule, `WORKER_NATIVE_WAKE=native` (`off` by default; no environment
 
 1. `/internal/workers/status` reports `"wakes": "told"` in `nativeScheduler`.
 2. The log has `projection-wake-relay.fan_out.scheduled` for events that only scheduled groups take, and `projection-wake-relay.fan_out.succeeded` for the others. Fewer rows in `platform_projection_wake_intents`, and fewer samples in the panels that count them, are expected.
-3. The median and the 90th percentile of `chase_sets_projection_event_to_turn_ms` with `wake="told"` are not above those with `wake="stored"` from before.
+3. The median and the 90th percentile of `chase_sets_projection_event_to_turn_ms` with `wake="told"` are not above those with `wake="stored"` from before. Compare hours of similar load in which one worker ran: a turn that another worker had is counted up to a second late. An event that took five minutes or more is in neither figure, so look at the schedule's waited time as well.
 4. After a `native-schedule.lost` the relay logs a catch-up with the reason `schedule-ended` for each source.
 
 To take it back, set it to `off` or remove it. The relay stores every wake again from the worker's start, and no event is missed: the schedule finds by itself those that no wake was stored for. If the new worker's schedule is down just then, they wait until it looks again or the next event comes, because a relay without the setting does not know of them.

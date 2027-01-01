@@ -106,11 +106,12 @@ export function createScheduledWakes(
     stopped: () => {
       state = "stopped";
     },
-    observed: (status: ContextProjectionGroupStatus) => {
+    /** `isAsked`: after a pass that this worker asked for, which need not have read every row again. */
+    observed: (status: ContextProjectionGroupStatus, isAsked = false) => {
       for (const { checkpointKey, lastGlobalPosition } of status.subscriptions) {
         const position = BigInt(lastGlobalPosition);
         const before = reached.get(checkpointKey);
-        if (before?.position === position) continue;
+        if (before && (before.position === position || (isAsked && before.position > position))) continue;
         const at = clock();
         reached.set(checkpointKey, { position, at });
         const open = expected.get(checkpointKey);

@@ -1689,6 +1689,25 @@ async fn a_change_in_a_groups_health_is_told_without_a_pass() {
     .await;
 }
 
+#[test]
+fn a_group_with_a_checkpoint_behind_what_was_told_has_not_gone_on() {
+    let mut stored = active(6);
+    let other = stored.members[0].clone();
+    stored.members.push(other);
+    let went_on = |told: [Option<i64>; 2]| {
+        let track = Track {
+            told_to: told.to_vec(),
+            ..Track::default()
+        };
+        track.went_on(&stored)
+    };
+    assert!(went_on([Some(5), Some(6)]));
+    assert!(went_on([None, Some(5)]));
+    assert!(!went_on([Some(6), Some(6)]));
+    assert!(!went_on([Some(5), Some(7)]));
+    assert!(!Track::default().went_on(&stored));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_checkpoint_that_another_worker_moved_is_told_once() {
     let world = World::new();

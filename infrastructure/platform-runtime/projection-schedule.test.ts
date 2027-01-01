@@ -422,6 +422,11 @@ describe("the schedule", () => {
     vi.spyOn(one.group, "getStatus").mockReturnValue(passed as never);
     release!();
     expect(onEventToTurn.mock.calls.slice(1)).toEqual([[{ wake: "told", durationMs: 30 }]]);
+    // One that failed before it read them says nothing newer, and takes nothing back.
+    vi.spyOn(one.group, "getStatus").mockReturnValue(told as never);
+    (await schedule.hold("one")(new AbortController().signal))!();
+    schedule.wakes.expect("p:catalog:v1", "9", new Date(Date.now()).toISOString());
+    expect(onEventToTurn.mock.calls.length).toBe(3);
 
     ignore();
     connections.at(-1)!.end();

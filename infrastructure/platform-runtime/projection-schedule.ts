@@ -367,9 +367,9 @@ export function createNativeProjectionSchedule(
           return (
             release &&
             (() => {
-              // Whatever this worker asked for has read the group's rows back by now.
+              // The schedule does not tell of a pass that this worker asked for before its next look.
               const group = groups.get(name);
-              if (group) tell(() => wakes.observed(group.dispatch.group.getStatus()));
+              if (group) tell(() => wakes.observed(group.dispatch.group.getStatus(), true));
               release();
             })
           );
