@@ -525,7 +525,7 @@ const periodUnknown =
       expect((await batch(batchId)).status).toBe("running");
     });
 
-    it.each(["started again", "taken over"])(
+    it.each(["started again", "taken over", "taken over after its worker died"])(
       "starts no second import for a worker that stalled when its set was %s",
       async (how) => {
         const batchId = await confirm(["op1"], 9);
@@ -540,7 +540,7 @@ const periodUnknown =
           const taken = (await repository.claimNext({ claimOwnerId: "next", claimTtlMs: 30_000 }))!;
           expect(taken.attemptCount).toBe(claim.attemptCount);
           const run = await start(taken);
-          await repository.recordRunning({ claim: taken, syncRunId: run.syncRunId });
+          if (how === "taken over") await repository.recordRunning({ claim: taken, syncRunId: run.syncRunId });
         }
         expect(await imports()).toEqual(["scrydex"]);
         // The import asked and failed, and its run ended, before the batch looked at it again.
@@ -551,6 +551,17 @@ const periodUnknown =
         const late = await start(claim);
         expect(late.childJobs.map((child) => child.errorMessage)).toEqual(["This batch no longer imports the set."]);
         expect(await imports()).toEqual(["scrydex"]);
+
+        const before = (await batch(batchId)).units[0]!;
+        expect(before.syncRunId).not.toBe(late.syncRunId);
+        await repository.recordRunning({ claim, syncRunId: late.syncRunId });
+        for (const syncRunId of [late.syncRunId, null])
+          await repository.recordTerminal({ claim: { ...claim, syncRunId }, state: "failed", errorMessage: "late" });
+        expect((await batch(batchId)).units[0]).toMatchObject({
+          state: "running",
+          errorMessage: null,
+          syncRunId: before.syncRunId,
+        });
       },
     );
 

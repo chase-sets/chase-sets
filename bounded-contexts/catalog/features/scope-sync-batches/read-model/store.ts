@@ -410,7 +410,8 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
       `UPDATE catalog_scope_sync_batch_units
        SET sync_run_id = $3, claim_owner_id = NULL, claimed_until = NULL, updated_at = now()
        WHERE batch_id = $1 AND scope_record_id = $2 AND state = 'running'
-         AND attempt_count = coalesce($4::integer, attempt_count)`,
+         AND attempt_count = coalesce($4::integer, attempt_count)
+         AND coalesce(sync_run_id, $3) = $3`,
       [input.claim.batchId, input.claim.scopeRecordId, input.syncRunId, input.claim.attemptCount ?? null],
     );
   }
@@ -427,6 +428,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
            completed_at = now(), updated_at = now()
        WHERE batch_id = $1 AND scope_record_id = $2 AND state = 'running'
          AND attempt_count = coalesce($5::integer, attempt_count)
+         AND (sync_run_id IS NULL OR sync_run_id = $6)
        RETURNING scope_record_id`,
       [
         input.claim.batchId,
@@ -434,9 +436,10 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
         input.state,
         input.errorMessage,
         input.claim.attemptCount ?? null,
+        input.claim.syncRunId,
       ],
     );
-    // A set that was cancelled or started again meanwhile is no longer this claim's to end.
+    // A set that was cancelled, started again or linked to another run meanwhile is no longer this claim's to end.
     if (ended.rows.length > 0) await refreshBatchStatus(input.claim.batchId);
   }
 

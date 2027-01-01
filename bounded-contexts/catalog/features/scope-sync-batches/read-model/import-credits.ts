@@ -5,6 +5,8 @@ import { lockCountHeadroom, type CountStore } from "./count-store";
 /** The import's place in its batch. `attempt` is the claim it starts for; `syncRunId` is the run that starts it. */
 type BatchImport = Readonly<{ batchId: string; scopeRecordId: string; attempt?: number; syncRunId: string }>;
 
+const notImporting = "This batch no longer imports the set.";
+
 type PlannedUnit = Readonly<{ unitKey: string; estimate: { estimatedRequestCount: number | null } }>;
 
 /**
@@ -84,7 +86,7 @@ export function storeBatchImport<T>(
   return withPgTransaction(pool, async (tx) => {
     await lockCountHeadroom(tx, counts.slot);
     const batch = await readBatch(tx, input);
-    if (!batch.isImporting) throw new Error("This batch no longer imports the set.");
+    if (!batch.isImporting) throw new Error(notImporting);
     const month = await counts.importCredits(tx);
     const { rows } = await tx.query<{ own: string; open: string; own_unknown: string; open_unknown: string }>(
       importsSql,
@@ -104,6 +106,15 @@ export function storeBatchImport<T>(
       left: month === null || open === null ? null : month.left + batch.limit - open,
     });
     if (refusal) throw new Error(refusal);
+    // Linked with the import it pays for, so whoever takes the set over follows this run and starts no other.
+    const linked = await tx.query(
+      `UPDATE catalog_scope_sync_batch_units SET sync_run_id = $3, updated_at = now()
+       WHERE batch_id = $1 AND scope_record_id = $2 AND state = 'running'
+         AND attempt_count = coalesce($4::integer, attempt_count) AND coalesce(sync_run_id, $3) = $3
+       RETURNING scope_record_id`,
+      [input.batchId, input.scopeRecordId, input.syncRunId, input.attempt ?? null],
+    );
+    if (linked.rows.length === 0) throw new Error(notImporting);
     return store(tx);
   });
 }
