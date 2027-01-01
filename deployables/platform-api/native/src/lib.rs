@@ -15,6 +15,7 @@ mod local_files;
 mod native;
 mod observe;
 pub mod ownership;
+pub mod policy_console;
 mod realtime;
 pub mod relay;
 pub mod schema_look;
@@ -60,6 +61,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_platform_control_api::CONTEXT,
     &chase_sets_platform_control_api::health::CONTEXT,
     &chase_sets_platform_operations_api::CONTEXT,
+    &policy_console::CONTEXT,
     &chase_sets_pricing_api::CONTEXT,
     &chase_sets_public_presence_api::CONTEXT,
     &realtime::CONTEXT,

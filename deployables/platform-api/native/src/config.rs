@@ -25,6 +25,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
+use chase_sets_platform_operations_api::policy_console::NAME as POLICY_CONSOLE;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_seller_desk_api::NAME as SELLER_DESK;
 use chase_sets_stripe::{
@@ -112,7 +113,7 @@ pub(crate) fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 12] = [
+const NO_DATABASE: [&str; 13] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -121,6 +122,7 @@ const NO_DATABASE: [&str; 12] = [
     CATALOG_PROVIDERS,
     chase_sets_channels_api::connector::NAME,
     OPERATOR_SESSION,
+    POLICY_CONSOLE,
     SELLER_DESK,
     local_files::NAME,
     realtime::NAME,
@@ -991,9 +993,36 @@ mod tests {
                 (CATALOG_PROVIDERS, "catalog"),
                 (chase_sets_channels_api::connector::NAME, "channels"),
                 (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
+                (POLICY_CONSOLE, PLATFORM_OPERATIONS),
                 (SELLER_DESK, "marketplace"),
             ]
         );
+    }
+
+    #[test]
+    fn the_policy_console_needs_the_database_of_every_context_with_policies() {
+        let owners = crate::policy_console::CONTEXT.reads;
+        let config = |without: Option<&str>| {
+            let asked = |setting: &str| {
+                let own = |context: &&str| database_setting(context) == setting;
+                let told = match setting {
+                    CONTEXTS => POLICY_CONSOLE,
+                    "DATABASE_URL" => return None,
+                    _ if without.is_some_and(|context| own(&context)) => return None,
+                    _ if owners.iter().any(own) => "postgresql://api@own:5432/one",
+                    "DATABASE_URL_AUTH" => "postgresql://api@own:5432/one",
+                    _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+                };
+                Some(told.to_owned())
+            };
+            Config::from(asked, crate::CONTEXTS)
+        };
+        // With Auth's.
+        let urls = config(None).unwrap().databases.urls;
+        assert_eq!(urls.len(), owners.len() + 1);
+        for context in owners {
+            assert!(config(Some(context)).is_err(), "{context}");
+        }
     }
 
     #[test]

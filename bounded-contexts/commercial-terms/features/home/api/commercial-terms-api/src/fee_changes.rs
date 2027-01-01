@@ -5,7 +5,9 @@ use crate::{NAME, body};
 use chase_sets_api_mounts::Answer;
 use chase_sets_commercial_terms_public_fee_windows::{DecodeError, Policy};
 use chase_sets_event_store::Pool;
-use chase_sets_policy_documents::{Change, Definition, Maker, Stop, body::Fields};
+use chase_sets_policy_documents::{
+    Change, Definition, Maker, SOURCE, Stop, body::Fields, governed::Governed,
+};
 use serde_json::{Map, Number, Value, json};
 
 const ANY: &str = "any";
@@ -85,11 +87,34 @@ fn value(policy: Policy, body: Fields<'_>) -> Result<Value, Stop> {
             })?,
         })
     };
-    policy.decode(given).map_err(|error| match error {
+    judged(policy, given)
+}
+
+fn judged(policy: Policy, value: Value) -> Result<Value, Stop> {
+    policy.decode(value).map_err(|error| match error {
         DecodeError::Domain(message) => Stop::Refused(message.into_owned()),
         error => Stop::Refused(error.to_string()),
     })
 }
+
+/// The fees as an operator sets them at the policy console.
+pub static GOVERNED: &[Governed] = &[
+    Governed {
+        key: Policy::Marketplace.key(),
+        source: SOURCE,
+        decode: |value| judged(Policy::Marketplace, value.clone()),
+    },
+    Governed {
+        key: Policy::Checkout.key(),
+        source: SOURCE,
+        decode: |value| judged(Policy::Checkout, value.clone()),
+    },
+    Governed {
+        key: Policy::Authenticity.key(),
+        source: SOURCE,
+        decode: |value| judged(Policy::Authenticity, value.clone()),
+    },
+];
 
 /// `POST` of a fee without an id, and `PUT` of the document that has one.
 pub async fn change(
@@ -107,7 +132,7 @@ pub async fn change(
         context: NAME,
         key: policy.key(),
         schema: schema(policy),
-        source: chase_sets_policy_documents::SOURCE,
+        source: SOURCE,
     };
     let change = Change {
         is_active,

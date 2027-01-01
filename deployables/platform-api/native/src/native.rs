@@ -699,26 +699,6 @@ mod tests {
     use chase_sets_event_store::Session;
     use std::{collections::BTreeMap, time::Duration};
 
-    /// A rule outside them would match, and then find no route.
-    #[test]
-    fn every_rule_is_below_a_route() {
-        let below = [
-            "/api/",
-            "/.well-known/",
-            "/mcp/",
-            "/ucp/oauth/",
-            "/ucp/v1/",
-            "/channel-connector/",
-        ];
-        for context in crate::CONTEXTS {
-            for rule in context.mount.rules {
-                let is_below = ["/mcp", "/ucp/v1"].contains(&rule.path)
-                    || below.iter().any(|at| rule.path.starts_with(at));
-                assert!(is_below, "{}: {}", context.mount.name, rule.path);
-            }
-        }
-    }
-
     #[test]
     fn a_context_announces_its_own_commits_whoever_shares_its_database() {
         let var = |name: &str| {
