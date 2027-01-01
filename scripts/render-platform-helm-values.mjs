@@ -904,6 +904,7 @@ const nativeApiContextSettings = {
   // Marketplace and Payments. Marketplace counts by address the offers a confirmed Sell List accepts.
   checkout: [
     "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
     "CHASE_SETS_OFFER_LIFECYCLE_OPEN",
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
     "STRIPE_PUBLISHABLE_KEY",

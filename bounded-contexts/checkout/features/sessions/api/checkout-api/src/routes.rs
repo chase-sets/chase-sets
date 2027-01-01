@@ -32,7 +32,7 @@ use chase_sets_api_mounts::{
     Subscription, TRUSTED, Waits, coerce,
     launch::{self, Checkout},
     nearest_address, receipt_of,
-    sites::TRUSTS_PROXY,
+    sites::{MARKETPLACE, TRUSTS_PROXY},
 };
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
@@ -356,6 +356,7 @@ pub static CONTEXT: Context = Context {
         optional("PRODUCTION_WALLET_FUNDING_REFERENCE"),
         optional("PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"),
         TRUSTS_PROXY,
+        MARKETPLACE,
         optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
         optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_MAX"),
         optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_WINDOW_MS"),
