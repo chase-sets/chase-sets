@@ -101,25 +101,20 @@ describe("MCP answers to a failure", () => {
   });
 
   const unconfirmed = `An outside provider didn't confirm this request. ${IDEMPOTENCY_OUTCOME_UNKNOWN}`;
-  const ownWords = "The payout provider didn't answer.";
-  it.each<[string, Error, string]>([
-    ["no answer in time", new ProviderTimeoutError(10_000), unconfirmed],
-    ["a server error", new ProviderAdapterError("provider_unavailable", "secret words", 503), unconfirmed],
-    ["an unreadable answer", new ProviderAdapterError("unknown", "secret words", 200), unconfirmed],
-    ["a key held for another request", ProviderAdapterError.idempotencyConflict("secret words", 400), unconfirmed],
-    [
-      "no answer, told in the tool's own words",
-      new Error(ownWords, { cause: new ProviderTimeoutError(10_000) }),
-      `${ownWords} ${IDEMPOTENCY_OUTCOME_UNKNOWN}`,
-    ],
-  ])("keeps the key when a provider may have made the change: %s", async (_name, error, text) => {
+  it.each<[string, Error]>([
+    ["no answer in time", new ProviderTimeoutError(10_000)],
+    ["a server error", new ProviderAdapterError("provider_unavailable", "secret words", 503)],
+    ["an unreadable answer", new ProviderAdapterError("unknown", "secret words", 200)],
+    ["a key held for another request", ProviderAdapterError.idempotencyConflict("secret words", 400)],
+    ["no answer, told in the tool's own words", new Error("Try again.", { cause: new ProviderTimeoutError(10_000) })],
+  ])("keeps the key when a provider may have made the change: %s", async (_name, error) => {
     const handler = failing(error);
     const { audits, call } = appWith({ toolHandlers: { [TOOL]: handler } });
 
     const first = await call("tools/call", payout);
     const replay = await call("tools/call", payout);
 
-    expect(first.result).toMatchObject({ isError: true, content: [{ type: "text", text }] });
+    expect(first.result).toMatchObject({ isError: true, content: [{ type: "text", text: unconfirmed }] });
     expect(replay.result).toMatchObject({
       isError: true,
       content: [{ type: "text", text: "A matching MCP tool call is already in progress. Retry later." }],

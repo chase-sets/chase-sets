@@ -1526,8 +1526,7 @@ async function callTool(
     const providerFailure = providerFailureOf(error);
     const unconfirmed = providerFailure !== null && isProviderOutcomeUnknown(providerFailure);
     const outcomeUnknown = reservedIdempotency !== null && (unconfirmed || isInternalFailure(error));
-    const said =
-      outcomeUnknown && providerFailure === error ? "An outside provider didn't confirm this request." : answer;
+    const said = outcomeUnknown && unconfirmed ? "An outside provider didn't confirm this request." : answer;
     const response = mcpToolErrorResult(outcomeUnknown ? `${said} ${IDEMPOTENCY_OUTCOME_UNKNOWN}` : said);
     if (reservedIdempotency && !outcomeUnknown) {
       await keepFinishedAnswer(options.idempotencyStore, { ...reservedIdempotency, response }, `MCP tool ${tool.name}`);
