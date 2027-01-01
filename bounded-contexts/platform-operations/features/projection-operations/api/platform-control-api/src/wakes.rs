@@ -56,7 +56,8 @@ const CURSORS: &str = "SELECT source_context_name, last_fanout_position, last_re
       fencing_token, metadata, updated_at \
     FROM platform_projection_wake_relay_cursors ORDER BY source_context_name";
 
-/// The workers seen in the last ten minutes, and of the others the newest hundred of a week.
+/// The workers seen in the last ten minutes, and of the others the newest hundred of a week. A row is large,
+/// so only what is read of it comes.
 const WORKERS: &str = "WITH snapshot AS (SELECT statement_timestamp() AS snapshot_at), \
     known AS ( \
       SELECT heartbeat.worker_id, heartbeat.worker_kind, heartbeat.metadata, heartbeat.heartbeat_at, \
@@ -68,7 +69,9 @@ const WORKERS: &str = "WITH snapshot AS (SELECT statement_timestamp() AS snapsho
       SELECT * FROM known WHERE NOT is_recent AND heartbeat_at >= snapshot_at - interval '7 days' \
       ORDER BY heartbeat_at DESC, worker_id DESC LIMIT 100 \
     ) \
-    SELECT worker_id, worker_kind, metadata, heartbeat_at, snapshot_at \
+    SELECT worker_id, worker_kind, CASE WHEN jsonb_typeof(metadata) = 'object' \
+        THEN jsonb_build_object('runnerGroups', metadata -> 'runnerGroups') ELSE metadata END AS metadata, \
+      heartbeat_at, snapshot_at \
     FROM (SELECT * FROM known WHERE is_recent UNION ALL SELECT * FROM expired) AS worker \
     ORDER BY heartbeat_at DESC, worker_id DESC";
 

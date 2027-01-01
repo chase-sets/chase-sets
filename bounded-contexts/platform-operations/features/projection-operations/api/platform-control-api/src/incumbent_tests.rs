@@ -150,7 +150,11 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             function(ROUTES, "classifyWorkerHeartbeats"),
-            0xb1dd_c94e_0448_90dc,
+            0x33ad_a1d6_b01f_0200,
+        ),
+        (
+            function(ROUTES, "withoutConsumedEventTypes"),
+            ,
         ),
         (function(ROUTES, "readJsonBody"), 0xf95e_0f9b_b0b8_d95f),
         (function(ROUTES, "readLimit"), 0xccd7_5619_9c52_d37e),

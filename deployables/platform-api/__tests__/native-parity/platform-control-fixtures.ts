@@ -126,6 +126,7 @@ export async function seen(db: PgQueryable, at: number) {
     note: unsaid,
     runnerGroups: { wakes: { runnerCount, ...more } },
   });
+  const consumedEventTypes = Array.from({ length: 600 }, (_, n) => `some-context.some-aggregate.changed-${n}`);
   const workers: readonly (readonly [name: string, ago: number, metadata: unknown])[] = [
     ["active", 5 * second, wakes(4, { maxConcurrentRunners: 2 })],
     ["active-without-wakes", 6 * second, { runnerGroups: { polls: { runnerCount: 1 } } }],
@@ -134,8 +135,11 @@ export async function seen(db: PgQueryable, at: number) {
     ["stale-with-a-text", 5 * minute, wakes("4", { maxConcurrentRunners: null })],
     ["expired", 20 * minute, wakes(3)],
     ["long-gone", 8 * 24 * 60 * minute, wakes(3)],
-    // More than the hundred that are told of.
-    ...Array.from({ length: 110 }, (_, n) => [`gone-${n}`, (60 + n) * minute, wakes(n)] as const),
+    // More than the hundred that are told of, each with as much as a real one says.
+    ...Array.from(
+      { length: 110 },
+      (_, n) => [`gone-${n}`, (60 + n) * minute, { ...wakes(n), consumedEventTypes }] as const,
+    ),
     // Seen at one moment, so only their names order them.
     ["same-a", 30 * minute, wakes(1)],
     ["same-b", 30 * minute, wakes(2)],
