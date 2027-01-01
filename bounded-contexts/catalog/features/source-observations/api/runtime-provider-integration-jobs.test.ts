@@ -972,17 +972,18 @@ describe("source observation runtime: provider integration jobs", () => {
   });
 
   it.each([
-    ["retry", "failed", null],
-    ["retry", "running", "2026-05-28T00:00:00.000Z"],
-    ["resume", "running", "2026-05-28T00:00:00.000Z"],
-  ] as const)("refuses to %s a %s import that spends provider credits", async (action, status, claimedUntil) => {
+    ["retry", "failed", null, {}],
+    ["retry", "failed", null, { provider: undefined }],
+    ["retry", "running", "2026-05-28T00:00:00.000Z", {}],
+    ["resume", "running", "2026-05-28T00:00:00.000Z", {}],
+  ] as const)("refuses to %s a %s import that spends provider credits", async (action, status, claimedUntil, by) => {
     const harness = createIntegrationJobDedupeHarness({
       existingJob: {
         ...integrationJobRow({
           jobId: "job_paid",
           action: "import",
-          scope: { provider: "scrydex", language: "en", setId: "OP01" },
-          profileSnapshot: tcgdexProfileSnapshot("2026.06.03"),
+          scope: { provider: "scrydex", language: "en", setId: "OP01", ...by },
+          profileSnapshot: { ...tcgdexProfileSnapshot("2026.06.03"), providerKey: "scrydex" },
           eventContext: context,
         }),
         status,
@@ -3961,7 +3962,10 @@ function runQueuedScrydexLorcanaCardPage(setId: string, cards: readonly object[]
 
 describe("source observation runtime: resolved-unit import rollout enforcement", () => {
   // These imports start as a batch's do, whose credit limits allow them.
-  const assertMayStart = async () => undefined;
+  const allowed =
+    ({ deps }: { deps: CatalogRuntimeDeps }) =>
+    <T>(store: (tx: CatalogRuntimeDeps["db"]) => Promise<T>) =>
+      store(deps.db);
 
   it("denies import preview and start for a stopped resolved unit while a sibling Scrydex unit proceeds", async () => {
     const stoppedUnitKey = await resolvedScrydexUnitKey(SCRYDEX_ONE_PIECE_PROFILE_KEY);
@@ -4014,7 +4018,7 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
           action: "import",
           scope: SCRYDEX_LORCANA_SCOPE,
           context,
-          assertMayStart,
+          storeWithin: allowed(startHarness),
         }),
       ).resolves.toMatchObject({ status: "queued" });
       expect(startHarness.insertedJobs).toHaveLength(1);
@@ -4034,7 +4038,12 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
       {} as ReferenceDataServices,
       sharedScrydexProfileVersions(),
       createCatalogIntegrationRolloutControlPolicy(),
-    ).enqueueIntegrationJob({ action: "import", scope: SCRYDEX_ONE_PIECE_SCOPE, context, assertMayStart });
+    ).enqueueIntegrationJob({
+      action: "import",
+      scope: SCRYDEX_ONE_PIECE_SCOPE,
+      context,
+      storeWithin: allowed(enqueueHarness),
+    });
     const enqueuedPayload = enqueueHarness.insertedJobs[0]?.payload as {
       scope: Record<string, unknown>;
       profileSnapshot: Record<string, unknown>;
@@ -4118,9 +4127,6 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
 });
 
 describe("source observation runtime: resolved-unit import rollout enforcement", () => {
-  // These imports start as a batch's do, whose credit limits allow them.
-  const assertMayStart = async () => undefined;
-
   it("denies starting a current-active reapply for the resolved stopped unit and defers original-source reapply to per-unit execution", async () => {
     const tcgdexUnitKey = catalogProviderProfileVersionIngestionUnitKey(currentTcgdexProfileVersion());
     const policy = createCatalogIntegrationRolloutControlPolicy({ disabledReapplyUnits: [tcgdexUnitKey] });

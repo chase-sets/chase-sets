@@ -50,7 +50,8 @@ export function createScopeSyncBatchRuntime(deps: {
     now: deps.now,
   });
   const worker = createScopeSyncBatchWorker({
-    repository: store.repository,
+    // What ends a set also decides what its batch stands at, in turn with a retry, resume or cancel.
+    repository: { ...store.repository, ...(deps.counts && { recordTerminal: deps.counts.recordTerminal }) },
     enqueueCatalogSyncRun: deps.enqueueCatalogSyncRun,
     getCatalogSyncRun: deps.getCatalogSyncRun,
   });
@@ -172,7 +173,17 @@ export function createScopeSyncBatchRuntime(deps: {
         }
       }
     }
-    return store.cancel(input.batchId, input.context);
+    const cancelled = await (deps.counts?.cancelBatch ?? store.cancel)(input.batchId, input.context);
+    // No import starts for the batch from here on. One that started before, while its set was not linked to its run yet,
+    // is stopped here; until it has ended, no other batch takes the set.
+    for (const jobId of await store.listActivePaidImports(input.batchId)) {
+      try {
+        await deps.cancelIntegrationJob({ jobId, context: input.context });
+      } catch {
+        // It may have ended meanwhile.
+      }
+    }
+    return cancelled;
   }
 
   return {

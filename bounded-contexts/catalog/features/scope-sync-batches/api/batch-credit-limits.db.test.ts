@@ -7,7 +7,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as catalogModule } from "../../../index";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
@@ -18,7 +18,7 @@ import {
   SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY as cardUnit,
 } from "../../source-observations/api/providers/scrydex/adapter";
 import { countQueryKey } from "../domain/count-acquisition";
-import { countAccountSlot } from "../read-model/count-store";
+import { countAccountSlot, lockCountHeadroom } from "../read-model/count-store";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -422,6 +422,101 @@ const periodUnknown =
       expect(second).not.toBe(first);
       await end(second, "failed");
       expect([first, second]).not.toContain(await confirm(["op1"], 2));
+    });
+
+    const statuses = async () =>
+      (
+        await pool.query<{ status: string }>(
+          "SELECT status FROM catalog_source_observation_integration_durable_jobs WHERE job_kind='import' ORDER BY created_at",
+        )
+      ).rows.map((row) => row.status);
+    /** Runs `work` in a transaction that stays open until `meanwhile` has run into it. */
+    async function holding(work: (db: PgQueryable) => Promise<unknown>, meanwhile: () => Promise<unknown>) {
+      const client = await pool.connect();
+      let waiting: Promise<unknown> | undefined;
+      try {
+        await client.query("BEGIN");
+        await work(client);
+        waiting = meanwhile();
+        await vi.waitFor(
+          async () =>
+            expect(
+              (
+                await client.query(
+                  "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0",
+                )
+              ).rows.length,
+            ).toBeGreaterThan(0),
+          { timeout: 20_000, interval: 50 },
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      await waiting;
+    }
+    const cancelRows = async (db: PgQueryable, batchId: string) => {
+      await db.query("UPDATE catalog_scope_sync_batch_units SET state='cancelled' WHERE batch_id=$1", [batchId]);
+      await db.query("UPDATE catalog_scope_sync_batches SET status='cancelled' WHERE batch_id=$1", [batchId]);
+    };
+
+    it("starts no import for a batch that was cancelled while its worker was starting one", async () => {
+      const batchId = await confirm(["op1"], 2);
+      await holding(
+        async (db) => {
+          await lockCountHeadroom(db, slot);
+          await cancelRows(db, batchId);
+        },
+        () => turn(),
+      );
+      expect(await imports()).toEqual([]);
+      expect((await batch(batchId)).status).toBe("cancelled");
+    });
+
+    it("stops an import on cancel that its set is not linked to yet", async () => {
+      const cancelled = await confirm(["op1"], 2);
+      await turn();
+      await pool.query("UPDATE catalog_scope_sync_batch_units SET sync_run_id=NULL");
+      await services.scopeSyncBatches.cancel({ batchId: cancelled, context });
+      expect(await statuses()).toEqual(["failed"]);
+      expect(await confirm(["op1"], 2)).not.toBe(cancelled);
+    });
+
+    it.each([true, false])(
+      "holds the set while an import of a cancelled batch goes on (linked: %s)",
+      async (linked) => {
+        const request = await previewed(["op1"], 3);
+        const cancelled = await confirm(["op1"], 2);
+        await turn();
+        if (!linked) await pool.query("UPDATE catalog_scope_sync_batch_units SET sync_run_id=NULL");
+        await cancelRows(pool, cancelled);
+        await expect(services.scopeSyncBatches.confirm(request)).rejects.toMatchObject(refusal(cancelled));
+        await ended("failed");
+        expect(await stored()).toEqual([cancelled]);
+        expect(await confirm(["op1"], 9)).not.toBe(cancelled);
+      },
+    );
+
+    it("keeps a batch going when one of its sets is retried while another one ends", async () => {
+      const batchId = await confirm(["op1", "op2"], 9);
+      await turn();
+      await turn();
+      await ended("completed");
+      await pool.query("UPDATE catalog_scope_sync_batch_units SET state='failed' WHERE scope_record_id='op2'");
+      await holding(
+        async (db) => {
+          await db.query("SELECT 1 FROM catalog_scope_sync_batches WHERE batch_id=$1 FOR UPDATE", [batchId]);
+          await db.query("UPDATE catalog_scope_sync_batch_units SET state='queued' WHERE scope_record_id='op2'");
+          await db.query("UPDATE catalog_scope_sync_batches SET status='queued'");
+        },
+        () => turn(),
+      );
+      expect((await standing(batchId)).op1![0]).not.toBe("running");
+      expect((await standing(batchId)).op2![0]).toBe("queued");
+      expect(["queued", "running"]).toContain((await batch(batchId)).status);
     });
 
     it("does not start an ended batch or one of its sets again while another batch holds the set", async () => {

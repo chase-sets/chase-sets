@@ -699,7 +699,7 @@ describe("Scope Sync Batch routes", () => {
         error: {
           code: "scope_sync_batch_overlap",
           message:
-            "Scope Sync Batch batch-1 already imports one of these sets from Scrydex. Wait until it ends, or cancel it first.",
+            "Scope Sync Batch batch-1 is still importing one of these sets from Scrydex. Wait until it has finished, or cancel it first.",
           batchId: "batch-1",
         },
       });

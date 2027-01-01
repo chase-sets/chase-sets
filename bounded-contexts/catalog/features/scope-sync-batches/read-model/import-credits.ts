@@ -68,17 +68,20 @@ const importsSql = `WITH import AS (
      FROM took`;
 
 /**
- * Why a batch may not ask Scrydex for one more import, or null when it may. It reads only Catalog's own rows, so
- * nothing is asked or paid to find out. The caller lets one start of the batch at a time get this far.
+ * Stores one more Scrydex import of a batch, or throws why it may not ask. It reads only Catalog's own rows, so nothing
+ * is asked or paid to find out. The lock is held until the import is stored: a cancel takes it too, so it either sees
+ * the import or stops it here.
  */
-export function readBatchImportRefusal(
+export function storeBatchImport<T>(
   pool: PgTransactionalPool,
   counts: CountStore,
   input: Readonly<{ batchId: string; scopeRecordId: string; unit: PlannedUnit }>,
-): Promise<string | null> {
+  store: (tx: PgQueryable) => Promise<T>,
+): Promise<T> {
   return withPgTransaction(pool, async (tx) => {
     await lockCountHeadroom(tx, counts.slot);
     const batch = await readBatch(tx, input);
+    if (!batch.isImporting) throw new Error("This batch no longer imports the set.");
     const month = await counts.importCredits(tx);
     const { rows } = await tx.query<{ own: string; open: string; own_unknown: string; open_unknown: string }>(
       importsSql,
@@ -90,24 +93,35 @@ export function readBatchImportRefusal(
     const planned = [input.unit, ...batch.confirmed.filter((unit) => unit.unitKey === input.unit.unitKey)].flatMap(
       (unit) => unit.estimate.estimatedRequestCount ?? [],
     );
-    return batchImportRefusal({
+    const refusal = batchImportRefusal({
       needs: planned.length > 0 ? Math.max(...planned) : null,
       limit: batch.limit,
       asked: known(took.own, took.own_unknown),
       // The month holds the whole limit of the batch. Of that only what it asked for counts here.
       left: month === null || open === null ? null : month.left + batch.limit - open,
     });
+    if (refusal) throw new Error(refusal);
+    return store(tx);
   });
 }
 
 async function readBatch(db: PgQueryable, input: Readonly<{ batchId: string; scopeRecordId: string }>) {
-  const { rows } = await db.query<{ scrydex_limit: string | null; confirmed: readonly PlannedUnit[] | null }>(
+  const { rows } = await db.query<{
+    scrydex_limit: string | null;
+    confirmed: readonly PlannedUnit[] | null;
+    is_importing: boolean;
+  }>(
     `SELECT batch.budget->'creditedProviderRequestLimits'->>'scrydex' AS scrydex_limit,
-            unit.plan->'participationPreview'->'units' AS confirmed
+            unit.plan->'participationPreview'->'units' AS confirmed,
+            batch.status IN ('queued', 'running') AND unit.state = 'running' AS is_importing
      FROM catalog_scope_sync_batches AS batch
      JOIN catalog_scope_sync_batch_units AS unit ON unit.batch_id = batch.batch_id
      WHERE batch.batch_id = $1 AND unit.scope_record_id = $2`,
     [input.batchId, input.scopeRecordId],
   );
-  return { limit: Number(rows[0]?.scrydex_limit ?? 0), confirmed: rows[0]?.confirmed ?? [] };
+  return {
+    limit: Number(rows[0]?.scrydex_limit ?? 0),
+    confirmed: rows[0]?.confirmed ?? [],
+    isImporting: rows[0]?.is_importing === true,
+  };
 }

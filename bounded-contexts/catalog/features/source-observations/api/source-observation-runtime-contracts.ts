@@ -1,3 +1,4 @@
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ProviderSendWindowReadout } from "./providers/provider-send-runtime";
 import type { PreparedProductAssetSource } from "./seeding/product-asset-normalization";
 import type { ProductContentsEvidenceLabelRows } from "./admin/source-observation-evidence-read";
@@ -1140,6 +1141,9 @@ export type CatalogScopeSyncUnitStateReadModel = Readonly<{
   updatedAt: string;
 }>;
 
+/** Stores a job in the transaction that checked whether it may start. */
+export type StoreImportWithin = <T>(store: (tx: PgQueryable) => Promise<T>) => Promise<T>;
+
 export type IntegrationJobServices = Readonly<{
   previewCatalogSyncScope: (input: {
     scope: CatalogSyncScope;
@@ -1175,8 +1179,8 @@ export type IntegrationJobServices = Readonly<{
     syncRunId?: string | null;
     reapplyProfileMode?: SourceObservationReapplyProfileMode | null;
     context: EventStoreContext;
-    /** Throws to refuse a new job. Not called when a job under way answers, because that costs nothing more. */
-    assertMayStart?: () => Promise<void>;
+    /** Stores the new job, or throws to refuse it. Not called when a job under way answers, which costs nothing more. */
+    storeWithin?: StoreImportWithin;
   }) => Promise<SourceObservationIntegrationJob>;
   retryIntegrationJob: (input: {
     jobId: string;

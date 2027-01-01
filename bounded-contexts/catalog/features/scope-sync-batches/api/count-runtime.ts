@@ -191,14 +191,18 @@ export function createScopeSyncCountRuntime(deps: {
     const holder = await batches.findPaidOverlap(batchId, scopeRecordId);
     if (holder) throw new ScopeSyncBatchOverlapError(holder);
   }
-  /** Starts a batch or one of its sets again, which nothing but this lock keeps apart from a new batch. */
+  /** Under the same lock as a new batch and the start of a paid import, so each sees what the other stored. */
+  function inBatchTurn<T>(work: (batches: Batches) => Promise<T>): Promise<T> {
+    return withPgTransaction(deps.pool, async (tx) => {
+      await lockCountHeadroom(tx, deps.store.slot);
+      return work(createScopeSyncBatchStore(tx));
+    });
+  }
   function reopenBatch(
     reopen: (batches: Batches) => Promise<ScopeSyncBatchSnapshot | null>,
     scopeRecordId?: string,
   ): Promise<ScopeSyncBatchSnapshot | null> {
-    return withPgTransaction(deps.pool, async (tx) => {
-      await lockCountHeadroom(tx, deps.store.slot);
-      const batches = createScopeSyncBatchStore(tx);
+    return inBatchTurn(async (batches) => {
       const batch = await reopen(batches);
       if (batch) await refuseOverlap(batches, batch.batchId, scopeRecordId);
       return batch;
@@ -243,6 +247,10 @@ export function createScopeSyncCountRuntime(deps: {
       return input.view === "preparation" ? deps.store.preparationView(quote) : deps.store.retainedQuote(quote);
     },
     countSpend: (input: { before?: string; limit?: number }) => deps.store.history(input.limit, input.before),
+    cancelBatch: (batchId: string, context: EventStoreContext) =>
+      inBatchTurn((batches) => batches.cancel(batchId, context)),
+    recordTerminal: (input: Parameters<Batches["repository"]["recordTerminal"]>[0]) =>
+      withPgTransaction(deps.pool, (tx) => createScopeSyncBatchStore(tx).repository.recordTerminal(input)),
     resumeBatch: (batchId: string, context: EventStoreContext) =>
       reopenBatch((batches) => batches.resume(batchId, context)),
     retryBatchUnit: (batchId: string, scopeRecordId: string, context: EventStoreContext) =>

@@ -76,6 +76,30 @@ type UnitRow = Readonly<{
   skipped_provider_unit_count?: number | null;
 }>;
 
+/**
+ * Every Scrydex import that has not ended, and the batch that started it. A batch learns its run only after the run has
+ * stored its imports, so until then it is the last batch with the set that was there before the run.
+ */
+const activePaidImportsSql = `SELECT job.job_id, batch.batch_id, batch.scope_record_id,
+                job.payload->'scope'->>'ingestionUnitKey' AS unit_key
+         FROM catalog_source_observation_integration_durable_jobs job
+         JOIN catalog_source_observation_integration_durable_jobs run
+           ON run.job_id = job.payload->>'syncRunId' AND run.job_kind = 'catalog-sync-scope'
+         CROSS JOIN LATERAL (
+           SELECT unit.batch_id, unit.scope_record_id
+           FROM catalog_scope_sync_batch_units unit
+           JOIN catalog_scope_sync_batches starter ON starter.batch_id = unit.batch_id
+           WHERE unit.scope_record_id = run.payload->'scope'->'reference'->>'scopeRecordId'
+             AND starter.created_at <= run.created_at
+             AND unit.plan->'participationPreview'->'units' @> jsonb_build_array(
+                   jsonb_build_object('unitKey', job.payload->'scope'->'ingestionUnitKey', 'selected', true))
+           ORDER BY (unit.sync_run_id = run.job_id) IS TRUE DESC, starter.created_at DESC
+           LIMIT 1
+         ) AS batch
+         WHERE job.job_kind = 'import'
+           AND job.status IN ('queued', 'running')
+           AND lower(btrim(job.payload->'scope'->>'provider')) = 'scrydex'`;
+
 export function createScopeSyncBatchStore(db: PgQueryable) {
   async function create(input: {
     batchId: string;
@@ -212,30 +236,56 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     return row ? hydrateBatch(row) : null;
   }
 
-  /** Another batch, of any operator, that has not ended and holds a paid unit of a set this one still has to import. */
+  /**
+   * Another batch, of any operator, that holds a paid unit of a set this one still has to import: it has not ended, or
+   * an import it started has not.
+   */
   async function findPaidOverlap(batchId: string, scopeRecordId?: string): Promise<string | null> {
     const result = await db.query<{ batch_id: string }>(
-      `SELECT holder.batch_id
-       FROM catalog_scope_sync_batch_units own
+      `WITH own AS (
+         SELECT unit.scope_record_id, paid->>'unitKey' AS unit_key
+         FROM catalog_scope_sync_batch_units unit
+         CROSS JOIN LATERAL jsonb_array_elements(unit.plan->'participationPreview'->'units') AS paid
+         WHERE unit.batch_id = $1
+           AND unit.state = 'queued'
+           AND ($2::text IS NULL OR unit.scope_record_id = $2)
+           AND paid->'selected' = 'true'::jsonb
+           AND lower(paid->>'providerKey') = 'scrydex'
+       ), import AS MATERIALIZED (${activePaidImportsSql})
+       SELECT holder.batch_id
+       FROM own
        JOIN catalog_scope_sync_batch_units other
-         ON other.scope_record_id = own.scope_record_id AND other.batch_id <> own.batch_id
-       JOIN catalog_scope_sync_batches holder
-         ON holder.batch_id = other.batch_id AND holder.status IN ('queued', 'running')
-       WHERE own.batch_id = $1
-         AND own.state = 'queued'
-         AND ($2::text IS NULL OR own.scope_record_id = $2)
-         AND EXISTS (
-           SELECT FROM jsonb_array_elements(own.plan->'participationPreview'->'units') AS paid
-           WHERE paid->'selected' = 'true'::jsonb
-             AND lower(paid->>'providerKey') = 'scrydex'
-             AND other.plan->'participationPreview'->'units'
-                 @> jsonb_build_array(jsonb_build_object('unitKey', paid->'unitKey', 'selected', true))
-         )
+         ON other.scope_record_id = own.scope_record_id
+        AND other.batch_id <> $1
+        AND other.plan->'participationPreview'->'units'
+            @> jsonb_build_array(jsonb_build_object('unitKey', own.unit_key, 'selected', true))
+       JOIN catalog_scope_sync_batches holder ON holder.batch_id = other.batch_id
+       WHERE holder.status IN ('queued', 'running')
+          OR EXISTS (
+            SELECT FROM import
+            WHERE import.batch_id = holder.batch_id
+              AND import.scope_record_id = own.scope_record_id
+              AND import.unit_key = own.unit_key
+          )
        ORDER BY holder.created_at, holder.batch_id
        LIMIT 1`,
       [batchId, scopeRecordId ?? null],
     );
     return result.rows[0]?.batch_id ?? null;
+  }
+
+  /** The paid imports a batch started that have not ended, also one that it does not know of yet. */
+  async function listActivePaidImports(batchId: string): Promise<readonly string[]> {
+    const result = await db.query<{ job_id: string }>(
+      `SELECT job_id FROM (${activePaidImportsSql}) AS import WHERE batch_id = $1`,
+      [batchId],
+    );
+    return result.rows.map((row) => row.job_id);
+  }
+
+  /** Whoever changes what a batch stands at takes turns, and sees what the one before it stored. */
+  async function lockBatch(batchId: string): Promise<void> {
+    await db.query("SELECT 1 FROM catalog_scope_sync_batches WHERE batch_id = $1 FOR UPDATE", [batchId]);
   }
 
   async function listUnits(batchId: string): Promise<readonly ScopeSyncBatchUnitSnapshot[]> {
@@ -368,6 +418,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     state: "completed" | "failed";
     errorMessage: string | null;
   }): Promise<void> {
+    await lockBatch(input.claim.batchId);
     await db.query(
       `UPDATE catalog_scope_sync_batch_units
        SET state = $3, error_message = $4, claim_owner_id = NULL, claimed_until = NULL,
@@ -379,6 +430,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
   }
 
   async function cancel(batchId: string, context: EventStoreContext): Promise<ScopeSyncBatchSnapshot | null> {
+    await lockBatch(batchId);
     const batch = await get(batchId, context);
     if (!batch) return null;
     if (batch.status !== "queued" && batch.status !== "running") return batch;
@@ -398,6 +450,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
   }
 
   async function resume(batchId: string, context: EventStoreContext): Promise<ScopeSyncBatchSnapshot | null> {
+    await lockBatch(batchId);
     const batch = await get(batchId, context);
     if (!batch) return null;
     if (batch.status !== "cancelled") return batch;
@@ -421,6 +474,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     scopeRecordId: string,
     context: EventStoreContext,
   ): Promise<ScopeSyncBatchSnapshot | null> {
+    await lockBatch(batchId);
     const batch = await get(batchId, context);
     if (!batch) return null;
     const requeued = await db.query<{ scope_record_id: string }>(
@@ -469,6 +523,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     findImportingAgain,
     findUnderWay,
     findPaidOverlap,
+    listActivePaidImports,
     listUnits,
     cancel,
     resume,

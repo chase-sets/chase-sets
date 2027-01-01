@@ -337,7 +337,7 @@ export class ScopeSyncBatchOverlapError extends Error {
   readonly code = "scope_sync_batch_overlap";
   constructor(readonly batchId: string) {
     super(
-      `Scope Sync Batch ${batchId} already imports one of these sets from Scrydex. Wait until it ends, or cancel it first.`,
+      `Scope Sync Batch ${batchId} is still importing one of these sets from Scrydex. Wait until it has finished, or cancel it first.`,
     );
     this.name = "ScopeSyncBatchOverlapError";
   }
