@@ -22,7 +22,10 @@ use chase_sets_api_mounts::{
     Rule, Setting, Waits,
 };
 use chase_sets_channels_ebay::Keyring;
-use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_event_store::{
+    Pool,
+    room::{Most, changes_only_databases},
+};
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use notice::{Notice, Text};
@@ -90,7 +93,7 @@ pub static CONTEXT: Context = Context {
             relayed(Method::GET, COUNT, Some(Asked::Header("authorization"))),
             relayed(Method::POST, LOOKUP, Some(Asked::NoHeader("cookie"))),
             relayed(Method::GET, COUNT, Some(Asked::NoHeader("cookie"))),
-            relayed(Method::POST, LOOKUP, Some(Asked::Larger(staff::LARGEST))),
+            relayed(Method::POST, LOOKUP, Some(Asked::Larger(Most::fixed(staff::LARGEST)))),
         ],
         projections: chase_sets_channels_api::PROJECTIONS,
     },
