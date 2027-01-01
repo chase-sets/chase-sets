@@ -21,6 +21,7 @@ const impact = () => import("./native-parity/catalog-impact");
 const imports = () => import("./native-parity/catalog-imports");
 const attention = () => import("./native-parity/catalog-attention");
 const batches = () => import("./native-parity/catalog-batches");
+const heldSets = () => import("./native-parity/catalog-held-sets");
 const coverage = () => import("./native-parity/catalog-coverage");
 
 const heard = woken("catalog", (client) =>
@@ -103,6 +104,7 @@ describeParity(
     "an import as it goes on": async () => (await imports()).streams,
     "what is done about imports": async () => (await imports()).changes(heard),
     "sets that are imported together": async () => (await batches()).together,
+    "which sets somebody holds": async () => (await heldSets()).held,
     "what an operator puts aside": async () => (await attention()).parked,
     "the sizes of products": async () => (await measures()).sizes,
     "localized text": async () => (await changes()).texts,

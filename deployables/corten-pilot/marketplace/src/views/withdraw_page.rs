@@ -85,7 +85,7 @@ fn Offer(p: Pilot, refundable: i64, left: i64) -> impl Render {
             if refundable > 0 {
                 <p>{p.withdraw_disclosure()}</p>
             }
-            <p class={Terms}><a href={&on_public("/payments-terms#prepaid-balance")}>{p.withdraw_terms()}</a></p>
+            <p class={Terms}><a href={&on_public("/payments-terms#wallet-balance")}>{p.withdraw_terms()}</a></p>
             if refundable > 0 {
                 <form class={Row} method="post" action={url::Withdraw}>
                     <input type="hidden" name={f.amount} value={text(refundable)}>
