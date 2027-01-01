@@ -14,12 +14,11 @@ pub const MISSING: &str = "policy-input-missing";
 pub(crate) const MOVED: &str = "The Listing changed after the caller decided.";
 pub(crate) const INACTIVE: &str = "Only active listings can be paused.";
 /// `assertListingQuantityLeft`.
-pub(crate) const SOLD_OUT: &str = "Every unit offered here has sold. Set a new quantity.";
-pub(crate) const UNCERTIFIED: &str = "Add a certification number before publishing this Listing.";
-pub(crate) const UNPRICED: &str =
+pub const SOLD_OUT: &str = "Every unit offered here has sold. Set a new quantity.";
+pub const UNCERTIFIED: &str = "Add a certification number before publishing this Listing.";
+pub const UNPRICED: &str =
     "Listing price is incomplete. Supply an amount and currency before publication.";
-pub(crate) const UNMEASURED: &str =
-    "Listings require a resolved shipping measure before publication.";
+pub const UNMEASURED: &str = "Listings require a resolved shipping measure before publication.";
 
 /// How the round found a listing when it planned a command for it. A listing that is
 /// so no longer conflicts with the command (`writableListingVersion`).

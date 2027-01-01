@@ -951,6 +951,28 @@ Triage the named group in Projection Operations: `last_error` on its runner, the
 
 Alert rules do not deploy with a release. A changed rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation). The first reconciliation that includes this rule also makes four latency alerts work for the first time: `projection-freshness-checkout-p95`, `projection-freshness-checkout-p99`, `projection-wake-hot-lane-queue-age-p95` and `reaction-append-lock-hold-p95` used to read metric names that are never stored.
 
+## Stalled Schedule Alert
+
+Grafana rule UID `projection-schedule-stalled` fires when, for more than ten minutes and then another `3m`, a projection group with something to do had no turn on any worker. It covers the workers whose native host schedules its groups (`WORKER_NATIVE_SCHEDULER=native`).
+
+```promql
+min by (environment) (chase_sets_projection_schedule_waited_seconds{environment=~"production|staging"})
+```
+
+The host tells its worker every 30 seconds or so the longest time that a group has waited, and the worker publishes it. Between two such lines the value goes on rising, so it also shows a schedule whose connection is lost or that says nothing. It is at most about 30 seconds while no group waits. The smallest value of an environment counts, because one worker that gives turns is enough. On the others the time of a group starts anew when its checkpoints move, but goes on for a quiet group that only owes its periodic pass. After the worker that gave the turns is gone, the value can therefore be high until the next one has had each of those groups once.
+
+These stay silent here:
+
+- a group that fails, waits for another projection, or whose database does not answer or refuses the host. The [Stalled Pass Alert](#stalled-pass-alert) and the `native-schedule.unread` and `native-schedule.refused` log lines tell of them;
+- an environment without a worker, or whose workers do the polling themselves (the [Missing Worker Alert](#missing-worker-alert));
+- a worker, or a connection to its host, that is started again more often than every thirteen minutes: each start begins the time anew. `native-schedule.lost` in the worker's log tells of the connection.
+
+It can also fire while every group gets its turns. A group that is far behind goes to the end of the line after each pass, so the longest wait is about the number of such groups times the length of their passes: eight or more groups with passes near the limit of 75 seconds, as in a very large import, reach ten minutes. Then the checkpoints in Projection Operations move, and nothing needs to be done but to wait.
+
+Otherwise look in the worker's log for `native-schedule.lost`, `native-schedule.refused_groups` and the lines of the native host, then in Projection Operations for the group or job that holds the turn. A single pass ends after 75 seconds at most and a recovery step after 165. A repair goes through a normal release or the approved [Rollback](./doks-platform-operations.md#rollback); this alert grants no authority to restart workers by hand.
+
+The rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation).
+
 ## Durable Stream Alert
 
 Grafana rule UID `projection-durable-stream-attention` evaluates every minute, with threshold `> 0` sustained for `2m`. The checked-in query is:

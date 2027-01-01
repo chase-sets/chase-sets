@@ -248,6 +248,10 @@ fn the_fold_is_the_incumbent_text() {
     case "payments.wallet-funding-created":
       return { ...state, ...event.data, status: state.status === "quoted" ? "pending-confirmation" : state.status };
     case "payments.wallet-funding-authorized":
+      if (state.bankFailure) {
+        const { bankFailure: _reason, bankFailedAt: _at, ...retry } = state;
+        return { ...retry, status: "authorized" };
+      }
       return { ...state, status: "authorized" };
     case "payments.wallet-funding-captured":
       return {
@@ -256,6 +260,13 @@ fn the_fold_is_the_incumbent_text() {
         status: Object.values(state.disputes).some((s) => s !== "won") ? "disputed" : capturedStatus(state),
       };
     case "payments.wallet-funding-failed":
+      if (
+        state.quote?.paymentMethodCategory === "bank-account" &&
+        (event.data.reason === "insufficient-funds" ||
+          event.data.reason === "account-unavailable" ||
+          event.data.reason === "debit-refused")
+      )
+        return { ...state, status: "failed", bankFailure: event.data.reason, bankFailedAt: event.data.occurredAt };
       return { ...state, status: "failed" };
     case "payments.wallet-funding-cancelled":
       return { ...state, status: "cancelled" };
@@ -683,6 +694,51 @@ fn the_lifecycle_folds_as_the_incumbent() {
         after(quoted(), CANCELLED, json!({})).unwrap()["status"],
         json!("cancelled")
     );
+}
+
+#[test]
+fn a_debit_keeps_why_the_bank_refused_it_until_it_is_tried_again() {
+    let of = |method: Value| with(object(quote()), json!({ "paymentMethodCategory": method }));
+    let debit = fold(&[(QUOTED, Value::Object(of("bank-account".into())))]).unwrap();
+    for reason in BANK_FAILURES {
+        let refused = json!({ "reason": reason, "occurredAt": AT });
+        let failed = after(debit.clone(), FAILED, refused.clone()).unwrap();
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["bankFailure"], reason);
+        assert_eq!(failed["bankFailedAt"], AT);
+        let cancelled = after(failed.clone(), CANCELLED, json!({})).unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(cancelled["bankFailure"], reason);
+        let again = after(failed, AUTHORIZED, json!({})).unwrap();
+        assert_eq!(
+            again,
+            with(debit.clone(), json!({ "status": "authorized" }))
+        );
+        // Nothing is kept of a card, which a quote without a method is for too.
+        for card in [
+            quoted(),
+            fold(&[(QUOTED, Value::Object(of("card".into())))]).unwrap(),
+        ] {
+            let failed = after(card, FAILED, refused.clone()).unwrap();
+            assert!(!failed.contains_key("bankFailure") && !failed.contains_key("bankFailedAt"));
+        }
+    }
+    for other in [
+        json!("stale_pending"),
+        json!("insufficient_funds"),
+        json!(null),
+        json!(["debit-refused"]),
+    ] {
+        let failed = after(
+            debit.clone(),
+            FAILED,
+            json!({ "reason": other, "occurredAt": AT }),
+        );
+        assert_eq!(
+            failed.unwrap(),
+            with(debit.clone(), json!({ "status": "failed" }))
+        );
+    }
 }
 
 #[test]
