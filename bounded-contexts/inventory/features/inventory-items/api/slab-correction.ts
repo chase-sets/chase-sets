@@ -1,0 +1,364 @@
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import type { EventStore } from "@chase-sets/event-core/event-store";
+import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createId, type AccountId, type CatalogItemId, type InventoryItemId } from "@chase-sets/primitives/typed-ids";
+import { assert, InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
+import { loadAuthoritativeInventoryStockSnapshot } from "../../../support/runtime-support/stock-snapshot";
+import { decideInventoryItem, initialInventoryItemState, type InventoryItemEvent } from "../domain/domain";
+import { carriedReceipt, type SlabCorrectionRefusal } from "../domain/slab-correction";
+import { classifyInventoryGradedSelection } from "../integrations/catalog/graded-selection";
+import type { InventoryCatalogItemServices } from "../integrations/catalog/runtime";
+import {
+  createInventoryProductDescriptor,
+  parseSelectedOptionsInput,
+  type InventorySelectedOptionEntry,
+} from "../integrations/catalog/versioning";
+import { findCertifiedSlabs, namesOneCard } from "../read-model/certified-slabs";
+import { applyItemEvents, CertificateInUseError } from "./certificate-claim";
+import { readReceiptHistory } from "./receipt-history";
+
+type Item = Readonly<{ accountId: string; itemId: string }>;
+
+/** Marketplace's side: the listings of a card. */
+export type SlabCorrectionListings = Readonly<{
+  /** Whether the card has an open listing, and whether a draft can be made again from one that was withdrawn. */
+  readListing: (item: Item & Readonly<{ earlierItemIds: readonly string[] }>) => Promise<CardListing>;
+  /** Withdraws every listing of the card. Answers with the ids of all it ever had. */
+  withdrawListings: (item: Item, context: EventStoreContext) => Promise<readonly string[]>;
+  /**
+   * Makes a draft from the listing that was withdrawn last, at its price and with its photos. A repeat answers with
+   * the same draft and brings the photos that are not there yet.
+   */
+  remakeDraft: (
+    item: Item & Readonly<{ earlierItemIds: readonly string[] }>,
+    context: EventStoreContext,
+  ) => Promise<CardListing>;
+}>;
+export type CardListing = Readonly<{
+  /** Its open listing. */
+  listingId: string | null;
+  /** A draft can be made from an earlier listing, or the draft that was made still lacks that listing's photos. */
+  unfinished: boolean;
+}>;
+
+/** Channels' side: where else the card is for sale. */
+export type SlabCorrectionChannels = Readonly<{
+  readChannels: (item: Item & Readonly<{ withdrawnListingIds: readonly string[] }>) => Promise<CardChannels>;
+  /** An eBay listing this card was added from sells the corrected item from now on. */
+  moveAddedListing: (move: Readonly<{ accountId: string; fromItemId: string; toItemId: string }>) => Promise<void>;
+}>;
+export type CardChannels = Readonly<{
+  /** Chase Sets put it for sale there and has not seen it go off sale yet. */
+  managed: boolean;
+  /** Channels knows that each of these listings is withdrawn, so nothing puts them on sale there any more. */
+  knowsWithdrawn: boolean;
+  /** It was added from the seller's own eBay listing, which Chase Sets does not change. */
+  ownListing: boolean;
+}>;
+
+export type SlabCorrectionPorts = Readonly<{ listings: SlabCorrectionListings; channels: SlabCorrectionChannels }>;
+
+export type SlabCorrectionView = Readonly<{
+  /** Why its details can't be changed, or null when they can. */
+  refusal: SlabCorrectionRefusal | null;
+  /** The items the card was before and became, when its details were corrected. */
+  earlierItemId: string | null;
+  laterItemId: string | null;
+  listing: CardListing;
+  channels: CardChannels;
+}>;
+export type SlabCorrectionResult =
+  | Readonly<{ outcome: "refused"; reason: SlabCorrectionRefusal; itemId?: string }>
+  /** Its listings are withdrawn, and a channel still shows it. Nothing else has changed; ask again later. */
+  | Readonly<{ outcome: "waiting" }>
+  | Readonly<{ outcome: "corrected"; itemId: string; listing: CardListing }>;
+
+export type SlabCorrectionServices = Readonly<{
+  /** Null when the account has no such item, or it is not a graded card. */
+  readSlabCorrection: (item: Item, context: EventStoreContext) => Promise<SlabCorrectionView | null>;
+  /**
+   * Gives a graded card its right company, grade or certification number. Those are part of what the item is, so the
+   * card moves to a new item in one step, with its cost, purchase date and location. Its listings go off sale here and
+   * on every channel first, so nothing sells it twice and nothing under the wrong grade can go back on sale.
+   *
+   * The item it moves from names the new one, so asking again goes on where the last try stopped.
+   */
+  correctSlab: (
+    correction: Item &
+      Readonly<{ selectedOptions: readonly InventorySelectedOptionEntry[]; certificationNumber: string | null }>,
+    context: EventStoreContext,
+  ) => Promise<SlabCorrectionResult | null>;
+  /** Makes the card's draft again after its listing was withdrawn, or finishes one that lacks its photos. */
+  remakeSlabDraft: (item: Item, context: EventStoreContext) => Promise<CardListing | null>;
+}>;
+
+const maximumAppends = 3;
+const maximumEarlierItems = 20;
+const streamOf = (itemId: string) => `inventory.item-${itemId}`;
+const nothingListed: CardListing = { listingId: null, unfinished: false };
+
+export function createSlabCorrectionServices(
+  deps: Readonly<{
+    db: PgQueryable;
+    eventStore: EventStore;
+    catalogItems: Pick<InventoryCatalogItemServices, "getCatalogItem">;
+    transaction: <T>(context: EventStoreContext, work: () => Promise<T>) => Promise<T>;
+    ports: SlabCorrectionPorts;
+  }>,
+): SlabCorrectionServices {
+  const { listings, channels } = deps.ports;
+
+  async function load({ accountId, itemId }: Item) {
+    const events = await readCompleteStream(deps.eventStore, { streamId: streamOf(itemId) });
+    const state = applyItemEvents(events);
+    if (state.id !== itemId || state.accountId !== accountId) return null;
+    const moved = events.findLast(({ eventType }) => eventType === "inventory.item.adjusted")?.payload;
+    return {
+      events,
+      state,
+      earlierItemId: idOf(events[0]!, "correctedFromItemId"),
+      // A card that came back to this item since then can be corrected again.
+      laterItemId: state.totalQuantity === 0 && moved ? idOf({ payload: moved }, "correctedToItemId") : null,
+    };
+  }
+  type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
+
+  async function earlierItems(accountId: string, item: Loaded) {
+    const found: string[] = [];
+    for (let next = item.earlierItemId; next && found.length < maximumEarlierItems; ) {
+      found.push(next);
+      next = (await load({ accountId, itemId: next }))?.earlierItemId ?? null;
+    }
+    return found;
+  }
+
+  async function heldQuantity(item: Item, { events, state }: Loaded, context: EventStoreContext) {
+    const aggregate = { state, version: events.length };
+    const { heldQuantity } = await loadAuthoritativeInventoryStockSnapshot({
+      db: deps.db,
+      eventStore: deps.eventStore,
+      itemRepository: { load: async () => aggregate },
+      itemAggregate: aggregate,
+      itemId: item.itemId,
+      accountId: item.accountId as AccountId,
+      context,
+    });
+    return heldQuantity;
+  }
+
+  async function refusalOf(item: Item, loaded: Loaded, context: EventStoreContext) {
+    const { gradedCard, totalQuantity } = loaded.state;
+    if (!gradedCard) return "not-graded";
+    if (totalQuantity === 0) return loaded.laterItemId ? "already-corrected" : "none-in-stock";
+    if (totalQuantity > 1) return "several";
+    return (await heldQuantity(item, loaded, context)) > 0 ? "held" : null;
+  }
+
+  /** The exact product and slab these details make of the same card, or null when it can't be one. */
+  async function identify(
+    catalogItemId: string,
+    selectedOptions: readonly InventorySelectedOptionEntry[],
+    certificationNumber: string | null,
+  ) {
+    const card = await deps.catalogItems.getCatalogItem(catalogItemId);
+    if (!card) return null;
+    try {
+      const product = createInventoryProductDescriptor({
+        catalogItemId,
+        productSchema: card.product_schema,
+        selection: parseSelectedOptionsInput(selectedOptions),
+      });
+      const graded = classifyInventoryGradedSelection(card.product_schema, product.selection);
+      if (graded.kind !== "graded" || !graded.gradingCompany || !graded.grade) return null;
+      return {
+        productId: product.productId,
+        selection: product.selection,
+        gradedCard: {
+          gradingCompany: graded.gradingCompany,
+          grade: graded.grade,
+          certificationNumber: normalizeOptionalText(certificationNumber),
+          population: null,
+          conditionDescriptors: [],
+        },
+      };
+    } catch (error) {
+      if (error instanceof InventoryDomainError) return null;
+      throw error;
+    }
+  }
+  type Slab = NonNullable<Awaited<ReturnType<typeof identify>>>;
+  const isThe = ({ state }: Loaded, slab: Slab) =>
+    state.productId === slab.productId &&
+    (state.gradedCard?.certificationNumber ?? null) === slab.gradedCard.certificationNumber;
+
+  async function certificateIsFree(accountId: string, { state }: Loaded, { gradedCard }: Slab) {
+    const { gradingCompany, certificationNumber } = gradedCard;
+    if (
+      !certificationNumber ||
+      !namesOneCard(certificationNumber) ||
+      (state.gradedCard?.certificationNumber === certificationNumber &&
+        state.gradedCard.gradingCompany === gradingCompany)
+    )
+      return true;
+    const known = await findCertifiedSlabs(deps.db, { accountId, certificationNumbers: [certificationNumber] });
+    return !known.some((slab) => slab.gradingCompany.toUpperCase() === gradingCompany.toUpperCase());
+  }
+
+  /** One card leaves the item and comes into a new one, together or not at all. Storing it checks the certificate. */
+  async function move(item: Item, slab: Slab, context: EventStoreContext): Promise<string | SlabCorrectionRefusal> {
+    const loaded = await load(item);
+    if (!loaded) return "none-in-stock";
+    if (loaded.laterItemId) return loaded.laterItemId;
+    const { state, events } = loaded;
+    const held = await heldQuantity(item, loaded, context);
+    if (state.totalQuantity !== 1) return state.totalQuantity ? "several" : "none-in-stock";
+    if (held > 0) return "held";
+
+    const { current } = await readReceiptHistory(deps.eventStore, item.itemId, item.accountId);
+    const carried = carriedReceipt(
+      events,
+      new Map([...current.values()].map((cost) => [cost.receiptId, cost.receipt])),
+    );
+    const itemId = createId("inv") as InventoryItemId;
+    const { gradingCompany, grade, certificationNumber } = slab.gradedCard;
+    const [left] = decideInventoryItem(state, {
+      type: "AdjustInventoryItemQuantity",
+      quantityDelta: -1,
+      heldQuantity: held,
+      reason: "Card details corrected",
+      reasonCode: "correction",
+      note: [gradingCompany, grade, certificationNumber].filter(Boolean).join(" "),
+    });
+    const [created] = decideInventoryItem(initialInventoryItemState, {
+      type: "CreateInventoryItem",
+      itemId,
+      accountId: item.accountId as AccountId,
+      catalogItemId: state.catalogItemId as CatalogItemId,
+      productId: slab.productId,
+      selectedOptions: slab.selection,
+      gradedCard: slab.gradedCard,
+      storageLocationId: state.storageLocationId!,
+      totalQuantity: 1,
+      ...carried,
+      commandOccurredAt: new Date().toISOString(),
+    });
+    const stored = (event: InventoryItemEvent, link: Readonly<Record<string, string>>) => [
+      { eventType: event.type, payload: { ...event.data, ...link } },
+    ];
+    await deps.eventStore.appendToStreams!([
+      {
+        streamId: streamOf(item.itemId),
+        expectedVersion: events.length,
+        events: stored(left!, { correctedToItemId: itemId }),
+        context,
+      },
+      {
+        streamId: streamOf(itemId),
+        expectedVersion: "no_stream",
+        events: stored(created!, { correctedFromItemId: item.itemId }),
+        context,
+      },
+    ]);
+    return itemId;
+  }
+
+  async function moveOnce(item: Item, slab: Slab, context: EventStoreContext) {
+    for (let attempt = 1; ; attempt += 1)
+      try {
+        return await deps.transaction(context, () => move(item, slab, context));
+      } catch (error) {
+        if (error instanceof CertificateInUseError) return "certificate";
+        // A hold, a sale or another correction came first. What the item is now decides.
+        if (attempt === maximumAppends || !isConcurrencyConflict(error)) throw error;
+      }
+  }
+
+  /** The card is moved whatever happens here, and every step can be asked for again. */
+  async function follow(accountId: string, itemId: string, context: EventStoreContext): Promise<CardListing> {
+    const loaded = await load({ accountId, itemId });
+    if (!loaded) return nothingListed;
+    const earlierItemIds = await earlierItems(accountId, loaded);
+    if (loaded.earlierItemId)
+      await channels.moveAddedListing({ accountId, fromItemId: loaded.earlierItemId, toItemId: itemId });
+    return listings.remakeDraft({ accountId, itemId, earlierItemIds }, context);
+  }
+
+  async function corrected(
+    accountId: string,
+    itemId: string,
+    context: EventStoreContext,
+  ): Promise<SlabCorrectionResult> {
+    try {
+      return { outcome: "corrected", itemId, listing: await follow(accountId, itemId, context) };
+    } catch (error) {
+      console.warn("[inventory] a corrected card still needs its draft listing", {
+        itemId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return { outcome: "corrected", itemId, listing: { listingId: null, unfinished: true } };
+    }
+  }
+
+  return {
+    readSlabCorrection: async (item, context) => {
+      const loaded = await load(item);
+      if (!loaded?.state.gradedCard) return null;
+      const listing = await listings.readListing({
+        ...item,
+        earlierItemIds: await earlierItems(item.accountId, loaded),
+      });
+      return {
+        refusal: await refusalOf(item, loaded, context),
+        earlierItemId: loaded.earlierItemId,
+        laterItemId: loaded.laterItemId,
+        listing: loaded.state.totalQuantity > 0 ? listing : { ...listing, unfinished: false },
+        channels: await channels.readChannels({ ...item, withdrawnListingIds: [] }),
+      };
+    },
+
+    correctSlab: async (correction, context) => {
+      const { accountId, itemId, selectedOptions, certificationNumber } = correction;
+      assert(context.audit.forAccountId === accountId, "Inventory mutation is not authorized.");
+      const item = { accountId, itemId };
+      const loaded = await load(item);
+      if (!loaded) return null;
+      const refused = (reason: SlabCorrectionRefusal): SlabCorrectionResult => ({ outcome: "refused", reason });
+      if (!loaded.state.gradedCard) return refused("not-graded");
+      const slab = await identify(loaded.state.catalogItemId!, selectedOptions, certificationNumber);
+      if (loaded.laterItemId) {
+        const later = await load({ accountId, itemId: loaded.laterItemId });
+        return slab && later && isThe(later, slab)
+          ? corrected(accountId, loaded.laterItemId, context)
+          : { outcome: "refused", reason: "already-corrected", itemId: loaded.laterItemId };
+      }
+      // All of this is asked before a listing is touched, and again in the step that moves the card.
+      const refusal = await refusalOf(item, loaded, context);
+      if (refusal) return refused(refusal);
+      if (!slab) return refused("card");
+      if (isThe(loaded, slab)) return refused("unchanged");
+      if (!(await certificateIsFree(accountId, loaded, slab))) return refused("certificate");
+
+      const withdrawnListingIds = await listings.withdrawListings(item, context);
+      const { managed, knowsWithdrawn } = await channels.readChannels({ ...item, withdrawnListingIds });
+      if (managed || !knowsWithdrawn) return { outcome: "waiting" };
+      const moved = await moveOnce(item, slab, context);
+      return moved.startsWith("inv_") ? corrected(accountId, moved, context) : refused(moved as SlabCorrectionRefusal);
+    },
+
+    remakeSlabDraft: async (item, context) => {
+      assert(context.audit.forAccountId === item.accountId, "Inventory mutation is not authorized.");
+      const loaded = await load(item);
+      if (!loaded?.state.gradedCard || loaded.state.totalQuantity < 1) return null;
+      return follow(item.accountId, item.itemId, context);
+    },
+  };
+}
+
+function idOf({ payload }: Readonly<{ payload: StoredEvent["payload"] }>, key: string): string | null {
+  const value = (payload as Readonly<Record<string, unknown>>)[key];
+  return typeof value === "string" ? value : null;
+}
+
+const isConcurrencyConflict = (error: unknown) =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict";

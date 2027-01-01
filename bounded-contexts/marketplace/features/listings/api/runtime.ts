@@ -115,6 +115,7 @@ import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
 import type { ListingPhotoView } from "../domain/photo-views";
 import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
 import { createDraftPhotoServices, type DraftPhotoServices } from "./draft-photos";
+import { createReplacementDraftServices, type ReplacementDraftServices } from "./replacement-draft";
 import { createListingPhotoLines, type ListingPhotoImageWork } from "./listing-photo-line";
 import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
@@ -537,6 +538,8 @@ type MarketplaceListingCoreServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
   draftPhotos: DraftPhotoServices;
+  /** Only where photos are stored and Inventory answers for its items. */
+  replacementDrafts: ReplacementDraftServices;
   /** Classify an existing active evidence entry into a configured slot/view kind. */
   classifyListingPhoto: (
     params: Readonly<{
@@ -2435,9 +2438,14 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return { listingId: params.listingId, version: result.version, state: result.state };
   }
 
-  const draftPhotos = createDraftPhotoServices({
-    load: (listingId) => repository.load(`marketplace.listing-${listingId}`),
-    commit: async (listingId, loaded, events, context) => {
+  const listingStore = {
+    load: (listingId: string) => repository.load(`marketplace.listing-${listingId}`),
+    commit: async (
+      listingId: string,
+      loaded: Awaited<ReturnType<typeof repository.load>>,
+      events: readonly MarketplaceListingEvent[],
+      context: EventStoreContext,
+    ) => {
       const streamId = `marketplace.listing-${listingId}`;
       const storedEvents = await deps.eventStore.appendToStream({
         streamId,
@@ -2450,6 +2458,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       repository.scheduleSnapshot?.({ streamId, loaded, storedEvents, state });
     },
     decidedAgainOnConflict,
+  };
+  const draftPhotos = createDraftPhotoServices({
+    ...listingStore,
     readPolicy: resolveListingGatePolicy,
     store: ({ body, contentType, ...listing }) =>
       normalizePhotoUploads({ ...listing, listingPhotoUploads: [{ body, contentType, originalFilename: null }] }),
@@ -2841,6 +2852,34 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     },
     addListingPhotos,
     draftPhotos,
+    replacementDrafts: createReplacementDraftServices({
+      ...listingStore,
+      db: deps.db,
+      findListingIdsByInventoryItem,
+      withdrawListing: (params, context) => services.withdrawListing(params, context),
+      photoStorage: deps.listingPhotoStorage,
+      createDraft: async ({ accountId, itemId, listingId, source }, context) => {
+        const item = { accountId, inventoryItemId: itemId };
+        const { selectedOptions } = await resolveInventoryRecordedItem(item);
+        const { storageLocation, ...current } = await resolveInventoryCurrentItem(item, context);
+        return services.createListingFromInventorySnapshot(
+          {
+            ...item,
+            ...current,
+            selectedOptions,
+            storageLocationId: storageLocation.storageLocationId,
+            storageLocationName: storageLocation.name,
+            shipFromCode: storageLocation.shipFromCode,
+            shipFromAddress: storageLocation.shipFromAddress,
+            priceAmount: source.priceAmount!,
+            priceCurrencyCode: source.priceCurrencyCode!,
+            quantityCap: source.followsStock ? null : 1,
+            listingIdOverride: listingId,
+          },
+          context,
+        );
+      },
+    }),
     getListingPhotoJpeg: async (params) => {
       let listing: MarketplaceListingState;
       try {

@@ -65,6 +65,7 @@ import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts 
 import {
   isChannelsServices,
   connectorAuditMiddleware,
+  createSlabCorrectionChannelPort,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
   listUnshippedChannelOrders,
@@ -106,6 +107,7 @@ import {
   createInventoryCurrentItemAuthority,
   createInventoryCutoverAuthorityForPool,
   readSoldStockCosts,
+  type SlabCorrectionPorts,
 } from "@chase-sets/inventory/server";
 import {
   createOrderingInventoryCleanupAuthorityCapability,
@@ -272,6 +274,7 @@ import {
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
   createMarketplaceDraftPhotoPort,
+  createMarketplaceReplacementDraftPort,
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
@@ -756,6 +759,14 @@ export function createPlatformApiHost(
               () => runtime?.services.marketplace,
               options.hostPorts?.listingPhotoDelivery,
             ),
+          }
+        : {}),
+      ...(marketplacePool && channelsPool
+        ? {
+            slabCorrection: {
+              listings: createMarketplaceReplacementDraftPort(() => runtime?.services.marketplace),
+              channels: createSlabCorrectionChannelPort(channelsPool),
+            } satisfies SlabCorrectionPorts,
           }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
