@@ -588,9 +588,30 @@ It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, S
 changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
+## What a release asks of agents' revocations
+
+`chase-sets-platform-api activate-agent-grant-revocation` answers the two questions that
+`scripts/agent-grant-revocation-release.mjs` asks the TypeScript command of the same name, in the same words. Nothing
+runs it yet.
+
+1. `--support` tells the version of revocations that this build knows, without a database.
+2. `--status` tells whether revocations are turned on and with which proof, how many are not finished, and how long the
+   oldest of them has waited. It changes nothing, and waits up to 10 seconds for a turning on that is under way. It needs
+   `DATABASE_URL_IDENTITY`, and `SELECT` on `event_store_events`, `event_store_streams` and
+   `identity_agent_grant_revocation_work`.
+3. Without an argument the TypeScript command turns them on. This one refuses.
+
+A failure ends with 1 and two lines on the error output: its code and a diagnostic, which name no address. One thing
+differs: a connection that cannot be made or that ends is told as a refused login or a failed connection, without the class
+of its SQLSTATE, also where the TypeScript command calls it a failed read.
+`native-grant-revocation-parity.test.ts` compares both.
+
 ## Before the TypeScript API goes
 
-Besides the routes that are left to it, this host needs first the rest of `/mcp`, as [above](#what-agents-find).
+Besides the routes that are left to it, this host needs first:
+
+1. The rest of `/mcp`, as [above](#what-agents-find).
+2. The turning on of agents' revocations, which a release does with the TypeScript command.
 
 ## Database access
 
