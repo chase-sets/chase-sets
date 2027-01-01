@@ -289,10 +289,17 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
       event: "push",
       head_branch: "main",
       head_sha: producer,
+      run_attempt: 1,
       repository: { full_name: repository },
       head_repository: { full_name: repository },
     },
     comparison: { status: "ahead", merge_base_commit: { sha: producer } },
+    // Each commit's parents, newest first. GitHub lists this history from a commit in pages of `page`.
+    history: [
+      [commit, [producer]],
+      [producer, []],
+    ],
+    page: 100,
     jobs: [
       { name: compileJobName("api-host", digest), status: "completed", conclusion: "success" },
       { name: compileJobName("category-host", digest), status: "in_progress", conclusion: null },
@@ -312,6 +319,12 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
         };
       if (path.includes("...main?")) return answers.main;
       if (path.startsWith("compare/")) return answers.comparison;
+      if (path.startsWith("commits?")) {
+        const from = answers.history.findIndex(([sha]) => path === `commits?sha=${sha}&per_page=100`);
+        return answers.history
+          .slice(from, from + answers.page)
+          .map(([sha, parents]) => ({ sha, parents: parents.map((parent) => ({ sha: parent })) }));
+      }
       if (/^actions\/runs\/\d+$/.test(path)) return answers.run;
       return { total_count: answers.jobs.total ?? answers.jobs.length, jobs: answers.jobs };
     },
@@ -331,7 +344,7 @@ describe("finding main's artifact", () => {
       `actions/artifacts?name=native-api-host-${digest}&per_page=100`,
       "actions/runs/70",
       `compare/${producer}...${commit}?per_page=1`,
-      "actions/runs/70/jobs?filter=latest&per_page=100",
+      "actions/runs/70/attempts/1/jobs?per_page=100",
     ]);
   });
 
@@ -358,6 +371,83 @@ describe("finding main's artifact", () => {
       answers.comparison.status = "behind";
     });
     await expect(findArtifact(newer, wanted)).rejects.toThrow("not part of this release");
+  });
+
+  describe("of a merge group, in the release's history", () => {
+    const sha = (number) => number.toString(16).padStart(40, "0");
+    const reads = (api) => api.calls.filter((path) => path.startsWith("commits?"));
+    const find = (history, page = 100) => {
+      const api = github((answers) => {
+        inGroup(merged)(answers);
+        Object.assign(answers, { history, page });
+      });
+      return { api, found: findArtifact(api, wanted) };
+    };
+    /** A release `length` commits after the group's. */
+    const line = (length) => {
+      const shas = [commit, ...Array.from({ length: length - 1 }, (_, index) => sha(index + 1)), producer];
+      return shas.map((own, index) => [own, shas.slice(index + 1, index + 2)]);
+    };
+
+    it("refuses one whose commit came in through another parent", async () => {
+      // Main and the release contain the commit, so both comparisons say "ahead".
+      const { api, found } = find([
+        [commit, [sha(1), producer]],
+        [producer, [sha(2)]],
+        [sha(1), [sha(2)]],
+        [sha(2), []],
+      ]);
+      await expect(found).rejects.toThrow("not in this release's own line of commits");
+      expect(reads(api)).toHaveLength(1);
+    });
+
+    it("finds the commit past a merge and on a later page", async () => {
+      const { api, found } = find(
+        [
+          [commit, [sha(1), sha(9)]],
+          [sha(9), [sha(2)]],
+          [sha(1), [sha(2)]],
+          [sha(2), [producer]],
+          [producer, []],
+        ],
+        2,
+      );
+      expect(await found).toMatchObject({ runId: 70 });
+      expect(reads(api)).toEqual([commit, sha(1)].map((at) => `commits?sha=${at}&per_page=100`));
+    });
+
+    it("looks back 2,000 commits and no further", async () => {
+      const within = find(line(2000));
+      expect(await within.found).toMatchObject({ runId: 70 });
+      expect(reads(within.api)).toHaveLength(20);
+      const beyond = find(line(2001));
+      await expect(beyond.found).rejects.toThrow("not in this release's own line of commits");
+      expect(reads(beyond.api)).toHaveLength(20);
+    });
+
+    it("refuses one when GitHub does not list the release itself", async () => {
+      const { found } = find([[sha(1), [producer]]]);
+      await expect(found).rejects.toThrow("not in this release's own line of commits");
+    });
+  });
+
+  it("refuses what a failed attempt uploaded when a later attempt succeeds without uploading", async () => {
+    const api = github((answers) => (answers.run.run_attempt = 2));
+    const json = api.json;
+    // The later attempt's jobs, which GitHub returns unless an attempt is named.
+    api.json = async (path) => {
+      const answer = await json(path);
+      if (!path.includes("/attempts/1/")) return answer;
+      return { ...answer, jobs: answer.jobs.map((job) => ({ ...job, conclusion: "failure" })) };
+    };
+    await expect(findArtifact(api, wanted)).rejects.toThrow("came from a run that was started again");
+    // Also when the later attempt starts just after the run was read.
+    const first = api.json;
+    api.json = async (path) => {
+      const answer = await first(path);
+      return path === "actions/runs/70" ? { ...answer, run_attempt: 1 } : answer;
+    };
+    await expect(findArtifact(api, wanted)).rejects.toThrow("did not succeed");
   });
 
   it.each([
@@ -396,6 +486,8 @@ describe("finding main's artifact", () => {
     ["a fork made it", (a) => (a.run.head_repository.full_name = "someone/chase-sets"), "another repository"],
     ["the fork is gone", (a) => (a.run.head_repository = null), "another repository"],
     ["another repository ran it", (a) => (a.run.repository.full_name = "someone/chase-sets"), "another repository"],
+    ["its run was started again", (a) => (a.run.run_attempt = 2), "started again"],
+    ["its run names no attempt", (a) => delete a.run.run_attempt, "started again"],
     ["its run names no commit", (a) => (a.run.head_sha = "main"), "names no commit"],
     ["its commit is newer than the release", (a) => (a.comparison.status = "behind"), "not part of this release"],
     ["its commit is on another line", (a) => (a.comparison.status = "diverged"), "not part of this release"],
@@ -436,10 +528,14 @@ describe("the hosts a run compiles", () => {
   it("are given up once the merge group's branch is gone and main does not have its commit", async () => {
     const other = { ref: `refs/heads/${group}0` };
     const here = { ref: `refs/heads/${group}` };
+    const calls = [];
     const watch = async (looks) => {
       const sleeps = [];
+      calls.length = 0;
       let look;
       const json = async (path) => {
+        calls.push(path.split("?")[0]);
+        if (path === "git/ref/heads/main") return { object: { sha: commit } };
         if (path.startsWith("compare/")) return look.main;
         look = looks.shift();
         if (!look) throw new Error("no more looks");
@@ -456,6 +552,9 @@ describe("the hosts a run compiles", () => {
     };
     const gone = { refs: [other], main: left };
     expect(await watch([{ refs: [here, other] }, gone, gone])).toEqual([60, 20]);
+    // Main's commit is read after the branch, and compared by its id.
+    const look = [`git/matching-refs/heads/${group}`, "git/ref/heads/main", `compare/${producer}...${commit}`];
+    expect(calls).toEqual([look[0], ...look, ...look]);
     // A merged group's branch can be gone before main shows its commit, and a failed look proves nothing.
     await expect(watch([gone, { refs: [], main: merged }])).rejects.toThrow("still watching");
     await expect(watch([gone, { error: new Error("GitHub answered 503") }, gone])).rejects.toThrow("still watching");
@@ -846,6 +945,7 @@ describe("a release's hosts", () => {
       ["a fork's run has that job", (a) => (a.run.head_repository.full_name = "someone/chase-sets")],
       ["a newer commit's run has that job", (a) => (a.comparison.status = "behind")],
       ["the run of a merge group that left has that job", inGroup(left)],
+      ["a run that was started again has that job", (a) => (a.run.run_attempt = 2)],
     ])("does not wait when %s", async (_name, setup) => {
       const { result, seconds } = await waitFor({}, setup);
       expect(result).toEqual({ host: "api-host", digest, reason: "main has no artifact for it" });

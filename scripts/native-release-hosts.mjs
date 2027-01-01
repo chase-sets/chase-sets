@@ -37,6 +37,8 @@ export const compileJobName = (host, digest) => `Compile ${host} ${digest}`;
 export const WAIT_LIMIT_MS = 15 * 60_000;
 const POLL_MS = 15_000;
 const MAX_FAILED_READS = 3;
+// 100 commits each. An artifact is kept for 7 days, in which main gets fewer than 2,000.
+const MAX_HISTORY_READS = 20;
 // Part of every digest: raise it when this file changes what an artifact holds.
 const FORMAT = "native-release-host/1";
 const PINNED = /@sha256:[0-9a-f]{64}$/;
@@ -209,6 +211,22 @@ async function contains(api, commit, sha) {
   return (status === "ahead" || status === "identical") && base?.sha === sha;
 }
 
+/**
+ * Whether `sha` is `commit` or in its first-parent history, which for a release is what main itself has been. A
+ * release's checkout has no history, so this asks GitHub, whose pages also list what came in through other parents.
+ */
+async function descendsFrom(api, commit, sha) {
+  let at = commit;
+  for (let reads = 0; at !== sha && reads < MAX_HISTORY_READS; reads += 1) {
+    const page = await api.json(`commits?sha=${at}&per_page=100`);
+    const firstParents = new Map(page.map((entry) => [entry.sha, entry.parents[0]?.sha]));
+    if (!firstParents.has(at)) return false;
+    while (at !== sha && firstParents.has(at)) at = firstParents.get(at);
+    if (!at) return false;
+  }
+  return at === sha;
+}
+
 /** Why nothing `run` makes may be used for `commit`, or undefined when it may. */
 async function distrustRun(api, run, { repository, commit }) {
   if (run.path !== WORKFLOW) return "came from another workflow";
@@ -217,14 +235,18 @@ async function distrustRun(api, run, { repository, commit }) {
     return "was not made by a push to main or its merge queue";
   if (run.repository?.full_name !== repository || run.head_repository?.full_name !== repository)
     return "came from another repository";
+  // An artifact names its run but not the attempt that made it, so only a run with a single attempt can vouch for it.
+  if (run.run_attempt !== 1) return "came from a run that was started again";
   if (!/^[0-9a-f]{40}$/.test(run.head_sha ?? "")) return "names no commit";
   if (!(await contains(api, commit, run.head_sha))) return "was made from a commit that is not part of this release";
   // A merge group's commit becomes main's own when the group merges. A pull request can contain one that never did.
   if (queued && !(await contains(api, "main", run.head_sha))) return "was made for a merge group that did not merge";
+  if (queued && !(await descendsFrom(api, commit, run.head_sha)))
+    return "was made for a merge group that is not in this release's own line of commits";
   return undefined;
 }
 
-const jobsOf = (api, runId) => api.json(`actions/runs/${runId}/jobs?filter=latest&per_page=100`);
+const jobsOf = (api, runId) => api.json(`actions/runs/${runId}/attempts/1/jobs?per_page=100`);
 
 /** Why a run's artifact must not be used for `commit`, or undefined when it may. */
 async function distrust(api, { runId, host, digest, repository, commit }) {
@@ -430,12 +452,15 @@ export async function reuseHosts({
 
 /**
  * Resolves once `commit`'s merge group is gone and main does not have the commit, so that nothing may use its hosts.
- * Two looks must agree, because GitHub can remove the branch of a group it merges before main shows the commit.
+ * Main's commit is read after the branch, so that an older answer about main cannot stop a merged group. Two looks must
+ * agree, because GitHub can remove the branch of a group it merges before main shows the commit.
  */
 export async function untilGroupLeft(api, { branch, commit }, { sleep = delay } = {}) {
   const left = async () => {
     const refs = await api.json(`git/matching-refs/heads/${branch}`);
-    return !refs.some(({ ref }) => ref === `refs/heads/${branch}`) && !(await contains(api, "main", commit));
+    if (refs.some(({ ref }) => ref === `refs/heads/${branch}`)) return false;
+    const { object: main } = await api.json("git/ref/heads/main");
+    return !(await contains(api, main.sha, commit));
   };
   for (let looks = 0; looks < 2; ) {
     looks = (await left().catch(() => false)) ? looks + 1 : 0;
