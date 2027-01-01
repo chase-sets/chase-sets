@@ -1,8 +1,7 @@
-//! A policy document's page (`PolicyArtifactPage`): the eyebrow, title and description with Print,
-//! the banner while it is not in effect, its version, the contents and the
-//! sections, each with its counsel badge, its text (a mention of a sibling document links to its
-//! page) and the canonical claims' disclosures. Only that renders; the review manifest is for
-//! counsel's packet.
+//! A policy document's page (`PolicyArtifactPage`): the eyebrow and title with Print, the banner while
+//! it is not in effect, the text before its first section, its version, the contents and the
+//! sections, each with its counsel badge, its text and the canonical claims' disclosures. Only that
+//! renders; the review manifest is for counsel's packet.
 //!
 //! Print is the one thing that needs a script: the button is hidden until the shell's script
 //! (`home.js`, which every page in this layout loads) shows it, so a visitor without one sees no
@@ -17,7 +16,7 @@ use platform::{
 };
 
 use crate::{
-    policy::{Doc, Policy},
+    policy::{Block, Doc, Inline, Policy},
     text::PolicyMsg,
 };
 
@@ -96,7 +95,6 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
                 <div class={Heading}>
                     <p class={Eyebrow {}}>{doc.eyebrow(t)}</p>
                     <h1 class={ReadingTitle {}}>{&policy.title}</h1>
-                    <p class={Description}>{&policy.description}</p>
                 </div>
                 <button
                     class={Print}
@@ -114,6 +112,9 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
                     <p>{words.pending_description}</p>
                 </div>
             }
+            <div class={Intro}>
+                <Blocks blocks={&policy.intro} />
+            </div>
             <section class={Card} aria-label={words.metadata_label}>
                 <h2 class={PartTitle {}}>{words.metadata_title}</h2>
                 <p>{&words.version}</p>
@@ -137,16 +138,7 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
                                 {words.counsel_required}
                             </span>
                         }
-                        if !section.text.is_empty() {
-                            <p class={Text}>
-                                for part in &section.text {
-                                    match &part.href {
-                                        Some(href) => { <a href={href}>{&part.text}</a> }
-                                        None => { {&part.text} }
-                                    }
-                                }
-                            </p>
-                        }
+                        <Blocks blocks={&section.body} />
                         for disclosure in &section.disclosures {
                             <p class={Text}>{disclosure}</p>
                         }
@@ -154,5 +146,80 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
                 }
             </article>
         </div>
+    }
+}
+
+/// A document's text: a clause leads with its number.
+#[component(css = PolicyPage)]
+fn Blocks<'a>(blocks: &'a [Block]) -> impl Render + 'a {
+    html! {
+        for block in blocks {
+            match block {
+                Block::Paragraph { number, content } => {
+                    <p class={Text}>
+                        if let Some(number) = number {
+                            <span class={Number}>{number}</span>
+                            {" "}
+                        }
+                        <Inlines content={content} />
+                    </p>
+                }
+                Block::List { items } => {
+                    <ul class={(Text, List)}>
+                        for item in items {
+                            <li><Inlines content={item} /></li>
+                        }
+                    </ul>
+                }
+                Block::Table { head, rows } => { <Rows head={head} rows={rows} /> }
+            }
+        }
+    }
+}
+
+/// A table of a document. On a phone each row is a block, its first cell the heading and each other
+/// cell led by its column's name. The roles are written out because a table drawn as blocks loses
+/// them in some browsers; the repeated column names are only for the eye.
+#[component(css = PolicyPage)]
+fn Rows<'a>(head: &'a [Vec<Inline>], rows: &'a [Vec<Vec<Inline>>]) -> impl Render + 'a {
+    html! {
+        <table class={Table} role="table">
+            <thead role="rowgroup">
+                <tr role="row">
+                    for cell in head {
+                        <th scope="col" role="columnheader"><Inlines content={cell} /></th>
+                    }
+                </tr>
+            </thead>
+            <tbody role="rowgroup">
+                for row in rows {
+                    <tr role="row">
+                        for (index, cell) in row.iter().enumerate() {
+                            if index == 0 {
+                                <th scope="row" role="rowheader"><Inlines content={cell} /></th>
+                            } else {
+                                <td role="cell">
+                                    <span class={Column} aria-hidden="true"><Inlines content={&head[index]} /></span>
+                                    <Inlines content={cell} />
+                                </td>
+                            }
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+#[component(css = PolicyPage)]
+fn Inlines<'a>(content: &'a [Inline]) -> impl Render + 'a {
+    html! {
+        for inline in content {
+            match inline {
+                Inline::Text { text } => { {text} }
+                Inline::Strong { text } => { <strong>{text}</strong> }
+                Inline::Link { text, href } => { <a href={href}>{text}</a> }
+            }
+        }
     }
 }

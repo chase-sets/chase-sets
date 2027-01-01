@@ -265,12 +265,15 @@ export function createListingMutationLookup(eventStore: Pick<EventStore, "readSt
     mutationKind: MarketplaceListingMutationKind;
     target: MarketplaceMutationRecoveryResult["target"];
     requestHash: string;
+    /** The Listing id a create asked for. Without it, the id its attempt name gives is read. */
+    listingId?: string | null;
   }): Promise<MarketplaceMutationRecoveryResult> => {
     const attempt = listingAttempt({
       idempotencyKey: input.attemptId,
       mutationKind: input.mutationKind,
       accountId: input.accountId,
       targetId: input.target.id,
+      listingIdOverride: input.listingId,
       requestHash: input.requestHash,
     });
     const notObserved = marketplaceMutationRecoveryResultSchema.parse({

@@ -42,12 +42,9 @@ export const REQUIRED_PUBLIC_POLICY_ROUTES = ["/privacy", "/terms"];
 export const PRIVACY_POLICY_SOURCE_PATH = "bounded-contexts/public-presence/features/policies/domain/privacy-policy.ts";
 export const PRIVACY_CAMPAIGN_DISCLOSURE_SUBJECT_ID = "cookies-and-analytics";
 export const REQUIRED_PRIVACY_CAMPAIGN_DISCLOSURE_TOKENS = [
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-  "referrer",
+  // The notice says in plain words what the utm_* parameters and the referrer are.
+  "those records contain the page, the campaign tags and the page you came from",
+  "we keep the campaign and referral details with your signup",
 ];
 
 export const LANDING_CONVERSION_SURFACE_FILES = [
