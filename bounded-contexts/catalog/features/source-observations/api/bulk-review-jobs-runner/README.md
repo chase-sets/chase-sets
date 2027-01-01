@@ -322,8 +322,8 @@ chose, and each version of a profile that a `reapply` job can go by.
 worker's own runner on two copies of the deployed Catalog schema, for PostgreSQL 18 and 16.
 It compares the events with their contexts, the stream heads, the jobs, their units, what
 their readers were told, the commit wakes and every row of every other table. Its cases
-include each kind of record in each status, every refusal, malformed jobs, jobs out of attempts, units whose claims were all lost, jobs without units left to
-do, streams that move meanwhile, a cancelled job, a stop, a worker that dies, a claim and a
+include each kind of record in each status, every refusal, malformed jobs, jobs out of
+attempts, units whose claims were all lost, jobs without units left to do, streams that move meanwhile, a cancelled job, a stop, a worker that dies, a claim and a
 lease taken over, database errors that pass and that do not, two lanes at once and a job
 handed over in each direction. Where the two differ on purpose it pins what each stored.
 

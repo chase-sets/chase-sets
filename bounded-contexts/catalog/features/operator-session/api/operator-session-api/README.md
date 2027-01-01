@@ -114,7 +114,8 @@ Unpair the real extension once on staging while this host answers there. The gra
 403: only that shows what the browser says of where the extension's request comes from.
 
 Give the host the settings that stop imports as the TypeScript API and the worker have them:
-`CATALOG_INTEGRATION_WORKER_MODE` and those of `promotion::rollout::IMPORT_SETTINGS`. Without them it would ask for what the others have stopped.
+`CATALOG_INTEGRATION_WORKER_MODE` and those of `promotion::rollout::IMPORT_SETTINGS`. Without them it would ask for
+what the others have stopped.
 
 ## Database access
 

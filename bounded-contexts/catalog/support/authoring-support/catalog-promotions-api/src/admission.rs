@@ -16,8 +16,8 @@ use serde_json::Value;
 
 pub const STALE: &str = "Preview this promotion again: it is missing its preview, or the observations changed since that preview.";
 
-/// Every setting that may stop a promotion or stop a profile version from being put in force. The host answers these routes only where none does, so it needs each as the
-/// TypeScript API has it.
+/// Every setting that may stop a promotion or stop a profile version from being put in force. The host answers
+/// these routes only where none does, so it needs each as the TypeScript API has it.
 pub const SETTINGS: [&str; 13] = [
     "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
     "CATALOG_INTEGRATION_PROMOTION_DISABLED",

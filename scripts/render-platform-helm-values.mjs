@@ -1056,8 +1056,9 @@ export const doksStagingApiOverrides = {
   // and give the scheduler enough information to avoid memory-pressure churn.
   // The 1536Mi limit (production stays at 1 GiB) leaves room for the
   // representative-commerce-state seed, which an operator starts by hand and
-  // which runs through tsx inside this container beside the live API: at 1 GiB it was OOM-killed (exit 137) while
-  // loading modules in Platform Deploy 48823804794 and 48833647408.
+  // which runs through tsx inside this container beside the live API: at 1 GiB
+  // it was OOM-killed (exit 137) while loading modules in Platform Deploy
+  // 48823804794 and 48833647408.
   // The memory request equals that limit so the node cannot run short under
   // the pod. At the earlier 512Mi request the pod was evicted mid-seed while
   // using 1152Mi (Platform Deploy 51249764459). Both replicas and a rollout's
