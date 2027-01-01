@@ -745,10 +745,13 @@ describe("the card unit a set's own page is offered", () => {
 
   it("stands beside card and sealed units of a page that names no form, and all of them can start", async () => {
     const chosen = [chosenUnitKey, SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY];
-    const { preview, unitKeys } = await planned({ chosen });
+    const { preview, unitKeys, planImport } = await planned({ chosen });
     expect(unitKeys).toEqual([...chosen, cardUnitKey].sort());
     expect(preview.units.map(({ eligibility }) => eligibility)).toEqual(["eligible", "eligible", "eligible"]);
     expect(preview.startAllowed).toBe(true);
+    const rounds = planImport.mock.calls.map((call: readonly unknown[]) => call[1]);
+    expect(rounds).toEqual([expect.any(Object), expect.any(Object)]);
+    expect(rounds[0]).toBe(rounds[1]);
 
     const sealedOnly = await planned({ chosen, productForm: "sealed-product" });
     expect(sealedOnly.unitKeys).toEqual([...chosen].sort());

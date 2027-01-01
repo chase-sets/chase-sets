@@ -515,8 +515,8 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   // Without the limits no unit is offered that spends credits, and without the mappings there is no plan.
   await without("catalog_scope_sync_state", () => ask("without the limits", costly, limited(true)));
   await without("catalog_provider_scope_mappings", () => ask("without the mappings", costly));
-  // For each unit of Scrydex in a plan, and a set has three, the TypeScript also asks what is left of the account.
-  asks("the plans", { typescript: 19, native: 1 });
+  // For each page whose plan has requests to pay for, the TypeScript also asks what is left of the account.
+  asks("the plans", { typescript: 7, native: 1 });
 
   // The page of a set of a game whose cards the extension reads has the unit for that too, once the marketplace lists
   // the set that the mapping names.
@@ -570,7 +570,7 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   await ask("a set of two forms whose cards can be asked for", twoForms, beside(true));
   await ask("the cards of two forms in another language", `${twoForms}&languageCode=ja`, beside(false));
   await ask("all providers of a set of two forms", costly);
-  asks("the plans of two forms", { typescript: 9, native: 0 });
+  asks("the plans of two forms", { typescript: 3, native: 0 });
 });
 
 /** Lists that cannot be read, and one that is not all there is. */

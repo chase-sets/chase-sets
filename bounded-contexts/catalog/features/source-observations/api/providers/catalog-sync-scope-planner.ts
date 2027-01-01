@@ -364,9 +364,11 @@ export async function previewCatalogSyncProviderParticipation(input: {
     }
   }
 
+  const round = {};
   const units = await Promise.all(
     matchingCandidates.map(({ version, unitKey }) =>
       planProviderUnit({
+        round,
         scope,
         version,
         unitKey,
@@ -536,6 +538,7 @@ export function normalizeCatalogSyncScope(scope: CatalogSyncScope): CatalogSyncS
 }
 
 async function planProviderUnit(input: {
+  round: object;
   scope: CatalogSyncScope;
   version: CatalogProviderIntegrationProfileVersionRecord;
   unitKey: CatalogIntegrationUnitKey;
@@ -668,7 +671,7 @@ async function planProviderUnit(input: {
           transportSteps: [],
         }
       : childExecutionScope && !sealed && adapter
-        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers)
+        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers, input.round)
         : null;
   const eligibility = catalogSyncProviderEligibility(blockers);
   // A card request only names marketplace products for Items another provider supplies.
@@ -716,13 +719,17 @@ async function planEstimate(
   unitKey: CatalogIntegrationUnitKey,
   childScope: SourceObservationIntegrationJobScope,
   blockers: CatalogSyncProviderParticipationBlocker[],
+  round: object,
 ): Promise<CatalogSyncProviderParticipationUnit["estimate"] | null> {
   try {
-    const plan = await adapter.planImport({
-      unitKey,
-      scopeKey: providerImportScopeKey(childScope),
-      values: providerImportScopeValues(childScope),
-    });
+    const plan = await adapter.planImport(
+      {
+        unitKey,
+        scopeKey: providerImportScopeKey(childScope),
+        values: providerImportScopeValues(childScope),
+      },
+      round,
+    );
     return {
       targetCount: plan.estimatedPayloads ?? null,
       requestStrategy: plan.usageEstimate?.requestStrategy ?? null,
