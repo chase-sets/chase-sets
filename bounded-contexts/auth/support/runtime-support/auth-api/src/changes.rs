@@ -97,6 +97,8 @@ pub enum Ended {
     Refused(Refused),
     /// Somebody else was first, or others still hold grants that rest on it.
     Conflict(String),
+    /// Its end was asked for and nobody answered, so it may be stored. Said in the words of a conflict.
+    Unconfirmed(String),
     /// What it rests on was ended by the first proof of an address or a number: `SignInEndedError`.
     Over,
     /// Their own sign-in ended before the change they asked for was made: `SessionEndedError`.
@@ -131,6 +133,9 @@ impl Ended {
             ),
             Self::Conflict(why) => {
                 return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why));
+            }
+            Self::Unconfirmed(why) => {
+                return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why).unconfirmed());
             }
             Self::Over => return Ok(over()),
             Self::SignedOut => (
@@ -178,6 +183,7 @@ impl From<Failure> for Ended {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Db(error) => error.into(),
+            Failure::TimedOut(Step::Commit) => Self::Unconfirmed(failure.to_string()),
             failure => Self::Conflict(failure.to_string()),
         }
     }

@@ -168,6 +168,7 @@ fn stopped(ended: Ended) -> Stopped {
         Ended::Refused(Refused::AccountCurrent) => ACCOUNT_CURRENT,
         Ended::NotBegun => NOT_BEGUN,
         Ended::Conflict(words) => return Stopped::Told(words),
+        Ended::Unconfirmed(words) => return Failed(words).into(),
         Ended::Failed(failed) => return failed.into(),
         Ended::Over | Ended::SignedOut | Ended::NotEligible => {
             return Failed("a change that lets nobody in".into()).into();
@@ -180,6 +181,7 @@ fn stopped(ended: Ended) -> Stopped {
 mod tests {
     use super::*;
     use chase_sets_event_store::StoreError;
+    use chase_sets_owner_writes::{Failure, Step};
     use serde_json::json;
 
     fn call(name: &str, arguments: Value) -> ToolCall {
@@ -243,8 +245,11 @@ mod tests {
         assert_eq!(stopped(Ended::NotBegun), told(NOT_BEGUN));
         let overtaken = Ended::from(StoreError::Conflict);
         assert_eq!(stopped(overtaken), told(changes::OVERTAKEN));
+        let late = Failure::TimedOut(Step::Query);
+        assert_eq!(stopped(Ended::from(late.clone())), told(&late.to_string()));
         for ended in [
             Ended::from(StoreError::History),
+            Ended::from(Failure::TimedOut(Step::Commit)),
             Ended::Over,
             Ended::SignedOut,
         ] {
