@@ -101,6 +101,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-agent-documents-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-api-mounts"
 version = "0.1.0"
 dependencies = [
@@ -180,6 +189,7 @@ dependencies = [
 name = "chase-sets-ordering-api"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
@@ -196,6 +206,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

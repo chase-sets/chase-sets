@@ -556,6 +556,28 @@ describe("owner-fenced target routes", () => {
         expect(() => check(routes.filter((row) => row !== required))).toThrow("omitted");
     },
   );
+  it("accepts only the seller's own decision for a target price", async () => {
+    const services = createServices();
+    const app = buildApp({ actor, services });
+    const evaluation = {
+      kind: "pricing-evaluation",
+      evaluationId: "evaluation",
+      evaluationRevision: "1",
+      basePriceRevision: 1,
+      standingAuthorizationId: "authorization",
+      standingAuthorizationRevision: "1",
+    };
+    for (const decision of [evaluation, { ...evaluation, kind: "seller-reference" }, undefined]) {
+      const response = await app.request("/account/listings/lst_target/target-price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: "chase_sets_session=test-token" },
+        body: JSON.stringify({ ...request, decision }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: { code: "invalid_input" } });
+    }
+    expect(services.acceptListingTargetPrice).not.toHaveBeenCalled();
+  });
   it("rejects an incomplete pair before calling the command and rejects synthetic Sessions", async () => {
     const services = createServices();
     const app = buildApp({ actor, services });

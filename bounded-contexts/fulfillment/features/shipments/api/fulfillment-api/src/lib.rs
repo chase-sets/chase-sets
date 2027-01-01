@@ -3,12 +3,14 @@
 //! README.md lists the routes, those left to the TypeScript, and the database access they need.
 
 mod actions;
+pub mod agents;
 mod batches;
 mod carrier_events;
 mod changes;
 mod channel_labels;
 mod command_center;
 mod evidence;
+pub mod for_attention;
 pub mod for_checkout;
 #[cfg(test)]
 mod incumbent_tests;
@@ -21,6 +23,7 @@ mod label_purchase;
 mod label_request;
 mod label_review;
 mod label_sale;
+mod label_sheets;
 mod label_slips;
 mod label_void;
 mod label_words;

@@ -22,6 +22,8 @@ const MOST: usize = 1_000_000;
 pub enum Stop {
     /// It cannot be, and this is what the caller is told.
     Refused(String),
+    /// JavaScript fails here with an error of its own, which says this.
+    Threw(String),
     /// Another writer was first.
     Overtaken,
     /// An event would be larger than its kind may be.
@@ -36,26 +38,39 @@ impl Stop {
         Self::Refused(message.to_owned())
     }
 
-    /// An error answer: `errorCode`.
+    pub fn threw(message: &str) -> Self {
+        Self::Threw(message.to_owned())
+    }
+
+    /// `refusalOf`, for orders and checkouts: only what was refused on purpose is told. Anything else has failed,
+    /// and the log says why.
     pub fn answer(self) -> Result<Answer, Failed> {
-        let told = |message: &str| {
-            let is_signed_out = message.starts_with("Sign in is required");
-            let code = if is_signed_out {
-                "account_sign_in_required"
-            } else {
-                "validation_failed"
-            };
-            Answer::error(StatusCode::BAD_REQUEST, code, message)
-        };
         match self {
-            Self::Refused(message) | Self::TooLarge(message) => Ok(told(&message)),
-            Self::Overtaken => Ok(told(
+            Self::Refused(message) => Ok(invalid(&message)),
+            Self::Answered(answer) => Ok(answer),
+            Self::Threw(why) | Self::TooLarge(why) => Err(Failed(why)),
+            Self::Overtaken => Err(Failed("Ordering's events changed during a request".into())),
+            Self::Failed(failed) => Err(failed),
+        }
+    }
+
+    /// The same for a postage policy and what a cleanup may touch, whose routes tell an error as it is.
+    pub fn answer_as_it_is(self) -> Result<Answer, Failed> {
+        match self {
+            Self::Refused(message) | Self::Threw(message) | Self::TooLarge(message) => {
+                Ok(invalid(&message))
+            }
+            Self::Overtaken => Ok(invalid(
                 "Expected stream version does not match current version.",
             )),
             Self::Answered(answer) => Ok(answer),
             Self::Failed(failed) => Err(failed),
         }
     }
+}
+
+fn invalid(message: &str) -> Answer {
+    Answer::error(StatusCode::BAD_REQUEST, "validation_failed", message)
 }
 
 impl From<Failed> for Stop {
@@ -69,7 +84,7 @@ impl From<DbError> for Stop {
     fn from(error: DbError) -> Self {
         match error {
             DbError::Refused(code) if code == "22021" => {
-                Self::refused("invalid byte sequence for encoding \"UTF8\": 0x00")
+                Self::threw("invalid byte sequence for encoding \"UTF8\": 0x00")
             }
             error => Self::Failed(error.into()),
         }
@@ -106,7 +121,7 @@ impl<'a> Fields<'a> {
     pub fn of(value: &'a Value, first: &str) -> Result<Self, Stop> {
         if value.is_null() {
             let told = format!("Cannot read properties of null (reading '{first}')");
-            return Err(Stop::Refused(told));
+            return Err(Stop::Threw(told));
         }
         Ok(Self(value))
     }
@@ -125,13 +140,13 @@ impl<'a> Fields<'a> {
         let text = self
             .given(name)
             .map_or_else(|| Some(usual.to_owned()), coerce::string);
-        text.ok_or_else(|| Stop::refused(NO_TEXT))
+        text.ok_or_else(|| Stop::threw(NO_TEXT))
     }
 
     /// `Number(value ?? usual)`
     pub fn number(self, name: &str, usual: f64) -> Result<f64, Stop> {
         let number = self.given(name).map_or(Some(usual), coerce::number);
-        number.ok_or_else(|| Stop::refused(NO_TEXT))
+        number.ok_or_else(|| Stop::threw(NO_TEXT))
     }
 }
 
@@ -140,7 +155,7 @@ pub async fn history(session: &mut Session, stream: &str) -> Result<Vec<Stored>,
     let read = read_stream(session, stream, MOST).await;
     read.map_err(|error| {
         if is_of_a_value(&error) {
-            Stop::refused("Failed to read stream events from Postgres event store.")
+            Stop::threw("Failed to read stream events from Postgres event store.")
         } else {
             Stop::Failed(error.into())
         }
@@ -237,7 +252,7 @@ impl Maker {
             .map_err(|error| match error {
                 StoreError::Conflict => Stop::Overtaken,
                 error if is_of_a_value(&error) => {
-                    Stop::refused("Failed to append events to Postgres event store.")
+                    Stop::threw("Failed to append events to Postgres event store.")
                 }
                 error => Stop::Failed(error.into()),
             })?;
@@ -267,24 +282,37 @@ mod tests {
         let number = |name| body.number(name, 3.0).unwrap();
         assert_eq!([number("a"), number("d"), number("none")], [3.0, 7.0, 3.0]);
         assert!(number("b").is_nan());
-        assert_eq!(body.text("c", ""), Err(Stop::refused(NO_TEXT)));
-        assert_eq!(body.number("c", 0.0), Err(Stop::refused(NO_TEXT)));
-        let nothing = Stop::refused("Cannot read properties of null (reading 'x')");
+        assert_eq!(body.text("c", ""), Err(Stop::threw(NO_TEXT)));
+        assert_eq!(body.number("c", 0.0), Err(Stop::threw(NO_TEXT)));
+        let nothing = Stop::threw("Cannot read properties of null (reading 'x')");
         assert_eq!(Fields::of(&Value::Null, "x").err(), Some(nothing));
         assert!(Fields::of(&json!("text"), "x").unwrap().get("x").is_none());
     }
 
     #[test]
-    fn a_refusal_that_asks_to_sign_in_has_its_own_code() {
-        let code = |message: &str| {
-            let answer = Stop::refused(message).answer().unwrap();
-            answer.body["error"]["code"].clone()
+    fn only_what_was_refused_on_purpose_is_told() {
+        let told = |answer: Result<Answer, Failed>| {
+            answer.map(|answer| {
+                let error = &answer.body["error"];
+                assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+                assert_eq!(error["code"], "validation_failed");
+                error["message"].as_str().unwrap().to_owned()
+            })
         };
-        assert_eq!(
-            code("Sign in is required to go on."),
-            "account_sign_in_required"
-        );
-        assert_eq!(code("Please sign in."), "validation_failed");
+        let refused = Stop::refused("Sign in is required.");
+        let words = || Ok("Sign in is required.".to_owned());
+        assert_eq!(told(refused.clone().answer()), words());
+        assert_eq!(told(refused.answer_as_it_is()), words());
+        for stop in [
+            Stop::threw("No."),
+            Stop::TooLarge("No.".into()),
+            Stop::Overtaken,
+        ] {
+            assert!(stop.clone().answer().is_err(), "{stop:?}");
+            assert!(told(stop.answer_as_it_is()).is_ok());
+        }
+        let failed = || Stop::Failed(Failed("lost".into()));
+        assert!(failed().answer().is_err() && failed().answer_as_it_is().is_err());
     }
 
     #[tokio::test]

@@ -13,6 +13,7 @@ import { EbayAnswerRefused } from "../api/provider-answers";
 import {
   censusDeferral,
   censusLimits,
+  checksKept,
   type EbayLegacyListing,
   type LegacyCensus,
   type LegacyProgress,
@@ -501,7 +502,7 @@ describe("listing census of listings made outside the Inventory API", () => {
 });
 
 describe("the listing census budget", () => {
-  const usage = { sinceScanSeconds: null, sellerChecks: 0, appCalls: 0 };
+  const usage = { sinceScanSeconds: null, sellerChecks: 0, sellerCalls: 0, appCalls: 0 };
   it("stays well under eBay's daily Listing API limit and spaces each seller's scans", () => {
     expect(censusLimits.appCallsPerDay).toBeLessThanOrEqual(2500);
     expect(censusLimits.callsPerCheck * 3).toBeLessThan(censusLimits.appCallsPerDay);
@@ -512,9 +513,36 @@ describe("the listing census budget", () => {
     expect(
       censusDeferral({ ...usage, appCalls: censusLimits.appCallsPerDay - censusLimits.callsPerCheck + 1 }, "review"),
     ).toBe("app-daily");
-    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay - 1 }, "manage")).toBeNull();
-    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay - 1 }, "adopt")).toBeNull();
-    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay }, "adopt")).toBe("seller-daily");
+    // Every seller has the day's number of checks, however many calls they take.
+    const long = { ...usage, sellerCalls: 24 * 31 };
+    expect(censusDeferral({ ...long, sellerChecks: 23 }, "manage")).toBeNull();
+    expect(censusDeferral({ ...long, sellerChecks: 24 }, "manage")).toBe("seller-daily");
+    expect(censusDeferral({ ...long, sellerChecks: 23 }, "adopt", censusLimits, 1)).toBe("seller-daily");
+    // There are four times as many while they took fewer than ten calls for each of that number.
+    expect(censusDeferral({ ...usage, sellerCalls: 239, sellerChecks: 95 }, "manage")).toBeNull();
+    expect(censusDeferral({ ...usage, sellerCalls: 239, sellerChecks: 96 }, "manage")).toBe("seller-daily");
+    expect(censusDeferral({ ...usage, sellerCalls: 240, sellerChecks: 24 }, "manage")).toBe("seller-daily");
+    expect((["scan", "review", "adopt", "manage"] as const).map(checksKept)).toEqual([2, 2, 1, 0]);
+  });
+  it("leaves room for a move and for managing after every check it starts, whatever each of them costs", () => {
+    const allowed = (intent: "scan" | "adopt" | "manage", sellerChecks: number, sellerCalls: number) =>
+      censusDeferral({ ...usage, sellerChecks, sellerCalls }, intent, censusLimits, checksKept(intent)) === null;
+    const most = censusLimits.callsPerCheck;
+    for (let cost = 0; cost <= most; cost++) {
+      let checks = 0;
+      for (; allowed("scan", checks, checks * cost); checks++)
+        for (const last of [cost, most]) {
+          const calls = checks * cost + last;
+          expect([
+            cost,
+            checks,
+            allowed("adopt", checks + 1, calls),
+            allowed("manage", checks + 2, calls + last),
+          ]).toEqual([cost, checks, true, true]);
+        }
+      // The day's number is there at any cost.
+      expect(checks).toBeGreaterThanOrEqual(22);
+    }
     expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "scan")).toBe("seller-cooldown");
     // A confirmation follows the seller's own preview, so only scans are spaced.
     expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "adopt")).toBeNull();

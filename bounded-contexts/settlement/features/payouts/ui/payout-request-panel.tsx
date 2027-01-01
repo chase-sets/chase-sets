@@ -19,7 +19,7 @@ import type { SettlementWalletRow } from "../../wallets/read-model/queries";
 function PayoutFeeDisclosureLinks() {
   return (
     <Stack gap={2}>
-      <LinkButton href="/payments-terms#payout-fee" tone="secondary" size="sm">
+      <LinkButton href="/payments-terms#payout-timing-and-clearance" tone="secondary" size="sm">
         {t("settlement.features.payouts.ui.payoutFeeTerms")}
       </LinkButton>
       <LinkButton href="/seller-agreement#fees-and-deductions" tone="secondary" size="sm">

@@ -628,7 +628,10 @@ impl<'a> Payment<'a> {
     /// What `postSellerDisputeLedgerEntries` posts by, for what the payment's row says
     /// it was worth and promised. None for an inquiry that is still open.
     pub fn dispute(&self, source: &Source) -> Result<Option<Dispute>, Stop> {
-        let is_released = self.dispute_released()?;
+        // The payment was refunded in full before its inquiry became a dispute. Its sellers paid for
+        // the refund, and the processor took nothing more.
+        let took_nothing = self.data.get("fundsWithdrawn") == Some(&Value::Bool(false));
+        let is_released = took_nothing || self.dispute_released()?;
         let is_inquiry = self.is_inquiry()?;
         if is_inquiry && !is_released {
             return Ok(None);
@@ -640,7 +643,7 @@ impl<'a> Payment<'a> {
         };
         Ok(Some(Dispute {
             id: ledger_part(id),
-            is_inquiry,
+            takes_nothing: is_inquiry || took_nothing,
             is_released,
             at: self.data.get("disputedAt").cloned().unwrap_or_default(),
             shares,
@@ -705,14 +708,14 @@ impl<'a> Payment<'a> {
     }
 }
 
-/// A dispute that moves its sellers' money, or an inquiry that closed.
+/// A dispute that moves its sellers' money, or one that takes nothing and may give some back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dispute {
     /// The part of its entries' names that says which it is.
     id: String,
-    /// An inquiry takes nothing. What an earlier release took for one is in its sellers'
-    /// wallets, and only that is given back.
-    is_inquiry: bool,
+    /// An inquiry, or a dispute the processor withdrew nothing for. What was taken for one all
+    /// the same is in its sellers' wallets, and only that is given back.
+    takes_nothing: bool,
     /// Its sellers get back what it took.
     pub is_released: bool,
     /// Its `disputedAt`.
@@ -729,13 +732,13 @@ impl Dispute {
 
     /// What a release gives back for a payout, in cents: what `debit` took, since reports of one
     /// dispute can name different amounts. Without a debit it is the payout's share, and
-    /// nothing for an inquiry.
+    /// nothing for one that takes nothing.
     pub fn given_back(&self, share: i64, debit: Option<Moved>) -> Result<i64, Stop> {
         let Some(debit) = debit else {
-            return Ok(if self.is_inquiry { 0 } else { share });
+            return Ok(if self.takes_nothing { 0 } else { share });
         };
-        // A debit from after the inquiry closed is the real dispute's, which a late report does not end.
-        if self.is_inquiry && is_later(&debit.at, &self.at)? {
+        // A debit from after this report is the real dispute's, which a late one does not end.
+        if self.takes_nothing && is_later(&debit.at, &self.at)? {
             return Ok(0);
         }
         Ok(debit.cents)

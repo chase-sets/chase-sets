@@ -36,7 +36,8 @@ use chase_sets_projection_schedule::{
     postgres::{Context, Control, Databases},
 };
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
-use guard::{Guard, Guarded, Told};
+use guard::{Admits, Guard, Guarded, Told};
+use job_schedule::{JobSchedule, ScheduledJob};
 use reach::{Database, Reach};
 use schedule::{Hosted, Scheduler};
 use std::{
@@ -63,6 +64,8 @@ mod config;
 mod guard;
 #[path = "../projections/idle.rs"]
 mod idle;
+#[path = "../projections/job_schedule.rs"]
+mod job_schedule;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
@@ -235,15 +238,9 @@ impl Line for GroupStepped {
     }
 }
 
-/// One pass of a job: `ran <due> <ran> <acted>`, `not-due`, or `contended`
-/// while another worker holds the job's lease.
 impl Line for JobPass {
     fn line(self) -> String {
-        match self {
-            JobPass::Contended => "contended\n".into(),
-            JobPass::NotDue => "not-due\n".into(),
-            JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}\n"),
-        }
+        Done::from(self).line()
     }
 }
 
@@ -262,24 +259,114 @@ impl Line for idle::Answer {
 
 /// The most failed items one reply names. `due` less `ran` counts them all.
 const FAILED_NAMED: usize = 8;
+/// The most amounts one reply has.
+const MEASURED: usize = 4;
+/// The most a reply counts: the worker reads nine digits.
+const COUNTED: u64 = 999_999_999;
 
-/// A job's pass, then each item that failed without ending it as
-/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code, then each
-/// amount it measured as ` <name>:<amount>`.
+/// One pass of a job: `not-due`, `contended` while another worker holds the job's lease,
+/// or `ran <due> <ran> <acted>`, then each item that failed without ending the pass as
+/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code, then each amount it
+/// measured as ` <name>:<amount>`.
+///
+/// The worker takes any other reply for a pass that failed (`parseJobReply`). By now the
+/// pass has committed what it did, so its runner's counts and words are written as a reply
+/// the worker accepts: what acted also ran, and what ran or failed was also due. The log
+/// says when that changed them.
 impl Line for Done {
     fn line(self) -> String {
-        let mut line = self.pass.line();
-        line.pop();
+        let (due, ran, acted) = match self.pass {
+            JobPass::Contended => return "contended\n".into(),
+            JobPass::NotDue => return "not-due\n".into(),
+            JobPass::Ran { due, ran, acted } => (due, ran, acted),
+        };
+        let counted = (due, ran, acted);
+        let failed = self.failed.len() as u64;
+        let most = COUNTED.saturating_sub(failed);
+        let acted = acted.min(most);
+        let ran = ran.clamp(acted, most);
+        let due = due.clamp((ran + failed).min(COUNTED), COUNTED);
+        let mut line = format!("ran {due} {ran} {acted}");
+        let mut renamed = 0;
         for failed in self.failed.iter().take(FAILED_NAMED) {
-            let code = failed.code.as_deref().unwrap_or("-");
-            line.push_str(&format!(" {}={code}", failed.item));
+            let code = match failed.code.as_deref() {
+                None => "-",
+                Some(code) if is_code(code) => code,
+                Some(_) => "unnamed-failure",
+            };
+            let item = item_name(&failed.item);
+            renamed +=
+                usize::from(item != failed.item || failed.code.as_deref().unwrap_or("-") != code);
+            line.push_str(&format!(" {item}={code}"));
         }
-        for (name, amount) in &self.amounts {
+        let mut measured = 0;
+        let amounts = self.amounts.iter();
+        for (name, amount) in amounts.filter(|(n, a)| is_amount(n, a)).take(MEASURED) {
+            measured += 1;
             line.push_str(&format!(" {name}:{amount}"));
+        }
+        let left_out = self.amounts.len() - measured;
+        if counted != (due, ran, acted) || renamed + left_out > 0 {
+            telemetry::reworded(counted, renamed, left_out);
         }
         line.push('\n');
         line
     }
+}
+
+/// An item's name in a reply: 96 letters, digits, dots, hyphens and underscores at most.
+fn item_name(item: &str) -> String {
+    let named = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    let name: String = item
+        .chars()
+        .take(96)
+        .map(|c| if named(c) { c } else { '_' })
+        .collect();
+    if name.is_empty() {
+        return "unnamed".into();
+    }
+    name
+}
+
+/// Whether the worker reads `code` as why an item failed: a SQLSTATE, `unrenderable`, or
+/// two to four words, which may end in a provider's status and error type.
+fn is_code(code: &str) -> bool {
+    let all = |text: &str, is: fn(&u8) -> bool| text.bytes().all(|byte| is(&byte));
+    if code == "unrenderable"
+        || code.len() == 5 && all(code, |b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return true;
+    }
+    let parts: Vec<&str> = code.split('-').collect();
+    let word = |part: &&&str| (2..=20).contains(&part.len()) && all(part, u8::is_ascii_lowercase);
+    let words = parts.iter().take_while(word).count();
+    let status = |part: &str| part.len() == 3 && all(part, u8::is_ascii_digit);
+    let kind = |part: &str| (1..=64).contains(&part.len()) && all(part, u8::is_ascii_alphanumeric);
+    (2..=4).contains(&words)
+        && match &parts[words..] {
+            [] => true,
+            [at] => status(at),
+            [at, of] => status(at) && kind(of),
+            _ => false,
+        }
+}
+
+/// Whether the worker reads this as an amount: `<name>Amount` and two decimals.
+fn is_amount(name: &str, amount: &str) -> bool {
+    let all = |text: &str, is: fn(&u8) -> bool| text.bytes().all(|byte| is(&byte));
+    let named = name.strip_suffix("Amount").is_some_and(|of| {
+        of.starts_with(|c: char| c.is_ascii_lowercase())
+            && of.len() <= 26
+            && all(of, u8::is_ascii_alphabetic)
+    });
+    let whole = amount.strip_prefix('-').unwrap_or(amount).split_once('.');
+    named
+        && whole.is_some_and(|(units, cents)| {
+            (1..=12).contains(&units.len())
+                && cents.len() == 2
+                && all(units, u8::is_ascii_digit)
+                && all(cents, u8::is_ascii_digit)
+        })
 }
 
 fn reply<T: Line>(result: Result<Option<T>, Error>) -> String {
@@ -531,17 +618,18 @@ fn idle_fingerprint(build: &str, binding: &str) -> Option<String> {
     (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
-/// The schedule's fingerprint: the build, as whom the host admits its passes, the jobs it
-/// leaves to the worker's own admission, and each database it reads or publishes to.
+/// The schedule's fingerprint: the build, as whom the host admits its passes, the jobs that
+/// run beside the groups, those among them that deliver, and each database it reads or publishes to.
 fn schedule_fingerprint(
     build: &str,
     schedule: &config::Scheduling,
     binding: &str,
 ) -> Option<String> {
     let line = format!(
-        "fingerprint v1 build={build} check=schedule owner={} apart={} {binding}\n",
+        "fingerprint v1 build={build} check=schedule owner={} apart={} deliveries={} {binding}\n",
         schedule.owner,
         schedule.apart.join(","),
+        schedule.deliveries.join(","),
     );
     (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
@@ -1235,14 +1323,21 @@ struct MultiHost<'a> {
     owner: String,
 }
 
+/// The admissions of the jobs that run beside the groups, by the names the worker takes them
+/// under. The first was the dispatchers' once.
+const LONG_ADMISSION: &str = "notification-dispatch";
+const DELIVERY_ADMISSION: &str = "delivery";
+
 /// A scheduled job's service: its job, socket, interval, attested fingerprint
 /// and owner.
 struct JobHost<'a> {
     job: &'static jobs::HostedJob,
     path: &'a Path,
     interval_ms: i32,
-    /// Runs beside the host's other passes, under an admission the worker takes for it.
-    apart: bool,
+    /// What admits it when the host's own schedule asks for it.
+    admits: Admits,
+    /// What its question about waiting rows compares them with.
+    compared: Option<String>,
     attested: Arc<str>,
     owner: String,
 }
@@ -1409,10 +1504,12 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                 job: j.job,
                 path,
                 interval_ms: j.interval_ms,
-                apart: config
-                    .schedule
-                    .as_ref()
-                    .is_some_and(|schedule| schedule.apart.contains(&j.job.name())),
+                admits: match &config.schedule {
+                    Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries,
+                    Some(set) if set.apart.contains(&j.job.name()) => Admits::Long,
+                    _ => Admits::Turns,
+                },
+                compared: j.compared.clone(),
                 attested: job_fingerprint(
                     BUILD,
                     &j.job.schedule,
@@ -1487,13 +1584,13 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
         (Some(settings), Some(control)) => {
             // Every worker admits its host under the category projection's runner name.
             let runner = hosted[0].runner_name();
+            let admission = |name: &str| {
+                Admission::new(control, settings.owner.clone(), name, stop.subscribe())
+            };
             Some(Guard {
-                admission: Admission::new(
-                    control,
-                    settings.owner.clone(),
-                    &runner,
-                    stop.subscribe(),
-                ),
+                admission: admission(&runner),
+                long: admission(LONG_ADMISSION),
+                deliveries: admission(DELIVERY_ADMISSION),
                 reach: Reach::new(config.databases()),
                 told: Told::default(),
             })
@@ -1519,8 +1616,27 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
             };
             let refused = guard.reach.refused();
             let places = guard.admission.places();
-            let scheduler =
-                Scheduler::new(attested, &hosted, databases, refused, places, &guard.told);
+            let jobs = job_hosts.iter().map(|host| {
+                ScheduledJob::new(
+                    host.job.name(),
+                    host.path,
+                    host.job.verb,
+                    host.attested.clone(),
+                    host.job.contexts().collect(),
+                    host.compared.clone(),
+                    host.admits == Admits::Long,
+                )
+            });
+            let jobs = JobSchedule::new(jobs.collect());
+            let scheduler = Scheduler::new(
+                attested,
+                &hosted,
+                databases,
+                refused,
+                places,
+                &guard.told,
+                jobs,
+            );
             Some((path, scheduler))
         }
         (None, None, None) => None,
@@ -1534,14 +1650,12 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
             group: Some(hosted.name),
             asker: hosted.name.to_owned(),
             uses: hosted.uses.clone(),
-            apart: false,
         })
         .chain(job_hosts.iter().map(|host| Guarded {
             guard: guard.as_ref(),
             group: None,
             asker: format!("job:{}", host.job.name()),
             uses: host.job.contexts().collect(),
-            apart: host.apart,
         }))
         .collect();
     stage.set("databases");
@@ -1864,8 +1978,19 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                 host.job.verb,
                 host.attested.clone(),
                 move || async move {
-                    let pass = async { job_pass(config, host).await.map(Some) };
-                    guarded.pass(pass).await
+                    let schedule = scheduling.as_ref();
+                    let is_own = schedule.is_some_and(|(_, s)| s.jobs.runs());
+                    let admits = match host.admits {
+                        Admits::Long | Admits::Deliveries if !is_own => Admits::Worker,
+                        admits => admits,
+                    };
+                    let pass = async {
+                        if schedule.is_some_and(|(_, s)| s.jobs.called_off(host.job.name())) {
+                            return Ok(None);
+                        }
+                        job_pass(config, host).await.map(Some)
+                    };
+                    guarded.job(admits, pass).await
                 },
             ));
         }

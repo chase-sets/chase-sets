@@ -10,11 +10,17 @@ use chase_sets_projection_runner::{
     Fact,
     time::{self, Parsed},
 };
+use chase_sets_stripe::payments::{Outcome, Payment};
 use serde_json::{Map, Value, json};
 
+pub mod asked;
+pub mod owed;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod refund;
+pub mod reported;
+pub mod returned;
+pub mod reviewed;
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +61,31 @@ pub struct Answer<'a> {
     pub returned: bool,
 }
 
+impl<'a> Answer<'a> {
+    /// Stripe's answer for a payment, of which it is certain that `seen` happened to it.
+    pub fn of(payment: &'a Payment, seen: Option<Seen>) -> Self {
+        Self {
+            reference: &payment.reference,
+            seen,
+            amount: payment.amount,
+            currency: payment.currency.as_deref(),
+            returned: payment.returned.is_some(),
+        }
+    }
+}
+
+/// What an answer says for certain. One still under way, or that this does not know,
+/// says nothing.
+pub fn seen(outcome: Outcome) -> Option<Seen> {
+    match outcome {
+        Outcome::Authorized => Some(Seen::Authorized),
+        Outcome::Captured => Some(Seen::Captured),
+        Outcome::Failed => Some(Seen::Failed),
+        Outcome::Cancelled => Some(Seen::Cancelled),
+        Outcome::Pending | Outcome::Unknown => None,
+    }
+}
+
 /// A wallet funding as its facts leave it (`WalletFundingState`), those decided since
 /// included.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +105,13 @@ pub struct Funding {
 
 impl Funding {
     pub fn read(history: &[Fact]) -> Result<Self, Refused> {
+        Self::of(history.iter().map(|fact| (&*fact.kind, &fact.payload)))
+    }
+
+    /// The same from the type and the payload of each of its facts.
+    pub fn of<'a>(
+        history: impl IntoIterator<Item = (&'a str, &'a Value)>,
+    ) -> Result<Self, Refused> {
         let mut funding = Self {
             state: initial_state(),
             refunds: Vec::new(),
@@ -81,8 +119,8 @@ impl Funding {
             decided: Vec::new(),
             freed: false,
         };
-        for fact in history {
-            funding.apply(&fact.kind, fact.payload.as_object().ok_or(Refused)?)?;
+        for (kind, payload) in history {
+            funding.apply(kind, payload.as_object().ok_or(Refused)?)?;
         }
         Ok(funding)
     }
@@ -140,7 +178,7 @@ impl Funding {
 
     /// `walletFundingClosed`: it is over without a charge. One that failed on a payment
     /// can still be paid on it.
-    fn closed(&self) -> bool {
+    pub fn closed(&self) -> bool {
         !self.captured()
             && match self.status() {
                 Some("cancelled") => true,
@@ -204,8 +242,8 @@ impl Funding {
         }
     }
 
-    /// Records what Stripe says of its payment (`observeProvider`). A capture that does
-    /// not count is not recorded, and why it does not is returned.
+    /// Records what Stripe says of its payment (`observeProvider`). A capture or a
+    /// cancellation that does not count is not recorded, and why it does not is returned.
     pub fn observe(
         &mut self,
         answer: &Answer<'_>,
@@ -215,33 +253,46 @@ impl Funding {
         let Some(seen) = answer.seen else {
             return Ok(None);
         };
-        if seen == Seen::Captured {
-            if answer.returned {
-                return Ok(Some("funding-provider-money-returned"));
-            }
-            let due = self.quoted("grossAmount").and_then(minor_units);
-            let currency = self.quoted("currencyCode").zip(answer.currency);
-            if due.is_none()
-                || answer.amount != due
-                || !currency.is_some_and(|(due, paid)| due.eq_ignore_ascii_case(paid))
-            {
-                return Ok(Some("funding-provider-amount-mismatch"));
-            }
+        if seen == Seen::Captured && answer.returned {
+            return Ok(Some("funding-provider-money-returned"));
         }
-        // A capture is recorded whatever was seen before it, and nothing after it.
-        let settled = matches!(self.status(), Some("failed" | "cancelled"));
-        if !self.captured() && (!settled || seen == Seen::Captured) {
-            match seen {
-                Seen::Authorized if self.status() == Some("authorized") => {}
-                Seen::Authorized => self.decide(AUTHORIZED, self.fact(at)?)?,
-                Seen::Captured => self.decide(CAPTURED, self.fact(at)?)?,
-                Seen::Cancelled => self.decide(CANCELLED, self.fact(at)?)?,
-                Seen::Failed => self.fail("provider_failed", at)?,
-                Seen::Expired => self.fail("stale_pending", at)?,
-            }
+        if self.is_for_other_money(seen, answer.amount, answer.currency) {
+            return Ok(Some("funding-provider-amount-mismatch"));
         }
-        self.freed = !self.captured() && matches!(seen, Seen::Cancelled | Seen::Expired);
+        self.saw(seen, at)?;
         Ok(None)
+    }
+
+    fn went(&mut self, seen: Seen, at: &str) -> Result<(), Refused> {
+        match seen {
+            Seen::Authorized if self.status() == Some("authorized") => Ok(()),
+            Seen::Authorized => self.decide(AUTHORIZED, self.fact(at)?),
+            Seen::Captured => self.decide(CAPTURED, self.fact(at)?),
+            Seen::Cancelled => self.decide(CANCELLED, self.fact(at)?),
+            Seen::Failed => self.fail("provider_failed", at),
+            Seen::Expired => self.fail("stale_pending", at),
+        }
+    }
+
+    /// Whether Stripe captured or cancelled it for other money than was quoted. A capture has to name its amount. A
+    /// cancellation that names none is no different.
+    pub fn is_for_other_money(
+        &self,
+        seen: Seen,
+        amount: Option<i64>,
+        currency: Option<&str>,
+    ) -> bool {
+        let is_compared = match seen {
+            Seen::Captured => true,
+            Seen::Cancelled | Seen::Expired => amount.is_some_and(|cents| cents > 0),
+            Seen::Authorized | Seen::Failed => false,
+        };
+        let due = self.quoted("grossAmount").and_then(minor_units);
+        let currency = self.quoted("currencyCode").zip(currency);
+        let is_quoted = due.is_some()
+            && amount == due
+            && currency.is_some_and(|(due, paid)| due.eq_ignore_ascii_case(paid));
+        is_compared && !is_quoted
     }
 
     /// `fact(state, at)`.

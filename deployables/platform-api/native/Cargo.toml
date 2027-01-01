@@ -12,6 +12,7 @@ chase-sets-agent-documents-api = { path = "../../../infrastructure/platform-runt
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
+chase-sets-auth-webhook-dispatch-runner = { path = "../../../bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner", features = ["native-postgres"] }
 chase-sets-catalog-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-api" }
 chase-sets-catalog-promotions-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-promotions-api" }
 chase-sets-catalog-providers-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api" }
@@ -37,6 +38,8 @@ chase-sets-pricing-api = { path = "../../../bounded-contexts/pricing/features/re
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-public-presence-api = { path = "../../../bounded-contexts/public-presence/support/runtime-support/public-presence-api" }
 chase-sets-realtime-lease = { path = "../../../infrastructure/platform-runtime/native-realtime-lease", features = ["tokio-host"] }
+chase-sets-schema-bootstrap = { path = "../../../infrastructure/bounded-context-runtime/native-schema-bootstrap" }
+chase-sets-seller-desk-api = { path = "../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api" }
 chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/features/payouts/api/settlement-api" }
 chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
@@ -48,16 +51,20 @@ hyper-util = { version = "0.1", default-features = false, features = ["client-le
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+sha2 = "0.11"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
+url = "2"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["process", "std"] }
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
+# A sender that reaches this machine and nothing else.
+chase-sets-auth-webhook-dispatch-runner = { path = "../../../bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner", features = ["loopback-receiver"] }
 tokio = { version = "1", features = ["test-util"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.

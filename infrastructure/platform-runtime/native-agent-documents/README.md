@@ -26,6 +26,11 @@ A key may say `kty`, `crv`, `x`, `y`, `kid`, `alg` and `use`, and has to be an E
 an id. The host does not start with any other member, such as the private `d`, and says which setting is wrong
 without a word of what it holds.
 
+## What others use of it
+
+The crate also holds the envelope that every answer of the protocol has (`envelope.rs`), and the versions in which a
+capability is offered, for the host's mount `agent-commerce`. That one answers `GET /ucp/v1` with the same profile.
+
 ## Checks
 
 `cargo test` in this directory needs no database. `native-agent-documents-parity.test.ts` in

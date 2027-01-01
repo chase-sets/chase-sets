@@ -37,6 +37,14 @@ do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-referen
 | `GET /support-reference-lookup/{reference}` | `support.platform.manage` | What an order, shipment, payout, support, adjustment or checkout reference is of, or 404 |
 | `GET /operations-attention` | signed in | What waits for an operator, the most pressing first, of the sources the caller may see |
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers operators' agents `platform-operations.get-offer-economics-summary` and the address
+`chase-sets://platform-operations/offer-economics/summary` with what `GET /api/platform/insights/offer-economics/summary`
+finds. The address is told for the last 60 days. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and answers them
+only while that route is native.
+
 ## What to know
 
 1. **Asked twice, done once.** A rebuild or a retry that is still `queued` or `running` is answered again
@@ -68,7 +76,9 @@ do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-referen
 10. **A body** of more than 1 MiB is 413, as on every native route.
 11. **A `limit` that is no whole number** is 400 `invalid_query` for `/insights/ops/summary`.
 12. **A source that can't be read** does not hide the others in `/operations-attention`. The answer says
-    `source unavailable` of it, and the log says why (`operations_attention.source_unavailable`).
+    `source unavailable` of it, or `source returned a non-conforming item` where one of its rows has no id, and the log
+    says why (`operations_attention.source_unavailable`). It never says `not-mounted` or `wake status unavailable`: this
+    host does not start without the databases those two are about.
 13. **What is stuck** in `/operations-attention` follows item 7: a group no worker spoke of lately counts with what this
     process read last.
 

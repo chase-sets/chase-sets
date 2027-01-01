@@ -1848,7 +1848,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " by card, ",
+            value: " by card, or ",
           },
           {
             type: "policy-value",
@@ -1864,24 +1864,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " by bank account, and ",
-          },
-          {
-            type: "policy-value",
-            key: "checkout-processing-fee.platform-credit.bps",
-          },
-          {
-            type: "text",
-            value: " plus ",
-          },
-          {
-            type: "policy-value",
-            key: "checkout-processing-fee.platform-credit.fixed",
-          },
-          {
-            type: "text",
             value:
-              " with Chase Sets credit. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
+              " by bank account. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
           },
         ],
       },
@@ -2008,8 +1992,6 @@ export const helpArticles = [
       "checkout-processing-fee.card.fixed",
       "checkout-processing-fee.bank-account.bps",
       "checkout-processing-fee.bank-account.fixed",
-      "checkout-processing-fee.platform-credit.bps",
-      "checkout-processing-fee.platform-credit.fixed",
       "settlement.clearance.base.days",
       "settlement.clearance.extended.days",
     ],
@@ -7084,7 +7066,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " per item.",
+              value: " per item. The fee is rounded up to the next cent for each item.",
             },
           ],
           [
@@ -7112,7 +7094,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " by card, ",
+              value: " by card, or ",
             },
             {
               type: "policy-value",
@@ -7128,23 +7110,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " by bank account, and ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.bps",
-            },
-            {
-              type: "text",
-              value: " plus ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.fixed",
-            },
-            {
-              type: "text",
-              value: " with Chase Sets credit.",
+              value:
+                " by bank account. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent.",
             },
           ],
         ],
@@ -7314,8 +7281,6 @@ export const helpArticles = [
       "checkout-processing-fee.card.fixed",
       "checkout-processing-fee.bank-account.bps",
       "checkout-processing-fee.bank-account.fixed",
-      "checkout-processing-fee.platform-credit.bps",
-      "checkout-processing-fee.platform-credit.fixed",
     ],
   },
   {
@@ -7469,7 +7434,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " per item.",
+            value: " per item. The fee is worked out for each item and rounded up to the next cent.",
           },
         ],
       },
@@ -7639,7 +7604,8 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "Buyers see the applicable checkout fee before payment. The current processing rates are:",
+            value:
+              "Buyers see the Marketplace Checkout Fee before payment. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent. The current rates are:",
           },
         ],
       },
@@ -7681,24 +7647,6 @@ export const helpArticles = [
             {
               type: "policy-value",
               key: "checkout-processing-fee.bank-account.fixed",
-            },
-          ],
-          [
-            {
-              type: "text",
-              value: "Chase Sets credit: ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.bps",
-            },
-            {
-              type: "text",
-              value: " plus ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.fixed",
             },
           ],
         ],
@@ -7838,8 +7786,6 @@ export const helpArticles = [
       "checkout-processing-fee.card.fixed",
       "checkout-processing-fee.bank-account.bps",
       "checkout-processing-fee.bank-account.fixed",
-      "checkout-processing-fee.platform-credit.bps",
-      "checkout-processing-fee.platform-credit.fixed",
       "settlement.payout-fee.bps",
       "settlement.payout-fee.fixed",
       "settlement.payout-fee.monthly",

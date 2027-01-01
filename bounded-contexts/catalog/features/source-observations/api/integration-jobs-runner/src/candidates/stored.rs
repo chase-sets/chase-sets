@@ -26,6 +26,8 @@ pub struct Candidate {
     reason: Option<String>,
     pub snapshot: Option<Arc<Value>>,
     is_planned: bool,
+    /// The field its approved plan names for the finish of a card.
+    pub finish: Option<String>,
     /// The Item its approved plan was carried out on.
     pub applied: Option<String>,
     pub version: i64,
@@ -79,7 +81,12 @@ impl Candidate {
             }
             "ignored" => self.become_("rejected", why("Candidate ignored: ")),
             "deferred" => self.become_("deferred", why("")),
-            "promotion-planned" => self.is_planned = true,
+            "promotion-planned" => {
+                self.is_planned = true;
+                let mut fields = list(&event["plan"]["catalogMapping"], "fields").iter();
+                let field = fields.find(|field| field["fieldPath"] == "catalogItem.cardVariant");
+                self.finish = field.and_then(|field| Some(text(field, "fieldId")?.to_owned()));
+            }
             "promotion-applied" => self.applied = told("catalogItemId"),
             _ => return Err(unread()),
         }

@@ -45,8 +45,7 @@ version. When it is asked again, and what is believed of its answer:
   recorded as rejected (`local-preflight`), its orders are free and its wallet credit goes back. Stripe is asked
   nothing. One that is marked may have been paid, so it is only looked for and never ended for want of an answer.
 - **A payment whose creation is unknown is asked for again first**, with the recorded key:
-  within 15 minutes of the first time, while no evidence window is open, and only if the
-  request written from the record has the digest that was recorded. Stripe then answers with
+  within 15 minutes of the first time, and only if the request written from the record has the digest that was recorded. Stripe then answers with
   the payment it made the first time, if it made one. A request that Stripe refuses as it is
   (400) is never sent again.
 - **The request for a saved method names the types that method can have**, by the category recorded
@@ -60,8 +59,10 @@ version. When it is asked again, and what is believed of its answer:
 - Otherwise the payment is looked for: a payment intent by its `metadata.payment_id`, a
   Checkout Session among those made around the time Stripe was first asked, and only once
   those 15 minutes are over. What is found counts however late it is, and while an evidence
-  window is open. Two sessions for one payment (`stripe-unreadable`), and a capture of another
-  amount or currency (`creation-unclear`), are left for a person.
+  window is open. Two sessions for one payment (`stripe-unreadable`), and a payment captured or
+  cancelled for another amount or currency (`creation-unclear`), are left for a person. That
+  holds for the answer to the request too: nothing is recorded of it, and the next pass repeats
+  the request under the same key.
 - The secret a buyer confirms a payment with is recorded from the answer to the request
   itself, and not from a payment that was looked for.
 - A payment that was begun in an evidence window is never sent again, and that window's
@@ -80,10 +81,10 @@ version. When it is asked again, and what is believed of its answer:
   Stripe's code. Stripe's message is not kept.
 - A refund for a fraud warning (`early-fraud-refund`) ends when Stripe has it, whatever its
   status there. What becomes of it reaches Payments through Stripe's report.
-- Refunds and detached methods go on while an evidence window is open.
-- **Amount and currency of a capture must match.** Nothing is recorded of a payment for which
-  Stripe collected something else. It is reported with `capture-mismatch` in every pass, and an
-  operation that depends on it stays pending.
+- **Amount and currency must match.** Nothing is recorded of a payment for which Stripe
+  collected something else (`capture-mismatch`), or that it cancelled and names with another
+  amount or currency (`cancellation-mismatch`). A cancellation that names no amount counts. Such
+  a payment is reported in every pass, and an operation that depends on it stays pending.
 - A payment that failed and was then captured is recorded as captured only if no other
   payment is open for its orders, and it holds them again.
   Ordering is told that such a payment was captured and could not be recorded, so an order the
@@ -174,8 +175,7 @@ The host binds Payments, Settlement and the control plane. The Payments role nee
 - SELECT, INSERT and UPDATE on `event_store_streams`
 
 The Settlement role needs SELECT on `settlement_wallet_spend_holds` and the same on the two
-event store tables. The control role needs SELECT on `evidence_window` besides what every
-scheduled job needs.
+event store tables. The control role needs what every scheduled job needs.
 
 Before the cutover, look for pending `dispute-evidence-submit` operations and for payments
 whose amount or currency differs at Stripe: a person has to settle both. Confirm also that

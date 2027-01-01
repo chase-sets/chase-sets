@@ -161,6 +161,7 @@ export function createInventoryImportBatchMcpHandlers(
             "defaultStorageLocationName",
             "sourceFilename",
             "idempotencyKey",
+            "confirmed",
             "confirmationText",
             "dryRun",
           ].includes(key),

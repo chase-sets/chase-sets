@@ -22,11 +22,10 @@
   gap: var(--space-2);
   min-width: 0;
 }
-.description {
-  margin: 0;
-  max-width: 48rem;
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
+.intro {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
 }
 .print {
   justify-self: start;
@@ -110,6 +109,66 @@
   max-width: 48rem;
   line-height: 1.75;
   overflow-wrap: anywhere;
+}
+/* A clause's number is how the text refers to it, so it stays on one line and lines up. */
+.number {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.list {
+  display: grid;
+  gap: var(--space-2);
+  padding-inline-start: var(--space-5);
+}
+.table {
+  width: 100%;
+  max-width: 48rem;
+  border-collapse: collapse;
+  line-height: 1.6;
+  /* Not `anywhere`, which lets a narrow column shrink until it breaks ordinary words. */
+  overflow-wrap: break-word;
+}
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-4) var(--space-2) 0;
+  text-align: start;
+  vertical-align: top;
+}
+.table tr {
+  border-bottom: 1px solid var(--color-border);
+}
+.column {
+  display: none;
+}
+@media not (--md) {
+  .table,
+  .table tbody,
+  .table tr,
+  .table th,
+  .table td {
+    display: block;
+  }
+  /* The column names stand in each cell instead; a screen reader still finds the header row. */
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table tr {
+    padding-block: var(--space-2);
+  }
+  .table th,
+  .table td {
+    padding: var(--space-1) 0;
+  }
+  .column {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: 0.875rem;
+  }
 }
 @media print {
   .print {

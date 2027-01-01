@@ -262,7 +262,7 @@ async function shop(cards: number) {
   const useUp = (kind: "labels:" | "", count: number) =>
     db.query(
       "INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used) " +
-        "SELECT gen_random_uuid(),$1||binding_id,'review',1,1 FROM channels_ebay_seller_bindings," +
+        "SELECT gen_random_uuid(),$1||binding_id,'review',20,20 FROM channels_ebay_seller_bindings," +
         "generate_series(1,$2::integer) WHERE current_connection_id=$3",
       [kind, count, connectionId],
     );
@@ -643,7 +643,7 @@ describe("custom labels for listings a seller already has", () => {
     // What all sellers ask of eBay together counts the reads for labels too.
     await s.db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id LIKE 'labels:%'");
     await s.ask({ intent: "read" });
-    await s.create({ censusLimits: { ...generous, appCallsPerDay: 24 + 32 } }).processListingLabels();
+    await s.create({ censusLimits: { ...generous, appCallsPerDay: 24 * 20 + 32 } }).processListingLabels();
     expect(await s.view()).toMatchObject({ stage: "failed", reason: "app-daily" });
   });
 

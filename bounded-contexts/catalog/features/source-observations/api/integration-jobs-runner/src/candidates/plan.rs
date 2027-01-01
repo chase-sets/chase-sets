@@ -2,12 +2,13 @@
 //! written: the rest of `persistCatalogMergeCandidatesFromObservations`.
 use super::{
     Proposed, Row,
-    matching::{Unplaced, fingerprint, id_for},
+    matching::{Finish, Finishes, Unplaced, fingerprint, id_for},
+    references::References,
     stored::{Candidate, members, observation},
 };
 use chase_sets_catalog_api::decisions::compare;
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
-    alike, approval::is_sha256, list, text,
+    alike, approval::is_sha256, facts::restates_finish, list, text,
 };
 use chase_sets_projection_runner::js;
 use serde_json::Value;
@@ -52,6 +53,41 @@ impl Loaded {
         let created = self.created();
         let open = created.filter(|(_, of, held)| !of.is_decided() && is_of(held, scopes));
         open.map(|(id, ..)| id).collect()
+    }
+
+    /// `heldReviewedFinishes`: TCGdex can state another finish for a card it already described: the
+    /// printed one, once it is known. Its candidate would then get a new identity, which a reviewed
+    /// one cannot take. That one keeps its decision and its finish, and the rest of the set goes on.
+    pub fn held_finishes(&self, scopes: &HashSet<String>, rows: &HashMap<String, Row>) -> Finishes {
+        let mut finishes = Finishes::new();
+        for (id, held, snapshot) in self.created() {
+            if !is_of(snapshot, scopes) || !held.carries_review() {
+                continue;
+            }
+            let identity = &snapshot["identity"];
+            let cards = members(snapshot).iter().filter(|member| {
+                text(member, "providerKey") == Some("tcgdex")
+                    && observation(member)
+                        .and_then(|id| rows.get(id))
+                        .is_some_and(|row| restates_finish(identity, &row.normalized))
+            });
+            let cards: Vec<&str> = cards.filter_map(observation).collect();
+            if cards.is_empty() {
+                continue;
+            }
+            let all = members(snapshot).iter().filter_map(observation);
+            let finish = Finish {
+                candidate: id.to_owned(),
+                variant: identity["variantKey"].clone(),
+                members: Arc::new(all.map(str::to_owned).collect()),
+            };
+            finishes.extend(
+                cards
+                    .iter()
+                    .map(|card| ((*card).to_owned(), finish.clone())),
+            );
+        }
+        finishes
     }
 }
 
@@ -106,7 +142,7 @@ pub struct Write {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refresh {
     pub item: String,
-    pub references: Vec<Value>,
+    pub references: References,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -129,6 +165,8 @@ pub struct Import<'a> {
     /// Every observation that takes part, by its id.
     pub rows: &'a HashMap<String, Row>,
     pub evidence: &'a Evidence,
+    /// The finishes the candidates were matched with.
+    pub finishes: &'a Finishes,
     pub now: &'a str,
 }
 
@@ -284,15 +322,20 @@ impl Import<'_> {
     }
 
     /// The part that `preserveTerminalProviderReplays` asks for: a reviewed candidate whose own
-    /// members came again stays as it was decided. Those are the ones returned too.
+    /// members came again stays as it was decided, and so does one whose card TCGdex states in
+    /// another finish. Those are the ones returned too.
     fn keep_decided(
         &self,
         mut batch: Vec<Proposed>,
         plan: &mut Plan,
     ) -> Result<(Vec<Proposed>, HashSet<String>), Stop> {
         let (mut kept, mut unread) = (HashSet::new(), Vec::new());
+        let holders = self.finishes.values().map(|held| held.candidate.as_str());
+        let holders: HashSet<&str> = holders.collect();
         for one in &mut batch {
-            let Some(held) = self.loaded.of(&one.id).filter(|held| held.is_decided()) else {
+            let is_held = holders.contains(one.id.as_str());
+            let held = self.loaded.of(&one.id);
+            let Some(held) = held.filter(|held| is_held || held.is_decided()) else {
                 continue;
             };
             let Some((id, reviewed)) = held.held() else {
@@ -307,16 +350,16 @@ impl Import<'_> {
             };
             let Some(added) = replay else { continue };
             kept.insert(one.id.clone());
-            if let Some(references) = added {
-                plan.changed += 1;
-                match &held.applied {
-                    _ if references.is_empty() => {}
-                    Some(item) => plan.refreshes.push(Refresh {
-                        item: item.clone(),
-                        references,
-                    }),
-                    None => plan.pending += references.len(),
-                }
+            plan.changed += usize::from(added.is_some());
+            let added = added.unwrap_or_default();
+            let references = References::of(held, &one.snapshot, self.rows, is_held, added);
+            match &held.applied {
+                Some(item) if !references.is_none() => plan.refreshes.push(Refresh {
+                    item: item.clone(),
+                    references,
+                }),
+                Some(_) => {}
+                None => plan.pending += references.waiting(),
             }
             one.snapshot = reviewed.clone();
         }
@@ -744,6 +787,11 @@ pub fn without(of: usize, unplaced: &HashMap<String, Unplaced>) -> Option<String
             "match more than one Catalog scope",
         ),
         (Unplaced::Nameless, "has no language", "have no language"),
+        (
+            Unplaced::Held,
+            "has a finish that a reviewed card already holds",
+            "have a finish that a reviewed card already holds",
+        ),
     ];
     let causes = causes.iter().filter_map(|(why, one, several)| {
         match unplaced.values().filter(|found| *found == why).count() {

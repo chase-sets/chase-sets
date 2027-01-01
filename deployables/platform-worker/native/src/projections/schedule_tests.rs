@@ -196,7 +196,10 @@ async fn beside_refusing(
     let attested = Arc::from(ATTESTED);
     let places = Places::default();
     let refused = refused.subscribe();
-    let scheduler = Scheduler::new(attested, &hosted, databases, refused, &places, &told);
+    let scheduler = {
+        let jobs = JobSchedule::new(Vec::new());
+        Scheduler::new(attested, &hosted, databases, refused, &places, &told, jobs)
+    };
     let (stop, stopping) = watch::channel(false);
     let (served, ()) = tokio::join!(
         scheduler.serve(listener, stopping, || panic!("the listener failed")),

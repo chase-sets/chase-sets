@@ -131,6 +131,26 @@ export class ProjectionRequestNotRunError extends Error {
     this.name = "ProjectionRequestNotRunError";
   }
 }
+
+/**
+ * The host answered the request to its end, but not with what this worker accepts. The
+ * work is over, as after an accepted reply, and the host holds no session for it any more.
+ */
+export class ProjectionReplyRefusedError extends Error {
+  constructor() {
+    super(PROJECTION_HOST_UNAVAILABLE);
+    this.name = "ProjectionReplyRefusedError";
+  }
+}
+
+/** Reads the reply to leased work. A frame without its last newline is one the host did not finish. */
+function read<T>(frame: string, parse: (frame: string) => T): T {
+  try {
+    return parse(frame);
+  } catch (error) {
+    throw frame.endsWith("\n") ? new ProjectionReplyRefusedError() : error;
+  }
+}
 // The host's answer to a line it does not serve, or that did not arrive within its 2 s limit.
 const REFUSED = "refused\n";
 
@@ -449,21 +469,24 @@ const OWNER = /^[\x21-\x7e]{1,255}$/u;
 
 /**
  * The exact fingerprint line the schedule's socket must attest: the build, the worker whose
- * lease owner id the host admits its passes under, the jobs it leaves to that worker's other
- * admission, each context it reads as the idle check does, and the pool it publishes through.
+ * lease owner id the host admits its passes under, the jobs that run beside its groups, those
+ * of them that deliver, each context it reads as the idle check does, and the pool it publishes
+ * through.
  */
 export function scheduleHostFingerprint(
   input: Readonly<{
     build: string;
     ownerId: string;
     apart: readonly string[];
+    deliveries: readonly string[];
     pools: Readonly<Record<string, HostPool>>;
     control: HostPool;
     databases: HostDatabases;
   }>,
 ) {
-  const { build, ownerId, apart, pools, control, databases } = input;
+  const { build, ownerId, apart, deliveries, pools, control, databases } = input;
   if (!BUILD.test(build) || !OWNER.test(ownerId) || !apart.every((job) => JOB_NAME.test(job))) throw unavailable();
+  if (!deliveries.every((job) => apart.includes(job))) throw unavailable();
   const line =
     [
       "fingerprint v1",
@@ -471,6 +494,7 @@ export function scheduleHostFingerprint(
       "check=schedule",
       `owner=${ownerId}`,
       `apart=${apart.join(",")}`,
+      `deliveries=${deliveries.join(",")}`,
       ...pooledContexts(pools, databases),
       pooledDatabase(databases, "control", control),
     ].join(" ") + "\n";
@@ -726,22 +750,25 @@ export function createProjectionSocket(
     },
     run: async (fingerprint, signal) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseReply(await request(verbs.run, signal, fingerprint), projection, cascadeBudget);
+      return read(await request(verbs.run, signal, fingerprint), (frame) =>
+        parseReply(frame, projection, cascadeBudget),
+      );
     },
     // The host recovers each group it serves: category by replay alone, search
     // by rebuilding its index from the mirrors and replaying (generation cutover).
     recover: async (fingerprint, signal, step = "recover") => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
       if (step !== "recover" && step !== "rebuild") throw unavailable();
-      return parseRecovery(
-        await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint),
-        projection,
+      return read(await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint), (frame) =>
+        parseRecovery(frame, projection),
       );
     },
     // The stream id travels as hex, before the fingerprint the host checks.
     retry: async (fingerprint, signal, streamId) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseRetry(await request(verbs.retry, signal, `${streamHex(streamId)} ${fingerprint}`), projection);
+      return read(await request(verbs.retry, signal, `${streamHex(streamId)} ${fingerprint}`), (frame) =>
+        parseRetry(frame, projection),
+      );
     },
   };
 }
@@ -778,23 +805,22 @@ export function createGroupProjectionSocket(
     },
     run: async (fingerprint, signal) => {
       expected(fingerprint);
-      return parseGroupReply(await request(verbs.run, signal, fingerprint), projection, members, budgets);
+      return read(await request(verbs.run, signal, fingerprint), (frame) =>
+        parseGroupReply(frame, projection, members, budgets),
+      );
     },
     recover: async (fingerprint, signal, step = "recover") => {
       expected(fingerprint);
       if (step !== "recover" && step !== "rebuild") throw unavailable();
-      return parseGroupRecovery(
-        await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint),
-        projection,
-        members,
+      return read(await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint), (frame) =>
+        parseGroupRecovery(frame, projection, members),
       );
     },
     retry: async (fingerprint, signal, member, streamId) => {
       expected(fingerprint);
       if (!Number.isSafeInteger(member) || member < 0 || member >= members) throw unavailable();
-      return parseRetry(
-        await request(verbs.retry, signal, `${member} ${streamHex(streamId)} ${fingerprint}`),
-        projection,
+      return read(await request(verbs.retry, signal, `${member} ${streamHex(streamId)} ${fingerprint}`), (frame) =>
+        parseRetry(frame, projection),
       );
     },
   };
@@ -841,7 +867,7 @@ const JOB_RAN = new RegExp(
 // The longest pass the pattern admits: eight failed items and four amounts.
 const JOB_REPLY_LIMIT = 2560;
 
-function parseJobReply(frame: string): JobReply {
+export function parseJobReply(frame: string): JobReply {
   if (frame === "not-due\n") return { kind: "not-due" };
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
@@ -882,12 +908,11 @@ export function createJobSocket(path: string | (() => string), job: string): Job
     },
     run: async (fingerprint, signal) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseJobReply(
-        await request(`${job}.run ${fingerprint}`, signal, {
-          deadlineMs: PASS_DEADLINE_MS,
-          replyLimit: JOB_REPLY_LIMIT,
-        }),
-      );
+      const frame = await request(`${job}.run ${fingerprint}`, signal, {
+        deadlineMs: PASS_DEADLINE_MS,
+        replyLimit: JOB_REPLY_LIMIT,
+      });
+      return read(frame, parseJobReply);
     },
   };
 }
@@ -950,6 +975,8 @@ export type SchedulePort = Readonly<{
    * schedule still ends, or `refused`, and after `started` a line for each event.
    */
   run: (fingerprint: string, lines: readonly string[], onLine: (line: string) => void) => ScheduleRun;
+  /** The same for the jobs that `lines` name, beside or without the groups. */
+  runJobs: (fingerprint: string, lines: readonly string[], onLine: (line: string) => void) => ScheduleRun;
 }>;
 
 /** A client for the schedule's socket on the native host. */
@@ -960,6 +987,13 @@ export function createScheduleSocket(path: string | (() => string)): SchedulePor
     if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
     return fingerprint;
   };
+  const running =
+    (verb: "schedule.run" | "jobs.run"): SchedulePort["run"] =>
+    (fingerprint, lines, onLine) => {
+      const text = [`${verb} ${attested(fingerprint)}`, ...lines.map((line) => line + "\n")].join("");
+      const connection = conversation(endpoint(), text, onLine);
+      return { ended: connection.ended, stop: () => connection.write("stop\n"), kill: connection.kill };
+    };
   return {
     attest: async (signal) => {
       const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
@@ -987,11 +1021,8 @@ export function createScheduleSocket(path: string | (() => string)): SchedulePor
         // Whatever ends it before the answer ran nothing.
         void connection.ended.then(() => settle(() => reject(new ProjectionRequestNotRunError())));
       }),
-    run: (fingerprint, lines, onLine) => {
-      const text = [`schedule.run ${attested(fingerprint)}`, ...lines.map((line) => line + "\n")].join("");
-      const connection = conversation(endpoint(), text, onLine);
-      return { ended: connection.ended, stop: () => connection.write("stop\n"), kill: connection.kill };
-    },
+    run: running("schedule.run"),
+    runJobs: running("jobs.run"),
   };
 }
 

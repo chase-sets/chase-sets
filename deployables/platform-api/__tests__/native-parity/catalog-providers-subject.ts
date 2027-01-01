@@ -41,6 +41,7 @@ export const catalogProviders: Subject = {
         event_projection_poison_events, event_projection_recovery_markers, event_store_events,
         event_subscription_checkpoints`,
       "SELECT, INSERT ON catalog_scope_sync_count_history",
+      "SELECT, INSERT ON catalog_scope_sync_batches, catalog_scope_sync_batch_units",
       "SELECT, INSERT, UPDATE ON catalog_scope_sync_count_usage_authority",
       "SELECT, INSERT, UPDATE ON catalog_provider_refresh_schedule",
     ],

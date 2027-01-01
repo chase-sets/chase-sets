@@ -68,6 +68,7 @@ const DEADLINES: &str = feature!("support-requests/api/deadline-policy-route.ts"
 const DEADLINE_VALUES: &str = feature!("support-requests/domain/support-deadline-policy.ts");
 const FLOWS: &str = feature!("support-requests/domain/flow-catalog.ts");
 const CASES: &str = feature!("support-requests/api/route.ts");
+const CASE_AGENTS: &str = feature!("support-requests/api/mcp.ts");
 const CASE_ROWS: &str = feature!("support-requests/read-model/queries.ts");
 const CASE_SERVICES: &str = feature!("support-requests/api/runtime.ts");
 const CASE_ANSWERS: &str = feature!("support-requests/api/support-flow-projection.ts");
@@ -121,6 +122,12 @@ const FUNCTION: &str = "\n}\n";
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CASE_AGENTS,
+            "function readRequiredString(",
+            "",
+            0xca1c_ba22_9078_1fcc,
+        ),
         (
             EXPERIENCE,
             "function requireActor(",

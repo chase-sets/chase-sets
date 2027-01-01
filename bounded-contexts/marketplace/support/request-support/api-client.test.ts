@@ -246,6 +246,22 @@ describe("the Offer commands Checkout sends", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("passes on that offers can't be accepted right now, without looking the acceptance up", async () => {
+    const message = "We can't accept offers right now. Try again in a few minutes.";
+    const fetch = answering(refusal(503, "offer_order_admission_unavailable", message));
+    await expect(client().acceptOfferMatch("off_1", acceptance)).rejects.toMatchObject({ status: 503, message });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an outage", refusal(503, "unavailable")],
+    ["a failure without a readable answer", () => new Response("Bad gateway", { status: 502 })],
+  ])("keeps an acceptance unconfirmed after %s", async (_what, answer) => {
+    const fetch = answering(answer, refusal(503, "unavailable"));
+    await expect(client().acceptOfferMatch("off_1", acceptance)).rejects.toMatchObject({ phase: "ambiguous" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("accepts an Offer, then reads what the acceptance did", async () => {
     const fetch = answering(
       () => Response.json({ offerId: "off_1", version: 2 }),

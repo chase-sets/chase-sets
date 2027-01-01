@@ -142,6 +142,15 @@ impl SubscriptionBatchTarget<Fact> for Memory {
     ) -> Result<HashSet<String>, Error> {
         Ok(HashSet::new())
     }
+    async fn unclaim(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &[&str],
+        _: i64,
+    ) -> Result<u64, Error> {
+        unreachable!()
+    }
     async fn defer(
         &mut self,
         _: &'static str,
