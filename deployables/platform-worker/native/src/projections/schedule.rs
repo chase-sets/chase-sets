@@ -1,11 +1,12 @@
 //! The schedule: with it the host polls, admits and recovers the groups the worker names
 //! instead of being asked for each pass (see the crate `chase-sets-projection-schedule`).
 //! Its socket takes two lines. `schedule.run`, then a JSON line for each group and one
-//! that starts them: the groups are scheduled until the worker sends another line or
-//! hangs up, and what happens to them is told as JSON lines meanwhile. `schedule.hold
-//! <group>`: the schedule leaves that group alone while the connection is open, so that a
-//! pass the worker asks for itself never meets a scheduled one. A third, `jobs.run`, starts
-//! the schedule of the host's jobs (see `job_schedule`).
+//! that starts them: the groups are scheduled until the worker sends `stop` or hangs up,
+//! and what happens to them is told as JSON lines meanwhile. The worker may tell of an event
+//! with `look <context>`, which only hurries the next look there. `schedule.hold <group>`:
+//! the schedule leaves that group alone while the connection is open, so that a pass the
+//! worker asks for itself never meets a scheduled one. A third, `jobs.run`, starts the
+//! schedule of the host's jobs (see `job_schedule`).
 //!
 //! A scheduled pass is a request to the group's own socket like any other, so one place
 //! decides what runs, and a pass that ends uncertainly retires the host as ever.
@@ -372,7 +373,7 @@ impl<'a> Scheduler<'a> {
         let gone = Notify::new();
         let stop = async {
             tokio::select! {
-                _ = line(&mut read) => {}
+                () = self.listen(&mut read) => {}
                 () = wait_stop(stopping) => {}
                 () = gone.notified() => {}
             }
@@ -410,6 +411,16 @@ impl<'a> Scheduler<'a> {
             }
         };
         tokio::join!(scheduling, telling);
+    }
+
+    /// Passes on what the worker tells of its sources, until it says anything else or hangs up.
+    async fn listen(&self, read: &mut (impl AsyncBufRead + Unpin)) {
+        while let Some(line) = line(read).await {
+            let Some(source) = line.strip_prefix("look ") else {
+                return;
+            };
+            self.looks.look_now(source);
+        }
     }
 
     /// Tells which contexts refuse, now and whenever that changes. Never ends by itself.
