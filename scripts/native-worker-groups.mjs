@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What the TypeScript worker tells its native host of each projection group before the host schedules
-// them, so that a worker without Node knows it by itself:
+// them, and how it logs what some jobs did, so that a worker without Node knows it by itself:
 // deployables/platform-worker/native/src/projections/groups.json.
 //
 //   node --import tsx ./scripts/native-worker-groups.mjs           report; exit 1 when something does not hold
@@ -18,6 +18,7 @@ import {
   sharedGroupMultiBinding,
 } from "../deployables/platform-worker/src/discovery-category-host.ts";
 import { readsFirst } from "../deployables/platform-worker/src/native-group-order.ts";
+import { NATIVE_JOBS, nativeJobAlarms, nativeJobWarning } from "../deployables/platform-worker/src/native-jobs.ts";
 import { isMultiSourceGroup, NATIVE_SHARED_GROUPS } from "../deployables/platform-worker/src/native-shared-groups.ts";
 import { scheduledGroupLine } from "../infrastructure/platform-runtime/projection-schedule.ts";
 import { createWorkerHost } from "../infrastructure/platform-runtime/worker.ts";
@@ -104,7 +105,20 @@ const groups = bindings.map(([name, binding]) => {
   return { ...line, status: { ...lasting(fields), subscriptions: subscriptions.map(lasting) } };
 });
 
-const file = { consumedEventTypes: listConsumedEventTypes(runtime.subscriptionRunners), groups };
+const jobs = Object.keys(NATIVE_JOBS);
+const file = {
+  consumedEventTypes: listConsumedEventTypes(runtime.subscriptionRunners),
+  jobs: {
+    alarms: jobs.filter(nativeJobAlarms),
+    warnings: Object.fromEntries(
+      jobs.flatMap((name) => {
+        const warning = nativeJobWarning(name);
+        return warning ? [[name, warning]] : [];
+      }),
+    ),
+  },
+  groups,
+};
 const text = `${JSON.stringify(file, null, 2)}\n`;
 if (process.argv.includes("--write")) {
   writeFileSync(groupsPath, text);

@@ -587,6 +587,19 @@
     "support.support-request.return-refund-released",
     "support.support-request.review-reminder-emitted"
   ],
+  "jobs": {
+    "alarms": ["settlement.liability-reconciliation"],
+    "warnings": {
+      "settlement.payout-reconciliation": {
+        "type": "settlement.payout-review-attention",
+        "message": "Payouts need a person to look."
+      },
+      "payments.wallet-funding-reconciliation": {
+        "type": "payments.wallet-funding-refund-attention",
+        "message": "Wallet funding refunds need a person to look."
+      }
+    }
+  },
   "groups": [
     {
       "group": "category",
