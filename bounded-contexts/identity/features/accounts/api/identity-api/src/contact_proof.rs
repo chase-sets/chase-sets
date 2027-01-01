@@ -144,4 +144,27 @@ mod tests {
             assert_eq!(is_verified, at.is_some(), "{history:?}");
         }
     }
+
+    /// Its event names no contact, so its id is made from theirs.
+    #[test]
+    fn the_address_somebody_registered_with_is_judged_as_any_other() {
+        let person = json!({
+            "userId": "usr_1", "displayName": "A", "givenName": "A", "familyName": "B",
+            "primaryEmail": "a@example.test",
+        });
+        let email = "usr_1-primary-email";
+        let mut history = vec![recorded("created", person, SYSTEM, "at-1")];
+        for (by, at, is_by_person) in [
+            (None, None, false),
+            (Some(OPERATOR), Some("at-2"), false),
+            (Some(SYSTEM), Some("at-3"), true),
+        ] {
+            history.extend(by.zip(at).map(|(by, at)| confirmed(email, by, at)));
+            let proof = told(&history);
+            assert_eq!(proof.is_by_person, is_by_person, "{by:?}");
+            assert_eq!(proof.confirmed_at(email), at, "{by:?}");
+            let contact = proof.contacts.first().map(|it| (&*it.id, it.is_verified));
+            assert_eq!(contact, Some((email, at.is_some())), "{by:?}");
+        }
+    }
 }

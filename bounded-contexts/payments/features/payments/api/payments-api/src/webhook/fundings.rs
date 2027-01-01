@@ -1,86 +1,125 @@
-//! A dispute of money that was added to a balance: `processWebhook` of `wallet-funding/api/runtime.ts` for that kind,
-//! with `RecordCreated` and `RecordDispute` of its domain.
+//! What Stripe tells of money that is added to a balance: `processWebhook` of `wallet-funding/api/runtime.ts`. What it makes
+//! of the money is decided where the reconciliation decides it.
 
 use super::{DONE, FUNDED, Told, Trouble, Work, course::history_is_of};
-use crate::{funding::folded, payments::MOST_EVENTS};
-use chase_sets_api_mounts::money;
-use chase_sets_event_store::{Type, column, read_stream};
-use chase_sets_payments_wallet_funding_runner::{
-    CREATED, DISPUTE_RECORDED, FUNDING_STREAM, QUOTED,
+use crate::{
+    funding::books::{Halt, RELEASE},
+    payments::MOST_EVENTS,
 };
-use chase_sets_projection_runner::js;
-use chase_sets_stripe::events::{Dispute, Happened};
-use serde_json::{Map, Value, json};
+use chase_sets_event_store::{Type, column, read_stream};
+use chase_sets_payments_wallet_funding_outcome_runner::{
+    Funding, Refused, Seen,
+    asked::Wrong,
+    reported::{Dispute, Refund},
+};
+use chase_sets_payments_wallet_funding_runner::{FUNDING_STREAM, QUOTED};
+use chase_sets_stripe::{
+    events::{Event, Happened},
+    payments::Returned,
+};
 
 /// `fundingIdForProcessorReference`
 const FIND: &str =
     "SELECT funding_id FROM payments_wallet_funding_pages WHERE processor_payment_reference = $1";
 
-/// What each fact says of the money that was added (`fact`), besides Stripe's name for it and the time.
-const QUOTE: [&str; 6] = [
-    "fundingId",
-    "accountId",
-    "requestedAmount",
-    "feeAmount",
-    "grossAmount",
-    "currencyCode",
-];
-
-/// `fundingRule`
-fn rule(is_kept: bool, rule: &'static str) -> Result<(), Trouble> {
-    is_kept.then_some(()).ok_or(Trouble::Refused(rule))
+/// A refund of money that was added, about which Settlement may have something to do.
+#[derive(Debug)]
+pub(super) struct Refunded {
+    pub funding: String,
+    pub refund: String,
 }
 
-/// `disputeCommand`, and what `RecordDispute` decides on it. None for what is on record already.
+impl From<Wrong> for Trouble {
+    fn from(wrong: Wrong) -> Self {
+        match wrong {
+            Wrong::Rule(rule) => Self::Refused(rule),
+            Wrong::Unreadable => Self::of("the history of a wallet funding is inconsistent"),
+        }
+    }
+}
+
+impl From<Refused> for Trouble {
+    fn from(refused: Refused) -> Self {
+        Wrong::from(refused).into()
+    }
+}
+
+impl From<Halt> for Trouble {
+    fn from(halt: Halt) -> Self {
+        match halt {
+            Halt::Rule(rule) => Self::Refused(rule),
+            halt => chase_sets_api_mounts::Failed::from(halt).into(),
+        }
+    }
+}
+
+/// An amount Stripe tells, in cents.
+fn whole(cents: Option<f64>) -> Result<Option<i64>, Trouble> {
+    let is_whole = |cents: &f64| cents.fract() == 0.0 && cents.abs() < 9e15;
+    match cents {
+        Some(cents) if is_whole(&cents) => Ok(Some(cents as i64)),
+        Some(_) => Err(Trouble::of("an amount has a part of a cent")),
+        None => Ok(None),
+    }
+}
+
+/// What it says of the payment itself. None for any other report.
+fn seen(happened: Happened) -> Option<Seen> {
+    match happened {
+        Happened::Authorized => Some(Seen::Authorized),
+        Happened::Captured => Some(Seen::Captured),
+        Happened::Failed => Some(Seen::Failed),
+        Happened::Cancelled => Some(Seen::Cancelled),
+        _ => None,
+    }
+}
+
+/// Decides what `event`, the report `id`, makes of the funding. The refund that Settlement can now do something about.
 fn decide(
-    state: &Value,
-    object: Option<&str>,
-    dispute: &Dispute,
-    reference: &str,
-    at: &str,
-) -> Result<Option<Value>, Trouble> {
-    let terms = (object, dispute.amount, dispute.fee);
-    let (Some(object), Some(amount), Some(fee)) = terms else {
-        return Err(Trouble::Refused("funding_dispute_evidence_incomplete"));
-    };
-    let lifecycle = match dispute.lifecycle {
-        ended @ ("won" | "lost") => ended,
-        _ => "opened",
-    };
-    let prior = state["disputes"].get(object).and_then(Value::as_str);
-    let has_ended = prior.is_some_and(|prior| prior != "opened");
-    if prior == Some(lifecycle) || has_ended && lifecycle == "opened" {
-        return Ok(None);
+    funding: &mut Funding,
+    event: &Event,
+    (id, at): (&str, &str),
+) -> Result<Option<String>, Trouble> {
+    funding.named(&event.reference)?;
+    let object = event.object.as_deref();
+    if let Some(refund) = &event.refund {
+        let told = Refund {
+            id: refund.id.as_deref(),
+            reference: object,
+            amount: whole(refund.amount)?,
+            is_usd: refund.is_usd,
+            status: &event.status,
+            evidence: id,
+            failure_reason: event.failure_code.as_deref(),
+            failure_transaction: refund.given_back.as_deref(),
+        };
+        let is_owed = funding.refund_reported(&told, at)?;
+        return Ok(refund.id.clone().filter(|_| is_owed));
     }
-    rule(!has_ended, "funding_dispute_outcome_conflict")?;
-    if amount.fract() != 0.0 || amount >= 9e15 {
-        return Err(Trouble::of("a dispute is of a part of a cent"));
+    if let Some(dispute) = &event.dispute {
+        let told = Dispute {
+            id: object,
+            lifecycle: Some(dispute.lifecycle),
+            amount: whole(dispute.amount)?,
+            fee: dispute.fee,
+        };
+        funding.disputed(&told, at)?;
+    } else if event.happened == Happened::FraudWarning {
+        funding.warned(object.unwrap_or(id), at)?;
+    } else if let Some(seen) = seen(event.happened) {
+        // Money that went back already was never added.
+        let is_back = seen == Seen::Captured && event.returned == Some(Returned::All);
+        if !is_back || funding.captured() {
+            funding.saw(seen, at)?;
+        }
     }
-    let quote = &state["quote"];
-    let kept = QUOTE.iter().filter_map(|field| {
-        let value = quote.get(field)?;
-        Some(((*field).to_owned(), value.clone()))
-    });
-    let own = [
-        ("processorPaymentReference", reference.into()),
-        ("occurredAt", at.into()),
-        ("disputeId", object.into()),
-        ("lifecycle", lifecycle.into()),
-        ("disputeAmount", money::amount(amount as i64).into()),
-        ("disputeFeeAmount", money::amount(fee).into()),
-    ];
-    let own = own.map(|(field, value): (&str, Value)| (field.to_owned(), value));
-    let fact: Map<String, Value> = kept.chain(own).collect();
-    Ok(Some(Value::Object(fact)))
+    Ok(None)
 }
 
 impl Work<'_> {
-    /// The money added to a balance that this is a dispute of. None for any other report.
+    /// The money added to a balance that this is about. None for anything else.
     pub(super) async fn funding(&mut self) -> Result<Option<String>, Trouble> {
         let event = &self.delivery.event;
-        if event.happened != Happened::Disputed {
-            return Ok(None);
-        }
         let named = event.payment.as_ref();
         if let Some(id) = named.filter(|id| id.starts_with(FUNDED)) {
             return Ok(Some(id.clone()));
@@ -90,126 +129,26 @@ impl Work<'_> {
         Ok(rows.first().map(|row| column(row, 0)).transpose()?)
     }
 
-    pub(super) async fn funding_disputed(&mut self, id: &str) -> Result<Told, Trouble> {
-        let event = &self.delivery.event;
+    pub(super) async fn funding_told(&mut self, id: &str) -> Result<Told, Trouble> {
         let stream = format!("{FUNDING_STREAM}{id}");
         let history = read_stream(self.db, &stream, MOST_EVENTS).await?;
         if !history_is_of(&history, "fundingId", id, |event| event.kind == QUOTED) {
-            return Err(Trouble::of(
-                "the history of a wallet funding is inconsistent",
-            ));
+            return Err(Refused.into());
         }
-        let state = folded(history.iter().map(|it| (it.kind.as_str(), &it.payload)))?;
-        rule(
-            !state["quote"].is_null(),
-            "funding_webhook_target_not_ready",
-        )?;
-        let reference = event.reference.as_str();
-        let mut decided = Vec::new();
-        match state["processorPaymentReference"].as_str() {
-            // The answer that told its name was lost, and this tells it as well.
-            None | Some("") => {
-                let is_named = !js::trim(reference).is_empty();
-                rule(is_named, "funding_provider_reference_required")?;
-                let made = json!({
-                    "processorPaymentReference": reference,
-                    "processorRedirectUrl": null,
-                });
-                decided.push((CREATED, made));
-            }
-            Some(own) => rule(own == reference, "funding_provider_reference_conflict")?,
-        }
-        let dispute = event.dispute.as_ref();
-        let dispute = dispute.ok_or_else(|| Trouble::of("a dispute without its terms"))?;
-        let (object, at) = (event.object.as_deref(), &*self.delivery.at);
-        let fact = decide(&state, object, dispute, reference, at)?;
-        decided.extend(fact.map(|fact| (DISPUTE_RECORDED, fact)));
+        let facts = history.iter().map(|it| (&*it.kind, &it.payload));
+        let mut funding = Funding::of(facts)?;
+        let delivery = self.delivery;
+        let refund = decide(&mut funding, &delivery.event, (&delivery.id, &delivery.at))?;
         let version = history.last().map_or(0, |event| event.version);
+        let decided = std::mem::take(&mut funding.decided);
         self.add(&stream, version, decided).await?;
-        Ok(DONE)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dispute(lifecycle: &'static str) -> Dispute {
-        Dispute {
-            amount: Some(2060.0),
-            is_usd: true,
-            lifecycle,
-            status: None,
-            reason: None,
-            fee: Some(1500),
-            due_by: Value::Null,
+        if funding.freed {
+            self.db.execute(RELEASE, &[(&id, Type::TEXT)]).await?;
         }
-    }
-
-    fn state(disputes: &Value) -> Value {
-        json!({
-            "quote": {
-                "fundingId": "wfp_1", "accountId": "acc_1", "requestedAmount": "20.00", "feeAmount": "0.60",
-                "grossAmount": "20.60", "currencyCode": "usd", "quoteFingerprint": "abc",
-            },
-            "disputes": disputes,
-        })
-    }
-
-    #[test]
-    fn a_dispute_is_recorded_once_and_its_end_stands() {
-        for (prior, told, right) in [
-            (json!({}), "created", Ok(Some("opened"))),
-            (json!({}), "updated", Ok(Some("opened"))),
-            (json!({}), "won", Ok(Some("won"))),
-            (json!({ "dp_2": "lost" }), "created", Ok(Some("opened"))),
-            (json!({ "dp_1": "opened" }), "updated", Ok(None)),
-            (json!({ "dp_1": "opened" }), "lost", Ok(Some("lost"))),
-            (json!({ "dp_1": "won" }), "won", Ok(None)),
-            (json!({ "dp_1": "won" }), "updated", Ok(None)),
-            (
-                json!({ "dp_1": "won" }),
-                "lost",
-                Err(Trouble::Refused("funding_dispute_outcome_conflict")),
-            ),
-        ] {
-            let decided = decide(&state(&prior), Some("dp_1"), &dispute(told), "pi_1", "now");
-            let is = decided.map(|fact| fact.map(|fact| fact["lifecycle"].clone()));
-            let right = right.map(|one| one.map(Value::from));
-            assert_eq!(is, right, "{prior} {told}");
-        }
-    }
-
-    #[test]
-    fn a_dispute_says_whose_money_it_is_of() {
-        let state = state(&json!({}));
-        let fact = decide(&state, Some("dp_1"), &dispute("lost"), "pi_1", "now");
-        let right = json!({
-            "fundingId": "wfp_1", "accountId": "acc_1", "requestedAmount": "20.00", "feeAmount": "0.60",
-            "grossAmount": "20.60", "currencyCode": "usd", "processorPaymentReference": "pi_1", "occurredAt": "now",
-            "disputeId": "dp_1", "lifecycle": "lost", "disputeAmount": "20.60", "disputeFeeAmount": "15.00",
+        self.refunded = refund.map(|refund| Refunded {
+            funding: id.to_owned(),
+            refund,
         });
-        assert_eq!(fact, Ok(Some(right)));
-    }
-
-    #[test]
-    fn a_dispute_without_its_terms_is_refused() {
-        let no_amount = Dispute {
-            amount: None,
-            ..dispute("created")
-        };
-        let no_fee = Dispute {
-            fee: None,
-            ..dispute("created")
-        };
-        for (object, dispute) in [
-            (None, dispute("created")),
-            (Some("dp_1"), no_amount),
-            (Some("dp_1"), no_fee),
-        ] {
-            let decided = decide(&state(&json!({})), object, &dispute, "pi_1", "now");
-            let right = Trouble::Refused("funding_dispute_evidence_incomplete");
-            assert_eq!(decided, Err(right));
-        }
+        Ok(DONE)
     }
 }

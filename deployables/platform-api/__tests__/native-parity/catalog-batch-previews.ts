@@ -20,7 +20,6 @@ export type Told = Readonly<{
   blockers: readonly Readonly<{ code: string }>[];
   excludedScopes?: readonly unknown[];
   alreadyImportedScopes: number;
-  samples: readonly Readonly<{ profileVersions: readonly Readonly<{ unitKey: string; profileKey: string }>[] }>[];
 }>;
 
 export const id = (name: string) => `csr_batch_${name}`;
@@ -137,7 +136,7 @@ export const previews = (bench: Bench, scrydex: Scrydex) => {
     );
     return rows;
   };
-  return { ...it, daily: it.ask, told, ask, askApart, units };
+  return { ...it, told, ask, askApart, units };
 };
 
 const is =
@@ -275,8 +274,8 @@ const imported = (count: number) => (told: Told) =>
 
 /** What keeps a unit out beside its profile and its scope, and sets that were imported already. */
 export const batchGates = withScrydex(async (bench, scrydex) => {
-  const { start, add, both, daily, ask, askApart, told, own: address, without } = previews(bench, scrydex);
-  const { compare, databases } = bench;
+  const { start, add, both, ask, askApart, told, own: address, without } = previews(bench, scrydex);
+  const { compare, databases, at } = bench;
   const every = chosen(...names.map((one) => `${one}_set`));
   const refused = (status: number, headers: Readonly<Record<string, string>> = {}): Reply => ({
     status,
@@ -340,16 +339,23 @@ export const batchGates = withScrydex(async (bench, scrydex) => {
 
   // A set that was imported already, whichever page asked for it.
   await ask("nothing imported", every, imported(0));
-  const page = await daily("a set to import", `/catalog/scopes/${id("paid")}`);
-  const { units: planned } = page?.readModel.catalogSync.preview ?? { units: [] };
-  const first = planned.find(({ providerKey, eligibility }) => providerKey === "scrydex" && eligibility === "eligible");
-  compare.note("a set to import", first ? null : "is planned with nobody");
-  // The page asks for one kind of product, and a batch for all of them in the same way.
-  const whole = await ask("a set to import, in a batch", chosen("paid"), imported(0));
-  const selected = (whole?.samples[0]?.profileVersions ?? []).map(({ unitKey, profileKey }) => ({
-    unitKey,
-    childExecutionScope: { ...first?.childExecutionScope, ingestionUnitKey: unitKey, profileKey },
-  }));
+  const plan = await ask("a set to import", chosen("paid"), imported(0));
+  const confirm = { ...chosen("paid"), planFingerprint: plan?.planFingerprint };
+  await compare.same(
+    "a batch of it",
+    202,
+    at("/scope-sync-batches/confirm", admin, { method: "POST", body: confirm }),
+    {
+      told: sameHost,
+    },
+  );
+  // What the batch would import is what was imported.
+  const { rows: selected } = await databases.on("typescript", "catalog").query<{ unitKey: string; scope: Row }>(
+    `SELECT unit->>'unitKey' AS "unitKey", jsonb_strip_nulls(unit->'childExecutionScope') AS scope
+       FROM catalog_scope_sync_batch_units batch, jsonb_array_elements(batch.plan->'participationPreview'->'units') unit
+      WHERE (unit->>'selected')::boolean`,
+  );
+  await both("TRUNCATE catalog_scope_sync_batch_units, catalog_scope_sync_batches");
   compare.note("a set to import", selected.length > 1 ? null : `is of ${selected.length} kinds`);
   const settled = job("batch_settled", 1, {}, { action: "import" });
   await add(jobs, [settled, job("batch_goes_on", 2, { status: "queued", started_at: null, completed_at: null })]);
@@ -366,7 +372,7 @@ export const batchGates = withScrydex(async (bench, scrydex) => {
       )
       .digest("hex");
   const state = (form: boolean, language: string | null, more: Row = {}) =>
-    selected.map(({ unitKey, childExecutionScope }) => ({
+    selected.map(({ unitKey, scope }) => ({
       scope_key: key(form ? unitKey.split(":")[2]! : null, language),
       provider_key: "scrydex",
       unit_key: unitKey,
@@ -374,7 +380,7 @@ export const batchGates = withScrydex(async (bench, scrydex) => {
       display_name: "Scrydex",
       role: "primary",
       requirement: "required",
-      child_execution_scope: childExecutionScope,
+      child_execution_scope: scope,
       state: "settled",
       last_job_id: settled.job_id,
       updated_at: after(4),

@@ -417,7 +417,8 @@ export function loadConfig(): PlatformWorkerConfig {
     deploymentEnvironment,
     taxProviderBackedQuotesRequired: getBooleanEnv("TAX_PROVIDER_BACKED_QUOTES_REQUIRED", false),
     ...databaseConfig,
-    pool: loadPoolConfig(),
+    // One for each slot of the runner groups at their defaults.
+    pool: loadPoolConfig(11),
     catalogAssetStorage,
     supportEvidenceStorage: loadSupportEvidenceStorageConfig(port, productionLike, catalogAssetStorage),
     // The same trusted release tuple and environment scope S-A2's administration authority uses.

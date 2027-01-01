@@ -110,6 +110,23 @@ describe("identity users MCP handlers", () => {
     expect(users.commandHandler).not.toHaveBeenCalled();
   });
 
+  it("confirms the email a user was created with, and no other user's", async () => {
+    const users = userServices();
+    const verify = createUserMcpHandlers(users).toolHandlers["identity.verify-user-contact-method"]!;
+
+    await expect(verify(request({ userId: "usr_1", contactMethodId: "usr_other-primary-email" }))).rejects.toThrow(
+      "contactMethodId must start with ctm_.",
+    );
+    expect(users.commandHandler).not.toHaveBeenCalled();
+    await verify(request({ userId: "usr_1", contactMethodId: "usr_1-primary-email" }));
+    expect(users.commandHandler).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        streamId: "identity.user-usr_1",
+        command: expect.objectContaining({ type: "VerifyContactMethod", contactMethodId: "usr_1-primary-email" }),
+      }),
+    );
+  });
+
   it("preserves source validation and server-generated contact ids", async () => {
     const users = userServices();
     const handlers = createUserMcpHandlers(users).toolHandlers;

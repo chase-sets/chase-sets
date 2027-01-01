@@ -2,7 +2,8 @@
 //! listens: a host that guessed would answer for the wrong server.
 
 use crate::{
-    agent_tools::NAME as AGENT_TOOLS,
+    agent_commerce::{self, NAME as AGENT_COMMERCE},
+    agent_tools::{Most, NAME as AGENT_TOOLS, grants_rule},
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
@@ -11,7 +12,7 @@ use crate::{
 };
 use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
+use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, QUEUED, REAPPLY, SYNCED, Work, is_open,
@@ -103,8 +104,9 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 8] = [
+const NO_DATABASE: [&str; 9] = [
     AGENT_AUTHORIZATIONS,
+    AGENT_COMMERCE,
     AGENT_DOCUMENTS,
     AGENT_TOOLS,
     CATALOG_PROMOTIONS,
@@ -139,7 +141,7 @@ impl fmt::Debug for Databases {
 pub struct Config {
     pub upstream: Upstream,
     pub ownership: Ownership,
-    /// The `GET` routes another setting leaves to the TypeScript API, and why.
+    /// The routes another setting leaves to the TypeScript API, and why.
     pub handed_back: Vec<(&'static str, &'static str)>,
     /// Empty when no context is enabled.
     pub databases: Databases,
@@ -320,18 +322,21 @@ impl Config {
         .map_err(ConfigRefused::Ownership)?;
         let is_elsewhere = set(SUGGESTION_READER).is_some();
         let cannot_search = !chase_sets_discovery_api::can_search(set);
+        let wrong = "its settings lack a key or are wrong";
         let handed_back = [
-            (is_elsewhere, SUGGESTIONS, "another service answers it"),
             (
-                cannot_search,
-                SEARCH,
-                "its settings lack a key or are wrong",
+                is_elsewhere,
+                Method::GET,
+                SUGGESTIONS,
+                "another service answers it",
             ),
+            (cannot_search, Method::GET, SEARCH, wrong),
+            (cannot_search, Method::POST, agent_commerce::SEARCH, wrong),
         ];
         let handed_back = handed_back
             .into_iter()
-            .filter(|(is_so, path, _)| *is_so && ownership.hand_back(&Method::GET, path))
-            .map(|(_, path, why)| (path, why))
+            .filter(|(is_so, method, path, _)| *is_so && ownership.hand_back(method, path))
+            .map(|(_, _, path, why)| (path, why))
             .collect();
         // The TypeScript API starts with "true", "false" or without it. Only it binds a job.
         if set(SEND_WINDOW).is_some_and(|value| value != "false") {
@@ -408,16 +413,8 @@ impl Config {
         if stripe.as_ref().and_then(Stripe::payments).is_none() {
             ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
         }
-
-        let mut proofs = None;
-        if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
-            proofs = set(CONTROL);
-            if proofs.is_none() {
-                ownership.hand_back(&Method::POST, chase_sets_payments_api::SETUPS);
-                for path in chase_sets_settlement_api::SESSIONS {
-                    ownership.hand_back(&Method::POST, path);
-                }
-            }
+        if !chase_sets_payments_api::is_told_here(stripe.as_ref(), environment.as_deref()) {
+            ownership.hand_back(&Method::GET, chase_sets_payments_api::MODE);
         }
 
         // The connector still refuses every server but the preview's own.
@@ -482,9 +479,6 @@ impl Config {
             {
                 urls.insert(CATALOG_PROVIDERS, url);
             }
-            if let Some(url) = proofs {
-                urls.insert(PROOFS, verified(url));
-            }
         }
         let mut settings = HashMap::new();
         for setting in ownership.contexts().iter().flat_map(|one| one.settings) {
@@ -501,6 +495,10 @@ impl Config {
                 .map_err(|why| ConfigRefused::UnusableSetting(SIGNING_KEYS, why))?;
         }
         webhooks::Settings::read(|name| settings.get(name).map(String::as_str))
+            .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        Most::read(|name| settings.get(name).map(String::as_str))
+            .map_err(ConfigRefused::NotPositive)?;
+        grants_rule(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
@@ -853,6 +851,16 @@ mod tests {
             let told: Vec<_> = config.handed_back.iter().map(|(path, _)| *path).collect();
             assert_eq!(told, if is_native { vec![] } else { vec![SEARCH] });
             assert!(!format!("{config:?}").contains(KEY.1));
+            // An agent's search asks the same.
+            let more = [&[("CHASE_SETS_CHECKOUT_CLOSED", "false")][..], more].concat();
+            let config = built("agent-commerce", &more);
+            let told: Vec<_> = config.handed_back.iter().map(|(path, _)| *path).collect();
+            let expected = if is_native {
+                vec![]
+            } else {
+                vec![agent_commerce::SEARCH]
+            };
+            assert_eq!(told, expected);
         }
         assert!(built("", &[]).handed_back.is_empty());
         let except = [(EXCEPT, "GET /api/marketplace/items")];
@@ -1080,6 +1088,24 @@ mod tests {
                 limit(&[(NAME, wrong)]),
                 Err(ConfigRefused::NotPositive(NAME))
             );
+        }
+    }
+
+    #[test]
+    fn the_places_for_agents_are_positive_numbers() {
+        for name in crate::agent_tools::SETTINGS {
+            for (told, is_good) in [("3", true), ("0", false), ("-1", false), ("many", false)] {
+                let vars = [&NATIVE[..], &[(CONTEXTS, AGENT_TOOLS), (name, told)]].concat();
+                let var = |name: &str| {
+                    let found = vars.iter().rfind(|(key, _)| *key == name);
+                    found.map(|(_, value)| (*value).to_owned())
+                };
+                let started = Config::from(var, crate::CONTEXTS).map(drop);
+                let expected = is_good
+                    .then_some(())
+                    .ok_or(ConfigRefused::NotPositive(name));
+                assert_eq!(started, expected, "{name} {told}");
+            }
         }
     }
 

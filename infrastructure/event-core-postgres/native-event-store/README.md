@@ -26,6 +26,9 @@ What a caller has to know:
    write the statement ends as `Lost`, and its connection is closed. The room also knows
    whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts.
 
+`fold_stream` reads a history of any length for whoever only keeps what it amounts to. Its pages count for the
+room only while they are read.
+
 A host that calls `watch` is told of each page read and each append: its name, whether it was done and how long it
 took. The native API counts them under the names `observeEventStoreOperation` has, with the operation as a label.
 

@@ -36,6 +36,6 @@ impl Previews {
             return Ok(refused);
         }
         let told = checkout::preview(&self.sources, body, buyer).await;
-        told.or_else(crate::changes::Stop::answer)
+        told.map(Answer::ok).or_else(crate::changes::Stop::answer)
     }
 }
