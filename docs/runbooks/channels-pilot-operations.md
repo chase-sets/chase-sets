@@ -765,6 +765,35 @@ already added stay: a seller removes a wrong one like any other item. A warning 
 `a card from an eBay listing was not added to inventory` gives the connection, the eBay listing and
 the kind of error. That listing waits, and the seller can go on with it.
 
+### Cards whose eBay listing sold or ended
+
+A card added from an eBay listing can sell on eBay before Chase Sets manages that listing. Two things keep it from
+selling twice, with the same switch as the rest of the eBay connection:
+
+- It can't be published here, and an offer on it can't be accepted, until its eBay listing is managed or the seller says
+  that the card is still there. Publishing answers `listing_listed_elsewhere`.
+- When a listing check has read every listing of the seller and no longer finds the card's listing for sale, the
+  `channels.ebay-card-origins` job pauses the card's listings here. The pause reason is `channel-inbound-dark`, the same
+  as during a manual sync.
+
+A check that failed, stopped early or could not use the listing search changes nothing. Neither does a listing that
+eBay was just asked to move. Cards whose listing is managed are never paused this way, because their sales on eBay are
+counted here.
+
+The seller finds the cards under Channels, **Cards to check from eBay**. They record the sale on the item's page, or say
+that they still have the card, and then the job puts back the listings it paused. That answer is refused while the
+last finished check saw the eBay listing for sale. Stock changes only when the seller records a sale.
+
+After a disconnect nothing can say what became of the listings, so every card that was added from that account is
+listed there, also those that were managed. They stay on sale until the seller pauses them, and can't be published
+again before the seller answers.
+
+A warning named `the listings of a card that left eBay could not be paused or put back` gives the item and the kind of
+error. The job tries again after a minute, then less often, at least once an hour.
+
+An API of an earlier release does not refuse yet. During a rollout or after a rollback, a card can still be
+published there; the next check pauses it again once the newer worker runs.
+
 ### Photos from a seller's eBay listings
 
 `EBAY_LISTING_PHOTOS_ENABLED` lets sellers bring the photos of their own eBay listings into the drafts of the

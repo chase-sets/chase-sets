@@ -40,12 +40,12 @@ export const ebayCardOriginMigrations: readonly BcSchemaMigration[] = [
   },
 ];
 
-/**
- * Whether nothing stands against selling the card here: Chase Sets manages its eBay listing, so a sale there is
- * counted here, or the seller said that the card is still there after eBay stopped selling it.
- */
-const settledSql = `(origin.confirmed_at IS NOT NULL OR EXISTS (SELECT 1 FROM channels_ebay_sale_links managed
-  WHERE managed.account_id=origin.account_id AND managed.inventory_item_id=origin.item_id))`;
+/** Chase Sets manages its eBay listing, so a sale there is counted here. A disconnect ends this. */
+const managedSql = `EXISTS (SELECT 1 FROM channels_ebay_sale_links managed
+  WHERE managed.account_id=origin.account_id AND managed.inventory_item_id=origin.item_id)`;
+
+/** Whether nothing stands against selling the card here: it is managed, or the seller said that it is still there. */
+const settledSql = `(origin.confirmed_at IS NOT NULL OR ${managedSql})`;
 
 /** Whether a listing check can still say what became of the eBay listing. */
 const reachableSql = `(origin.external_listing_id IS NOT NULL AND EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
@@ -71,7 +71,8 @@ export async function cardMayGoOnSale(db: PgQueryable, accountId: string, itemId
 
 /**
  * Records what a finished listing check read, in the transaction that finishes it. `startedAt` is before its first
- * read, so it says nothing about a card added since, or about one the seller looked at since.
+ * read, so it says nothing about a card added since, or about one the seller looked at since. A managed listing is
+ * never missing: its sales were counted here until it ended.
  */
 export async function recordOriginReading(
   db: PgQueryable,
@@ -81,9 +82,10 @@ export async function recordOriginReading(
 ) {
   if (!reading) return;
   await db.query(
-    `UPDATE channels_ebay_card_origins SET
+    `UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
-       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE coalesce(missing_at,$4) END,
+       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL
+         WHEN ${managedSql} THEN missing_at ELSE coalesce(missing_at,$4) END,
        confirmed_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE confirmed_at END,
        retry_at=now(),attempts=0
      WHERE binding_id=$1 AND external_listing_id<>ALL($3::text[]) AND added_at<$4

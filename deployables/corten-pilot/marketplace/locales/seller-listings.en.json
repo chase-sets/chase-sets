@@ -22,6 +22,7 @@
   "error.quantity_exceeds_stock": "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
   "error.item_details_loading": "We're still loading this item's details. Nothing was changed. Try again in a few minutes.",
   "error.quantity_sold": "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
+  "error.listed_elsewhere": "This card came from one of your eBay listings, and it could sell there too. Move that listing to Chase Sets first. If the listing has ended or eBay isn't connected, open Channels and check your cards.",
   "error.command_rejected": "This listing change is not available. Check the listing details and try again.",
   "error.bulk_price_update_invalid": "Bulk price updates are not available with the current settings.",
   "error.evidence_invalid": "Check the listing photos and try again.",

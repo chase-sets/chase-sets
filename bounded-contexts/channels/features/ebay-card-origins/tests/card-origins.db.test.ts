@@ -354,6 +354,16 @@ describe("a card that was added from an eBay listing", () => {
       expect.anything(),
     );
     expect((await s.origins.missingCards(owner)).cards.map(({ itemId }) => itemId)).toEqual([card]);
+
+    // A disconnect ends the management. The card stays on sale, and is asked about.
+    await s.r.feed.disconnectChannelConnection(s.target, context());
+    await s.db.query("UPDATE channels_connection_facts SET status='disconnected'");
+    await s.due();
+    expect(await s.onSale()).toEqual([managed]);
+    expect(await s.mayGoOnSale(managed)).toBe(false);
+    expect((await s.origins.missingCards(owner)).cards).toContainEqual(
+      expect.objectContaining({ itemId: managed, state: "unknown", listingStatus: "active" }),
+    );
   });
 
   it("goes back on sale when its listing is found after all", async () => {
