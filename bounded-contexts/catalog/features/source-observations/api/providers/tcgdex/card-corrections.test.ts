@@ -228,6 +228,22 @@ describe("the printings TCGdex leaves out", () => {
     },
   );
 
+  it.each<[string, string, string, Partial<Card>]>([
+    ["135", "None", "Standard Set", {}],
+    ["135", "None", "Standard Set", { variants: { normal: false, holo: false, reverse: false } }],
+    ["135", "None", "Standard Set", { variants: ordinaryOnly, variants_detailed: generated }],
+    ["006", "None", "Standard Set Foil", { variants: ordinaryOnly, variants_detailed: generated }],
+    ["012", "Rare Holo", "Standard Set", { variants: { holo: true }, variants_detailed: generated }],
+    ["012", "Rare Holo", "Standard Set", { variants: { holo: true }, pricing: sold(7, "holofoil") }],
+  ])("keeps the ordinary print of SM12a-%s (%s) the card itself: %s, from %o", (localId, rarity, label, marks) => {
+    const source = { localId, rarity, set: { cardCount: { official: 173 } }, ...marks };
+    const variants = tcgdexCardVariants(profile, correctTcgdexCard(source, "SM12a", "ja"));
+    expect(variants.map(({ displayName, isPrimaryImage }) => [displayName, isPrimaryImage])).toEqual([
+      [label, true],
+      ["Parallel Set - Reverse Foil", false],
+    ]);
+  });
+
   it("gives two cards of SM12a each other's rarity back", () => {
     const set = { cardCount: { official: 173 } };
     const rarityOf = (localId: string, rarity: string, language: string) =>

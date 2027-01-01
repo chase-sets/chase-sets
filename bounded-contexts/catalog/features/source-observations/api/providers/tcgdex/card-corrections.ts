@@ -150,16 +150,33 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
     ...(language === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
     ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
+  if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);
   const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
   if (printed.rarity !== "None") return printed;
-  if (isPrintedWithoutRarityMark(card, setId)) {
-    const isMirrored = language === "ja" && japaneseMirrorSetIds.has(setId);
-    const variants = isMirrored ? { variants: { ...printed.variants, reverse: true } } : {};
-    return { ...printed, ...variants, rarity: noRarityMark };
-  }
+  if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
   const { rarity: _unknown, ...unrated } = printed;
   return unrated as Card;
+}
+
+function isMirrored(card: CorrectableCard, setId: string): boolean {
+  return japaneseMirrorSetIds.has(setId) && card.rarity === "None" && isPrintedWithoutRarityMark(card, setId);
+}
+
+/**
+ * The card in its ordinary print and its mirror. Both are known, so TCGdex's marks don't count: without an
+ * ordinary one the mirror would become the card itself.
+ */
+function withMirror<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const holo = japaneseHoloNumbers.get(setId)?.has(cardNumber(card)) === true;
+  return {
+    ...card,
+    rarity: noRarityMark,
+    variants: { ...card.variants, normal: !holo, holo, reverse: true },
+    variants_detailed: card.variants_detailed?.map((detail) =>
+      holo && detail.type === "normal" ? { ...detail, type: "holo" } : detail,
+    ),
+  };
 }
 
 function correctJapaneseCard(card: CorrectableCard, setId: string): Partial<CorrectableCard> {
