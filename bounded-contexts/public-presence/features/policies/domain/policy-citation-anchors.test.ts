@@ -15,15 +15,6 @@ const namedRefs = [
   ...new Set(JSON.stringify(publicPolicyRegistry).match(/[\w./-]+\.(?:ts|tsx|md|rs)#[\w-]+/g) ?? []),
 ].sort();
 const lineReferenceInText = /[\w./-]+\.(?:ts|tsx|md|rs|mjs|js|json|sql|yaml|yml):\d+(?:[-,]\d+)*/g;
-// Line references still written inside open questions. Those sentences are fixed, so each one stays
-// until its citation is decided. A new one, or one that goes, has to change this list.
-const openQuestionLineReferences: Readonly<Record<string, readonly string[]>> = {
-  "terms-of-service": [
-    "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts:583,628",
-    "wallet-adjustment-route.ts:663",
-  ],
-  "payments-terms": ["settlement/GLOSSARY.md:158"],
-};
 
 describe("policy citation anchors", () => {
   it("keeps converted documents free of code line references", () => {
@@ -49,7 +40,7 @@ describe("policy citation anchors", () => {
           reviewManifest.openQuestions.flatMap((question) => question.match(lineReferenceInText) ?? []),
         ),
         artifact.metadata.policyKey,
-      ).toEqual(openQuestionLineReferences[artifact.metadata.policyKey] ?? []);
+      ).toEqual([]);
     }
   });
 

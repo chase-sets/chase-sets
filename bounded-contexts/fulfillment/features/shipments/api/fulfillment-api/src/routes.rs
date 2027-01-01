@@ -28,12 +28,12 @@ use chase_sets_object_storage::Bucket;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
-const BOUGHT: &str = "/api/marketplace/account/shipments";
-const ONE_BOUGHT: &str = "/api/marketplace/account/shipments/{id}";
-const SOLD: &str = "/api/marketplace/account/sales/shipments";
+pub(crate) const BOUGHT: &str = "/api/marketplace/account/shipments";
+pub(crate) const ONE_BOUGHT: &str = "/api/marketplace/account/shipments/{id}";
+pub(crate) const SOLD: &str = "/api/marketplace/account/sales/shipments";
 const COMMAND_CENTER: &str = "/api/marketplace/account/sales/shipments/command-center";
 const PACKING_SLIPS: &str = "/api/marketplace/account/sales/shipments/packing-slips";
-const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
+pub(crate) const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
 const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-recovery";
 const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
 const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
@@ -71,11 +71,11 @@ const PACK_PACKAGE: &str =
     "/api/marketplace/account/sales/channel-postage/packages/{packageId}/pack";
 const SHIP_PACKAGES: &str = "/api/marketplace/account/sales/channel-postage/packages/ship";
 const RETRY_TRACKING: &str = "/api/marketplace/account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry";
-const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
+pub(crate) const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
 const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
-const INTAKE: &str = "/api/marketplace/operations/return-intake";
-const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
+pub(crate) const INTAKE: &str = "/api/marketplace/operations/return-intake";
+pub(crate) const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
 const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
 const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
 const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
@@ -94,8 +94,10 @@ const CATALOG: &str = "catalog";
 const CHANNELS: &str = "channels";
 const IDENTITY: &str = "identity";
 const INVENTORY: &str = "inventory";
-const ORDERING: &str = "ordering";
-const SETTLEMENT: &str = "settlement";
+pub(crate) const ORDERING: &str = "ordering";
+pub(crate) const SETTLEMENT: &str = "settlement";
+/// The databases behind the orders a seller may choose for a batch of labels.
+pub(crate) const QUEUE_READS: [&str; 5] = [CATALOG, CHANNELS, INVENTORY, ORDERING, SETTLEMENT];
 /// The list a guest sells from, which Checkout's server names.
 const GUEST_LIST: &str = "x-checkout-anonymous-sell-list-id";
 /// What the session of a guest who buys may do. No other session has it.
@@ -306,6 +308,7 @@ pub static CONTEXT: Context = Context {
 const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
 const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
 const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+pub(crate) const EASYPOST: [Setting; 3] = [EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE];
 /// What the carrier signs its reports with. Nothing says it either.
 const EASYPOST_SECRET: Setting = optional("EASYPOST_WEBHOOK_SECRET");
 /// Whether labels for channel orders that cost money are sold here.
@@ -338,7 +341,7 @@ const fn optional(name: &'static str) -> Setting {
 }
 
 /// The account the environment names, or None where it names none that can be used.
-fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
+pub(crate) fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
     let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
     EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
 }
@@ -347,6 +350,15 @@ fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost>
 fn is_on(value: Option<&str>) -> bool {
     let value = value.unwrap_or_default().to_lowercase();
     ["1", "true", "yes", "on"].contains(&value.as_str())
+}
+
+pub(crate) fn sources(hosted: &Hosted) -> Sources {
+    Sources {
+        channels: hosted.database(CHANNELS),
+        catalog: hosted.database(CATALOG),
+        inventory: hosted.database(INVENTORY),
+        ordering: hosted.database(ORDERING),
+    }
 }
 
 struct Routes {
@@ -375,12 +387,7 @@ impl Routes {
             ordering: hosted.database(ORDERING),
             identity: hosted.database(IDENTITY),
             settlement: hosted.database(SETTLEMENT),
-            sources: Sources {
-                channels: hosted.database(CHANNELS),
-                catalog: hosted.database(CATALOG),
-                inventory: hosted.database(INVENTORY),
-                ordering: hosted.database(ORDERING),
-            },
+            sources: sources(hosted),
             pictures: evidence::bucket(hosted),
         }
     }

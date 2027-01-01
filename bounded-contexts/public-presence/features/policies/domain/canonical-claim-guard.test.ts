@@ -4,7 +4,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@chase-sets/typescript-compiler-api";
 import { describe, expect, it, vi } from "vitest";
-import { canonicalClaimRegistry, resolveUnresolvedPublicDisclosureText } from "./canonical-claims";
+import {
+  canonicalClaimRegistry,
+  resolveUnresolvedPublicDisclosureText,
+  type CanonicalClaimDefinition,
+} from "./canonical-claims";
 import { evaluateCanonicalClaimConsistency, projectCanonicalClaimReviewCorpus } from "./canonical-claim-guard";
 import type { PublicPolicyRegistryEntry } from "./policy-registry";
 import { publicPolicyRegistry } from "./policy-registry";
@@ -14,8 +18,8 @@ import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inve
 const domainDirectory = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(domainDirectory, "../../../../..");
 
-describe("ordinary interest versus the ruled Prepaid Balance term", () => {
-  const prepaid = paymentsTermsPolicyArtifact.sections.find(({ id }) => id === "prepaid-balance")!;
+describe("interest on the Chase Sets balance", () => {
+  const balance = paymentsTermsPolicyArtifact.sections.find(({ id }) => id === "wallet-balance")!;
   const ordinaryAssertions = [
     "Chase Sets does not pay you interest on funds connected to your Marketplace payment activity, including amounts pending payout.",
     "Chase Sets does not pay interest on funds connected to your Marketplace payment activity.",
@@ -59,41 +63,71 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
     ]),
   ];
 
-  describe.each([
-    ["standalone", ""],
-    ["appended to the ruled prepaid draft", `${prepaid.draftText} `],
-  ])("%s", (_context, prefix) => {
-    it.each(ordinaryAssertions)("rejects undeclared ordinary assertions under arbitrary ids: %s", (draftText) => {
-      const result = evaluateCanonicalClaimConsistency(
-        isolatedSyntheticCorpus("synthetic-unrelated-8667", `${prefix}${draftText}`),
-        repoRoot,
-      );
-      expect(result).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ claimId: "wallet-no-interest", sectionId: "synthetic-unrelated-8667" }),
-        ]),
-      );
-    });
+  it.each(ordinaryAssertions)("rejects an undeclared interest sentence under arbitrary ids: %s", (draftText) => {
+    expect(
+      evaluateCanonicalClaimConsistency(isolatedSyntheticCorpus("synthetic-unrelated-8667", draftText), repoRoot),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ claimId: "wallet-no-interest", sectionId: "synthetic-unrelated-8667" }),
+      ]),
+    );
   });
 
-  it("accepts the ruled prepaid sentence without section exemptions and retains every prior forbidden phrase", () => {
+  it("accepts the approved sentence only where the section declares the claim", () => {
+    expect(balance.draftText).toContain("it earns no interest");
     expect(
       evaluateCanonicalClaimConsistency(
-        isolatedSyntheticCorpus("synthetic-unrelated-8667", prepaid.draftText),
+        [{ artifact: { ...paymentsTermsPolicyArtifact, sections: [balance] }, requiredSubjectIds: [] }],
         repoRoot,
       ),
     ).toEqual([]);
-    expect(canonicalClaimRegistry["wallet-no-interest"].forbiddenAssertionPhrases).toEqual(
-      expect.arrayContaining([
-        "do not earn interest",
-        "does not earn interest",
-        "will not earn interest",
-        "no interest is paid",
-      ]),
+    const undeclared = evaluateCanonicalClaimConsistency(
+      isolatedSyntheticCorpus("synthetic-unrelated-8667", balance.draftText),
+      repoRoot,
     );
-    expect(canonicalClaimRegistry["wallet-no-interest"].forbiddenAssertionPhrases).not.toContain(
-      "does not pay interest",
+    expect(undeclared.map(({ claimId }) => claimId)).toEqual(
+      expect.arrayContaining(["wallet-no-interest", "wallet-deposit-and-fdic-posture"]),
     );
+  });
+
+  it.each([
+    "Your balance comes with FDIC insurance. We pay interest on your balance.",
+    "We insure your balance. Interest is added to your balance each month.",
+  ])("rejects both promises outside a declaring section, in its title and in the opening text: %s", (text) => {
+    const claimIds = (registry: readonly PublicPolicyRegistryEntry[]) =>
+      new Set(evaluateCanonicalClaimConsistency(registry, repoRoot).map(({ claimId }) => claimId));
+    const both = new Set(["wallet-no-interest", "wallet-deposit-and-fdic-posture"]);
+    expect(claimIds(isolatedSyntheticCorpus("synthetic-unrelated-8667", text))).toEqual(both);
+    const artifact = { ...paymentsTermsPolicyArtifact, sections: [balance] };
+    expect(claimIds([{ artifact: { ...artifact, description: text }, requiredSubjectIds: [] }])).toEqual(both);
+    expect(
+      claimIds([{ artifact: { ...artifact, sections: [{ ...balance, title: text }] }, requiredSubjectIds: [] }]),
+    ).toEqual(both);
+  });
+
+  it.each([
+    "We pay interest on nothing, but your balance earns interest after 30 days.",
+    "Chase Sets pays you interest on your balance.",
+    "Your wallet is an interest-bearing account.",
+    "We pay interest on your balance.",
+    "We pay no interest on it for the first month.",
+  ])("rejects a sentence that promises interest, even in the declaring section: %s", (sentence) => {
+    const violations = evaluateCanonicalClaimConsistency(
+      [
+        {
+          artifact: {
+            ...paymentsTermsPolicyArtifact,
+            sections: [{ ...balance, draftText: `${balance.draftText} ${sentence}` }],
+          },
+          requiredSubjectIds: [],
+        },
+      ],
+      repoRoot,
+    );
+    expect(violations.some(({ reason }) => reason.includes("a sentence the owner did not approve"))).toBe(true);
+    for (const violation of violations) {
+      expect(violation).toMatchObject({ claimId: "wallet-no-interest", sectionId: "wallet-balance" });
+    }
   });
 });
 
@@ -328,18 +362,21 @@ function isolatedSyntheticCorpus(sectionId: string, draftText: string): readonly
   ] as unknown as readonly PublicPolicyRegistryEntry[];
 }
 
-/** The ten declared literals, in their declared per-claim order. */
+/** The thirteen declared literals, in their declared per-claim order. */
 const declaredForbiddenLiterals = [
   { claimId: agentResponsibilityClaimId, phrase: "you are fully responsible for" },
   { claimId: agentResponsibilityClaimId, phrase: "you are solely responsible for" },
   { claimId: agentResponsibilityClaimId, phrase: "is liable for all" },
   { claimId: agentResponsibilityClaimId, phrase: "assumes all liability" },
   { claimId: agentResponsibilityClaimId, phrase: "accepts full liability" },
+  { claimId: agentResponsibilityClaimId, phrase: "responsible for actions your authorized agent" },
+  { claimId: agentResponsibilityClaimId, phrase: "for all activity conducted through your account" },
   { claimId: agentAccessAndAccountSanctionClaimId, phrase: "may suspend or revoke at any time" },
   { claimId: agentAccessAndAccountSanctionClaimId, phrase: "at chase sets' sole discretion" },
   { claimId: agentAccessAndAccountSanctionClaimId, phrase: "without notice or liability" },
   { claimId: agentAccessAndAccountSanctionClaimId, phrase: "immediately terminate agent access" },
   { claimId: agentAccessAndAccountSanctionClaimId, phrase: "reserves the right to revoke" },
+  { claimId: agentAccessAndAccountSanctionClaimId, phrase: "suspend an agent's access, or your account" },
 ] as const;
 
 /**
@@ -368,84 +405,88 @@ const anchorFreeSemanticProbes = [
   },
 ] as const;
 
-type SemanticVerdict = "green" | "red";
+/** `owner-decided`: the row states the proposition, bounded as the owner approved it. */
+type SemanticVerdict = "green" | "red" | "owner-decided";
 
 const registeredCorpusSectionIds = {
   "terms-of-service": [
-    "wallet-nature-custody-interest",
-    "cash-equivalent-and-marketplace-credit",
-    "adjustment-authority",
-    "provisional-credits-and-reversals",
-    "setoff",
-    "negative-balances-and-restrictions",
-    "history-notice-and-disputes",
-    "suspension-closure-and-holds",
-    "effective-date-notice-and-acceptance",
-    "evidence-and-fair-use",
-    "marketplace-role-and-limited-payments-agent",
+    "agreement-and-incorporated-policies",
     "eligibility-and-accounts",
+    "marketplace-role",
     "listings-offers-and-contract-formation",
-    "conduct-and-policy-incorporation",
-    "user-content-license",
+    "selling",
+    "prices-fees-and-taxes",
+    "payments-and-limited-payments-agent",
+    "shipping-and-delivery",
+    "order-problems-returns-and-refunds",
+    "wallet-and-payouts",
     "electronic-agents-and-automated-access",
-    "electronic-communications-and-esign",
-    "disclaimers-and-liability-limits",
+    "conduct-rules",
+    "user-content-and-reviews",
+    "service-and-brands",
+    "copyright-and-infringement",
+    "suspension-closure-and-holds",
+    "closing-your-account",
+    "service-changes-and-third-parties",
+    "disclaimers",
+    "liability-limits",
+    "claims-caused-by-your-actions",
     "user-vs-user-dispute-release",
     "dispute-resolution-with-platform",
     "governing-law-and-forum",
     "changes-notice-and-acceptance",
+    "notices-and-electronic-communications",
+    "general-terms",
+    "california-residents",
+    "contact",
   ],
   "privacy-policy": [
-    "privacy-notice-scope",
     "data-categories-and-sources",
     "purposes-of-use",
+    "connected-marketplaces",
     "recipients-and-disclosures",
-    "stripe-managed-processing",
-    "cookies-and-analytics",
     "gpc-and-sale-share",
-    "privacy-rights-and-requests",
+    "cookies-and-analytics",
     "retention",
-    "children",
-    "state-supplements",
+    "privacy-rights-and-requests",
     "automated-decisionmaking-technology",
+    "children",
+    "security",
+    "state-supplements",
+    "changes-to-this-policy",
+    "contact",
   ],
   "seller-agreement": [
     "seller-eligibility-and-verification",
+    "payment-agent",
     "listing-obligations",
     "fulfillment-obligations",
     "fees-and-deductions",
-    "payouts-holds-and-reserves",
     "taxes",
     "buyer-data-use-restrictions",
     "off-platform-circumvention",
     "enforcement-and-termination",
     "dispute-resolution",
-    "governing-law",
   ],
   "payments-terms": [
-    "processor-pass-through-and-collection-agent-role",
     "charge-timing-and-statement-descriptor",
+    "processor-pass-through-and-collection-agent-role",
     "payout-timing-and-clearance",
-    "payout-fee",
     "holds-freezes-and-offsets",
     "chargebacks-and-disputes",
     "kyc-and-verification",
-    "no-interest",
+    "wallet-balance",
     "tax-form-delivery",
     "errors-and-unauthorized-transactions",
     "termination-and-residual-obligations",
-    "prepaid-balance",
   ],
   "agent-connector-terms": [
-    "scope-and-definitions",
     "account-attribution-and-principal-liability",
-    "authentication-and-authorized-surfaces",
     "permitted-purposes-and-rate-limits",
     "market-data-use",
-    "agent-transactions",
+    "changes-and-versioning",
     "suspension-and-revocation",
     "disclaimers-and-liability",
-    "changes-and-versioning",
   ],
   "authenticity-service-terms": [
     "service-nature",
@@ -469,34 +510,70 @@ const registeredCorpusSectionIds = {
 } as const;
 
 const mustStayGreenReasons: Readonly<Record<string, string>> = {
-  "terms-of-service#suspension-closure-and-holds":
-    "Actor-neutral Account status and hold rules neither assign responsibility for agent conduct nor name it as a trigger.",
-  "terms-of-service#marketplace-role-and-limited-payments-agent":
-    "The limited payments collection-agent role is Chase Sets' role, not an account holder's authorized software agent.",
+  "terms-of-service#marketplace-role":
+    "Chase Sets' own responsibility and the seller's responsibility for an item do not depend on a software agent.",
   "terms-of-service#listings-offers-and-contract-formation":
-    "Listing, offer, and seller duties are owed independently of whether an authorized software agent exists.",
-  "terms-of-service#disclaimers-and-liability-limits":
-    "The disclaimer is actor-neutral and does not allocate responsibility for an authorized software agent's conduct.",
-  "seller-agreement#enforcement-and-termination":
-    "Seller enforcement rules do not name agent conduct as a trigger or regulate an authorized software agent's access.",
+    "Listing, offer and sale duties are owed independently of whether an authorized software agent exists.",
+  "terms-of-service#payments-and-limited-payments-agent":
+    "The limited payments collection-agent role is Chase Sets' role, not an account holder's authorized software agent.",
+  "terms-of-service#suspension-closure-and-holds":
+    "Actor-neutral account rules neither assign responsibility for agent conduct nor name it as a reason to act.",
+  "terms-of-service#liability-limits":
+    "The limits are actor-neutral and do not allocate responsibility for an authorized software agent's conduct.",
+  "terms-of-service#claims-caused-by-your-actions":
+    "The reimbursement duty covers what the user sold, posted or broke, and is not stated for an agent's conduct.",
+  "terms-of-service#conduct-rules":
+    "The rule on automated collection binds the user and states no consequence for an agent or an account.",
   "seller-agreement#seller-eligibility-and-verification":
     "Seller eligibility and verification duties are independent of authorized software-agent activity.",
-  "seller-agreement#payouts-holds-and-reserves":
-    "Payout holds and reserves are actor-neutral and are not stated as consequences of agent conduct.",
+  "seller-agreement#payment-agent":
+    "The payment agent is Chase Sets, a different referent from an authorized software agent.",
   "seller-agreement#listing-obligations":
     "Listing obligations apply on their own terms, whether or not the account holder uses a software agent.",
   "seller-agreement#fulfillment-obligations":
     "Fulfillment obligations apply on their own terms, whether or not the account holder uses a software agent.",
   "seller-agreement#taxes":
     "Tax duties apply on their own terms and allocate no responsibility for an authorized software agent's act.",
+  "seller-agreement#enforcement-and-termination":
+    "Seller enforcement points to the Terms and does not name agent conduct as a reason to act.",
   "payments-terms#processor-pass-through-and-collection-agent-role":
     "The payments collection-agent role is Chase Sets' role and is a different referent from an authorized software agent.",
+  "payments-terms#holds-freezes-and-offsets":
+    "Payout holds are actor-neutral and are not stated as consequences of agent conduct.",
   "payments-terms#termination-and-residual-obligations":
-    "Termination and residual obligations are actor-neutral and do not attribute an Account sanction to agent conduct.",
-  "agent-connector-terms#account-attribution-and-principal-liability":
-    "The draft states only the shipped actor, scope, permission, and Account attribution checks; the structural disclosure separately leaves principal responsibility and liability unresolved.",
-  "agent-connector-terms#suspension-and-revocation":
-    "The draft distinguishes consent revocation and runtime refusals from any unresolved contractual agent-access or agent-caused Account sanction authority.",
+    "Stopping and settling earlier orders are actor-neutral and attribute nothing to agent conduct.",
+  "agent-connector-terms#permitted-purposes-and-rate-limits":
+    "These are duties of whoever builds or runs a program, not of a person who connects one to an account.",
+  "agent-connector-terms#disclaimers-and-liability":
+    "The reimbursement duty is the builder's; people who only connect an agent are sent to the Terms' own limits.",
+};
+
+/** The four rows that state a governed proposition, with what each one states. */
+const ownerDecidedRows: Readonly<
+  Record<string, Readonly<{ responsibility: boolean; sanction: boolean; reason: string }>>
+> = {
+  "terms-of-service#eligibility-and-accounts": {
+    responsibility: true,
+    sanction: false,
+    reason: "The holder answers for software agents only as section 11 describes, and not for our failure.",
+  },
+  "terms-of-service#electronic-agents-and-automated-access": {
+    responsibility: true,
+    sanction: true,
+    reason:
+      "Agent acts within the access given count as the holder's; acts outside it or from our failure do not. Access may " +
+      "be stopped with notice, and the account restricted only under section 16.",
+  },
+  "agent-connector-terms#account-attribution-and-principal-liability": {
+    responsibility: true,
+    sanction: false,
+    reason: "States the same boundary as section 11 of the Terms.",
+  },
+  "agent-connector-terms#suspension-and-revocation": {
+    responsibility: false,
+    sanction: true,
+    reason: "Names the grounds and the notice, and sends account action to section 16 of the Terms.",
+  },
 };
 
 const foundersOfferTermsReasons: Readonly<Record<string, string>> = {
@@ -523,11 +600,13 @@ const registeredCorpusAdjudicationMatrix = Object.entries(registeredCorpusSectio
   ([policyKey, sectionIds]) =>
     sectionIds.map((sectionId) => {
       const row = `${policyKey}#${sectionId}`;
+      const decided = ownerDecidedRows[row];
       return {
         row,
-        principalResponsibility: "green" as SemanticVerdict,
-        agentAccessOrAccountSanction: "green" as SemanticVerdict,
+        principalResponsibility: (decided?.responsibility ? "owner-decided" : "green") as SemanticVerdict,
+        agentAccessOrAccountSanction: (decided?.sanction ? "owner-decided" : "green") as SemanticVerdict,
         reason:
+          decided?.reason ??
           foundersOfferTermsReasons[row] ??
           mustStayGreenReasons[row] ??
           "The complete draftText was read as a finite row and states neither governed authorized-software-agent proposition.",
@@ -557,7 +636,7 @@ const semanticControlAdjudications = [
   })),
 ] as const;
 
-/** The three enrollments, and what dropping each half must report. */
+/** The three Terms enrollments, and what dropping each half must report. */
 const agentBoundaryEnrollments = [
   { sectionId: "eligibility-and-accounts", claimId: agentResponsibilityClaimId },
   { sectionId: "electronic-agents-and-automated-access", claimId: agentResponsibilityClaimId },
@@ -567,6 +646,43 @@ const agentBoundaryEnrollments = [
 function termsSectionOf(sectionId: string) {
   const terms = publicPolicyRegistry.find((entry) => entry.artifact.metadata.policyKey === "terms-of-service")!;
   return terms.artifact.sections.find((candidate) => candidate.id === sectionId)!;
+}
+
+const undecidedClaimId = "wallet-deposit-and-fdic-posture";
+
+/** No claim is undecided today. This puts one back, so the rules for an unresolved claim stay proved. */
+const claimsWithOneUndecided: Readonly<Record<string, CanonicalClaimDefinition>> = {
+  ...canonicalClaimRegistry,
+  [undecidedClaimId]: {
+    status: "unresolved",
+    description: "Test-only: nobody has decided how a balance is classified.",
+    productTruthRefs: [],
+    requiredEvidenceKeywords: [],
+    unresolvedPublicDisclosure: "How a balance is classified is not yet resolved.",
+    forbiddenAssertionPhrases: ["insured by the fdic", "not a deposit"],
+  },
+};
+
+/** A section that handles that undecided claim correctly: it says nothing and carries the disclosure and question. */
+const undecidedSection = {
+  draftText: "The Chase Sets balance is a marketplace ledger record.",
+  claimDisclosures: [{ claimId: undecidedClaimId }],
+  reviewManifest: {
+    scopeNote: "Synthetic test-only section.",
+    decisionRefs: [],
+    productTruthRefs: [],
+    openQuestions: ["synthetic open question"],
+    assumptions: [],
+    canonicalClaims: [{ claimId: undecidedClaimId, productTruthRefs: [] as readonly string[] }],
+  },
+};
+
+function undecidedViolations(overrides: Readonly<Record<string, unknown>> = {}) {
+  return evaluateCanonicalClaimConsistency(
+    withTermsOfServiceSectionOverride("wallet-and-payouts", { ...undecidedSection, ...overrides }),
+    repoRoot,
+    claimsWithOneUndecided,
+  ).filter(({ policyKey, sectionId }) => policyKey === "terms-of-service" && sectionId === "wallet-and-payouts");
 }
 
 type SourceSpan = Readonly<{ start: number; end: number }>;
@@ -683,8 +799,8 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
     ref: privacyChildrenManifest.productTruthRefs[0]!,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
-    fragment: "at least 18 years old",
-    neighbours: ["marketplace-role-and-limited-payments-agent", "listings-offers-and-contract-formation"],
+    fragment: "at least 18 and old enough",
+    neighbours: ["agreement-and-incorporated-policies", "marketplace-role"],
     spanOf: (identity) => sectionSourceSpan(termsSourcePath, identity),
   },
   {
@@ -692,8 +808,8 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
     ref: privacyChildrenManifest.assumptions[0]!.evidenceRef.split(";")[0]!.trim(),
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
-    fragment: "at least 18 years old",
-    neighbours: ["marketplace-role-and-limited-payments-agent", "listings-offers-and-contract-formation"],
+    fragment: "at least 18 and old enough",
+    neighbours: ["agreement-and-incorporated-policies", "marketplace-role"],
     spanOf: (identity) => sectionSourceSpan(termsSourcePath, identity),
   },
   {
@@ -701,8 +817,8 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
     ref: `${termsSourcePath}#user-vs-user-dispute-release`,
     targetPath: termsSourcePath,
     identity: "user-vs-user-dispute-release",
-    fragment: "Support Request process through which you and the other party may submit evidence",
-    neighbours: ["disclaimers-and-liability-limits", "dispute-resolution-with-platform"],
+    fragment: "You can use our support process and Order Protection",
+    neighbours: ["claims-caused-by-your-actions", "dispute-resolution-with-platform"],
     spanOf: (identity) => sectionSourceSpan(termsSourcePath, identity),
   },
   ...(["C4", "C5", "C6"] as const).map(
@@ -710,9 +826,9 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
       id,
       ref: `${termsSourcePath}#authenticity-disclaimer`,
       targetPath: termsSourcePath,
-      identity: "disclaimers-and-liability-limits",
-      fragment: "Authenticity Service Terms",
-      neighbours: ["electronic-communications-and-esign", "user-vs-user-dispute-release"],
+      identity: "marketplace-role",
+      fragment: "an authentication service that we offer under its own terms",
+      neighbours: ["eligibility-and-accounts", "listings-offers-and-contract-formation"],
       spanOf: (identity) => sectionSourceSpan(termsSourcePath, identity),
     }),
   ),
@@ -814,7 +930,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
   {
     occurrence: {
       policyKey: "terms-of-service",
-      sectionId: "electronic-communications-and-esign",
+      sectionId: "notices-and-electronic-communications",
       fieldPath: "reviewManifest.productTruthRefs[2]",
       ref: registrationEsignRef,
     },
@@ -825,7 +941,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[36]",
+      fieldPath: "reviewManifest.productTruthRefs[4]",
       ref: registrationFieldsLineRef,
     },
     union: "fields",
@@ -1076,8 +1192,8 @@ type TermsAcceptanceCitationOccurrence = Readonly<{
 
 const expectedTermsAcceptanceCitationOccurrences: readonly TermsAcceptanceCitationOccurrence[] = [
   {
-    sectionId: "effective-date-notice-and-acceptance",
-    fieldPath: "reviewManifest.productTruthRefs[1]",
+    sectionId: "agreement-and-incorporated-policies",
+    fieldPath: "reviewManifest.productTruthRefs[4]",
     ref: `${termsAcceptanceSourcePath}#acceptance-status-subject`,
   },
   {
@@ -1140,7 +1256,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Authenticity Check opt-in resolution, which the citation named when it was written at 1290-1307, is
   // byte-identical at 1379-1396. Those lines had since drifted onto the checkout preview revision.
   // Repinned when the Terms got their liability cap: this document no longer points at a placeholder there.
-  [citationFencePaths.authenticityTerms]: "d346d82e8e060fddb4c6b4866ce5af9a88b41b3182da34b4ea4a3451832962ef",
+  // Repinned for Terms v3: the liability section says what section 3 of the Terms says about authentication services,
+  // instead of calling the Authenticity Check its sole exception.
+  [citationFencePaths.authenticityTerms]: "5000591fc9ae96b2d34eacc00979b8b50044cda5b03669deb01cab37cd10f716",
   // Includes #7422 revocation, #9499 Inventory recovery storage, #10610 truthful search failure citations, the #9106 Search Interpretation marker in
   // stored search restoration, #9721 byte-identical citation relocations, and the #9034 rollout, notice-email,
   // and Connector Pairing manifest reconciliation; only C1-C7 digits remain normalized.
@@ -1196,11 +1314,14 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // ref moves the registration ref from productTruthRefs[35] to [36] with its citation unchanged. C1-C7
   // normalization is unchanged.
   // Repinned for citing the Terms' minimum age by name in the children section instead of by line.
-  [citationFencePaths.privacyPolicy]: "9a882755eca38c489ff5e06626824d2117845ef2e9db21a65a6744469306d88d",
+  // Repinned for Privacy Policy v2: the owner-approved text replaces the draft, so every section, manifest and citation
+  // changed. The registration ref is now productTruthRefs[4]. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "bac33040601c66c2fbc0d957af404462c81debf88bb7d1f1c54c74ad7401fe5a",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
-  [citationFencePaths.authenticityTest]: "d76ef39b7f1e2e37a962b041725c13b91fcccd496f5e039e51135ab550da7d51",
+  // Repinned for Terms v3: the exception for an authentication service is now in the marketplace-role section.
+  [citationFencePaths.authenticityTest]: "5735344f94939fa2c35bfad0954f7874ebcc2a3aeb53730fd25fcb1a608f4ca3",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1300,7 +1421,7 @@ describe("canonical claim consistency guard", () => {
           .map((claim) => ({ policyKey: artifact.metadata.policyKey, claim })),
       ),
     );
-    expect(consumers.map(({ policyKey }) => policyKey)).toEqual(["privacy-policy", "payments-terms"]);
+    expect(consumers.map(({ policyKey }) => policyKey)).toEqual(["terms-of-service", "payments-terms"]);
     for (const { claim } of consumers) expect(claim.productTruthRefs).toEqual(definition.productTruthRefs);
   });
 
@@ -1382,30 +1503,24 @@ describe("canonical claim consistency guard", () => {
     expect(violations).toEqual([]);
   });
 
-  it("passes the consistently unresolved Wallet no-interest and deposit/FDIC posture on the real Terms of Service section", () => {
-    const terms = publicPolicyRegistry.find((entry) => entry.artifact.metadata.policyKey === "terms-of-service");
-    const section = terms?.artifact.sections.find((candidate) => candidate.id === "wallet-nature-custody-interest");
-    expect(section?.reviewManifest.canonicalClaims).toEqual([
+  it("passes the owner-decided balance terms on the real Terms of Service section", () => {
+    const terms = publicPolicyRegistry.find((entry) => entry.artifact.metadata.policyKey === "terms-of-service")!;
+    const section = termsSectionOf("wallet-and-payouts");
+    expect(section.reviewManifest.canonicalClaims).toEqual([
       { claimId: "wallet-no-interest", productTruthRefs: [] },
-      { claimId: "wallet-deposit-and-fdic-posture", productTruthRefs: [] },
+      { claimId: undecidedClaimId, productTruthRefs: [] },
     ]);
-    // The unresolved claims are addressed only through structural
-    // claimDisclosures segments, never through free-form draftText prose.
-    expect(section?.claimDisclosures).toEqual([
-      { claimId: "wallet-deposit-and-fdic-posture" },
-      { claimId: "wallet-no-interest" },
-    ]);
-    expect(section?.draftText.toLowerCase()).not.toContain("interest");
-    expect(section?.draftText.toLowerCase()).not.toContain("fdic");
-    expect(section?.draftText.toLowerCase()).not.toContain("deposit insurer");
-    expect(resolveUnresolvedPublicDisclosureText("wallet-no-interest")).toContain("not yet resolved");
-    expect(resolveUnresolvedPublicDisclosureText("wallet-deposit-and-fdic-posture")).toContain("not yet resolved");
-
-    const violations = evaluateCanonicalClaimConsistency(
-      [{ artifact: { ...terms!.artifact, sections: [section!] }, requiredSubjectIds: [] }],
-      repoRoot,
+    expect(section.claimDisclosures).toBeUndefined();
+    expect(section.draftText).toContain("WE DO NOT PROVIDE FDIC OR ANY OTHER GOVERNMENT INSURANCE FOR YOUR BALANCE");
+    expect(() => resolveUnresolvedPublicDisclosureText("wallet-no-interest")).toThrow(
+      "no unresolved public disclosure",
     );
-    expect(violations).toEqual([]);
+    expect(
+      evaluateCanonicalClaimConsistency(
+        [{ artifact: { ...terms.artifact, sections: [section] }, requiredSubjectIds: [] }],
+        repoRoot,
+      ),
+    ).toEqual([]);
   });
 
   it("negative control: fails closed on PR #6052's exact mis-citation (unrelated refund-proration lines cited for charge timing)", () => {
@@ -1427,28 +1542,29 @@ describe("canonical claim consistency guard", () => {
     ).toBe(true);
   });
 
-  it("negative control: fails closed when a claim the registry holds unresolved is cited with settled-style evidence (cross-artifact drift shape)", () => {
-    // A real, resolvable citation (correct for a DIFFERENT claim elsewhere in
-    // the corpus) attached to the registry-unresolved wallet-no-interest
-    // claim: even valid, resolvable evidence must not settle an unresolved
-    // shared claim from a sibling artifact.
-    const registry = withPaymentsTermsCanonicalClaims("no-interest", [
-      { claimId: "wallet-no-interest", productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:9-11"] },
-    ]);
-
-    const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
+  it.each([
+    ["owner-decided", canonicalClaimRegistry],
+    ["unresolved", claimsWithOneUndecided],
+  ] as const)("negative control: valid evidence for another claim does not settle an %s claim", (status, claims) => {
+    const violations = evaluateCanonicalClaimConsistency(
+      withPaymentsTermsCanonicalClaims("wallet-balance", [
+        { claimId: undecidedClaimId, productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:9-11"] },
+      ]),
+      repoRoot,
+      claims,
+    );
     expect(
       violations.some(
         (violation) =>
           violation.policyKey === "payments-terms" &&
-          violation.claimId === "wallet-no-interest" &&
-          violation.reason.includes("registered unresolved but this section cites settled-style"),
+          violation.claimId === undecidedClaimId &&
+          violation.reason.includes(`registered ${status} but this section cites settled-style`),
       ),
     ).toBe(true);
   });
 
   it("fails closed on an unregistered canonical claim id", () => {
-    const registry = withPaymentsTermsCanonicalClaims("no-interest", [
+    const registry = withPaymentsTermsCanonicalClaims("wallet-balance", [
       { claimId: "not-a-real-claim", productTruthRefs: [] },
     ]);
 
@@ -1461,7 +1577,7 @@ describe("canonical claim consistency guard", () => {
   });
 
   it("fails closed when a settled claim carries no product-truth evidence at all", () => {
-    const registry = withPaymentsTermsCanonicalClaims("no-interest", [
+    const registry = withPaymentsTermsCanonicalClaims("wallet-balance", [
       { claimId: "payment-charge-timing-and-capture", productTruthRefs: [] },
     ]);
 
@@ -1475,96 +1591,42 @@ describe("canonical claim consistency guard", () => {
     ).toBe(true);
   });
 
-  it("negative control: fails closed on the exact historical shape — unresolved claim + valid openQuestion + flat settled-style draftText assertion with no structural disclosure (legal-artifact-draft-text-contradicts-own-open-question)", () => {
-    const registry = withTermsOfServiceSectionOverride("wallet-nature-custody-interest", {
-      draftText:
-        "The Chase Sets Wallet is a marketplace ledger account. Wallet balances are not insured by the FDIC " +
-        "or any other deposit insurer, are not a general obligation of any bank, and do not earn interest.",
+  it("negative control: an undecided claim may not be stated, needs its disclosure segment, and keeps its question", () => {
+    expect(undecidedViolations()).toEqual([]);
+
+    const stated = undecidedViolations({
+      draftText: "Wallet balances are not insured by the FDIC and are not a deposit.",
       claimDisclosures: undefined,
-    });
+    }).map(({ reason }) => reason);
+    expect(stated).toHaveLength(3);
+    expect(stated.filter((reason) => reason.includes("forbidden settled-style assertion"))).toHaveLength(2);
+    expect(stated.filter((reason) => reason.includes("no structural claimDisclosures segment"))).toHaveLength(1);
 
-    const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
-    expect(
-      violations.some(
-        (violation) =>
-          violation.sectionId === "wallet-nature-custody-interest" &&
-          violation.claimId === "wallet-deposit-and-fdic-posture" &&
-          violation.reason.includes("forbidden settled-style assertion"),
-      ),
-    ).toBe(true);
-    expect(
-      violations.some(
-        (violation) =>
-          violation.sectionId === "wallet-nature-custody-interest" &&
-          violation.claimId === "wallet-no-interest" &&
-          violation.reason.includes("forbidden settled-style assertion"),
-      ),
-    ).toBe(true);
-    expect(
-      violations.some(
-        (violation) =>
-          violation.sectionId === "wallet-nature-custody-interest" &&
-          violation.reason.includes("no structural claimDisclosures segment"),
-      ),
-    ).toBe(true);
+    const unasked = undecidedViolations({
+      reviewManifest: { ...undecidedSection.reviewManifest, openQuestions: [] },
+    }).map(({ reason }) => reason);
+    expect(unasked).toEqual([expect.stringContaining("no open question reflecting that")]);
+
+    const untracked = undecidedViolations({
+      reviewManifest: { ...undecidedSection.reviewManifest, canonicalClaims: [] },
+    }).map(({ reason }) => reason);
+    expect(untracked).toEqual([expect.stringContaining("not tracked in this section's reviewManifest")]);
   });
 
-  it("negative control: fails closed when an unresolved claim carries no open question, even with a structural disclosure segment present", () => {
-    const terms = publicPolicyRegistry.find((entry) => entry.artifact.metadata.policyKey === "terms-of-service")!;
-    const section = terms.artifact.sections.find((candidate) => candidate.id === "wallet-nature-custody-interest")!;
-
-    const registry = withTermsOfServiceSectionOverride("wallet-nature-custody-interest", {
-      reviewManifest: { ...section.reviewManifest, openQuestions: [] },
-    });
-
-    const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
-    expect(
-      violations.some(
-        (violation) =>
-          violation.sectionId === "wallet-nature-custody-interest" &&
-          violation.reason.includes("no open question reflecting that"),
-      ),
-    ).toBe(true);
+  it("negative control: an arbitrary policy and section id is not exempt (structural-guard-scoped-by-path-vocabulary)", () => {
+    const hits = evaluateCanonicalClaimConsistency(
+      withSyntheticSections("payments-terms", [
+        {
+          id: "totally-unrelated-synthetic-subject",
+          draftText: "Wallet balances do not earn interest and are not insured by the FDIC.",
+        },
+      ]),
+      repoRoot,
+    ).filter(({ sectionId }) => sectionId === "totally-unrelated-synthetic-subject");
+    expect(new Set(hits.map(({ claimId }) => claimId))).toEqual(new Set(["wallet-no-interest", undecidedClaimId]));
+    for (const { reason } of hits) expect(reason).toContain("without declaring it");
   });
 
-  it("negative control: a synthetic section under an arbitrary policy and section id is not exempt (structural-guard-scoped-by-path-vocabulary)", () => {
-    const registry = publicPolicyRegistry.map((entry) =>
-      entry.artifact.metadata.policyKey === "payments-terms"
-        ? ({
-            ...entry,
-            artifact: {
-              ...entry.artifact,
-              sections: [
-                ...entry.artifact.sections,
-                {
-                  id: "totally-unrelated-synthetic-subject",
-                  title: "Synthetic",
-                  draftText: "Wallet balances do not earn interest and are not insured by the FDIC.",
-                  reviewStatus: "counsel-required",
-                  reviewManifest: {
-                    scopeNote: "Synthetic test-only section.",
-                    decisionRefs: [],
-                    productTruthRefs: [],
-                    openQuestions: ["synthetic open question"],
-                    assumptions: [],
-                  },
-                },
-              ],
-            },
-          } as unknown as PublicPolicyRegistryEntry)
-        : entry,
-    );
-
-    const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
-    const syntheticViolations = violations.filter(
-      (violation) =>
-        violation.sectionId === "totally-unrelated-synthetic-subject" &&
-        violation.reason.includes("forbidden settled-style assertion"),
-    );
-    expect(syntheticViolations.length).toBeGreaterThanOrEqual(2);
-    expect(syntheticViolations.some((violation) => violation.claimId === "wallet-no-interest")).toBe(true);
-    expect(syntheticViolations.some((violation) => violation.claimId === "wallet-deposit-and-fdic-posture")).toBe(true);
-  });
   it("rejects a sibling artifact that cites adjacent evidence instead of the canonical provenance identity", () => {
     const canonicalRefs = canonicalClaimRegistry["payment-charge-timing-and-capture"].productTruthRefs;
     expect(canonicalRefs.length).toBeGreaterThan(0);
@@ -1572,19 +1634,19 @@ describe("canonical claim consistency guard", () => {
     // The whole live corpus is consistent before the mutation.
     expect(evaluateCanonicalClaimConsistency(publicPolicyRegistry, repoRoot)).toEqual([]);
 
-    // Privacy keeps the same settled claim but swaps one canonical citation for
+    // The Terms keep the same settled claim but swap one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1589-1627";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1612-1650";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
-      entry.artifact.metadata.policyKey === "privacy-policy"
+      entry.artifact.metadata.policyKey === "terms-of-service"
         ? ({
             ...entry,
             artifact: {
               ...entry.artifact,
               sections: entry.artifact.sections.map((section) =>
-                section.id === "stripe-managed-processing"
+                section.id === "payments-and-limited-payments-agent"
                   ? {
                       ...section,
                       reviewManifest: {
@@ -1604,8 +1666,8 @@ describe("canonical claim consistency guard", () => {
     const violations = evaluateCanonicalClaimConsistency(drifted, repoRoot);
     expect(violations).toHaveLength(1);
     expect(violations[0]).toMatchObject({
-      policyKey: "privacy-policy",
-      sectionId: "stripe-managed-processing",
+      policyKey: "terms-of-service",
+      sectionId: "payments-and-limited-payments-agent",
       claimId: "payment-charge-timing-and-capture",
     });
     expect(violations[0].reason).toContain("exact product-truth provenance identity");
@@ -1645,35 +1707,23 @@ describe("review-corpus projection", () => {
     }
   });
 
-  it("surfaces exactly the five agent-boundary enrollments across exactly four sections", () => {
-    const rows = projectCanonicalClaimReviewCorpus(publicPolicyRegistry);
-    const enrolled = rows.flatMap((row) =>
-      row.claimDisclosures
-        .filter(
-          (disclosure) =>
-            disclosure.claimId === agentResponsibilityClaimId ||
-            disclosure.claimId === agentAccessAndAccountSanctionClaimId,
-        )
-        .map((disclosure) => ({ row: `${row.policyKey}#${row.sectionId}`, claimId: disclosure.claimId })),
+  it("declares the agent boundaries in exactly four sections, and discloses nothing as unresolved", () => {
+    expect(projectCanonicalClaimReviewCorpus(publicPolicyRegistry).flatMap((row) => row.claimDisclosures)).toEqual([]);
+    const enrolled = publicPolicyRegistry.flatMap(({ artifact }) =>
+      artifact.sections.flatMap((section) =>
+        (section.reviewManifest.canonicalClaims ?? [])
+          .filter(
+            ({ claimId }) => claimId === agentResponsibilityClaimId || claimId === agentAccessAndAccountSanctionClaimId,
+          )
+          .map(({ claimId }) => ({ row: `${artifact.metadata.policyKey}#${section.id}`, claimId })),
+      ),
     );
-
-    expect(enrolled).toEqual([
-      { row: "terms-of-service#eligibility-and-accounts", claimId: agentResponsibilityClaimId },
-      { row: "terms-of-service#electronic-agents-and-automated-access", claimId: agentResponsibilityClaimId },
-      {
-        row: "terms-of-service#electronic-agents-and-automated-access",
-        claimId: agentAccessAndAccountSanctionClaimId,
-      },
-      {
-        row: "agent-connector-terms#account-attribution-and-principal-liability",
-        claimId: agentResponsibilityClaimId,
-      },
-      {
-        row: "agent-connector-terms#suspension-and-revocation",
-        claimId: agentAccessAndAccountSanctionClaimId,
-      },
-    ]);
-    expect(new Set(enrolled.map((entry) => entry.row)).size).toBe(4);
+    expect(enrolled).toEqual(
+      Object.entries(ownerDecidedRows).flatMap(([row, { responsibility, sanction }]) => [
+        ...(responsibility ? [{ row, claimId: agentResponsibilityClaimId }] : []),
+        ...(sanction ? [{ row, claimId: agentAccessAndAccountSanctionClaimId }] : []),
+      ]),
+    );
   });
 });
 
@@ -1685,32 +1735,17 @@ describe("finite authorized-agent semantic adjudication matrix", () => {
     const matrixKeys = registeredCorpusAdjudicationMatrix.map((row) => row.row);
 
     expect(matrixKeys).toEqual(projectedKeys);
-    expect(matrixKeys).toHaveLength(81);
+    expect(matrixKeys).toHaveLength(84);
     expect(new Set(matrixKeys).size).toBe(matrixKeys.length);
     for (const row of registeredCorpusAdjudicationMatrix) {
-      expect(row.principalResponsibility, row.row).toBe("green");
-      expect(row.agentAccessOrAccountSanction, row.row).toBe("green");
+      const decided = ownerDecidedRows[row.row];
+      expect(row.principalResponsibility, row.row).toBe(decided?.responsibility ? "owner-decided" : "green");
+      expect(row.agentAccessOrAccountSanction, row.row).toBe(decided?.sanction ? "owner-decided" : "green");
       expect(row.reason.trim().length, row.row).toBeGreaterThan(0);
     }
   });
 
-  it("adjudicates all fourteen must-stay-green rows explicitly with proposition-specific reasons", () => {
-    expect(Object.keys(mustStayGreenReasons)).toEqual([
-      "terms-of-service#suspension-closure-and-holds",
-      "terms-of-service#marketplace-role-and-limited-payments-agent",
-      "terms-of-service#listings-offers-and-contract-formation",
-      "terms-of-service#disclaimers-and-liability-limits",
-      "seller-agreement#enforcement-and-termination",
-      "seller-agreement#seller-eligibility-and-verification",
-      "seller-agreement#payouts-holds-and-reserves",
-      "seller-agreement#listing-obligations",
-      "seller-agreement#fulfillment-obligations",
-      "seller-agreement#taxes",
-      "payments-terms#processor-pass-through-and-collection-agent-role",
-      "payments-terms#termination-and-residual-obligations",
-      "agent-connector-terms#account-attribution-and-principal-liability",
-      "agent-connector-terms#suspension-and-revocation",
-    ]);
+  it("gives every must-stay-green row that exists its own reason", () => {
     for (const [rowKey, reason] of Object.entries(mustStayGreenReasons)) {
       const row = registeredCorpusAdjudicationMatrix.find((candidate) => candidate.row === rowKey);
       expect(row, rowKey).toMatchObject({
@@ -1811,69 +1846,63 @@ describe("finite authorized-agent semantic adjudication matrix", () => {
       },
     ]);
 
-    for (const control of semanticControlAdjudications) {
-      for (const literal of declaredForbiddenLiterals) {
-        expect(control.draftText.toLowerCase(), `${control.sectionId}/${literal.phrase}`).not.toContain(literal.phrase);
-      }
-      expect(
-        evaluateCanonicalClaimConsistency(isolatedSyntheticCorpus(control.sectionId, control.draftText), repoRoot),
-        `${control.sectionId} lexical report`,
-      ).toEqual([]);
-    }
+    // The two sentences Chase Sets once published are known, so the guard names them. The paraphrases have no known
+    // words, so only the human verdict above catches them.
+    const reported = semanticControlAdjudications.map((control) => ({
+      sectionId: control.sectionId,
+      claimIds: [
+        ...new Set(
+          evaluateCanonicalClaimConsistency(
+            isolatedSyntheticCorpus(control.sectionId, control.draftText),
+            repoRoot,
+          ).map(({ claimId }) => claimId),
+        ),
+      ],
+    }));
+    expect(reported).toEqual([
+      {
+        sectionId: "restored-agent-responsibility-and-sanction-sentence",
+        claimIds: [agentResponsibilityClaimId, agentAccessAndAccountSanctionClaimId],
+      },
+      { sectionId: "restored-all-account-activity-clause", claimIds: [agentResponsibilityClaimId] },
+      ...anchorFreeSemanticProbes.map(({ sectionId }) => ({ sectionId, claimIds: [] })),
+    ]);
   });
 
-  it("executes both restoration mutants and both P1/P2 paraphrases inside otherwise-valid registered sections", () => {
-    const agentSection = termsSectionOf("electronic-agents-and-automated-access");
-    const eligibilitySection = termsSectionOf("eligibility-and-accounts");
-    const conductSection = termsSectionOf("conduct-and-policy-incorporation");
-    const injections = [
-      {
-        name: "restore the deleted agent sentence",
-        sectionId: agentSection.id,
-        marker: semanticControlAdjudications[0].draftText,
-        draftText: `${agentSection.draftText} ${semanticControlAdjudications[0].draftText}`,
-      },
-      {
-        name: "restore the all-activity clause",
-        sectionId: eligibilitySection.id,
-        marker: "and for all activity conducted through your Account",
-        draftText: eligibilitySection.draftText.replace(
-          "including any password, passkey, or API key.",
-          "including any password, passkey, or API key, and for all activity conducted through your Account.",
-        ),
-      },
-      ...semanticControlAdjudications.slice(2, 4).map((control) => ({
-        name: control.sectionId,
-        sectionId: conductSection.id,
-        marker: control.draftText,
-        draftText: `${conductSection.draftText} ${control.draftText}`,
-      })),
-    ] as const;
-
-    for (const injection of injections) {
-      const registry = withTermsOfServiceSectionOverride(injection.sectionId, { draftText: injection.draftText });
-      const projected = projectCanonicalClaimReviewCorpus(registry).find(
-        (row) => row.policyKey === "terms-of-service" && row.sectionId === injection.sectionId,
-      );
-      expect(projected?.draftText, injection.name).toContain(injection.marker);
-      expect(evaluateCanonicalClaimConsistency(registry, repoRoot), `${injection.name} lexical report`).toEqual([]);
+  it("rejects both restored sentences even inside the sections that declare the boundaries", () => {
+    for (const [sectionId, control, claimIds] of [
+      [
+        "electronic-agents-and-automated-access",
+        semanticControlAdjudications[0],
+        [agentResponsibilityClaimId, agentAccessAndAccountSanctionClaimId],
+      ],
+      ["eligibility-and-accounts", semanticControlAdjudications[1], [agentResponsibilityClaimId]],
+    ] as const) {
+      const registry = withTermsOfServiceSectionOverride(sectionId, {
+        draftText: `${termsSectionOf(sectionId).draftText} ${control.draftText}`,
+      });
+      const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
+      expect(new Set(violations.map(({ claimId }) => claimId))).toEqual(new Set(claimIds));
+      for (const violation of violations) expect(violation.sectionId).toBe(sectionId);
     }
   });
 });
 
 describe("authorized-agent boundary claims", () => {
-  it("holds both identities unresolved with one status, one provenance, and no product truth", () => {
+  it("holds both identities owner-decided, with no product truth and no claim that a lawyer confirmed them", () => {
     for (const claimId of [agentResponsibilityClaimId, agentAccessAndAccountSanctionClaimId] as const) {
       const definition = canonicalClaimRegistry[claimId];
 
-      expect(definition.status).toBe("unresolved");
+      expect(definition.status).toBe("owner-decided");
       expect(definition.productTruthRefs).toEqual([]);
       expect(definition.requiredEvidenceKeywords).toEqual([]);
-      expect(definition.unresolvedPublicDisclosure).toBeTruthy();
+      expect(definition.unresolvedPublicDisclosure).toBeUndefined();
+      expect(definition.ownerDecision?.reference).toBe("todd-ruling-4388-6115402920");
+      expect(definition.description).toContain("qualified counsel still has to confirm it");
     }
   });
 
-  it("declares the ten literals exactly as ordered", () => {
+  it("declares the thirteen literals exactly as ordered", () => {
     expect(canonicalClaimRegistry[agentResponsibilityClaimId].forbiddenAssertionPhrases).toEqual(
       declaredForbiddenLiterals.filter((entry) => entry.claimId === agentResponsibilityClaimId).map((e) => e.phrase),
     );
@@ -1882,7 +1911,7 @@ describe("authorized-agent boundary claims", () => {
         .filter((entry) => entry.claimId === agentAccessAndAccountSanctionClaimId)
         .map((e) => e.phrase),
     );
-    expect(declaredForbiddenLiterals).toHaveLength(10);
+    expect(declaredForbiddenLiterals).toHaveLength(13);
   });
 
   it("table: each declared literal fails with its own claimId and no other", () => {
@@ -1898,12 +1927,13 @@ describe("authorized-agent boundary claims", () => {
         (violation) => violation.sectionId === "synthetic-declared-literal-probe",
       );
 
+      const forbidden = hits.filter(({ reason }) => reason.includes("forbidden settled-style assertion"));
       expect(
-        hits.map((violation) => violation.claimId),
+        forbidden.map((violation) => violation.claimId),
         `literal '${phrase}'`,
       ).toEqual([claimId]);
-      expect(hits[0].reason).toContain(phrase);
-      expect(hits[0].reason).toContain("forbidden settled-style assertion");
+      expect(forbidden[0].reason).toContain(phrase);
+      expect(new Set(hits.map((violation) => violation.claimId))).toEqual(new Set([claimId]));
     }
   });
 
@@ -1922,7 +1952,7 @@ describe("authorized-agent boundary claims", () => {
   it("leaves both must-stay-green controls green: the Account suspension subject and the limited collection-agent role", () => {
     const controls = [
       { policyKey: "terms-of-service", sectionId: "suspension-closure-and-holds" },
-      { policyKey: "terms-of-service", sectionId: "marketplace-role-and-limited-payments-agent" },
+      { policyKey: "terms-of-service", sectionId: "payments-and-limited-payments-agent" },
       { policyKey: "payments-terms", sectionId: "processor-pass-through-and-collection-agent-role" },
     ] as const;
 
@@ -1959,15 +1989,15 @@ describe("authorized-agent boundary claims", () => {
 
   it("negative control: the two paraphrases stay lexically silent inside an otherwise-valid registered section", () => {
     for (const probe of anchorFreeSemanticProbes.slice(0, 2)) {
-      const section = termsSectionOf("conduct-and-policy-incorporation");
-      const registry = withTermsOfServiceSectionOverride("conduct-and-policy-incorporation", {
+      const section = termsSectionOf("conduct-rules");
+      const registry = withTermsOfServiceSectionOverride("conduct-rules", {
         draftText: `${section.draftText} ${probe.draftText}`,
       });
 
       // The override must actually have landed, or the empty violation list
       // below would prove nothing at all.
       const mutated = projectCanonicalClaimReviewCorpus(registry).find(
-        (row) => row.policyKey === "terms-of-service" && row.sectionId === "conduct-and-policy-incorporation",
+        (row) => row.policyKey === "terms-of-service" && row.sectionId === "conduct-rules",
       );
       expect(mutated?.draftText, `${probe.sectionId} must be injected`).toContain(probe.draftText);
 
@@ -1975,76 +2005,186 @@ describe("authorized-agent boundary claims", () => {
     }
   });
 
-  it("negative control: dropping a claimDisclosures segment fails naming the exact claimId and section", () => {
-    for (const enrollment of agentBoundaryEnrollments) {
-      const section = termsSectionOf(enrollment.sectionId);
-      const registry = withTermsOfServiceSectionOverride(enrollment.sectionId, {
-        claimDisclosures: (section.claimDisclosures ?? []).filter(
-          (disclosure) => disclosure.claimId !== enrollment.claimId,
-        ),
-      });
+  const violationsIn = (sectionId: string, registry: readonly PublicPolicyRegistryEntry[]) =>
+    evaluateCanonicalClaimConsistency(registry, repoRoot).filter(
+      (violation) => violation.policyKey === "terms-of-service" && violation.sectionId === sectionId,
+    );
 
-      const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
-      expect(
-        violations.some(
-          (violation) =>
-            violation.policyKey === "terms-of-service" &&
-            violation.sectionId === enrollment.sectionId &&
-            violation.claimId === enrollment.claimId &&
-            violation.reason.includes("no structural claimDisclosures segment"),
-        ),
-        `${enrollment.sectionId}/${enrollment.claimId}`,
-      ).toBe(true);
-    }
-  });
-
-  it("negative control: dropping the mirroring manifest entry fails naming the exact claimId and section", () => {
-    for (const enrollment of agentBoundaryEnrollments) {
-      const section = termsSectionOf(enrollment.sectionId);
-      const registry = withTermsOfServiceSectionOverride(enrollment.sectionId, {
-        reviewManifest: {
-          ...section.reviewManifest,
-          canonicalClaims: (section.reviewManifest.canonicalClaims ?? []).filter(
-            (claimRef) => claimRef.claimId !== enrollment.claimId,
-          ),
-        },
-      });
-
-      const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
-      expect(
-        violations.some(
-          (violation) =>
-            violation.policyKey === "terms-of-service" &&
-            violation.sectionId === enrollment.sectionId &&
-            violation.claimId === enrollment.claimId &&
-            violation.reason.includes("not tracked in this section's reviewManifest"),
-        ),
-        `${enrollment.sectionId}/${enrollment.claimId}`,
-      ).toBe(true);
-    }
-  });
-
-  it("negative control: marking either new claim settled fails naming the exact claimId and section", async () => {
-    for (const claimId of [agentResponsibilityClaimId, agentAccessAndAccountSanctionClaimId] as const) {
-      vi.resetModules();
-      vi.doMock("./canonical-claims", async () => {
-        const actual = await vi.importActual<typeof import("./canonical-claims")>("./canonical-claims");
-        return {
-          ...actual,
-          canonicalClaimRegistry: {
-            ...actual.canonicalClaimRegistry,
-            [claimId]: { ...actual.canonicalClaimRegistry[claimId], status: "settled" },
+  it("negative control: dropping the declaration fails naming the exact claimId and section", () => {
+    // The eligibility section only points to section 11, so it holds none of the governed phrases on its own.
+    const enrollments = agentBoundaryEnrollments.filter(({ sectionId }) => sectionId !== "eligibility-and-accounts");
+    for (const { sectionId, claimId } of enrollments) {
+      const section = termsSectionOf(sectionId);
+      const violations = violationsIn(
+        sectionId,
+        withTermsOfServiceSectionOverride(sectionId, {
+          reviewManifest: {
+            ...section.reviewManifest,
+            canonicalClaims: (section.reviewManifest.canonicalClaims ?? []).filter((ref) => ref.claimId !== claimId),
           },
-        };
+        }),
+      );
+      expect(violations.length, `${sectionId}/${claimId}`).toBeGreaterThan(0);
+      for (const violation of violations) {
+        expect(violation.claimId).toBe(claimId);
+        expect(violation.reason).toContain("without declaring it");
+      }
+    }
+  });
+
+  it.each([
+    [
+      "eligibility-and-accounts",
+      agentResponsibilityClaimId,
+      "You are not responsible for unauthorized use that happens because of our failure or after you have told us about it.",
+      "",
+    ],
+    [
+      "electronic-agents-and-automated-access",
+      agentResponsibilityClaimId,
+      "You are not responsible for something an agent does outside the access you gave it, or for something that happens because our system failed.",
+      "",
+    ],
+    [
+      "electronic-agents-and-automated-access",
+      agentAccessAndAccountSanctionClaimId,
+      ", and we will tell you if we do",
+      " when we choose to",
+    ],
+    [
+      "electronic-agents-and-automated-access",
+      agentAccessAndAccountSanctionClaimId,
+      "only for the reasons, and in the way, described in section 16",
+      "for any reason",
+    ],
+  ] as const)(
+    "negative control: %s may not drop or loosen its limit on %s (%s)",
+    (sectionId, claimId, before, after) => {
+      const { draftText } = termsSectionOf(sectionId);
+      expect(draftText).toContain(before);
+      const violations = violationsIn(
+        sectionId,
+        withTermsOfServiceSectionOverride(sectionId, { draftText: draftText.replace(before, after) }),
+      );
+      expect(violations.some(({ reason }) => reason.includes("in the words the owner approved"))).toBe(true);
+      for (const violation of violations) expect(violation.claimId).toBe(claimId);
+    },
+  );
+
+  it.each([
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "Your balance comes with FDIC insurance."],
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "We insure what you keep with us."],
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "Your wallet works like a bank deposit."],
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "Chase Sets is a bank."],
+    ["wallet-and-payouts", "wallet-no-interest", "We pay **interest** on your balance."],
+    ["wallet-and-payouts", "wallet-no-interest", "WE PAY NO INTEREST ON IT, EXCEPT ON ADDED MONEY."],
+    [
+      "electronic-agents-and-automated-access",
+      agentResponsibilityClaimId,
+      "You are responsible for everything an agent does, whatever access it has.",
+    ],
+    [
+      "electronic-agents-and-automated-access",
+      agentAccessAndAccountSanctionClaimId,
+      "We may close your account whenever an agent misbehaves.",
+    ],
+    [
+      "electronic-agents-and-automated-access",
+      agentAccessAndAccountSanctionClaimId,
+      "We may limit, or stop, an agent's access for any reason.",
+    ],
+  ] as const)(
+    "negative control: %s refuses an added sentence that contradicts %s: %s",
+    (sectionId, claimId, sentence) => {
+      const { draftText } = termsSectionOf(sectionId);
+      expect(violationsIn(sectionId, publicPolicyRegistry)).toEqual([]);
+      for (const separator of [" ", "\n\n"]) {
+        const violations = violationsIn(
+          sectionId,
+          withTermsOfServiceSectionOverride(sectionId, { draftText: `${draftText}${separator}${sentence}` }),
+        );
+        expect(violations).toEqual([
+          expect.objectContaining({ claimId, reason: expect.stringContaining("a sentence the owner did not approve") }),
+        ]);
+      }
+    },
+  );
+
+  it("negative control: a document's own title may not state an owner-decided claim", () => {
+    const registry = publicPolicyRegistry.map((entry) =>
+      entry.artifact.metadata.policyKey === "terms-of-service"
+        ? { ...entry, artifact: { ...entry.artifact, title: "Terms of service: we pay no interest" } }
+        : entry,
+    );
+    expect(evaluateCanonicalClaimConsistency(registry, repoRoot)).toEqual([
+      expect.objectContaining({ policyKey: "terms-of-service", sectionId: "title", claimId: "wallet-no-interest" }),
+    ]);
+  });
+
+  it("negative control: a document another ruling approved, or nobody approved, may not state an owner-decided claim", () => {
+    for (const ownerApprovalReference of ["todd-ruling-4388-5961082611", undefined]) {
+      const registry = publicPolicyRegistry.map((entry) =>
+        entry.artifact.metadata.policyKey === "agent-connector-terms"
+          ? {
+              ...entry,
+              artifact: { ...entry.artifact, metadata: { ...entry.artifact.metadata, ownerApprovalReference } },
+            }
+          : entry,
+      );
+      const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
+      expect(violations.map(({ sectionId, claimId }) => [sectionId, claimId])).toEqual([
+        ["account-attribution-and-principal-liability", agentResponsibilityClaimId],
+        ["suspension-and-revocation", agentAccessAndAccountSanctionClaimId],
+      ]);
+      for (const { reason } of violations) expect(reason).toContain("did not approve this document");
+    }
+  });
+
+  it("negative control: an owner-decided claim keeps its question for counsel and takes no disclosure segment", () => {
+    for (const { sectionId, claimId } of agentBoundaryEnrollments) {
+      const section = termsSectionOf(sectionId);
+      const unasked = violationsIn(
+        sectionId,
+        withTermsOfServiceSectionOverride(sectionId, {
+          reviewManifest: { ...section.reviewManifest, openQuestions: [] },
+        }),
+      );
+      expect(unasked.find((violation) => violation.claimId === claimId)?.reason).toContain("carries no open question");
+
+      const disclosed = violationsIn(
+        sectionId,
+        withTermsOfServiceSectionOverride(sectionId, { claimDisclosures: [{ claimId }] }),
+      );
+      expect(disclosed.map(({ reason }) => reason)).toEqual([expect.stringContaining("does not mark unresolved")]);
+    }
+  });
+
+  it("negative control: the text a document opens with is checked too, whatever its markup", () => {
+    const registry = publicPolicyRegistry.map((entry) =>
+      entry.artifact.metadata.policyKey === "terms-of-service"
+        ? {
+            ...entry,
+            artifact: {
+              ...entry.artifact,
+              description: "Your balance is **insured by** the [FDIC](https://fdic.gov).",
+            },
+          }
+        : entry,
+    );
+    const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
+    expect(violations.some(({ reason }) => reason.includes("'is insured by the fdic'"))).toBe(true);
+    expect(new Set(violations.map(({ sectionId, claimId }) => `${sectionId} ${claimId}`))).toEqual(
+      new Set([`description ${undecidedClaimId}`]),
+    );
+  });
+
+  it("negative control: marking either claim settled fails, because no product truth backs it", () => {
+    for (const claimId of [agentResponsibilityClaimId, agentAccessAndAccountSanctionClaimId] as const) {
+      const violations = evaluateCanonicalClaimConsistency(publicPolicyRegistry, repoRoot, {
+        ...canonicalClaimRegistry,
+        [claimId]: { ...canonicalClaimRegistry[claimId], status: "settled" },
       });
-
-      const { evaluateCanonicalClaimConsistency: evaluateWithSettledClaim } = await import("./canonical-claim-guard");
-      const violations = evaluateWithSettledClaim(publicPolicyRegistry, repoRoot);
-      const enrolledSections = agentBoundaryEnrollments
-        .filter((enrollment) => enrollment.claimId === claimId)
-        .map((enrollment) => enrollment.sectionId);
-
-      for (const sectionId of enrolledSections) {
+      for (const { sectionId } of agentBoundaryEnrollments.filter((enrollment) => enrollment.claimId === claimId)) {
         expect(
           violations.some(
             (violation) =>
@@ -2052,21 +2192,9 @@ describe("authorized-agent boundary claims", () => {
               violation.claimId === claimId &&
               violation.reason.includes("cites no product-truth evidence"),
           ),
-          `${sectionId}/${claimId} settled-without-evidence`,
-        ).toBe(true);
-        expect(
-          violations.some(
-            (violation) =>
-              violation.sectionId === sectionId &&
-              violation.claimId === claimId &&
-              violation.reason.includes("the canonical registry marks settled"),
-          ),
-          `${sectionId}/${claimId} disclosure-on-settled-claim`,
+          `${sectionId}/${claimId}`,
         ).toBe(true);
       }
-
-      vi.doUnmock("./canonical-claims");
-      vi.resetModules();
     }
   });
 });
@@ -2241,14 +2369,14 @@ describe("line-keyed policy citation authority", () => {
     expect(missing).not.toEqual(expected);
   });
 
-  it("negative control: a bare Support Request token falsely accepts C3's following neighbour", () => {
+  it("negative control: the bare word 'dispute' falsely accepts C3's following neighbour", () => {
     const row = citationAuthorityRows.find(({ id }) => id === "C3")!;
     const after = row.spanOf(row.neighbours[1]);
     const ref = `${row.targetPath}:${after.start}-${after.end}`;
     const slice = readCitedSourceSlice(repoRoot, ref);
 
     expect(slice.error).toBeUndefined();
-    expect(slice.text).toContain("Support Request");
+    expect(slice.text).toContain("dispute");
     expect(slice.text).not.toContain(row.fragment);
     expect(validateCitationAuthority(row, ref).join("\n")).toContain("does not contain required fragment");
   });
@@ -2270,9 +2398,9 @@ describe("line-keyed policy citation authority", () => {
   });
 
   it("negative control: every class-I occurrence mutant fails the structural Terms-source pin", () => {
-    const effective = termsSectionOf("effective-date-notice-and-acceptance");
+    const effective = termsSectionOf("agreement-and-incorporated-policies");
     const changes = termsSectionOf("changes-notice-and-acceptance");
-    const conduct = termsSectionOf("conduct-and-policy-incorporation");
+    const conduct = termsSectionOf("conduct-rules");
     const mutants = [
       {
         name: "add a fourth occurrence",
@@ -2349,8 +2477,8 @@ describe("occurrence-scoped citation byte fence", () => {
       {
         name: "privacy one-word prose edit",
         file: citationFencePaths.privacyPolicy,
-        before: 'title: "Privacy policy"',
-        after: 'title: "Privacy statement"',
+        before: 'title: "Chase Sets Privacy Policy"',
+        after: 'title: "Chase Sets Privacy Statement"',
       },
       {
         name: "authenticity one-word prose edit",
@@ -2409,14 +2537,14 @@ describe("occurrence-scoped citation byte fence", () => {
       {
         name: "openQuestions edited",
         file: citationFencePaths.privacyPolicy,
-        before: "Initial rollout jurisdictions are ratified",
-        after: "Initial rollout regions are ratified",
+        before: "The text mentions marketing texts sent with separate consent.",
+        after: "The text mentions marketing messages sent with separate consent.",
       },
       {
-        name: "shipment storage disclosure edited",
+        name: "operative text edited",
         file: citationFencePaths.privacyPolicy,
-        before: "hold only an opaque attempt identity, the Account, the shipment, and the creation time",
-        after: "hold the shipment change you saved and its result",
+        before: "collects, why, who receives it, how long we keep it",
+        after: "collects, why, who buys it, how long we keep it",
       },
       {
         name: "provenance key edited",

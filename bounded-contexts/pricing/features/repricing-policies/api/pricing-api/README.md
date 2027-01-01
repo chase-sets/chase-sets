@@ -101,6 +101,10 @@ Pricing Health is told from these parts:
    the [round planner's](../../../repricing-engine/domain/round-planner-native/README.md), and the
    Economics those of the [resolver](../../../economics/api/economics-resolver-native/README.md).
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `attention.rs` for the same summary. It is told of a halt from the halt's own events,
+and the route from the row that a projection keeps.
+
 ## Who may read what
 
 1. Everything about repricing needs `pricing.view`, and an upload needs `listings.manage`. Whether
@@ -113,6 +117,12 @@ Pricing Health is told from these parts:
 6. Every change needs `pricing.manage`, as do the two requests that only work something out. An upload
    and its end need `listings.manage` instead. All of it is of the caller's account. Another account's
    recommendation, upload or policy is not found.
+
+Agents read the recommendations of one card at `/mcp` (`src/agents.rs`): with the tool `pricing.recommend-price`, or at
+`chase-sets://pricing/catalog-items/{catalogItemId}/recommendations`, which tells the first ten. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may, and answers them only
+while the list of an account's recommendations is native. `pricing.explain-signals` has no route here and is left to the
+TypeScript API.
 
 ## Database access
 
@@ -159,7 +169,7 @@ For the changes its login needs besides:
    [closing a configuration](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md#database-access)
    needs in the database of the change.
 
-It also reads three databases of other contexts:
+It also reads four databases of other contexts:
 
 1. `DATABASE_URL_MARKETPLACE`, where its login needs `SELECT` on `marketplace_listing_pages`: the names
    of the listings in an activity are Marketplace's own. A change of a policy or of the halt also writes
@@ -169,6 +179,10 @@ It also reads three databases of other contexts:
    category is Catalog's own.
 3. `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages` and
    `platform_policy_documents`: what a seller is charged is Commercial Terms' own.
+4. `DATABASE_URL_AUTHENTICITY`, where its login needs `SELECT` on `event_store_events` and `USAGE` on
+   `event_store_events_global_position_seq`: the waits look there for the events of a change that Pricing
+   handles. They look the same way into Inventory, Ordering, Fulfillment, Payments, Settlement and Channels, whose
+   databases the host has only where it answers those contexts, or others that read them.
 
 ## What it refuses and what it keeps
 
@@ -344,6 +358,7 @@ What that means for its caller:
 
 `deployables/platform-api/__tests__/native-pricing-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+compares the status, headers and body of each answer. `native-agent-pricing-parity.test.ts` does so for what agents
+read, and compares what is kept of each call. It is run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

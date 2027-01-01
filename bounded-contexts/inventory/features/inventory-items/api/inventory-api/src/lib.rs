@@ -4,6 +4,7 @@
 
 mod acquired;
 mod adjustments;
+pub mod agents;
 mod allocations;
 mod attempts;
 mod cards;
@@ -15,6 +16,7 @@ mod checkouts;
 mod collisions;
 mod comparison;
 mod files;
+pub mod for_attention;
 pub mod for_checkout;
 mod holds;
 mod import_commits;

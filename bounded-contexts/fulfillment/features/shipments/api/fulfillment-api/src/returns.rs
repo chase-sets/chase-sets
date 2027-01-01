@@ -212,13 +212,20 @@ pub async fn queue(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     if facility.is_empty() {
         return Ok(invalid(NO_FACILITY));
     }
+    Ok(Answer::ok(waiting(db, facility).await?.into()))
+}
+
+/// What a facility waits for, what it could not name, and how it does.
+pub(crate) async fn waiting(db: &Pool, facility: &str) -> Result<Row, Failed> {
     let of = [Bind::Text(facility)];
     let items = all(db, QUEUE, &of).await?;
     let unidentified = all(db, UNIDENTIFIED, &of).await?;
     let metrics = all(db, METRICS, &of).await?.pop().ok_or_else(unread)?;
-    Ok(Answer::ok(
-        json!({ "items": items, "unidentified": unidentified, "metrics": metrics }),
-    ))
+    Ok(Row::from_iter([
+        ("items".into(), json!(items)),
+        ("unidentified".into(), json!(unidentified)),
+        ("metrics".into(), metrics.into()),
+    ]))
 }
 
 /// `resolveOperatorReturnShipmentForIntake`: the returns of a facility that this names, but no more than two.
@@ -233,6 +240,15 @@ pub async fn resolve(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     if facility.is_empty() || identifier.is_empty() {
         return Ok(invalid(NO_IDENTIFIER));
     }
+    expected(db, facility, identifier).await
+}
+
+/// The one return, or why it is not told.
+pub(crate) async fn expected(
+    db: &Pool,
+    facility: &str,
+    identifier: &str,
+) -> Result<Answer, Failed> {
     let none = |status, outcome: &str| Ok(Answer::new(status, json!({ "outcome": outcome })));
     let mut found = named(db, identifier, facility).await?;
     let shipment = match found.len() {
