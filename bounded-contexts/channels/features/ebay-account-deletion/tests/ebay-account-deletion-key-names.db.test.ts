@@ -28,6 +28,34 @@ describe("ebay-account-deletion-key-names", () => {
     expect(rows).toEqual([{ count: 9 }]);
   });
 
+  it("doesn't drop an old name that another process stores again at the same moment", async () => {
+    await db().query("DELETE FROM channels_ebay_notification_key_names");
+    const names = createEbayNotificationKeyNames(db(), "production");
+    for (let i = 1; i <= 8; i++) await names.keep(`key-${i}`);
+    const updated = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const other = withPgTransaction(db(), async (tx) => {
+      await createEbayNotificationKeyNames(tx, "production").keep("key-1");
+      updated.resolve();
+      await release.promise;
+    });
+    await updated.promise;
+    const keeping = names.keep("key-9");
+    await expect
+      .poll(async () => {
+        const { rows } = await db().query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+        );
+        return rows.length;
+      })
+      .toBe(1);
+    release.resolve();
+    await Promise.all([other, keeping]);
+    const kept = await names.read();
+    expect(kept.slice(0, 2).sort()).toEqual(["key-1", "key-9"]);
+    expect(kept).toHaveLength(8);
+  });
+
   it("lets the next process know the key of a stored notice", async () => {
     await db().query("DELETE FROM channels_ebay_notification_key_names");
     const receipts = createEbayAccountDeletionRuntime(db(), keyring());
