@@ -298,21 +298,7 @@ export async function failures(bench: Bench) {
   const rename = async (from: string, name: string) => {
     for (const side of sides) await databases.on(side, "auth").query(`ALTER TABLE ${from} RENAME TO ${name}`);
   };
-  // Who asks is read without the name of an account.
-  const unnamed = async (from: string, name: string) => {
-    for (const side of sides)
-      await databases.on(side, "auth").query(`ALTER TABLE auth_identity_accounts RENAME COLUMN ${from} TO ${name}`);
-  };
   const { sessionId } = spare["left behind"];
-  await unnamed("name", "name_away");
-  for (const [tool, given] of [
-    [list, {}],
-    [get, { sessionId }],
-  ] as const) {
-    const its = `${tool} that fails`;
-    expected(bench, its, await reads(bench, its, tool, given), internal);
-  }
-  await unnamed("name_away", "name");
   // Who somebody is, is read from the memberships too.
   const memberships = "auth_identity_user_memberships";
   await rename(memberships, `${memberships}_away`);
@@ -341,7 +327,7 @@ export async function failures(bench: Bench) {
       expected(bench, `${its}, ${door}`, await alike(bench, `${its}, ${door}`, 200, ask, door), inProgress);
   }
   await change(bench, "a change once all is there", revoke, { sessionId }, over(2));
-  await sameKept(bench, "what was kept of failures", 6);
+  await sameKept(bench, "what was kept of failures", 4);
   await sameKeys(bench, "the keys of failures", 3);
 }
 
@@ -447,9 +433,29 @@ export async function left(bench: Bench) {
   await forget(bench);
 }
 
+/** An agent is known without the name of an account, which a sign-in is not. */
+async function unread(bench: Bench, headers: Readonly<Record<string, string>>) {
+  const named = async (from: string, name: string) => {
+    for (const side of sides)
+      await bench.databases
+        .on(side, "auth")
+        .query(`ALTER TABLE auth_identity_accounts RENAME COLUMN ${from} TO ${name}`);
+  };
+  await named("name", "name_away");
+  for (const [tool, given] of [
+    [list, {}],
+    [get, { sessionId: session.current }],
+  ] as const) {
+    const its = `${tool} that fails`;
+    expected(bench, its, await same(bench.compare, its, 200, call(tool, given, headers)), internal);
+  }
+  await named("name_away", "name");
+}
+
 /** Whoever operates the platform, for as long as Identity says so. */
 export async function operating(bench: Bench) {
   await throughMemberships(bench, async (when, callers, isOperator) => {
+    if (when === during) await unread(bench, callers["agent that reads"]!);
     for (const [name, headers] of Object.entries(callers)) {
       const isAgentWithout = name === "agent without operations";
       const note = (its: string, answers: Answers, may: boolean) =>

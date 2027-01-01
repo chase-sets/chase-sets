@@ -9,7 +9,7 @@ const log = "platform_mcp_audit_log";
 const keys = "platform_ucp_idempotency_records";
 /** The platform's own database is one for both sides, so the TypeScript side has tables of its own beside them. */
 const its = (table: string) => (side: Side) => (side === "native" ? table : `typescript.${table}`);
-const logOf = its(log);
+export const logOf = its(log);
 export const keysOf = its(keys);
 
 /** What the TypeScript API keeps of what agents call. */
