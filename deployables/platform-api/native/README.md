@@ -463,7 +463,7 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
 `chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
-bootstrap Job runs it only where a setting asks for it, and no environment does. See
+bootstrap Job runs it where a setting asks for it, as in staging. See
 [going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
 
 ## What every bootstrap makes sure of

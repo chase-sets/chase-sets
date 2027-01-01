@@ -2038,6 +2038,10 @@ spec:
       envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
+    // Staging's goes first as well, which production's does once staging has shown it.
+    const { envOverrides, job } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
+    expect(job).toEqual(production.components["platform-bootstrap"].job);
+    expect(envOverrides).toEqual({ CHASE_SETS_NATIVE_SCHEMA_APPLY: "true", CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" });
     expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {
