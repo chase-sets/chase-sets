@@ -157,7 +157,7 @@ impl Confirming<'_> {
             }
         };
         let mut run = Run::default();
-        match self.confirmed(body, &asked, &mut run).await {
+        match Box::pin(self.confirmed(body, &asked, &mut run)).await {
             Ok(told) => Ok(told),
             Err(halt) => self.halted(halt, &run),
         }
@@ -207,7 +207,7 @@ impl Confirming<'_> {
             };
         }
         if session_preview::is_offer(&session) {
-            return self.offered(&session).await;
+            return Box::pin(self.offered(&session)).await;
         }
         if asked.fingerprint.is_none_or(str::is_empty) {
             return Ok(conflict(QUOTE_REQUIRED, REVIEW_QUOTE));
@@ -215,9 +215,9 @@ impl Confirming<'_> {
         let mut written = None;
         if !is_ordered {
             drop(session);
-            (session, written) = self.ordered(asked, run).await?;
+            (session, written) = Box::pin(self.ordered(asked, run)).await?;
         }
-        self.paid(asked, session, written, run).await
+        Box::pin(self.paid(asked, session, written, run)).await
     }
 
     /// What can be refused before the session is looked at.
@@ -511,8 +511,8 @@ impl Confirming<'_> {
 
 /// One step of a confirmation. What it reads is gone when it is done, and there is room for what it gives since the
 /// confirmation began.
-async fn step<T>(work: impl Future<Output = T>) -> T {
-    room::aside(work, |_| 0).await
+fn step<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
+    room::aside(work, |_| 0)
 }
 
 fn conflict(code: &str, message: &str) -> Answer {

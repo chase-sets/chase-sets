@@ -480,7 +480,7 @@ impl Routes {
             return match self.closed(rule, &call, acting.as_ref())? {
                 Some(refused) => Ok(refused),
                 None if rule.path == SESSIONS => self.entered(call, acting).await,
-                None if rule.path == CONFIRM => self.confirmed(call, acting).await,
+                None if rule.path == CONFIRM => Box::pin(self.confirmed(call, acting)).await,
                 None => self.session_changed(rule, call).await,
             };
         }

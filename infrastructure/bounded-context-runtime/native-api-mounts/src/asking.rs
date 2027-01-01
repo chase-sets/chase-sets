@@ -135,8 +135,9 @@ impl AskedRoute {
             commits: commits.clone(),
         };
         let acting = asker.acting.clone();
-        let answers = self.answers.clone();
-        let answering = async move { told(answers.answer_acting(self.rule, call, acting).await?) };
+        let answering = self.answers.clone().answer_acting(self.rule, call, acting);
+        // Both handlers on one stack are more than a debug build's thread has.
+        let answering = async move { told(room::apart(answering).await?) };
         let keeps = |told: &Result<Told, Failed>| {
             told.as_ref()
                 .map_or(0, |told| room::cost_of_value(&told.body))

@@ -32,7 +32,8 @@ use std::{
     fmt::{self, Write},
     future::{Future, pending, poll_fn},
     hash::{DefaultHasher, Hash, Hasher},
-    pin::pin,
+    panic::resume_unwind,
+    pin::{Pin, pin},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -42,12 +43,14 @@ use std::{
 };
 use tokio::{
     sync::{self, Notify, OwnedSemaphorePermit, Semaphore},
+    task::JoinSet,
     time::{Instant, timeout, timeout_at},
 };
 use tokio_postgres::{
     Row,
     types::{FromSql, Kind, Type},
 };
+use tracing::{Instrument, Span};
 
 const MIB: usize = 1024 * 1024;
 /// Memory is taken in pieces of this size.
@@ -455,18 +458,46 @@ fn counts(used: &AtomicUsize, more: usize, less: usize) -> usize {
 
 /// Runs `work`, whose rows are gone once it has answered: from then on the request counts for what the
 /// answer costs by `keeps`, and never for more than was read for it.
-pub async fn aside<F: Future>(work: F, keeps: impl FnOnce(&F::Output) -> usize) -> F::Output {
-    let Ok(share) = SHARE.try_with(Arc::clone) else {
-        return work.await;
+pub fn aside<F: Future>(
+    work: F,
+    keeps: impl FnOnce(&F::Output) -> usize,
+) -> impl Future<Output = F::Output> {
+    // Whoever waits for it has only its address on the stack.
+    let work = Box::pin(work);
+    async move {
+        let Ok(share) = SHARE.try_with(Arc::clone) else {
+            return work.await;
+        };
+        let aside = Arc::new(Aside::default());
+        let answer = ASIDE.scope(aside.clone(), work).await;
+        let used = aside.used.load(Ordering::Relaxed);
+        let kept = keeps(&answer).min(used);
+        counts(&share.used, 0, used - kept);
+        // This one may have been asked for by another.
+        let _ = ASIDE.try_with(|outer| counts(&outer.used, kept, 0));
+        answer
+    }
+}
+
+/// Runs `work` as a task of its own, so it has a whole stack and not what its caller left of one. What it reads
+/// counts for the request as before, and it ends with whoever waits for it.
+pub async fn apart<T: Send + 'static>(work: Pin<Box<dyn Future<Output = T> + Send>>) -> T {
+    let work = match ASIDE.try_with(Arc::clone) {
+        Ok(aside) => Box::pin(ASIDE.scope(aside, work)),
+        Err(_) => work,
     };
-    let aside = Arc::new(Aside::default());
-    let answer = ASIDE.scope(aside.clone(), work).await;
-    let used = aside.used.load(Ordering::Relaxed);
-    let kept = keeps(&answer).min(used);
-    counts(&share.used, 0, used - kept);
-    // This one may have been asked for by another.
-    let _ = ASIDE.try_with(|outer| counts(&outer.used, kept, 0));
-    answer
+    let work = match SHARE.try_with(Arc::clone) {
+        Ok(share) => Box::pin(SHARE.scope(share, work)),
+        Err(_) => work,
+    };
+    let mut task = JoinSet::new();
+    task.spawn(work.instrument(Span::current()));
+    match task.join_next().await {
+        Some(Ok(answer)) => answer,
+        Some(Err(ended)) if ended.is_panic() => resume_unwind(ended.into_panic()),
+        // Its runtime is ending, and whoever waits ends with it.
+        _ => pending().await,
+    }
 }
 
 /// What a value costs, as [`cost_of`] says for its text, without the text.
@@ -1287,6 +1318,50 @@ mod tests {
         drop(held);
         assert_eq!(free(&room), (8, 16));
         assert!(aside(rows(&[99]), keeps(0)).await, "outside of a room");
+    }
+
+    #[tokio::test]
+    async fn work_apart_counts_for_its_request_and_ends_with_it() {
+        let room = room();
+        let used = || SHARE.with(|share| share.used.load(Ordering::Relaxed) / PIECE);
+        let asking = async {
+            assert!(apart(Box::pin(rows(&[3]))).await);
+            assert_eq!(used(), 3);
+            assert!(aside(apart(Box::pin(rows(&[4]))), |_| PIECE).await);
+            assert_eq!(used(), 3 + 1, "what was read aside is gone");
+            true
+        };
+        let (all, held) = room.write(asking).await;
+        assert!(all);
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
+        assert!(apart(Box::pin(rows(&[99]))).await, "outside of a room");
+
+        let (ends, mut ended) = sync::oneshot::channel::<()>();
+        let endless = Box::pin(async move {
+            let _ends = ends;
+            pending::<()>().await
+        });
+        let waited = timeout(Duration::from_millis(5), apart(endless)).await;
+        assert!(waited.is_err());
+        assert!(timeout(Duration::from_secs(5), &mut ended).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn work_apart_has_a_stack_of_its_own() {
+        // On one stack these would take 3 MiB, and a thread has 2.
+        fn nested(left: usize) -> Pin<Box<dyn Future<Output = usize> + Send>> {
+            if left == 0 {
+                return Box::pin(async { 0 });
+            }
+            let mut next = Box::pin(apart(nested(left - 1)));
+            Box::pin(poll_fn(move |context| {
+                let held = std::hint::black_box([1_u8; 32 * 1024]);
+                let told = next.as_mut().poll(context);
+                told.map(|told| told + usize::from(held[told]))
+            }))
+        }
+        assert_eq!(nested(100).await, 100);
     }
 
     #[test]
