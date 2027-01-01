@@ -66,7 +66,12 @@ const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
   ["mep", "me/mep"],
 ]);
 
+/** The mark a card gets when nothing tells which finish it was printed in, and the key of its variant. */
+const unknownFinishSourceKey = "unknownFinish";
+export const unknownFinishVariantKey = "unknown-finish";
+
 type CorrectableCard = Readonly<{
+  name?: string;
   localId?: string | number;
   rarity?: string;
   set?: Readonly<{ id?: string; cardCount?: Readonly<{ official?: number }> }>;
@@ -119,13 +124,24 @@ function correctPrintings<Card extends CorrectableCard>(card: Card, setId: strin
     };
   }
 
+  if (foilRadiantCollectionNumbers.has(`${setId}-${card.localId}`) && variants?.normal && !variants.holo) {
+    return {
+      ...card,
+      variants: { ...variants, normal: false, holo: true },
+      variants_detailed: details?.map((detail) => (detail.type === "normal" ? { ...detail, type: "holo" } : detail)),
+    };
+  }
+
   const sold = soldPrintings(card.pricing);
-  if (!sold) return card;
   const onlyOrdinary = !variants?.holo && !variants?.reverse;
   if (onlyOrdinary && details?.length && details.every((detail) => detail.variantId === "generated")) {
     // TCGdex knows no version of this card and filled in an ordinary one, so that mark says nothing.
-    return { ...card, variants: { ...variants, ...sold }, variants_detailed: [] };
+    const printed: Readonly<Record<string, boolean>> =
+      sold ?? (isPricedByEdition(card.pricing) ? ordinaryPrint : printedFinishes(card, setId));
+    if (printed === ordinaryPrint) return card;
+    return { ...card, variants: { ...variants, normal: false, ...printed }, variants_detailed: [] };
   }
+  if (!sold) return card;
   if (variants?.normal && !variants.holo && sold.holo && !sold.normal) {
     return {
       ...card,
@@ -134,6 +150,58 @@ function correctPrintings<Card extends CorrectableCard>(card: Card, setId: strin
     };
   }
   return card;
+}
+
+const ordinaryPrint: Readonly<Record<string, boolean>> = { normal: true };
+const foilPrint = { holo: true };
+/** Not one of TCGdex's own marks: it becomes a variant of its own, which can't be promoted as it is. */
+const unknownPrint = { [unknownFinishSourceKey]: true };
+
+/** Rarities that are only printed as foils. */
+const foilRarities: ReadonlySet<string> = new Set(["Ultra Rare", "Secret Rare", "Shiny rare"]);
+
+/** Cards whose name or rarity doesn't tell their finish, or tells the wrong one, by the finish they were printed in. */
+const knownPrints: ReadonlyMap<string, Readonly<Record<string, boolean>>> = new Map(
+  (
+    [
+      [ordinaryPrint, "xy12", "109"],
+      [ordinaryPrint, "sm115", "51 52 56"],
+      [ordinaryPrint, "xyp", "XY33 XY91 XY99 XY105 XY159 XY169 XY172 XY177 XY199 XY201 XY211"],
+      [ordinaryPrint, "bwp", "BW14 BW15 BW16 BW28 BW35 BW50 BW54 BW55 BW65 BW68 BW69 BW95 BW101"],
+      [unknownPrint, "xyp", "XY67a XY176 XY177a XY202"],
+      [unknownPrint, "bwp", "BW41 BW42 BW52 BW77 BW78"],
+      [foilPrint, "xy4", "97 98"],
+      [{ holo: true, reverse: true }, "sm115", "55 63"],
+      [{ holo: true, reverse: true }, "sm7", "145"],
+      [{ holo: true, reverse: true }, "sm7.5", "58"],
+      [{ holo: true, reverse: true }, "sm9", "133 140"],
+      [{ holo: true, reverse: true }, "sm10", "184"],
+    ] as const
+  ).flatMap(([print, setId, numbers]) => numbers.split(" ").map((number) => [`${setId}-${number}`, print] as const)),
+);
+
+/** Promo sets whose other cards are all foils. */
+const foilPromoSetIds: ReadonlySet<string> = new Set(["xyp", "bwp"]);
+
+/** Cards of the Radiant Collection in Legendary Treasures that TCGdex lists as ordinary. */
+const foilRadiantCollectionNumbers: ReadonlySet<string> = new Set(
+  [4, 5, 7, 10, 11, 13, 14, 15, 16, 17, 20, 21, 24, 25].map((number) => `bw11-RC${number}`),
+);
+
+/**
+ * The finishes of a card TCGdex knows no version of and TCGplayer's prices don't tell either. A common
+ * or uncommon card has an ordinary print, and Pokemon-EX, Pokemon-GX, Prism Star and secret cards only
+ * foils. Nothing tells the finish of any other card, nor of a reprint whose number ends in a letter.
+ */
+function printedFinishes(card: CorrectableCard, setId: string): Readonly<Record<string, boolean>> {
+  const number = String(card.localId ?? "");
+  const known = knownPrints.get(`${setId}-${number}`);
+  if (known) return known;
+  const name = card.name ?? "";
+  if (/-(?:EX|GX)$/.test(name) || name.includes("\u25c7") || foilPromoSetIds.has(setId)) return foilPrint;
+  if (blackStarPromoSetIds.has(setId) || !/\d$/.test(number)) return unknownPrint;
+  if (foilRarities.has(card.rarity ?? "")) return foilPrint;
+  return card.rarity === "Common" || card.rarity === "Uncommon" ? ordinaryPrint : unknownPrint;
 }
 
 /** Where TCGdex has the card's picture, but for its size. The one it names itself always comes first. */
@@ -202,14 +270,22 @@ function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {
   return stamps.length === 1 && stamps[0] === "set-logo";
 }
 
+function tcgplayerSections(pricing: CorrectableCard["pricing"]): readonly string[] {
+  return Object.entries((pricing?.tcgplayer ?? {}) as Record<string, { productId?: unknown } | null>)
+    .filter(([, section]) => typeof section === "object" && Boolean(section?.productId))
+    .map(([name]) => name);
+}
+
+function isPricedByEdition(pricing: CorrectableCard["pricing"]): boolean {
+  return tcgplayerSections(pricing).some((name) => /1st|unlimited/.test(name));
+}
+
 /** The printings TCGplayer sells of a card, or null when its prices name none or tell editions apart. */
 export function soldPrintings(
   pricing: CorrectableCard["pricing"],
 ): Readonly<Record<"normal" | "holo" | "reverse", boolean>> | null {
-  const sections = Object.entries((pricing?.tcgplayer ?? {}) as Record<string, { productId?: unknown } | null>)
-    .filter(([, section]) => typeof section === "object" && Boolean(section?.productId))
-    .map(([name]) => name);
-  if (sections.some((name) => /1st|unlimited/.test(name))) return null;
+  if (isPricedByEdition(pricing)) return null;
+  const sections = tcgplayerSections(pricing);
   const sold = {
     normal: sections.includes("normal"),
     holo: sections.includes("holofoil"),

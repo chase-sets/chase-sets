@@ -586,6 +586,35 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       expect((await item()).productAssetSets).toHaveLength(1);
     });
 
+    it.each([
+      ["a first promotion", "before the Item was written", 2, 0],
+      ["a first promotion", "after the Item was written", 3, 0],
+      ["a refresh", "before the Item was written", 2, 0],
+      // The Item already holds that plan, so this is a further refresh.
+      ["a refresh", "after the Item was written", 3, 1],
+    ])(
+      "finishes %s that stopped %s without a picture once there is one, and the next refresh adds it",
+      async (promotion, _when, commit, pictures) => {
+        answer(404);
+        await recordCard("first");
+        if (promotion === "a refresh") {
+          await promoteCard();
+          await recordCard("second");
+        }
+        const stop = stopPromotion("after", commit);
+        await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+        stop.restore();
+
+        await serve("#884422");
+        await expect(promoteCard()).resolves.toMatchObject({ catalogItemId: targetId });
+        expect((await item()).productAssetSets).toHaveLength(pictures);
+
+        await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+        await promoteCard();
+        expect((await item()).productAssetSets).toHaveLength(1);
+      },
+    );
+
     it("keeps the picture it has when there is none any more, and takes the record's other facts", async () => {
       await serve("#884422");
       await recordCard("first");

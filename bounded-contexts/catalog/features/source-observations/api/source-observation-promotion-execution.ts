@@ -56,6 +56,7 @@ import {
 } from "./promotion/provider-source-observation-normalizer";
 import {
   planCatalogProviderPromotionCommands,
+  type CatalogProviderPromotionMode,
   type CatalogProviderPromotionPicturePlan,
   type CatalogProviderPromotionResolvedCatalogMapping,
   type CatalogProviderPromotionCommandPlanResult,
@@ -141,7 +142,7 @@ export async function createCatalogDraftFromObservation(input: {
     input.normalized.kind === "yugioh-sealed-product"
       ? targetReferenceRecordId
       : undefined;
-  const plan = await planCatalogProviderPromotionCommands({
+  const planned: PlanWithoutPicture = {
     db: input.deps.db,
     currentItem: input.currentItem,
     promoteAsDraft: input.promoteAsDraft === true,
@@ -164,9 +165,9 @@ export async function createCatalogDraftFromObservation(input: {
         : undefined,
     setReferenceId,
     metadata,
-    ...picture,
     preflight: { status: "ready" },
-  });
+  };
+  const plan = await planAsBound(input.targetSession, planned, picture);
 
   if (input.executeCommands !== false) {
     await executeCatalogItemPromotionCommandPlan({
@@ -224,7 +225,7 @@ export async function refreshCatalogItemFromObservation(input: {
       normalized: input.normalized,
     });
   const { targetSession } = input;
-  const picture: ReturnType<typeof pictureToPlan> =
+  const picture: PicturePlanned =
     targetSession && showsOperatorPicture(targetSession.targetId, targetSession.evidence)
       ? { productAssetSet: null, picturePlan: "kept" }
       : pictureToPlan(input, "refresh", await preparePromotionPicture(input));
@@ -238,7 +239,7 @@ export async function refreshCatalogItemFromObservation(input: {
     input.normalized.kind === "yugioh-sealed-product"
       ? targetReferenceRecordId
       : undefined;
-  const plan = await planCatalogProviderPromotionCommands({
+  const planned: PlanWithoutPicture = {
     db: input.deps.db,
     promoteAsDraft: input.promoteAsDraft === true,
     profile: input.providerProfile,
@@ -261,9 +262,9 @@ export async function refreshCatalogItemFromObservation(input: {
         : undefined,
     setReferenceId,
     metadata,
-    ...picture,
     preflight: { status: "ready" },
-  });
+  };
+  const plan = await planAsBound(input.targetSession, planned, picture);
 
   if (input.executeCommands !== false) {
     await executeCatalogItemPromotionCommandPlan({
@@ -610,6 +611,12 @@ async function preparePromotionPicture(
   return picture;
 }
 
+type PicturePlanned = Readonly<{
+  productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
+}>;
+type PlanWithoutPicture = Omit<Parameters<typeof planCatalogProviderPromotionCommands>[0], keyof PicturePlanned>;
+
 /**
  * What a promotion does about the Item's picture. An unfinished plan resumes only with its own. Without a picture of
  * its own, a refused one leaves the Item's as it is, unless the Item shows an address that is refused now.
@@ -622,7 +629,7 @@ function pictureToPlan(
   }>,
   mode: "create" | "refresh",
   made: PromotionPicture,
-): Readonly<{ productAssetSet: ProductAssetSet | null; picturePlan?: CatalogProviderPromotionPicturePlan }> {
+): PicturePlanned {
   const { targetSession: session, providerKey } = input;
   const planned =
     session &&
@@ -662,27 +669,53 @@ function showsRefusedAddress({ evidence, targetId }: PromotionTargetSession): bo
 }
 
 /**
+ * The plan for this picture, or the unfinished one without a picture when that is what was bound: TCGdex may have
+ * added the file since. Only that plan can resume, and the next refresh adds the picture.
+ */
+async function planAsBound(
+  session: PromotionTargetSession | undefined,
+  input: PlanWithoutPicture,
+  picture: PicturePlanned,
+): Promise<CatalogProviderPromotionCommandPlanResult> {
+  const plan = await planCatalogProviderPromotionCommands({ ...input, ...picture });
+  if (!session || !picture.productAssetSet) return plan;
+  const bound = new Set(resumableExecutions(session, input.mode).map(({ planFingerprint }) => planFingerprint));
+  if (bound.size === 0 || (plan.status === "planned" && bound.has(plan.plan.planFingerprint))) return plan;
+  const without = await planCatalogProviderPromotionCommands({ ...input, productAssetSet: null, picturePlan: "kept" });
+  return without.status === "planned" && bound.has(without.plan.planFingerprint) ? without : plan;
+}
+
+/**
  * A later release can give the sizes of the same source other names, so a retry takes the picture of the plan it
- * resumes, whose files were all stored before it was bound. A create is always a first promotion or its retry. A
- * refresh whose events the Item already holds is finished.
+ * resumes, whose files were all stored before it was bound.
  */
 function boundPicture(
   session: PromotionTargetSession,
   mode: "create" | "refresh",
   matches: (picture: ProductAssetSet) => boolean,
 ): ProductAssetSet | null {
-  const itemVersion = session.evidence.histories.get(`catalog.item-${session.targetId}`)?.length ?? 0;
-  for (const binding of session.evidence.bindings.values()) {
-    if (!binding?.execution) continue;
-    const events = binding.execution.batches.flat();
-    if (mode === "refresh" && itemVersion >= binding.execution.baselineVersion + events.length) continue;
-    for (const { eventType, payload } of events) {
+  for (const { batches } of resumableExecutions(session, mode)) {
+    for (const { eventType, payload } of batches.flat()) {
       if (eventType !== "catalog.catalog-item.product-asset-sets-set") continue;
       const planned = (payload as { productAssetSets: ProductAssetSet[] }).productAssetSets.find(matches);
       if (planned) return planned;
     }
   }
   return null;
+}
+
+/**
+ * The bound plans a promotion may still have to finish. A create is always a first promotion or its retry. A refresh
+ * whose events the Item already holds is finished.
+ */
+function resumableExecutions(session: PromotionTargetSession, mode: CatalogProviderPromotionMode) {
+  const itemVersion = session.evidence.histories.get(`catalog.item-${session.targetId}`)?.length ?? 0;
+  return [...session.evidence.bindings.values()].flatMap((binding) => {
+    const execution = binding?.execution;
+    if (!execution) return [];
+    const finished = itemVersion >= execution.baselineVersion + execution.batches.flat().length;
+    return mode === "refresh" && finished ? [] : [execution];
+  });
 }
 
 /** An Item's own picture with its sizes made again from its stored source. No provider is asked. */

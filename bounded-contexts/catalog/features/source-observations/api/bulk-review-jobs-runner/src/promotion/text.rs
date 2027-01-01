@@ -38,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xc82f_3382_2df9_14f1
+            0x3383_99bb_d2be_5ca3
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -296,6 +296,24 @@ fn the_rules_are_the_incumbent_text() {
             "function candidateIdentityFor(",
             "\n}\n",
             0xb648_d822_4d71_26e0,
+        ),
+        (
+            MATCHER,
+            "export function catalogMergeCandidateFingerprint(",
+            "\n}\n",
+            0xd10d_b6b1_8ea3_8fa1,
+        ),
+        (
+            MATCHER,
+            "export function restatesFinish(",
+            "\n}\n",
+            0x279e_2e27_348c_1838,
+        ),
+        (
+            MATCHER,
+            "export function catalogMergeCandidateIdForFingerprint(",
+            "\n}\n",
+            0x4295_f556_b951_43a2,
         ),
         (
             MATCHER,

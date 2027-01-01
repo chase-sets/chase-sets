@@ -56,6 +56,10 @@ import {
   type SyntheticDisplayTemplate,
 } from "../seeding/synthetic-display-identity-queryable";
 import type { CatalogAssetStorage } from "../seeding/asset-storage";
+import {
+  catalogMergeCandidateFingerprint,
+  catalogMergeCandidateIdForFingerprint,
+} from "./catalog-merge-candidate-matcher";
 import * as promotionImageFallback from "./promotion-image-fallback";
 import { createPostgresPromotionTargetExclusion } from "./promotion-target-exclusion";
 import type { PromotionTargetExclusion } from "./promotion-target-exclusion";
@@ -1231,6 +1235,9 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       itemEvents: () => itemEvents,
       recordItem,
       recordObservation,
+      recordOtherCandidate(otherId: string) {
+        streams.set(catalogMergeCandidateStreamId(otherId), created);
+      },
       forgetPlannedBlueprintKey: () =>
         rewritePlan((plan) => {
           delete plan.catalogMapping.blueprintKey;
@@ -2632,6 +2639,197 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       status: "skipped-not-eligible",
     });
     expect(fixture.itemEvents()).toHaveLength(before + 1);
+  });
+
+  describe("a Pokemon card whose finish TCGdex corrects after promotion", () => {
+    const facts = { name: "Fury Sliver", rarity: "Rare" };
+    const marks = { normal: true, holo: false, reverse: false };
+    const card = (normalized: JsonObject = {}, revision = "1") => {
+      const { observation, version } = member("tcgdex", "pokemon-card", "", {
+        ...facts,
+        cardVariantKey: "standard",
+        cardVariantLabel: "Standard Set",
+        cardVariantSourceKey: "normal",
+        variants: marks,
+        ...normalized,
+      });
+      return {
+        version,
+        observation: { ...observation, sourceRecordHash: `${observation.sourceRecordHash}-${revision}` },
+      };
+    };
+    const foil = {
+      cardVariantKey: "holofoil",
+      cardVariantLabel: "Standard Set Foil",
+      cardVariantSourceKey: "holo",
+      variants: { ...marks, normal: false, holo: true },
+    };
+    const rarityOf = (item: CatalogItemState) =>
+      item.fieldValues.find(({ fieldId }) => String(fieldId) === "rarity")?.value;
+    async function arrangeApplied(overrides: Partial<CatalogMergeCandidateReviewSnapshot> = {}) {
+      const fixture = await arrange([card()], null, undefined, { proposedCatalogItemFacts: facts, ...overrides });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+      return fixture;
+    }
+
+    it("gets the printed finish and a corrected rarity on the same Item when it is promoted again, once", async () => {
+      const fixture = await arrangeApplied();
+      const plan = fixture.plan();
+      const before = fixture.itemEvents().length;
+      fixture.recordObservation(card({ ...foil, rarity: "Ultra Rare" }, "2").observation);
+
+      await expect(fixture.apply("job_synthetic_finish")).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set Foil"]);
+      expect(rarityOf(fixture.item())).toBe("Ultra Rare");
+      expect(fixture.itemEvents()).toHaveLength(before + 2);
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_finish_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before + 2);
+    });
+
+    it("goes back to the approved finish when the provider corrects it again, and out once more", async () => {
+      const fixture = await arrangeApplied();
+      const stated = [
+        [foil, "Standard Set Foil"],
+        [{}, "Standard Set"],
+        [foil, "Standard Set Foil"],
+      ] as const;
+      for (const [index, [normalized, label]] of stated.entries()) {
+        fixture.recordObservation(card(normalized, `${index + 2}`).observation);
+        await expect(fixture.apply(`job_synthetic_turn_${index}`)).resolves.toMatchObject({ status: "promoted" });
+        expect(variantValues(fixture.item())).toEqual([label]);
+        await expect(fixture.apply(`job_synthetic_turn_${index}_again`)).resolves.toMatchObject({
+          status: "skipped-not-eligible",
+        });
+      }
+    });
+
+    it("keeps a finish an operator set after a correction", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordObservation(card(foil, "2").observation);
+      await expect(fixture.apply("job_synthetic_finish")).resolves.toMatchObject({ status: "promoted" });
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "card-variant" as FieldId,
+          value: "Cosmos Foil",
+        }),
+      );
+      fixture.recordObservation(card({}, "3").observation);
+      await expect(fixture.apply("job_synthetic_back")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["Cosmos Foil"]);
+    });
+
+    it("gives up the marketplace products of the finish it had, and links none itself", async () => {
+      const product = (externalKey: string) => ({ providerKey: "tcgplayer", externalKey });
+      const products = (...keys: string[]) => ({ externalCatalogItemReferences: keys.map(product) });
+      const standard = card(products("product:1", "product:9"));
+      const fixture = await arrange([standard], null, undefined, {
+        proposedCatalogItemFacts: facts,
+        proposedExternalCatalogItemReferences: [product("product:1"), product("product:9")] as never,
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const linked = () =>
+        fixture
+          .item()
+          .externalCatalogItemReferences.map(({ externalKey }) => externalKey)
+          .sort();
+      expect(linked()).toEqual(["product:1", "product:9"]);
+
+      fixture.recordObservation(card({ ...foil, ...products("product:2", "product:9") }, "2").observation);
+      await expect(fixture.apply("job_synthetic_foil")).resolves.toMatchObject({ status: "promoted" });
+      expect(linked()).toEqual(["product:9"]);
+
+      // The next import links the product of the finish the Item has now.
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), { type: "LinkExternalCatalogItemReference", ...product("product:2") }),
+      );
+      fixture.recordObservation(card(products("product:1", "product:9"), "3").observation);
+      await expect(fixture.apply("job_synthetic_standard")).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+      expect(linked()).toEqual(["product:9"]);
+    });
+
+    it("takes a corrected rarity when its finish stays", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordObservation(card({ rarity: "Uncommon" }, "2").observation);
+      await expect(fixture.apply("job_synthetic_facts")).resolves.toMatchObject({ status: "promoted" });
+      expect(rarityOf(fixture.item())).toBe("Uncommon");
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+    });
+
+    it.each([
+      [
+        "nobody knows the new finish",
+        {
+          cardVariantKey: "unknown-finish",
+          cardVariantLabel: "Unclassified Variant - Unknown Finish",
+          cardVariantSourceKey: "unknownFinish",
+          variants: { ...marks, normal: false, unknownFinish: true },
+        },
+      ],
+      ["the card is still printed in the approved one", { ...foil, variants: { ...marks, holo: true } }],
+      ["the record is now another card's", { ...foil, mergeIdentity: { collectorNumber: "999" } }],
+    ] as [string, JsonObject][])("keeps its finish while %s", async (_case, normalized) => {
+      const fixture = await arrangeApplied();
+      const { observation } = card(normalized, "2");
+      fixture.recordObservation({
+        ...observation,
+        normalized: {
+          ...observation.normalized,
+          mergeIdentity: {
+            ...card().observation.normalized.mergeIdentity,
+            ...(normalized.mergeIdentity as JsonObject),
+          },
+        },
+      } as CatalogProviderSourceObservationInput);
+      await expect(fixture.apply("job_synthetic_finish")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+    });
+
+    it("still takes a corrected rarity when nobody knows the finish any more", async () => {
+      const fixture = await arrangeApplied();
+      const unknown = {
+        cardVariantKey: "unknown-finish",
+        cardVariantLabel: "Unclassified Variant - Unknown Finish",
+        cardVariantSourceKey: "unknownFinish",
+        variants: { ...marks, normal: false, unknownFinish: true },
+      };
+      fixture.recordObservation(card({ ...unknown, rarity: "Ultra Rare" }, "2").observation);
+      await expect(fixture.apply("job_synthetic_rarity")).resolves.toMatchObject({ status: "promoted" });
+      expect(rarityOf(fixture.item())).toBe("Ultra Rare");
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+    });
+
+    it("keeps its finish when another candidate already holds the new one", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordOtherCandidate(
+        catalogMergeCandidateIdForFingerprint(
+          catalogMergeCandidateFingerprint({ ...reviewSnapshot().identity, variantKey: "holofoil" }, null),
+        ),
+      );
+      fixture.recordObservation(card(foil, "2").observation);
+      await expect(fixture.apply("job_synthetic_finish")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+    });
+
+    it("keeps a finish an operator set", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "card-variant" as FieldId,
+          value: "Cosmos Foil",
+        }),
+      );
+      fixture.recordObservation(card(foil, "2").observation);
+      await expect(fixture.apply("job_synthetic_finish")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["Cosmos Foil"]);
+    });
   });
 
   describe("a Japanese art rare TCGdex gives no rarity for", () => {
