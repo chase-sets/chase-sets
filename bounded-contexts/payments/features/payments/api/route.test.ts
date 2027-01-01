@@ -8,7 +8,8 @@ import type { PaymentServices } from "./runtime";
 import { PaymentDeclineLimitUnavailableError, PaymentsRateLimitExceededError } from "./runtime";
 import { MarketplaceCheckoutFeePolicyUnavailableError } from "./marketplace-checkout-fee-policy";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
-import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
+import { ProviderAdapterError, ProviderTimeoutError, ProviderWebhookError } from "@chase-sets/http/provider-errors";
+import { DeferredPaymentNotSent } from "@chase-sets/payment-processing";
 import { DEPLOYMENT_ENVIRONMENTS } from "@chase-sets/platform-runtime/config-schema";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { PAYMENT_PROVIDER_DEPLOYMENT_ENVIRONMENTS, parsePaymentProviderModeResponse } from "./contracts";
@@ -694,7 +695,10 @@ describe("payments routes", () => {
       );
 
     // Control: with a confirmation token, a failure that is not a Payments domain error reads as in progress.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const unclassified = await startPayment();
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
     expect(unclassified.status).toBe(409);
     await expect(unclassified.json()).resolves.toMatchObject({ error: { code: "payment_start_ambiguous" } });
 
@@ -981,6 +985,64 @@ describe("payments routes", () => {
     });
     expect(JSON.stringify(body)).not.toContain("provider_reference");
     expect(JSON.stringify(body)).not.toContain("provider_customer_reference");
+  });
+
+  it.each([
+    ["an agent", { agentGrant: { grantId: "grant_1" } }],
+    ["a buyer's browser", {}],
+  ])("tells %s in our own words that the provider could not confirm a card setup", async (_name, caller) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const services = createServices();
+      const reconcile = vi.mocked(services.reconcileSavedCheckoutSetupSession);
+      const app = buildAccountApp({
+        actor: {
+          sessionId: "ses_1",
+          tenantId: "tnt_identity",
+          userId: "usr_1",
+          accountId: "acc_buyer",
+          membershipId: "mbr_1",
+          roleKey: "owner",
+          permissions: ["orders.view", "orders.manage"],
+          ...caller,
+        } as never,
+        services,
+      });
+      app.onError(errorHandler);
+      const ask = () => app.request("/account/payment-methods/setup-sessions/cs_setup_1/reconcile", { method: "POST" });
+
+      reconcile.mockRejectedValueOnce(
+        new ProviderAdapterError("configuration", "No such setupintent: 'seti_1' (seti_1_secret_2)", 404),
+      );
+      const failed = await ask();
+      expect(failed.status).toBe(400);
+      expect(await failed.json()).toEqual({
+        error: {
+          code: "validation_failed",
+          message:
+            "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.",
+        },
+      });
+      expect(logged).toHaveBeenCalledExactlyOnceWith("A card setup could not be confirmed at the provider:", {
+        category: "configuration",
+        providerStatus: 404,
+        providerCode: undefined,
+      });
+
+      reconcile.mockRejectedValueOnce(new PaymentsDomainError("Setup reference is required."));
+      const refused = await ask();
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({
+        error: { code: "validation_failed", message: "Setup reference is required." },
+      });
+
+      reconcile.mockRejectedValueOnce(new Error("relation payments_x does not exist"));
+      const broken = await ask();
+      expect(broken.status).toBe(500);
+      expect(await broken.text()).not.toContain("payments_x");
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("returns saved payment method default and removal snapshots without provider credentials", async () => {
@@ -1570,6 +1632,156 @@ describe("payments routes", () => {
       expect(failed.status).toBe(500);
       expect(await failed.text()).not.toContain("ECONNREFUSED");
       expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it.each([
+    ["createAccountPayment", "/account/payments"],
+    ["recoverCheckoutPayment", "/account/checkout/recover"],
+    ["reconcileSavedCheckoutSetupSession", "/account/payment-methods/setup-sessions/cs_1/reconcile"],
+  ] as const)("explains a refused %s but not a failed one", async (command, path) => {
+    const answer = vi
+      .fn()
+      .mockRejectedValueOnce(new PaymentsDomainError("Order ord_1 was not found."))
+      .mockRejectedValueOnce(new DeferredPaymentNotSent("Check your payment details and try a new Pay submission."))
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Only USD settlement is supported."), { name: "SettlementDomainError" }),
+      )
+      .mockRejectedValueOnce(Object.assign(new Error("connect ECONNREFUSED 10.0.0.4:5432"), { code: "ECONNREFUSED" }));
+    const app = buildAccountApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: `acc_refused_${command}`,
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["orders.view", "orders.manage"],
+      },
+      services: { ...createServices(), [command]: answer },
+    });
+    app.onError(errorHandler);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const send = () =>
+      app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.216" },
+        body: JSON.stringify({ orderIds: ["ord_1"] }),
+      });
+
+    try {
+      for (const message of [
+        "Order ord_1 was not found.",
+        "Check your payment details and try a new Pay submission.",
+        "Only USD settlement is supported.",
+      ]) {
+        const refused = await send();
+        expect(refused.status).toBe(400);
+        await expect(refused.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
+      }
+      expect(logged).not.toHaveBeenCalled();
+
+      const failed = await send();
+      expect(failed.status).toBe(500);
+      expect(await failed.text()).not.toContain("ECONNREFUSED");
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it.each([
+    ["createAccountPayment", "/account/payments"],
+    ["recoverCheckoutPayment", "/account/checkout/recover"],
+  ] as const)("says in our own words that the provider stopped %s", async (command, path) => {
+    const answer = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ProviderAdapterError("configuration", "No such customer: 'cus_1' client_secret=abc", 400, false, "missing"),
+      )
+      .mockRejectedValueOnce(new ProviderTimeoutError(1000))
+      .mockRejectedValueOnce(new PaymentsDomainError("Declined.", "payment_creation_rejected"));
+    const app = buildAccountApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: `acc_stopped_${command}`,
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["orders.view", "orders.manage"],
+      },
+      services: { ...createServices(), [command]: answer },
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const send = () =>
+      app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.217" },
+        body: JSON.stringify({ orderIds: ["ord_1"] }),
+      });
+
+    try {
+      for (const failure of [
+        { category: "configuration", providerStatus: 400, providerCode: "missing" },
+        { category: "provider_unavailable", providerStatus: undefined, providerCode: undefined },
+      ]) {
+        const stopped = await send();
+        expect(stopped.status).toBe(400);
+        await expect(stopped.json()).resolves.toEqual({
+          error: {
+            code: "validation_failed",
+            message: "The payment provider couldn't start this payment. Try again in a moment.",
+          },
+        });
+        expect(logged).toHaveBeenLastCalledWith("A payment could not be started at the provider:", failure);
+      }
+      const declined = await send();
+      expect(declined.status).toBe(409);
+      await expect(declined.json()).resolves.toEqual({
+        error: { code: "payment_creation_rejected", message: "Declined." },
+      });
+      expect(logged).toHaveBeenCalledTimes(2);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("still calls a payment with new card details unresolved when the provider failed", async () => {
+    const services = createServices();
+    vi.mocked(services.createAccountPayment).mockRejectedValueOnce(
+      new ProviderAdapterError("configuration", "No such customer: 'cus_1'", 400, false, "missing"),
+    );
+    const app = buildAccountApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_unresolved",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["orders.view", "orders.manage"],
+      },
+      services,
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const response = await app.request("/account/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderIds: ["ord_1"], confirmationTokenId: "ctoken_synthetic" }),
+      });
+      expect(response.status).toBe(409);
+      const body = await response.text();
+      expect(body).toContain("payment_start_ambiguous");
+      expect(body).not.toContain("No such customer");
+      expect(logged).toHaveBeenCalledExactlyOnceWith("Payment start failed without an answer:", {
+        category: "configuration",
+        providerStatus: 400,
+        providerCode: "missing",
+      });
     } finally {
       logged.mockRestore();
     }

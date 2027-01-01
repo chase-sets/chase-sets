@@ -4,8 +4,17 @@ import type { Answer, Ask, AskOf } from "./compare";
 import { status as cost } from "./payments-checkout";
 import { input, inputs, orderId, session } from "./payments-fixtures";
 import { codeOf, tells } from "./payments-funding";
-import { align, paymentsSaves, same as alike, saved, stored, unanswered } from "./payments-saved";
-import { hasCustomer, withoutCustomers } from "./payments-saved-setups";
+import {
+  align,
+  paymentsSaves,
+  same as alike,
+  saved,
+  stored,
+  unanswered,
+  unconfirmed,
+  withStatus,
+} from "./payments-saved";
+import { customerOf, hasCustomer, withoutCustomers } from "./payments-saved-setups";
 import { add, everywhere, on } from "./payments-webhook";
 import { sides, type Side } from "./databases";
 import { guest } from "./ordering-fixtures";
@@ -30,7 +39,7 @@ export const paymentsStarts: Subject = {
   },
 };
 /** How many payments an account may start here, as the test sets it. Only one phase starts as many. */
-export const most = 1_000;
+export const most = 1_500;
 
 export const starts = "/account/payments";
 export const recovers = "/account/checkout/recover";
@@ -172,14 +181,14 @@ export async function does(
   await same(bench, name);
   return answers;
 }
-/** What has no rule of its own is 400 on one side and 500 on the other. All else is the same. */
-export async function fails(bench: Bench, name: string, ask: Ask, { says = nothing, times = 0 }: How = {}) {
+const notStarted = "The payment provider couldn't start this payment. Try again in a moment.";
+/** Stripe fails before it is asked for a payment. */
+async function fails(bench: Bench, name: string, ask: Ask, isKnown: boolean, { says = nothing, times = 0 }: How = {}) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
   await align(bench);
   stripe.answers([], says);
-  await compare.alone(name, "typescript", ask, "front", 400);
-  await compare.alone(name, "native", ask, "front", 500);
+  await unconfirmed(bench, name, ask, isKnown, notStarted);
   compare.note(name, stripe.difference(times, { twins: compare.twins }));
   await same(bench, name);
 }
@@ -286,7 +295,7 @@ export async function refusals(bench: Bench) {
     for (const [name, status, body] of [
       ["no body", 500, ""],
       ["no JSON", 500, "{"],
-      ["null", path === starts ? 500 : 400, "null"],
+      ["null", 500, "null"],
       ["a list", 400, "[]"],
       ["a text", 400, '"pay"'],
       ["no orders", 400, { orderIds: [] }],
@@ -475,8 +484,9 @@ async function risks(bench: Bench, made: How) {
 /** What Stripe says when it is asked for a page, and what is told of it afterwards. */
 export async function replies(bench: Bench) {
   await ready(bench);
+  const isPaid = { status: "complete", payment_status: "paid" } as const;
   for (const [name, change, status] of [
-    ["that was paid at once", { status: "complete", payment_status: "paid" }, "captured"],
+    ["that was paid at once", isPaid, "captured"],
     ["that was sent", { status: "complete" }, "pending-confirmation"],
     ["without a secret", { client_secret: null }, "pending-confirmation"],
     ["with an address", { url: "https://pay.example.test/go" }, "pending-confirmation"],
@@ -490,6 +500,8 @@ export async function replies(bench: Bench) {
   }
   for (const [name, says] of [
     ...unclear,
+    ["a page that was paid with another amount", makes({ ...isPaid, amount_total: 1 })],
+    ["a page that was paid in another currency", makes({ ...isPaid, currency: "eur" })],
     ["a page that is over", makes({ status: "expired" })],
     ["a name that is none", makes({ id: "parity" })],
     ["an answer that is too late", (path, body, side) => ({ ...makes()(path, body, side), after: 11_000 })],
@@ -515,13 +527,17 @@ export async function replies(bench: Bench) {
 
   // Nobody has a name at Stripe until it says so.
   await withoutCustomers(bench);
+  const limited = "too many requests";
   for (const [name, says] of unclear.slice(0, 7)) {
     const { ask: first } = await paying(bench);
-    await fails(bench, `${name} to a customer`, first, { says, times: 1 });
+    await fails(bench, `${name} to a customer`, first, name === limited || withStatus.has(name), { says, times: 1 });
     // Its orders were given back.
     if (name === "no answer") await does(bench, "a customer after no answer", 201, first, { says: makes(), times: 2 });
     await withoutCustomers(bench);
   }
+  const { ask } = await paying(bench);
+  const late: Says = () => ({ ...customerOf(1), after: 11_000 });
+  await fails(bench, "an answer about a customer that is too late", ask, true, { says: late, times: 1 });
   await ready(bench);
 }
 /** What an answer says of the payment it is about. */

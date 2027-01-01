@@ -3352,6 +3352,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
+    use chase_sets_ordering_api::interrupted as interrupted_orders;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
     use chase_sets_payments_api::reconciliation as payments;
     use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
@@ -3451,6 +3452,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::RefundedOrders::SCHEDULE.name,
                 "ordering.refunded-order-cancellation.run"
+            ),
+            (
+                interrupted_orders::InterruptedOrders::SCHEDULE.name,
+                "ordering.interrupted-order-release.run"
             ),
             (
                 refund_effects::RefundDecisions::SCHEDULE.name,
@@ -4818,6 +4823,83 @@ fn job_replies_count_what_was_due_ran_and_acted() {
         reply(Ok(Some(measured))),
         "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n"
     );
+}
+
+/// Every hosted job's pass becomes a `Done`, and nothing else writes its reply. The worker's
+/// own check reads the same file (`native-jobs.test.ts`).
+#[test]
+fn whatever_a_job_counts_its_reply_is_one_the_worker_accepts() {
+    let pass = |due, ran, acted| JobPass::Ran { due, ran, acted };
+    let done = |pass, failed: &[(&str, Option<&str>)], amounts: &[(&'static str, &str)]| Done {
+        pass,
+        failed: failed
+            .iter()
+            .map(|(item, code)| Failed {
+                item: (*item).into(),
+                code: code.map(Into::into),
+            })
+            .collect(),
+        amounts: amounts.iter().map(|(n, a)| (*n, (*a).into())).collect(),
+    };
+    let long = "a".repeat(200);
+    let gone = [("a.b", None); 12];
+    let most = u64::MAX;
+    let words = [
+        ("a", Some("57014")),
+        ("b", Some("unrenderable")),
+        ("c", Some("record-unavailable")),
+        ("d", Some("ses-refused-429-TooManyRequestsException")),
+        ("e", Some("carrier-refused-500")),
+        ("f", Some("one-two-three-four")),
+    ];
+    let refused = [
+        ("a", Some("")),
+        ("b", Some("secret")),
+        ("c", Some("no-recipient-usr_1")),
+        ("d", Some("ses-refused-42")),
+        ("e", Some("one-two-three-four-five")),
+        ("f", Some("record-unavailable=1")),
+        ("g", Some("two words")),
+        ("h", Some("ses-refused-429-Type-more")),
+    ];
+    let items = [
+        ("connection/1:2 é", None),
+        ("", None),
+        (long.as_str(), Some("57014")),
+        ("line\nbreak", None),
+    ];
+    let sums = [
+        ("driftAmount", "-1.01"),
+        ("drift", "1.00"),
+        ("Amount", "1.00"),
+        ("aAmount", "1.005"),
+        ("bAmount", "+1.00"),
+        ("cAmount", "-999999999999.99"),
+        ("dAmount", "1.00"),
+        ("eAmount", "1.00"),
+        ("fAmount", "1.00"),
+    ];
+    let replies: String = [
+        done(JobPass::NotDue, &[("a.b", None)], &[]),
+        done(JobPass::Contended, &[], &[]),
+        // As its runner counted it.
+        done(pass(3, 2, 1), &[("a.b", None)], &[]),
+        // More acted than ran, more ran than were due, and more failed than were left.
+        done(pass(7, 7, 33), &[], &[]),
+        done(pass(1, 0, 3), &[("a.b", None)], &[]),
+        done(pass(0, 2, 0), &[], &[]),
+        done(pass(2, 1, 1), &gone, &[]),
+        done(pass(0, 0, 0), &gone[..1], &[]),
+        done(pass(most, most, most), &gone, &[]),
+        done(pass(6, 0, 0), &words, &[]),
+        done(pass(8, 0, 0), &refused, &[]),
+        done(pass(4, 0, 0), &items, &[]),
+        done(pass(1, 1, 1), &[], &sums),
+    ]
+    .into_iter()
+    .map(|done| reply(Ok(Some(done))))
+    .collect();
+    assert_eq!(replies, include_str!("job-replies.txt"));
 }
 
 #[cfg(unix)]

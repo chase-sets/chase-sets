@@ -195,6 +195,18 @@ fn an_agent_is_refused_in_the_same_words() {
         (KEY_AGENTS, api_keys::NOT_FOUND),
         (INVITATION_AGENTS, invitations::NOT_FOUND),
         (MEMBERSHIP_AGENTS, memberships::NOT_FOUND),
+        (ACCOUNT_AGENTS, agents::changes::SIGNED_OUT),
+        (ACCOUNT_AGENTS, agents::changes::NO_ADMIN),
+        (ACCOUNT_DOMAIN, account_commands::A_HOLD),
+        (USER_AGENTS, agents::changes::LAST_WAY),
+        (INVITATION_AGENTS, agents::changes::NO_SUCH_ROLE),
+        (INVITATION_AGENTS, agents::changes::NO_SUCH_END),
+        (INVITATION_AGENTS, invitations::OVER),
+        (MEMBERSHIP_AGENTS, agents::changes::NO_SUCH_ROLE),
+        (MEMBERSHIP_AGENTS, agents::changes::BY_PEOPLE_ALONE),
+        (MEMBERSHIP_AGENTS, agents::changes::ABOVE),
+        (MEMBERSHIP_AGENTS, agents::changes::LAST_OWNER),
+        (ATTEMPT_FENCES, agents::changes::UNSURE),
         (HUB_AGENTS, accounts::NOT_FOUND),
     ] {
         assert!(source.contains(&format!("\"{words}\"")), "{words}");
@@ -204,6 +216,102 @@ fn an_agent_is_refused_in_the_same_words() {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ACCOUNT_AGENTS,
+            "function requiredString(",
+            "\nfunction optionalString(",
+            0x4153_e903_5eb4_3d27,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "function enumString<",
+            "\nexport function createAccountMcpHandlers(",
+            0x34b1_54b1_c222_bfec,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "  const updateAccountProfile: McpToolHandler",
+            "\n  const readAccountResource: McpResourceHandler",
+            0x809d_c02d_76c5_f5eb,
+        ),
+        (
+            USER_AGENTS,
+            "function requirePlatformAdmin(",
+            "\nfunction optionalString(",
+            0xfde6_82e4_95a1_56c5,
+        ),
+        (
+            USER_AGENTS,
+            "function enumString<",
+            "\nexport function createUserMcpHandlers(",
+            0xb9ad_93fa_f128_beab,
+        ),
+        (
+            USER_AGENTS,
+            "  const updateUserProfile: McpToolHandler",
+            "\n  return {",
+            0xd5cf_d548_a937_a26f,
+        ),
+        (
+            KEY_AGENTS,
+            "  const revokeApiKey: McpToolHandler",
+            "\n  return {",
+            0xae7c_589b_db31_6999,
+        ),
+        (
+            INVITATION_AGENTS,
+            "function requiredString(",
+            "\nfunction canManageInvitation(",
+            0xc187_e624_2fe2_e466,
+        ),
+        (
+            INVITATION_AGENTS,
+            "function assignmentAuthority(",
+            "\nexport function createInvitationMcpHandlers(",
+            0xd0fa_8b5c_0a3f_4c7d,
+        ),
+        (
+            INVITATION_AGENTS,
+            "  const createInvitation: McpToolHandler",
+            "\n  const createAndSendInvitation: McpToolHandler",
+            0x71b1_426b_0acb_3991,
+        ),
+        (
+            INVITATION_AGENTS,
+            "  const resendInvitation: McpToolHandler",
+            "\n  const resendAndSendInvitation: McpToolHandler",
+            0x469c_4f52_668a_8e03,
+        ),
+        (
+            INVITATION_AGENTS,
+            "  const cancelInvitation: McpToolHandler",
+            "\n  return {",
+            0xa3bb_d228_43cd_872b,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "function requiredString(",
+            "\nfunction canManageMembership(",
+            0xd42e_9021_2867_903d,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "function requireManageableMembership(",
+            "\nexport function createMembershipMcpHandlers(",
+            0xf10e_261c_a9de_9d2f,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "  const loadMembership = async (",
+            "\n  const loadMembershipForRead = async (",
+            0xa579_52c5_241d_391f,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "  const changeMembershipRole: McpToolHandler",
+            "\n  return {",
+            0xc297_88dc_de39_e639,
+        ),
         (
             ACCOUNT_AGENTS,
             "function accountUriParts(",
@@ -2650,7 +2758,7 @@ fn what_an_account_is_given_is_declared() {
 }
 
 /// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
-/// that, `registering.rs` has to ask for it.
+/// that, `registering.rs` has to ask for it, and so does `is_out_of_date` in Auth's `accepting.rs`.
 #[test]
 fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
     for told in [

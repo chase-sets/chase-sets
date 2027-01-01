@@ -46,6 +46,8 @@ const fn tool(name: &'static str, method: Method, path: &'static str) -> Tool {
     Tool {
         name,
         same_as: (method, path),
+        answers_once: false,
+        reads_too: &[],
     }
 }
 
@@ -322,6 +324,7 @@ mod tests {
             caller: None,
             acting: None,
             is_operators: false,
+            is_repeat: false,
             origin: String::new(),
             trace: None,
         }
@@ -330,7 +333,7 @@ mod tests {
     fn refusal<T: std::fmt::Debug>(told: Result<T, Stopped>) -> String {
         match told.unwrap_err() {
             Stopped::Told(words) => words,
-            Stopped::Failed(failed) => failed.0,
+            Stopped::Failed(failed) | Stopped::Provider(_, failed) => failed.0,
         }
     }
 

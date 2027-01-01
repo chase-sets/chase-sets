@@ -996,17 +996,21 @@ it.skipIf(!config)(
 
         // The page's time to start events ends inside a run: the fact that then takes over what
         // was left to it leaves nothing on, and the page commits with it. The rest is the next pass's.
-        for (const n of [3, 4, 5]) await slow(n);
+        // The writes of these facts wait on the native side until there are 50. So the page sees their
+        // time, 12.5 s, before the fact that follows them.
+        await native.query(`CREATE OR REPLACE FUNCTION slow_field() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(0.25); RETURN NEW; END $$`);
+        for (let n = 3; n < 53; n++) await slow(n);
         await item("a", "tags-set", { tags: ["in time"] });
         await item("a", "tags-set", { tags: ["later"] });
         await native.query("UPDATE refreshes SET n=0");
-        expect(await probe(head - 1, 4)).toBe("matched");
+        expect(await probe(head - 1, 51)).toBe("matched");
         expect((await native.query("SELECT tags FROM discovery_search_items WHERE catalog_item_id='a'")).rows).toEqual([
           { tags: ["in time"] },
         ]);
         expect((await native.query("SELECT n FROM refreshes")).rows).toEqual([{ n: 1 }]);
         await native.query("DROP TRIGGER slow_field ON discovery_search_catalog_items");
-        expect(await refreshes(0, 1)).toEqual({ incumbents: 5, natives: 1 });
+        expect(await refreshes(0, 1)).toEqual({ incumbents: 52, natives: 1 });
 
         // A value the index refuses, which a later fact of the page would have replaced: the
         // fact that set it is quarantined on both sides, and the ones after it wait.

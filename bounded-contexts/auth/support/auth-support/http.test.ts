@@ -4,8 +4,10 @@ import {
   appendSessionCookie,
   clearAccountSelectionCookie,
   clearGuestCheckoutCookie,
+  clearRegistrationConsentCookie,
   clearSessionCookie,
   readCookie,
+  readRegistrationConsentCookie,
 } from "./http";
 
 function setCookieHeaders(write: (headers: Headers, request?: Request) => void) {
@@ -27,6 +29,41 @@ describe("auth cookie reading", () => {
     });
     expect(readCookie(request, "chase_sets_session")).toBe("ses a");
     expect(readCookie(request, "chase_sets_account_selection")).toBeNull();
+  });
+});
+
+describe("the kept answer to the registration terms", () => {
+  const asked = (value?: string) =>
+    new Request("https://marketplace.example.test/api/auth/social/google/callback", {
+      headers: value === undefined ? {} : { cookie: `chase_sets_registration_consent=${value}` },
+    });
+  const kept = (answer: unknown) => asked(encodeURIComponent(JSON.stringify(answer)));
+
+  it("is read only for the way of signing up it was given for", () => {
+    const submission = { resolution: { requirements: [] }, affirmed: true };
+    const google = kept({ for: "google", attempt: "one", submission });
+    expect(readRegistrationConsentCookie(google, "google", "one")).toEqual(submission);
+    expect(readRegistrationConsentCookie(google, "google", "two")).toBeNull();
+    expect(readRegistrationConsentCookie(google, "facebook", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(kept({ for: "google", submission }), "google", "one")).toBeNull();
+  });
+
+  it("is absent when there is none or it can't be read", () => {
+    expect(readRegistrationConsentCookie(asked(), "google", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(asked("not-json"), "google", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(kept(null), "google", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(kept({ for: "google" }), "google", "one")).toBeNull();
+  });
+
+  it("is cleared only when the browser sent one", () => {
+    const none = new Headers();
+    clearRegistrationConsentCookie(none, asked());
+    expect(none.getSetCookie()).toEqual([]);
+    const sent = new Headers();
+    clearRegistrationConsentCookie(sent, kept({ for: "google" }));
+    expect(sent.getSetCookie()).toEqual([
+      "chase_sets_registration_consent=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
+    ]);
   });
 });
 

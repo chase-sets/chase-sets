@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, guest_alerts, items, printings, search, shopping, shopping_jobs};
+use crate::{CONTEXT, card_sets, guest_alerts, items, printings, search, shopping, shopping_jobs};
 use chase_sets_api_mounts::{Access, Refusals, Waits};
 use chase_sets_discovery_category_list::detail::category_detail_response;
 use http::Method;
@@ -19,6 +19,7 @@ const ITEM_MARKET: &str = include_str!("../../../domain/item-detail-market.ts");
 const ITEM_RUNTIME: &str = include_str!("../../runtime.ts");
 const SEARCH_ROUTES: &str = include_str!("../../../../search/api/route.ts");
 const CARD_SET_ROUTES: &str = include_str!("../../../../search/api/card-sets-route.ts");
+const CARD_SETS: &str = include_str!("../../../../search/read-model/card-sets.ts");
 const SEARCH_RUNTIME: &str = include_str!("../../../../search/api/runtime.ts");
 const SEARCH_QUERIES: &str = include_str!("../../../../search/read-model/queries.ts");
 const SEARCH_TEXT: &str = include_str!("../../../../search/domain/normalization.ts");
@@ -181,6 +182,18 @@ fn the_typescript_is_the_one_this_follows() {
             "const MAX_CARD_VARIANT_ITEMS",
             "",
             0xcc87_9b56_6c97_f1f9,
+        ),
+        (
+            CARD_SET_ROUTES,
+            "const MAX_CARD_SET_ITEMS",
+            "",
+            0x703a_6cb1_3fea_8e4a,
+        ),
+        (
+            CARD_SETS,
+            "const REFERENCE_RECORDS_TABLE",
+            "",
+            0x6784_ca50_5c2f_1752,
         ),
         (
             SEARCH_RUNTIME,
@@ -474,8 +487,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SHOPPING_CALLED,
             "const GOOGLE_SHOPPING_PERMISSION",
-            "\nfunction readDryRunMode(",
-            0xf2f6_199c_2fb5_7b56,
+            "\nfunction readRequiredString(",
+            0x254c_88e4_9e05_161a,
         ),
         (
             SHOPPING_CALLED,
@@ -485,9 +498,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SHOPPING_CALLED,
-            "  const getSyncJob: McpToolHandler",
+            "  const enqueueDiagnosticsRefresh: McpToolHandler",
             "\n  return {\n    toolHandlers: {\n",
-            0x884f_ad59_fa9f_6fac,
+            0xbbdd_0d67_8426_ff35,
         ),
         (
             SHOPPING_ROUTES,
@@ -857,7 +870,7 @@ const FEATURES: [(&str, &str); 10] = [
 ];
 
 /// The routes that stay with the TypeScript API whatever the host is told.
-const LEFT: [(Method, &str); 1] = [(Method::GET, "/items/cards/sets")];
+const LEFT: [(Method, &str); 0] = [];
 
 /// A path and its method.
 type Route = (String, String);
@@ -1091,6 +1104,8 @@ fn a_caller_reads_the_same_words() {
     said(SET_WORDS, missing, search::NO_SUCH_SET);
     let count = "discovery.features.search.api.route.card.variants.count";
     said(WORDS, count, printings::HOW_MANY);
+    let count = "discovery.features.search.api.route.card.sets.count";
+    said(WORDS, count, card_sets::HOW_MANY);
     let missing = "discovery.googleShoppingOperations.api.syncJob.notFound";
     said(WORDS, missing, shopping::NO_SUCH_JOB);
     let (_, missing) = category_detail_response(None).into_parts();

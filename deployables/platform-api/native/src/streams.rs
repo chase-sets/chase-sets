@@ -34,7 +34,7 @@ use tokio::{
 
 /// The routes that answer with a stream. Without the platform's own database they stay with the
 /// TypeScript API.
-pub const ROUTES: [&str; 11] = [
+pub const ROUTES: [&str; 12] = [
     "/api/catalog/bulk-authoring-jobs/{jobId}/events",
     "/api/catalog/source-observations/bulk-jobs/{jobId}/events",
     "/api/catalog/source-observations/integration-jobs/{jobId}/events",
@@ -43,6 +43,7 @@ pub const ROUTES: [&str; 11] = [
     "/api/marketplace/account/recommendation-jobs/{jobId}/events",
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
     "/api/marketplace/google-shopping/sync-jobs/{jobId}/events",
+    "/api/platform/projections/operations/{operationId}/events",
     realtime::ACCOUNT,
     realtime::PUBLIC,
     "/api/settlement/payouts/reconciliation/jobs/{jobId}/events",
@@ -185,6 +186,11 @@ impl Streams {
         self.admit(&self.requests, key, limits).await
     }
 
+    /// The platform's own database, for what a request has to know or to keep before it goes on.
+    pub fn database(&self) -> &Pool {
+        &self.places.0
+    }
+
     /// Stores something in the platform's own database after its caller has been answered. The host waits
     /// for it before it stops.
     pub fn store<F>(&self, store: impl FnOnce(Pool) -> F + Send + 'static) -> Result<(), Uncounted>
@@ -200,7 +206,12 @@ impl Streams {
     pub async fn open(&self, context: &str, feed: Feed, reader: Reader) -> Response {
         let grant = match self.admit(&self.tasks, feed.key, self.limits).await {
             Ok(Some(held)) => held.grant,
-            Ok(None) => return errors::response(feed.full),
+            Ok(None) => {
+                if let Some(tell) = feed.on_full {
+                    tell();
+                }
+                return errors::response(feed.full);
+            }
             Err(Uncounted) => return errors::response(feed.uncounted),
         };
         let reading = Reading {

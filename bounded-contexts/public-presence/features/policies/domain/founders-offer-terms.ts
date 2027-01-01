@@ -199,22 +199,22 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
       id: "no-cash-value",
       title: "Cash-value characterization — counsel review scope",
       draftText:
-        "The legal characterization of the founders offer, including whether it has cash value, awaits counsel review and has not been ratified. Wallet balance and Marketplace Credit are addressed separately in the Cash-equivalent balance and Marketplace Credit subject of the Terms of Service at /terms; that subject does not settle the founders offer's characterization.",
+        "The legal characterization of the founders offer, including whether it has cash value, awaits counsel review and has not been ratified. Wallet balance and promotional credit are addressed separately in section 10, Your wallet and payouts, of the Terms of Service at /terms; that section does not settle the founders offer's characterization.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
-          "New counsel-gated coverage with no predecessor topic. Refer to the existing Terms subject without inventing a second Wallet status or settling founders cash value.",
+          "New counsel-gated coverage with no predecessor topic. Refer to the existing Terms section without inventing a second Wallet status or settling founders cash value.",
         decisionRefs: [5692, 5004],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#wallet-and-marketplace-credit",
         ],
         openQuestions: [
-          "How should counsel characterize the founders offer's cash value, redemption and transferability, without conflating it with Wallet funds or Marketplace Credit?",
+          "How should counsel characterize the founders offer's cash value, redemption and transferability, without conflating it with Wallet funds or promotional credit?",
         ],
         assumptions: [
           {
             assertion:
-              "The existing Terms cash-equivalent-and-marketplace-credit subject owns Wallet scope, not a settled founders-offer characterization.",
+              "The existing Terms wallet-and-payouts section owns Wallet scope, not a settled founders-offer characterization.",
             evidenceRef:
               "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#wallet-and-marketplace-credit",
           },

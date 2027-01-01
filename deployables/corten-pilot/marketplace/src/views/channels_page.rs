@@ -49,6 +49,7 @@ use crate::{
         SetupScreen, SetupState,
     },
     ebay_labels::{CONFIRM, Labels, LabelsForm, READ, Refused},
+    ebay_matches::MOST_MOVED,
     ebay_new_listings::{NewListings, NewListingsForm, READY, REFUSED, Unsent},
     ebay_photos::{self, PhotoFields},
     ebay_stock::{self, StockFields},
@@ -1413,7 +1414,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle {}}>{state}</h2>
                 if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
-                    <EbayCheckPanel t={t} clock={clock} id={id} screen={screen.matches.as_ref()} reason={None} />
+                    <EbayCheckPanel t={t} p={p} clock={clock} id={id} screen={screen.matches.as_ref()} reason={None} />
                     <p class={Row}><a class={outline()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
@@ -1465,6 +1466,7 @@ fn matches_url(id: &str, compact: bool) -> url::EbayMatches<'_> {
 #[component(css = ChannelsPage)]
 pub fn EbayCheckPanel<'a>(
     t: ChannelsMsg,
+    p: Pilot,
     clock: Clock,
     id: &'a str,
     screen: Option<&'a crate::ebay_matches::Matches>,
@@ -1478,7 +1480,7 @@ pub fn EbayCheckPanel<'a>(
                 }
             }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
-                <EbayCheck t={t} id={id} check={check} compact={true} />
+                <EbayCheck t={t} p={p} id={id} check={check} compact={true} />
             } else {
                 if let Some(message) = reason { <p role="alert">{message}</p> }
                 if screen.is_some_and(|m| !m.summary) {
@@ -1500,14 +1502,18 @@ fn offer_price(t: ChannelsMsg, value: Option<&str>) -> Option<String> {
 }
 
 #[component(css = ChannelsPage, js = ChannelsPage)]
-fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Matches, compact: bool) -> impl Render {
+fn EbayCheck<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, check: &'a crate::ebay_matches::Matches, compact: bool) -> impl Render {
     let model = matches_url(id, compact);
     html! {
         <div class={Section}>
             if check.state == "checking" {
-                <h2 class={PartTitle {}}>{t.ebay_matches_checking()}</h2>
+                <h2 class={PartTitle {}}>
+                    {if check.moving.is_some() { p.ebay_move_moving() } else { t.ebay_matches_checking() }}
+                </h2>
                 <p role="status" class={Strong}>
-                    if let Some(total) = check.total {
+                    if let Some(moving) = &check.moving {
+                        {p.ebay_move_progress(pilot::EbayMoveProgress { done: moving.done, of: moving.of })}
+                    } else if let Some(total) = check.total {
                         {t.ebay_matches_progress(EbayMatchesProgress {checked:check.checked,total})}
                     } else {
                         {t.ebay_matches_starting()}
@@ -1523,7 +1529,9 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                     {match check.reason.as_deref() {
                         Some("generation-conflict") => t.ebay_matches_stale(),
                         Some("inventory-changing") => t.ebay_matches_changing(),
+                        Some("adoption-uncertain") if check.adoption.is_some() => p.ebay_move_unchecked(),
                         Some("adoption-uncertain") => t.ebay_matches_legacy_uncertain(),
+                        _ if check.confirmation_failed && check.confirmable() => p.ebay_move_not_applied(),
                         _ if check.confirmation_failed => t.ebay_matches_not_applied(),
                         _ => t.ebay_matches_incomplete(),
                     }}
@@ -1549,6 +1557,7 @@ pub fn EbayMatchesPage<'a>(
     id: &'a str,
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
+    unmoved: Option<&'a crate::ebay_matches::Unmoved>,
     adding: crate::ebay_matches::Adding<'a>,
     // The seller can give listings a custom label from here.
     labels: bool,
@@ -1565,15 +1574,18 @@ pub fn EbayMatchesPage<'a>(
             if let Some(number) = adding.added {
                 <p class={Callout::SUCCESS} role="status">{p.ebay_slab_added(number)}</p>
             }
-            if let Some(words) = screen
+            if let Some(unmoved) = unmoved {
+                <p class={Callout::WARNING} role="alert">{&unmoved.words}</p>
+            } else if let Some(words) = screen
                 .and_then(|m| m.deferred.as_deref().zip(m.deferred_at.as_deref()))
                 .map(|(reason, at)| deferred_words(t, clock, reason, Some(at)))
                 .or_else(|| screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, clock, reason, None))) {
                 <p class={Callout::INFO} role="status">{words}</p>
             }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
-                <EbayCheck t={t} id={id} check={check} compact={false} />
-            } else if let Some(screen) = screen {
+                <EbayCheck t={t} p={p} id={id} check={check} compact={false} />
+            }
+            if let Some(screen) = screen.filter(|m| m.state.is_empty() || m.kept()) {
                 <div class={Row} role="status">
                     <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
                         {t.ebay_matches_linked()} ": " {screen.linked}
@@ -1605,7 +1617,7 @@ pub fn EbayMatchesPage<'a>(
                 if screen.held && !screen.summary && !screen.can_review && !screen.needs_access {
                     <p class={Callout::INFO}>{t.ebay_matches_unverified()}</p>
                 }
-                if screen.can_review {
+                if screen.can_review && screen.confirmable() {
                     if screen.deferred.is_none() {
                         <form class={Section} method="post" action={&model} data-patch>
                             <input type="hidden" name={f.intent} value="review">
@@ -1662,7 +1674,7 @@ pub fn EbayMatchesPage<'a>(
                         </form>
                     }
                 }
-                if screen.pending > 0 && (screen.deferred.is_none() || screen.management_available) {
+                if screen.pending > 0 && screen.confirmable() && (screen.deferred.is_none() || screen.management_available) {
                     <form class={Section} method="post" action={&model} data-patch>
                         <h2 class={PartTitle {}}>{t.ebay_matches_preview()}</h2>
                         <p class={Muted}>{t.ebay_matches_protection()}</p>
@@ -1717,13 +1729,23 @@ pub fn EbayMatchesPage<'a>(
                     }
                 </div>
                 if let Some(legacy) = &screen.legacy {
-                    <EbayLegacyPanel t={t} p={p} id={id} screen={screen} legacy={legacy} adding={adding} labels={labels} />
+                    <EbayLegacyPanel
+                        t={t}
+                        p={p}
+                        clock={clock}
+                        id={id}
+                        screen={screen}
+                        legacy={legacy}
+                        unmoved={unmoved}
+                        adding={adding}
+                        labels={labels}
+                    />
                 }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
-                if !screen.held && !screen.needs_access {
+                if !screen.held && !screen.needs_access && !screen.kept() {
                     <p class={Row}><a class={primary()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
-            } else {
+            } else if screen.is_none() {
                 <div class={Callout::DANGER} role="alert">
                     <p>{reason.unwrap_or(t.ebay_matches_failed())}</p>
                 </div>
@@ -3159,15 +3181,18 @@ fn deferred_words(t: ChannelsMsg, clock: Clock, reason: &str, deferred_at: Optio
 fn EbayLegacyPanel<'a>(
     t: ChannelsMsg,
     p: Pilot,
+    clock: Clock,
     id: &'a str,
     screen: &'a crate::ebay_matches::Matches,
     legacy: &'a crate::ebay_matches::Legacy,
+    unmoved: Option<&'a crate::ebay_matches::Unmoved>,
     adding: crate::ebay_matches::Adding<'a>,
     labels: bool,
 ) -> impl Render {
     let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
     let staying = legacy.rows.iter().filter(|r| r.adopt_key.is_none()).count();
+    let preselected = |index: usize, key: &String| unmoved.map_or(index < MOST_MOVED, |unmoved| unmoved.chosen.contains(key));
     html! {
         <section class={Section}>
             <h2 class={PartTitle {}}>{t.ebay_matches_legacy_title()}</h2>
@@ -3185,6 +3210,9 @@ fn EbayLegacyPanel<'a>(
             } else if legacy.census == "deferred" {
                 <p class={Callout::WARNING}>{t.ebay_matches_legacy_deferred()}</p>
             } else if legacy.rows.is_empty() {
+                if let Some(adoption) = &screen.adoption {
+                    <MoveOutcome t={t} p={p} adoption={adoption} listed={screen.confirmable()} />
+                }
                 <p class={Muted}>{t.ebay_matches_legacy_none()}</p>
             } else {
                 <p class={Muted}>{t.ebay_matches_legacy_intro()}</p>
@@ -3197,39 +3225,33 @@ fn EbayLegacyPanel<'a>(
                     </span>
                 </div>
                 if let Some(adoption) = &screen.adoption {
-                    <div class={Callout::SUCCESS} role="status">
-                        if adoption.moved == 1 {
-                            <p>{t.ebay_matches_legacy_moved_single()}</p>
-                        } else if adoption.moved > 1 {
-                            <p>{t.ebay_matches_legacy_moved(adoption.moved)}</p>
-                        }
-                    </div>
-                    for refusal in &adoption.refused {
-                        <div class={Card}>
-                            <span class={Strong}>{refusal.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
-                            if let Some(code) = refusal.error_id {
-                                <p class={Muted}>{t.ebay_matches_legacy_refused(code)}</p>
-                            } else {
-                                <p class={Muted}>{t.ebay_matches_legacy_refused_later()}</p>
-                            }
-                        </div>
+                    <MoveOutcome t={t} p={p} adoption={adoption} listed={screen.confirmable()} />
+                }
+                if !screen.confirmable() || screen.adoption.as_ref().is_some_and(|adoption| adoption.left.is_none()) {
+                    // Nothing on this list can be confirmed before the next check.
+                } else if let Some(refused) = screen.move_refused.as_ref().filter(|_| !screen.needs_access) {
+                    // A move just refused for this says so above.
+                    if screen.deferred.is_none() || unmoved.is_none() {
+                        <p class={Callout::INFO} role="status">
+                            {crate::ebay_matches::wait_words(t, p, clock, &refused.reason, refused.at.as_deref())}
+                        </p>
                     }
                 } else if legacy.adoptable > 0 && !screen.needs_access {
                     <form class={Section} method="post" action={&model} data-patch>
                         <h3 class={SubTitle {}}>{t.ebay_matches_legacy_move_title()}</h3>
                         <p class={Muted}>{t.ebay_matches_legacy_move_intro()}</p>
+                        if legacy.adoptable > MOST_MOVED { <p class={Strong}>{t.ebay_matches_legacy_move_limit()}</p> }
                         <input type="hidden" name={f.intent} value="adopt">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
                         for (index, (row, key)) in legacy.rows.iter().filter_map(|r| r.adopt_key.as_ref().map(|k| (r, k))).enumerate() {
                             <label class={(Card, Check)}>
-                                <input type="checkbox" name={f.choices} value={key} checked={index < 25}>
+                                <input type="checkbox" name={f.choices} value={key} checked={preselected(index, key)}>
                                 <span>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <LegacyFacts t={t} row={row} />
                                 </span>
                             </label>
                         }
-                        if legacy.adoptable > 25 { <p class={Muted}>{t.ebay_matches_legacy_move_limit()}</p> }
                         <label class={Check}>
                             <input type="checkbox" name={f.confirm_move} value="yes" required={true}>
                             <span class={Strong}>{t.ebay_matches_legacy_confirm()}</span>
@@ -3260,6 +3282,7 @@ fn EbayLegacyPanel<'a>(
                                     <p class={Muted}>
                                         {match row.blocker.as_deref() {
                                             Some("quantity") if row.quantity.is_none() => t.ebay_matches_blocker_quantity(),
+                                            Some("move-open") => p.ebay_move_open(),
                                             blocker => blocker_words(t, blocker.unwrap_or_default()),
                                         }}
                                     </p>
@@ -3274,6 +3297,50 @@ fn EbayLegacyPanel<'a>(
                 }
             }
         </section>
+    }
+}
+
+/// What became of the listings the seller confirmed a move of. They are `listed` again where the page
+/// shows what eBay has after it.
+#[component(css = ChannelsPage)]
+fn MoveOutcome<'a>(t: ChannelsMsg, p: Pilot, adoption: &'a crate::ebay_matches::Adoption, listed: bool) -> impl Render {
+    let linked = listed && adoption.left.is_some();
+    let left = adoption.left.as_deref().unwrap_or_default();
+    html! {
+        if adoption.moved > 0 {
+            <div class={Callout::SUCCESS} role="status">
+                <p>
+                    {match (adoption.moved, linked) {
+                        (count, true) => p.ebay_move_moved(count).to_string(),
+                        (1, false) => t.ebay_matches_legacy_moved_single().to_owned(),
+                        (count, false) => t.ebay_matches_legacy_moved(count).to_string(),
+                    }}
+                </p>
+            </div>
+        }
+        for refusal in &adoption.refused {
+            <div class={Card}>
+                <span class={Strong}>{refusal.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                if let Some(code) = refusal.error_id {
+                    <p class={Muted}>{t.ebay_matches_legacy_refused(code)}</p>
+                } else {
+                    <p class={Muted}>{t.ebay_matches_legacy_refused_later()}</p>
+                }
+            </div>
+        }
+        for (listings, words) in [
+            (left, if linked { p.ebay_move_left() } else { p.ebay_move_left_check() }),
+            (&adoption.unclear[..], p.ebay_move_unclear()),
+        ] {
+            if !listings.is_empty() {
+                <div class={Callout::WARNING} role="status">
+                    <p>{words}</p>
+                    <ul>
+                        for listing in listings { <li>{listing.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</li> }
+                    </ul>
+                </div>
+            }
+        }
     }
 }
 

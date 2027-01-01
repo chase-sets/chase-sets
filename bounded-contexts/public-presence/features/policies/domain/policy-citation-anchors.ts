@@ -70,9 +70,9 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   { ref: `${payoutRequest}#setup-required`, token: 'if (readiness.status !== "ready") {', after: 13 },
   {
     ref: `${payoutRequest}#payout-and-fee-debits`,
-    token: "ledgerEntryId: payoutDebitLedgerEntryId(payoutId),",
-    before: 4,
-    after: 29,
+    token: "ledgerEntryId: payoutDebitLedgerEntryId(params.payoutId),",
+    before: 6,
+    after: 20,
   },
   {
     ref: `${payoutRequestTests}#setup-required`,
@@ -232,11 +232,11 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     token: 'it("publishes only reviewed field-level permissions and derives processing fees", async ()',
     after: 3,
   },
-  { ref: `${sellerAgreement}#fees-and-deductions`, token: 'id: "fees-and-deductions",', after: 24 },
+  { ref: `${sellerAgreement}#fees-and-deductions`, token: 'id: "fees-and-deductions",', after: 12 },
   {
     ref: `${termsOfService}#wallet-and-marketplace-credit`,
-    token: 'id: "cash-equivalent-and-marketplace-credit",',
-    after: 20,
+    token: 'id: "wallet-and-payouts",',
+    after: 32,
   },
   { ref: `${policyCorpus}#policy-routes`, token: "export const publicPolicyHrefsByKey = {", after: 8 },
   { ref: `${offerEconomics}#founders-fee-claim`, token: '## Claim 1a — "Founders lock 0% for 60 days"', after: 16 },
@@ -721,17 +721,17 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   },
   {
     ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#minimum-age",
-    token: "You must be at least 18 years old and able to form a binding contract to create a Chase Sets Account.",
+    token: "You must be at least 18 and old enough to make a binding contract where you live.",
   },
   {
     ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
-    token: 'id: "disclaimers-and-liability-limits",',
-    after: 8,
+    token:
+      "We do not inspect or authenticate items, unless you use an authentication service that we offer under its own terms.",
   },
   {
     ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#user-vs-user-dispute-release",
     token: 'id: "user-vs-user-dispute-release",',
-    after: 26,
+    after: 2,
   },
   {
     ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
@@ -747,5 +747,16 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-fail-closed",
     token: "A thin fail-closed wrapper",
     after: 11,
+  },
+  {
+    ref: `${policies}/agent-connector-terms.ts#publication-metadata`,
+    token: 'policyKey: "agent-connector-terms",',
+    after: 9,
+  },
+  {
+    ref: `${policies}/policy-artifact.ts#publication-readiness`,
+    token: "export function evaluatePublicPolicyPublicationReadiness(",
+    before: 20,
+    after: 58,
   },
 ];

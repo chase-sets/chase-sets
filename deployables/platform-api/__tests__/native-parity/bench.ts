@@ -152,8 +152,11 @@ export type Bench = Readonly<{
   admit: (admission?: Admission, logins?: Logins) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
-  /** Runs the context's projections to their end, on both sides, or those of another that takes part. */
-  sync: (other?: PlatformApiContextName) => Promise<void>;
+  /**
+   * Runs the context's projections to their end, on both sides, or those of another that takes part. `only` names
+   * those of it that are run.
+   */
+  sync: (other?: PlatformApiContextName, only?: readonly string[]) => Promise<void>;
   /** A request for a path of the context. */
   at: (path: string, caller: CallerName, more?: Omit<Ask, "path">) => Ask;
   close: () => Promise<void>;
@@ -330,8 +333,8 @@ export async function openBench(
         await last.close();
       },
       firstRun: () => runGroups(databases, alone, context),
-      sync: async (other) => {
-        const which = [other ?? context, other ? undefined : projections] as const;
+      sync: async (other, only) => {
+        const which = [other ?? context, only ?? (other ? undefined : projections)] as const;
         await Promise.all([alone.sync(...which), behind.sync(...which)]);
       },
       at: (path, caller, more = {}) => ({

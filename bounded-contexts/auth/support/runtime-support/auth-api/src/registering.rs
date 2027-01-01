@@ -19,7 +19,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_auth_request_actor::of_role;
 use chase_sets_event_store::{Pool, create_id};
-use chase_sets_identity_api::for_auth::{ForAuth, Keys, Named, Registered, Sort};
+use chase_sets_identity_api::for_auth::{Agreed, ForAuth, Keys, Named, Registered, Sort};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -139,6 +139,15 @@ impl Registering {
         keys.ok_or_else(|| Failed("no key signs what is agreed to".into()))
     }
 
+    /// `registrationConsentFrom`: what somebody agreed to whom another way than `POST /register` registers. Who brought
+    /// nothing agreed to nothing. What they brought counts as it is or not at all.
+    pub fn brought(&self, sent: Option<&Value>) -> Result<Result<Agreed, Answer>, Failed> {
+        match sent.filter(|sent| !sent.is_null()) {
+            None => Ok(Ok(Agreed::NOTHING)),
+            sent => Ok(self.keys()?.agreed(sent, now()?)),
+        }
+    }
+
     /// What has to be agreed to.
     pub fn consent(&self) -> Result<Answer, Failed> {
         self.keys()?.mint(now()?)
@@ -173,7 +182,7 @@ impl Registering {
             Ok(is_founder) => is_founder,
             Err(refused) => return Ok(refused),
         };
-        if !rows::all(db, HAS, &[Bind::Text(&email)]).await?.is_empty() {
+        if is_known(db, &email).await? {
             return Ok(taken());
         }
         let since = first_proof::clock(changes).await?;
@@ -246,6 +255,11 @@ impl Registering {
         changes.commits.put_first(&theirs);
         Ok(Answer::new(StatusCode::CREATED, told))
     }
+}
+
+/// Whether Auth knows who has this address, which is trimmed and in small letters.
+pub async fn is_known(db: &Pool, email: &str) -> Result<bool, Failed> {
+    Ok(!rows::all(db, HAS, &[Bind::Text(email)]).await?.is_empty())
 }
 
 /// Somebody registered this address a moment ago. Only the password they chose shows that it is the same person.
@@ -345,7 +359,7 @@ fn taken() -> Answer {
     Answer::error(StatusCode::CONFLICT, code, why)
 }
 
-fn now() -> Result<i64, Failed> {
+pub fn now() -> Result<i64, Failed> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
     let now = now.and_then(|now| i64::try_from(now.as_millis()).ok());
     now.ok_or_else(|| Failed("the clock is out of its range".into()))

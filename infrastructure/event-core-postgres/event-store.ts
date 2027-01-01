@@ -90,21 +90,26 @@ export const POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES = 7_999;
 // Keep event reads bounded to match list and poison-event page hardening.
 export const EVENT_STORE_READ_PAGE_SIZE_DEFAULT = EVENT_STORE_READ_PAGE_SIZE_MAX;
 export const EVENT_STORE_READ_PAGE_SIZE_LIMIT = EVENT_STORE_READ_PAGE_SIZE_MAX;
-// Bounds the payload portion of a full 500-event catch-up page to about 32 MiB, except for the
-// events in `LARGE_EVENT_TYPES`. Those are not bounded by the page yet: carts are still held back
-// by `checkout.session.started`, which has this limit. Before it may be larger, a page has to end
-// earlier when it holds such events.
+/**
+ * `readAllPage` takes no further event once its payloads come to this many bytes. A page is read
+ * into memory at once, and an event in `LARGE_EVENT_TYPES` can be large. The native projection
+ * runner has the same limit.
+ */
+export const EVENT_STORE_READ_PAGE_MAX_BYTES = 16 * 1024 * 1024;
 export const EVENT_STORE_MAX_PAYLOAD_BYTES = 64 * 1024;
 /** The limit of the events in `LARGE_EVENT_TYPES`. */
 export const EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES = 1024 * 1024;
 /**
- * The events that follow a checkout and grow with its lines. They keep what the buyer agreed to, so
- * one of 250 different products does not fit the usual limit. This is the only list of them; the
- * native event store reads its copy against it.
+ * The events that follow a checkout and grow with its lines, which keep what the buyer agreed to, and
+ * the one that holds the measures of all Products of a Catalog Item. One of 250 products does not fit
+ * the usual limit. This is the only list of them; the native event store reads its copy against it.
  */
 const LARGE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "catalog.catalog-item.product-measures-resolved",
+  "checkout.session.started",
   "checkout.session.fulfillment-preview-recorded",
   "checkout.session.reservations-recorded",
+  "checkout.session.orders-created",
   "ordering.order.created",
   "ordering.order.cancelled",
   "fulfillment.shipment.created",
@@ -205,6 +210,18 @@ export type PostgresEventStoreConfig = Readonly<{
   configurationEpochKey?: (streamId: string) => string | undefined;
 }>;
 
+/** `cut` is true when the page ended at its byte limit, so more events follow however few it holds. */
+export type EventStorePage = Readonly<{ events: readonly StoredEvent[]; cut: boolean }>;
+
+export interface PostgresEventPages {
+  /**
+   * `readAll` for a reader that takes many large events in turn: the page ends early, but never
+   * before its first event, at `EVENT_STORE_READ_PAGE_MAX_BYTES`. A page shorter than its limit is
+   * the last one only when `cut` is false.
+   */
+  readAllPage: (input?: ReadAllInput) => Promise<EventStorePage>;
+}
+
 export interface PostgresEventStore extends EventStore {
   /**
    * A supplied transaction must use READ COMMITTED so the page sees commits
@@ -265,7 +282,7 @@ const EVENT_COLUMNS = [
 // A payload that is not selected is never read from storage, so its size costs neither side anything.
 const EVENT_COLUMNS_WITHOUT_PAYLOAD = EVENT_COLUMNS.replace("payload,", "'{}'::jsonb AS payload,");
 
-export function createPostgresEventStore(config: PostgresEventStoreConfig): PostgresEventStore {
+export function createPostgresEventStore(config: PostgresEventStoreConfig): PostgresEventStore & PostgresEventPages {
   const pool = config.pool;
   const eventsTable = assertSqlIdentifier(config.eventsTableName ?? DEFAULT_EVENTS_TABLE);
   const streamsTable = assertSqlIdentifier(config.streamsTableName ?? DEFAULT_STREAMS_TABLE);
@@ -327,6 +344,68 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
     "payload,",
     "CASE WHEN event_type = ANY($4::text[]) THEN '{}'::jsonb ELSE payload END AS payload,",
   );
+
+  async function readGlobalPage(
+    input: ReadAllInput | undefined,
+    sql: string,
+    transaction?: PgPoolClient,
+  ): Promise<EventStorePage> {
+    const atOrBeforeGlobalPosition =
+      input?.atOrBeforeGlobalPosition === undefined ? undefined : parseGlobalPosition(input.atOrBeforeGlobalPosition);
+    const afterGlobalPosition = input?.afterGlobalPosition ?? ZERO_GLOBAL_POSITION;
+    const limit = assertEventStoreReadPageSize(input?.limit ?? EVENT_STORE_READ_PAGE_SIZE_DEFAULT);
+
+    return observeEventStoreOperation(
+      "read_all",
+      {
+        limit,
+        tenant_scope: input?.tenantId ? "tenant" : "all",
+        event_type_filter: input?.eventTypes?.length ? "filtered" : "all",
+        stream_prefix_filter: input?.streamPrefixes?.length ? "filtered" : "all",
+      },
+      async () => {
+        let safeHeadGlobalPosition: GlobalPosition;
+        try {
+          safeHeadGlobalPosition = transaction
+            ? await readTransactionalHead(transaction, eventsTable)
+            : await readGapSafeEventStoreHead(pool, eventsTable);
+        } catch (error) {
+          throw normalizeEventStoreError(error, "Failed to read the gap-safe Event Store head.");
+        }
+
+        if (
+          atOrBeforeGlobalPosition !== undefined &&
+          compareGlobalPosition(atOrBeforeGlobalPosition, safeHeadGlobalPosition) > 0
+        ) {
+          throw new Error(
+            `Event store read horizon ${atOrBeforeGlobalPosition} exceeds available global position ${safeHeadGlobalPosition}.`,
+          );
+        }
+
+        try {
+          const result = await (transaction ?? pool).query<DbEventRow & Readonly<{ found?: string | number }>>(
+            sql,
+            buildReadAllParams({
+              afterGlobalPosition,
+              atOrBeforeGlobalPosition,
+              safeHeadGlobalPosition,
+              limit,
+              tenantId: input?.tenantId,
+              eventTypes: input?.eventTypes,
+              streamPrefixes: input?.streamPrefixes,
+            }),
+          );
+
+          return {
+            events: result.rows.map(mapDbEventRow),
+            cut: Number(result.rows[0]?.found ?? 0) > result.rows.length,
+          };
+        } catch (error) {
+          throw normalizeEventStoreError(error, "Failed to read global events from Postgres event store.");
+        }
+      },
+    );
+  }
 
   const readStream = async (client: PgQueryable, input: ReadStreamInput) => {
     const fromVersion = assertPositiveInteger(input.fromVersion ?? 1, "fromVersion");
@@ -664,60 +743,10 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
 
     readStream: (input) => readStream(pool, input),
 
-    readAll: async (input?: ReadAllInput, transaction?: PgPoolClient) => {
-      const atOrBeforeGlobalPosition =
-        input?.atOrBeforeGlobalPosition === undefined ? undefined : parseGlobalPosition(input.atOrBeforeGlobalPosition);
-      const afterGlobalPosition = input?.afterGlobalPosition ?? ZERO_GLOBAL_POSITION;
-      const limit = assertEventStoreReadPageSize(input?.limit ?? EVENT_STORE_READ_PAGE_SIZE_DEFAULT);
+    readAll: async (input, transaction) =>
+      (await readGlobalPage(input, buildReadAllSql(eventsTable, input), transaction)).events,
 
-      return observeEventStoreOperation(
-        "read_all",
-        {
-          limit,
-          tenant_scope: input?.tenantId ? "tenant" : "all",
-          event_type_filter: input?.eventTypes?.length ? "filtered" : "all",
-          stream_prefix_filter: input?.streamPrefixes?.length ? "filtered" : "all",
-        },
-        async () => {
-          let safeHeadGlobalPosition: GlobalPosition;
-          try {
-            safeHeadGlobalPosition = transaction
-              ? await readTransactionalHead(transaction, eventsTable)
-              : await readGapSafeEventStoreHead(pool, eventsTable);
-          } catch (error) {
-            throw normalizeEventStoreError(error, "Failed to read the gap-safe Event Store head.");
-          }
-
-          if (
-            atOrBeforeGlobalPosition !== undefined &&
-            compareGlobalPosition(atOrBeforeGlobalPosition, safeHeadGlobalPosition) > 0
-          ) {
-            throw new Error(
-              `Event store read horizon ${atOrBeforeGlobalPosition} exceeds available global position ${safeHeadGlobalPosition}.`,
-            );
-          }
-
-          try {
-            const result = await (transaction ?? pool).query<DbEventRow>(
-              buildReadAllSql(eventsTable, input),
-              buildReadAllParams({
-                afterGlobalPosition,
-                atOrBeforeGlobalPosition,
-                safeHeadGlobalPosition,
-                limit,
-                tenantId: input?.tenantId,
-                eventTypes: input?.eventTypes,
-                streamPrefixes: input?.streamPrefixes,
-              }),
-            );
-
-            return result.rows.map(mapDbEventRow);
-          } catch (error) {
-            throw normalizeEventStoreError(error, "Failed to read global events from Postgres event store.");
-          }
-        },
-      );
-    },
+    readAllPage: (input) => readGlobalPage(input, withinPageBytes(buildReadAllSql(eventsTable, input))),
   };
 }
 
@@ -855,6 +884,26 @@ function buildReadAllSql(eventsTable: string, input: ReadAllInput | undefined): 
     WHERE ${predicates.join("\n      AND ")}
     ORDER BY events.global_position ASC
     LIMIT $${nextParam}
+  `;
+}
+
+/**
+ * The page that `sql` reads, up to and with the event that fills it, and in `found` how many events
+ * there were. The rest never leaves the database.
+ */
+function withinPageBytes(sql: string): string {
+  return `
+    SELECT *
+    FROM (
+      SELECT page.*,
+        count(*) OVER () AS found,
+        sum(octet_length(page.payload::text)) OVER (
+          ORDER BY page.global_position ASC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+        ) AS before
+      FROM (${sql}) AS page
+    ) AS sized
+    WHERE before IS NULL OR before < ${EVENT_STORE_READ_PAGE_MAX_BYTES}
+    ORDER BY global_position ASC
   `;
 }
 

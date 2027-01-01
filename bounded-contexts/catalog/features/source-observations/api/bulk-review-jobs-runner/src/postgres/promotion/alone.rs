@@ -1,12 +1,11 @@
 //! What the promotion of one observation by itself reads and keeps besides: the row of the
-//! observation, the other names it found, and the pictures of its Item.
+//! observation, and the other names it found.
 use super::{Catalog, Context, Error, Fault, Handler, ToSql, get};
 use crate::promotion::{
     aliases::{self, Alias, ITEM, Name},
     apply::alone::{self, Observation},
-    list,
     profile::Version,
-    source::Revision,
+    source::{Promotion, Revision},
 };
 use chase_sets_catalog_admin_item_runner::identity;
 use serde_json::Value;
@@ -17,14 +16,13 @@ use tokio_postgres::Row;
 pub const OBSERVATION: &str = r#"SELECT observation_id, provider_key, external_key, language_code, normalized, status,
             promoted_catalog_item_id, promoted_reference_record_id,
             to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-            source_profile_key, source_profile_version, source_mapping_fingerprint
+            source_profile_key, source_profile_version, source_mapping_fingerprint,
+            source_record_hash
      FROM catalog_source_observations
      WHERE observation_id = $1"#;
 const CONTRACT: &str = "SELECT executable_mapping_contract_json
      FROM catalog_provider_integration_profile_versions
      WHERE provider_key = $1 AND profile_key = $2 AND profile_version = $3";
-/// `findStoredProductAssetSetBySourceHash`
-const PICTURES: &str = "SELECT product_asset_sets FROM catalog_items WHERE catalog_item_id = $1";
 
 /// `listCandidatesForObservation`: what was decided about a name counts for as long as what it
 /// rests on is the same.
@@ -119,7 +117,11 @@ pub fn observation(row: &Row) -> Result<Observation, Error> {
         profile: marker(9)?,
         profile_version: marker(10)?,
         mapping_fingerprint: marker(11)?,
-        ..Revision::default()
+        hash: get(row, 12)?,
+        // No step that begins with the row asks for these.
+        run: None,
+        payload: Value::Null,
+        promotion: Promotion::default(),
     };
     Ok(Observation {
         row: row_of,
@@ -287,16 +289,5 @@ impl alone::Rows for Catalog<'_, '_> {
         let rows = self.handler.rows(CONTRACT, &binds).await?;
         let contract = rows.first().map(|row| get::<Option<Value>>(row, 0));
         Ok(contract.transpose()?.flatten().unwrap_or_default())
-    }
-
-    async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Fault> {
-        let rows = self.handler.rows(PICTURES, &[&item]).await?;
-        let sets = rows.first().map(|row| get::<Option<Value>>(row, 0));
-        let sets = serde_json::json!({ "sets": sets.transpose()?.flatten() });
-        let own = list(&sets, "sets").iter();
-        Ok(own
-            .filter(|set| set["kind"] == "product-image")
-            .cloned()
-            .collect())
     }
 }

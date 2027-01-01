@@ -787,8 +787,8 @@ describe("listing on eBay what it does not have yet", () => {
     expect(await s.runCheck()).toBe(0);
   });
 
-  it("saves the setup and leaves the check to the seller when none are left today", async () => {
-    const s = await readyShop(["alpha"], { ...unlimited, sellerChecksPerDay: 1 });
+  it("saves the setup and leaves the check to the seller when only the kept ones are left today", async () => {
+    const s = await readyShop(["alpha"], { ...unlimited, sellerChecksPerDay: 3 });
     await s.list("ready");
     await expect(s.choose(1)).resolves.toMatchObject({ selection: { setupGeneration: 2 } });
     expect(await s.checks()).toMatchObject([{ state: "complete" }]);
@@ -802,6 +802,12 @@ describe("listing on eBay what it does not have yet", () => {
          lease_id=gen_random_uuid(),due_at=now()+interval '1 minute'`,
     );
     await s.choose(1);
+    expect(await s.checks()).toMatchObject([{ state: "checking", intent: "adopt" }]);
+    // Nor between two requests of the move, when no worker holds it.
+    await s.db.query(
+      `UPDATE channels_ebay_listing_checks SET request=request||'{"moving":true}',lease_id=NULL,due_at=now()`,
+    );
+    await s.choose(2);
     expect(await s.checks()).toMatchObject([{ state: "checking", intent: "adopt" }]);
   });
 
@@ -1010,7 +1016,7 @@ describe("listing on eBay what it does not have yet", () => {
     expect(await s.sales()).toEqual([expect.objectContaining({ external_listing_id: "listing-900" })]);
   });
 
-  it("asks for a new check when the last one kept no list, and sends nothing until then", async () => {
+  it("asks for a new check once a confirmation failed, and sends nothing until then", async () => {
     const s = await readyShop(["alpha"]);
     await s.list("ready");
     const seen = await s.matches.listingMatches(s.target);
@@ -1019,7 +1025,8 @@ describe("listing on eBay what it does not have yet", () => {
       value: { intent: "review", proof: Reflect.get(seen, "proof"), choices: ["a".repeat(64)] },
     });
     expect(await s.matches.processListingCheck()).toBe(1);
-    expect(await s.matches.listingMatches(s.target)).toMatchObject({ confirmationFailed: true });
+    // The seller still sees the list, but it may be out of date.
+    expect(await s.matches.listingMatches(s.target)).toMatchObject({ confirmationFailed: true, rows: [], proof: "" });
     expect(await s.view()).toMatchObject({ needs: "matches", ready: { count: 0 } });
     await s.process();
     expect(s.ebay.published).toEqual([]);

@@ -7,7 +7,11 @@ import { t } from "@chase-sets/localization";
 import { Hono, type Context, type TypedResponse } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { isDomainError } from "@chase-sets/platform-runtime/error-handler";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { isProviderFailure, loggableProviderFailure } from "@chase-sets/platform-runtime/provider-failure";
+import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
+import { SETUP_NOT_CONFIRMED } from "./setup-confirmation";
 import { paymentWebhookErrorFromUnknown } from "./webhook-errors";
 import {
   buyerPayment,
@@ -137,10 +141,6 @@ function paymentAccess(c: Context<PaymentsApiEnv>, permission: PaymentPermission
     : { actor: access.actor, reply: null };
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("payments.features.payments.api.route.request.failed");
-}
-
 function providerWebhookFailureResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
   const classified = paymentWebhookErrorFromUnknown(error);
   const ignored =
@@ -183,6 +183,29 @@ function errorCode(error: unknown) {
 function statedRefusal(error: unknown) {
   if (!(error instanceof PaymentsDomainError)) throw error;
   return error;
+}
+
+/**
+ * Why a payment was not started, when that was refused on purpose. Another context's refusal is known by its name.
+ * A provider that failed gets our own words, because its text is not written for the caller. Any other failure is
+ * thrown on, so the shared handler logs it and its own text never reaches the caller.
+ */
+function startRefusal(error: unknown) {
+  if (isProviderFailure(error)) {
+    console.error("A payment could not be started at the provider:", loggableProviderFailure(error));
+    return {
+      code: "validation_failed",
+      message: t("payments.features.payments.api.route.payment.not.started"),
+    };
+  }
+  if (
+    error instanceof PaymentsDomainError ||
+    error instanceof DeferredPaymentNotSent ||
+    error instanceof ProviderWriteRefused ||
+    (isDomainError(error) && !isUnhandledVariant(error))
+  )
+    return { code: errorCode(error), message: error.message };
+  throw error;
 }
 
 /**
@@ -507,13 +530,17 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
           if (stale) {
             return stale;
           }
-          if (
-            errorCode(error) === "payment_start_ambiguous" ||
-            (body.confirmationTokenId != null &&
-              !(error instanceof PaymentsDomainError) &&
-              !(error instanceof DeferredPaymentNotSent) &&
-              !(error instanceof ProviderWriteRefused))
-          ) {
+          const unexpected =
+            !(error instanceof PaymentsDomainError) &&
+            !(error instanceof DeferredPaymentNotSent) &&
+            !(error instanceof ProviderWriteRefused);
+          if (errorCode(error) === "payment_start_ambiguous" || (body.confirmationTokenId != null && unexpected)) {
+            // The buyer is told only that the payment may be under way, so the cause is kept here.
+            if (unexpected)
+              console.error(
+                "Payment start failed without an answer:",
+                isProviderFailure(error) ? loggableProviderFailure(error) : error,
+              );
             return c.json(
               {
                 error: {
@@ -524,9 +551,9 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
               409,
             );
           }
-          const code = errorCode(error);
+          const { code, message } = startRefusal(error);
           return c.json(
-            { error: { code, message: errorMessage(error) } },
+            { error: { code, message } },
             code === "payment_creation_in_progress" || code === "payment_creation_rejected" ? 409 : 400,
           );
         }
@@ -700,7 +727,11 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             : null,
         });
       } catch (error) {
-        return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+        if (isProviderFailure(error)) {
+          console.error("A card setup could not be confirmed at the provider:", loggableProviderFailure(error));
+          return c.json({ error: { code: "validation_failed", message: SETUP_NOT_CONFIRMED } }, 400);
+        }
+        return c.json({ error: { code: "validation_failed", message: startRefusal(error).message } }, 400);
       }
     })
     .post(
@@ -881,9 +912,9 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
           if (stale) {
             return stale;
           }
-          const code = errorCode(error);
+          const { code, message } = startRefusal(error);
           return c.json(
-            { error: { code, message: errorMessage(error) } },
+            { error: { code, message } },
             code === "payment_creation_in_progress" || code === "payment_creation_rejected" ? 409 : 400,
           );
         }

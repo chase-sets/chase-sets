@@ -1,9 +1,23 @@
 import type { Bench } from "./bench";
 import { accounts, type CallerName } from "./callers";
-import type { Answer, Ask } from "./compare";
+import type { Ask } from "./compare";
 import { attempt, context, hash, published, started, tell } from "./payments-methods";
-import { atStripe, detached, does, own, removing, same, saved, setups, unanswered } from "./payments-saved";
+import {
+  align,
+  atStripe,
+  detached,
+  does,
+  own,
+  removing,
+  same,
+  saved,
+  setups,
+  unanswered,
+  unconfirmed,
+  withStatus,
+} from "./payments-saved";
 import { add, everywhere, on } from "./payments-webhook";
+import { stripeOf } from "./settlement-stripe";
 import { keys, type Reply } from "./stripe";
 import { ago, day } from "./times";
 
@@ -198,6 +212,9 @@ async function histories(bench: Bench) {
   }
 }
 
+const notConfirmed =
+  "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.";
+
 /** What came of a setup is asked by either of its names, and the method it saved is stored with its consent. */
 export async function endings(bench: Bench) {
   const { compare } = bench;
@@ -279,17 +296,18 @@ export async function endings(bench: Bench) {
   await whole("a session", 200, session, all, "cs_parity_setup");
   await whole("a session by our name", 200, session, all, `scs_parity_${session}`);
 
-  // The TypeScript API tells what failed in its own words.
-  const code = ({ text }: Pick<Answer, "text">) =>
-    (JSON.parse(text) as Readonly<{ error: { code: string } }>).error.code;
-  const fails = async (name: string, one: number, replies: readonly Reply[]) => {
-    await does(bench, name, 400, ending(bench, `seti_made_${one}`), replies, { told: code });
+  const fails = async (name: string, one: number, replies: readonly Reply[], isKnown: boolean) => {
+    await align(bench);
+    stripeOf(bench).answers(replies);
+    await unconfirmed(bench, name, ending(bench, `seti_made_${one}`), isKnown, notConfirmed);
+    compare.note(name, stripeOf(bench).difference(replies.length, { twins: compare.twins }));
+    await same(bench, name);
     await whole(`${name}, asked again`, 200, one, [succeeded(one), atStripe(one)]);
   };
   for (const [name, reply] of unanswered) {
-    await fails(`${name} to what came of a setup`, await make(), [reply]);
+    await fails(`${name} to what came of a setup`, await make(), [reply], withStatus.has(name));
     const one = await make();
-    await fails(`${name} to its method`, one, [succeeded(one), reply]);
+    await fails(`${name} to its method`, one, [succeeded(one), reply], withStatus.has(name));
   }
 
   const revoked = async (grant: string) => {

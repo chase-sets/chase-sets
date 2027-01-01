@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
@@ -15,11 +16,22 @@ import {
   type CatalogItemCommand,
   type CatalogItemEvent,
 } from "../../catalog-items/domain/domain";
-import { loadCatalogItemPromotionProfile } from "../api/source-observation-promotion-execution";
+import {
+  loadCatalogItemPromotionProfile,
+  requireSourceObservationMappingContract,
+} from "../api/source-observation-promotion-execution";
 import { guardPromotionMaterial } from "../api/promotion/promotion-material-guards";
-import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
+import { normalizeCatalogProviderSourceObservation } from "../api/promotion/provider-source-observation-normalizer";
+import {
+  promotionTargetBindingStream,
+  sourceObservationTargetId,
+  type PromotionTargetKey,
+} from "../api/promotion/promotion-target-identity";
+import { sourceObservationStreamId } from "../api/source-observation-stream-identity";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
+import { earlierSourceObservations } from "./stepwise-promotion-session";
+import scryfallCard from "../api/__fixtures__/scryfall-card-print/normal.json";
 import tcgdexCard from "../api/__fixtures__/tcgdex/normal.json";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -30,7 +42,7 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 describeDb("promotion target exclusion through real Catalog services", () => {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
-  const { record, retainedPlan, itemCreations, acquire } = usePromotionTargetExclusionFixture(
+  const { record, retainedPlan, itemCreations, acquire, reserve } = usePromotionTargetExclusionFixture(
     (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "promotion_target_exclusion", prepare),
     (fresh) => {
       ({ pool, services } = fresh);
@@ -122,21 +134,25 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     }
   }
 
-  // The target is bound, then the plan, then every Item event commits at once.
+  // The keys and every Item event commit at once. Earlier releases bound the keys first, and the plan next.
   it.each([
-    { commit: 1, crash: "after", applied: false },
-    { commit: 2, crash: "after", applied: false },
-    { commit: 3, crash: "before", applied: false },
-    { commit: 3, crash: "after", applied: true },
-  ])("resumes a real guarded promotion that stops $crash commit $commit", async ({ commit, crash, applied }) => {
+    { release: "this", commit: 1, crash: "before", applied: false },
+    { release: "this", commit: 1, crash: "after", applied: true },
+    { release: "an earlier", commit: 1, crash: "after", applied: false },
+    { release: "an earlier", commit: 2, crash: "after", applied: false },
+    { release: "an earlier", commit: 3, crash: "before", applied: false },
+    { release: "an earlier", commit: 3, crash: "after", applied: true },
+  ])("resumes a promotion of $release release that stops $crash commit $commit", async (stopsAt) => {
+    const { release, commit, crash, applied } = stopsAt;
+    const promotions = release === "this" ? services.sourceObservations : earlierSourceObservations(pool, services);
     const retained = await retainedPlan("crash-A");
     const planned = contentOf(decidedBatches(retained.plan.commands).flat());
     expect(retained.plan.commands).toHaveLength(15);
     const stop = stopPromotion(crash, commit);
     try {
-      await expect(
-        services.sourceObservations.promoteObservation({ observationId: "crash-A", context }),
-      ).rejects.toThrow("synthetic-promotion-crash");
+      await expect(promotions.promoteObservation({ observationId: "crash-A", context })).rejects.toThrow(
+        "synthetic-promotion-crash",
+      );
     } finally {
       stop.restore();
     }
@@ -239,6 +255,51 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     expect(await itemCreations()).toHaveLength(1);
   });
 
+  it("stores nothing of a card that loses a key to another one, and refreshes the winner's Item on a retry", async () => {
+    const retained = await retainedPlan("race-loser");
+    await record("race-winner");
+    const product = { level: "item", providerKey: "tcgplayer", externalKey: "product:synthetic-493958" } as const;
+    const bindings = async (key: PromotionTargetKey) =>
+      (
+        await readCompleteStream(createPostgresEventStore({ pool }), { streamId: promotionTargetBindingStream(key) })
+      ).map(({ payload }) => payload.targetId);
+    const loser = await boundSession("race-loser", retained);
+    expect(await bindings(product)).toEqual([]);
+
+    const { catalogItemId } = await promote("race-winner");
+    await expect(loser.applyPlan(retained.plan, context)).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(await itemHistory(retained.targetId)).toEqual([]);
+
+    await expect(promote("race-loser")).resolves.toMatchObject({ catalogItemId });
+    expect(await itemCreations()).toHaveLength(1);
+    for (const key of [
+      product,
+      { level: "member", observationId: "race-winner" },
+      { level: "member", observationId: "race-loser" },
+    ] as const)
+      expect(await bindings(key)).toEqual([catalogItemId]);
+  });
+
+  it("binds a key a repair is the first to bring in the append that changes the Item", async () => {
+    const retained = await retainedPlan("repair-A");
+    await promote("repair-A");
+    const baseline = await itemHistory(retained.targetId);
+    const key = { level: "product", providerKey: "synthetic", externalKey: "first-seen-by-a-repair" } as const;
+    const binding = () =>
+      readCompleteStream(createPostgresEventStore({ pool }), { streamId: promotionTargetBindingStream(key) });
+    const session = await acquire(retained.targetId, [{ level: "member", observationId: "repair-A" }, key]);
+    expect(await binding()).toEqual([]);
+
+    await session.append({
+      streamId: `catalog.item-${retained.targetId}`,
+      expectedVersion: baseline.length,
+      context,
+      events: [{ eventType: "catalog.catalog-item.tags-set", payload: { tags: ["repaired"] } }],
+    });
+    expect(await binding()).toMatchObject([{ payload: { targetId: retained.targetId, generation: 1 } }]);
+    expect(await itemHistory(retained.targetId)).toHaveLength(baseline.length + 1);
+  });
+
   describe("a retry after a release that names a picture's sizes otherwise", () => {
     const { files, storage, serve, otherNames } = usePromotionPictures();
     const id = "names-A";
@@ -269,12 +330,14 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       );
     }
 
-    /** Promotes with the other names and stops after a commit: 2 binds the plan, 3 writes the Item. */
+    /** An earlier release promotes with the other names and stops after a commit: 2 binds the plan, 3 writes the Item. */
     async function stoppedWithOtherNames(commit: number) {
       const namesOfNow = otherNames();
       const stop = stopPromotion("after", commit);
       files.clear();
-      await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+      await expect(
+        earlierSourceObservations(pool, services, storage).promoteObservation({ observationId: id, context }),
+      ).rejects.toThrow("synthetic-promotion-crash");
       stop.restore();
       namesOfNow();
       expect(stop.commits()).toBe(commit);
@@ -408,6 +471,100 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     });
   });
 
+  describe("a card reapplied before its Item's row has caught up", () => {
+    const { files, storage, serve } = usePromotionPictures();
+    const withPictures = () => createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations;
+    const projectObservations = () =>
+      drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+
+    async function promotedCard() {
+      const version = (await services.providerIntegrationProfiles.listProfileVersions("scryfall")).find(
+        ({ profileKey, profileVersion }) =>
+          profileKey === "mtg-card-print-reference-data" && profileVersion === "2026.06.19",
+      );
+      const { observation } = normalizeCatalogProviderSourceObservation({
+        contract: requireSourceObservationMappingContract(version!),
+        payload: { ...scryfallCard, card: { ...scryfallCard.card, rarity: "uncommon" } },
+        observedAt: "2026-10-27T00:00:00.000Z",
+      });
+      const { observationId } = observation!;
+      await services.sourceObservations.commandHandler({
+        streamId: sourceObservationStreamId(observationId),
+        command: { type: "RecordSourceObservation", ...observation! },
+        context,
+      });
+      await projectObservations();
+      const { catalogItemId } = await withPictures().promoteObservation({ observationId, context });
+      await projectObservations();
+      return { observationId, catalogItemId: catalogItemId! };
+    }
+
+    /** Unlike another promotion, this says when it failed. */
+    async function reapply(observationId: string) {
+      const { outcomes } = await withPictures().reapplyObservations({
+        observationIds: [observationId],
+        reapplyProfileMode: "original-source-profile",
+        context,
+      });
+      expect(outcomes).toEqual([expect.objectContaining({ status: "reapplied", reason: null })]);
+      await projectObservations();
+    }
+
+    async function shownPicture(catalogItemId: string) {
+      const given = (await itemHistory(catalogItemId)).filter(
+        ({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set",
+      );
+      return (given.at(-1)!.payload as { productAssetSets: ProductAssetSet[] }).productAssetSets[0]!;
+    }
+
+    async function rowNamesSource(catalogItemId: string, sourceHash: string) {
+      const { rows } = await pool.query<{ sets: string | null }>(
+        "SELECT product_asset_sets::text AS sets FROM catalog_items WHERE catalog_item_id = $1",
+        [catalogItemId],
+      );
+      return rows.some(({ sets }) => sets?.includes(sourceHash));
+    }
+
+    it("keeps a picture whose source a later release stored as it was received", async () => {
+      await serve("#884422");
+      const { observationId, catalogItemId } = await promotedCard();
+      const received = new Uint8Array(await (await fetch("https://synthetic.invalid")).arrayBuffer());
+      const asReceived = {
+        ...(await shownPicture(catalogItemId)),
+        sourceHash: createHash("sha256").update(received).digest("hex"),
+      };
+      await services.items.commandHandler({
+        streamId: `catalog.item-${catalogItemId}`,
+        command: { type: "SetCatalogItemProductAssetSets", productAssetSets: [asReceived] },
+        context,
+      });
+      expect(await rowNamesSource(catalogItemId, asReceived.sourceHash)).toBe(false);
+
+      files.clear();
+      await reapply(observationId);
+
+      expect([...files]).toEqual([]);
+      expect(await shownPicture(catalogItemId)).toEqual(asReceived);
+    });
+
+    it("keeps a picture whose source was encoded", async () => {
+      await serve("#884422");
+      const { observationId, catalogItemId } = await promotedCard();
+      const first = await shownPicture(catalogItemId);
+      await serve("#224488");
+      await reapply(observationId);
+      const second = await shownPicture(catalogItemId);
+      expect(second.sourceHash).not.toBe(first.sourceHash);
+      expect(await rowNamesSource(catalogItemId, second.sourceHash)).toBe(false);
+
+      files.clear();
+      await reapply(observationId);
+
+      expect([...files]).toEqual([]);
+      expect(await shownPicture(catalogItemId)).toEqual(second);
+    });
+  });
+
   describe("a refresh whose picture is refused", () => {
     const { storage, serve } = usePromotionPictures();
     const id = "refused-A";
@@ -517,11 +674,16 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       await record(id, undefined, { ...revised("second"), sourceImageUrls });
       vi.mocked(fetch).mockClear();
 
-      // Nothing finishes it, as for any record that changed at this point, and nothing is written.
-      for (let attempt = 0; attempt < 2; attempt++)
-        await expect(promoteCard()).rejects.toThrow("promotion-target-partial-command-or-unrelated-suffix");
-      expect(await itemHistory(targetId)).toEqual(written);
-      expect(await status()).toEqual([{ status: "observed" }]);
+      // The Item is there, so what its record says now refreshes it. That takes the refused address away.
+      await promoteCard();
+      const since = (await itemHistory(targetId)).slice(written.length);
+      expect(since.filter(isPicture).map(({ payload }) => payload)).toEqual([
+        { imageUrls: [] },
+        { productAssetSets: [] },
+      ]);
+      expect(await item()).toMatchObject({ imageUrls: [], productAssetSets: [] });
+      expect(JSON.stringify((await item()).fieldValues)).toContain("second");
+      expect(await status()).toEqual([{ status: "promoted" }]);
       expect(fetch).not.toHaveBeenCalled();
     });
 
@@ -650,7 +812,9 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       const baseline = (await itemHistory(targetId)).length;
       await recordCard("second", { sourceImageUrls: [] });
       const stop = stopPromotion("after", 2);
-      await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+      await expect(
+        earlierSourceObservations(pool, services, storage).promoteObservation({ observationId: id, context }),
+      ).rejects.toThrow("synthetic-promotion-crash");
       stop.restore();
       const session = await acquire(targetId, [{ level: "member", observationId: id }]);
       const { batches } = [...session.evidence.bindings.values()].find((binding) => binding?.execution)!.execution!;
@@ -677,7 +841,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       { level: "member", observationId: "legacy-A" },
       { level: "member", observationId: "legacy-B" },
     ] as const;
-    const session = await acquire("cat_candidate_legacy", keys);
+    const session = await reserve("cat_candidate_legacy", keys);
     expect(session.evidence.keys.has(JSON.stringify(["item", "tcgplayer", "product:synthetic-493958"]))).toBe(true);
     await expect(acquire("cat_candidate_other", [...keys].reverse())).rejects.toThrow(
       "promotion-target-bound-elsewhere",

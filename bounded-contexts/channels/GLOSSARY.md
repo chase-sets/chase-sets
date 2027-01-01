@@ -674,8 +674,10 @@ one item with a custom label, not on hold) into Inventory API objects without
 relisting it. Chase Sets offers a move only when the listing names exact Catalog
 stock in the listed quantity, condition and grade and no other live eBay listing carries the
 same custom label, eBay product or copy. The scan records moved listing IDs so their offers can link
-despite the location eBay created for the move. A move whose outcome is
-uncertain is never repeated automatically; the next check shows what moved.
+despite the location eBay created for the move. A confirmation covers up to 50 listings, which go to
+eBay five at a time in the background, and every answer is kept as it comes. A listing whose outcome is
+uncertain is never asked for again automatically. The same check reads eBay up to three more times at the
+end: one that the Inventory API has by then did move, and any other stays open until a later check.
 
 ## eBay Sale Link
 

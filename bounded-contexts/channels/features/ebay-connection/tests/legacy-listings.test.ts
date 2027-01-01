@@ -4,7 +4,7 @@ import {
   activeListingsQuery,
   discoverLegacyListings,
   listingSearchUrl,
-  migrateEbayListings,
+  requestEbayMove,
   migrateUrl,
   postEbayJson,
   type EbayPost,
@@ -13,6 +13,7 @@ import { EbayAnswerRefused } from "../api/provider-answers";
 import {
   censusDeferral,
   censusLimits,
+  checksKept,
   type EbayLegacyListing,
   type LegacyCensus,
   type LegacyProgress,
@@ -501,7 +502,7 @@ describe("listing census of listings made outside the Inventory API", () => {
 });
 
 describe("the listing census budget", () => {
-  const usage = { sinceScanSeconds: null, sellerChecks: 0, appCalls: 0 };
+  const usage = { sinceScanSeconds: null, sellerChecks: 0, sellerCalls: 0, appCalls: 0 };
   it("stays well under eBay's daily Listing API limit and spaces each seller's scans", () => {
     expect(censusLimits.appCallsPerDay).toBeLessThanOrEqual(2500);
     expect(censusLimits.callsPerCheck * 3).toBeLessThan(censusLimits.appCallsPerDay);
@@ -512,9 +513,36 @@ describe("the listing census budget", () => {
     expect(
       censusDeferral({ ...usage, appCalls: censusLimits.appCallsPerDay - censusLimits.callsPerCheck + 1 }, "review"),
     ).toBe("app-daily");
-    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay - 1 }, "manage")).toBeNull();
-    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay - 1 }, "adopt")).toBeNull();
-    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay }, "adopt")).toBe("seller-daily");
+    // Every seller has the day's number of checks, however many calls they take.
+    const long = { ...usage, sellerCalls: 24 * 31 };
+    expect(censusDeferral({ ...long, sellerChecks: 23 }, "manage")).toBeNull();
+    expect(censusDeferral({ ...long, sellerChecks: 24 }, "manage")).toBe("seller-daily");
+    expect(censusDeferral({ ...long, sellerChecks: 23 }, "adopt", censusLimits, 1)).toBe("seller-daily");
+    // There are four times as many while they took fewer than ten calls for each of that number.
+    expect(censusDeferral({ ...usage, sellerCalls: 239, sellerChecks: 95 }, "manage")).toBeNull();
+    expect(censusDeferral({ ...usage, sellerCalls: 239, sellerChecks: 96 }, "manage")).toBe("seller-daily");
+    expect(censusDeferral({ ...usage, sellerCalls: 240, sellerChecks: 24 }, "manage")).toBe("seller-daily");
+    expect((["scan", "review", "adopt", "manage"] as const).map(checksKept)).toEqual([2, 2, 1, 0]);
+  });
+  it("leaves room for a move and for managing after every check it starts, whatever each of them costs", () => {
+    const allowed = (intent: "scan" | "adopt" | "manage", sellerChecks: number, sellerCalls: number) =>
+      censusDeferral({ ...usage, sellerChecks, sellerCalls }, intent, censusLimits, checksKept(intent)) === null;
+    const most = censusLimits.callsPerCheck;
+    for (let cost = 0; cost <= most; cost++) {
+      let checks = 0;
+      for (; allowed("scan", checks, checks * cost); checks++)
+        for (const last of [cost, most]) {
+          const calls = checks * cost + last;
+          expect([
+            cost,
+            checks,
+            allowed("adopt", checks + 1, calls),
+            allowed("manage", checks + 2, calls + last),
+          ]).toEqual([cost, checks, true, true]);
+        }
+      // The day's number is there at any cost.
+      expect(checks).toBeGreaterThanOrEqual(22);
+    }
     expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "scan")).toBe("seller-cooldown");
     // A confirmation follows the seller's own preview, so only scans are spaced.
     expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "adopt")).toBeNull();
@@ -535,57 +563,75 @@ describe("moving a listing into the Inventory API", () => {
     errors: [{ errorId: 25002, message: "Business policies are required" }],
     inventoryItems: [{ sku: "item-" + listingId }],
   });
-  const ids = ["1", "2", "3", "4", "5", "6", "7"];
+  const ask = (post: EbayPost, ids: readonly string[]) => requestEbayMove(post, grant("t"), ids, signal());
+  const answered = { moved: [], refused: [], unclear: [], limited: false };
 
-  it("sends at most five listings per request to the fixed address and reports each outcome", async () => {
+  it("names the listings in one request to the fixed address and reports each outcome", async () => {
+    const ids = ["1", "2", "3", "4", "5"];
     const post = poster([
       { status: 207, body: { responses: [moved("1"), refused("2"), moved("3"), moved("4"), moved("5")] } },
-      { status: 200, body: { responses: [moved("6"), moved("7")] } },
     ]);
-    expect(await migrateEbayListings(post, grant("token"), ids, signal())).toEqual({
-      moved: ["1", "3", "4", "5", "6", "7"],
+    expect(await ask(post, ids)).toEqual({
+      ...answered,
+      moved: ["1", "3", "4", "5"],
       refused: [{ listingId: "2", errorId: 25002 }],
     });
     expect(post.mock.calls.map(([url, , body]) => [url, body])).toEqual([
-      [migrateUrl(grant()), { requests: ids.slice(0, 5).map((listingId) => ({ listingId })) }],
-      [migrateUrl(grant()), { requests: [{ listingId: "6" }, { listingId: "7" }] }],
+      [migrateUrl(grant()), { requests: ids.map((listingId) => ({ listingId })) }],
     ]);
   });
 
-  it("treats a refused request as nothing moved and anything uncertain as never to be repeated", async () => {
-    expect(
-      await migrateEbayListings(
-        poster([{ status: 400, body: { errors: [{ errorId: 25001 }] } }]),
-        grant(),
-        ["1", "2"],
-        signal(),
-      ),
-    ).toEqual({
-      moved: [],
+  it("treats a refused request as nothing moved, and a limited one as not asked", async () => {
+    expect(await ask(poster([{ status: 400, body: { errors: [{ errorId: 25001 }] } }]), ["1", "2"])).toEqual({
+      ...answered,
       refused: [
         { listingId: "1", errorId: 25001 },
         { listingId: "2", errorId: 25001 },
       ],
     });
-    expect(await migrateEbayListings(poster([{ status: 429, body: {} }]), grant("t"), ids, signal())).toEqual({
-      moved: [],
-      refused: ids.map((listingId) => ({ listingId, errorId: null })),
-    });
-    for (const answer of [
-      { status: 500, body: {} },
-      { status: 200, body: { responses: [moved("1")] } },
-      { status: 200, body: { responses: [moved("1"), moved("1")] } },
-      { status: 200, body: { responses: [moved("1"), { ...moved("9") }] } },
-      { status: 200, body: { responses: [moved("1"), { ...moved("2"), inventoryItems: [{ sku: "x" }] }] } },
-      { status: 207, body: { responses: [moved("1"), { listingId: "2", statusCode: 500 }] } },
-    ])
-      await expect(migrateEbayListings(poster([answer]), grant("t"), ["1", "2"], signal())).rejects.toThrow(
-        "adoption-uncertain",
-      );
+    expect(await ask(poster([{ status: 429, body: {} }]), ["1", "2"])).toEqual({ ...answered, limited: true });
+  });
+
+  it.each(["", "slow down", '{"errors":['])("stops at eBay's request limit when its body is %j", async (body) => {
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 429 }));
+    try {
+      expect(await ask(postEbayJson, ["1", "2"])).toEqual({ ...answered, limited: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps what an unclear answer does say, and leaves only the other listings open", async () => {
+    for (const [answer, outcome] of [
+      [{ status: 500, body: {} }, { unclear: ["1", "2"] }],
+      [
+        { status: 200, body: { responses: [moved("1")] } },
+        { moved: ["1"], unclear: ["2"] },
+      ],
+      // Answered twice, so neither answer counts.
+      [{ status: 200, body: { responses: [moved("1"), refused("1")] } }, { unclear: ["1", "2"] }],
+      [
+        { status: 200, body: { responses: [moved("1"), moved("9")] } },
+        { moved: ["1"], unclear: ["2"] },
+      ],
+      [
+        { status: 200, body: { responses: [moved("1"), { ...moved("2"), inventoryItems: [{ sku: "x" }] }] } },
+        { moved: ["1"], unclear: ["2"] },
+      ],
+      [
+        { status: 207, body: { responses: [refused("1"), { listingId: "2", statusCode: 500 }] } },
+        { refused: [{ listingId: "1", errorId: 25002 }], unclear: ["2"] },
+      ],
+      [
+        { status: 200, body: { responses: ["1", moved("2")] } },
+        { moved: ["2"], unclear: ["1"] },
+      ],
+    ] as const)
+      expect(await ask(poster([answer]), ["1", "2"])).toEqual({ ...answered, ...outcome });
     const failing = vi.fn<EbayPost>(async () => {
       throw new Error("socket closed");
     });
-    await expect(migrateEbayListings(failing, grant("t"), ["1"], signal())).rejects.toThrow("adoption-uncertain");
+    expect(await ask(failing, ["1"])).toEqual({ ...answered, unclear: ["1"] });
     expect(failing).toHaveBeenCalledOnce();
   });
 
@@ -600,29 +646,21 @@ describe("moving a listing into the Inventory API", () => {
       [200, unnamed],
       [200, { ...moved("1"), listingId: 1, inventoryItems: [{ sku: "item-1", offerId: 900 }] }],
     ] as const)
-      expect(
-        await migrateEbayListings(poster([{ status, body: { responses: [row] } }]), grant("t"), ["1"], signal()),
-      ).toEqual({ moved: ["1"], refused: [] });
+      expect(await ask(poster([{ status, body: { responses: [row] } }]), ["1"])).toEqual({ ...answered, moved: ["1"] });
     // Without its number, an answer about two listings names neither.
-    await expect(
-      migrateEbayListings(
-        poster([{ status: 200, body: { responses: [unnamed, moved("2")] } }]),
-        grant("t"),
-        ["1", "2"],
-        signal(),
-      ),
-    ).rejects.toThrow("adoption-uncertain");
+    expect(await ask(poster([{ status: 200, body: { responses: [unnamed, moved("2")] } }]), ["1", "2"])).toEqual({
+      ...answered,
+      moved: ["2"],
+      unclear: ["1"],
+    });
   });
 
   it("reads each listing's own answer from a refused request that carries them", async () => {
-    expect(
-      await migrateEbayListings(
-        poster([{ status: 400, body: { responses: [refused("1"), moved("2")] } }]),
-        grant("t"),
-        ["1", "2"],
-        signal(),
-      ),
-    ).toEqual({ moved: ["2"], refused: [{ listingId: "1", errorId: 25002 }] });
+    expect(await ask(poster([{ status: 400, body: { responses: [refused("1"), moved("2")] } }]), ["1", "2"])).toEqual({
+      ...answered,
+      moved: ["2"],
+      refused: [{ listingId: "1", errorId: 25002 }],
+    });
   });
 
   it("says which part of an unclear move answer stopped it, never a value", async () => {
@@ -661,7 +699,7 @@ describe("moving a listing into the Inventory API", () => {
         [failure(new TypeError("fetch failed for SECRET")), { part: "request", reason: "TypeError" }],
       ] as const) {
         warn.mockClear();
-        await expect(migrateEbayListings(post, grant("t"), ["1"], signal())).rejects.toThrow("adoption-uncertain");
+        expect(await ask(post, ["1"])).toEqual({ ...answered, unclear: ["1"] });
         expect(warn.mock.calls).toEqual([
           ["[channels] a move to eBay's Inventory API could not be confirmed", expect.objectContaining(says)],
         ]);
@@ -673,7 +711,7 @@ describe("moving a listing into the Inventory API", () => {
   });
 });
 
-const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 2, writable: true };
+const scope = { connectionId: "conn", bindingId: "seller", setupGeneration: 2, writable: true };
 const offer: EbayOffer = {
   listingId: "123",
   offerId: "900",
@@ -1007,7 +1045,7 @@ describe("matching listings made outside the Inventory API", () => {
       { intent: "adopt", proof, choices: [proof] },
       { intent: "adopt", proof, choices: [], confirm: true },
       { intent: "adopt", proof, choices: [proof, proof], confirm: true },
-      { intent: "adopt", proof, choices: Array.from({ length: 26 }, (_, i) => sha(String(i))), confirm: true },
+      { intent: "adopt", proof, choices: Array.from({ length: 51 }, (_, i) => sha(String(i))), confirm: true },
       { intent: "adopt", proof, choices: [proof], confirm: "yes" },
       { intent: "adopt", proof, choices: [proof], confirm: true, extra: 1 },
       { intent: "review", proof, choices: [], confirm: true },

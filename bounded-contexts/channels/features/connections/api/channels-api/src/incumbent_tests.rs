@@ -3,8 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, answers, attention, closing, configuration, connections, coverage, differences, drift,
-    earnings, ebay, history, holds, inbound, manual, operations, publication, sale_changes, sales,
+    CONTEXT, answers, attention, closing, configuration, connections, connector, coverage,
+    differences, drift, earnings, ebay, history, holds, inbound, manual, operations, publication,
+    sale_changes, sales,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -90,6 +91,7 @@ const LIVE_EXPORT: &str = include_str!("../../../../outbound-sync/domain/live-ex
 const ORDER_PULL: &str = include_str!("../../../../outbound-sync/domain/order-pull-codec.ts");
 const CONNECTOR_ROUTES: &str = include_str!("../../../../connector-feed/api/routes.ts");
 const EARNINGS_ROUTES: &str = include_str!("../../../../sale-earnings/api/route.ts");
+const EARNINGS_AGENTS: &str = include_str!("../../../../sale-earnings/api/mcp.ts");
 const EARNINGS: &str = include_str!("../../../../sale-earnings/api/runtime.ts");
 const SOLD: &str = include_str!("../../../../sale-earnings/read-model/sales.ts");
 const EARNED: &str = include_str!("../../../../sale-earnings/domain/earnings.ts");
@@ -155,7 +157,7 @@ const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
-fn part(source: &str, from: &str, to: &str) -> String {
+pub fn part(source: &str, from: &str, to: &str) -> String {
     let source = source.replace('\r', "");
     assert_eq!(source.matches(from).count(), 1, "{from}");
     let (_, rest) = source.split_once(from).unwrap();
@@ -167,7 +169,7 @@ fn part(source: &str, from: &str, to: &str) -> String {
 }
 
 /// FNV-1a.
-fn hash(text: &str) -> u64 {
+pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
@@ -176,6 +178,12 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            EARNINGS_AGENTS,
+            "export function createSaleEarningsMcpHandlers(",
+            "",
+            0x8d0d_2891_7dc7_2340,
+        ),
         (
             API,
             "app.use(\"*\", async (c, next) => {",
@@ -2370,8 +2378,7 @@ const BASE: &str = "/api/channels";
 
 /// What tells how a connection to eBay stands, uses a credential, takes part in signing in, or
 /// writes. README.md says which is which.
-const LEFT: [&str; 10] = [
-    "/api/channels/connections/{id}/connector-pairing",
+const LEFT: [&str; 9] = [
     "/api/channels/ebay/connections/{id}",
     "/api/channels/ebay/connections/{id}/listing-labels",
     "/api/channels/ebay/connections/{id}/listing-matches",
@@ -2468,7 +2475,11 @@ fn every_read_is_here_or_left_on_purpose() {
         let is_taken = rules.iter().any(|rule| takes(rule.path, left));
         assert_eq!(is_taken, relayed.contains(&left), "{left}");
     }
-    let read = rules.iter().filter(|rule| rule.method == Method::GET);
+    // Another mount of this crate answers for the seller's extension.
+    let paired = connector::CONTEXT.mount.rules.iter();
+    let paired = paired.filter(|rule| rule.path.starts_with(BASE));
+    let read = rules.iter().chain(paired);
+    let read = read.filter(|rule| rule.method == Method::GET);
     let mut here: Vec<&str> = read.map(|rule| rule.path).chain(LEFT).collect();
     here.sort_unstable();
     assert_eq!(here, offered);

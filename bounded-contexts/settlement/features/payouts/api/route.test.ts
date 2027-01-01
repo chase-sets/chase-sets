@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
+import { SettlementDomainError } from "../../../support/runtime-support/common";
+import { PayoutRequestUnconfirmedError } from "./payout-primitives";
 import { createMoneyMovementWebhookRoutes, createPayoutRoutes } from "./route";
 import { toPayoutReconciliationJobStatus, type PayoutReconciliationJob, type PayoutServices } from "./runtime";
 import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
@@ -232,7 +234,7 @@ describe("settlement payout routes", () => {
   it("tells a request inside the waiting time when it can be made", async () => {
     const message = "Your payout destination changed recently. You can request a payout once the waiting period ends.";
     const requestPayout = vi.fn(async () => {
-      throw new Error(message);
+      throw new SettlementDomainError(message);
     });
     const app = createAuthenticatedApp({ requestPayout }, ["payouts.request"]);
 
@@ -244,6 +246,43 @@ describe("settlement payout routes", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: { code: "step_up_required", message } });
+  });
+
+  it.each([
+    [
+      "with a key",
+      { "Idempotency-Key": "one-payout" },
+      " If you send this request again, use the same idempotency key.",
+    ],
+    ["without one", {}, ""],
+  ])("does not refuse a request whose outcome it cannot tell, %s", async (_name, headers, next) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const error of [
+      new PayoutRequestUnconfirmedError(new Error("synthetic-secret")),
+      Object.assign(new Error("synthetic-secret"), { code: "08006" }),
+      Object.assign(new Error("synthetic-secret"), { code: "concurrency_conflict" }),
+      new Error("synthetic-secret"),
+    ]) {
+      const requestPayout = vi.fn(async () => Promise.reject(error));
+      const app = createAuthenticatedApp({ requestPayout }, ["payouts.request"]);
+
+      const response = await app.request("/payouts", {
+        method: "POST",
+        body: JSON.stringify({ amount: "12.50" }),
+        headers: { "Content-Type": "application/json", ...headers },
+      });
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "payout_request_unconfirmed",
+          message: `We couldn't confirm your payout request, but it may have gone through. A new payout can take a few minutes to show. Check your payouts before you request another, or contact support.${next}`,
+        },
+      });
+    }
+    expect(logged).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("synthetic-secret");
+    logged.mockRestore();
   });
 
   it("returns a support-safe payout snapshot when provider submission fails", async () => {
@@ -445,6 +484,16 @@ describe("settlement payout routes", () => {
       payoutId: "pyo_test",
       accountId: "acc_seller",
     });
+  });
+
+  it("says a payout is not there only when it was looked for", async () => {
+    const missing = vi.fn(async () => Promise.reject(new SettlementDomainError("Payout was not found.")));
+    const unread = vi.fn(async () => Promise.reject(Object.assign(new Error("synthetic-secret"), { code: "08006" })));
+    const ask = (getPayoutMoneyTimeline: typeof missing) =>
+      createAuthenticatedApp({ getPayoutMoneyTimeline }, ["payouts.view"]).request("/payouts/pyo_test/timeline");
+
+    expect((await ask(missing)).status).toBe(404);
+    expect((await ask(unread)).status).toBe(500);
   });
 
   it("exposes provider health only to payout reconcilers", async () => {

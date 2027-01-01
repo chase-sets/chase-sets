@@ -1,11 +1,14 @@
 //! The statements, limits and stored texts this job has its own copy of.
-use super::{SENDING_TS, flat, nothing_found};
+use super::{MOVE_TS, SENDING_TS, flat, nothing_found};
 use crate::{
     matching::Scope,
     postgres::{
         ListingChecks,
         budget::{self, SETTLE, SPEND, Spent, spent},
-        check::{self, EXTEND, INTERRUPT, MOVED, MOVING, READ, READ_TO_MOVE, SAVE},
+        check::{
+            self, BEGIN_MOVE, INTERRUPT, LEAST, LOOKS, MOVED, MOVING, READ, SAVE, SAVE_MOVE,
+            SETTLE as WAIT,
+        },
         context,
         listings::{
             self, AWAIT, CHECK, DROP, FACTS, LISTED, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE,
@@ -49,10 +52,23 @@ fn a_check_is_kept_with_the_incumbents_statements() {
     let finish = lease(check::FINISH)
         .replace("$3::text::jsonb", "$3")
         .replace("$5::text::jsonb", "$5::jsonb");
-    let interrupt = lease(INTERRUPT).replace("$3::text='incomplete'", "$3='incomplete'");
+    let interrupt = lease(INTERRUPT)
+        .replace("$3::text='incomplete'", "$3='incomplete'")
+        .replace("$4::text::jsonb", "$4::jsonb");
+    let begin_move = lease(BEGIN_MOVE)
+        .replace("$4::text::jsonb", "$4::jsonb")
+        .replace("$5::text::jsonb", "$5");
+    let save_move = lease(SAVE_MOVE).replace("$3::text::jsonb", "$3::jsonb");
     found(
         CHECKS_TS,
-        &[&claim, &lease(SAVE), &lease(EXTEND), &finish, &interrupt],
+        &[
+            &claim,
+            &lease(SAVE),
+            &begin_move,
+            &save_move,
+            &finish,
+            &interrupt,
+        ],
     );
 }
 
@@ -75,22 +91,26 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
             budget::LOCK,
             &format!("const budgetLock = \"{}\";", budget::LOCKED),
             budget::USED,
-            "sinceScanSeconds: usage.since_scan }, intent, limits, );",
+            "const deferred = censusDeferral(usage, intent, limits, kept);",
         ],
     );
     found(
         LEGACY_TS,
         &[
             "export const maximumLegacyPages = 30;",
+            "return { checks, longChecks: checks * 4, calls: checks * 10 - kept * callsPerCheck };",
             "appCallsPerDay: 2000, callsPerCheck: maximumLegacyPages + 3, windowSeconds: 24 * 60 * 60, };",
-            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; if (usage.sellerChecks >= limits.sellerChecksPerDay) return \"seller-daily\"; if (intent === \"scan\" && ",
+            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; const day = dayOf(limits, kept); if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return \"seller-daily\"; if (intent === \"scan\" && ",
         ],
     );
     assert_eq!((budget::APP_CALLS, budget::CALLS), (2000, 33));
     assert_eq!(budget::WINDOW_SECONDS, 24.0 * 60.0 * 60.0);
-    assert_eq!(spent(1967, 33, 11, 12), None);
-    assert_eq!(spent(1967, 33, 12, 12), Some(Spent::Seller));
-    assert_eq!(spent(1968, 33, 12, 12), Some(Spent::App));
+    assert_eq!(spent(1967, 33, (11, 341), 12), None);
+    assert_eq!(spent(1967, 33, (12, 372), 12), Some(Spent::Seller));
+    assert_eq!(spent(1967, 33, (12, 120), 12), Some(Spent::Seller));
+    assert_eq!(spent(1967, 33, (47, 119), 12), None);
+    assert_eq!(spent(1967, 33, (48, 119), 12), Some(Spent::Seller));
+    assert_eq!(spent(1968, 33, (12, 372), 12), Some(Spent::App));
 }
 
 #[test]
@@ -141,7 +161,10 @@ fn the_limits_are_the_incumbents() {
             "if (job.remainingMs <= 0) throw new EbaySetupError(\"check-timeout\");",
             "if (job.attempts > 3) throw new EbaySetupError(\"incomplete\");",
             "AbortSignal.timeout(Math.min(60000, job.remainingMs))",
-            "AbortSignal.timeout(30000)",
+            "AbortSignal.timeout(moveRequestMs)",
+            "const moveRequestMs = 45_000;",
+            "const settleSeconds = 10;",
+            "if (open.length && move.looks < maximumLooks) {",
             "streamId: \"channels.ebay-listing-check-\" + job.lease,",
             "\"channels.ebay-listing-scan-\" + binding.binding_id",
         ],
@@ -163,6 +186,8 @@ fn the_limits_are_the_incumbents() {
         &["workflowName: \"channels.ebay-listing-checks\", laneCount: 1,"],
     );
     assert_eq!([1, 5, 6, 12].map(backoff), [60.0, 960.0, 1800.0, 1800.0]);
+    found(MOVE_TS, &["export const maximumLooks = 3;"]);
+    assert_eq!((MOVING, WAIT, LOOKS), (Duration::from_secs(45), 10, 3));
     let schedule = ListingChecks::SCHEDULE;
     assert!(schedule.valid());
 }
@@ -174,9 +199,10 @@ fn what_ebay_is_asked_ends_with_time_left_to_record_it() {
     // The host ends any pass at 75 seconds.
     assert!(pass <= Duration::from_secs(70));
     assert!(READ + recording <= pass);
-    // eBay has as long to move listings as in the incumbent.
-    assert!(READ_TO_MOVE + MOVING <= MOVED);
+    // What is done before eBay is asked to move listings has this long at least.
+    assert!(MOVING + Duration::from_secs(20) <= MOVED);
     assert!(MOVED + recording <= pass);
+    assert!(LEAST + recording < MOVING);
     // What eBay has of a listing's SKU, its item and its offer, and then its sale.
     assert!(STARTED + 3 * CALLING + recording <= pass);
     assert!(PUBLISHED + CALLING + recording <= pass);
@@ -186,22 +212,22 @@ fn what_ebay_is_asked_ends_with_time_left_to_record_it() {
 fn what_a_check_stands_on_is_stored_as_the_incumbent_writes_it() {
     found(
         CHECKING_TS,
-        &["JSON.stringify([scope, rowId, current.version, version])"],
+        &["JSON.stringify([scope, rowId, current.version, census, version])"],
     );
     let scope = Scope {
         connection_id: "conn".into(),
         binding_id: "seller".into(),
-        generation: 3,
         setup_generation: 2,
         writable: true,
     };
     let stored = |scan: &str| {
-        let scope = r#"{"connectionId":"conn","bindingId":"seller","generation":3,"setupGeneration":2,"writable":true}"#;
-        Ok(format!(r#"[{scope},"row","7",{scan}]"#))
+        let scope =
+            r#"{"connectionId":"conn","bindingId":"seller","setupGeneration":2,"writable":true}"#;
+        Ok(format!(r#"[{scope},"row","7",true,{scan}]"#))
     };
-    assert_eq!(fence(&scope, "row", 7, Some(12)), stored("\"12\""));
+    assert_eq!(fence(&scope, "row", 7, true, Some(12)), stored("\"12\""));
     // An array has null where the incumbent's version is undefined.
-    assert_eq!(fence(&scope, "row", 7, None), stored("null"));
+    assert_eq!(fence(&scope, "row", 7, true, None), stored("null"));
 }
 
 #[test]

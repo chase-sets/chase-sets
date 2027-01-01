@@ -4,6 +4,7 @@
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
 const JOB_EVENTS: &str = include_str!("../../../platform-runtime/durable-job-events.ts");
 const HTTP: &str = include_str!("../../../platform-runtime/http.ts");
+const AGENT_ANSWERS: &str = include_str!("../../../platform-runtime/agent-answers.ts");
 const HANDLED: &str = include_str!("../../handled-event-waits.ts");
 const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
@@ -39,6 +40,14 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
+            part(
+                AGENT_ANSWERS,
+                "const secretField =",
+                "\n/**\n * Applies `stringifyAgentAnswer`",
+            ),
+            0xe7d9_3fb2_1760_bc94,
+        ),
+        (
             part(HTTP, "function firstForwardedValue(", "\n}\n"),
             0x413f_0458_7dc3_d2a0,
         ),
@@ -53,6 +62,22 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(HTTP, "export function resolvePublicRequestOrigin(", "\n}\n"),
             0xcf4e_f1c5_b53f_e89b,
+        ),
+        (
+            part(HTTP, "function forwardedValues(", "\n}\n"),
+            0xe5d0_3d3f_7017_aec0,
+        ),
+        (
+            part(HTTP, "function trustedForwardedClientAddress(", "\n}\n"),
+            0x5c45_9c42_1ff1_1516,
+        ),
+        (
+            part(HTTP, "function isPrivateNetworkAddress(", "\n}\n"),
+            0xbfbb_07b3_afbd_48d5,
+        ),
+        (
+            part(HTTP, "export function resolveClientAddress(", "\n}\n"),
+            0x85e2_15dc_1b39_df04,
         ),
         (
             part(
@@ -103,6 +128,20 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x717d_c838_f922_b84c,
+        ),
+        // `Commits::told`
+        (
+            part(
+                RESPONSES,
+                "export function createPostWriteTokenPayloadFromSources(",
+                "\n}\n",
+            ),
+            0x3eaa_14cb_ded6_0217,
+        ),
+        // Where a context asks another for its caller, from `nearest_address`.
+        (
+            part(HTTP, "export function createForwardedAuthHeaders(", "\n}\n"),
+            0xf498_552c_58ae_7513,
         ),
         // `product_selection`
         (

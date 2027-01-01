@@ -133,7 +133,48 @@ describe("checkout payment start after creating the orders", () => {
     }
   });
 
-  it("stops asking after six slow held reads, and starts no payment", async () => {
+  /** What Payments answers once it has the order, while the order's stock is not held yet. */
+  const reserving = () =>
+    Response.json({ error: { code: "order_not_payment_ready", message: "Not yet." } }, { status: 400 });
+
+  it.each([
+    ["its copy of the order is behind", held, 2_500],
+    ["the order's stock is not held yet", reserving, 0],
+  ])("starts the payment once Payments is ready after 25 seconds in which %s", async (_name, pending, heldMs) => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    fetch.mockImplementation(async (_url, init) => {
+      if (Date.now() - startedAt >= 25_000) {
+        return init?.method === "POST" ? Response.json(payment, { status: 201 }) : Response.json(checkoutStatus);
+      }
+      await new Promise((resolve) => setTimeout(resolve, heldMs));
+      return pending();
+    });
+
+    const paid = payNow();
+    await vi.runAllTimersAsync();
+
+    await expect(paid).resolves.toMatchObject({ payment_id: "pay_1" });
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
+  it("stops asking after thirty seconds in which the stock is not held, and starts no payment", async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    fetch.mockImplementation(async () => reserving());
+
+    const answer = payNow().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(answer).resolves.toMatchObject({ status: 400 });
+    expect(Date.now() - startedAt).toBe(30_000);
+    expect(fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  });
+
+  it("stops asking after eleven slow held reads, and starts no payment", async () => {
     vi.useFakeTimers();
     fetch.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 2_500));
@@ -147,7 +188,7 @@ describe("checkout payment start after creating the orders", () => {
     await vi.runAllTimersAsync();
 
     await expect(answer).resolves.toMatchObject({ status: 503 });
-    // Each read is held for 2.5 seconds, so a seventh would start after the fifteen seconds allowed.
-    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(Array(6).fill("GET"));
+    // A read takes 2.5 seconds and the pause after it half a second, so the eleventh starts at thirty and is the last.
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(Array(11).fill("GET"));
   });
 });

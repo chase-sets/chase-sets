@@ -75,7 +75,8 @@ SET processor_setup_reference = EXCLUDED.processor_setup_reference,
 const PAGE: &str = "/account/payment-methods";
 pub const BAD_RETURN: &str = "Payment method setup return URL is invalid.";
 pub const NO_SETUP: &str = "Setup reference is required.";
-pub const FAILED: &str = "Request failed.";
+/// What is said when the provider could not say what came of a setup. Its own words are never told.
+pub const NOT_CONFIRMED: &str = "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.";
 
 /// What the setup of a method is made with.
 pub struct Desk<'a> {
@@ -261,20 +262,23 @@ impl Desk<'_> {
         })
     }
 
-    /// What came of a setup. Every failure is answered alike, and its reason is logged and not told.
+    /// What came of a setup. A failure without a rule of its own is told to nobody but the log.
     pub async fn finish(&self, call: Call) -> Result<Answer, Failed> {
         changes_only_databases();
         let changer = Changer::of(self.db, &call)?;
         let name = js::trim(call.params.get("processorSetupReference"));
-        let refused = |why| Answer::error(StatusCode::BAD_REQUEST, "validation_failed", why);
         if name.is_empty() {
-            return Ok(refused(NO_SETUP));
+            return Ok(Stop::Refused(NO_SETUP).answer());
         }
         Ok(match self.finished(&changer, name).await {
             Ok(method) => Answer::ok(json!({ "instrument": method })),
-            Err(Stop::Unconfirmed(why)) => {
-                tracing::error!(%why, "What came of a payment method setup is not known.");
-                refused(FAILED)
+            Err(Stop::Unconfirmed(why)) => return Err(Failed(why)),
+            Err(Stop::Provider(error)) => {
+                tracing::error!(
+                    ?error,
+                    "A card setup could not be confirmed at the provider."
+                );
+                Stop::Refused(NOT_CONFIRMED).answer()
             }
             Err(stop) => stop.answer(),
         })

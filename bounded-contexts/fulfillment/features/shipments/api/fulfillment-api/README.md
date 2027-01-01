@@ -104,6 +104,25 @@ seller first, and how many packages have a label and are not marked shipped. Whe
 prepared before it can be counted, or without the carrier's account, it leaves the count to the
 TypeScript API.
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers these tools and one address with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool or address                                               | Route under `/api/marketplace`                                        |
+| ------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `fulfillment.list-shipments`                                  | `/account/shipments`, or `/account/sales/shipments` for `side` `sale` |
+| `fulfillment.get-tracking`                                    | `/account/shipments/{id}`, or else `/account/sales/shipments/{id}`    |
+| `chase-sets://fulfillment/{accountId}/shipments/{shipmentId}` | the same                                                              |
+| `fulfillment.get-channel-shipping-preferences`                | `/account/sales/channel-shipping-preferences`                         |
+| `fulfillment.get-return-intake-queue`, for operators          | `/operations/return-intake`                                           |
+| `fulfillment.resolve-return-intake`, for operators            | `/operations/return-intake/resolve`                                   |
+
+The first 50 shipments of a list are told. A parcel is told as how far it has come, with the carrier's events; the
+address tells all that the side of it which asks may see. That no return is expected under an identifier, or more than
+one, is told as an `outcome` and not as a failure.
+
 ## Who may read what
 
 1. Every route but the two setups, those of a facility and the two of an operator needs `fulfillment.view`
@@ -176,7 +195,8 @@ stored it.
    every other key out. Its row says so in the database, whichever host or worker made it.
 4. EasyPost is asked once. An answer that is not known for certain, such as one that never came, leaves the
    operation `ambiguous`. No request asks again: the [reconciliation](../postage-operation-runner/README.md) looks
-   up what became of it.
+   up what became of it. When EasyPost turns a void down, its shipment is read once, which settles whether a refund
+   stands. That page also says what is stored when it stays unknown.
 5. Only a clear refusal before anything was sold ends the operation, and the seller may then buy with a new
    key. The shipment records why.
 6. What was bought is stored first, and then recorded on the shipment in one transaction with the end of the

@@ -237,8 +237,11 @@ describe("postgres event store", () => {
         },
       },
     );
-    // Carts stay small until every release that may read or write the events after them takes them large.
-    for (const eventType of ["checkout.session.started", "ordering.order.reservation-confirmed", "toString"]) {
+    for (const eventType of [
+      "checkout.session.cart-cleanup-recorded",
+      "ordering.order.reservation-confirmed",
+      "toString",
+    ]) {
       await expect(append(eventType, EVENT_STORE_MAX_PAYLOAD_BYTES + 1), eventType).rejects.toMatchObject({
         code: "payload_too_large",
         details: { maxPayloadBytes: EVENT_STORE_MAX_PAYLOAD_BYTES },

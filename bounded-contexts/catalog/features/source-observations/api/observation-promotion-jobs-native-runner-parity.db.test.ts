@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
+import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
 import { buildCatalogAliasCandidate, type CatalogAliasCandidate } from "../../alias-equivalence/domain/alias";
 import { catalogAliasStreamId } from "../../alias-equivalence/domain/domain";
 import { magicObservation } from "../tests/magic-provider-role-fixture";
@@ -808,7 +810,39 @@ it.skipIf(!config)(
               ["ms.yugipedia.com", "/placeholder/LOB-EN-box.png", "png"],
             ] as const)
               answer(host, name, { type: "image/" + format, body: await drawn(33, format, 734, 1024) });
-            await pictured("p-kinds", await submit(await fixtures(CARDS), false, picturing), { hashes: true });
+            const kinds = await fixtures(CARDS);
+            await pictured("p-kinds", await submit(kinds, false, picturing), { hashes: true });
+            // A source that was kept as it came is known by the file's own hash, also while the Item's row is behind.
+            const called = (label: string) => [...ids, ...kinds].find((id) => labels.get(id) === label)!;
+            const received = [called("ygojson-yugioh-sealed-product-reference-data"), called("lorcana drawn")];
+            const files = [
+              "https://ms.yugipedia.com//placeholder/LOB-EN-box.png",
+              "https://images.scrydex.com/drawn.png",
+            ].map((address) => answers.get(address)!.body!);
+            const setsOf = async (id: string) => {
+              const [row] = await all(
+                inc,
+                "SELECT payload FROM event_store_events WHERE stream_id=$1 AND event_type LIKE '%.product-asset-sets-set' ORDER BY stream_version DESC LIMIT 1",
+                [item(itemOf(id))],
+              );
+              return (row!.payload as unknown as { productAssetSets: readonly ProductAssetSet[] }).productAssetSets;
+            };
+            const given: (readonly ProductAssetSet[])[] = [];
+            for (const [at, id] of received.entries()) {
+              const sourceHash = createHash("sha256").update(files[at]!).digest("hex");
+              const [set] = await setsOf(id);
+              expect(set!.sourceHash).not.toBe(sourceHash);
+              given.push([{ ...set!, sourceHash }]);
+              await onItem(itemOf(id), { type: "SetCatalogItemProductAssetSets", productAssetSets: given[at]! });
+            }
+            await pictured("p-received", await reapply(received, NOW, picturing), {
+              hashes: true,
+              before: () =>
+                inc.query("UPDATE catalog_items SET product_asset_sets='[]' WHERE catalog_item_id=ANY($1)", [
+                  received.map(itemOf),
+                ]),
+            });
+            expect(await Promise.all(received.map(setsOf))).toEqual(given);
             // A plan that was begun keeps the picture it has.
             const planned = await pokemon(
               "obs_planned_picture",
@@ -1310,6 +1344,117 @@ it.skipIf(!config)(
             expect(await last(halfway)).toEqual([]);
             await pictured("w-halfway", await submit([halfway], false, picturing));
           },
+
+          async "x: an import that changes a record while it is applied"() {
+            /**
+             * Both lanes, when an import has recorded something else by the time they look at the record again. The
+             * incumbent commits what it wrote to these streams before that, and the native lane only after it. `written`
+             * names the last of these events where they are written one after another.
+             */
+            const since = async (tag: string, job: string, id: string, streams: string, written = "%") => {
+              await project();
+              const [row] = await all(inc, "SELECT status FROM catalog_source_observations WHERE observation_id=$1", [
+                id,
+              ]);
+              const { normalized, ...record } = await recordOf(id);
+              const said = JSON.stringify({
+                ...record,
+                sourceRecordHash: "since",
+                normalized: { ...normalized, ...("illustrator" in normalized && { illustrator: "Since" }) },
+              });
+              const stream = sourceObservationStreamId(id);
+              const kind = row!.status === "observed" ? "recorded" : "changed";
+              const importing = `IF NEW.stream_id LIKE '${streams}' AND NEW.event_type LIKE '${written}' AND NOT EXISTS
+                  (SELECT 1 FROM event_store_events WHERE event_id='evt_since_${id}') THEN
+                UPDATE event_store_streams SET current_version=current_version+1,updated_at=date_trunc('milliseconds',now())
+                  WHERE stream_id='${stream}';
+                INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,
+                    event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
+                  SELECT 'evt_since_${id}',stream_id,stream_version+1,tenant_id,stream_context_name,stream_category,
+                    'catalog.source-observation.${kind}',$said$${said}$said$::jsonb,date_trunc('milliseconds',now()),
+                    date_trunc('milliseconds',now()),performed_by_user_id,for_account_id
+                  FROM event_store_events WHERE stream_id='${stream}' ORDER BY stream_version DESC LIMIT 1;
+                END IF`;
+              const during = async (db: PgTransactionalPool, trigger: string, pass: () => Promise<string>) => {
+                await db.query(`CREATE FUNCTION imports() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN ${importing}; RETURN NULL; END$$;
+                  CREATE ${trigger} FOR EACH ROW EXECUTE FUNCTION imports()`);
+                const receipt = await pass();
+                await db.query("DROP FUNCTION imports() CASCADE");
+                return receipt + " | " + (await unitStates(db, job));
+              };
+              await both(tag, job, {
+                meanwhile: () =>
+                  during(native, "TRIGGER imports AFTER INSERT ON event_store_events", () => worked(() => probe())),
+                theirs: () =>
+                  during(
+                    inc,
+                    "CONSTRAINT TRIGGER imports AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED",
+                    incumbent,
+                  ),
+              });
+            };
+            const fresh = await pokemon("obs_since_new", "600");
+            await since("x-new", await submit([fresh]), fresh, item(itemOf(fresh)));
+            await both("x-new-after", await submit([fresh]));
+            await pokemon("obs_since_refreshed", "601");
+            await promoted("obs_since_refreshed");
+            const refreshed = await revised("obs_since_refreshed", "601", "Another");
+            await since("x-refreshed", await submit([refreshed]), refreshed, item(itemOf(refreshed)));
+            await both("x-refreshed-after", await submit([refreshed]));
+            // What the import said is what the Item holds now.
+            const applied = await all(
+              native,
+              "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND payload->>'value'='Since'",
+              [item(itemOf(refreshed))],
+            );
+            expect(applied).toHaveLength(1);
+            const reapplied = await pokemon("obs_since_reapplied", "602");
+            await promoted(reapplied);
+            await retitled(itemOf(reapplied));
+            await since("x-reapplied", await reapply([reapplied]), reapplied, item(itemOf(reapplied)));
+            await both("x-reapplied-after", await submit([reapplied]));
+            const set = await setOf("OPSINCE");
+            await since("x-set", await submit([set]), set, "catalog.reference-record-%", "%.published");
+            await both("x-set-after", await submit([set]));
+          },
+
+          async "y: a record whose Item was made before the promotion ended"() {
+            const length = async (id: string) => {
+              const [row] = await all(
+                inc,
+                "SELECT count(*)::int AS length FROM event_store_events WHERE stream_id=$1",
+                [item(itemOf(id))],
+              );
+              return row!.length as number;
+            };
+            /** The Item is whole and somebody has renamed it, but the record does not say that it was promoted. */
+            const left = async (id: string) => {
+              await project();
+              await broken(id, { before: "source-observation.promoted" });
+              await project();
+              await retitled(itemOf(id));
+              return id;
+            };
+            // Its provider only dates the record anew, so the plan is completed and the name stays.
+            const dated = await left(await pokemon("obs_left_dated", "610"));
+            await onObservation(dated, {
+              type: "RecordSourceObservation",
+              ...(await recordOf(dated)),
+              sourceUpdatedAt: "2026-11-01T00:00:00.000Z",
+            });
+            // So it is after a change that the plan knew of.
+            await pokemon("obs_left_known", "611");
+            const known = await left(await revised("obs_left_known", "611", "Another"));
+            // One that the plan did not know of makes it a refresh.
+            await left(await pokemon("obs_left_changed", "612"));
+            const changed = await revised("obs_left_changed", "612", "Another");
+            const ids = [dated, known, changed];
+            const before = await Promise.all(ids.map(length));
+            await both("y-left", await submit(ids));
+            const after = await Promise.all(ids.map(length));
+            expect(after.map((now, at) => now > before[at]!)).toEqual([false, false, true]);
+            await both("y-left-again", await submit(ids));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
@@ -1450,6 +1595,9 @@ const RECEIPTS: readonly string[] = [
   "p-kinds=ran 9 9 9 0 | processed 9",
   "p-kinds-says=lorcanajson-card-reference: promoted; scrydex-lorcana-card-print: promoted; scrydex-one-piece-card-print: promoted; scrydex-one-piece-sealed-product: promoted; scryfall-card-print: failed asset-processing-failed not-found; tcgplayer-lorcana-sealed-product: promoted; tcgplayer-mtg-sealed-product: promoted; tcgplayer-pokemon-sealed-product: promoted; ygojson-yugioh-sealed-product-reference-data: promoted",
   "p-kinds-kept=4 asked, 21 kept",
+  "p-received=ran 2 2 2 0 | processed 2",
+  "p-received-says=lorcana drawn: reapplied; ygojson-yugioh-sealed-product-reference-data: reapplied",
+  "p-received-kept=2 asked, 0 kept",
   "p-planned=ran 1 1 1 0 | processed 1",
   "p-planned-says=obs_planned_picture: promoted",
   "p-planned-kept=1 asked, 0 kept",
@@ -1581,10 +1729,10 @@ const RECEIPTS: readonly string[] = [
   "v-refused-reapplied-says=obs_shown: reapplied; obs_shown_no_more: reapplied",
   "v-refused-reapplied-kept=0 asked, 0 kept",
   "v-before=ran 4 4 4 0 | processed 4",
-  "v-before-says=obs_before_bound: failed promotion-target-resume-conflict; obs_before_named: promoted; obs_before_other: failed promotion-target-partial-command-or-unrelated-suffix; obs_before_reapplied: promoted",
+  "v-before-says=obs_before_bound: failed promotion-target-resume-conflict; obs_before_named: promoted; obs_before_other: promoted; obs_before_reapplied: promoted",
   "v-before-kept=0 asked, 0 kept",
   "v-before-again=ran 3 3 3 0 | processed 3",
-  "v-before-again-says=obs_before_bound: failed promotion-target-resume-conflict; obs_before_named: promoted; obs_before_other: failed promotion-target-partial-command-or-unrelated-suffix",
+  "v-before-again-says=obs_before_bound: failed promotion-target-resume-conflict; obs_before_named: promoted; obs_before_other: promoted",
   "v-before-again-kept=0 asked, 0 kept",
   "v-before-reapplied=ran 1 1 1 0 | processed 1",
   "v-before-reapplied-says=obs_before_reapplied: reapplied",
@@ -1601,4 +1749,24 @@ const RECEIPTS: readonly string[] = [
   "w-halfway=ran 1 1 1 0 | processed 1",
   "w-halfway-says=obs_halfway: promoted",
   "w-halfway-kept=0 asked, 0 kept",
+  "x-new=ran 1 1 1 0 | obs_since_new failed 1 | processed 1 | obs_since_new failed 1",
+  "x-new-says=obs_since_new: failed An import changed this source observation while it was being applied. Apply it again.",
+  "x-new-after=ran 1 1 1 0 | processed 1",
+  "x-new-after-says=obs_since_new: promoted",
+  "x-refreshed=ran 1 1 1 0 | obs_since_refreshed failed 1 | processed 1 | obs_since_refreshed failed 1",
+  "x-refreshed-says=obs_since_refreshed: failed An import changed this source observation while it was being applied. Apply it again.",
+  "x-refreshed-after=ran 1 1 1 0 | processed 1",
+  "x-refreshed-after-says=obs_since_refreshed: promoted",
+  "x-reapplied=ran 1 1 1 0 | obs_since_reapplied failed 1 | processed 1 | obs_since_reapplied failed 1",
+  "x-reapplied-says=obs_since_reapplied: failed An import changed this source observation while it was being applied. Apply it again.",
+  "x-reapplied-after=ran 1 1 1 0 | processed 1",
+  "x-reapplied-after-says=obs_since_reapplied: promoted",
+  "x-set=ran 1 1 1 0 | OPSINCE failed 1 | processed 1 | OPSINCE failed 1",
+  "x-set-says=OPSINCE: failed An import changed this source observation while it was being applied. Apply it again.",
+  "x-set-after=ran 1 1 1 0 | processed 1",
+  "x-set-after-says=OPSINCE: promoted",
+  "y-left=ran 3 3 3 0 | processed 3",
+  "y-left-says=obs_left_changed: promoted; obs_left_dated: promoted; obs_left_known: promoted",
+  "y-left-again=ran 3 3 3 0 | processed 3",
+  "y-left-again-says=obs_left_changed: promoted; obs_left_dated: promoted; obs_left_known: promoted",
 ];

@@ -9,6 +9,7 @@ import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-j
 import { createHash } from "node:crypto";
 import { acquireSourceObservationTarget, promotionCurrentItem } from "./promotion/source-observation-target-exclusion";
 import { trackPromotionProfileAuthority } from "./promotion/promotion-profile-authority";
+import { createdByEarlierRevision } from "./promotion/promotion-target-discovery";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
@@ -26,6 +27,7 @@ import {
   type SourceObservationYugiohSetReferenceNormalized,
   type SourceObservationPromotionProfileEvidence,
   type SourceObservationCommand,
+  type SourceObservationRevision,
 } from "../domain/domain";
 import {
   getSourceObservationDetail,
@@ -291,6 +293,7 @@ export function createSourceObservationPromotionReapplyRuntime({
       deps,
       boundary: deps.promotionTargetExclusion,
       observation: input.observation,
+      revision: revisionOf(input.observation),
       profileVersions: authority.reader,
       selectedTargetId: reusableCatalogItemId,
       expectedBlueprintId: catalogMapping.blueprintId,
@@ -300,7 +303,10 @@ export function createSourceObservationPromotionReapplyRuntime({
     const catalogItemId = targetSession.targetId as CatalogItemId;
     const targetState = targetSession.evidence.items.get(catalogItemId)!;
     const refreshExistingItem =
-      targetState.id !== null && (existingCatalogItemId !== null || catalogItemId !== sourceCatalogItemId);
+      targetState.id !== null &&
+      (existingCatalogItemId !== null ||
+        catalogItemId !== sourceCatalogItemId ||
+        createdByEarlierRevision(targetSession.evidence, input.observation.observation_id, catalogItemId));
 
     const { referenceRecordIdsByTypeKey, ...promotionEvidence } = refreshExistingItem
       ? await refreshCatalogItemFromObservation({
@@ -357,6 +363,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           catalogItemId,
           promotedAt,
           ...promotionEvidence,
+          appliedRevision: revisionOf(input.observation),
         },
         context: input.context,
       });
@@ -405,6 +412,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           referenceRecordId: targetReferenceRecordId,
           promotedAt: new Date().toISOString(),
           ...promotionEvidence,
+          appliedRevision: revisionOf(input.observation),
         },
         context: input.context,
       });
@@ -595,6 +603,7 @@ export function createSourceObservationPromotionReapplyRuntime({
       deps,
       boundary: deps.promotionTargetExclusion,
       observation: input.observation,
+      revision: revisionOf(input.observation),
       profileVersions: authority.reader,
       selectedTargetId: catalogItemId,
       expectedBlueprintId: catalogMapping.blueprintId,
@@ -632,6 +641,7 @@ export function createSourceObservationPromotionReapplyRuntime({
         type: "RecordSourceObservationPromotionPlan",
         catalogItemId,
         ...promotionEvidence,
+        appliedRevision: revisionOf(input.observation),
       },
       context: input.context,
     });
@@ -685,6 +695,7 @@ export function createSourceObservationPromotionReapplyRuntime({
         type: "RecordSourceObservationReferencePromotionPlan",
         referenceRecordId: targetReferenceRecordId,
         ...promotionEvidence,
+        appliedRevision: revisionOf(input.observation),
       },
       context: input.context,
     });
@@ -1129,6 +1140,15 @@ export type PlannedObservationReview = Readonly<{
   outcome: BulkSourceObservationPromotionOutcome;
   command: SourceObservationCommand | null;
 }>;
+
+function revisionOf(observation: SourceObservationDetailRow): SourceObservationRevision {
+  return {
+    sourceRecordHash: observation.source_record_hash,
+    sourceProfileKey: observation.source_profile_key,
+    sourceProfileVersion: observation.source_profile_version,
+    sourceMappingFingerprint: observation.source_mapping_fingerprint,
+  };
+}
 
 function failedObservationReview(observationId: string, reason: string): BulkSourceObservationPromotionOutcome {
   return { observationId, status: "failed", catalogItemId: null, reason };

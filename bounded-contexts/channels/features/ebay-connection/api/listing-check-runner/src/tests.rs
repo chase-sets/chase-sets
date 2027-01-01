@@ -19,13 +19,14 @@ mod pages;
 
 const IDS_TS: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
 const DISCOVERY_TS: &str = include_str!("../../legacy-discovery.ts");
+const MOVE_TS: &str = include_str!("../../../domain/listing-move.ts");
 const SENDING_TS: &str = include_str!("../../../../ebay-publication/api/new-listings.ts");
 const PROVIDER_TS: &str = include_str!("../../../../ebay-publication/api/provider.ts");
 
 /// The incumbent's rules this crate has its own copy of, each with the digest of its text
 /// without line breaks and indentation. One that changes has to be read again, and its
 /// change made here.
-const RULES: [(&str, &str, &str); 10] = [
+const RULES: [(&str, &str, &str); 11] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
@@ -34,7 +35,7 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "d0d3ec4ef4c0a7dfa56bc49c1582e23fabe80f5a5a3711b1b9e862fbbad1dc13",
+        "9f9250ce0bf479c9531e99168c9b5abb381f12d29801839486a2b0712407c62d",
     ),
     (
         "offer-details.ts",
@@ -44,12 +45,17 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "legacy-listings.ts",
         include_str!("../../../domain/legacy-listings.ts"),
-        "7732e8262243710e8b6ba5ee280dbca942f2e9e425bbeab546f765955c855c2d",
+        "03acaa42c63b0624b1c61c50ef21755d3a0a00a913529886b306f0cfe11d4b3c",
+    ),
+    (
+        "listing-move.ts",
+        MOVE_TS,
+        "6331721efbc9cbc0274e7d2d4485e9e15467f521236fb3954b92669c677e922d",
     ),
     (
         "legacy-discovery.ts",
         DISCOVERY_TS,
-        "c15934be4855c006479d8d76b774b2a4613ea7ac342cf2d48e09283c41b952aa",
+        "efaf9aa910d1dabd508c591795158fd0a7350bb4b3bbdcedbd80e1224cea9c03",
     ),
     (
         "listing-discovery.ts",
@@ -69,12 +75,12 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "new-listings.ts",
         SENDING_TS,
-        "d4eb6c93dd7ef4ea4b552787796baf0d372625dae9f5ca6aec74a1bbf40453fd",
+        "2ba246865ecadc81be5832c4aa3d8af9990aa3acdfae5e5384fe98234b7eb31f",
     ),
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "70121c7133d6c5328f6c84ab7582fbf052b4d14f71b44f8e03abff4999a50ccb",
+        "3a48cf11639a1a316da19476208f6cc3a28b17925bf3c9d97f3f54ee356ea62a",
     ),
 ];
 

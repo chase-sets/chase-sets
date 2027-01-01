@@ -56,16 +56,16 @@ const SETTINGS: &str = "/api/channels/publication/{connectionId}/settings";
 const MESSAGE: &str = "/api/channels/publication/{connectionId}/shipped-message";
 const MAPPING: &str =
     "/api/channels/publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision";
-const EARNINGS: &str = "/api/channels/sale-earnings";
+pub(crate) const EARNINGS: &str = "/api/channels/sale-earnings";
 const STAMP: &str = "/api/channels/sale-earnings/stamp-cost";
 
 /// Who gives a seller's extension its access.
 const AUTH: &str = "auth";
 /// Whose data a sale's earnings are made of, besides its own.
-const FULFILLMENT: &str = "fulfillment";
-const INVENTORY: &str = "inventory";
-const ORDERING: &str = "ordering";
-const SETTLEMENT: &str = "settlement";
+pub(crate) const FULFILLMENT: &str = "fulfillment";
+pub(crate) const INVENTORY: &str = "inventory";
+pub(crate) const ORDERING: &str = "ordering";
+pub(crate) const SETTLEMENT: &str = "settlement";
 
 /// Which of a channel's two environments a new connection is to.
 const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
@@ -87,7 +87,7 @@ const REFUSALS: Refusals = Refusals {
 };
 
 /// A read of the seller's own.
-const fn read(path: &'static str, waits: Waits) -> Rule {
+pub const fn read(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
@@ -98,7 +98,7 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
 }
 
 /// A change of the seller's own.
-const fn change(method: Method, path: &'static str) -> Rule {
+pub const fn change(method: Method, path: &'static str) -> Rule {
     Rule {
         method,
         path,
@@ -121,6 +121,25 @@ macro_rules! projections {
         }),+]
     };
 }
+
+/// In the order the TypeScript API runs them, which is how it names those that are behind.
+pub const PROJECTIONS: &[Projection] = projections! {
+    "channel-connection-projection": "channels" "v1";
+    "ebay-seller-setup-reconciliation": "channels" "v1";
+    "platform-policy-document-projection": "channels" "v1";
+    "channel-marketplace-publication-facts": "marketplace" "v1";
+    "channel-catalog-publication-facts": "catalog" "v2";
+    "channel-inventory-publication-facts": "inventory" "v2";
+    "channel-fulfillment-item-facts": "inventory" "v1";
+    "channel-owned-publication-state": "channels" "v1";
+    "tcgplayer-csv-projection": "channels" "v1";
+    "channel-tracking-writeback": "fulfillment" "v1";
+    "channel-listing-desired-state-reaction":
+        "marketplace" "v1", "catalog" "v1", "inventory" "v2", "channels" "v1";
+    "channel-fulfillment-observation-retry": "inventory" "v1", "channels" "v1";
+    "channel-seller-market-evidence-erasure": "identity" "v1";
+    "channel-account-closure": "identity" "v1";
+};
 
 pub static CONTEXT: Context = Context {
     mount: &Mount {
@@ -175,24 +194,7 @@ pub static CONTEXT: Context = Context {
             path: INGEST,
             asked: Some(Asked::Larger(manual::LARGEST)),
         }],
-        // In the order the TypeScript API runs them, which is how it names those that are behind.
-        projections: projections! {
-            "channel-connection-projection": "channels" "v1";
-            "ebay-seller-setup-reconciliation": "channels" "v1";
-            "platform-policy-document-projection": "channels" "v1";
-            "channel-marketplace-publication-facts": "marketplace" "v1";
-            "channel-catalog-publication-facts": "catalog" "v2";
-            "channel-inventory-publication-facts": "inventory" "v2";
-            "channel-fulfillment-item-facts": "inventory" "v1";
-            "channel-owned-publication-state": "channels" "v1";
-            "tcgplayer-csv-projection": "channels" "v1";
-            "channel-tracking-writeback": "fulfillment" "v1";
-            "channel-listing-desired-state-reaction":
-                "marketplace" "v1", "catalog" "v1", "inventory" "v2", "channels" "v1";
-            "channel-fulfillment-observation-retry": "inventory" "v1", "channels" "v1";
-            "channel-seller-market-evidence-erasure": "identity" "v1";
-            "channel-account-closure": "identity" "v1";
-        },
+        projections: PROJECTIONS,
     },
     reads: &[
         AUTH,
@@ -224,13 +226,7 @@ impl Routes {
             marketplace: hosted.database(MARKETPLACE),
             environment: connections::environment(hosted.setting(DEPLOYMENT), hosted.setting(NODE)),
             ebay: hosted.setting(EBAY).map(str::to_owned),
-            books: Books {
-                channels: hosted.database(NAME),
-                fulfillment: hosted.database(FULFILLMENT),
-                inventory: hosted.database(INVENTORY),
-                ordering: hosted.database(ORDERING),
-                settlement: hosted.database(SETTLEMENT),
-            },
+            books: Books::of(hosted),
         }
     }
 }

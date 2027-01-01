@@ -8,7 +8,8 @@ import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
 import { claimCheck, interruptCheck, saveProgress } from "../read-model/listing-checks";
-import { reserveListingCensus } from "../read-model/listing-census-budget";
+import { censusLimits } from "../domain/legacy-listings";
+import { refusedCensus, reserveListingCensus } from "../read-model/listing-census-budget";
 import { ebayPublicationScope, linkVersion, matchingStock } from "../read-model/listing-matches";
 import {
   deriveChannelListingId,
@@ -17,7 +18,7 @@ import {
 import { createChannelListingCompositionRuntime } from "../../listing-composition/api/runtime";
 import { buildChannelOwnedDesiredStateReactionHandlers } from "../../listing-composition/integrations/reactions";
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
-import { fixture, context, owner, signal } from "./db-support";
+import { finishListingCheck, fixture, context, owner, signal } from "./db-support";
 import { choice, grant, setupRead } from "./setup-fixtures";
 import { listingSearchUrl, migrateUrl, type EbayPost } from "../api/legacy-discovery";
 import { EbayAnswerRefused } from "../api/provider-answers";
@@ -632,22 +633,24 @@ describe("committed existing offer links", () => {
         },
       };
     });
-    const jobs = createEbayListingMatches({
-      db,
-      censusLimits: unlimited,
-      eventStore: r.eventStore,
-      ebayConnection: r.service,
-      read: async () => ({ total: 0 }),
-      post: provider,
-    });
+    const create = (censusLimits: typeof unlimited) =>
+      createEbayListingMatches({
+        db,
+        censusLimits,
+        eventStore: r.eventStore,
+        ebayConnection: r.service,
+        read: async () => ({ total: 0 }),
+        post: provider,
+      });
+    const jobs = create(unlimited);
     const run = async (value: unknown) => {
       await jobs.listingMatches(target, { context: context(), value });
-      expect(await jobs.processListingCheck()).toBe(1);
+      expect(await finishListingCheck(db, jobs)).toBeGreaterThan(0);
       return jobs.listingMatches(target);
     };
     const moves = () => provider.mock.calls.filter(([url]) => url === migrateUrl(grant())).length;
     const first = await run({ intent: "scan" });
-    expect(first).toMatchObject({ held: true, legacy: { census: "complete", adoptable: 1 } });
+    expect(first).toMatchObject({ held: true, legacy: { census: "complete", adoptable: 1 }, moveRefused: null });
     // Census pages beside an empty inventory census are progress, not restarts.
     expect(
       (await db.query("SELECT restarts FROM channels_ebay_listing_checks WHERE connection_id=$1", [connectionId])).rows,
@@ -661,7 +664,31 @@ describe("committed existing offer links", () => {
         value: { intent: "adopt", proof: first.proof, choices: [key], confirm: false },
       }),
     ).rejects.toThrow("move-unconfirmed");
-    const moved = await run({ intent: "adopt", proof: first.proof, choices: [key], confirm: true });
+    // With the day's checks used, the screen says from when a move is accepted, and so does a refused one.
+    await db.query(
+      `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used,reserved_at)
+       SELECT gen_random_uuid(),binding_id,'scan',20,20,now()-interval '23 hours'
+       FROM channels_ebay_seller_bindings,generate_series(1,2) WHERE current_connection_id=$1`,
+      [connectionId],
+    );
+    const used = create({ ...unlimited, sellerChecksPerDay: 3 });
+    const shown = await used.listingMatches(target);
+    expect(shown).toMatchObject({ proof: first.proof, moveRefused: { reason: "seller-daily" } });
+    const { at } = Reflect.get(shown, "moveRefused") as { at: string };
+    expect(Date.parse(at) - Date.now()).toBeGreaterThan(3_500_000);
+    expect(Date.parse(at) - Date.now()).toBeLessThan(3_700_000);
+    const adopt = { intent: "adopt", proof: first.proof, choices: [key], confirm: true };
+    expect(await used.listingMatches(target, { context: context(), value: adopt })).toMatchObject({
+      proof: first.proof,
+      deferred: "seller-daily",
+      deferredAt: at,
+      managementAvailable: false,
+      moveRefused: { reason: "seller-daily", at },
+    });
+    expect(await jobs.processListingCheck()).toBe(0);
+    expect(moves()).toBe(0);
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE calls=20");
+    const moved = await run(adopt);
     expect(moved).toMatchObject({ adoption: { moved: 1, refused: [] } });
     expect(moves()).toBe(1);
     const binding = (
@@ -676,6 +703,8 @@ describe("committed existing offer links", () => {
     expect(history.map((event) => event.payload)).toEqual([
       expect.objectContaining({ legacy: "complete", heldItems: ["item-a"], heldProducts: [] }),
       expect.objectContaining({ legacy: "complete", adopted: ["legacy-1"] }),
+      // eBay was read again after the move.
+      expect.objectContaining({ legacy: "complete", adopted: ["legacy-1"] }),
     ]);
     const rescanned = await run({ intent: "scan" });
     if (!("legacy" in rescanned)) throw new Error("expected a screen");
@@ -687,12 +716,14 @@ describe("committed existing offer links", () => {
         choices: [rescanned.legacy.rows[0]!.adoptKey!],
         confirm: true,
       }),
-    ).toMatchObject({ state: "failed", reason: "adoption-uncertain", confirmationFailed: true });
-    expect(moves()).toBe(2);
+    ).toMatchObject({
+      // eBay did not answer, and may still be moving it: this list doesn't offer it again.
+      adoption: { moved: 0, refused: [], left: [], unclear: [{ title: "Seller Hub Dragonite" }] },
+      legacy: { adoptable: 0, rows: [{ blocker: "move-open", adoptKey: null }] },
+    });
     // An uncertain move is never repeated by the job.
-    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
-    expect(await jobs.processListingCheck()).toBe(0);
     expect(moves()).toBe(2);
+    expect(await jobs.processListingCheck()).toBe(0);
   });
   it.each([
     ["an answer Chase Sets could not read", async () => ({ status: 200, body: { unexpected: true } })],
@@ -760,20 +791,22 @@ describe("committed existing offer links", () => {
       context: context(),
       value: { intent: "adopt", proof: first.proof, choices: [first.legacy.rows[0]!.adoptKey!], confirm: true },
     });
+    expect(await jobs.processListingCheck()).toBe(1);
     if (answer) expect(await jobs.processListingCheck()).toBe(1);
     else {
       void jobs.processListingCheck();
       await asked.promise;
-      expect(await jobs.listingMatches(target)).toMatchObject({ state: "checking" });
+      expect(await jobs.listingMatches(target)).toMatchObject({ state: "checking", moving: { done: 0, of: 1 } });
       await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
       // The next worker takes the check over and does not ask eBay a second time.
       expect(await jobs.processListingCheck()).toBe(1);
     }
+    // eBay shows nothing of the move yet when it is read again.
+    expect(await finishListingCheck(db, jobs)).toBeGreaterThan(0);
     expect(moves()).toBe(1);
     expect(await jobs.listingMatches(target)).toMatchObject({
-      state: "failed",
-      reason: "adoption-uncertain",
-      confirmationFailed: true,
+      adoption: { moved: 0, refused: [], left: [], unclear: [{ title: "Seller Hub Dragonite" }] },
+      legacy: { adoptable: 0, rows: [{ blocker: "move-open" }] },
     });
 
     // eBay has the item but answers that it has no offer: the check completes and the copy stays held.
@@ -783,6 +816,330 @@ describe("committed existing offer links", () => {
     offer = "listed";
     expect(await scan()).toMatchObject({ found: 1, linked: 1, pending: 1, legacy: { rows: [] } });
     expect(moves()).toBe(1);
+  });
+  describe("a move of many listings", () => {
+    /** A seller with `count` cards made in Seller Hub, each in stock here under its custom label. */
+    async function sellerWithListings(count: number) {
+      const seller = await sellerWithStock();
+      const { db, r, connectionId, target } = seller;
+      const ids = Array.from({ length: count }, (_, n) => String(1001 + n));
+      await db.query(
+        `INSERT INTO channels_inventory_item_facts
+         (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+         SELECT 'card'||id,$1,'printing-'||id,'storage-1',1,now(),1 FROM unnest($2::text[]) id ON CONFLICT DO NOTHING`,
+        [owner, ids],
+      );
+      await db.query(
+        `INSERT INTO channels_listing_publication_facts
+         (listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,selected_options,selected_option_key,listing_status,item_title,updated_at,listing_stream_version)
+         SELECT 'listing-'||id,$1,'card'||id,'printing-'||id,1,'[{"dimensionId":"condition","optionId":"nm"}]','condition:nm','active','Card '||id,now(),1
+         FROM unnest($2::text[]) id ON CONFLICT DO NOTHING`,
+        [owner, ids],
+      );
+      const moved = new Set<string>();
+      // Moved, but not in the Inventory API's answers yet.
+      const hidden = new Set<string>();
+      // Not in the search of listings of every origin either.
+      const gone = new Set<string>();
+      const requests: string[][] = [];
+      const ebay = {
+        moved,
+        hidden,
+        gone,
+        requests,
+        /** What eBay does with the n-th request, counted from 1. It moves every listing and says so unless told. */
+        answer: async (_: number, listings: string[]): Promise<{ status: number; body: unknown }> => ({
+          status: 200,
+          body: { responses: listings.map(done) },
+        }),
+        read: async (): Promise<void> => undefined,
+      };
+      function done(listingId: string) {
+        moved.add(listingId);
+        return { listingId, statusCode: 200, inventoryItems: [{ sku: "card" + listingId, offerId: "9" + listingId }] };
+      }
+      const searched = (id: string) => {
+        const reference = legacyReference(id);
+        reference.listing.sellerProduct.title = "Card " + id;
+        reference.listing.items[0]!.sku = "card" + id;
+        Reflect.set(reference.listing.items[0]!.itemSellerProduct.productIdentifiers, "ebayProduct", null);
+        return reference;
+      };
+      const post = vi.fn<EbayPost>(async (url, _token, body) => {
+        if (url === listingSearchUrl(grant()))
+          return censusPage(ids.filter((id) => !(moved.has(id) && gone.has(id))).map(searched));
+        const listings = (body as { requests: { listingId: string }[] }).requests.map(({ listingId }) => listingId);
+        requests.push(listings);
+        return ebay.answer(requests.length, listings);
+      });
+      const jobs = createEbayListingMatches({
+        db,
+        censusLimits: unlimited,
+        eventStore: r.eventStore,
+        ebayConnection: r.service,
+        post,
+        read: async (url) => {
+          await ebay.read();
+          const sku = /[?&]sku=card(\d+)/u.exec(url)?.[1];
+          if (!sku) {
+            const inside = [...moved].filter((id) => !hidden.has(id)).sort();
+            return inside.length
+              ? {
+                  total: inside.length,
+                  size: inside.length,
+                  inventoryItems: inside.map((id) => ({
+                    sku: "card" + id,
+                    product: { title: "Card " + id },
+                    condition: "LIKE_NEW",
+                  })),
+                }
+              : { total: 0 };
+          }
+          return {
+            total: 1,
+            size: 1,
+            offers: [
+              {
+                sku: "card" + sku,
+                offerId: "9" + sku,
+                listing: { listingId: sku, listingStatus: "ACTIVE" },
+                status: "PUBLISHED",
+                availableQuantity: 1,
+                pricingSummary: { price: { currency: "USD", value: "15.00" } },
+                format: "FIXED_PRICE",
+                marketplaceId: "EBAY_US",
+                merchantLocationKey: "made-by-ebay",
+              },
+            ],
+          };
+        },
+      });
+      const ask = (value: unknown) => jobs.listingMatches(target, { context: context(), value });
+      const shown = async () => {
+        const screen = await jobs.listingMatches(target);
+        if (!("legacy" in screen)) throw new Error("expected a list, not " + JSON.stringify(screen));
+        return screen;
+      };
+      const end = async () => {
+        await finishListingCheck(db, jobs);
+        return shown();
+      };
+      const scan = async () => {
+        await ask({ intent: "scan" });
+        return end();
+      };
+      const all = (screen: Awaited<ReturnType<typeof shown>>) => ({
+        intent: "adopt",
+        proof: screen.proof,
+        choices: screen.legacy.rows.flatMap((row) => row.adoptKey ?? []),
+        confirm: true,
+      });
+      return { ...seller, connectionId, ids, ebay, done, jobs, ask, shown, end, scan, all };
+    }
+    const titles = (ids: readonly string[]) => ids.map((id) => ({ title: "Card " + id }));
+
+    it("moves 26 listings from one confirmation, past a refusal and a worker that stopped", async () => {
+      const s = await sellerWithListings(26);
+      const first = await s.scan();
+      expect(first.legacy).toMatchObject({ adoptable: 26 });
+      const sent = signal();
+      s.ebay.answer = async (request, listings) => {
+        if (request === 2) {
+          // eBay moves these, and the worker is gone before it hears so.
+          listings.forEach(s.done);
+          sent.resolve();
+          return new Promise(() => {});
+        }
+        return {
+          status: 207,
+          body: {
+            responses: listings.map((id) =>
+              id === s.ids[10] ? { listingId: id, statusCode: 400, errors: [{ errorId: 25002 }] } : s.done(id),
+            ),
+          },
+        };
+      };
+      await s.ask(s.all(first));
+      // The check before the move, then one request a pass.
+      expect(await s.jobs.processListingCheck()).toBe(1);
+      expect(s.ebay.requests).toEqual([]);
+      expect(await s.jobs.processListingCheck()).toBe(1);
+      expect(await s.jobs.listingMatches(s.target)).toMatchObject({ state: "checking", moving: { done: 5, of: 26 } });
+      void s.jobs.processListingCheck();
+      await sent.promise;
+      await s.db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [s.connectionId]);
+      const last = await s.end();
+      // Every listing was asked for once.
+      expect(s.ebay.requests.map((listings) => listings.length)).toEqual([5, 5, 5, 5, 5, 1]);
+      expect(s.ebay.requests.flat()).toEqual(s.ids);
+      expect(last).toMatchObject({
+        found: 25,
+        linked: 25,
+        adoption: { moved: 25, refused: [{ title: "Card " + s.ids[10], errorId: 25002 }], left: [], unclear: [] },
+        legacy: { adoptable: 1, rows: [{ title: "Card " + s.ids[10] }] },
+      });
+      expect(last).not.toHaveProperty("state");
+    });
+
+    it("stops after two unclear answers, and the seller goes on with what is left", async () => {
+      const s = await sellerWithListings(12);
+      s.ebay.answer = async (request, listings) => {
+        if (request === 1) listings.forEach(s.done);
+        if (request <= 2) throw new Error("socket closed");
+        return { status: 200, body: { responses: listings.map(s.done) } };
+      };
+      await s.ask(s.all(await s.scan()));
+      const stopped = await s.end();
+      expect(s.ebay.requests).toHaveLength(2);
+      // Reading eBay again shows what did move. What it doesn't show may still be moving, and waits for the next check.
+      expect(stopped).toMatchObject({
+        linked: 5,
+        adoption: { moved: 5, refused: [], left: titles(s.ids.slice(10)), unclear: titles(s.ids.slice(5, 10)) },
+        legacy: { adoptable: 2 },
+      });
+      const blocked = stopped.legacy.rows.filter((row) => row.blocker === "move-open");
+      expect(blocked.map(({ title }) => ({ title }))).toEqual(titles(s.ids.slice(5, 10)));
+      const next = await s.scan();
+      expect(next.legacy).toMatchObject({ adoptable: 7 });
+      await s.ask(s.all(next));
+      expect(await s.end()).toMatchObject({
+        linked: 12,
+        adoption: { moved: 7, refused: [], left: [], unclear: [] },
+        legacy: { adoptable: 0, rows: [] },
+      });
+      expect(s.ebay.requests.slice(2).flat()).toEqual(s.ids.slice(5));
+    });
+
+    it("asks for nothing more once eBay limits requests", async () => {
+      const s = await sellerWithListings(7);
+      s.ebay.answer = async (request, listings) =>
+        request === 2 ? { status: 429, body: {} } : { status: 200, body: { responses: listings.map(s.done) } };
+      await s.ask(s.all(await s.scan()));
+      expect(await s.end()).toMatchObject({
+        adoption: { moved: 5, refused: [], left: titles(s.ids.slice(5)), unclear: [] },
+        legacy: { adoptable: 2 },
+      });
+      expect(s.ebay.requests).toHaveLength(2);
+      // What eBay was not asked to move is not remembered as asked for.
+      const { rows } = await s.db.query(
+        `SELECT payload->'adopted' AS adopted FROM event_store_events
+         WHERE event_type='channels.ebay-listing-scan.completed' ORDER BY global_position DESC LIMIT 1`,
+      );
+      expect(rows).toEqual([{ adopted: s.ids.slice(0, 5) }]);
+    });
+
+    it("reads eBay again until it shows what it moved, and neither offers nor releases what it doesn't show", async () => {
+      const held = async (s: Awaited<ReturnType<typeof sellerWithListings>>) =>
+        (
+          await s.db.query<{ held: string[] }>(
+            `SELECT payload->'heldItems' AS held FROM event_store_events
+             WHERE event_type='channels.ebay-listing-scan.completed' ORDER BY global_position DESC LIMIT 1`,
+          )
+        ).rows[0]!.held;
+      const s = await sellerWithListings(4);
+      const [late, slow, never] = s.ids as [string, string, string, string];
+      const first = await s.scan();
+      const [lateKey] = s.all(first).choices;
+      s.ebay.hidden.add(late);
+      s.ebay.read = async () => {
+        // eBay shows it from the second look on.
+        const { rows } = await s.db.query(
+          "SELECT FROM channels_ebay_listing_checks WHERE connection_id=$1 AND request->'move'->>'looks'='2'",
+          [s.connectionId],
+        );
+        if (rows.length) s.ebay.hidden.delete(late);
+      };
+      await s.ask({ ...s.all(first), choices: [lateKey] });
+      const shown = await s.end();
+      expect(shown).toMatchObject({ linked: 1, adoption: { moved: 1, unclear: [] }, legacy: { adoptable: 3 } });
+
+      // The search has listings of every origin, so finding one there doesn't say that it stayed.
+      s.ebay.hidden.add(slow);
+      await s.ask({ ...s.all(shown), choices: s.all(shown).choices.slice(0, 1) });
+      const behind = await s.end();
+      expect(behind).toMatchObject({
+        linked: 1,
+        adoption: { moved: 1, left: [], unclear: [] },
+        legacy: { adoptable: 2, rows: [{ title: "Card " + slow, blocker: "move-open", adoptKey: null }, {}, {}] },
+      });
+      expect(await held(s)).toContain("card" + slow);
+
+      s.ebay.hidden.add(never);
+      s.ebay.gone.add(never);
+      await s.ask({ ...s.all(behind), choices: s.all(behind).choices.slice(0, 1) });
+      expect(await s.end()).toMatchObject({
+        state: "failed",
+        reason: "adoption-uncertain",
+        adoption: { moved: 1, refused: [], left: [], unclear: [] },
+        proof: "",
+      });
+      expect(await held(s)).toContain("card" + never);
+      expect(s.ebay.requests).toEqual([[late], [slow], [never]]);
+    });
+
+    it("keeps the list and the answers when eBay can't be read after the move", async () => {
+      const s = await sellerWithListings(6);
+      const first = await s.scan();
+      await s.ask(s.all(first));
+      s.ebay.answer = async (request, listings) => {
+        s.ebay.read = async () => Promise.reject(new Error("socket closed"));
+        if (request === 2) throw new Error("socket closed");
+        return { status: 200, body: { responses: listings.map(s.done) } };
+      };
+      const kept = await s.end();
+      expect(kept).toMatchObject({
+        state: "failed",
+        reason: "adoption-uncertain",
+        confirmationFailed: true,
+        adoption: { moved: 5, refused: [], left: [], unclear: titles(s.ids.slice(5)) },
+        proof: "",
+      });
+      expect(kept.legacy.rows).toEqual(first.legacy.rows);
+      s.ebay.read = async () => undefined;
+      expect(await s.scan()).toMatchObject({ linked: 5, legacy: { adoptable: 1 } });
+      expect(s.ebay.requests).toHaveLength(2);
+    });
+
+    it("keeps a list that can still be confirmed when the check before the move fails", async () => {
+      const s = await sellerWithListings(2);
+      const first = await s.scan();
+      s.ebay.read = async () => Promise.reject(new Error("socket closed"));
+      await s.ask(s.all(first));
+      expect(await s.end()).toMatchObject({
+        state: "failed",
+        reason: "incomplete",
+        confirmationFailed: true,
+        proof: first.proof,
+        legacy: first.legacy,
+      });
+      expect(s.ebay.requests).toEqual([]);
+      s.ebay.read = async () => undefined;
+      await s.ask(s.all(await s.shown()));
+      expect(await s.end()).toMatchObject({ linked: 2, adoption: { moved: 2 } });
+    });
+
+    it("keeps a finished check, and goes on with one under way, when the seller's token is renewed", async () => {
+      const s = await sellerWithListings(2);
+      const renew = async () => {
+        const { authorizationUrl } = await s.r.service.start(owner, true, s.connectionId);
+        const state = new URL(authorizationUrl).searchParams.get("state")!;
+        await s.r.service.callback(owner, state, "synthetic-code", context());
+      };
+      const first = await s.scan();
+      const [before] = await f.envelopes();
+      await renew();
+      const [after] = await f.envelopes();
+      expect(after).toMatchObject({ row_id: before!.row_id });
+      expect(after!.token_generation).not.toBe(before!.token_generation);
+      expect(await s.shown()).toEqual(first);
+      let renewed = false;
+      s.ebay.read = async () => {
+        if (!renewed) await renew();
+        renewed = true;
+      };
+      await s.ask(s.all(first));
+      expect(await s.end()).toMatchObject({ linked: 2, adoption: { moved: 2 } });
+    });
   });
   it("states eBay's condition from the item's own options, and finds a slab by its certificate alone", async () => {
     const db = f.db();
@@ -972,8 +1329,10 @@ describe("committed existing offer links", () => {
     await db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id='other-seller'");
     expect(await short.listingMatches(target, scanCommand)).toEqual({ state: "checking", checked: 0, total: null });
     expect(await short.processListingCheck()).toBe(1);
-    // Three checks today: the final slot stays available for management.
-    expect(await short.listingMatches(target, scanCommand)).toMatchObject({
+    // Three long checks today: the last slot stays for managing.
+    await db.query("UPDATE channels_ebay_listing_census_reservations SET calls=14");
+    const long = create({ ...limits, cooldownSeconds: 0, appCallsPerDay: 1000 });
+    expect(await long.listingMatches(target, scanCommand)).toMatchObject({
       deferred: "seller-daily",
       deferredAt: expect.any(String),
       managementAvailable: true,
@@ -986,7 +1345,7 @@ describe("committed existing offer links", () => {
         [connectionId],
       )
     ).rows[0]!.binding_id;
-    expect(await reserveListingCensus(db, bindingId, "manage", limits)).toEqual(
+    expect(await reserveListingCensus(db, bindingId, "manage", { ...limits, appCallsPerDay: 1000 })).toEqual(
       expect.objectContaining({ reservationId: expect.any(String) }),
     );
   });
@@ -997,11 +1356,11 @@ describe("committed existing offer links", () => {
     const limits = {
       cooldownSeconds: 120,
       sellerChecksPerDay: 4,
-      appCallsPerDay: 100,
+      appCallsPerDay: 1000,
       callsPerCheck: 3,
       windowSeconds: 86400,
     };
-    const reserve = (bindingId: string, intent: string, secondsAgo: number, calls = 1) =>
+    const reserve = (bindingId: string, intent: string, secondsAgo: number, calls = 14) =>
       db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used,reserved_at)
          VALUES (gen_random_uuid(),$1,$2,$3,$3,now()-make_interval(secs=>$4))`,
@@ -1021,22 +1380,22 @@ describe("committed existing offer links", () => {
     };
 
     // A second scan waits for the cooldown, not for the day; managing isn't spaced.
-    await reserve("cooling", "scan", 20);
-    const cooling = await reserveListingCensus(db, "cooling", "scan", limits, false, 1);
+    await reserve("cooling", "scan", 20, 1);
+    const cooling = await reserveListingCensus(db, "cooling", "scan", limits, false, 2);
     expect(cooling).toMatchObject({ deferred: "seller-cooldown", managementAvailable: true });
     near(await secondsUntilNext(cooling), 100);
 
-    // Three of four used: the fourth is kept, even from a scan that is willing to wait.
+    // Three of four used, each costing many calls: the fourth is kept, even from a scan that is willing to wait.
     await reserve("kept", "scan", 80000);
     await reserve("kept", "review", 70000);
     await reserve("kept", "scan", 20);
-    const kept = await reserveListingCensus(db, "kept", "scan", limits, true, 1);
+    const kept = await reserveListingCensus(db, "kept", "scan", limits, true, 2);
     expect(kept).toMatchObject({ deferred: "seller-daily", managementAvailable: true });
     near(await secondsUntilNext(kept), 6400);
 
     // All four used: managing waits for the oldest to expire, anything else for the second oldest.
     await reserve("kept", "manage", 10);
-    const scan = await reserveListingCensus(db, "kept", "scan", limits, false, 1);
+    const scan = await reserveListingCensus(db, "kept", "scan", limits, false, 2);
     expect(scan).toMatchObject({ deferred: "seller-daily", managementAvailable: false });
     near(await secondsUntilNext(scan), 16400);
     const manage = await reserveListingCensus(db, "kept", "manage", limits);
@@ -1045,7 +1404,7 @@ describe("committed existing offer links", () => {
 
     // The application's limit waits until enough calls have expired for a whole check.
     await reserve("busy", "scan", 86000, 1);
-    await reserve("busy", "scan", 50000, 94);
+    await reserve("busy", "scan", 50000, 959);
     const busy = await reserveListingCensus(db, "new-seller", "manage", limits);
     expect(busy).toMatchObject({ deferred: "app-daily", managementAvailable: false });
     near(await secondsUntilNext(busy), 16400);
@@ -1057,24 +1416,24 @@ describe("committed existing offer links", () => {
     const limits = {
       cooldownSeconds: 0,
       sellerChecksPerDay: 24,
-      appCallsPerDay: 100,
+      appCallsPerDay: 10000,
       callsPerCheck: 1,
       windowSeconds: 86400,
     };
     for (let n = 0; n < 23; n++) {
       await db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
-         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+         VALUES (gen_random_uuid(),$1,'scan',11,11)`,
         ["seller-a"],
       );
       await db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
-         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+         VALUES (gen_random_uuid(),$1,'scan',11,11)`,
         ["seller-b"],
       );
     }
 
-    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits, false, 1);
+    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits, false, 2);
     expect(ordinary).toMatchObject({
       deferred: "seller-daily",
       managementAvailable: true,
@@ -1088,7 +1447,7 @@ describe("committed existing offer links", () => {
     for (let n = 0; n < 23; n++) {
       await db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
-         VALUES (gen_random_uuid(),'seller-c','scan',1,1)`,
+         VALUES (gen_random_uuid(),'seller-c','scan',11,11)`,
       );
     }
     // A check is reserved in the transaction that starts it, which is what holds the lock.
@@ -1104,6 +1463,48 @@ describe("committed existing offer links", () => {
       expect.objectContaining({ deferred: "seller-daily" }),
       expect.objectContaining({ deferred: "seller-daily" }),
     ]);
+  });
+
+  it("lets a store whose checks cost few calls go on past the day's number, and keeps the last two for a move and managing", async () => {
+    const db = f.db();
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    const used = (bindingId: string, checks: number, calls: number) =>
+      db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         SELECT gen_random_uuid(),$1,'scan',$3,$3 FROM generate_series(1,$2::integer)`,
+        [bindingId, checks, calls],
+      );
+    const answers = async (bindingId: string) => {
+      const refused = [];
+      for (const intent of ["scan", "review", "adopt", "manage"] as const)
+        if (await refusedCensus(db, bindingId, intent, { ...censusLimits, cooldownSeconds: 0 })) refused.push(intent);
+      return refused;
+    };
+    // Two calls a check.
+    await used("small", 86, 2);
+    expect(await answers("small")).toEqual([]);
+    await used("small", 1, 2);
+    expect(await answers("small")).toEqual(["scan", "review"]);
+    await used("small", 8, 2);
+    expect(await answers("small")).toEqual(["scan", "review", "adopt"]);
+    await used("small", 1, 2);
+    expect(await answers("small")).toEqual(["scan", "review", "adopt", "manage"]);
+    // Five calls a check, as for a thousand listings.
+    await used("thousand", 34, 5);
+    expect(await answers("thousand")).toEqual([]);
+    await used("thousand", 1, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review"]);
+    await used("thousand", 7, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt"]);
+    await used("thousand", 5, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt"]);
+    await used("thousand", 1, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt", "manage"]);
+    // The longest lists keep the day's number.
+    await used("large", 21, 31);
+    expect(await answers("large")).toEqual([]);
+    await used("large", 1, 31);
+    expect(await answers("large")).toEqual(["scan", "review"]);
   });
 });
 

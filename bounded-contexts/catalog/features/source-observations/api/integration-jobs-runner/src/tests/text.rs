@@ -411,7 +411,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function toObservations(",
             "\nexport async function normalizeTcgdexImageAsset(",
-            0x278b_e481_4d7d_1036,
+            0x50b0_09db_b45b_bcbe,
         ),
         (
             TCGDEX_CLIENT,
@@ -502,7 +502,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x3e05_20eb_94d2_a8bf,
+            0x7772_4b9f_548d_2196,
         ),
         (TCGDEX_VARIANTS, "", "the variants", 0x6111_9d3f_abee_b6ad),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),

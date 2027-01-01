@@ -143,6 +143,11 @@ impl Ownership {
         self.relayed.retain(|one| *one != taken);
     }
 
+    /// Whether a context is enabled.
+    pub fn has(&self, name: &str) -> bool {
+        self.contexts.iter().any(|one| one.mount.name == name)
+    }
+
     pub fn contexts(&self) -> &[&'static Context] {
         &self.contexts
     }
@@ -173,6 +178,13 @@ impl Ownership {
     ) -> Option<Owned> {
         let segments = path.strip_prefix('/')?;
         if !segments.split('/').all(is_plain) {
+            return None;
+        }
+        // What a context relays of `HEAD` alone it answers when it is a `GET`.
+        let is_head_relayed = |one: &&Relayed| {
+            one.method == *method && *method == Method::HEAD && matches(one.path, path)
+        };
+        if self.relayed.iter().any(is_head_relayed) {
             return None;
         }
         let method = if method == Method::HEAD {
@@ -234,6 +246,7 @@ fn matches(template: &str, path: &str) -> bool {
     loop {
         match (wanted.next(), given.next()) {
             (None, None) => return true,
+            (Some(wanted), Some(_)) if wanted.starts_with("{*") => return true,
             (Some(wanted), Some(given)) if parameter(wanted) || wanted == given => {}
             _ => return false,
         }
@@ -392,6 +405,18 @@ mod tests {
     }
 
     #[test]
+    fn the_rest_of_a_path_has_at_least_one_part() {
+        for (path, is_so) in [
+            ("/files/a", true),
+            ("/files/a/b/c", true),
+            ("/files", false),
+            ("/other/a", false),
+        ] {
+            assert_eq!(matches("/files/{*key}", path), is_so, "{path}");
+        }
+    }
+
+    #[test]
     fn a_relayed_path_is_not_taken_by_the_parameter_beside_it() {
         let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
         for (method, given, owned) in [
@@ -525,13 +550,15 @@ mod tests {
                 asked,
             } in *relayed
             {
-                let mut same = rules.iter().filter(|rule| rule.method == *method);
+                let is_head = *method == Method::HEAD;
+                let of = if is_head { &Method::GET } else { method };
+                let mut same = rules.iter().filter(|rule| rule.method == *of);
                 assert!(
                     same.clone().any(|rule| matches(rule.path, path)),
                     "{method} {path}"
                 );
                 assert!(
-                    asked.is_some() || same.all(|rule| rule.path != *path),
+                    is_head || asked.is_some() || same.all(|rule| rule.path != *path),
                     "{method} {path}"
                 );
                 if let Some(Asked::Header(name) | Asked::NoHeader(name)) = asked {

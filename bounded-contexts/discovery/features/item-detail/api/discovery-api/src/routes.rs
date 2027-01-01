@@ -4,7 +4,7 @@
 use crate::{
     NAME, account,
     alerts::{Alerts, Change},
-    budget, categories, guest_alerts, items,
+    budget, card_sets, categories, guest_alerts, items,
     maker::Maker,
     market, meaning, printings, refusal, search,
     searching::Searching,
@@ -32,6 +32,7 @@ pub const ITEMS: &str = "/api/marketplace/items";
 const SUGGEST: &str = "/api/marketplace/items/suggest";
 const CART_PREVIEW: &str = "/api/marketplace/items/bulk-cart-preview";
 const PRINTINGS: &str = "/api/marketplace/items/card-variants";
+const CARD_SETS: &str = "/api/marketplace/items/cards/sets";
 pub const ITEM: &str = "/api/marketplace/items/{id}";
 const SIMILAR: &str = "/api/marketplace/items/{id}/similar";
 const OVERLAY: &str = "/api/marketplace/items/{id}/seller-overlay";
@@ -48,9 +49,9 @@ const MAINTENANCE: &str = "/api/marketplace/google-shopping/maintenance/preview"
 const DIAGNOSTICS: &str = "/api/marketplace/google-shopping/diagnostics/snapshot";
 pub const SYNC_JOB: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}";
 const SYNC_JOB_EVENTS: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}/events";
-const SYNC: &str = "/api/marketplace/google-shopping/sync-jobs";
-const MAINTAIN: &str = "/api/marketplace/google-shopping/maintenance/sync-jobs";
-const REFRESH: &str = "/api/marketplace/google-shopping/diagnostics/refresh-jobs";
+pub const SYNC: &str = "/api/marketplace/google-shopping/sync-jobs";
+pub const MAINTAIN: &str = "/api/marketplace/google-shopping/maintenance/sync-jobs";
+pub const REFRESH: &str = "/api/marketplace/google-shopping/diagnostics/refresh-jobs";
 
 const ITEM_PAGES: Waits = Waits::On(&[
     "discovery-item-detail-projection",
@@ -149,6 +150,7 @@ pub static CONTEXT: Context = Context {
             open(SUGGEST, SUGGESTIONS),
             open(CART_PREVIEW, ITEM_PAGES),
             open(PRINTINGS, ITEM_PAGES),
+            open(CARD_SETS, Waits::All),
             open(ITEM, ITEM_PAGES),
             open(SIMILAR, Waits::All),
             read(OVERLAY, Access::Optional, NONE, ITEM_PAGES),
@@ -279,6 +281,7 @@ impl Routes {
             }
             SUGGEST => search::suggest(db, query).await,
             PRINTINGS => printings::printings(db, query).await,
+            CARD_SETS => card_sets::card_sets(db, query).await,
             CART_PREVIEW => search::bulk_cart_preview(db, query).await,
             SIMILAR => {
                 let (semantic, limit) = (self.by_meaning, query.get("limit"));

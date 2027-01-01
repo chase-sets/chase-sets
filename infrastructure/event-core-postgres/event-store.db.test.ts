@@ -869,6 +869,49 @@ describeDb("postgres event store real database integration", () => {
     ).resolves.toEqual([{ ...full[0], payload: {} }]);
   });
 
+  it("ends a page at its byte limit, never before its first event, and says that more follow", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool });
+    // Seventeen of these come to more than 16 MiB, sixteen do not.
+    const large = { text: "x".repeat(1024 * 1024 - 64) };
+    for (let index = 1; index <= 20; index += 1) {
+      await store.appendToStream({
+        streamId: `checkout.session-${index}`,
+        expectedVersion: "no_stream",
+        context: eventContext("tenant_a"),
+        events: [{ eventType: "checkout.session.reservations-recorded", payload: large }],
+      });
+    }
+    const positions = (page: Awaited<ReturnType<typeof store.readAllPage>>) =>
+      page.events.map((event) => event.globalPosition);
+    const all = await store.readAll({ limit: 100 });
+    expect(all).toHaveLength(20);
+
+    const first = await store.readAllPage({ limit: 100 });
+    expect(first.cut).toBe(true);
+    expect(first.events).toEqual(all.slice(0, 17));
+    const rest = await store.readAllPage({ afterGlobalPosition: first.events.at(-1)!.globalPosition, limit: 100 });
+    expect(rest).toEqual({ events: all.slice(17), cut: false });
+
+    // The count ends this page, so its length says so; that is no cut.
+    expect(await store.readAllPage({ limit: 5 })).toEqual({ events: all.slice(0, 5), cut: false });
+    expect(await store.readAllPage({ eventTypes: ["ordering.order.created"], limit: 100 })).toEqual({
+      events: [],
+      cut: false,
+    });
+
+    // However large an event is, the page that starts with it has it.
+    await schema.pool.query(
+      "UPDATE event_store_events SET payload = jsonb_build_object('text', repeat('x', 17 * 1024 * 1024)) WHERE global_position = $1",
+      [all[1]!.globalPosition],
+    );
+    const upToHuge = await store.readAllPage({ limit: 100 });
+    expect(positions(upToHuge)).toEqual([all[0]!.globalPosition, all[1]!.globalPosition]);
+    expect(upToHuge.cut).toBe(true);
+    const huge = await store.readAllPage({ afterGlobalPosition: all[0]!.globalPosition, limit: 100 });
+    expect(positions(huge)).toEqual([all[1]!.globalPosition]);
+    expect(huge.cut).toBe(true);
+  });
+
   it("honors a captured inclusive horizon at and below its position while excluding a later append", async () => {
     const store = createPostgresEventStore({ pool: schema.pool, createEventId });
 
@@ -1133,60 +1176,45 @@ describeDb("postgres event store real database integration", () => {
     ).rejects.toThrow("Event store read limit must be an integer between 1 and 500.");
   });
 
-  it("uses production event-store read indexes for filtered readAll plans", async () => {
-    const store = createPostgresEventStore({ pool: schema.pool, createEventId });
+  it("reads a rare event type, a rare stream prefix and the newest events of a large store by index", async () => {
+    await schema.pool.query(
+      `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
+       VALUES ('catalog.item-item_1', 20000, now()), ('catalog.category-cat_1', 1, now())`,
+    );
+    await schema.pool.query(
+      `INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name,
+         stream_category, event_type, payload, occurred_at, recorded_at, performed_by_user_id, for_account_id)
+       SELECT 'evt_' || version, 'catalog.item-item_1', version, 'tenant_a', 'catalog', 'catalog.item',
+         CASE version WHEN 1 THEN 'catalog.item.created' ELSE 'catalog.item.updated' END, '{}'::jsonb, now(), now(), 'u', 'a'
+       FROM generate_series(1, 20000) AS version
+       UNION ALL
+       SELECT 'evt_category', 'catalog.category-cat_1', 1, 'tenant_a', 'catalog', 'catalog.category',
+         'catalog.item.updated', '{}'::jsonb, now(), now(), 'u', 'a'`,
+    );
+    await schema.pool.query("ANALYZE event_store_events");
 
-    await appendEvents(store, "catalog.item-item_1", "tenant_a", [["catalog.item.created", { itemId: "item_1" }]]);
-    await appendEvents(store, "catalog.item-item_2", "tenant_b", [["catalog.item.updated", { itemId: "item_2" }]]);
-    await appendEvents(store, "commerce.order-ord_1", "tenant_a", [["commerce.order.created", { orderId: "ord_1" }]]);
-
-    await withPgTransaction(schema.pool, async (client) => {
-      await client.query("SET LOCAL enable_seqscan = off");
-      const explain = await client.query<Readonly<{ "QUERY PLAN": unknown }>>(
+    const indexes = async (after: number, eventType: string, streamPrefix: string) => {
+      const explain = await schema.pool.query<Readonly<{ "QUERY PLAN": unknown }>>(
         `EXPLAIN (FORMAT JSON, COSTS OFF)
-         SELECT event_id,
-                stream_id,
-                stream_version,
-                global_position,
-                tenant_id,
-                stream_context_name,
-                stream_category,
-                event_type,
-                payload,
-                metadata,
-                occurred_at,
-                recorded_at,
-                performed_by_user_id,
-                for_account_id,
-                trace_id,
-                span_id,
-                parent_span_id,
-                trace_state
+         SELECT events.*
          FROM event_store_events AS events
          WHERE events.global_position > $1::bigint
            AND events.global_position <= $2::bigint
-           AND events.global_position <= $3::bigint
-           AND events.tenant_id = $4
-           AND events.event_type = ANY($5::text[])
-           AND ((events.stream_context_name = $6 AND events.stream_id LIKE $7 || '%' ESCAPE '\\'))
+           AND events.tenant_id = $3
+           AND events.event_type = ANY($4::text[])
+           AND ((events.stream_context_name = $5 AND events.stream_id LIKE $6 || '%' ESCAPE '\\'))
          ORDER BY events.global_position ASC
-         LIMIT $8`,
-        [0, 3, 3, "tenant_a", ["catalog.item.created", "catalog.item.updated"], "catalog", "catalog.item-", 10],
+         LIMIT $7`,
+        [after, 20_001, "tenant_a", [eventType], "catalog", streamPrefix, 100],
       );
-      const plan = explain.rows[0]?.["QUERY PLAN"] ?? "";
-      const planText = JSON.stringify(plan);
-      const indexNames = collectExplainIndexNames(plan);
+      return collectExplainIndexNames(explain.rows[0]?.["QUERY PLAN"] ?? "");
+    };
 
-      expect(planText).not.toContain("Seq Scan");
-      expect(indexNames).toEqual(
-        expect.arrayContaining([
-          // For a multi-event-type catch-up page ordered by global position, Postgres can prefer the
-          // tenant/global index and apply the type/prefix filters while preserving the requested order.
-          "event_store_events_tenant_global_idx",
-        ]),
-      );
-      expect(indexNames).not.toContain("event_store_events_global_idx");
-    });
+    expect(await indexes(0, "catalog.item.created", "catalog.item-")).toEqual(["event_store_events_type_global_idx"]);
+    expect(await indexes(0, "catalog.item.updated", "catalog.category-")).toEqual([
+      "event_store_events_stream_prefix_global_idx",
+    ]);
+    expect(await indexes(19_900, "catalog.item.updated", "catalog.item-")).toEqual(["event_store_events_pkey"]);
   });
 
   it("keeps mixed stream-prefix filters and dashed aggregate ids visible in global reads", async () => {

@@ -98,7 +98,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables",
-        identity: "386485c55a2d39db",
+        identity: "a5baa5636855e91b",
       },
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
@@ -250,7 +250,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "records context schema migrations once during concurrent bootstrap",
-        identity: "d1a883ef1b9e0b75",
+        identity: "1933a0cb13528aee",
       },
     ],
   },
@@ -432,6 +432,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
 // runs each one. Discovery never extends this list; a new entry is added here.
 export const platformApiNonBootstrapDbCensus = Object.freeze({
   entries: {
+    "__tests__/large-cart-checkout.db.test.ts": "test:db:2",
     "__tests__/listing-channel-activation-composition.db.test.ts": "test:db:1",
     "__tests__/operator-session/operator-session-grant-mint.db.test.ts": "test:db:2",
     "__tests__/operator-session/operator-session-grant-scope.db.test.ts": "test:db:2",

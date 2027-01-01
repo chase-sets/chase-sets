@@ -18,7 +18,9 @@ pub(crate) const USED: &str = "SELECT
    (SELECT coalesce(sum(calls),0) FROM channels_ebay_listing_census_reservations
      WHERE reserved_at>now()-make_interval(secs=>$2))::integer AS app_calls,
    (SELECT count(*) FROM channels_ebay_listing_census_reservations
-     WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2))::integer AS seller_checks";
+     WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2))::integer AS seller_checks,
+   (SELECT coalesce(sum(calls),0) FROM channels_ebay_listing_census_reservations
+     WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2))::integer AS seller_calls";
 pub(crate) const RESERVE: &str =
     "INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls)
    VALUES(gen_random_uuid(),$1,'review',$2) RETURNING reservation_id::text";
@@ -34,12 +36,28 @@ pub enum Spent {
     Seller,
 }
 
+/// `dayOf`: how many reads a seller's day holds after reads that reserved `read_calls`. There are
+/// four times as many until they have cost ten calls for each of the day's number. None of these
+/// reads has to leave others for later.
+pub(crate) fn day_of(reads_per_day: i32, read_calls: i32) -> i32 {
+    if read_calls < reads_per_day * 10 {
+        reads_per_day * 4
+    } else {
+        reads_per_day
+    }
+}
+
 /// `censusDeferral`, for a read that no seller's scan has to be a while ago for.
-pub(crate) fn spent(app_calls: i32, calls: i32, reads: i32, reads_per_day: i32) -> Option<Spent> {
+pub(crate) fn spent(
+    app_calls: i32,
+    calls: i32,
+    (reads, read_calls): (i32, i32),
+    reads_per_day: i32,
+) -> Option<Spent> {
     if app_calls + calls > APP_CALLS {
         Some(Spent::App)
     } else {
-        (reads >= reads_per_day).then_some(Spent::Seller)
+        (reads >= day_of(reads_per_day, read_calls)).then_some(Spent::Seller)
     }
 }
 
@@ -55,7 +73,8 @@ pub async fn reserve(
     handler.rows(LOCK, &[&LOCKED]).await?;
     let used = handler.rows(USED, &[&name, &WINDOW_SECONDS]).await?;
     let used = used.first().ok_or(Error::State)?;
-    let (all, reads) = (get(used, "app_calls")?, get(used, "seller_checks")?);
+    let all = get(used, "app_calls")?;
+    let reads = (get(used, "seller_checks")?, get(used, "seller_calls")?);
     if let Some(spent) = spent(all, calls, reads, reads_per_day) {
         return Ok(Err(spent));
     }

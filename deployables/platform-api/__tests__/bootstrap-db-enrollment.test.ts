@@ -751,10 +751,10 @@ describe("Platform API bootstrap DB enrollment", () => {
 
   // -- code-shaped DB census ----------------------------------------------
 
-  it("derives the complete frozen six-entry non-bootstrap census independently of suffixes", async () => {
+  it("derives the complete frozen seven-entry non-bootstrap census independently of suffixes", async () => {
     const fixture = await createDbCensusFixture();
     const census = derivePlatformApiDbTestCensus({ platformApiRoot: fixture.root });
-    expect(census.dbEntries).toHaveLength(19);
+    expect(census.dbEntries).toHaveLength(20);
     expect(census.bootstrapEntries).toHaveLength(13);
     expect(census.dbEntries).toEqual(census.suffixEntries);
     expect(census.dbEntries.filter((entry) => !census.bootstrapEntries.includes(entry)).sort()).toEqual(
@@ -1403,7 +1403,7 @@ describe("Platform API bootstrap DB enrollment", () => {
       createSingleCardIdentityDraft: "ec3f0d976f232c1b91d2e4d4f6ea3f3b85e48af4755c73f0d904e562c4348650",
       countEventType: "8e6bce9f27100dc8908b423c891fba220966ecb25053e543773e78fa87603063",
       productMeasuresResolvedEventCount: "e2e782cabf3e69987cfef01b5945a395d0dc7dafc886b8921b62bed2c39640ad",
-      expectCatalogOnlyHarnessConnections: "050500884f78834e05044997894a2dc3cb7a54f250232f09d64c80ed6e8e490a",
+      expectCatalogOnlyHarnessConnections: "7ce28cb4755d99aba314249129ef512dbdd446e511b8b73077c5018cd8538474",
     };
     const { assignCatalogSeedState, ...helpers } = catalogDeclarationDigests(support);
     expect(helpers).toEqual(expectedHelpers);

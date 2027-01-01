@@ -47,6 +47,24 @@ route and knows which agent asks
 The same file gives Checkout's answer to an agent the orders of a checkout and what it would come to now. The latter is
 the preview that `/account/purchases/checkout/preview` answers with.
 
+## What agents read
+
+At `/mcp`, `agent_reads.rs` answers these tools and one address with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool or address                                      | Route under `/api/marketplace`                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------- |
+| `ordering.list-orders`                               | `/account/purchases`, or `/account/sales` for `side` `sale`       |
+| `ordering.get-order`                                 | `/account/purchases/{id}`, or else `/account/sales/{id}`          |
+| `chase-sets://ordering/{accountId}/orders/{orderId}` | the same                                                          |
+| `ordering.list-postage-policies`                     | `/admin/postage-policies`                                         |
+| `ordering.get-postage-policy`                        | `/admin/postage-policies/{id}`, for an id that starts with `opp_` |
+| `ordering.preview-postage-policy`                    | `POST /admin/postage-policies/preview`                            |
+
+An order is told without `reviewOutcome`, and says on which `side` of it the account is. The preview takes the spaces
+around a text away, and refuses a blank name of an option or a flag. It stores nothing.
+
 ## Who may do what
 
 1. The reads of purchases and sales need `orders.view` and tell only what the session's account bought or
@@ -90,15 +108,36 @@ the preview that `/account/purchases/checkout/preview` answers with.
    its stock is not counted, and none is until all listings have been read in. A seller without a place loses
    their orders, and the others are made. Last, the orders are stored with the claim that names them, all or
    none, and what was taken for the sellers left out is given back: of the buyer's purchase limits, and the
-   units.
+   units. The claim also says which lines of the checkout the orders hold, and how many copies of each
+   (`checkout/ordered.rs`). That can be fewer than were asked: a line that takes any listing may be split over
+   sellers, and one of them may have no place.
 5. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
    An order too large for one event is 400 `cart_too_large`: nothing is stored, and the claims are given back.
    Where giving back fails, the answer is 500 whatever stopped the confirm. The log says why, and whether a refusal
    or which failure came before. The claims stay, and a later confirm of the checkout gives them back.
-6. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
-   works it is refused. One whose process died is undone by the next confirm after 60 seconds.
+6. A confirm that is repeated is told the orders there are, whatever else its body says, and the lines they hold
+   as the claim has them. Whoever asks which orders a checkout made is told the same. Where nobody noted the
+   lines, `orderedLines` is left out. An empty list means that the orders hold none. While another confirm
+   works it is refused. One whose process died is undone by the next confirm, 60 seconds after its last sign of
+   life: the claim is made recent again once the purchase limits are taken, and at each seller.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
+
+## What a confirm leaves that stopped
+
+`src/interrupted.rs` is the worker's job `ordering.interrupted-order-release`, which the worker's native host runs every
+minute where it is listed. A confirm whose process stopped has claimed places of sellers, purchase limits and units of
+listings, and made no orders. The buyer's next confirm gives those back first. The job does the same for a buyer who
+does not come back, by the same code, once the claim is half an hour old. Each seller's place, limit and unit goes back
+behind the lock of the claim, so a confirm that was only slow writes nothing more, and a second worker finds nothing.
+
+It works through 100 claims a pass and begins none after 20 seconds, and the next pass goes on after the last of them.
+Where a confirm holds a claim's lock it waits, until the pass ends after a minute. A claim that cannot be given back is
+named with `not-stored`, `overtaken` or `claim-unreadable`, and the others get their turn. Three things differ from the
+TypeScript's job: it says which claims failed and not only how many, it begins no claim after 20 seconds, and it has one
+connection to Ordering besides the one its lease is checked on.
+
+`../interrupted-order-native-runner-parity.db.test.ts` runs both over copies of the same claims.
 
 ## What Checkout asks
 
@@ -268,7 +307,8 @@ Of a checkout:
 `deployables/platform-api/__tests__/native-ordering-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases, and
 `native-ordering-writes-parity.test.ts` and `native-ordering-checkout-parity.test.ts` beside it do so for the
-changes and for checkouts, and compare all they store. Each
+changes and for checkouts, and compare all they store. `native-agent-ordering-parity.test.ts` does so for what agents
+read, and compares what is kept of each call. Each
 compares the status, headers and body of each answer. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 each on a cluster of its own.

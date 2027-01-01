@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, affordances, availability, changes, checkout, fees, fold, keeping, mode, orders,
-    payments, resumed, routes, setups,
+    payments, resumed, routes, setups, starts,
 };
 use chase_sets_api_mounts::{Access, Asked, Waits};
 use chase_sets_policy_documents::reads::Policy;
@@ -23,6 +23,7 @@ const INTENTS: &str = include_str!("../../webhook-intent-lookup.ts");
 const MISSED: &str = include_str!("../../missed-dispute-reports.ts");
 const JOBS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 const ERRORS: &str = include_str!("../../webhook-errors.ts");
+const CONFIRMATION: &str = include_str!("../../setup-confirmation.ts");
 const EFFECTS: &str = include_str!("../../webhook-effects.ts");
 const RECOVERY: &str = include_str!("../../creation-recovery.ts");
 const DECLINES: &str = include_str!("../../card-decline-store.ts");
@@ -143,7 +144,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async processWebhook(params, context) {",
             "\n    },\n",
-            0x0704_f59b_f968_5e49,
+            0x9ced_e23d_0bb4_fddd,
         ),
         (
             RUNTIME,
@@ -576,13 +577,13 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "function disputeCommand(",
             "\n}\n",
-            0x771e_424e_0337_3bef,
+            0x3a1b_942f_e8a1_585a,
         ),
         (
             FUNDING_RUNTIME,
             "    async processWebhook(",
             "\n    },\n",
-            0x7198_0383_3758_9f4a,
+            0x72c7_5ab9_d0ce_6946,
         ),
         (
             FUNDING,
@@ -1165,7 +1166,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             ".post(\"/payment-methods/setup-sessions/:processorSetupReference/reconcile\"",
             "\n    })\n",
-            0x0fd2_267f_1003_1103,
+            0x70bf_5b38_096b_8213,
         ),
         (
             ROUTES,
@@ -1543,6 +1544,12 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
         ),
         (
             ROUTES,
+            "function startRefusal(",
+            "\n}\n",
+            0x53e5_46aa_52f9_eb00,
+        ),
+        (
+            ROUTES,
             "function paymentRateLimitResponse(",
             "\n}\n",
             0x6e3c_f6a2_3114_ee52,
@@ -1569,13 +1576,13 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             ROUTES,
             "\n      \"/payments\",\n",
             "\n    )\n",
-            0x94d5_35b4_aec2_0e7d,
+            0x3c4f_8f1d_dda3_9ef6,
         ),
         (
             ROUTES,
             "\n      \"/checkout/recover\",\n",
             "\n    )\n",
-            0xe54a_4d89_3b79_c411,
+            0xd89e_1320_91c2_9621,
         ),
         (
             RUNTIME,
@@ -1665,7 +1672,7 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             RECOVERY,
             "export function createPaymentCreationRecovery(",
             "",
-            0xb277_8c75_4b4f_b32d,
+            0x26ec_af7e_1dfd_d428,
         ),
         (
             RECOVERY,
@@ -1767,13 +1774,13 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             STRIPE,
             "      if (input.confirmationTokenId) {\n        const returnUrl",
             "\n      }\n\n",
-            0x22a2_6cb1_09b9_7c42,
+            0xf242_29e6_47d3_88f4,
         ),
         (
             STRIPE,
             "    async createAgenticPaymentSession(",
             "\n    },\n",
-            0x96f5_51b3_c90b_1123,
+            0x8488_50da_95a9_7461,
         ),
     ];
     let changed: Vec<String> = pins
@@ -1938,6 +1945,17 @@ fn a_checkout_is_refused_in_the_same_words() {
     assert!(COMMON.contains(&format!("\"{}\"", checkout::NOT_DOLLARS)));
     let source = format!("const checkoutRecoverySource = \"{}\"", checkout::RECOVERY);
     assert_eq!(RUNTIME.matches(&source).count(), 1);
+}
+
+#[test]
+fn a_provider_s_failure_is_told_in_the_typescript_s_words() {
+    let confirmed = format!("  \"{}\";\n", setups::NOT_CONFIRMED);
+    assert!(CONFIRMATION.replace('\r', "").ends_with(&confirmed));
+    let started = format!(
+        "  \"payments.features.payments.api.route.payment.not.started\":\n    \"{}\",\n",
+        starts::NOT_STARTED
+    );
+    assert_eq!(WORDS.replace('\r', "").matches(&started).count(), 1);
 }
 
 const BASE: &str = "/api/marketplace";
@@ -2211,7 +2229,7 @@ fn a_caller_reads_the_same_words() {
     said("payment.not.found.2", payments::NOT_FOUND);
     said("saved.payment.method.not.found", changes::NOT_FOUND);
     said("saved.payment.method.not.found.2", changes::NOT_FOUND);
-    said("request.failed", setups::FAILED);
+    said("request.failed", mode::FAILED);
     assert!(RECOVERY.contains(keeping::CONSENT));
     let words = WORDS.replace('\r', "");
     for (key, told) in [

@@ -2,8 +2,7 @@
 //! promoted one up to date: `promoteObservationIds` and `reapplyObservationIds` of
 //! `source-observation-promotion-reapply-runtime.ts`.
 use super::{
-    Failed, Fault, Session, Step, Store, Told, carried_out, held, material, provided, reserved,
-    stored,
+    Failed, Fault, Session, Step, Store, Told, held, must, provided, reserved, rests_on, stored,
 };
 use crate::{
     Event, Unread, observation as records,
@@ -43,9 +42,6 @@ pub trait Rows: aliases::Rows {
 
     /// The mapping contract that is stored with a version of a profile.
     async fn contract(&mut self, of: &Version) -> Result<Value, Self::Error>;
-
-    /// The pictures an Item has.
-    async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Self::Error>;
 }
 
 /// An observation as its row has it, which may be behind its stream.
@@ -315,10 +311,15 @@ async fn placed<S: Store>(
         blueprint: &mapping.blueprint,
     };
     let session = target::acquired(store, wanted, &mut authority).await?;
-    let is_its_own = own.is_none() && session.target == keys::source_target(&author.revision.id);
+    let id = &author.revision.id;
+    let is_begun = own.is_none()
+        && session.target == keys::source_target(id)
+        && !session
+            .evidence
+            .is_of_earlier_revision(id, &session.target)?;
     let mode = match held(&session)?.id() {
         // An Item that a promoted observation names is there, or its target was refused.
-        Some(_) if !is_its_own => Mode::Refresh,
+        Some(_) if !is_begun => Mode::Refresh,
         _ => Mode::Create,
     };
     Ok(Step::Next(Box::new(Rest::Placed(Placed {
@@ -357,7 +358,7 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         Err(Pause::Wrote) => return Ok(Step::Next(Box::new(Rest::Placed(placed)))),
         Err(Pause::Busy) => return Ok(Step::Busy),
     };
-    let (_, versions) = material(store, &placed.author, "").await?;
+    let versions = rests_on(store, &placed.author, "", &resolved.target).await?;
     for (stream, version) in versions {
         placed.session.guard(&stream, version)?;
     }
@@ -371,7 +372,8 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         unpictured(told.words.strip_prefix(&prefix).unwrap_or(&told.words))
     })?;
     if let Some(Order::Fetch { held, .. }) = &mut order {
-        *held = store.pictures(target).await?;
+        let begun = bound_pictures(&placed.session.evidence, target, placed.mode);
+        held.extend(begun.into_iter().cloned());
     }
     let rest = Box::new(Rest::Referred(placed, resolved));
     Ok(match order {
@@ -416,7 +418,8 @@ fn planned_picture<'a>(
         Got::Missing | Got::Kept => false,
         Got::Refused => set["sourcePolicy"]["sourceProviderKey"] == *provider,
     };
-    if let Some(set) = bound_picture(evidence, &session.target, mode, is_its) {
+    let begun = bound_pictures(evidence, &session.target, mode);
+    if let Some(set) = begun.into_iter().find(|set| is_its(set)) {
         return Ok(Picture::Stored(set));
     }
     match got {
@@ -450,28 +453,21 @@ fn planned_picture<'a>(
     })
 }
 
-/// `boundPicture`: the picture of a plan that was begun. A later release can call the sizes of the
+/// `boundPicture`: the pictures of plans that were begun. A later release can call the sizes of the
 /// same source something else.
-fn bound_picture<'a>(
-    evidence: &'a Evidence,
-    item: &str,
-    mode: Mode,
-    is_its: impl Fn(&Value) -> bool,
-) -> Option<&'a Value> {
+fn bound_pictures<'a>(evidence: &'a Evidence, item: &str, mode: Mode) -> Vec<&'a Value> {
     let version = evidence.item_history(item).len();
     let bindings = evidence.bindings.values().flatten();
+    let mut pictures = Vec::new();
     for execution in bindings.filter_map(|bound| bound.execution.as_ref()) {
         let events: Vec<&Written> = execution.expected().collect();
         if mode == Mode::Refresh && version >= execution.baseline + events.len() {
             continue;
         }
         let sets = events.into_iter().filter(|event| event.kind == ASSETS_SET);
-        let mut sets = sets.flat_map(|event| list(&event.payload, "productAssetSets"));
-        if let Some(set) = sets.find(|set| is_its(set)) {
-            return Some(set);
-        }
+        pictures.extend(sets.flat_map(|event| list(&event.payload, "productAssetSets")));
     }
-    None
+    pictures
 }
 
 /// The plan, what it does to the Item, the other names of both, and the word of the observation
@@ -530,17 +526,15 @@ async fn finished<S: Store>(
     }
     let item = session.target.clone();
     reserved(store, &item, &plan.commands).await?;
-    let history = store.stream(&session.item_stream()).await?;
     let asked = session::Plan {
         item: &item,
         mode: mode.name(),
         commands: &plan.commands,
         fingerprint: &plan.fingerprint,
     };
-    let (completed, writes) = session.prepare(asked, &history)?;
+    let writes = session.apply(asked, None)?;
     authority.check(store, revision).await?;
-    let left = &plan.commands[completed..];
-    carried_out(store, &mut session, writes, history, left).await?;
+    must::<S>(stored(store, &writes).await?)?;
     aliases::promote(store, &revision.id, &item, &resolved.by_type).await?;
     let became = ("catalogItemId", item.as_str());
     say(store, unit.task, &author, became, &plan.fingerprint).await?;
@@ -594,7 +588,8 @@ fn set_fingerprint(author: &Author, record: &str) -> String {
 
 /// `PromoteSourceObservation` or `PromoteSourceObservationReference`, unless its row says that it
 /// is promoted already. Of one that is brought up to date it is always
-/// `RecordSourceObservationPromotionPlan` or `RecordSourceObservationReferencePromotionPlan`.
+/// `RecordSourceObservationPromotionPlan` or `RecordSourceObservationReferencePromotionPlan`. None of
+/// them says it of a revision that was not applied.
 async fn say<S: Store>(
     store: &mut S,
     task: &Task,
@@ -624,6 +619,9 @@ async fn say<S: Store>(
     if is_promotion && !["observed", "changed"].contains(&status.as_str()) {
         let words = "Only observed or changed source observations can be promoted.";
         return Err(Refusal::plain(words).into());
+    }
+    if !revision.is_last_of(&history) {
+        return Err(Refusal::plain(source::CHANGED_SINCE).into());
     }
     let kind = match (is_promotion, member == "catalogItemId") {
         (true, true) => "catalog.source-observation.promoted",

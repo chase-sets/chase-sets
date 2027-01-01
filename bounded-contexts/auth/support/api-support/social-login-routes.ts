@@ -11,7 +11,9 @@ import {
   appendAccountSelectionCookie,
   appendSessionCookie,
   clearAccountSelectionCookie,
+  clearRegistrationConsentCookie,
   createRedirectResponse,
+  readRegistrationConsentCookie,
 } from "../auth-support/http";
 import { applyFirstProof, isEndedSocialLogin, type FirstProofDecision } from "../../features/sign-in/api/first-proof";
 import {
@@ -42,7 +44,7 @@ import {
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
-  resolveUnaffirmedRegistrationConsent,
+  registrationConsentFrom,
   type AuthApiApp,
   type AuthApiEnv,
 } from "./support";
@@ -131,6 +133,7 @@ function completeSocialLoginAuthentication(
 ) {
   const headers = new Headers();
   clearAccountSelectionCookie(headers, request);
+  clearRegistrationConsentCookie(headers, request);
 
   if (result.type === "account-selection-required") {
     appendAccountSelectionCookie(headers, result.selectionToken, result.selectionExpiresAt, request);
@@ -222,13 +225,17 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       expiresAt: createExpiryTimestamp(authSecurityLifetimesOf(services).socialLoginStateTtlMs),
     });
 
-    return createRedirectResponse(
+    const redirect = createRedirectResponse(
       provider.createAuthorizationUrl({
         state,
         redirectUri: buildSocialRedirectUri(c.req.raw, providerName),
         hostedDomain: getHostedDomainHint(services, selectedJourney),
       }),
     );
+    // Starting a new sign-in ends any previous browser handoff. A registration form that
+    // supplied an agreement writes its own cookie for the state in this redirect.
+    clearRegistrationConsentCookie(redirect.headers, c.req.raw);
+    return redirect;
   }
 
   app.get("/admin/social/google/start", (c) => start(c, "google", { adminSurface: "web" }));
@@ -397,7 +404,10 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
               displayName,
               givenName: profile.givenName?.trim() || undefined,
               familyName: profile.familyName?.trim() || undefined,
-              registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
+              registrationConsent: await registrationConsentFrom(
+                journey === "registration" ? readRegistrationConsentCookie(c.req.raw, providerName, state) : null,
+                identityMutations,
+              ),
               foundersBetaAccessStartedAt: admission.foundersBetaAccessStartedAt,
             });
           } catch (error) {
@@ -405,7 +415,14 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
             if (displayNameRejection) return c.json(displayNameRejection, 400);
             const consentRejection = readRegistrationConsentRejection(error);
             if (consentRejection) {
-              return redirectToFallback("registration_consent_unavailable", journey);
+              // Whichever page they came from, the registration page is the one that shows the terms.
+              const refused = redirectToFallback(
+                "registration_consent_unavailable",
+                "registration",
+                stateRecord.return_to,
+              );
+              clearRegistrationConsentCookie(refused.headers, c.req.raw);
+              return refused;
             }
 
             const conflict = readIdentityMutationConflict(error);

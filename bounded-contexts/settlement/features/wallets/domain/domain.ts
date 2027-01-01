@@ -802,6 +802,25 @@ function returnedPrepaidPortions(
   });
 }
 
+/** Why a payout is refused while a purchase or a label still reserves the earnings it would take. */
+export const PAYOUT_BALANCE_RESERVED_MESSAGE =
+  "Wallet balance is reserved for an in-flight checkout and is not yet payable.";
+
+/**
+ * A payout and its fee take only earnings that no active hold reserves. The wallet decides this itself,
+ * because a hold can be placed after the payout request read the balance. Every other debit records
+ * something that already happened (a refund, a lost dispute, postage, a correction) and may take them.
+ */
+function assertPayoutLeavesHeldEarnings(state: WalletState, command: PostLedgerEntryCommand, amount: string) {
+  const takesPayout = command.kind === "payout" || (command.kind === "fee" && command.payoutId != null);
+  if (!takesPayout || command.direction !== "debit" || command.fundsStatus !== "available") return;
+  assert(compareMoney(state.availableBalanceAmount, amount) >= 0, "Available balance is too low for this payout.");
+  assert(
+    compareMoney(subtractMoney(state.availableBalanceAmount, state.heldBalanceAmount), amount) >= 0,
+    PAYOUT_BALANCE_RESERVED_MESSAGE,
+  );
+}
+
 /**
  * Posts one ledger entry. A wallet spend (`spendSource`) and the return of one use Prepaid Balance
  * for part of the amount; only the rest moves available balance, and only that rest is held to the
@@ -834,6 +853,7 @@ function decideLedgerEntryPosting(
     prepaidPortions = returnedPrepaidPortions(state, command.refundOfLedgerEntryId, ledgerAmount);
   }
   const availableAmount = subtractMoney(ledgerAmount, sumPrepaidPortions(prepaidPortions));
+  assertPayoutLeavesHeldEarnings(state, command, availableAmount);
   assert(
     command.direction !== "debit" ||
       command.fundsStatus !== "available" ||

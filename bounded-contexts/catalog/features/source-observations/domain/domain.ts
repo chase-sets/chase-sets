@@ -1,6 +1,7 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { assert, assertNever, normalizeLocaleCode } from "../../../support/runtime-support/common";
 import {
   decodeSourceObservationPayloadChunks,
@@ -36,6 +37,9 @@ export type SourceObservationSourceProfileEvidence = Readonly<{
   sourceProfileVersion: string;
   sourceMappingFingerprint: string;
 }>;
+
+/** One version of what a provider said about a record, as read by one mapping. */
+export type SourceObservationRevision = SourceObservationSourceProfileEvidence & Readonly<{ sourceRecordHash: string }>;
 
 export type SourceObservationPromotionProfileEvidence = Readonly<{
   promotionProfileKey: string;
@@ -657,6 +661,8 @@ export type PromoteSourceObservationCommand = Readonly<{
   promotionProfileKey: string;
   promotionProfileVersion: string;
   promotionPlanFingerprint: string;
+  /** The revision that was applied. When an import has recorded another one since, this is refused. */
+  appliedRevision?: SourceObservationRevision;
 }>;
 
 export type PromoteSourceObservationReferenceCommand = Readonly<{
@@ -666,6 +672,8 @@ export type PromoteSourceObservationReferenceCommand = Readonly<{
   promotionProfileKey: string;
   promotionProfileVersion: string;
   promotionPlanFingerprint: string;
+  /** The revision that was applied. When an import has recorded another one since, this is refused. */
+  appliedRevision?: SourceObservationRevision;
 }>;
 
 export type RecordSourceObservationPromotionPlanCommand = Readonly<{
@@ -674,6 +682,8 @@ export type RecordSourceObservationPromotionPlanCommand = Readonly<{
   promotionProfileKey: string;
   promotionProfileVersion: string;
   promotionPlanFingerprint: string;
+  /** The revision that was applied. When an import has recorded another one since, this is refused. */
+  appliedRevision?: SourceObservationRevision;
 }>;
 
 export type RecordSourceObservationReferencePromotionPlanCommand = Readonly<{
@@ -682,6 +692,8 @@ export type RecordSourceObservationReferencePromotionPlanCommand = Readonly<{
   promotionProfileKey: string;
   promotionProfileVersion: string;
   promotionPlanFingerprint: string;
+  /** The revision that was applied. When an import has recorded another one since, this is refused. */
+  appliedRevision?: SourceObservationRevision;
 }>;
 
 export type RejectSourceObservationCommand = Readonly<{
@@ -905,6 +917,7 @@ export const decideSourceObservation: AggregateDecider<
       return recordSourceObservationEvents("catalog.source-observation.recorded", recordEventData(command));
     case "PromoteSourceObservation":
       requirePromotable(state);
+      requireAppliedRevision(state, command.appliedRevision);
       assert(command.catalogItemId.trim().length > 0, "Promotion requires a catalog item.");
       assert(command.promotionProfileKey.trim().length > 0, "Promotion requires a profile key.");
       assert(command.promotionProfileVersion.trim().length > 0, "Promotion requires a profile version.");
@@ -927,6 +940,7 @@ export const decideSourceObservation: AggregateDecider<
       ];
     case "PromoteSourceObservationReference":
       requirePromotable(state);
+      requireAppliedRevision(state, command.appliedRevision);
       assert(command.referenceRecordId.trim().length > 0, "Reference promotion requires a reference record.");
       assert(command.promotionProfileKey.trim().length > 0, "Reference promotion requires a profile key.");
       assert(command.promotionProfileVersion.trim().length > 0, "Reference promotion requires a profile version.");
@@ -949,6 +963,7 @@ export const decideSourceObservation: AggregateDecider<
       ];
     case "RecordSourceObservationPromotionPlan":
       assert(state.id !== null, "Source observation must be recorded first.");
+      requireAppliedRevision(state, command.appliedRevision);
       assert(command.catalogItemId.trim().length > 0, "Promotion plan requires a catalog item.");
       assert(command.promotionProfileKey.trim().length > 0, "Promotion plan requires a profile key.");
       assert(command.promotionProfileVersion.trim().length > 0, "Promotion plan requires a profile version.");
@@ -970,6 +985,7 @@ export const decideSourceObservation: AggregateDecider<
       ];
     case "RecordSourceObservationReferencePromotionPlan":
       assert(state.id !== null, "Source observation must be recorded first.");
+      requireAppliedRevision(state, command.appliedRevision);
       assert(command.referenceRecordId.trim().length > 0, "Reference promotion plan requires a reference record.");
       assert(command.promotionProfileKey.trim().length > 0, "Reference promotion plan requires a profile key.");
       assert(command.promotionProfileVersion.trim().length > 0, "Reference promotion plan requires a profile version.");
@@ -1201,6 +1217,35 @@ function requirePromotable(state: SourceObservationState): void {
     state.status === "observed" || state.status === "changed",
     "Only observed or changed source observations can be promoted.",
   );
+}
+
+/** A record that an import repeats with only a newer provider date is still the same revision. */
+export function isSameSourceObservationRevision(
+  left: SourceObservationRevision,
+  right: SourceObservationRevision,
+): boolean {
+  return (
+    left.sourceRecordHash === right.sourceRecordHash &&
+    left.sourceProfileKey === right.sourceProfileKey &&
+    left.sourceProfileVersion === right.sourceProfileVersion &&
+    left.sourceMappingFingerprint === right.sourceMappingFingerprint
+  );
+}
+
+/**
+ * A plan is proven later against the revision it was recorded after, so one of an earlier revision would block the
+ * record for good, and what the import recorded since would never be applied.
+ */
+export function requireAppliedRevision(
+  state: SourceObservationState,
+  applied: SourceObservationRevision | undefined,
+): void {
+  if (applied && !isSameSourceObservationRevision(applied, state)) {
+    throw createEventStoreError(
+      "concurrency_conflict",
+      "An import changed this source observation while it was being applied. Apply it again.",
+    );
+  }
 }
 
 function requireReviewable(state: SourceObservationState): asserts state is SourceObservationState & {

@@ -41,35 +41,68 @@ pub(crate) fn resolve_at(
 pub struct InvalidVocabulary;
 
 pub fn decode_stored_vocabulary(document: &Value) -> Result<Vocabulary, InvalidVocabulary> {
-    let fields = document.as_object().ok_or(InvalidVocabulary)?;
+    let expansions = judge_vocabulary(document).map_err(|_| InvalidVocabulary)?;
+    Ok(expansions.into_iter().collect())
+}
+
+/// `decodeQueryVocabulary`: each word and what is searched beside it, in the order they have, or in the incumbent's
+/// words why an operator cannot set this.
+pub fn judge_vocabulary(document: &Value) -> Result<Vec<(String, String)>, String> {
+    const MOST: usize = 200;
+    const LONGEST_WORD: usize = 32;
+    let fields = document
+        .as_object()
+        .ok_or("Query Vocabulary must be an object.")?;
+    if let Some(name) = fields.keys().find(|name| *name != "expansions") {
+        return Err(format!("Query Vocabulary does not accept {name}."));
+    }
     let expansions = fields
         .get("expansions")
         .and_then(Value::as_object)
-        .ok_or(InvalidVocabulary)?;
-    if fields.len() != 1 || expansions.len() > 200 {
-        return Err(InvalidVocabulary);
+        .ok_or("Query Vocabulary expansions must be an object of key to expansion.")?;
+    if expansions.len() > MOST {
+        return Err(format!(
+            "Query Vocabulary must have at most {MOST} expansions."
+        ));
     }
-    expansions
-        .iter()
-        .map(|(key, value)| {
-            let text = value.as_str().ok_or(InvalidVocabulary)?;
-            // JS measures the stored expansion in UTF-16 units, but word lengths in code points.
-            if !SuggestionQuery::is_vocabulary_key(key) || text.encode_utf16().count() > 200 {
-                return Err(InvalidVocabulary);
-            }
-            let normalized = normalize_word(text).to_lowercase();
-            let mut words = normalized.split(' ').filter(|word| !word.is_empty());
-            if !(1..=6).contains(&words.clone().count())
-                || words.any(|word| word.chars().count() > 32)
-                || normalized == *key
-            {
-                return Err(InvalidVocabulary);
-            }
-            Ok((key.clone(), text.trim_matches(js_whitespace).to_owned()))
-        })
-        .collect()
+    let judge = |(key, value): (&String, &Value)| {
+        if key.chars().count() > LONGEST_WORD {
+            return Err(format!(
+                "A Query Vocabulary key must be at most {LONGEST_WORD} characters."
+            ));
+        }
+        if !SuggestionQuery::is_vocabulary_key(key) {
+            return Err(format!(
+                "Query Vocabulary key '{key}' must be one lowercase search word as search normalizes it: \
+                 letters only, Latin accents removed."
+            ));
+        }
+        let of = format!("expansion of '{key}' must");
+        let text = value.as_str().ok_or_else(|| format!("The {of} be text."))?;
+        // JS measures the stored expansion in UTF-16 units, but word lengths in code points.
+        if text.encode_utf16().count() > 200 {
+            return Err(format!("The {of} be at most 200 characters."));
+        }
+        let normalized = normalize_word(text).to_lowercase();
+        let words: Vec<&str> = normalized.split(' ').filter(|it| !it.is_empty()).collect();
+        if words.is_empty() {
+            return Err(format!("The {of} have at least one word."));
+        }
+        if words.len() > 6 {
+            return Err(format!("The {of} be at most 6 words."));
+        }
+        if words.iter().any(|it| it.chars().count() > LONGEST_WORD) {
+            return Err(format!(
+                "Each word in the {of} be at most {LONGEST_WORD} characters."
+            ));
+        }
+        if words.join(" ") == *key {
+            return Err(format!("The {of} differ from '{key}'."));
+        }
+        Ok((key.clone(), text.trim_matches(js_whitespace).to_owned()))
+    };
+    expansions.iter().map(judge).collect()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +155,63 @@ mod tests {
                 case.expected.ok_or(InvalidVocabulary)
             );
         }
+    }
+
+    #[test]
+    fn what_cannot_be_set_is_told_in_the_words_of_the_incumbent() {
+        let many: serde_json::Map<String, Value> =
+            (0..201).map(|n| (format!("{n}"), "a".into())).collect();
+        let of = |key: &str, value: Value| json!({ "expansions": { key: value } });
+        for (document, words) in [
+            (json!([]), "Query Vocabulary must be an object."),
+            (
+                json!({ "more": 1 }),
+                "Query Vocabulary does not accept more.",
+            ),
+            (
+                json!({}),
+                "Query Vocabulary expansions must be an object of key to expansion.",
+            ),
+            (
+                json!({ "expansions": many }),
+                "Query Vocabulary must have at most 200 expansions.",
+            ),
+            (
+                of(&"a".repeat(33), json!("b")),
+                "A Query Vocabulary key must be at most 32 characters.",
+            ),
+            (
+                of("Sq", json!("b")),
+                "Query Vocabulary key 'Sq' must be one lowercase search word as search normalizes it: letters \
+                 only, Latin accents removed.",
+            ),
+            (of("sq", json!(1)), "The expansion of 'sq' must be text."),
+            (
+                of("sq", json!("a".repeat(201))),
+                "The expansion of 'sq' must be at most 200 characters.",
+            ),
+            (
+                of("sq", json!(" ")),
+                "The expansion of 'sq' must have at least one word.",
+            ),
+            (
+                of("sq", json!("a b c d e f g")),
+                "The expansion of 'sq' must be at most 6 words.",
+            ),
+            (
+                of("sq", json!("a".repeat(33))),
+                "Each word in the expansion of 'sq' must be at most 32 characters.",
+            ),
+            (
+                of("sq", json!(" SQ ")),
+                "The expansion of 'sq' must differ from 'sq'.",
+            ),
+        ] {
+            assert_eq!(judge_vocabulary(&document), Err(words.to_owned()));
+        }
+        let taken = of("sq", json!(" Secret  rare "));
+        let taken = judge_vocabulary(&taken);
+        assert_eq!(taken, Ok(vec![("sq".into(), "Secret  rare".into())]));
     }
 
     #[test]

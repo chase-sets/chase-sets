@@ -12,7 +12,7 @@ import {
   RETENTION_SWEEP_RUNNER_NAME,
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
-import { createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { createJobSocket, createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
@@ -22,7 +22,7 @@ import {
   parseChannelCredentialKeyring,
 } from "@chase-sets/channels/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
-import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { createDiscoverySearchHostPorts, searchEmbeddingWaitingSql } from "@chase-sets/discovery/server";
 import {
   parseSupportEvidenceCleanupBinding,
   SUPPORT_EVIDENCE_CLEANUP_RUNNER,
@@ -108,6 +108,7 @@ const REQUESTED_PAYOUTS = "job:settlement.payout-reconciliation-jobs.lane-1";
 const DEADLINES = "ordering.payment-deadline-sweep";
 const LOST = "ordering.payment-dispute-lost";
 const REFUNDED = "ordering.refunded-order-cancellation";
+const INTERRUPTED = "ordering.interrupted-order-release";
 const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
@@ -336,7 +337,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 async function scratch() {
-  const root = await mkdtemp(join(tmpdir(), "native-jobs-"));
+  // Short, as the path of a socket below it may have no more than 107 bytes.
+  const root = await mkdtemp(join(tmpdir(), "jobs-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const buildFile = join(root, "build");
   await writeFile(buildFile, build + "\n");
@@ -356,14 +358,34 @@ async function listen(path: string, answer: (line: string) => string | Promise<s
       else if (reply !== undefined) socket.end(reply);
     });
   });
-  await new Promise<void>((resolve) => server.listen(path, resolve));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
   cleanups.push(() => {
     for (const socket of sockets) socket.destroy();
     return new Promise((resolve) => server.close(resolve));
   });
 }
 
+/** What the worker makes of this reply to a job's run. */
+async function answered(reply: string) {
+  const path = join((await scratch()).root, "job.sock");
+  await listen(path, () => reply);
+  return createJobSocket(path, RESTORES).run(fingerprint(), new AbortController().signal);
+}
+
 describe("native scheduled jobs", () => {
+  it("accepts every reply the host writes, whatever a job counts", async () => {
+    if (process.platform === "win32") return;
+    // The host's own test writes this file (whatever_a_job_counts_its_reply_is_one_the_worker_accepts).
+    const replies = readFileSync(new URL("../native/src/projections/job-replies.txt", import.meta.url), "utf8");
+    const lines = replies.split("\n").slice(0, -1);
+    expect(lines.length).toBeGreaterThan(10);
+    for (const line of lines) {
+      const kind = line.startsWith("ran ") ? "ran" : line;
+      await expect(answered(line + "\n"), line).resolves.toMatchObject({ kind });
+    }
+    await expect(answered("ran 7 7 33\n")).rejects.toThrow("invalid reply");
+  });
+
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const listed = [
@@ -445,7 +467,10 @@ describe("native scheduled jobs", () => {
     expect(nativeJobSchedules([LOST], { ...intervals, lostDisputeCancellationFrom: from })).toEqual([
       { name: LOST, intervalMs: 300_000, from },
     ]);
-    expect(nativeJobSchedules([REFUNDED], intervals)).toEqual([{ name: REFUNDED, intervalMs: 60_000 }]);
+    expect(nativeJobSchedules([REFUNDED, INTERRUPTED], intervals)).toEqual([
+      { name: REFUNDED, intervalMs: 60_000 },
+      { name: INTERRUPTED, intervalMs: 60_000 },
+    ]);
     // The refresh runs in neither runtime until it is given an interval; the lane is always due.
     expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
@@ -1421,6 +1446,8 @@ describe("native scheduled jobs", () => {
       // Up to 100 orders each, every one of which waits on Payments' database.
       LOST,
       REFUNDED,
+      // As many of up to 100 stopped confirms as fit in its seconds.
+      INTERRUPTED,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
       "payments.refund-decisions",
       // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.
@@ -1677,8 +1704,12 @@ describe("native scheduled jobs", () => {
       runner.replace(/\s+/gu, " "),
     )?.[1];
     // Its one parameter is the model, as in the job's own statement.
-    expect(selected).toMatch(/ IS DISTINCT FROM \$1\)$/u);
-    expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(`SELECT 1 FROM discovery_search_items AS item ${selected} LIMIT 1`);
+    expect(selected).toBe(
+      "WHERE item.status = 'active'" +
+        " AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1)",
+    );
+    // Discovery's queries.db.test.ts holds the question to that selection.
+    expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(searchEmbeddingWaitingSql);
   });
 
   it("asks whether a Google Shopping lane has work of the kind its jobs are queued as", () => {

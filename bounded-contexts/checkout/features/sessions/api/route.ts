@@ -30,6 +30,7 @@ import {
   findUnrecordedCheckoutHolds,
   createCheckoutPaymentThroughPayments,
   findCheckoutOrdersThroughOrdering,
+  type CheckoutOrders,
   isPaymentConfirmationTokenId,
   normalizeRequestedBalanceCreditAmount,
   previewCheckoutFulfillmentThroughOrdering,
@@ -45,7 +46,7 @@ import {
   unsupportedCustomerEconomicsInputCode,
 } from "./checkout-economics-runtime";
 import { unresolvedFulfillmentError } from "./checkout-fulfillment-runtime";
-import { CART_TOO_LARGE } from "./session-entry";
+import { CART_TOO_LARGE, GUEST_CHECKOUT_MAX_CART_LINES } from "./session-entry";
 import { prepareBuyNowCheckout } from "./buy-now-preparation";
 import { changedCheckoutConfirmationBinding, checkoutConfirmationBinding } from "./confirmation-binding";
 import { cancelCheckout } from "./session-cancellation";
@@ -767,6 +768,7 @@ export function createAccountCheckoutSessionRoutes(
             readinessSnapshotId,
             readinessSourceRevision,
             readinessDecisions,
+            ...(access.actor.roleKey === "guest-buyer" ? { maxCartLines: GUEST_CHECKOUT_MAX_CART_LINES } : {}),
             sessionIdOverride,
             entryAttempt,
           },
@@ -1563,15 +1565,13 @@ export function createAccountCheckoutSessionRoutes(
           session = cleanupResult.session;
           orderIds = [...session.order_ids];
         }
-        const recordOrders = async (
-          orders: Readonly<{ orderIds: readonly string[]; readyLineKeys: readonly string[]; writeResult?: unknown }>,
-        ) => {
+        const recordOrders = async (orders: CheckoutOrders) => {
           const ordersResult = await services.recordOrdersCreated(
             {
               sessionId,
               accountId: access.actor.accountId as AccountId,
               orderIds: orders.orderIds,
-              fulfilledLineKeys: orders.readyLineKeys,
+              orderedLines: orders.orderedLines,
               orderWriteCommitPositions: orderingCommitPositionsFromSource(orders.writeResult),
               orderHash: checkoutConfirmationBinding(confirmationInput, readySession).orderHash,
               fulfillmentPreviewRevision,
@@ -1586,11 +1586,8 @@ export function createAccountCheckoutSessionRoutes(
         if (orderIds.length === 0 && readySession.checkout_reservations.length > 0) {
           // Holds on record mean an earlier confirm got this far. If it created the orders and lost the
           // answer, they have taken this checkout's stock, and a new preview would call it gone.
-          const earlierOrderIds = await findCheckoutOrdersThroughOrdering(c.req.raw, readySession);
-          if (earlierOrderIds.length > 0) {
-            const quote = await services.getLastRecordedQuote(sessionId, access.actor.accountId);
-            await recordOrders({ orderIds: earlierOrderIds, readyLineKeys: quote?.readyLineKeys ?? [] });
-          }
+          const earlierOrders = await findCheckoutOrdersThroughOrdering(c.req.raw, readySession);
+          if (earlierOrders.orderIds.length > 0) await recordOrders(earlierOrders);
         }
         if (orderIds.length === 0) {
           const earlierQuote = await services.getLastRecordedQuote(sessionId, access.actor.accountId);

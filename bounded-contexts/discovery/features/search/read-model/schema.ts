@@ -533,4 +533,35 @@ END
 $$`,
     ],
   },
+  {
+    migrationId: "20261231_discovery_search_waiting_embedding_indexes",
+    description: "Find the items that wait for an embedding without reading every active item.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // Only a second attempt finds these, unfinished or on the table a rebuild retired. Build them anew.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_without_embedding_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_search_items_without_embedding_idx
+  ON discovery_search_items (embedding_updated_at)
+  WHERE status = 'active' AND embedding_updated_at IS NULL`,
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_active_embedding_model_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_search_items_active_embedding_model_idx
+  ON discovery_search_items (embedding_model)
+  WHERE status = 'active'`,
+      // As above: a rebuild that copied the table before these existed swaps in one without them.
+      `DO $$
+BEGIN
+  LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE;
+  IF (
+    SELECT count(DISTINCT substring(pg_get_indexdef(indexrelid) FROM ' USING (.*) WHERE '))
+    FROM pg_index
+    WHERE indrelid = 'discovery_search_items'::regclass
+      AND indisvalid
+      AND pg_get_indexdef(indexrelid) ~ ' USING btree \\((embedding_updated_at|embedding_model)\\) WHERE '
+  ) < 2 THEN
+    RAISE lock_not_available USING MESSAGE = 'A rebuild replaced discovery_search_items while its embedding indexes were built.';
+  END IF;
+END
+$$`,
+    ],
+  },
 ];

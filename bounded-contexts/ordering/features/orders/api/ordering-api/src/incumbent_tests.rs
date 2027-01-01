@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, cancel, checkout, cleanup, orders, postage};
+use crate::{CONTEXT, agent_reads, cancel, checkout, cleanup, orders, postage};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -10,6 +10,9 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const ORDER_AGENTS: &str = include_str!("../../mcp.ts");
+const POSTAGE_AGENTS: &str = include_str!("../../../../postage-policies/api/mcp.ts");
+const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const CLEANUP: &str = include_str!("../../cleanup-authority.ts");
 const GIVEN_BACK: &str =
@@ -18,6 +21,9 @@ const CAPACITY: &str = include_str!("../../order-capacity.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const LIMITS: &str = include_str!("../../purchase-limits.ts");
 const CLAIMS: &str = include_str!("../../order-source-claims.ts");
+const INTERRUPTED: &str = include_str!("../../interrupted-order-release.ts");
+const JOBS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+const ORDERED: &str = include_str!("../../ordered-lines.ts");
 const UNITS: &str = include_str!("../../listing-quantity-claims.ts");
 const ORDER: &str = include_str!("../../../domain/domain.ts");
 const PLANS: &str = include_str!("../../../domain/demand-plans.ts");
@@ -86,6 +92,36 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CALLED,
+            "export function readMcpStringArgument(",
+            "\nfunction toMcpActor(",
+            0x28e0_ca53_d460_b9bd,
+        ),
+        (
+            ORDER_AGENTS,
+            "function readRequiredString(",
+            "\nfunction orderUriParts(",
+            0x6276_50b4_df23_cb2b,
+        ),
+        (
+            ORDER_AGENTS,
+            "async function readOrder(",
+            "",
+            0xbae5_2713_a6e6_30b3,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "function requiredNumber(",
+            "\nfunction policyCommand(",
+            0xf04e_dd86_4170_7a80,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "  const listPolicies: McpToolHandler",
+            "\n  const createPolicy: McpToolHandler",
+            0xee9f_1faf_1009_dd1f,
+        ),
         (
             ROUTES,
             "function requireOrderAccess(",
@@ -228,7 +264,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.get(\"/purchases/checkout/orders\"",
             "\n  });\n",
-            0xa4a4_5d9b_398b_5c6e,
+            0xd4ec_a158_878b_c2ed,
         ),
         (
             ROUTES,
@@ -252,13 +288,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const claimedOrderStreamStatus = ",
             "\n  const completedOrderSourceResult",
-            0xdb5b_7b4f_3e7c_85e4,
+            0x715c_829d_4d3f_04c5,
         ),
         (
             RUNTIME,
-            "findCheckoutOrderIds: async (",
+            "findCheckoutOrders: async (",
             "\n    },\n",
-            0xbc5b_c7b2_9b8d_6396,
+            0xafc5_293b_3935_fe29,
         ),
         (
             RUNTIME,
@@ -300,7 +336,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "function mapOrderSourceClaim(",
             "\nexport async function claimOrderSource(",
-            0x7ca8_6ab9_c904_5047,
+            0x9404_02bc_2eed_2cbd,
         ),
         (
             SOURCES,
@@ -438,7 +474,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function maxCommitPosition(",
             "\nasync function getPurchaseWithDeliverySummary(",
-            0xaf17_03de_b6ef_c11b,
+            0xfc9a_cac4_149d_76d4,
         ),
         (
             RUNTIME,
@@ -450,25 +486,25 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const completedOrderSourceResult = async (",
             "\n  };\n",
-            0xd96f_d33d_948b_8aea,
+            0xab0d_2429_0903_b538,
         ),
         (
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xfda3_e86e_3f90_f709,
+            0x066f_0583_5e6f_4aa0,
         ),
         (
             RUNTIME,
             "    previewCheckoutFulfillment: async (",
-            "\n    findCheckoutOrderIds:",
+            "\n    findCheckoutOrders:",
             0xf14c_a16b_4f96_68ea,
         ),
         (
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0x8176_e4f7_098c_bf93,
+            0xccc9_a752_fd21_df56,
         ),
         (
             CAPACITY,
@@ -486,7 +522,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIMITS,
             "export const listingPurchaseLimitReachedReason",
             "\n/** Runs in the transaction",
-            0x8d9c_c358_2d82_dff0,
+            0xaf24_1a2a_d399_fcf1,
         ),
         (
             LIMITS,
@@ -501,10 +537,28 @@ fn the_typescript_is_the_one_this_follows() {
             0xc9ba_bf3e_55e9_29bb,
         ),
         (
+            INTERRUPTED,
+            "const abandonedAfterSeconds",
+            "",
+            0x9cbd_8cfc_88d8_63a4,
+        ),
+        (
+            JOBS,
+            "export function createOrderingInterruptedOrderRunners(",
+            "\n}\n",
+            0x4337_4f8f_a4bd_60a9,
+        ),
+        (
+            ORDERED,
+            "export function orderedCheckoutLines(",
+            "\n}\n",
+            0x6624_7adc_2fa3_a8fd,
+        ),
+        (
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0xf9fc_ac00_a365_711b,
+            0x8af1_9fde_12c2_8c43,
         ),
         (
             SUPPLY,
@@ -658,6 +712,17 @@ fn the_holds_of_an_order_are_looked_for_as_the_typescript_does() {
     let sql = part(GIVEN_BACK, "SELECT stream_id, MIN(", "`");
     let rows = "${INVENTORY_HOLD_SOURCE_LOOKUP_FETCH_ROWS}";
     assert_eq!(sql.replace(rows, "65"), cleanup::HOLDS);
+}
+
+#[test]
+fn the_claims_of_stopped_confirms_are_listed_as_the_typescript_does() {
+    use crate::interrupted::{ABANDONED_SECONDS, LIST};
+    assert_eq!(
+        part(INTERRUPTED, "SELECT source_type, source_reference_id", "`"),
+        LIST
+    );
+    assert!(INTERRUPTED.contains("const abandonedAfterSeconds = 30 * 60;"));
+    assert_eq!(ABANDONED_SECONDS, 30.0 * 60.0);
 }
 
 #[test]
@@ -955,6 +1020,25 @@ fn a_read_waits_for_what_the_context_names() {
         let waits: BTreeSet<String> = on.iter().map(|name| (*name).to_owned()).collect();
         assert_eq!(waits, expected, "{path}");
     }
+}
+
+/// What an agent is told of an address and a side that there is not, and which names of a policy it may send.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for words in [
+        agent_reads::UNSUPPORTED,
+        agent_reads::NOT_FOUND,
+        agent_reads::NEITHER_SIDE,
+    ] {
+        let thrown = format!("throw new Error(\"{words}\");");
+        assert!(ORDER_AGENTS.contains(&thrown), "{words}");
+    }
+    let policy = part(POSTAGE_AGENTS, "function policyPayload(", "\n}\n");
+    let named = policy
+        .lines()
+        .filter_map(|line| line.trim().split_once(": requiredArray"));
+    let named = named.map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(named, agent_reads::NAMED);
 }
 
 #[test]
