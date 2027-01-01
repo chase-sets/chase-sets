@@ -528,6 +528,74 @@ describe("ordering order runtime: checkout supply and grouping", () => {
     ).rejects.toThrow("Fulfillment changed. Review the latest checkout preview before continuing.");
   });
 
+  it("changes the preview revision when only the number of packages changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-01T18:00:00Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    let packageCount = 2;
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore: createInMemoryEventStore().eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createSupplyDb(() => [
+        {
+          listingId: "lst_1",
+          sellerAccountId: "acc_seller",
+          inventoryItemId: "inv_1",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemTitle: "Charizard",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          storageLocationName: null,
+          shipFromCode: "AUS",
+          priceAmount: "10.00",
+          availableQuantity: 1,
+          updatedAt: "2026-12-31T00:00:00.000Z",
+        },
+      ]) as never,
+      shippingQuotePolicy: {
+        quote: ({ packagePlan }) => ({
+          shippingOption: "standard",
+          baseAmount: "4.99",
+          discountAmount: "0.00",
+          chargeAmount: "4.99",
+          packagePlan: packagePlan ? { ...packagePlan, packageCount } : undefined,
+        }),
+      },
+    });
+    const quote = async () => {
+      const preview = await services.previewCheckoutFulfillment({
+        buyerAccountId: "acc_buyer" as never,
+        checkoutSessionId: "chk_packages",
+        sourceType: "cart-checkout",
+        shippingOption: "standard",
+        shippingAddress,
+        lines: [
+          {
+            listingId: "lst_1",
+            cartLineId: "cli_1",
+            catalogItemId: "cat_1",
+            productId: "cat_1::",
+            itemTitle: "Charizard",
+            itemSubtitle: null,
+            selectedOptions: [],
+            productSummary: null,
+            quantity: 1,
+          },
+        ],
+      });
+      const { earliestDate, latestDate } = preview.sellerGroups[0]!.deliveryEstimate;
+      return { revision: preview.revision, same: [earliestDate, latestDate, preview.totals.totalAmount] };
+    };
+
+    const two = await quote();
+    packageCount = 3;
+    const three = await quote();
+
+    expect(three.same).toEqual(two.same);
+    expect(three.revision).not.toBe(two.revision);
+  });
+
   it("rejects current checkout drafts when the package plan lacks a postage policy snapshot", async () => {
     const { eventStore } = createInMemoryEventStore();
     const db = createSupplyDb(() => [
