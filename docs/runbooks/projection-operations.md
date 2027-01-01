@@ -856,7 +856,7 @@ Five more jobs only staging lists, long ones too. They ask no service there and 
 | Job | Hand it back when |
 | --- | --- |
 | `ordering.refunded-order-cancellation` | An order is cancelled that was refunded in part or already packed, or one that was refunded in full stays open for more than five minutes with its shipment `awaiting-package` and no pass names it. |
-| `ordering.interrupted-order-release` | A claim in `ordering_order_source_claims` stays `pending` or `compensating` for more than 35 minutes after its `updated_at`, no order of that checkout exists and no pass names it, or a checkout whose orders exist loses its seller places, purchase limits or listing units. |
+| `ordering.interrupted-order-release` | A claim in `ordering_order_source_claims` stays `pending` or `compensating` for more than 35 minutes after its `updated_at`, no order of that checkout exists and no pass names it, and it stays so over several passes, or a checkout whose orders exist loses its seller places, purchase limits or listing units. |
 | `job:discovery.google-shopping-full-sync-jobs.lane-1`, `job:discovery.google-shopping-incremental-sync-jobs.lane-1`, `job:discovery.google-shopping-diagnostics-jobs.lane-1` | A job stays `queued` or `running` in `discovery_google_shopping_sync_jobs` without progress for more than five minutes, a request stays due (`not_before` in the past) as long, or a row of `discovery_google_shopping_feed_rows` gets a `last_submitted_at`. |
 
 Watch the worker's memory for a day after it takes such a job, against its limit of 2 GiB in staging and 1.5 GiB in production. The native host itself used 33 MiB before this step.
