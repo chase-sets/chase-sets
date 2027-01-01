@@ -10,17 +10,17 @@ The historical staging incident cannot be attributed to a specific worker outage
 
 | Environment posture | Marketplace platform components | Worker instances | Per-worker projection concurrency | Per-worker total runner concurrency | Per-worker DB pool | Notes |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Preview | `platform-api` and `platform-worker` when marketplace platform is enabled | 1 | 1 | 8 | 8 | Smallest non-production posture; preview bootstrap may drain scenario projections. |
-| Staging | Full `platform-api` and `platform-worker` | 1 to 2 (KEDA) | 4 | 12 | 12 | Provides four concurrent projection runner slots on each worker. |
-| Production landing/admin-only | Profiled `platform-api` and `platform-worker`; no public marketplace flow | 1 platform worker | 1 | 8 | 8 | Guest Buy Now public marketplace is not exposed in this posture. |
-| Production proof/public marketplace | `platform-api`, `platform-worker`, marketplace web, and commerce databases | 1 | 1 | 8 | 8 | Required before production marketplace proof or public launch can exercise guest Buy Now. |
+| Preview | `platform-api` and `platform-worker` when marketplace platform is enabled | 1 | 1 | 9 | 10 | Smallest non-production posture; preview bootstrap may drain scenario projections. |
+| Staging | Full `platform-api` and `platform-worker` | 1 to 2 (KEDA) | 4 | 13 | 14 | Provides four concurrent projection runner slots on each worker. |
+| Production landing/admin-only | Profiled `platform-api` and `platform-worker`; no public marketplace flow | 1 platform worker | 1 | 9 | 10 | Guest Buy Now public marketplace is not exposed in this posture. |
+| Production proof/public marketplace | `platform-api`, `platform-worker`, marketplace web, and commerce databases | 1 | 1 | 9 | 10 | Required before production marketplace proof or public launch can exercise guest Buy Now. |
 
 The worker refuses to start when its runner group concurrencies add up to more than `DATABASE_POOL_MAX`. These settings are Helm values, not Terraform variables: `infrastructure/helm/platform/runtime-values.json` holds the base, and `scripts/render-platform-helm-values.mjs` holds the staging overrides. The relevant settings are:
 
 - Worker count: the base `replicas` is `1`. In staging KEDA scales between the bounds in `doksStagingWorkerAutoscaling`, `1` and `2`.
-- `DATABASE_POOL_MAX`: `12` in staging and `8` elsewhere.
+- `DATABASE_POOL_MAX`: `14` in staging and `10` elsewhere. Each is one more than the slots add up to, so the `jobs` group can take a second one.
 - `WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS`: `4` per worker in staging and `1` elsewhere.
-- `WORKER_JOB_MAX_CONCURRENT_RUNNERS`: `1`.
+- `WORKER_JOB_MAX_CONCURRENT_RUNNERS`: `1`. The lanes that send listing changes are not in this group; they have one slot of their own, without a setting.
 - `WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS`: `1`.
 - `WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS`: `1`.
 

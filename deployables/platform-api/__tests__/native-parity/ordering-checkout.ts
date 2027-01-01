@@ -7,7 +7,7 @@ import { startTypeScriptApi } from "./hosts";
 import * as held from "./identity-attempts";
 import { buyer, checkouts, offer, orders, product, sellers, type Thing } from "./ordering-checkout-fixtures";
 import { postage } from "./ordering-reads";
-import { align, context, count, everywhere, refused } from "./ordering-writes";
+import { align, context, count, everywhere, failure, refused } from "./ordering-writes";
 import { source, streamOf } from "./ordering-writes-fixtures";
 import { ago, day, hour } from "./times";
 
@@ -24,6 +24,7 @@ type Preview = Readonly<{
 
 const confirmPath = "/account/purchases/checkout";
 const previewPath = `${confirmPath}/preview`;
+const notNow = "Nothing was ordered. This listing can't be bought right now. Choose another one, then try again.";
 const nothing = "No checkout lines are currently fulfillable.";
 const busy = "Checkout order creation is already in progress.";
 const reached = "Listing purchase limit reached for this customer account.";
@@ -72,10 +73,10 @@ const post = ({ at }: Bench, path: string, what: unknown, caller: CallerName = "
 const must = ({ compare }: Bench, name: string, is: unknown, right: unknown) =>
   compare.note(name, is === right ? null : `is ${String(is)}, not ${String(right)}`);
 
-const noOrigin = "Shipping origin name is required.";
 const noMeasure = "Product measurements are required before checkout can be confirmed.";
 const noQuantity = "Checkout quantity must be a positive whole number.";
 const noObject = "Send the checkout as a JSON object.";
+const unreadable = "Part of this checkout can't be read. Go back to your cart and start again.";
 const tooMany = "A checkout is limited to 250 products.";
 const tooLarge = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
 
@@ -123,6 +124,10 @@ export async function previews(bench: Bench) {
     ["one that is free", body(1, [locked("free")]), 1],
     ["one whose fee takes all", body(1, [locked("taken")]), 1],
     ["one without a title", body(1, [locked("untitled")]), 1],
+    ["one from nowhere", body(1, [locked("nowhere")]), 0],
+    ["one from nowhere, not chosen", body(1, [open("nowhere"), locked("plain")]), 1],
+    ["the other one of a thing from nowhere", body(1, [open("elsewhere")]), 1],
+    ["two of a thing, one from nowhere", body(1, [locked("elsewhere"), locked("elsewhere", 1, 2)]), 1],
     ["one that is graded", body(1, [locked("graded")]), 1],
     ["one that is one's own", body(1, [locked("own")]), 1],
     ["many that weigh much", body(1, [locked("heavy", 80)]), 1],
@@ -165,7 +170,7 @@ export async function previews(bench: Bench) {
       locked("locks", 4),
       `Listing ${offer("locks")} does not have enough fee-locked units.`,
     ],
-    ["one from nowhere", locked("nowhere"), noOrigin],
+    ["one whose fee is more than its price", locked("overtaken"), notNow],
     ["one nobody measured", locked("unmeasured"), noMeasure],
     ["half of one", locked("plain", 0.5), noQuantity],
     ["none", locked("plain", 0), noQuantity],
@@ -182,7 +187,7 @@ export async function previews(bench: Bench) {
       "Ordering checkout source must be cart-checkout or buy-now.",
     ],
     ["a way nobody knows", body(1, [], { shippingOption: "pigeon" }), "Shipping option is not supported."],
-    ["a line that is nothing", body(1, [null]), "Cannot read properties of null (reading 'listingId')"],
+    ["a line that is nothing", body(1, [null]), unreadable],
   ] as const) {
     await refused(bench, name, post(bench, previewPath, asked), message);
     await refused(bench, `${name}, confirmed`, post(bench, confirmPath, asked), message);
@@ -193,7 +198,7 @@ export async function previews(bench: Bench) {
     ["a number that is none", body(1, [open("plain", 1, { quantity: noText })])],
   ] as const)
     for (const path of [previewPath, confirmPath])
-      await compare.same(`${name} at ${path}`, 400, post(bench, path, asked));
+      await refused(bench, `${name} at ${path}`, post(bench, path, asked), unreadable);
 
   const lines = (count: number, last = open("withheld")) => [
     ...Array.from({ length: count - 1 }, () => open("withheld")),
@@ -320,6 +325,7 @@ export async function confirms(bench: Bench) {
     [105, "expedited", [open("locks", 3), locked("plain", 1)], 1, { shippingOption: "expedited" }],
     [106, "one that costs enough for a check", [locked("dear", 2)], 1],
     [107, "a variant", [locked("variant"), locked("another")], 2, { shippingOption: "priority" }],
+    [123, "the other one of a thing from nowhere", [open("elsewhere")], 1],
     [108, "one without a title", [locked("untitled")], 1],
     [116, "one without any title", [locked("untitled", 1, 1, { itemTitle: " " })], 1],
     [109, "one that is graded", [locked("graded", 2)], 1],
@@ -376,11 +382,13 @@ export async function confirms(bench: Bench) {
     ["nothing", [], "Checkout must contain at least one line."],
     ["nothing that can be sold", [open("withheld")], nothing],
     ["more than there is", [locked("plain", 9)], nothing],
-    ["one whose fee takes all", [locked("taken")], "Money subtraction cannot produce a negative amount."],
+    ["one whose fee takes all", [locked("taken")], notNow],
+    ["one whose fee is more than its price", [locked("overtaken")], notNow],
     ["one that is free", [locked("free")], "Unit price must be greater than zero."],
     ["one's own", [locked("own")], "Buyer and seller accounts must be different for an order."],
     ["options that repeat", [locked("twice")], "Selected options cannot include duplicate dimensions."],
-    ["one from nowhere", [locked("nowhere")], noOrigin],
+    ["one from nowhere", [locked("nowhere")], nothing],
+    ["one from nowhere, not chosen", [open("nowhere")], nothing],
     ["one nobody measured", [locked("unmeasured")], noMeasure],
     ["none of it", [locked("plain", 0)], noQuantity],
     ["one and a half of it", [locked("another"), open("plain", 1.5)], noQuantity],
@@ -484,12 +492,10 @@ export async function checks(bench: Bench) {
     await made(bench, "one that is checked", opted(next), 1);
   }
   for (const path of [previewPath, confirmPath]) {
-    const unreadable = { ...asked, checkoutSessionId: source(202) };
-    await compare.same(
-      `a fee that cannot be read, ${path}`,
-      400,
-      post(bench, path, { ...unreadable, authenticityCheckOptIn: { selected: true, quoteFingerprint: "x" } }),
-    );
+    const another = { ...asked, checkoutSessionId: source(202) };
+    const opt = { authenticityCheckOptIn: { selected: true, quoteFingerprint: "x" } };
+    const ask = post(bench, path, { ...another, ...opt });
+    await refused(bench, `a fee that cannot be read, ${path}`, ask, failure);
   }
   for (const side of sides)
     await bench.databases
@@ -518,8 +524,8 @@ export async function earlier(bench: Bench) {
     ["one another left", checkouts.interruptedAnother, another],
     ["one that is made in part", checkouts.inPart, busy],
     ["one somebody makes now", checkouts.busy, busy],
-    ["one of nothing", checkouts.empty, "Order source claim must contain at least one valid order id."],
-    ["one of a number", checkouts.numbered, "Order source claim must contain at least one valid order id."],
+    ["one of nothing", checkouts.empty, failure],
+    ["one of a number", checkouts.numbered, failure],
   ] as const)
     for (const door of ["front", "back"] as const) await refused(bench, name, again(n), message, door);
   must(bench, "what is claimed of one that another started", await left(bench, checkouts.ofAnother), "");
@@ -617,6 +623,24 @@ export async function limits(bench: Bench) {
   await compare.same("two of a listing that has three left", 201, counted(331, 2));
   must(bench, "the units of two of three", await left(bench, 331), "claimed units 1,claimed units 2,source created");
   await refused(bench, "two more of it", counted(332, 2), few);
+  // What it claimed cannot be given back, so nobody is told that nothing was kept. A later one gives it back.
+  await everywhere(
+    bench,
+    `CREATE FUNCTION keep_the_claim() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'kept'; END $$;
+      CREATE TRIGGER keep_the_claim BEFORE UPDATE ON ordering_order_source_claims
+        FOR EACH ROW WHEN (NEW.status = 'compensating') EXECUTE FUNCTION keep_the_claim()`,
+  );
+  const kept = async (name: string, message: string, is: string) => {
+    await refused(bench, name, counted(334, 2), message);
+    for (const side of sides) must(bench, `${name}, ${side}`, await left(bench, 334, side), is);
+  };
+  await kept("two more of it, whose claims are kept", failure, "source pending");
+  await kept("the same at once", busy, "source pending");
+  const old = "UPDATE ordering_order_source_claims SET updated_at = $1 WHERE source_reference_id = $2";
+  await everywhere(bench, old, [ago(hour), source(334)]);
+  await kept("the same later, whose claims are still kept", failure, "source pending");
+  await everywhere(bench, "DROP FUNCTION keep_the_claim() CASCADE");
+  await kept("the same once they can be given back", few, "");
   await made(bench, "several of a listing that follows its stock", body(333, [locked("following", 3)]), 1);
   // Nothing is counted until all listings are read in.
   const ready = "UPDATE ordering_listing_quantity_start SET ready_at = $1";
