@@ -1076,7 +1076,7 @@ it.skipIf(!config)(
         console.info("h: handover and handback");
 
         // A shipment's label whose refund the carrier took and never decided, as far as anybody told us.
-        const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
+        const minute = (at: number) => `2026-06-01T00:0${at}:00.000Z`;
         const party = {
           name: "Name",
           line1: "1 Main",
@@ -1111,11 +1111,11 @@ it.skipIf(!config)(
                     quantity: 1,
                   },
                 ],
-                createdAt: at(1),
+                createdAt: minute(1),
               },
-              { type: "StartShipmentPacking", startedAt: at(2) },
-              { type: "ConfirmShipmentPackingLine", lineId: "spl_" + id, confirmedAt: at(3) },
-              { type: "PrepareShipmentPackage", packageCount: 1, preparedAt: at(4) },
+              { type: "StartShipmentPacking", startedAt: minute(2) },
+              { type: "ConfirmShipmentPackingLine", lineId: "spl_" + id, confirmedAt: minute(3) },
+              { type: "PrepareShipmentPackage", packageCount: 1, preparedAt: minute(4) },
               {
                 type: "AttachShipmentLabel",
                 shippingMethod: "standard",
@@ -1126,14 +1126,14 @@ it.skipIf(!config)(
                 postageProviderShipmentId: "shp_" + id,
                 postageAmountCents: 463,
                 postageCurrency: "USD",
-                attachedAt: at(5),
+                attachedAt: minute(5),
               },
               {
                 type: "VoidShipmentLabel",
                 postageProviderLabelId: "pl_" + id,
                 refundStatus: "submitted",
                 refundReference: "shp_" + id,
-                voidedAt: at(6),
+                voidedAt: minute(6),
               },
             ])
               await services("test").shipments.commandHandler({
@@ -1217,7 +1217,7 @@ it.skipIf(!config)(
             providerShipmentId: "shp_early",
             trackingIdentifier: "track_early",
             status: "refunded",
-            occurredAt: at(9),
+            occurredAt: minute(9),
             payload: {},
           };
           const { shipments } = fulfillmentModule.createServices(createProjectionAwarePool(running.db), {
