@@ -81,7 +81,7 @@ function configuration() {
     !binary ||
     !isAbsolute(binary) ||
     !["16", "18"].includes(major) ||
-    !["one", "small"].includes(turns) ||
+    !["one", "small", "any"].includes(turns) ||
     // The spec finds each worker's host, and what became of it, under /proc.
     process.platform !== "linux"
   )
@@ -802,9 +802,27 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     note("applied beside a pass of some five seconds after ms " + Math.round(performance.now() - began));
     // Each pass has a lease number of its own, and this one ends with a page.
     const during = (await lease("waitlist"))?.fencing_token === held.fencing_token;
-    expect(during).toBe(turns === "small");
+    expect(during).toBe(turns !== "one");
     await level("waitlist", last);
     await pace("waitlist", 0);
+    for (const group of groupNames) await proven(group);
+  });
+
+  step("a group with more than a page to apply waits for a long pass unless any may pass beside it", async () => {
+    await level("user-preferences", await append("user-preferences"));
+    const { last, held } = await midPass("waitlist");
+    const before = await checkpoint("user-preferences");
+    const position = await append("user-preferences", 240);
+    const began = performance.now();
+    await until("a page of the second group", 60_000, async () => {
+      return (await checkpoint("user-preferences")).position >= before.position + 100;
+    });
+    note("a page applied beside a pass of some five seconds after ms " + Math.round(performance.now() - began));
+    const during = (await lease("waitlist"))?.fencing_token === held.fencing_token;
+    expect(during).toBe(turns === "any");
+    await pace("waitlist", 0);
+    await level("waitlist", last);
+    await level("user-preferences", position);
     for (const group of groupNames) await proven(group);
   });
 
