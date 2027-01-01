@@ -340,6 +340,9 @@ export async function created(bench: Bench) {
   await bench.compare.same("sets after some were created", 200, bench.at("/scope-records?limit=100", admin));
 }
 
+/** A mapping that names none is not shown. */
+const language = { languageCode: "en" };
+
 export const mappingId = (scopeRecordId: string, providerKey: string, unitKey: string) =>
   sha256(JSON.stringify({ scopeRecordId, providerKey, unitKey }));
 
@@ -378,7 +381,7 @@ export async function repointed(bench: Bench) {
     },
   });
   const from = "proposed-scope-called";
-  const coordinates = { setId: "called", setName: "Called" };
+  const coordinates = { setId: "called", setName: "Called", language };
   // An operator can't name one that is only proposed, so these are a provider's.
   const calls = async (providerKey: string, unitKey: string, more: JsonObject = {}, isAccepted = false) => {
     const its = mappingId(from, providerKey, unitKey);
@@ -412,7 +415,7 @@ export async function repointed(bench: Bench) {
     unitKey: "kept and decided",
     autoAccept: true,
   });
-  await calls("tcgplayer", "names", { coordinates: { setName: "Called" } });
+  await calls("tcgplayer", "names", { coordinates: { setName: "Called", language } });
 
   const proposed = (scopeRecordId: string, unitKey: string, more: JsonObject) =>
     told(bench, `catalog.provider-scope-mapping-${mappingId(scopeRecordId, "zz", unitKey)}`, [
@@ -498,7 +501,8 @@ export async function overtaken(bench: Bench) {
   const called = await propose(bench, "overtaken");
   const from = "proposed-scope-overtaken";
   const streamId = `catalog.provider-scope-mapping-${mappingId(from, "zz", "cards")}`;
-  await told(bench, streamId, [["catalog.provider-scope-mapping.proposed", observed(from, "cards", {})]]);
+  const coordinates = { setId: "called", language };
+  await told(bench, streamId, [["catalog.provider-scope-mapping.proposed", observed(from, "cards", { coordinates })]]);
   await bench.sync();
   // The first look at it is too old by the time it is retired. The second finds what the first did.
   await inTurn(
@@ -515,7 +519,7 @@ export async function overtaken(bench: Bench) {
         events: [
           {
             eventType: "catalog.provider-scope-mapping.proposed",
-            payload: observed(from, "cards", { reviewStatus: "auto-accepted" }),
+            payload: observed(from, "cards", { coordinates, reviewStatus: "auto-accepted" }),
           },
         ],
       }),
