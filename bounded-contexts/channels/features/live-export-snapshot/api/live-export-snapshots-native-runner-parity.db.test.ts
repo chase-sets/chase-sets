@@ -2163,7 +2163,7 @@ it.skipIf(!config)(
 
         // A large export is staged in parts, each of them kept, and Inventory hears of it once every row is there.
         // Whoever comes next goes on from there, whichever runtime that is. The incumbent stages it all at once.
-        const many = Array.from({ length: 2_500 }, (_, n) => ({ sku: String(50_000 + n) }));
+        const shelf = Array.from({ length: 2_500 }, (_, n) => ({ sku: String(50_000 + n) }));
         const staged = (store: string) =>
           told(
             native.stock,
@@ -2173,26 +2173,26 @@ it.skipIf(!config)(
           );
         const large = async (store: string) => {
           await connected(store, { reads: false });
-          await sent(store, "large", live(ago(5), ...many));
+          await sent(store, "large", live(ago(5), ...shelf));
           await comeDue();
         };
-        const stands = async (store: string) => [await checks(store), await staged(store), await keeps(store)];
+        const standing = async (store: string) => [await checks(store), await staged(store), await keeps(store)];
         /** A native pass whose time is up after two parts. */
         const interrupted = async (store: string) => {
           await large(store);
           const allow = await slow(native.stock, "inventory_import_snapshot_rows", 13, "NEW.row_index % 1000 = 999");
-          note(store + "-begun", await probe(), ...(await stands(store)));
+          note(store + "-begun", await probe(), ...(await standing(store)));
           await allow();
           await comeDue();
         };
         await large("y-whole");
         await both("y-whole");
-        note("y-whole-reads", ...(await stands("y-whole")));
+        note("y-whole-reads", ...(await standing("y-whole")));
         await interrupted("y-part");
-        note("y-part", await probe(), await ts(), ...(await stands("y-part")));
+        note("y-part", await probe(), await ts(), ...(await standing("y-part")));
         await evened();
         await interrupted("y-taken");
-        note("y-taken", await ts(native), await ts(), ...(await stands("y-taken")));
+        note("y-taken", await ts(native), await ts(), ...(await standing("y-taken")));
         await evened();
         // The seller's first location decides how the rows are read, so they are staged for the new one.
         await interrupted("y-moved");
@@ -2200,7 +2200,7 @@ it.skipIf(!config)(
           "INSERT INTO inventory_storage_locations (storage_location_id,account_id,name,ship_from_code) VALUES ('location-y',$1,'Shelf','US')",
           [accountOf("y-moved")],
         );
-        note("y-moved", await probe(), await ts(), ...(await stands("y-moved")));
+        note("y-moved", await probe(), await ts(), ...(await standing("y-moved")));
         await evened();
         // A part that fails takes none of those before it with it.
         await large("y-refused");
@@ -2210,15 +2210,15 @@ it.skipIf(!config)(
           "INSERT",
           "NEW.row_index = 1500",
         );
-        note("y-refused", await probe(), ...(await stands("y-refused")));
+        note("y-refused", await probe(), ...(await standing("y-refused")));
         await allowed();
         await comeDue();
-        note("y-mended", await probe(), await ts(), ...(await stands("y-refused")));
+        note("y-mended", await probe(), await ts(), ...(await standing("y-refused")));
         await evened();
         // A newer export takes its place. Inventory's cleanup of staged inputs clears away what was staged.
         await interrupted("y-newer");
         await sent("y-newer", "newer", live(ago(4), { sku: "2501" }));
-        note("y-newer", await probe(), await ts(), ...(await stands("y-newer")));
+        note("y-newer", await probe(), await ts(), ...(await standing("y-newer")));
         await native.stock.query(
           "DELETE FROM inventory_import_batch_job_inputs WHERE account_id=$1 AND row_count=2500",
           [accountOf("y-newer")],
