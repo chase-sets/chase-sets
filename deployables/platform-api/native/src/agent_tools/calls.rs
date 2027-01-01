@@ -877,8 +877,8 @@ mod tests {
             "inventory.create-import-batch",
             "/api/inventory/storage-locations",
         )];
-        let nowhere = std::path::Path::new("nowhere");
-        let catalog = Catalog::new(nowhere, Some(&|_| true));
+        let no_pages = std::path::Path::new("nowhere");
+        let catalog = Catalog::new(no_pages, Some(&|_| true));
         let mut names = Vec::new();
         for of in OFFERED {
             let mut contexts = crate::CONTEXTS.iter();
@@ -959,12 +959,12 @@ mod tests {
             assert_eq!(offer.confirmation.is_some(), is_change, "{}", offer.name);
         }
         // Without anything to run there is nothing to call but the widgets.
-        let catalog = Catalog::new(nowhere, Some(&|_| false));
+        let catalog = Catalog::new(no_pages, Some(&|_| false));
         assert!(
             catalog
                 .offers()
                 .all(|offer| offer.name.starts_with("ui://"))
         );
-        assert_eq!(Catalog::new(nowhere, None).offers().count(), 0);
+        assert_eq!(Catalog::new(no_pages, None).offers().count(), 0);
     }
 }
