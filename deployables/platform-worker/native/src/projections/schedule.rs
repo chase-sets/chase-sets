@@ -12,6 +12,7 @@
 //! decides what runs, and a pass that ends uncertainly retires the host as ever.
 use crate::guard::Told;
 use crate::job_schedule::JobSchedule;
+use crate::operator::{Asked as Target, Verbs};
 use crate::reach::Refused;
 use crate::{Accept, IO_LIMIT, read_frame, wait_stop};
 use chase_sets_projection_runner::Replay;
@@ -57,6 +58,8 @@ pub struct Hosted<'a> {
     path: &'a Path,
     run: &'static str,
     recover: &'static str,
+    /// What its socket takes that only an operator brings about.
+    pub on_request: Verbs,
     attested: Arc<str>,
     group: Group,
     /// Every context its passes open a session on.
@@ -67,12 +70,12 @@ pub struct Hosted<'a> {
 }
 
 impl<'a> Hosted<'a> {
-    /// `verbs`: of a pass and of a recovery step. `further`: the contexts it opens beyond
+    /// `verbs`: of a pass, of a recovery step, of an operator's rebuild and of their retry. `further`: the contexts it opens beyond
     /// its sources and target. None for a group without a subscription.
     pub fn new(
         name: &'static str,
         path: &'a Path,
-        verbs: [&'static str; 2],
+        verbs: [&'static str; 4],
         attested: Arc<str>,
         replays: &[&'static Replay],
         further: impl IntoIterator<Item = &'static str>,
@@ -80,12 +83,13 @@ impl<'a> Hosted<'a> {
         let first = replays.first()?;
         let sources = replays.iter().map(|replay| replay.source);
         let tables: Vec<_> = [first.target].into_iter().chain(further).collect();
-        let [run, recover] = verbs;
+        let [run, recover, rebuild, retry] = verbs;
         Some(Self {
             name,
             path,
             run,
             recover,
+            on_request: Verbs { rebuild, retry },
             attested,
             group: Group {
                 context: first.target,
@@ -316,6 +320,59 @@ impl<'a> Scheduler<'a> {
             _ => tell(&mut write, "refused\n").await,
         };
         let _ = timeout(IO_LIMIT, write.shutdown()).await;
+    }
+
+    /// The groups, as these lines name them to the schedule. None when it would refuse one.
+    pub async fn groups(&self, lines: &str) -> Option<Vec<(usize, Scheduled)>> {
+        let (selected, scheduled, ..) = self.named(&mut lines.as_bytes()).await.ok()?;
+        Some(selected.into_iter().zip(scheduled).collect())
+    }
+
+    /// One of them, as an operator's request reaches it.
+    pub fn target<'t>(&'t self, i: usize, group: &'t Group) -> Target<'t> {
+        Target {
+            hosted: &self.hosted[i],
+            group,
+            gate: &self.gates[i],
+        }
+    }
+
+    pub fn names(&self) -> Vec<&'static str> {
+        self.hosted.iter().map(|hosted| hosted.name).collect()
+    }
+
+    /// Looks at a source at once if a schedule is under way.
+    pub fn look(&self, source: &str) {
+        self.looks.look_now(source);
+    }
+
+    pub fn databases(&self) -> &Databases<'a> {
+        &self.databases
+    }
+
+    /// A schedule that this process starts itself, by the lines a worker would send to the socket,
+    /// and what it answers, line by line. It ends after `stopping`, or when it was refused.
+    pub async fn driven(
+        &self,
+        verb: &str,
+        lines: &str,
+        stopping: watch::Receiver<bool>,
+        mut told: impl FnMut(&str),
+    ) {
+        let (near, far) = tokio::io::duplex(LINE_LIMIT as usize);
+        let (read, write) = tokio::io::split(far);
+        let answering = self.answer(BufReader::new(read), write, stopping);
+        let asking = async {
+            let (read, mut write) = tokio::io::split(near);
+            let request = format!("{verb} {}{lines}", self.attested);
+            // One that is refused before all is written still says why.
+            let _ = write.write_all(request.as_bytes()).await;
+            let mut read = BufReader::new(read);
+            while let Some(line) = line(&mut read).await {
+                told(&line);
+            }
+        };
+        tokio::join!(answering, asking);
     }
 
     /// Keeps the schedule away from a group until the worker hangs up. `busy`: a recovery
