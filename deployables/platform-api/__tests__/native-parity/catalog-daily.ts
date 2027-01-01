@@ -16,6 +16,7 @@ const versions = "catalog_provider_integration_profile_versions";
 type Unit = Readonly<{
   providerKey: string;
   unitKey: string;
+  requirement: string;
   eligibility: string;
   needsCreditLimit: boolean;
   childExecutionScope: Row;
@@ -442,9 +443,9 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   await ask("one provider of it", `${costly}?providerKey=scrydex`);
 
   // Where the marketplace lists its set: once, and twice.
-  const names = (id: string, label: string): readonly Row[] =>
+  const names = (id: string, label: string, line = "3"): readonly Row[] =>
     rows
-      .filter(({ provider_key, unit }) => provider_key === "tcgplayer" && !isPaid(unit))
+      .filter(({ provider_key, unit }) => provider_key === "tcgplayer" && isPaid(unit) === (line === "68"))
       .map(({ unit }) => ({
         provider_key: "tcgplayer",
         unit_key: unit,
@@ -453,8 +454,8 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
         language_code: "en",
         external_id: id,
         label,
-        parents: ["3"],
-        metadata: { productLineId: "3", setNameId: `9${id.length}`, active: true, grantId: "g", cleanSetName: id },
+        parents: [line],
+        metadata: { productLineId: line, setNameId: `9${id.length}`, active: true, grantId: "g", cleanSetName: id },
         observation_hash: "h",
         scan_id: "s",
         scanned_at: after(1),
@@ -502,6 +503,26 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   await without("catalog_provider_scope_mappings", () => ask("without the mappings", costly));
   // For each page whose plan has requests to pay for, the TypeScript also asks what is left of the account.
   asks("the plans", { typescript: 7, native: 1 });
+
+  // A set's own page has the unit for its cards too, once the marketplace lists the set the mapping names.
+  const unitKey = "tcgplayer:one-piece:single-card:source-observation-import";
+  const offered = (is: boolean) => (told: Told) => {
+    const own = told.readModel.catalogSync.preview.units.find((unit) => unit.unitKey === unitKey);
+    if (!is) return own ? "has the unit for the cards" : null;
+    const how = own && `${own.requirement} and ${own.eligibility}`;
+    return how === "optional and eligible" ? null : `has the unit for the cards: ${how ?? "no"}`;
+  };
+  const saysLine = (line: string | null) =>
+    both("UPDATE catalog_provider_scope_mappings SET product_line_id = $1 WHERE unit_key = $2", [line, unitKey]);
+  await ask("a set whose cards nobody can ask for", costly, offered(false));
+  await add("catalog_provider_scope_observations", names("Daily Set", "DP: Daily Set", "68"));
+  await ask("a set whose cards can be asked for", costly, offered(true));
+  await ask("the cards of another language", `${costly}?languageCode=ja`, offered(false));
+  await saysLine(null);
+  await ask("the cards by a mapping without a game", costly, offered(true));
+  await saysLine("3");
+  await ask("the cards by a mapping of another game", costly, offered(false));
+  asks("the plans with the cards", { typescript: 5, native: 0 });
 });
 
 /** Lists that cannot be read, and one that is not all there is. */

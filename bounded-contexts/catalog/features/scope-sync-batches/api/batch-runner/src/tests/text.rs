@@ -141,7 +141,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNS,
             "  async function previewCatalogSyncScope(",
             "\n  }\n",
-            0x9282_0f8e_250b_9a37,
+            0x7c03_fd8d_efbd_ef03,
         ),
         (
             RUNS,
@@ -309,7 +309,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNS,
             "async function isActiveExtensionScope(",
             "\n}\n",
-            0x35f0_25c2_53a7_e89c,
+            0x664f_ff20_43a5_1bd0,
         ),
         (
             JOBS,

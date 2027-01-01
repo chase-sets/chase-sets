@@ -199,7 +199,7 @@ fn the_rules_are_the_incumbent_text() {
             SEALED,
             "",
             "the sets of sealed products",
-            0xccc8_52ba_28bd_7932,
+            0x1cda_3b1f_c8fc_83ec,
         ),
         (
             RELEASED,
