@@ -869,6 +869,49 @@ describeDb("postgres event store real database integration", () => {
     ).resolves.toEqual([{ ...full[0], payload: {} }]);
   });
 
+  it("ends a page at its byte limit, never before its first event, and says that more follow", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool });
+    // Seventeen of these come to more than 16 MiB, sixteen do not.
+    const large = { text: "x".repeat(1024 * 1024 - 64) };
+    for (let index = 1; index <= 20; index += 1) {
+      await store.appendToStream({
+        streamId: `checkout.session-${index}`,
+        expectedVersion: "no_stream",
+        context: eventContext("tenant_a"),
+        events: [{ eventType: "checkout.session.reservations-recorded", payload: large }],
+      });
+    }
+    const positions = (page: Awaited<ReturnType<typeof store.readAllPage>>) =>
+      page.events.map((event) => event.globalPosition);
+    const all = await store.readAll({ limit: 100 });
+    expect(all).toHaveLength(20);
+
+    const first = await store.readAllPage({ limit: 100 });
+    expect(first.cut).toBe(true);
+    expect(first.events).toEqual(all.slice(0, 17));
+    const rest = await store.readAllPage({ afterGlobalPosition: first.events.at(-1)!.globalPosition, limit: 100 });
+    expect(rest).toEqual({ events: all.slice(17), cut: false });
+
+    // The count ends this page, so its length says so; that is no cut.
+    expect(await store.readAllPage({ limit: 5 })).toEqual({ events: all.slice(0, 5), cut: false });
+    expect(await store.readAllPage({ eventTypes: ["ordering.order.created"], limit: 100 })).toEqual({
+      events: [],
+      cut: false,
+    });
+
+    // However large an event is, the page that starts with it has it.
+    await schema.pool.query(
+      "UPDATE event_store_events SET payload = jsonb_build_object('text', repeat('x', 17 * 1024 * 1024)) WHERE global_position = $1",
+      [all[1]!.globalPosition],
+    );
+    const upToHuge = await store.readAllPage({ limit: 100 });
+    expect(positions(upToHuge)).toEqual([all[0]!.globalPosition, all[1]!.globalPosition]);
+    expect(upToHuge.cut).toBe(true);
+    const huge = await store.readAllPage({ afterGlobalPosition: all[0]!.globalPosition, limit: 100 });
+    expect(positions(huge)).toEqual([all[1]!.globalPosition]);
+    expect(huge.cut).toBe(true);
+  });
+
   it("honors a captured inclusive horizon at and below its position while excluding a later append", async () => {
     const store = createPostgresEventStore({ pool: schema.pool, createEventId });
 

@@ -56,16 +56,16 @@ const SETTINGS: &str = "/api/channels/publication/{connectionId}/settings";
 const MESSAGE: &str = "/api/channels/publication/{connectionId}/shipped-message";
 const MAPPING: &str =
     "/api/channels/publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision";
-const EARNINGS: &str = "/api/channels/sale-earnings";
+pub(crate) const EARNINGS: &str = "/api/channels/sale-earnings";
 const STAMP: &str = "/api/channels/sale-earnings/stamp-cost";
 
 /// Who gives a seller's extension its access.
 const AUTH: &str = "auth";
 /// Whose data a sale's earnings are made of, besides its own.
-const FULFILLMENT: &str = "fulfillment";
-const INVENTORY: &str = "inventory";
-const ORDERING: &str = "ordering";
-const SETTLEMENT: &str = "settlement";
+pub(crate) const FULFILLMENT: &str = "fulfillment";
+pub(crate) const INVENTORY: &str = "inventory";
+pub(crate) const ORDERING: &str = "ordering";
+pub(crate) const SETTLEMENT: &str = "settlement";
 
 /// Which of a channel's two environments a new connection is to.
 const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
@@ -226,13 +226,7 @@ impl Routes {
             marketplace: hosted.database(MARKETPLACE),
             environment: connections::environment(hosted.setting(DEPLOYMENT), hosted.setting(NODE)),
             ebay: hosted.setting(EBAY).map(str::to_owned),
-            books: Books {
-                channels: hosted.database(NAME),
-                fulfillment: hosted.database(FULFILLMENT),
-                inventory: hosted.database(INVENTORY),
-                ordering: hosted.database(ORDERING),
-                settlement: hosted.database(SETTLEMENT),
-            },
+            books: Books::of(hosted),
         }
     }
 }

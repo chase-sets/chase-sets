@@ -874,8 +874,8 @@ it.skipIf(!config)(
           await copy();
         };
         for (const [seller, count] of [
-          ["d-one-left", 19],
-          ["d-seller-daily", 20],
+          ["d-one-left", 79],
+          ["d-seller-daily", 80],
         ] as const) {
           await selling(seller, { card: {} });
           const [binding] = await all(
@@ -1260,8 +1260,8 @@ const RECEIPTS: readonly string[] = [
   "d-spoiled=ran 1 1 0 | interval completed | asked 1 and for 0 pictures | processed 1 | card: waiting with damaged notes tried 1 due in 60 s, draft of 0 | calls 1 of 1",
   "d-no-census=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed access, draft of 0",
   "d-damaged=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed access, draft of 0",
-  "d-one-left=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 1 | card: done with 1+2, draft of 2 | reads 20",
-  "d-seller-daily=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed seller-daily, draft of 0 | reads 20",
+  "d-one-left=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 1 | card: done with 1+2, draft of 2 | reads 80",
+  "d-seller-daily=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed seller-daily, draft of 0 | reads 80",
   "d-app-daily=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed app-daily, draft of 0",
   "d-paused=ran 0 0 0 | interval completed | asked 0 and for 0 pictures | processed 0 | card: waiting tried 0 due, draft of 0",
   "d-production=ran 0 0 0 | interval completed | asked 0 and for 0 pictures | processed 0 | card: waiting tried 0 due, draft of 0",

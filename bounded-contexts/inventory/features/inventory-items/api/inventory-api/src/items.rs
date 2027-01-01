@@ -122,8 +122,40 @@ fn patterns(search: &str) -> Vec<String> {
     words.map(|word| format!("%{}%", escaped(word))).collect()
 }
 
-/// The statement of a page, with a condition for each of so many words.
-fn page_sql(words: usize) -> String {
+/// How many of an item nobody holds.
+const FREE: &str = "item.total_quantity - COALESCE(active_holds.held_quantity, 0)";
+
+/// Which items of an account are asked for, beside by the words of a search.
+#[derive(Clone, Copy, Default)]
+pub struct Narrowed<'a> {
+    pub card: Option<&'a str>,
+    pub product: Option<&'a str>,
+    pub place: Option<&'a str>,
+    pub availability: Option<Availability>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Availability {
+    Available,
+    Held,
+    Out,
+}
+
+impl<'a> Narrowed<'a> {
+    fn texts(self) -> impl Iterator<Item = (&'static str, &'a str)> {
+        let texts = [
+            ("catalog_catalog_item_id", self.card),
+            ("product_id", self.product),
+            ("storage_location_id", self.place),
+        ];
+        texts
+            .into_iter()
+            .filter_map(|(column, text)| Some((column, text?)))
+    }
+}
+
+/// The statement of a page, with a condition for each of so many words and for all that narrows it.
+fn page_sql(words: usize, narrowed: Narrowed<'_>) -> String {
     let mut sql = String::from(MATCHING);
     if words > 0 {
         sql.push_str(CATALOG);
@@ -141,21 +173,43 @@ fn page_sql(words: usize) -> String {
                 WHERE sku.account_id = $1 AND {sku} ILIKE ${at}))"
         );
     }
+    for (at, (column, _)) in narrowed.texts().enumerate() {
+        let _ = write!(sql, " AND item.{column} = ${}", 4 + words + at);
+    }
+    let _ = match narrowed.availability {
+        None => Ok(()),
+        Some(Availability::Available) => write!(sql, " AND {FREE} > 0"),
+        Some(Availability::Held) => {
+            write!(sql, " AND COALESCE(active_holds.held_quantity, 0) > 0")
+        }
+        Some(Availability::Out) => write!(sql, " AND {FREE} = 0"),
+    };
     sql.push_str(PAGED);
     sql
 }
 
 /// `GET /items`
 pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Failed> {
+    list_of(db, account, query, Narrowed::default()).await
+}
+
+/// `listInventoryItems`
+pub async fn list_of(
+    db: &Pool,
+    account: &str,
+    query: &Query,
+    narrowed: Narrowed<'_>,
+) -> Result<Answer, Failed> {
     let page = match page(query, USUAL as f64, MOST) {
         Ok(page) => page,
         Err(refused) => return Ok(refused),
     };
     let patterns = patterns(js::trim(query.get("search").unwrap_or_default()));
-    let sql = page_sql(patterns.len());
+    let sql = page_sql(patterns.len(), narrowed);
     let read = async |limit: i64, offset: i64| {
         let mut binds = vec![Bind::Text(account), Bind::Whole(limit), Bind::Whole(offset)];
         binds.extend(patterns.iter().map(|pattern| Bind::Text(pattern)));
+        binds.extend(narrowed.texts().map(|(_, text)| Bind::Text(text)));
         rows::all(db, &sql, &binds).await
     };
     let found = read(page.limit, page.offset).await?;
@@ -324,11 +378,38 @@ mod tests {
 
     #[test]
     fn a_word_has_its_own_condition() {
-        assert!(!page_sql(0).contains(CATALOG));
-        let two = page_sql(2);
+        assert!(!page_sql(0, Narrowed::default()).contains(CATALOG));
+        let two = page_sql(2, Narrowed::default());
         assert_eq!(two.matches("ILIKE $4").count(), 2);
         assert_eq!(two.matches("ILIKE $5").count(), 2);
         assert!(!two.contains("$6"));
+    }
+
+    #[test]
+    fn what_narrows_a_page_comes_after_its_words() {
+        let narrowed = Narrowed {
+            card: Some("cat_1"),
+            place: Some("loc_1"),
+            availability: Some(Availability::Held),
+            ..Narrowed::default()
+        };
+        let sql = page_sql(1, narrowed);
+        assert!(
+            sql.contains(
+                " AND item.catalog_catalog_item_id = $5 AND item.storage_location_id = $6"
+            )
+        );
+        assert!(sql.contains(" AND COALESCE(active_holds.held_quantity, 0) > 0), paged_items"));
+        assert!(!sql.contains("item.product_id = $") && !sql.contains("$7"));
+        let free = |availability| {
+            let narrowed = Narrowed {
+                availability: Some(availability),
+                ..Narrowed::default()
+            };
+            page_sql(0, narrowed)
+        };
+        assert!(free(Availability::Available).contains(&format!(" AND {FREE} > 0)")));
+        assert!(free(Availability::Out).contains(&format!(" AND {FREE} = 0)")));
     }
 
     #[test]
