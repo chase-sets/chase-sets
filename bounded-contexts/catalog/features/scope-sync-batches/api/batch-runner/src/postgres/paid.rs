@@ -182,8 +182,7 @@ pub(super) async fn counted(
 }
 
 /// Whether a batch of these plans may be stored: no quote that was admitted whole still holds credits,
-/// and each count that a plan was made by is still the current one. Until this transaction ends nobody
-/// else counts a set or stores a batch.
+/// and each count that a plan was made by is still the current one. Its caller has the ledger.
 pub(super) async fn may_reserve(
     db: &impl Reads,
     environment: &str,
@@ -191,11 +190,6 @@ pub(super) async fn may_reserve(
     profiles: &[Profile],
 ) -> Result<bool, Error> {
     let slot = slot(environment);
-    db.read(
-        COUNT_LEDGER_LOCK_SQL,
-        &[(&count_ledger_lock(&slot), Type::TEXT)],
-    )
-    .await?;
     let now = millis();
     if hold_credits(
         &allocations(db, &recent_allocations(&slot, now)).await?,
@@ -257,18 +251,36 @@ pub(super) struct Purse<'a> {
     pub confirmed: &'a Value,
 }
 
-/// Why an import of `unit`, as the scope is planned now, may not be asked for, if so. Until this
-/// transaction ends nobody else starts one or counts a set.
+/// Takes the ledger of what is paid for. Until this transaction ends nobody else counts a set, starts a paid
+/// import, or stores, stops or takes up again a batch. Whoever wants the row of a batch or of one of its
+/// scopes too takes this first: `lockCountHeadroom`.
+pub(super) async fn hold(handler: &Handler<'_>, settings: &Settings) -> Result<(), Error> {
+    let key = count_ledger_lock(&slot(&settings.environment));
+    handler.rows(COUNT_LEDGER_LOCK_SQL, &[&key]).await?;
+    Ok(())
+}
+
+/// The import that a run has asked Scrydex for of a unit already, however it ended. A run that asks the
+/// operator's extension too can be gone on with by another worker.
+const ASKED: &str = "SELECT 1 FROM catalog_source_observation_integration_durable_jobs
+     WHERE job_kind = 'import' AND payload->>'syncRunId' = $1 AND payload->'scope'->>'ingestionUnitKey' = $2
+     LIMIT 1";
+pub(crate) const ASKED_ALREADY: &str = "This run already asked Scrydex for the set. Retry the set.";
+
+/// Why `run` may not ask for an import of `unit`, as the scope is planned now, if so: `storeBatchImport`.
+/// This transaction has the ledger, and the scope with its batch, so they stand as they were read.
 pub(super) async fn refusal(
     handler: &Handler<'_>,
     settings: &Settings,
     purse: &Purse<'_>,
+    run: &str,
     unit: &Value,
 ) -> Result<Option<String>, Error> {
+    let key = unit["unitKey"].as_str().unwrap_or_default();
+    if !handler.rows(ASKED, &[&run, &key]).await?.is_empty() {
+        return Ok(Some(ASKED_ALREADY.into()));
+    }
     let slot = slot(&settings.environment);
-    handler
-        .rows(COUNT_LEDGER_LOCK_SQL, &[&count_ledger_lock(&slot)])
-        .await?;
     let credits = read_import_credits(&mut Books(handler), &slot, millis()).await;
     let credits = credits.map_err(|_| Error::Database)?;
     let since = credits.map(|credits| credits.since_ms);
