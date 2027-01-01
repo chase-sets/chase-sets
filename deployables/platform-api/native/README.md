@@ -86,7 +86,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
    had not committed is rolled back. It is left to the TypeScript API, with its body (one its handler never read only up to 1 MiB), only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
-   outside a transaction nothing but `SELECT`. Any other write fails with 500, and
+   outside a transaction nothing but `SELECT`, or `WITH` without a word that changes rows. Any other write fails with 500, and
    `platform-api.native.failed` is logged with the step `room`. Collections'
    `POST /api/collections/account/list-additions` says so, and so do Inventory's changes that go through a
    whole file: the three of `/import-batches` and the two of `/switching-tools`. Collections' claim of a guest's addition

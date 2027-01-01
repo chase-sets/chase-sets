@@ -1,6 +1,7 @@
 import { sameKept } from "./agent-call-logs";
 import { call, expected, same } from "./agent-calls";
 import {
+  agentOf,
   agentWith,
   content,
   is,
@@ -127,9 +128,14 @@ export async function unread(bench: Bench) {
 /** The TypeScript API answers these, and keeps what became of them. Neither host keeps them twice. */
 export async function relayed(bench: Bench) {
   const { fixture, compare, restart } = bench;
-  const ask = call(getQueue, { accountId: accounts[picker] }, fixture.callers[picker].headers);
-  const asks = async (name: string, isLeft: boolean) =>
-    content(await same(compare, name, 200, ask, isLeft ? { relayed: true } : {})) as Row | undefined;
+  // More is read for who signed in than for an agent, who may not see every source.
+  const agent = await agentOf(bench, [id("usr", 4), accounts[picker]], ...scopes);
+  const asks = async (name: string, isLeft: boolean) => {
+    const how = isLeft ? { relayed: true } : {};
+    const ask = (headers: Readonly<Record<string, string>>) => call(getQueue, { accountId: accounts[picker] }, headers);
+    await same(compare, `${name}, for an agent`, 200, ask(agent), how);
+    return content(await same(compare, name, 200, ask(fixture.callers[picker].headers), how)) as Row | undefined;
+  };
   await everywhere(
     bench,
     `UPDATE fulfillment_channel_fulfillment_record_tenant_resolutions SET pick_summary = NULL
@@ -143,7 +149,7 @@ export async function relayed(bench: Bench) {
   await asks("a host without the carrier's account", true);
   await restart();
   await asks("a host with the account again", false);
-  await sameKept(bench, "what was kept of what was left", 4);
+  await sameKept(bench, "what was kept of what was left", 8);
 }
 
 /** What the host needs for it. */
