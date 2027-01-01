@@ -42,10 +42,13 @@ impl From<DbError> for Unforced {
 pub struct Asked<'a> {
     pub version: &'a str,
     pub document: &'a str,
+    /// Whether it has to be newer than the one in force: `advanceOnly`.
+    pub is_next: bool,
 }
 
 impl Maker {
-    /// Puts a version in force that is newer than the one that is, and tells how the authority stands then.
+    /// Puts a version in force, and tells how the authority stands then. One that is in force already by the same
+    /// document stays so, and nothing is stored.
     /// `published` finds the version a document's value names, where it names one that was published.
     ///
     /// The text is registered first, by itself: that puts nothing in force. The version is stored only while the
@@ -78,14 +81,15 @@ impl Maker {
             known = whole(&mut session, key).await?;
         }
         let by = &self.context.performed_by_user_id;
-        let events = [known.put_in_force(key, asked, by, &now())?];
-        if known.version >= MOST_EVENTS as i64 {
+        let event = known.put_in_force(key, asked, by, &now())?;
+        let events = event.as_slice();
+        if known.version + events.len() as i64 > MOST_EVENTS as i64 {
             return Err(StoreError::TooLong.into());
         }
         let read = history.last().map_or(0, |event| event.version);
         let appends = [
             self.of(&document, read, &[]),
-            self.of(&authority, known.version, &events),
+            self.of(&authority, known.version, events),
         ];
         // The TypeScript names this one to no reader. No page is made of it.
         append_all(&mut session, &appends).await?;
@@ -152,14 +156,14 @@ impl Authority {
         }
     }
 
-    /// `ActivateConsentPolicyVersion` with `advanceOnly`.
+    /// `ActivateConsentPolicyVersion`: none where the same document has this version in force.
     fn put_in_force(
         &self,
         key: &str,
         asked: Asked<'_>,
         by: &str,
         at: &str,
-    ) -> Result<NewEvent, Unforced> {
+    ) -> Result<Option<NewEvent>, Unforced> {
         let mut data = json!({ "policyKey": key });
         if let Some(last) = &self.active {
             data["previousVersion"] = last.as_str().into();
@@ -176,15 +180,19 @@ impl Authority {
         if !is_whole {
             return Err(Unforced::Refused("invalid_activation_envelope"));
         }
-        if !is_newer(asked.version, self.active.as_deref()) {
+        if asked.is_next && !is_newer(asked.version, self.active.as_deref()) {
             return Err(Unforced::Refused("version_not_newer"));
+        }
+        let held = [&self.active, &self.document].map(Option::as_deref);
+        if held == [Some(asked.version), Some(asked.document)] {
+            return Ok(None);
         }
         let kind = if self.active.is_some() {
             REPLACED
         } else {
             ACTIVATED
         };
-        Ok(event(kind, data))
+        Ok(Some(event(kind, data)))
     }
 }
 
@@ -250,6 +258,7 @@ mod tests {
         Asked {
             version,
             document: "pol_1",
+            is_next: true,
         }
     }
 
@@ -279,7 +288,7 @@ mod tests {
         let put = |events: &[NewEvent], version: &str, by: &str| {
             after(events).put_in_force(POLICY.key, asked(version), by, AT)
         };
-        events.push(put(&events, "a-v2", "usr_1").unwrap());
+        events.push(put(&events, "a-v2", "usr_1").unwrap().unwrap());
         for old in ["a-v1", "a-v2", "b-v2", "a"] {
             assert_eq!(
                 put(&events, old, "usr_1"),
@@ -292,7 +301,7 @@ mod tests {
                 Err(refused("invalid_activation_envelope"))
             );
         }
-        events.push(put(&events, "a-v10", "usr_1").unwrap());
+        events.push(put(&events, "a-v10", "usr_1").unwrap().unwrap());
         let whole: Vec<String> = events
             .iter()
             .map(|event| format!("{} {}", event.kind.trim_start_matches(FACTS), event.payload))
@@ -306,6 +315,38 @@ mod tests {
             ]
         );
         assert_eq!(after(&events).active.as_deref(), Some("a-v10"));
+    }
+
+    #[test]
+    fn a_text_that_need_not_be_newer_is_replaced_by_any_other() {
+        let mut events = vec![
+            Authority::default()
+                .registration(POLICY, AT)
+                .unwrap()
+                .unwrap(),
+        ];
+        let put = |events: &[NewEvent], version: &'static str, document: &'static str| {
+            let asked = Asked {
+                version,
+                document,
+                is_next: false,
+            };
+            let known = after(events);
+            known.put_in_force(POLICY.key, asked, "usr_1", AT).unwrap()
+        };
+        events.push(put(&events, "v3", "pol_1").unwrap());
+        // The same again is so already.
+        assert_eq!(put(&events, "v3", "pol_1"), None);
+        for (version, document) in [("v3", "pol_2"), ("v2", "pol_1")] {
+            let event = put(&events, version, document).unwrap();
+            assert_eq!(event.kind, REPLACED);
+            events.push(event);
+        }
+        assert_eq!(after(&events).active.as_deref(), Some("v2"));
+        let ended = after(&events).deactivated(POLICY.key, "usr_1", AT);
+        events.push(ended.unwrap());
+        let event = put(&events, "v2", "pol_1").unwrap();
+        assert_eq!(event.kind, ACTIVATED);
     }
 
     #[test]
