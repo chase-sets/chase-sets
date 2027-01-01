@@ -705,8 +705,17 @@ impl From<StoreError> for Failed {
 
 pub type Answering = Pin<Box<dyn Future<Output = Result<Answer, Failed>> + Send>>;
 
+/// What a context does before the host takes its first request.
+pub type Beginning = Pin<Box<dyn Future<Output = Result<(), Failed>> + Send>>;
+
 /// The handlers behind a mount's rules.
 pub trait Answers: Send + Sync {
+    /// Stores what has to be there before anybody is answered, once at each start. Several hosts may start at
+    /// once. The host does not start where this fails.
+    fn begin(self: Arc<Self>) -> Beginning {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Answers a call the host has let through `rule`. A write runs to its end even when its
     /// caller has gone.
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
