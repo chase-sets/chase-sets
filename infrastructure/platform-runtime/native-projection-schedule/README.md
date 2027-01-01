@@ -78,6 +78,7 @@ The opt-in `deployables/platform-worker/__tests__/native-projection-schedule.db.
 3. `NATIVE_SCHEDULE_BINARY`: the absolute path of the host binary, `discovery-projections`.
 4. `NATIVE_SCHEDULE_PG_MAJOR`: `18` (default) or `16`.
 5. `NATIVE_SCHEDULE_TURNS`: the `WORKER_NATIVE_TURNS` of the first worker, `one` (default) or `small`. With `small` both groups must have been written at the same moment, and with `one` never.
+6. `NATIVE_SCHEDULE_PROGRAM`: `on` adds the worker without Node (`discovery-projections --worker`), `off` is the default. It works beside a worker with Node, each goes on where the other died in the middle of a pass, and each ends a rebuild that the other began. Both workers then have every group and job, with keys that open nothing, so the spec refuses to run where the machine has any address but the loopback's: give it a network of its own, for example with `bwrap --dev-bind / / --unshare-net`.
 
 ## Operations Beside TypeScript
 
