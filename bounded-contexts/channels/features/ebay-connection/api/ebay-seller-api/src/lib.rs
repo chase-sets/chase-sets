@@ -1,0 +1,264 @@
+//! What a seller does with their eBay connection: the routes of `ebay-connection/api/route.ts` that ask eBay nothing,
+//! for the platform API's native host. README.md lists them, and those left to the TypeScript.
+
+mod connection;
+#[cfg(test)]
+mod incumbent_tests;
+mod labels;
+mod sales;
+mod settings;
+mod signing_in;
+
+pub use settings::Settings;
+
+use chase_sets_api_mounts::{
+    Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount, Refusals, Rule,
+    Setting, Waits, coerce,
+};
+use chase_sets_channels_ebay::Custody;
+use chase_sets_event_store::{Client, Pool, room::changes_only_databases};
+use chase_sets_projection_runner::postgres::{Error, Handler};
+use chrono::{DateTime, Utc};
+use http::{HeaderValue, Method, StatusCode, header};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// The mount. Its rows are in the database of Channels.
+pub const NAME: &str = "ebay-sellers";
+const CHANNELS: &str = "channels";
+
+const CONSENT: &str = "/api/channels/ebay/consent";
+const DECLINED: &str = "/api/channels/ebay/declined";
+const CONNECTION: &str = "/api/channels/ebay/connections/{id}";
+const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
+const LABELS: &str = "/api/channels/ebay/connections/{id}/listing-labels";
+
+const VIEW: &str = "channels.view";
+const MANAGE: &str = "channels.manage";
+
+/// A refusal of everything under `/api/channels` says no more than its code, twice.
+const fn rule(method: Method, path: &'static str, permission: &'static str, waits: Waits) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission(permission),
+        refusals: Refusals {
+            signed_out: Some("authentication_required"),
+            forbidden: Some("authorization_forbidden"),
+        },
+        waits,
+    }
+}
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+pub static CONTEXT: Context = Context {
+    mount: &Mount {
+        name: NAME,
+        rules: &[
+            rule(Method::GET, CONSENT, VIEW, Waits::All),
+            rule(Method::GET, CONNECTION, VIEW, Waits::All),
+            rule(Method::GET, LABELS, VIEW, Waits::All),
+            rule(Method::POST, DECLINED, MANAGE, Waits::None),
+            rule(Method::POST, CHECKED, MANAGE, Waits::None),
+            rule(Method::POST, LABELS, MANAGE, Waits::None),
+        ],
+        relayed: &[],
+        projections: chase_sets_channels_api::PROJECTIONS,
+    },
+    reads: &[CHANNELS],
+    settings: &[
+        optional(settings::CLIENT_ID),
+        optional(settings::CLIENT_SECRET),
+        optional(settings::RU_NAME),
+        optional(settings::PRODUCTION),
+        optional(settings::ENVIRONMENT),
+        optional(settings::KEYRING),
+        optional(settings::LABELS),
+    ],
+    answers: |hosted| Arc::new(Sellers::new(hosted)),
+};
+
+/// Why a request came to nothing. What it did in the database is undone.
+enum Stop {
+    /// The code its caller is told.
+    Refused(&'static str),
+    /// The caller is told nothing of it.
+    Failed(Failed),
+    /// Only the TypeScript API can tell what was sent. Nothing was stored.
+    Left,
+}
+
+impl From<Failed> for Stop {
+    fn from(why: Failed) -> Self {
+        Self::Failed(why)
+    }
+}
+
+const UNAVAILABLE: Stop = Stop::Refused("unavailable");
+const INVALID: Stop = Stop::Refused("invalid-request");
+
+struct Sellers {
+    db: Pool,
+    custody: Arc<Custody>,
+    settings: settings::Rest,
+}
+
+impl Sellers {
+    /// # Panics
+    /// On settings the host did not look at before, which it does when it starts.
+    fn new(hosted: &Hosted) -> Self {
+        let settings = Settings::read(|name| hosted.setting(name));
+        let settings = settings.unwrap_or_else(|(name, why)| panic!("{name} {why}"));
+        Self {
+            db: hosted.database(CHANNELS),
+            custody: Arc::new(settings.custody),
+            settings: settings.rest,
+        }
+    }
+
+    /// Whether sellers can sign in at eBay here (`service.enabled`).
+    fn is_enabled(&self) -> bool {
+        self.custody.ebay.is_some()
+    }
+
+    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
+        if rule.path == CONSENT {
+            return Ok(signing_in::consent(&self.custody, &call.query));
+        }
+        let caller = call.signed_in()?.clone();
+        let of = Of {
+            account: caller.account_id.clone(),
+            connection: match rule.path {
+                DECLINED => String::new(),
+                _ => call.params.get("id").to_owned(),
+            },
+        };
+        let told = match (rule.path, &rule.method) {
+            (CONNECTION, _) => connection::shown(self, of, caller.may(sales::VIEW)).await?,
+            (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
+            (CHECKED, _) if caller.may(sales::VIEW) && caller.may(sales::MANAGE) => {
+                let sent = sent(call.body).await?;
+                sales::checked(self, of, &sent).await?
+            }
+            (LABELS, &Method::POST) => {
+                let sent = sent(call.body).await?;
+                labels::changed(self, of, &caller, &sent).await?
+            }
+            (DECLINED, _) => {
+                let sent = sent(call.body).await?;
+                signing_in::declined(self, of.account, &sent).await?
+            }
+            _ => {
+                let code = "authorization_forbidden";
+                return Ok(Answer::refused(StatusCode::FORBIDDEN, code, None));
+            }
+        };
+        Ok(Answer::ok(told))
+    }
+}
+
+/// A connection, and who asks about it (`Target`).
+#[derive(Clone)]
+struct Of {
+    account: String,
+    connection: String,
+}
+
+/// What a body says. One that this host reads no JSON in is left to the TypeScript API.
+async fn sent(body: Body) -> Result<Value, Stop> {
+    // One that is too large or broke off is a failure like any other there.
+    let bytes = body.read().await.map_err(|_| UNAVAILABLE)?;
+    coerce::parse(&bytes).ok_or(Stop::Left)
+}
+
+/// The members of an object that has these and no other.
+fn closed<'a, const N: usize>(value: &'a Value, names: [&str; N]) -> Option<[&'a Value; N]> {
+    let value = value.as_object().filter(|value| value.len() == N)?;
+    let found: Option<Vec<_>> = names.iter().map(|name| value.get(*name)).collect();
+    found?.try_into().ok()
+}
+
+/// What a transaction comes to, or the code of its refusal.
+type Done<T> = Result<Result<T, &'static str>, Error>;
+
+/// One transaction of Channels. What is refused leaves nothing in it.
+async fn within<T, F>(db: &Pool, work: F) -> Result<T, Stop>
+where
+    T: Send + 'static,
+    F: AsyncFnOnce(&Handler<'_>) -> Done<T> + Send + 'static,
+{
+    let failed = |why| Stop::Failed(Failed::from(why));
+    let wakes = db.wakes().is_some();
+    let mut session = db.session().await.map_err(failed)?;
+    session.begin().await.map_err(failed)?;
+    let lent = async move |client: &Client, awaited: &dyn Fn() -> bool| {
+        let handler = Handler::for_request(client, awaited, CHANNELS, wakes);
+        work(&handler).await
+    };
+    let (mut session, done) = session.lend(lent).await.map_err(failed)?;
+    let done = done.map_err(|error| Failed(format!("a statement failed: {error:?}")))?;
+    let done = done.map_err(Stop::Refused)?;
+    session.commit().await.map_err(failed)?;
+    Ok(done)
+}
+
+/// `new Date()`, which keeps whole milliseconds.
+fn now() -> DateTime<Utc> {
+    let now = Utc::now();
+    DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap_or(now)
+}
+
+impl Answers for Sellers {
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        Box::pin(async move {
+            changes_only_databases();
+            let code = match self.handle(rule, call).await {
+                Ok(mut answer) => {
+                    let none = HeaderValue::from_static("no-referrer");
+                    answer.headers.push((header::REFERRER_POLICY, none));
+                    return Ok(answer);
+                }
+                Err(Stop::Left) => return Ok(Answer::relayed()),
+                Err(Stop::Refused(code)) => code,
+                Err(Stop::Failed(why)) => {
+                    tracing::warn!(%why, route = rule.path, "An eBay route of a seller failed.");
+                    "unavailable"
+                }
+            };
+            let body = json!({ "error": { "code": code } });
+            Ok(Answer::new(StatusCode::CONFLICT, body))
+        })
+    }
+
+    fn always(&self, _rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        &[("cache-control", "no-store")]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_has_exactly_its_members() {
+        let of = |value: &Value| closed(value, ["a", "b"]).map(|[a, b]| (a.clone(), b.clone()));
+        let both = json!({ "b": 1, "a": null });
+        assert_eq!(of(&both), Some((Value::Null, json!(1))));
+        for value in [
+            json!({ "a": 1 }),
+            json!({ "a": 1, "b": 2, "c": 3 }),
+            json!({ "a": 1, "c": 3 }),
+            json!(["a", "b"]),
+            json!("ab"),
+            Value::Null,
+        ] {
+            assert_eq!(of(&value), None, "{value}");
+        }
+    }
+}

@@ -200,8 +200,8 @@ a context taken out takes its exceptions with it.
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
    `policy-console`, which reads those of the ten contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, `channel-connector`, which has those of Channels and Auth, and `ebay-account-deletion`, which has
-   that of Channels, are no contexts either, nor is
+   Payments, `channel-connector`, which has those of Channels and Auth, and `ebay-account-deletion` and
+   `ebay-sellers`, which have that of Channels, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
@@ -286,8 +286,10 @@ a context taken out takes its exceptions with it.
    the same names, with its defaults. Where `DEPLOYMENT_ENVIRONMENT` is `production` it serves no folder. A path with an
    escape, or with a part that begins with a point, is left to the TypeScript API. Nothing here writes such files yet: the
    native routes that take pictures need a bucket.
-18. The settings of the mount `ebay-account-deletion`, three of them secrets:
-   [README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings).
+18. The settings of the mounts `ebay-account-deletion`
+   ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
+   and `ebay-sellers`
+   ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
 19. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 

@@ -93,7 +93,7 @@ pub(crate) const MOVE: &str = "UPDATE channels_ebay_order_lines
      WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id";
 /// The stock change a recorded sale caused gets a moment to arrive before the listing is
 /// compared with eBay.
-pub(crate) const SOON: &str = "UPDATE channels_ebay_sale_links link SET check_due_at=now()+interval '2 minutes'
+pub const SOON: &str = "UPDATE channels_ebay_sale_links link SET check_due_at=now()+interval '2 minutes'
      FROM channels_ebay_order_lines line WHERE line.connection_id=$1 AND line.order_id=$2 AND line.line_item_id=$3
        AND link.connection_id=line.connection_id AND link.external_listing_id=line.external_listing_id
        AND link.check_due_at>now()+interval '2 minutes'";
