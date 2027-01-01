@@ -106,7 +106,8 @@ promotion would do and what came of one. It is put together by the same crate, w
    result of the caller's own promotion, and for who may promote, the preview of one. The lists are named in
    `readModelFailures` if they cannot be read. Without a result or a preview, the page says that there is none.
 3. Where the selection is a set, a series or a game to sync, the page has what each provider would be asked for,
-   by the mappings that were accepted and the counts that are kept. Nothing is stored for that.
+   by the mappings that were accepted and the counts that are kept. Nothing is stored for that. For a set, that
+   has the unit that asks the operator's extension for its cards too, as optional.
 4. A unit whose requests cost credits is only selected if an earlier import of it was settled. Otherwise an
    operator has to set a limit first. If it cannot be read which these are, none of them is selected.
 5. `catalogSyncScope` is what the page's own sync posts.

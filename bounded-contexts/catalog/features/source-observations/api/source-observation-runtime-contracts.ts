@@ -1153,6 +1153,7 @@ export type IntegrationJobServices = Readonly<{
     scope: CatalogSyncScope;
     context: EventStoreContext;
     includeOperationalGates?: boolean;
+    offerExtensionCards?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }) => Promise<CatalogSyncProviderParticipationPreview>;
   /** The preview's selected units that `enqueueCatalogSyncRun` refuses unless a batch applied its credit limit. */

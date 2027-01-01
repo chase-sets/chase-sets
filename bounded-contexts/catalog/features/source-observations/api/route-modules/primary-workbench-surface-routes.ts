@@ -291,7 +291,14 @@ function surfaceSources(
       }
     },
     previewCatalogSyncScope: async (scope) =>
-      wireShape(await services.previewCatalogSyncScope({ scope: parseCatalogSyncScope(scope), context })),
+      wireShape(
+        await services.previewCatalogSyncScope({
+          scope: parseCatalogSyncScope(scope),
+          context,
+          // The page selects units before it knows a set's mappings, so it cannot name this one itself.
+          offerExtensionCards: true,
+        }),
+      ),
     listCatalogSyncUnitsNeedingCreditLimit: (preview) => services.listCatalogSyncUnitsNeedingCreditLimit(preview),
   };
 }

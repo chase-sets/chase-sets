@@ -1095,7 +1095,9 @@ components:
       WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true"
   platform-bootstrap:
     envOverrides:
+      CHASE_SETS_NATIVE_SCHEMA_APPLY: "true"
       CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+      CHASE_SETS_NATIVE_SEED: "true"
     job:
       ttlSecondsAfterFinished: 3600
       hook:

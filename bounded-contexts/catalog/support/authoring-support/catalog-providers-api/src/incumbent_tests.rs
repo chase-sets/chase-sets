@@ -366,7 +366,7 @@ fn the_typescript_is_the_one_this_follows() {
             SURFACES,
             "    previewCatalogSyncScope: ",
             "\n  };\n",
-            0x3770_98a9_cdaf_66e7,
+            0x9cf3_e0fa_ce6b_9e17,
         ),
         (
             SURFACE_READ,
@@ -439,7 +439,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNS,
             "  async function previewCatalogSyncScope(",
             "\n  }\n",
-            0x9282_0f8e_250b_9a37,
+            0x7c03_fd8d_efbd_ef03,
         ),
         (
             RUNS,

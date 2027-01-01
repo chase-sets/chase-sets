@@ -86,6 +86,14 @@ export const businessLiteralAllowlist = [
     ref: "#12490",
   },
   {
+    file: "bounded-contexts/inventory/features/channel-sku-links/read-model/store.ts",
+    pattern: "interval '100 years'",
+    reason:
+      "Puts SKUs in stock ahead of sold-out ones in the order they are read, in the one function that opens them. It only has to be longer than any SKU waits: nothing lasts or expires by it, and no money, deadline or limit follows from it, so there is nothing for an operator to tune.",
+    owner: "inventory",
+    ref: "#15296",
+  },
+  {
     file: "bounded-contexts/channels/features/ebay-orders/read-model/schema.ts",
     pattern: "interval '180 days'",
     reason:
