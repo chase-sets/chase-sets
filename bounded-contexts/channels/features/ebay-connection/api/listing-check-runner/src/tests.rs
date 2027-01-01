@@ -80,7 +80,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "ce23966505c366c73f66295cf57cfd5524368b68ecd6fd73faf45e3de23898e1",
+        "f8167f399964394bbd56233afc8dbdd73ffa6ccacecac0222c59603af682d623",
     ),
 ];
 

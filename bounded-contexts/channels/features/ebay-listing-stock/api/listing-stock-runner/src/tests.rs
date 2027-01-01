@@ -14,7 +14,7 @@ const RULES: [(&str, &str, &str); 2] = [
     (
         "api/runtime.ts",
         RUNTIME_TS,
-        "05d016d6e17b4cf4f598f0729c619a2b3e93ed03ed028a3c23bac9c981d9603c",
+        "7ad250df5d3d455f7de883b3001989f4adf4e42e60c815ce6dbe1c26b5f01d6c",
     ),
     (
         "domain/listing-stock.ts",

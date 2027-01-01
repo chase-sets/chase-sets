@@ -195,7 +195,7 @@ fn the_typescript_is_the_one_this_follows() {
             STOCK,
             "  async function listingStock(",
             "  /** Reads the list that waits longest.",
-            0xb5e3_065f_7a48_2b29,
+            0x0608_9974_e085_45ec,
         ),
         (
             STOCK_RULES,
