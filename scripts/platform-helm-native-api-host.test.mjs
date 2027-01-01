@@ -283,8 +283,7 @@ describe("the platform API's native host in its pod", () => {
 
   it("signs people in and registers them in previews only, and tells staging's who they are", () => {
     const consent = "GET /api/auth/registration-consent";
-    for (const left of ["auth:writes", consent, ...socialSignInRoutes])
-      expect(nativeApiStagingExcept).toContain(left);
+    for (const left of ["auth:writes", consent, ...socialSignInRoutes]) expect(nativeApiStagingExcept).toContain(left);
     expect(nativeApiPreviewContexts).toEqual(nativeApiContexts);
     expect(nativeApiProductionContexts).not.toHaveProperty("auth");
   });
