@@ -1107,7 +1107,10 @@ describe("checkout-closed-session-lifecycle", () => {
         context,
       });
     }
-    await sessions.recordOrdersCreated({ sessionId, accountId: "acc_synthetic", orderIds }, context);
+    await sessions.recordOrdersCreated(
+      { sessionId, accountId: "acc_synthetic", orderIds, fulfilledLineKeys: created.orderedLineKeys },
+      context,
+    );
     expect(checkoutStore.allEvents.filter((event) => event.eventType === "checkout.cart.line-removed")).toHaveLength(1);
     expect(await checkoutServices.cart.listAuthorizedCartLines({ accountId: "acc_synthetic" })).toEqual([]);
     expect(paymentStore.allEvents).toHaveLength(0);
