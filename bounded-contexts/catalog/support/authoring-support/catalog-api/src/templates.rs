@@ -4,7 +4,8 @@
 use crate::{
     Refused, Stop,
     authored::{Command, Events, Kind, Written, events, paths},
-    command::{Commands, Status},
+    command::{Commands, Event, Status},
+    first_records::{Begun, First},
     must, order, sent,
     table::{Row, Table},
     text,
@@ -13,7 +14,7 @@ use chase_sets_api_mounts::{
     Failed, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, Stored};
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
@@ -160,6 +161,34 @@ impl Kind for Template {
         let used = Used::by(title, subtitle)?;
         let found = Found::of(commands.db, &used).await?;
         Ok(used.is_there(&found)?)
+    }
+}
+
+impl Begun for Written<Template> {
+    /// Any other than the code's becomes the code's again: `seedDefinitionMatches`.
+    fn lacking(&self, first: &First, _: &[Stored]) -> Result<Option<Event>, Refused> {
+        let decides = [
+            "target",
+            "priority",
+            "titleTemplate",
+            "subtitleTemplate",
+            "requiredFieldKeys",
+        ];
+        let is_same = |member: &&str| self.said(member) == Some(first.said(member));
+        if decides.iter().all(is_same) {
+            return Ok(None);
+        }
+        let about = json!({
+            "key": first.key,
+            "name": first.said("name"),
+            "description": first.said("description"),
+            "target": first.said("target"),
+            "priority": first.said("priority"),
+            "titleTemplate": first.said("titleTemplate"),
+            "subtitleTemplate": first.said("subtitleTemplate"),
+        });
+        let revise = Command::Revise(Template::sent(&about)?);
+        revise.decide(Some(self)).map(Some)
     }
 }
 
@@ -507,6 +536,38 @@ mod tests {
         ] {
             assert_eq!(told(title), Ok(()), "{title}");
         }
+    }
+
+    /// The seed command publishes them without asking the read models, which can be behind.
+    #[test]
+    fn the_first_templates_use_only_what_is_made_with_them() {
+        let first: Vec<Value> = serde_json::from_str(include_str!("first/records.json")).unwrap();
+        let said = |one: &str| -> Vec<Value> {
+            let of = first.iter().filter(|record| record["one"] == one);
+            of.map(|record| record["events"][0][1].clone()).collect()
+        };
+        let found = Found {
+            fields: said("Field")
+                .iter()
+                .map(|field| Row::from_iter([("key".into(), field["key"].clone())]))
+                .collect(),
+            types: said("Reference Type")
+                .iter()
+                .map(|of| {
+                    let keys = ("attribute_keys".into(), of["attributeKeys"].clone());
+                    Row::from_iter([("key".into(), of["key"].clone()), keys])
+                })
+                .collect(),
+            relationships: Vec::new(),
+        };
+        let mut count = 0;
+        for template in said("Display Template") {
+            let text = |member: &str| template[member].as_str().unwrap();
+            let used = Used::by(text("titleTemplate"), text("subtitleTemplate")).unwrap();
+            used.is_there(&found).map_err(|told| told.0).unwrap();
+            count += 1;
+        }
+        assert!(count > 5);
     }
 
     #[test]

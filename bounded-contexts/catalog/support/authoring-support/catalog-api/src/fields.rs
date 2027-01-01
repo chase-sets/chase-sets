@@ -4,6 +4,7 @@
 use crate::{
     Refused, Stop,
     command::{Commands, Event, Record, Status, read},
+    first_records::Begun,
     must, sent,
     table::Table,
     text,
@@ -56,7 +57,7 @@ struct Behavior {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Field {
+pub(crate) struct Field {
     id: String,
     key: String,
     name: Value,
@@ -77,6 +78,8 @@ struct Configured {
     value_type: String,
     behavior: Behavior,
 }
+
+impl Begun for Field {}
 
 impl Record for Field {
     fn after(now: Option<Self>, kind: &str, payload: &Value) -> Option<Self> {

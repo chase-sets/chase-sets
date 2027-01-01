@@ -7,6 +7,8 @@ export const platformOperations: Subject = {
   // What it follows, which a TypeScript host asks how far they are, and what holds payouts for it.
   others: ["commercial-terms", "marketplace", "payments", "ordering", "inventory", "fulfillment", "settlement"],
   grants: {
+    // Which staff may look at every case.
+    auth: ["SELECT ON auth_identity_account_capabilities"],
     identity: [
       `SELECT ON identity_user_memberships, event_store_events, event_projection_group_generations,
         event_projection_blocked_streams, event_projection_recovery_markers, event_subscription_checkpoints,
