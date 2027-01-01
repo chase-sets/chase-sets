@@ -269,7 +269,7 @@ function specifierCandidates(directory: string, specifier: string, scan: Reposit
     for (const pattern of scan.workspaceExportPatterns) {
       if (specifier.startsWith(pattern.prefix) && specifier.endsWith(pattern.suffix)) {
         const middle = specifier.slice(pattern.prefix.length, specifier.length - (pattern.suffix.length || 0));
-        push(pattern.target.replace("*", middle));
+        push(pattern.target.replaceAll("*", middle));
       }
     }
   }
