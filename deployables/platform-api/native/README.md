@@ -204,7 +204,8 @@ a context taken out takes its exceptions with it.
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
-   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels, and `ebay-sellers`, which has
+   those of Channels, Inventory and Marketplace. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -299,8 +300,10 @@ a context taken out takes its exceptions with it.
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
    `fulfillment` is, unless they are handed back.
-19. The settings of the mount `ebay-account-deletion`, three of them secrets:
-   [README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings).
+19. The settings of the mounts `ebay-account-deletion`
+   ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
+   and `ebay-sellers`
+   ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
 20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 

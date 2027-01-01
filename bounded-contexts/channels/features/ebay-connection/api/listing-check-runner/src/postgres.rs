@@ -27,6 +27,7 @@ use tokio_postgres::{Row, types::FromSql};
 
 pub mod budget;
 pub(crate) mod check;
+pub mod judging;
 pub(crate) mod listings;
 pub mod sales;
 pub mod state;

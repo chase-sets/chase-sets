@@ -119,6 +119,18 @@ impl Message {
     }
 }
 
+/// Whether a snapshot says where its item is and where it would be sent from, as the contract asks.
+pub fn has_place(snapshot: &Value) -> bool {
+    let members: [Member; 4] = [
+        ("storageLocationId", identity),
+        ("storageLocationName", text),
+        ("shipFromCode", text),
+        ("shipFromAddress", address),
+    ];
+    let told = |(name, member): &Member| snapshot.get(*name).and_then(member).is_some();
+    members.iter().all(told)
+}
+
 /// The hexadecimal SHA-256 of a text.
 pub fn hash(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
