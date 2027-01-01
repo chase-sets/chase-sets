@@ -230,7 +230,7 @@ async fn after_a_failure_it_looks_later_each_time() {
     assert_eq!(fake.looks.borrow()[..3], [0, 5, 15]);
     let failed = (
         "projection-operations".into(),
-        "failed",
+        "error",
         Some("It failed.".into()),
     );
     assert!(fake.lines.borrow().contains(&failed));

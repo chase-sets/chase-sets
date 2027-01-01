@@ -8,10 +8,7 @@
 //! with the others, and the operation waits until the rows say that it is whole. A step that fails
 //! is tried again by the schedule and does not fail the operation, which ends with its time. Only a
 //! blocked stream that nothing but the operator can see to ends it at once.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The binary without Node is not built yet.")
-)]
+#![expect(dead_code, reason = "The binary without Node is not built yet.")]
 
 use crate::schedule::{Hosted, ask};
 use chase_sets_projection_schedule::{
@@ -52,7 +49,7 @@ pub struct Asked<'a> {
 }
 
 /// What is read and written of the groups around that.
-trait Rows {
+pub trait Rows {
     async fn stored(&self, group: &Group) -> Result<Stored, Failure>;
     /// None while an append takes longer than `PATIENCE`.
     async fn head(&self, source: &str) -> Result<Option<i64>, Failure>;
@@ -79,7 +76,7 @@ impl Rows for Databases<'_> {
 }
 
 /// One group's socket, and the gate that keeps the schedule from it.
-trait Target {
+pub trait Target {
     fn group(&self) -> &Group;
     fn verbs(&self) -> Verbs;
     fn gate(&self) -> &Gate;

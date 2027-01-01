@@ -134,8 +134,8 @@ impl<B: Board, S: Store, G: Groups> Runners<'_, B, S, G> {
                         name: &name,
                         now: &now,
                     };
-                    let work = self.held(&held, &mut status, &stopping, told);
-                    WorkerLeaseWork::Drained(work.await)
+                    self.held(&held, &mut status, &stopping, told).await;
+                    WorkerLeaseWork::Drained(())
                 },
             )
             .await;

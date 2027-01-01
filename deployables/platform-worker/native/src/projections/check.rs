@@ -15,8 +15,10 @@ use tokio::time::timeout;
 /// A session opens within 5 s; the answer comes at once.
 const LIMIT: Duration = Duration::from_secs(6);
 
+type Runs = fn(&Settings) -> bool;
+
 /// The jobs that only the TypeScript worker has, and whether these settings let it run them.
-const UNPORTED: [(&str, fn(&Settings) -> bool); 3] = [
+const UNPORTED: [(&str, Runs); 3] = [
     (
         "job:catalog.source-observation-integration-jobs.lane-1",
         |_| true,
