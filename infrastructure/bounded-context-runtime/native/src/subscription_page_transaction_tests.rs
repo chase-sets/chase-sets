@@ -861,7 +861,7 @@ fn an_event_may_leave_its_work_to_another_stream_that_the_page_applies() {
     assert_eq!(db.store.writes, [2]);
     // An event of a blocked stream is put aside, so nothing is left to it.
     let mut db = across();
-    db.store.blocked.insert("b".into());
+    db.blocked.insert("b".into());
     ready(run(&mut db, 0, rows(1, &["a", "b", "a"]), 90)).unwrap();
     assert!(!db.log.iter().any(|s| s.starts_with("leave ")));
     assert!(db.store.writes.starts_with(&[1]));
