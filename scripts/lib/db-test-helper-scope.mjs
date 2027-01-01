@@ -70,7 +70,7 @@ function usersOf(file, importers) {
 
 /** Returns the tests and Vitest configurations that import a repository script, directly or through other files. */
 export function testsOfScript(script, importers) {
-  return usersOf(script, importers).filter((file) => /\.test\.tsx?$|(?:^|\/)vitest\.config\.ts$/.test(file));
+  return usersOf(script, importers).filter((file) => /\.test\.tsx?$|(?:^|\/)vitest\.config\.[cm]?[jt]s$/.test(file));
 }
 
 /**

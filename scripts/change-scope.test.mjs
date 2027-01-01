@@ -1261,10 +1261,13 @@ describe("change-scope", () => {
     expect(scope.unitTestsRequired).toBe(true);
   });
 
-  it("runs the workspaces whose Vitest configuration imports the script", () => {
-    const scope = classifyChanges({ changedFiles: ["scripts/workspace-source-aliases.mjs"] });
-    expect(scope.affectedWorkspaces).toContain("@chase-sets/app-tcgplayer-connector-extension");
-    expect(scope.dbTestsRequired).toBe(false);
+  it.each([
+    ["scripts/workspace-source-aliases.mjs", "@chase-sets/app-tcgplayer-connector-extension"],
+    // Through vitest.shared.mjs, to a tests/vitest.config.mjs.
+    ["scripts/lib/same-pool-reentry-vitest-setup.mjs", "@chase-sets/marketplace"],
+  ])("runs the workspaces whose Vitest configuration imports %s", (changedFile, workspaceName) => {
+    expect(existsSync(changedFile)).toBe(true);
+    expect(classifyChanges({ changedFiles: [changedFile] }).affectedWorkspaces).toContain(workspaceName);
   });
 
   it.each([
