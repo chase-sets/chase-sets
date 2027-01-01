@@ -19,7 +19,7 @@ import { minted, throughMemberships } from "./agent-operators";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
 import { historyOf, mappingId, observed, propose, recordOf } from "./catalog-acceptance";
-import { heldStream, inTurn, tables, type Lock } from "./catalog-changes";
+import { heldStream, inTurn, tables, whileHeld, type Lock } from "./catalog-changes";
 import { context, told as tell } from "./catalog-decisions";
 import type { Answers, Door } from "./compare";
 import { sides } from "./databases";
@@ -34,6 +34,7 @@ const path = "/provider-scope-discovery/canonical-scope-record-proposals/create"
 const unit = "tcgdex:pokemon:single-card:source-observation-import";
 const nothing = { proposals: [{ proposalId: "nobody" }] };
 const code = (why: string) => `scope_record_proposal_${why}`;
+const failed = code("creation_failed");
 const line = id("ref", 1_400);
 
 type One = Readonly<{
@@ -349,6 +350,14 @@ export const refused = withTcgdex(async (bench, tcgdex) => {
     ["catalog.reference-record.deprecated", {}],
   ]);
   const first = await of("taken first", "REF 2");
+  const lined = (status: string) =>
+    onBoth(
+      bench,
+      `UPDATE catalog_scope_records SET lifecycle_status = $1
+        WHERE product_domain = 'one-piece' AND scope_kind = 'product-line'`,
+      [status],
+    );
+  await lined("archived");
   await make(
     bench,
     tcgdex,
@@ -383,6 +392,7 @@ export const refused = withTcgdex(async (bench, tcgdex) => {
     ],
     { asked: 0 },
   );
+  await lined("active");
 });
 
 /** What a provider calls a set, as it was seen before the set was proposed or created. */
@@ -475,7 +485,7 @@ export const called = withTcgdex(async (bench, tcgdex) => {
 
   // A provider without a name cannot be looked for, and it ends what is left.
   const nameless = await of("called by nobody", { evidence: { a: { providerKey: " ", unitKey: "a" } } });
-  const become = ["created", "failed", "not-started"];
+  const become = ["created", failed, "not-started"];
   const left = [await of("before it"), nameless, await of("after it")];
   await make(bench, tcgdex, "a provider without a name", left, become, { asked: 0 });
   await sameKept(bench, "what was kept of what providers call them");
@@ -531,18 +541,21 @@ export const overtaken = withTcgdex(async (bench, tcgdex) => {
     "SELECT FROM catalog_scope_record_proposals WHERE proposal_id = $1 FOR UPDATE",
     proposalId,
   ];
+  // Nothing of a set is stored here before its acceptance is.
   const rejected = await pokemon(bench, "rejected meanwhile", { ...more, official_set_code: "OVER 1" });
-  await inTurn(
+  const its = "a set that is turned down meanwhile";
+  const reject = "UPDATE catalog_scope_record_proposals SET review_status = 'rejected' WHERE proposal_id = $1";
+  const before = await events(bench, "native", "catalog");
+  const [native] = await whileHeld(
     bench,
-    "a set that is turned down meanwhile",
+    "native",
     held(rejected),
-    [["front", 200, asking(bench, { proposalId: rejected })]],
-    undefined,
-    (client) =>
-      client.query("UPDATE catalog_scope_record_proposals SET review_status = 'rejected' WHERE proposal_id = $1", [
-        rejected,
-      ]),
+    [() => bench.compare.alone(its, "native", asking(bench, { proposalId: rejected }), "front", 200)],
+    (client) => client.query(reject, [rejected]),
   );
+  found(bench, its, outcomes(itemsOf({ native: native!, typescript: native! })).join(), code("rejected"));
+  found(bench, `${its}: its events`, await events(bench, "native", "catalog"), before);
+  await bench.databases.on("typescript", "catalog").query(reject, [rejected]);
 
   const name = "renamed meanwhile";
   const renamed = await pokemon(bench, name, { ...more, official_set_code: "OVER 2" });
@@ -590,7 +603,7 @@ export const failures = withTcgdex(async (bench, tcgdex) => {
 
   for (const by of ["one", "the other"])
     await without("event_store_streams", () =>
-      make(bench, tcgdex, `without the streams, by ${by}`, ids, ["failed", "not-started"], { asked: 2 }),
+      make(bench, tcgdex, `without the streams, by ${by}`, ids, [failed, "not-started"], { asked: 2 }),
     );
   const versions = "catalog_provider_integration_profile_versions";
   const nothing = Array(2).fill(code("provider_unavailable"));
