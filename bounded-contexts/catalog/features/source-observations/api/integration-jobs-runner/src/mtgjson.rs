@@ -72,7 +72,7 @@ pub struct File<'a> {
     pub cards: Vec<&'a RawValue>,
 }
 
-type Members<'a> = BTreeMap<String, &'a RawValue>;
+pub(crate) type Members<'a> = BTreeMap<String, &'a RawValue>;
 
 impl<'a> File<'a> {
     pub fn read(plan: &Plan, body: &'a str) -> Result<Self, String> {
@@ -136,7 +136,7 @@ impl<'a> File<'a> {
 }
 
 /// The members of an object. Anything else has none.
-fn members(raw: &RawValue) -> Members<'_> {
+pub(crate) fn members(raw: &RawValue) -> Members<'_> {
     serde_json::from_str(raw.get()).unwrap_or_default()
 }
 

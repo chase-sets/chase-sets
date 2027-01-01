@@ -77,6 +77,7 @@ import {
   scopes,
 } from "./integration-jobs-native-runner-parity.test-support";
 import { setsInOneFile } from "./integration-jobs-files-parity.test-support";
+import { setsOfLorcana } from "./integration-jobs-lorcana-parity.test-support";
 import { setsOfTcgdex, type ItemEvent } from "./integration-jobs-tcgdex-parity.test-support";
 import { setsOfYugioh } from "./integration-jobs-yugioh-parity.test-support";
 
@@ -1284,6 +1285,7 @@ it.skipIf(!config)(
         };
         await setsInOneFile(bench);
         await setsOfYugioh(bench);
+        await setsOfLorcana(bench);
         // TCGdex, whose sets are read card by card.
         await setsOfTcgdex(bench);
 

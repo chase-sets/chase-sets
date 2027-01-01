@@ -1,5 +1,5 @@
 //! What YGOPRODeck is asked for, and the records its cards become. `providers/ygoprodeck/adapter.ts`.
-use crate::{json, mapping::plain};
+use crate::{address::form, json, mapping::said};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, value::RawValue};
 use std::collections::{BTreeMap, HashSet};
@@ -58,20 +58,6 @@ pub fn sets_url() -> String {
 /// Where the cards are that have `value` for a `member`.
 pub fn cards_url(member: &str, value: &str) -> String {
     format!("{HOST}cardinfo.php?{member}={}", form(value))
-}
-
-/// A value as `URLSearchParams` writes it.
-fn form(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b' ' => out.push('+'),
-            b'*' | b'-' | b'.' | b'_' => out.push(byte.into()),
-            _ if byte.is_ascii_alphanumeric() => out.push(byte.into()),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 /// The set of a list that goes by this name, or else by this code.
@@ -257,13 +243,6 @@ fn picture(images: Vec<Map<String, Value>>) -> Option<Value> {
     let images: HashSet<_> = images.collect();
     let only = <[_; 1]>::try_from(images.into_iter().collect::<Vec<_>>());
     only.ok().and_then(|[url]| url).map(Value::from)
-}
-
-/// `stringValue`
-fn said(value: Option<&Value>) -> Option<String> {
-    let text = plain(value?)?;
-    let text = js::trim(&text);
-    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// `normalizeLookup`

@@ -17,6 +17,8 @@ const CHUNKS: &str = include_str!("../../../../domain/source-observation-payload
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
+const LORCAST: &str = include_str!("../../../providers/lorcast/adapter.ts");
+const LORCANAJSON: &str = include_str!("../../../providers/lorcanajson/adapter.ts");
 const MTGJSON: &str = include_str!("../../../providers/mtgjson/adapter.ts");
 const YGOJSON: &str = include_str!("../../../providers/ygojson/adapter.ts");
 const YGOPRODECK: &str = include_str!("../../../providers/ygoprodeck/adapter.ts");
@@ -419,6 +421,72 @@ fn the_rules_are_the_incumbent_text() {
             0x80c7_5079_2ee3_eb7d,
         ),
         (FINISHES, "", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
+        (
+            LORCAST,
+            "// Listed codes are a number",
+            "\nexport function createLorcastProviderAdapter(",
+            0x9f10_6f21_4595_7764,
+        ),
+        (
+            LORCAST,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x5723_7341_3f8e_1a2b,
+        ),
+        (
+            LORCAST,
+            "async function fetchLorcastSet(",
+            "\nfunction setOptionFromLorcastSet(",
+            0xa1b6_9f08_2e07_44ee,
+        ),
+        (
+            LORCAST,
+            "function compactSetSourcePayload(",
+            "\nfunction findLorcastCard(",
+            0x71fd_d167_e173_3263,
+        ),
+        (
+            LORCAST,
+            "function lorcastSetUrl(",
+            "\nfunction assertLorcastUnit(",
+            0x4d76_2b44_3977_8bd5,
+        ),
+        (
+            LORCAST,
+            "// Lorcast lists sets by code,",
+            "\nfunction requireString(",
+            0x058e_7c79_8252_d902,
+        ),
+        (
+            LORCANAJSON,
+            "const DEFAULT_LORCANAJSON_FETCH_TIMEOUT_MS",
+            "\nconst LORCANAJSON_PROMO_GROUPING_ESTIMATE_REASON",
+            0xbbf9_446d_cd55_d91a,
+        ),
+        (
+            LORCANAJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x0e46_a529_afbc_39ea,
+        ),
+        (
+            LORCANAJSON,
+            "async function fetchLorcanajsonAllCards(",
+            "\nfunction setOptionFromAllCardsEntry(",
+            0xed41_696d_ec3c_19e5,
+        ),
+        (
+            LORCANAJSON,
+            "function assertLorcanajsonPromoGroupingCode(",
+            "\nfunction findLorcanajsonCard(",
+            0x5038_24d6_18ae_463f,
+        ),
+        (
+            LORCANAJSON,
+            "function lorcanajsonSetUrl(",
+            "\nfunction assertLorcanajsonUnit(",
+            0x219a_0b06_58ca_ad9f,
+        ),
         (
             YGOJSON,
             "const YGOJSON_ID =",

@@ -1,8 +1,12 @@
 //! Catalog's durable job lane for provider imports: each set or card that an operator asked a
 //! provider for becomes Source Observations. See the README for what differs from the incumbent.
+mod address;
 pub mod candidates;
 pub mod job;
 pub mod json;
+mod lorcana;
+pub mod lorcanajson;
+pub mod lorcast;
 pub mod mapping;
 pub mod mtgjson;
 pub mod normalize;

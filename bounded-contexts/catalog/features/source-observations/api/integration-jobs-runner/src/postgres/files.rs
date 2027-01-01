@@ -1,7 +1,9 @@
 //! The sets of providers that send all of one in a few answers, which are read before anything is
 //! recorded.
 use super::*;
-use crate::{mtgjson, ygojson, ygoprodeck};
+use crate::{lorcanajson, lorcast, mtgjson, ygojson, ygoprodeck};
+
+const LORCANAJSON: &str = "LorcanaJSON";
 
 /// What is asked of a provider for one set.
 struct Asking<'a> {
@@ -34,6 +36,9 @@ impl Asking<'_> {
             Unread::Cut(..) => "terminated".into(),
             Unread::Endless => format!("The {name} set is longer than {} MiB.", LONGEST >> 20),
             Unread::Late => {
+                if name == LORCANAJSON {
+                    return lorcanajson::LATE.into();
+                }
                 let most = READING.as_millis();
                 format!("{name} request did not finish within {most} ms.")
             }
@@ -55,18 +60,26 @@ impl Imports {
         let (provider, name) = match turn.version.provider.as_str() {
             "mtgjson" => (&self.settings.mtgjson, "MTGJSON"),
             "ygojson" => (&self.settings.ygojson, "YGOJSON"),
+            "lorcast" => (&self.settings.lorcast, "Lorcast"),
+            "lorcanajson" => (&self.settings.lorcanajson, LORCANAJSON),
             _ => (&self.settings.ygoprodeck, "YGOPRODeck"),
+        };
+        let reading = match name {
+            LORCANAJSON => lorcanajson::READING,
+            _ => READING,
         };
         let mut asking = Asking {
             provider,
             name,
-            until: Instant::now() + READING,
+            until: Instant::now() + reading,
             left: LONGEST,
         };
         let mut recording = Recording::new(claim, turn, &contract)?;
         match name {
             "MTGJSON" => recording.mtgjson(claim, &mut asking).await?,
             "YGOJSON" => recording.ygojson(claim, &mut asking).await?,
+            "Lorcast" => recording.lorcast(claim, &mut asking).await?,
+            LORCANAJSON => recording.lorcanajson(claim, &mut asking).await?,
             _ => recording.ygoprodeck(claim, &mut asking).await?,
         }
         recording.flush(claim).await?;
@@ -98,6 +111,44 @@ impl Recording<'_> {
         let plan = mtgjson::Plan::read(unit, values).map_err(Halt::Fail)?;
         let body = asking.text(claim, &plan.url()).await?;
         let file = mtgjson::File::read(&plan, &body).map_err(Halt::Fail)?;
+        if !plan.has_cards {
+            return self.take(claim, Ok(vec![file.reference()])).await;
+        }
+        for card in &file.cards {
+            self.take(claim, file.payloads(card)).await?;
+        }
+        Ok(())
+    }
+
+    async fn lorcast(
+        &mut self,
+        claim: &mut Claim<'_, '_>,
+        asking: &mut Asking<'_>,
+    ) -> Result<(), Halt> {
+        let (unit, values) = (&self.turn.version.unit, &self.turn.target.values);
+        let plan = lorcast::Plan::read(unit, values).map_err(Halt::Fail)?;
+        let body = asking.text(claim, &plan.url()).await?;
+        if !plan.has_cards {
+            return self.take(claim, plan.set(&body).map(|set| vec![set])).await;
+        }
+        let cards = plan.cards(&body).map_err(Halt::Fail)?;
+        for card in &cards {
+            let payload = plan.card(card, cards.len());
+            self.take(claim, payload.map(|payload| vec![payload]))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn lorcanajson(
+        &mut self,
+        claim: &mut Claim<'_, '_>,
+        asking: &mut Asking<'_>,
+    ) -> Result<(), Halt> {
+        let (unit, values) = (&self.turn.version.unit, &self.turn.target.values);
+        let plan = lorcanajson::Plan::read(unit, values).map_err(Halt::Fail)?;
+        let body = asking.text(claim, &plan.url()).await?;
+        let file = plan.file(&body).map_err(Halt::Fail)?;
         if !plan.has_cards {
             return self.take(claim, Ok(vec![file.reference()])).await;
         }

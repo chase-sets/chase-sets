@@ -2,7 +2,7 @@
 use crate::{
     candidates::Row as Matchable,
     job::{self, Outcome, RETIRED, Scope, Told, UNCLAIMED, progress},
-    mtgjson,
+    lorcanajson, lorcast, mtgjson,
     normalize::{Contract, Observation},
     profile::{self, Stored},
     record::{STREAM, State},
@@ -167,6 +167,8 @@ pub struct Settings {
     mtgjson: Providers,
     ygojson: Providers,
     ygoprodeck: Providers,
+    lorcast: Providers,
+    lorcanajson: Providers,
     /// What brings promoted observations up to date.
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
@@ -196,6 +198,8 @@ impl Settings {
             mtgjson: below(mtgjson::HOST)?,
             ygojson: below(ygojson::HOST)?,
             ygoprodeck: below(ygoprodeck::HOST)?,
+            lorcast: below(lorcast::HOST)?,
+            lorcanajson: below(lorcanajson::HOST)?,
             promotions: Promotions {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
@@ -499,7 +503,7 @@ impl Imports {
                 (observed, rows, Vec::new())
             }
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
-            "mtgjson" | "ygojson" | "ygoprodeck" => {
+            "mtgjson" | "ygojson" | "ygoprodeck" | "lorcast" | "lorcanajson" => {
                 let (observed, rows) = self.files(claim, turn, chosen).await?;
                 (observed, rows, Vec::new())
             }
