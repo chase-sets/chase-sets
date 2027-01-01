@@ -65,6 +65,9 @@ fn the_typescript_is_the_one_this_follows() {
     let method = |name: &str| part(STORE, &format!("\n    {name}: async ("), "\n    },\n");
     let signal = |name: &str| part(SIGNALS, &format!("\n    async {name}() {{"), "\n    },\n");
     let pins = [
+        (function(STORE, "reapStaleProjectionOperations"), 0x0),
+        (function(STORE, "appendProjectionOperationEvent"), 0x0),
+        (function(STORE, "recordWorkerQuiesce"), 0x0),
         (
             part(ROUTES, "app.get(\"/wake-status\"", "\n  });\n"),
             0x4601_4a48_2ab3_5c3c,

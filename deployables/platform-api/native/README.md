@@ -532,6 +532,21 @@ It differs from the script in these points:
 It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
 staging runs the script, in a mode that this refuses.
 
+## What a release does first
+
+`chase-sets-platform-api release-start` is the fourth. It works in the platform's own database, at
+`PLATFORM_CONTROL_DATABASE_URL`, once the [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md)
+is there, and ends, with 1 when a step fails. Nothing runs it yet.
+
+1. A projection operation whose worker is gone waits again, and one that was to be cancelled is. The TypeScript bootstrap
+   does this too, and nothing else does. Here the operation and the event that tells of it are stored together.
+2. Where `CHASE_SETS_QUIESCED_DEPLOYMENTS` names the worker, it stores that none of an earlier release runs. The API asks for
+   that before it writes an event that only a newer worker reads.
+
+`native-release-start-parity.test.ts` compares it with TypeScript.
+
+## Before the TypeScript API goes
+
 Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).

@@ -13,6 +13,7 @@ mod insights;
 mod lookup;
 mod operations;
 mod order;
+pub mod release;
 mod routes;
 mod status;
 mod triage;

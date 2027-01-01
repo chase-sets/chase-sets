@@ -18,6 +18,7 @@ pub mod ownership;
 pub mod policy_console;
 mod realtime;
 pub mod relay;
+pub mod release_start;
 pub mod schema_look;
 pub mod seed;
 pub mod streams;
