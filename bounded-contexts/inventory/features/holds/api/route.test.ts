@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { InventoryActor, InventoryApiEnv } from "../../../api";
 import type { InventoryHoldRow } from "../read-model/queries";
@@ -373,6 +374,69 @@ describe.each([
     expect((await request(services, "release", { checkoutSessionId: "chk_foreign" })).status).toBe(404);
     expect((await request(services, "release", { checkoutSessionId: "chk_own" })).status).toBe(200);
     expect(releaseHold).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  ["extend", "checkout_reservation_extension_unavailable"],
+  ["release", "checkout_reservation_release_unavailable"],
+] as const)("what keeps a checkout from its %s", (action, refused) => {
+  const ask = (services: InventoryHoldServices) =>
+    buildApp(services, { accountId: "acc_buyer", permissions: ["orders.manage"] }).request(
+      `/checkout-reservations/${checkoutHold.hold_id}/${action}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ checkoutSessionId: "chk_own" }),
+      },
+    );
+  const failing = (error: unknown) => {
+    const made = checkoutServices();
+    (action === "extend" ? made.extendCheckoutHold : made.releaseHold).mockRejectedValue(error);
+    return made.services;
+  };
+  const lostCommit = async () => {
+    const client = {
+      query: async (sql: string) => {
+        if (sql === "COMMIT") throw new Error("Connection terminated unexpectedly");
+        return { rows: [] };
+      },
+      release: () => undefined,
+    };
+    const pool = { connect: async () => client } as unknown as PgTransactionalPool;
+    return withPgTransaction(pool, async () => undefined).catch((error: unknown) => error);
+  };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is a refusal when Inventory itself refuses", async () => {
+    const response = await ask(failing(new InventoryDomainError("Only active holds can be changed.")));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: refused } });
+  });
+
+  it.each<[string, () => unknown]>([
+    ["a lost connection", () => new Error("Connection terminated unexpectedly")],
+    ["a database error", () => Object.assign(new Error("deadlock detected"), { code: "40P01" })],
+    ["another change that was first", () => Object.assign(new Error("Conflict."), { code: "concurrency_conflict" })],
+    ["a mistake in the program", () => new TypeError("Cannot read properties of undefined")],
+    [
+      "a COMMIT without an answer inside a refusal",
+      async () => Object.assign(new InventoryDomainError("Stock changed."), { cause: await lostCommit() }),
+    ],
+  ])("is not known after %s", async (_name, failure) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const response = await ask(failing(await failure()));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ error: { code: "internal_error" } });
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not known when the hold can't be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const made = checkoutServices();
+    made.getCheckoutHold.mockRejectedValue(new Error("timeout exceeded when trying to connect"));
+    expect((await ask(made.services)).status).toBe(500);
   });
 });
 

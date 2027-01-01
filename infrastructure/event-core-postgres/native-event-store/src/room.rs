@@ -103,6 +103,42 @@ impl Sizes {
     }
 }
 
+impl Default for Sizes {
+    fn default() -> Self {
+        SIZES
+    }
+}
+
+/// A limit of a route's own on what it takes, or keeps, of something. It grows with what answers may hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Most {
+    /// With [`SIZES`].
+    pub usual: usize,
+    /// However much memory there is.
+    pub ever: usize,
+}
+
+impl Most {
+    /// A limit that stays what it is.
+    pub const fn fixed(most: usize) -> Self {
+        Self {
+            usual: most,
+            ever: most,
+        }
+    }
+
+    pub fn of(self, sizes: Sizes) -> usize {
+        let grown = self.usual as u128 * sizes.large as u128 / SIZES.large as u128;
+        usize::try_from(grown).map_or(self.ever, |grown| grown.min(self.ever))
+    }
+
+    /// For the request being answered. Outside a [`Room`] it is the usual.
+    pub fn here(self) -> usize {
+        let sizes = SHARE.try_with(|share| share.parts.sizes);
+        self.of(sizes.unwrap_or_default())
+    }
+}
+
 /// What a row costs, by its columns and their bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Weight {
@@ -1494,5 +1530,25 @@ mod tests {
         let most = PIECE * (u32::MAX as usize).min(Semaphore::MAX_PERMITS);
         let sizes = Sizes::of(most).expect("the most that can be counted");
         Room::new(sizes, Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn a_limit_of_a_route_grows_with_the_memory_up_to_its_most() {
+        let most = Most {
+            usual: 8 * MIB,
+            ever: 18 * MIB,
+        };
+        let of = |mib: usize| most.of(Sizes::of(mib * MIB).unwrap()) / MIB;
+        assert_eq!([64, 96, 128, 256].map(of), [8, 12, 16, 18]);
+        assert_eq!(Most::fixed(3).of(Sizes::of(256 * MIB).unwrap()), 3);
+        let all = PIECE * (u32::MAX as usize).min(Semaphore::MAX_PERMITS);
+        assert_eq!(most.of(Sizes::of(all).unwrap()), 18 * MIB);
+
+        // A handler has the limit of its host, whether it reads or writes.
+        assert_eq!(most.here(), 8 * MIB);
+        let room = Room::new(Sizes::of(128 * MIB).unwrap(), Duration::ZERO);
+        assert_eq!(room.write(async { most.here() }).await.0, 16 * MIB);
+        let read = room.read(async || most.here(), || true).await;
+        assert_eq!(read.map(|(here, _)| here), Some(16 * MIB));
     }
 }

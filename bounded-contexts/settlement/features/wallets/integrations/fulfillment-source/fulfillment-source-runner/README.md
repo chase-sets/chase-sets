@@ -43,7 +43,14 @@ A refund debit can be pending with its sale. It is never made available by itsel
 pending sale or rebate credit becomes available, every pending sale and rebate credit of that
 order and payment does, and the pending refund debits with them, in one append. An
 availability fact says `"direction": "debit"` where it takes its amount from the available
-balance, and one that says nothing is of a credit. No native group posts a pending refund.
+balance, and one that says nothing is of a credit. An amount with a sign of its own stops the
+wallet.
+
+A refund of a part is pending as far as the sale's own pending money covers it, less what is
+pending against that money already. Only the rest comes from the available balance, and only the
+rest can be refused or change the wallet's standing. Where there are both, they are two entries
+of one append: the pending one is named like the refund with `_pending` after it, and the rest
+keeps the refund's name.
 
 Money a seller added is kept apart from what they earned, in a lot for each
 funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
