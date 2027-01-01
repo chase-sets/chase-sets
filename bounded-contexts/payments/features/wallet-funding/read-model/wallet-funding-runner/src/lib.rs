@@ -236,6 +236,10 @@ pub fn evolve(
             );
         }
         AUTHORIZED => {
+            // A debit that is tried again has not failed.
+            if truthy(state.get("bankFailure")) {
+                state.retain(|name, _| !["bankFailure", "bankFailedAt"].contains(&name.as_str()));
+            }
             state.insert("status".into(), "authorized".into());
         }
         CAPTURED => {
@@ -249,6 +253,17 @@ pub fn evolve(
         }
         FAILED => {
             state.insert("status".into(), "failed".into());
+            let reason = data.get("reason").filter(|reason| {
+                let known = reason
+                    .as_str()
+                    .is_some_and(|it| BANK_FAILURES.contains(&it));
+                known && is_bank(&state)
+            });
+            if let Some(reason) = reason.cloned() {
+                state.insert("bankFailure".into(), reason);
+                let at = data.get("occurredAt").cloned();
+                set(&mut state, "bankFailedAt", at);
+            }
         }
         CANCELLED => {
             state.insert("status".into(), "cancelled".into());
@@ -340,6 +355,15 @@ pub fn evolve(
         _ => return Err(Stop::Shape("type")),
     }
     Ok(state)
+}
+
+/// Why a bank refused a debit, as the account is told (`bankFailure`).
+pub const BANK_FAILURES: [&str; 3] = ["insufficient-funds", "account-unavailable", "debit-refused"];
+
+/// Whether the money comes from a bank account. A quote that says nothing of it is for a card.
+pub fn is_bank(state: &Map<String, Value>) -> bool {
+    let method = member(state.get("quote"), "paymentMethodCategory");
+    strict_eq(method, Some(&json!("bank-account")))
 }
 
 /// Sets a member, or removes it for `undefined`.

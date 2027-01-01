@@ -74,6 +74,8 @@ pub(crate) const UNSETTLED: &str = "SELECT c.funding_id FROM payments_wallet_fun
          ORDER BY reconciled_at NULLS FIRST, created_at LIMIT 100";
 /// `releaseWalletFundingCreation`.
 pub(crate) const RELEASE: &str = "UPDATE payments_wallet_funding_creation_reservations SET released = true WHERE funding_id = $1";
+/// `restoreWalletFundingCreation`.
+pub(crate) const RESTORE: &str = "UPDATE payments_wallet_funding_creation_reservations SET released = false WHERE funding_id = $1 AND released";
 pub(crate) const RECONCILED: &str = "UPDATE payments_wallet_funding_creation_reservations SET reconciled_at = now() WHERE funding_id = $1";
 /// The two totals the incumbent's operator read counts for this job's warning: the refund
 /// matters nobody took on and the fundings Stripe does not answer for
@@ -250,7 +252,7 @@ impl<'a, 'b> Item<'a, 'b> {
     }
 
     /// One transaction that reads the funding and records what `decide` makes of it, and
-    /// that its amount stops counting against its account's limit if it does. Nobody else
+    /// that its amount stops or starts again to count against its account's limit if it does. Nobody else
     /// can record a fact of it meanwhile.
     ///
     /// Unless `held`, it does not matter whether this worker still has the lease: what
@@ -275,9 +277,11 @@ impl<'a, 'b> Item<'a, 'b> {
                 events: std::mem::take(&mut funding.decided),
             };
             let recorded = handler.append_as_system(vec![write]).await?;
-            if funding.freed {
-                let release = handler.prepare(RELEASE).await?;
-                handler.execute(&release, &[&id]).await?;
+            for (is, sql) in [(funding.restored, RESTORE), (funding.freed, RELEASE)] {
+                if is {
+                    let statement = handler.prepare(sql).await?;
+                    handler.execute(&statement, &[&id]).await?;
+                }
             }
             Ok((funding, next, recorded))
         };
@@ -309,7 +313,8 @@ impl<'a, 'b> Item<'a, 'b> {
     }
 
     /// Asks Stripe what became of the funding's payment and records it. One that can still
-    /// be paid is cancelled first if it is `stale`.
+    /// be paid is cancelled if it is `stale`, and so is a bank debit that failed: until
+    /// Stripe confirms that, its amount counts.
     async fn find_out(&mut self, stale: bool) -> Result<(), Fault> {
         let found = match self.funding.reference() {
             Some(reference) => self.stripe.standing(reference).await,
@@ -326,8 +331,9 @@ impl<'a, 'b> Item<'a, 'b> {
             }
             return Ok(());
         };
-        let late = stale && matches!(payment.outcome, Outcome::Pending | Outcome::Failed);
-        let seen = seen(payment.outcome).filter(|_| !late);
+        let late = self.funding.is_to_cancel(&payment, stale);
+        // That a debit failed is recorded before, with the bank's reason.
+        let seen = seen(payment.outcome).filter(|_| !late || self.funding.is_bank());
         self.observe(true, &payment, seen).await?;
         // Someone may have recorded how it ended while Stripe was asked.
         if !late || !self.funding.open() {

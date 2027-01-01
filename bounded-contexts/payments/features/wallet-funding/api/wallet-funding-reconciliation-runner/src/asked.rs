@@ -4,8 +4,9 @@ use crate::{Funding, Object, Refused, minor_units, money, object, text};
 use chase_sets_payments_wallet_funding_runner::{
     QUOTED, REFUND_OPERATION_RECORDED, SUBMISSION_CLAIMED,
 };
+use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 /// Why something is not done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,10 +48,36 @@ pub struct NewRefund<'a> {
     pub cents: i64,
 }
 
+/// How a quote is paid. One that does not say is paid by card.
+fn method(quote: &Object) -> &Value {
+    static CARD: LazyLock<Value> = LazyLock::new(|| "card".into());
+    let method = quote.get("paymentMethodCategory");
+    method.filter(|method| !method.is_null()).unwrap_or(&CARD)
+}
+
+/// How long a bank takes a refund back, from when the payment was quoted.
+const REFUNDS_FOR_MS: i64 = 180 * 24 * 60 * 60 * 1_000;
+
+/// `fundingRefundBefore` of a quote.
+pub fn refund_before(quote: &Object) -> Result<Option<i64>, Refused> {
+    if *method(quote) != "bank-account" {
+        return Ok(None);
+    }
+    match text(quote, "quotedAt").map(time::parse) {
+        Some(Parsed::Ms(quoted)) => Ok(Some(quoted + REFUNDS_FOR_MS)),
+        _ => Err(Refused),
+    }
+}
+
 impl Funding {
     /// `WalletFundingState`.
     pub fn state(&self) -> &Object {
         &self.state
+    }
+
+    /// Its name. None for one that was never quoted.
+    pub fn id(&self) -> Option<&str> {
+        self.quoted("fundingId")
     }
 
     /// Whose it is. None for one that was never quoted.
@@ -61,6 +88,16 @@ impl Funding {
     /// `walletFundingPaymentStarted`.
     pub fn is_started(&self) -> bool {
         self.claimed() || self.reference().is_some()
+    }
+
+    /// Whether its payment failed and was not cancelled since.
+    pub fn has_failed(&self) -> bool {
+        self.status() == Some("failed")
+    }
+
+    /// Whether a debit of it was refused, or is with the bank: nobody is to confirm that one again.
+    pub fn is_debit_out_of_hand(&self) -> bool {
+        self.is_bank() && matches!(self.status(), Some("failed" | "authorized"))
     }
 
     /// Whether its payment was cancelled.
@@ -80,7 +117,10 @@ impl Funding {
             let is_same = SAME_QUOTE
                 .iter()
                 .all(|field| known.get(*field) == quote.get(*field));
-            return rule(is_same, "funding_identity_conflict");
+            return rule(
+                is_same && method(known) == method(&quote),
+                "funding_identity_conflict",
+            );
         }
         Ok(self.decide(QUOTED, quote)?)
     }
@@ -142,6 +182,12 @@ impl Funding {
         let status = self.status();
         let is_paid = matches!(status, Some("captured" | "partially-refunded"));
         rule(is_paid, "funding_not_refundable")?;
+        if let Some(before) = self.refund_before()? {
+            let Parsed::Ms(at) = time::parse(at) else {
+                return Err(Wrong::Unreadable);
+            };
+            rule(at < before, "funding_bank_refund_expired")?;
+        }
         let added = self.quoted("requestedAmount").and_then(minor_units);
         let going = self.refunding()?.checked_add(asked.cents);
         let is_covered = going.ok_or(Refused)? <= added.ok_or(Refused)?;
@@ -162,6 +208,12 @@ impl Funding {
             "exception": null,
         })));
         Ok(self.decide(REFUND_OPERATION_RECORDED, operation)?)
+    }
+
+    /// `fundingRefundBefore`: when a bank takes no new refund of it any more. None for a card.
+    pub fn refund_before(&self) -> Result<Option<i64>, Refused> {
+        let quote = self.quote().ok_or(Refused)?;
+        refund_before(quote)
     }
 
     /// What its refunds take or may still take of it, in minor units. Those that Payments
