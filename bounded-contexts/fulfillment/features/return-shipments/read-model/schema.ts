@@ -230,6 +230,10 @@ BEGIN
   FOR taken IN
     SELECT conname FROM pg_constraint
     WHERE conrelid = 'fulfillment_unidentified_return_package_pages'::regclass AND contype = 'u'
+      AND conkey = ARRAY(
+        SELECT attnum FROM pg_attribute
+        WHERE attrelid = conrelid AND attname = 'custody_identifier'
+      )
   LOOP
     EXECUTE format('ALTER TABLE fulfillment_unidentified_return_package_pages DROP CONSTRAINT %I', taken);
   END LOOP;
