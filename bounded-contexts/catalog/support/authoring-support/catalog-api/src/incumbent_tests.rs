@@ -207,6 +207,10 @@ const BLUEPRINT_SEED: &str = include_str!("../../../../features/blueprints/api/s
 const CATEGORY_SEED: &str = include_str!("../../../../features/categories/api/seed.ts");
 const SEEDS: &str = include_str!("../../../../support/authoring-support/seed.ts");
 const SEED_STATE: &str = include_str!("../../../../support/seed-support/aggregate-state.ts");
+const TEMPLATE_SEED: &str = include_str!("../../../../features/display-templates/api/seed.ts");
+const CONTENT_COMMANDS: &str = include_str!("../../../../features/product-contents/api/runtime.ts");
+const NAMES_AGAIN: &str =
+    include_str!("../../../../features/catalog-items/read-model/display-identity-recompute.ts");
 const SHARED_SEED_STATE: &str = include_str!(
     "../../../../../../infrastructure/bounded-context-runtime/seed-aggregate-state.ts"
 );
@@ -3260,6 +3264,30 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
 #[test]
 fn the_first_records_are_made_as_the_bootstrap_makes_them() {
     for (source, from, to, expected) in [
+        (
+            TEMPLATE_SEED,
+            "export async function seedDisplayTemplates(",
+            "type ExistingSeedDisplayTemplateRow ",
+            0x66e5_4f2a_5fa5_6fc2,
+        ),
+        (
+            TEMPLATE_SEED,
+            "function seedDefinitionMatches(",
+            "function seedProjectionMatches(",
+            0x7170_021e_1494_2d8b,
+        ),
+        (
+            CONTENT_COMMANDS,
+            "async function upsertContentType(",
+            "async function replaceProductContents(",
+            0xfd00_3aab_1edd_dc93,
+        ),
+        (
+            NAMES_AGAIN,
+            "export async function enqueueAllCatalogItemDisplayIdentityRecomputeWork(",
+            "\n}\n",
+            0x70f0_039e_760b_92d2,
+        ),
         (
             DIMENSION_SEED,
             "export async function seedDimensions(",

@@ -12,6 +12,7 @@ import {
   seedProductMeasureProfiles,
   seedTcgdexCatalogIntegrationProfile,
 } from "@chase-sets/catalog/server";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { bootstrapPlatformAdminIdentity, type IdentityServices } from "@chase-sets/identity/server";
 import { apiContextRegistry } from "../src/context-registry";
@@ -56,6 +57,9 @@ const grants = {
   catalog: [
     ...appending,
     "SELECT, INSERT, UPDATE ON catalog_product_measure_profiles",
+    "SELECT (catalog_item_id) ON catalog_items",
+    `SELECT, INSERT, UPDATE ON catalog_item_display_identity_recompute_work, catalog_product_content_types,
+      catalog_product_content_inclusion_policies`,
     "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions",
     `SELECT (provider_key, profile_key, profile_version), INSERT, DELETE ON catalog_provider_profile_version_sections,
       catalog_provider_profile_version_section_diagnostics`,
@@ -578,7 +582,8 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(rows.find((row) => row.profile_id === "pmp_seed_magic_raw_single")).toBeUndefined();
   });
 
-  const own = "^catalog\\.(dimension|field|reference-type|reference-record|alias|component|blueprint|category)-";
+  const own =
+    "^catalog\\.(dimension|field|reference-type|reference-record|alias|component|blueprint|category|display-template)-";
   const recordsOf = async (side: Side) => {
     const { rows } = await databases.on(side, "catalog").query(
       `SELECT stream_id, stream_version::integer AS version, event_type, payload FROM event_store_events
@@ -619,7 +624,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
 
   it("makes the Catalog's first records once, with the events TypeScript makes them with", async () => {
     await changeRecords("TRUNCATE event_store_streams CASCADE");
-    const made = await makeRecords(142);
+    const made = await makeRecords(153);
     expect(made.length).toBeGreaterThan(300);
     expect(await makeRecords(0)).toEqual(made);
     // Each finds what the other has made.
@@ -673,8 +678,65 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(after).toEqual(await recordsOf("typescript"));
     const count = Number(/\[seed\] (\d+) of the Catalog's first records/u.exec(output)?.[1]);
     expect(count).toBeGreaterThan(20);
-    expect(count).toBeLessThan(142);
+    expect(count).toBeLessThan(153);
     expect(await makeRecords(0)).toEqual(after);
+  });
+
+  it("has display templates and content types as this release has them, whatever was there", async () => {
+    const rowsOf = async (side: Side) => {
+      const tables = [
+        "catalog_item_display_identity_recompute_work",
+        "catalog_product_content_types",
+        "catalog_product_content_inclusion_policies",
+      ].map(async (table) => {
+        const { rows } = await databases
+          .on(side, "catalog")
+          .query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(t) AS row FROM ${table} t ORDER BY 1`);
+        // The times are a run's own.
+        return rows.map(({ row }) =>
+          Object.fromEntries(Object.entries(row).map(([name, value]) => [name, /_at$/u.test(name) || value])),
+        );
+      });
+      return await Promise.all(tables);
+    };
+    const same = async () => {
+      const rows = await rowsOf("native");
+      expect(rows).toEqual(await rowsOf("typescript"));
+      return rows;
+    };
+    await changeRecords("INSERT INTO catalog_items (catalog_item_id) VALUES ('itm_first'), ('itm_second')");
+    await makeRecords(0);
+    const [queue, types, kinds] = await same();
+    expect([queue?.length, types?.length, kinds?.length]).toEqual([0, 4, 4]);
+
+    const [changed, begun] = [
+      catalogSeedIds.displayTemplates.pokemonSingleCardDefault,
+      catalogSeedIds.displayTemplates.pokemonPromoCard,
+    ].map((id) => `catalog.display-template-${id}`) as [string, string];
+    await changeRecords(
+      `UPDATE event_store_events SET payload = payload || '{"priority": 7, "titleTemplate": "{item.title}"}'
+        WHERE stream_id = $1 AND stream_version = 1`,
+      [changed],
+    );
+    await cutOff(begun, 1);
+    await changeRecords("UPDATE catalog_product_content_types SET sort_order = 1, status = 'x' WHERE key = 'card'");
+    await changeRecords("DELETE FROM catalog_product_content_inclusion_policies WHERE key = 'optional'");
+    const all = (await makeRecords(2)) as { stream_id: string; event_type: string }[];
+    const kindsOf = (stream: string) =>
+      all.filter(({ stream_id }) => stream_id === stream).map(({ event_type }) => event_type.split(".").at(-1));
+    expect(kindsOf(changed)).toEqual(["created", "published", "revised"]);
+    expect(kindsOf(begun)).toEqual(["created", "published"]);
+    const after = await same();
+    expect(after[0]?.map((row) => [row.catalog_item_id, row.reason, row.status])).toEqual([
+      ["itm_first", "seed-template-reconciled", "pending"],
+      ["itm_second", "seed-template-reconciled", "pending"],
+    ]);
+    expect(after.slice(1)).toEqual([types, kinds]);
+
+    await changeRecords("DELETE FROM catalog_item_display_identity_recompute_work");
+    await makeRecords(0);
+    expect((await same())[0]).toEqual([]);
+    await changeRecords("DELETE FROM catalog_items");
   });
 
   it("takes the known duplicate of a record out of use, unless something rests on it", async () => {

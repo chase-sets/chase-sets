@@ -259,6 +259,8 @@ The login of the first needs:
 6. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 7. `SELECT, INSERT, UPDATE` on `event_owner_stream_invalidations`, and `SELECT, UPDATE` on
    `event_owner_stream_reservations`.
+8. For the host's command `seed` alone: `SELECT, INSERT, UPDATE` on `catalog_item_display_identity_recompute_work`,
+   `catalog_product_content_types` and `catalog_product_content_inclusion_policies`.
 
 The login of the second needs `SELECT` on `event_configuration_store_identity`, and `SELECT, UPDATE` on
 `event_request_terminals`.

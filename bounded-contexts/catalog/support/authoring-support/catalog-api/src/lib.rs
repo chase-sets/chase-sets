@@ -25,6 +25,7 @@ pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+pub mod first_contents;
 pub mod first_profiles;
 pub mod first_records;
 mod held;

@@ -8,7 +8,8 @@ use crate::config::database_setting;
 use chase_sets_api_mounts::Failed;
 use chase_sets_auth_api::platform_admin::set_password;
 use chase_sets_catalog_api::{
-    first_profiles as providers, first_records as records, measures::first as measures,
+    first_contents as contents, first_profiles as providers, first_records as records,
+    measures::first as measures,
 };
 use chase_sets_commercial_terms_api::first_policies as terms;
 use chase_sets_event_store::{Limits, Pool};
@@ -141,6 +142,11 @@ async fn ensure(
     let changed = changed.map_err(|Failed(why)| format!("the Catalog's first records: {why}"))?;
     say(&format!(
         "{changed} of the Catalog's first records made or changed"
+    ));
+    let stored = contents::make_sure(&catalog).await;
+    let stored = stored.map_err(|Failed(why)| format!("what can be in a product: {why}"))?;
+    say(&format!(
+        "{stored} content types and inclusion policies of this release stored"
     ));
     let made = measures::make_sure(&catalog).await;
     let made = made.map_err(|Failed(why)| format!("the first product measures: {why}"))?;

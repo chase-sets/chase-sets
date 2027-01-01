@@ -1,7 +1,7 @@
-//! The Dimensions, Fields, reference data, Components, Blueprints and Categories an environment begins with:
-//! `seedTcgdexCatalogIntegrationProfile` up to its display templates. Each bootstrap makes those that are missing,
-//! ends what one that was cut off had begun, and adds what the code says more of one that is there. What an
-//! operator wrote stays. No route leads here.
+//! The Dimensions, Fields, reference data, Components, Blueprints, Categories and display templates an environment
+//! begins with: `seedTcgdexCatalogIntegrationProfile`. Each bootstrap makes those that are missing, ends what one
+//! that was cut off had begun, and adds what the code says more of one that is there. What an operator wrote stays,
+//! but for a display template, which is as the code has it. No route leads here.
 
 use crate::{
     Refused, Stop,
@@ -13,8 +13,10 @@ use crate::{
     dimensions::Dimension,
     fields::Field,
     references::{ReferenceRecord, ReferenceType},
+    templates::Template,
 };
 use chase_sets_api_mounts::{Commits, Failed};
+use chase_sets_catalog_admin_item_runner::sql::ENQUEUE_SQL;
 use chase_sets_event_store::{
     Context, Pool, Session, Stored, Type, column, create_id, read_stream,
 };
@@ -32,6 +34,8 @@ const KEYS: &str = "SELECT stream_id, event_type, payload->>'key', payload->>'ty
 /// What was last decided about each name a provider has for a record. The read model may not have all of them.
 const MAPPINGS: &str = "SELECT count(*)::integer FROM (SELECT DISTINCT ON (stream_id) payload->>'reviewStatus' AS status FROM event_store_events WHERE stream_id IN (SELECT stream_id FROM event_store_events WHERE event_type = 'catalog.provider-scope-mapping.proposed' AND payload->>'scopeRecordId' = $1) ORDER BY stream_id, stream_version DESC) AS mapping WHERE status IN ('accepted', 'auto-accepted')";
 const DEPRECATED: &str = "catalog.reference-record.deprecated";
+const ITEMS: &str = "SELECT catalog_item_id FROM catalog_items ORDER BY catalog_item_id";
+const TEMPLATE: &str = "Display Template";
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -180,10 +184,29 @@ async fn one(
     if events.is_empty() {
         return Ok(false);
     }
+    if first.one == TEMPLATE {
+        // Before the template changes, so that a run that is cut off here leaves no item with its old name.
+        name_again(db).await?;
+    }
     let version = history.last().map_or(0, |event| event.version);
     let stored = commands.append_on(db, &first.stream, version, events);
     stored.await?;
     Ok(true)
+}
+
+/// Queues every item for its name to be put together anew, which the worker does some minutes later:
+/// `enqueueAllCatalogItemDisplayIdentityRecomputeWork`.
+async fn name_again(db: &mut Session) -> Result<(), Failed> {
+    let items = db.query(ITEMS, &[]).await?;
+    let items = items.iter().map(|row| column(row, 0));
+    let items: Vec<String> = items.collect::<Result<_, _>>()?;
+    let sql = ENQUEUE_SQL.replace("$3, $4, $5", "NULL, NULL, NULL");
+    let binds = [
+        (&items as _, Type::TEXT_ARRAY),
+        (&"seed-template-reconciled" as _, Type::TEXT),
+    ];
+    db.query(&sql, &binds).await?;
+    Ok(())
 }
 
 /// The events a record still needs, which are stored at once.
@@ -196,6 +219,7 @@ fn needed(first: &'static First, history: &[Stored]) -> Result<Vec<Event>, Stop>
         "Component" => left::<Component>(first, history),
         "Blueprint" => left::<Blueprint>(first, history),
         "Category" => left::<Written<Category>>(first, history),
+        TEMPLATE => left::<Written<Template>>(first, history),
         _ => alias(first, history).map_err(Stop::from),
     }
 }
