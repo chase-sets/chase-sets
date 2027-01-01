@@ -2948,7 +2948,12 @@ describe("durable union cleanup", () => {
     });
     await h.runtime().recordOrdersCreated({ ...h.record, orderedLines: whole(...h.ids) }, context);
     expect((await h.cartState(h.buyer)).lines).toEqual([]);
-    expect((await h.cartState(h.anonymous)).lines.map((line) => line.lineId)).toEqual([h.ids[1], later.lineId]);
+    // One copy was ordered. The two that were added to the anonymous line meanwhile stay.
+    expect((await h.cartState(h.anonymous)).lines.map(({ lineId, quantity }) => [lineId, quantity])).toEqual([
+      [h.ids[0], 2],
+      [h.ids[1], 1],
+      [later.lineId, 1],
+    ]);
     expect((await h.cartState("acc_foreign")).lines.map((line) => line.lineId)).toEqual([h.ids[0]]);
     expect((await h.state()).orderCartCleanup?.plan.lineIds).toEqual([h.ids[0]]);
   });
