@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Lets a release reuse the native hosts that main already compiled. native-release-hosts.yml compiles the release
-// variant of each host once per set of inputs and keeps the output as a run artifact named by those inputs. A release
-// works out the same name from its own checkout, and takes an artifact only from a run it can trust. The build then
-// gets the files as a named build context, which BuildKit uses instead of the Dockerfile stage of that name. It
-// imports only Node built-ins because Platform Deploy extracts this one file from the workflow's commit.
-import { execFile, spawnSync } from "node:child_process";
+// Lets a release reuse the native hosts that its merge group or main already compiled. native-release-hosts.yml
+// compiles the release variant of each host once per set of inputs and keeps the output as a run artifact named by
+// those inputs. A release works out the same name from its own checkout, and takes an artifact only from a run it can
+// trust. The build then gets the files as a named build context, which BuildKit uses instead of the Dockerfile stage
+// of that name. It imports only Node built-ins because Platform Deploy extracts this one file from the workflow's
+// commit.
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -29,11 +30,11 @@ export const HOSTS = ["category-host", "api-host"];
 export const WORKFLOW = ".github/workflows/native-release-hosts.yml";
 export const compileJobName = (host, digest) => `Compile ${host} ${digest}`;
 /**
- * How long a release waits for hosts that main is still compiling. A release starts to wait about a minute after main
- * starts. Of 84 runs that compiled a host in the days up to 2026-12-31, one in ten took over 582 s and one over 610 s.
- * Compiling here takes about 5 minutes for one host and 11 for both.
+ * How long a release waits for hosts that are still compiling. On 2027-01-01, when compiling only started after the
+ * merge, one in ten API hosts was ready over 14 minutes after the push, and the last one after 17. Four releases that
+ * stopped waiting after 10 minutes missed their host by less than one, and then built for 13 to 19 minutes.
  */
-export const WAIT_LIMIT_MS = 10 * 60_000;
+export const WAIT_LIMIT_MS = 15 * 60_000;
 const POLL_MS = 15_000;
 const MAX_FAILED_READS = 3;
 // Part of every digest: raise it when this file changes what an artifact holds.
@@ -201,18 +202,25 @@ export function githubApi({ token, repository, base = "https://api.github.com", 
   };
 }
 
+/** Whether `commit`, a commit or main itself, contains the commit `sha`. */
+async function contains(api, commit, sha) {
+  if (sha === commit) return true;
+  const { status, merge_base_commit: base } = await api.json(`compare/${sha}...${commit}?per_page=1`);
+  return (status === "ahead" || status === "identical") && base?.sha === sha;
+}
+
 /** Why nothing `run` makes may be used for `commit`, or undefined when it may. */
 async function distrustRun(api, run, { repository, commit }) {
   if (run.path !== WORKFLOW) return "came from another workflow";
-  if (run.event !== "push" || run.head_branch !== "main") return "was not made by a push to main";
+  const queued = run.event === "merge_group" && run.head_branch?.startsWith("gh-readonly-queue/main/");
+  if (!queued && (run.event !== "push" || run.head_branch !== "main"))
+    return "was not made by a push to main or its merge queue";
   if (run.repository?.full_name !== repository || run.head_repository?.full_name !== repository)
     return "came from another repository";
   if (!/^[0-9a-f]{40}$/.test(run.head_sha ?? "")) return "names no commit";
-  if (run.head_sha !== commit) {
-    const comparison = await api.json(`compare/${run.head_sha}...${commit}?per_page=1`);
-    if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== run.head_sha)
-      return "was made from a commit that is not part of this release";
-  }
+  if (!(await contains(api, commit, run.head_sha))) return "was made from a commit that is not part of this release";
+  // A merge group's commit becomes main's own when the group merges. A pull request can contain one that never did.
+  if (queued && !(await contains(api, "main", run.head_sha))) return "was made for a merge group that did not merge";
   return undefined;
 }
 
@@ -265,21 +273,23 @@ async function compileState(api, run, { host, digest, commit }) {
   return run.head_sha === commit && !jobs.some((job) => job.name.startsWith("Compile ")) ? "pending" : undefined;
 }
 
-/** The oldest trusted run on main that is queued or running and compiles these inputs. Later ones wait for it. */
+/** The oldest trusted run that is queued or running and compiles these inputs. Later ones wait for it. */
 async function findCompilingRun(api, wanted) {
-  const workflow = WORKFLOW.split("/").at(-1);
-  const { workflow_runs: runs } = await api.json(
-    `actions/workflows/${workflow}/runs?branch=main&event=push&per_page=20`,
+  const list = `actions/workflows/${WORKFLOW.split("/").at(-1)}/runs`;
+  const lists = await Promise.all(
+    ["branch=main&event=push", "event=merge_group"].map((runs) => api.json(`${list}?${runs}&per_page=20`)),
   );
-  for (const run of runs.filter(({ status }) => status !== "completed").reverse()) {
+  const active = lists.flatMap(({ workflow_runs: runs }) => runs).filter(({ status }) => status !== "completed");
+  for (const run of active.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))) {
     if ((await compileState(api, run, wanted)) === "pending" && !(await distrustRun(api, run, wanted))) return run;
   }
   return undefined;
 }
 
 /**
- * findArtifact, but when main is compiling these inputs right now, waits for that until `deadline`. `waited` says what
- * it waited for and why it stopped. A run that is only waited for proves nothing: findArtifact checks what it made.
+ * findArtifact, but when a trusted run is compiling these inputs right now, waits for that until `deadline`. `waited`
+ * says what it waited for and why it stopped. A run that is only waited for proves nothing: findArtifact checks what
+ * it made.
  */
 async function awaitArtifact(api, wanted, { deadline, now, sleep, onWaited }) {
   let refusal;
@@ -418,8 +428,30 @@ export async function reuseHosts({
   );
 }
 
+/**
+ * Resolves once `commit`'s merge group is gone and main does not have the commit, so that nothing may use its hosts.
+ * Two looks must agree, because GitHub can remove the branch of a group it merges before main shows the commit.
+ */
+export async function untilGroupLeft(api, { branch, commit }, { sleep = delay } = {}) {
+  const left = async () => {
+    const refs = await api.json(`git/matching-refs/heads/${branch}`);
+    return !refs.some(({ ref }) => ref === `refs/heads/${branch}`) && !(await contains(api, "main", commit));
+  };
+  for (let looks = 0; looks < 2; ) {
+    looks = (await left().catch(() => false)) ? looks + 1 : 0;
+    if (looks < 2) await sleep(looks ? 20_000 : 60_000);
+  }
+}
+
+const start = (command, args, options) =>
+  new Promise((done, failed) => {
+    const child = spawn(command, args, options);
+    child.once("error", failed);
+    child.once("close", (status) => done({ status }));
+  });
+
 /** Compiles one host as a release does, without any cache, and leaves its files and a manifest in `directory`. */
-export async function compileHost({ root, host, digest, directory, run = spawnSync, digestOf = inputDigest }) {
+export async function compileHost({ root, host, digest, directory, run = start, digestOf = inputDigest }) {
   const inputs = await digestOf(root, host);
   if (inputs.digest !== digest) throw new Error(`${host} has other inputs than this job was given.`);
   rmSync(directory, { recursive: true, force: true });
@@ -434,7 +466,7 @@ export async function compileHost({ root, host, digest, directory, run = spawnSy
       `${readFileSync(join(root, "Dockerfile"), "utf8")}\nFROM scratch AS release-host-files\nCOPY --from=${host} /out/ /out/\n`,
     );
     const args = ["buildx", "build", "--pull", "--no-cache", "--file", dockerfile, "--target", "release-host-files"];
-    ({ status } = run("docker", [...args, "--output", `type=local,dest=${directory}`, "."], {
+    ({ status } = await run("docker", [...args, "--output", `type=local,dest=${directory}`, "."], {
       cwd: root,
       stdio: ["ignore", "inherit", "inherit"],
     }));
@@ -500,15 +532,19 @@ export function report(env, results, log = console.log) {
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `contexts=${contexts.join(" ")}\n`);
 }
 
-/** The hosts main has no artifact for yet, for the jobs that compile them. */
-async function plan(env, root, only) {
-  const repository = required(env, "GITHUB_REPOSITORY");
-  const commit = required(env, "GITHUB_SHA", /^[0-9a-f]{40}$/);
-  const api = githubApi({ token: required(env, "GITHUB_TOKEN"), repository, base: env.GITHUB_API_URL });
-  const checkout = realpathSync(root);
+/**
+ * The hosts that still have to be compiled for `commit`. `base` is a checkout of what its merge group is built on. A
+ * host with the same inputs there is left to that commit's own run, which may still be compiling it.
+ */
+export async function missingHosts({ root, base, hosts = HOSTS, commit, repository, api, digestOf = inputDigest }) {
   const missing = await Promise.all(
-    HOSTS.filter((host) => !only || host === only).map(async (host) => {
-      const { digest } = await inputDigest(checkout, host);
+    hosts.map(async (host) => {
+      const { digest } = await digestOf(root, host);
+      const before = base && (await digestOf(base, host).catch(() => undefined));
+      if (before?.digest === digest) {
+        console.log(`${host}: this merge group does not change its inputs ${digest}.`);
+        return [];
+      }
       try {
         const { runId } = await findArtifact(api, { host, digest, repository, commit });
         console.log(`${host}: run ${runId} already compiled inputs ${digest}.`);
@@ -519,17 +555,47 @@ async function plan(env, root, only) {
       }
     }),
   );
-  appendFileSync(required(env, "GITHUB_OUTPUT"), `missing=${JSON.stringify(missing.flat())}\n`);
+  return missing.flat();
+}
+
+function apiOf(env) {
+  const repository = required(env, "GITHUB_REPOSITORY");
+  const commit = required(env, "GITHUB_SHA", /^[0-9a-f]{40}$/);
+  const api = githubApi({ token: required(env, "GITHUB_TOKEN"), repository, base: env.GITHUB_API_URL });
+  return { repository, commit, api };
+}
+
+async function plan(env, root, only) {
+  const missing = await missingHosts({
+    ...apiOf(env),
+    root: realpathSync(root),
+    base: env.BASE_CHECKOUT && realpathSync(env.BASE_CHECKOUT),
+    hosts: HOSTS.filter((host) => !only || host === only),
+  });
+  appendFileSync(required(env, "GITHUB_OUTPUT"), `missing=${JSON.stringify(missing)}\n`);
+}
+
+async function compile(env, root, host, digest, directory) {
+  if (env.GITHUB_EVENT_NAME === "merge_group") {
+    const { api, commit } = apiOf(env);
+    // The build starts without the token.
+    delete env.GITHUB_TOKEN;
+    untilGroupLeft(api, { branch: required(env, "GITHUB_REF_NAME"), commit }).then(() => {
+      console.error("Stopped: this merge group left the queue, so nothing can use its host.");
+      // The runner stops what is left of the build when the job ends.
+      process.exit(1);
+    });
+  }
+  const files = await compileHost({ root: realpathSync(root), host, digest, directory: resolve(directory) });
+  console.log(JSON.stringify(files, null, 2));
+  process.exit(0);
 }
 
 async function main([command, root, ...rest]) {
   if (command === "reuse" && root && rest.length === 0) return reuse(process.env, root);
   if (command === "plan" && root && rest.length <= 1) return plan(process.env, root, rest[0]);
-  if (command === "compile" && root && rest.length === 3 && HOSTS.includes(rest[0])) {
-    const [host, digest, directory] = rest;
-    const files = await compileHost({ root: realpathSync(root), host, digest, directory: resolve(directory) });
-    return console.log(JSON.stringify(files, null, 2));
-  }
+  if (command === "compile" && root && rest.length === 3 && HOSTS.includes(rest[0]))
+    return compile(process.env, root, ...rest);
   throw new Error("Usage: native-release-hosts.mjs reuse|plan <checkout> | compile <checkout> <host> <digest> <out>");
 }
 

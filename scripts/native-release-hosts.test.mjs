@@ -27,9 +27,11 @@ import {
   HOSTS,
   hostRecipe,
   inputDigest,
+  missingHosts,
   report,
   reuseHosts,
   unpackArtifact,
+  untilGroupLeft,
   WAIT_LIMIT_MS,
   WORKFLOW,
 } from "./native-release-hosts.mjs";
@@ -260,6 +262,15 @@ describe("the digest of a host's inputs", () => {
   });
 });
 
+const group = `gh-readonly-queue/main/pr-1-${"c".repeat(40)}`;
+/** Makes the good run one of a merge group; `main` says how main compares with its commit. */
+const inGroup = (main) => (answers) => {
+  Object.assign(answers.run, { event: "merge_group", head_branch: group });
+  answers.main = main;
+};
+const merged = { status: "ahead", merge_base_commit: { sha: producer } };
+const left = { status: "diverged", merge_base_commit: { sha: "c".repeat(40) } };
+
 /** GitHub's answers about one good artifact; `change` edits them. */
 function github(change = () => {}, archive = Buffer.alloc(0)) {
   const answers = {
@@ -295,7 +306,11 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
       calls.push(path);
       if (path.startsWith("actions/artifacts?"))
         return { total_count: answers.total ?? answers.artifacts.length, artifacts: answers.artifacts };
-      if (path.startsWith("actions/workflows/")) return { workflow_runs: answers.runs ?? [] };
+      if (path.startsWith("actions/workflows/"))
+        return {
+          workflow_runs: (answers.runs ?? []).filter(({ event }) => path.includes(`event=${event}&`)),
+        };
+      if (path.includes("...main?")) return answers.main;
       if (path.startsWith("compare/")) return answers.comparison;
       if (/^actions\/runs\/\d+$/.test(path)) return answers.run;
       return { total_count: answers.jobs.total ?? answers.jobs.length, jobs: answers.jobs };
@@ -328,6 +343,23 @@ describe("finding main's artifact", () => {
     expect(await findArtifact(api, wanted)).toMatchObject({ runId: 70 });
   });
 
+  it("accepts one of a merge group only when main has the group's commit", async () => {
+    for (const main of [merged, { ...merged, status: "identical" }]) {
+      const api = github(inGroup(main));
+      expect(await findArtifact(api, wanted)).toMatchObject({ id: 7, runId: 70 });
+      expect(api.calls).toContain(`compare/${producer}...main?per_page=1`);
+    }
+    // Also when the commit that asks contains the group's commit, or is it.
+    const didNotMerge = "was made for a merge group that did not merge";
+    await expect(findArtifact(github(inGroup(left)), wanted)).rejects.toThrow(didNotMerge);
+    await expect(findArtifact(github(inGroup(left)), { ...wanted, commit: producer })).rejects.toThrow(didNotMerge);
+    const newer = github((answers) => {
+      inGroup(merged)(answers);
+      answers.comparison.status = "behind";
+    });
+    await expect(findArtifact(newer, wanted)).rejects.toThrow("not part of this release");
+  });
+
   it.each([
     ["last", (artifacts, other) => artifacts.push(other)],
     ["first", (artifacts, other) => artifacts.unshift(other)],
@@ -356,9 +388,11 @@ describe("finding main's artifact", () => {
     ["GitHub returns another name", (a) => (a.artifacts[0].name = "other"), "main has no artifact"],
     ["it names no run", (a) => delete a.artifacts[0].workflow_run, "names no run"],
     ["another workflow made it", (a) => (a.run.path = ".github/workflows/platform-pr.yml"), "another workflow"],
-    ["a pull request made it", (a) => (a.run.event = "pull_request"), "not made by a push to main"],
+    ["a pull request made it", (a) => (a.run.event = "pull_request"), "not made by a push to main or its merge queue"],
     ["a manual run made it", (a) => (a.run.event = "workflow_dispatch"), "not made by a push to main"],
     ["another branch made it", (a) => (a.run.head_branch = "codex/x"), "not made by a push to main"],
+    ["a push to a queue branch made it", (a) => (a.run.head_branch = group), "not made by a push to main"],
+    ["another branch's queue made it", (a) => (a.run.event = "merge_group"), "not made by a push to main"],
     ["a fork made it", (a) => (a.run.head_repository.full_name = "someone/chase-sets"), "another repository"],
     ["the fork is gone", (a) => (a.run.head_repository = null), "another repository"],
     ["another repository ran it", (a) => (a.run.repository.full_name = "someone/chase-sets"), "another repository"],
@@ -378,6 +412,53 @@ describe("finding main's artifact", () => {
     ["two such jobs ran", (a) => a.jobs.push(a.jobs[0]), "no single job"],
   ])("refuses it when %s", async (_name, change, message) => {
     await expect(findArtifact(github(change), wanted)).rejects.toThrow(message);
+  });
+});
+
+describe("the hosts a run compiles", () => {
+  const digests = (of) => async (root, host) => ({ digest: of[root][host] });
+  const api = github((answers) => (answers.artifacts = []));
+  const options = { root: "/group", commit, repository, api };
+  const mine = { "api-host": "2", "category-host": "3" };
+
+  it("are only those whose inputs its merge group changes", async () => {
+    const digestOf = digests({ "/group": mine, "/base": { "api-host": "1", "category-host": "3" } });
+    expect(await missingHosts({ ...options, base: "/base", digestOf })).toEqual([{ host: "api-host", digest: "2" }]);
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it("are all that have no artifact, after a push or when the base cannot be read", async () => {
+    const all = Object.entries({ "category-host": "3", "api-host": "2" }).map(([host, digest]) => ({ host, digest }));
+    expect(await missingHosts({ ...options, digestOf: digests({ "/group": mine }) })).toEqual(all);
+    expect(await missingHosts({ ...options, base: "/base", digestOf: digests({ "/group": mine }) })).toEqual(all);
+  });
+
+  it("are given up once the merge group's branch is gone and main does not have its commit", async () => {
+    const other = { ref: `refs/heads/${group}0` };
+    const here = { ref: `refs/heads/${group}` };
+    const watch = async (looks) => {
+      const sleeps = [];
+      let look;
+      const json = async (path) => {
+        if (path.startsWith("compare/")) return look.main;
+        look = looks.shift();
+        if (!look) throw new Error("no more looks");
+        expect(path).toBe(`git/matching-refs/heads/${group}`);
+        if (look.error) throw look.error;
+        return look.refs;
+      };
+      const sleep = async (ms) => {
+        sleeps.push(ms / 1000);
+        if (looks.length === 0) throw new Error("still watching");
+      };
+      await untilGroupLeft({ json }, { branch: group, commit: producer }, { sleep });
+      return sleeps;
+    };
+    const gone = { refs: [other], main: left };
+    expect(await watch([{ refs: [here, other] }, gone, gone])).toEqual([60, 20]);
+    // A merged group's branch can be gone before main shows its commit, and a failed look proves nothing.
+    await expect(watch([gone, { refs: [], main: merged }])).rejects.toThrow("still watching");
+    await expect(watch([gone, { error: new Error("GitHub answered 503") }, gone])).rejects.toThrow("still watching");
   });
 });
 
@@ -461,7 +542,7 @@ describe("an artifact's files", () => {
   /** Stands in for the Docker build: writes what the host's stage would leave. */
   const docker =
     (written, calls = [], status = 0) =>
-    (command, args, { cwd }) => {
+    async (command, args, { cwd }) => {
       calls.push({ command, args, cwd, dockerfile: readFileSync(args[args.indexOf("--file") + 1], "utf8") });
       const out = args[args.indexOf("--output") + 1].replace("type=local,dest=", "");
       mkdirSync(join(out, "out"));
@@ -645,7 +726,18 @@ describe("a release's hosts", () => {
       expect(seconds).toBe(105);
       expect(lists(calls)).toEqual([
         "actions/workflows/native-release-hosts.yml/runs?branch=main&event=push&per_page=20",
+        "actions/workflows/native-release-hosts.yml/runs?event=merge_group&per_page=20",
       ]);
+    });
+
+    it.runIf(unzipInstalled)("waits for the merge group's run, not for the push that waits behind it", async () => {
+      const { result } = await waitFor({ 60: ({ finish }) => finish() }, (answers) => {
+        const push = { ...answers.run, id: 71, created_at: "2026-12-31T10:12:00Z" };
+        inGroup(merged)(answers);
+        answers.run.created_at = "2026-12-31T10:00:00Z";
+        answers.runs.push(push);
+      });
+      expect(result).toMatchObject({ runId: 70, waited: expect.stringContaining("waited 60 s for run 70") });
     });
 
     it.runIf(unzipInstalled)("waits for a queued run of its own commit that has not named its jobs", async () => {
@@ -725,7 +817,7 @@ describe("a release's hosts", () => {
         host: "api-host",
         digest,
         reason: "main has no artifact for it",
-        waited: "waited 600 s for run 70 to compile it, until the time limit was reached",
+        waited: "waited 900 s for run 70 to compile it, until the time limit was reached",
       });
       expect(seconds * 1000).toBe(WAIT_LIMIT_MS);
     });
@@ -753,6 +845,7 @@ describe("a release's hosts", () => {
       ["another branch's run has that job", (a) => (a.run.head_branch = "codex/x")],
       ["a fork's run has that job", (a) => (a.run.head_repository.full_name = "someone/chase-sets")],
       ["a newer commit's run has that job", (a) => (a.comparison.status = "behind")],
+      ["the run of a merge group that left has that job", inGroup(left)],
     ])("does not wait when %s", async (_name, setup) => {
       const { result, seconds } = await waitFor({}, setup);
       expect(result).toEqual({ host: "api-host", digest, reason: "main has no artifact for it" });
@@ -816,10 +909,11 @@ describe("the workflows", () => {
   const read = (file) => parse(readFileSync(file, "utf8"));
   const readOnly = { actions: "read", contents: "read" };
 
-  it("compiles on main only, from cold, and with nothing another job can write", () => {
+  it("compiles for merge groups and main only, from cold, and with nothing another job can write", () => {
     const source = readFileSync(WORKFLOW, "utf8");
     const workflow = parse(source);
-    expect(Object.keys(workflow.on)).toEqual(["push"]);
+    expect(Object.keys(workflow.on)).toEqual(["merge_group", "push"]);
+    expect(workflow.on.merge_group).toEqual({ types: ["checks_requested"] });
     expect(workflow.on.push.branches).toEqual(["main"]);
     expect(workflow.permissions).toEqual({});
     expect(Object.keys(workflow.jobs)).toEqual(["plan", "compile"]);
@@ -847,6 +941,17 @@ describe("the workflows", () => {
       expect(workflow.on.push.paths).toContain(`${root}/**`);
   });
 
+  it("gives a merge group's plan the commit the group is built on", () => {
+    const [checkout, base, look] = read(WORKFLOW).jobs.plan.steps;
+    expect(checkout.with["fetch-depth"]).toBe(2);
+    expect(base).toMatchObject({
+      if: "github.event_name == 'merge_group'",
+      env: { BASE_SHA: "${{ github.event.merge_group.base_sha }}" },
+    });
+    expect(base.run).toContain('git worktree add --quiet --detach "$RUNNER_TEMP/base" "$BASE_SHA"');
+    expect(look.run).toBe("node ./scripts/native-release-hosts.mjs plan .");
+  });
+
   it("uploads under the names a release looks for, once per set of inputs", () => {
     const { compile } = read(WORKFLOW).jobs;
     const fill = (text) => text.replace("${{ matrix.host }}", "api-host").replace("${{ matrix.digest }}", digest);
@@ -870,7 +975,7 @@ describe("the workflows", () => {
     expect(look).toMatchObject({ if: "inputs.staging_recovery_only != true", "continue-on-error": true });
     // Room for the wait and the downloads, and a build that still has its 30 minutes after the longest wait.
     expect(look["timeout-minutes"] * 60_000).toBeGreaterThanOrEqual(WAIT_LIMIT_MS + 2 * 60_000);
-    expect(look["timeout-minutes"]).toBeLessThanOrEqual(13);
+    expect(look["timeout-minutes"]).toBeLessThanOrEqual(18);
     expect(job["timeout-minutes"] * 60_000).toBe(WAIT_LIMIT_MS + 30 * 60_000);
     expect(look.env).toEqual({
       GITHUB_TOKEN: "${{ github.token }}",
