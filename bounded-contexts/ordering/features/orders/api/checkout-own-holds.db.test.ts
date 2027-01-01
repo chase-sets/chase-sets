@@ -14,6 +14,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import type { AccountId, OrderId } from "@chase-sets/primitives/typed-ids";
 import { module as orderingModule } from "../../../index";
+import { OrderingDomainError } from "../domain/common";
 import { claimOrderSource } from "./order-source-claims";
 import { assertPlanPurchaseLimits } from "./purchase-limits";
 import type { OrderingApiEnv } from "../../../api";
@@ -123,9 +124,13 @@ describeDb("a checkout's own holds on Postgres", () => {
     async ({ checkoutSessionId, buyerAccountId }) =>
       checkoutSessionId === "chk_own" && buyerAccountId === buyer ? holds.map(reservation) : [];
 
-  function runtime(checkoutHoldReader?: CheckoutHoldReader, checkoutBuyerReader?: CheckoutBuyerReader) {
+  function runtime(
+    checkoutHoldReader?: CheckoutHoldReader,
+    checkoutBuyerReader?: CheckoutBuyerReader,
+    db: PgTransactionalPool = pools.ordering,
+  ) {
     return createOrderingOrderRuntimeForTest({
-      db: pools.ordering,
+      db,
       eventStore: createPostgresEventStore({ pool: pools.ordering }),
       checkpointStore: createCheckpointStore(),
       shippingQuotePolicy: {
@@ -269,6 +274,149 @@ describeDb("a checkout's own holds on Postgres", () => {
 
     // The same checkout still goes through with a quantity that can be sold.
     expect((await orders.createOrdersFromCheckout(checkout(), context)).orderIds).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a fee that takes the whole price",
+      "price_amount = 200, marketplace_sales_fee_unit_amount = 200, seller_net_unit_amount = 0",
+    ],
+    ["a fee above the price", "price_amount = 1, marketplace_sales_fee_unit_amount = 2"],
+  ])("refuses a listing with %s in words for the buyer, and keeps nothing", async (_, listing) => {
+    await stock(3);
+    await pools.ordering.query(
+      `UPDATE ordering_market_listing_inputs SET shipping_allowance_percentage_bps = 500, ${listing}`,
+    );
+    await pools.ordering.query(
+      "INSERT INTO ordering_seller_order_capacity_inputs (seller_account_id, max_open_orders) VALUES ($1, 1)",
+      [seller],
+    );
+    await expect(runtime().createOrdersFromCheckout(checkout(), context)).rejects.toMatchObject({
+      name: "OrderingDomainError",
+      message: "Nothing was ordered. This listing can't be bought right now. Choose another one, then try again.",
+    });
+    expect((await pools.ordering.query("SELECT 1 FROM ordering_order_source_claims")).rows).toEqual([]);
+    // The seller was never marked as having no room for another order either.
+    expect((await pools.ordering.query("SELECT event_type FROM event_store_events")).rows).toEqual([]);
+  });
+
+  it("leaves out only the line whose listing has no address to ship from", async () => {
+    await stock(3, { listings: ["lst_card", "lst_nowhere"] });
+    await pools.ordering.query(
+      `UPDATE ordering_market_listing_inputs SET ship_from_address = '{"city": "Chicago"}', price_amount = 100
+       WHERE listing_id = 'lst_nowhere'`,
+    );
+    const orders = runtime();
+    const both = checkout([
+      { quantity: 1, locked: true },
+      { quantity: 1, locked: true, listingId: "lst_nowhere" },
+    ]);
+    expect(await orders.previewCheckoutFulfillment(both)).toMatchObject({
+      readyLineKeys: ["cli_0"],
+      unavailableLines: [{ lineKey: "cli_1", reason: "Locked listing is unavailable." }],
+    });
+
+    // A line that may take any listing takes the one that can be shipped, though the other is cheaper.
+    const preview = await orders.previewCheckoutFulfillment(checkout());
+    expect(preview.sellerGroups.flatMap((group) => group.lines.map((line) => line.listingId))).toEqual(["lst_card"]);
+    expect((await orders.createOrdersFromCheckout(checkout(), context)).orderIds).toHaveLength(1);
+
+    await pools.ordering.query("DELETE FROM ordering_market_listing_inputs WHERE listing_id = 'lst_card'");
+    expect(await orders.previewCheckoutFulfillment(checkout())).toMatchObject({
+      readyLineKeys: [],
+      unavailableLines: [{ lineKey: "cli_0", reason: "No active supply can fulfill this product." }],
+    });
+    const again = checkout(undefined, { checkoutSessionId: "chk_again" });
+    await expect(orders.createOrdersFromCheckout(again, context)).rejects.toThrow(nothingFulfillable);
+  });
+
+  /** The database, with something happening at the nth read of a listing's supply. */
+  function atSupplyRead(nth: number, happens: () => Promise<unknown>): PgTransactionalPool {
+    let reads = 0;
+    return {
+      query: async <Row = Record<string, unknown>>(sql: string, values?: readonly unknown[]) => {
+        if (sql.includes("ship_from_address") && ++reads === nth) await happens();
+        return pools.ordering.query<Row>(sql, values);
+      },
+      connect: () => pools.ordering.connect(),
+    };
+  }
+
+  it.each([true, false])(
+    "refuses to order without a line that could be read for the preview but not now (locked line: %s)",
+    async (locked) => {
+      await stock(3, { listings: ["lst_card", "lst_other"] });
+      const asked = checkout([
+        { quantity: 1, locked: true, listingId: "lst_other" },
+        { quantity: 1, locked },
+      ]);
+      const { revision, readyLineKeys } = await runtime().previewCheckoutFulfillment(asked);
+      expect(readyLineKeys).toEqual(["cli_0", "cli_1"]);
+
+      const losing = atSupplyRead(2, () => Promise.reject(new Error("connection lost")));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await expect(
+        runtime(undefined, undefined, losing).createOrdersFromCheckout(
+          { ...asked, fulfillmentPreviewRevision: revision },
+          context,
+        ),
+      ).rejects.toMatchObject({
+        name: "OrderingDomainError",
+        message: "Fulfillment changed. Review the latest checkout preview before continuing.",
+      });
+      expect(warn).toHaveBeenCalledWith(
+        "[ordering] a checkout line could not be checked",
+        expect.objectContaining({ lineKey: "cli_1", error: "connection lost" }),
+      );
+      warn.mockRestore();
+      expect((await pools.ordering.query("SELECT 1 FROM ordering_order_source_claims")).rows).toEqual([]);
+      expect(await reservationRequests()).toEqual([]);
+    },
+  );
+
+  it.each([1, 2, 3, 4, 5, 6])(
+    "neither fails nor ships from nowhere when a chosen listing loses its address at read %i",
+    async (nth) => {
+      await stock(3);
+      const asked = checkout([{ quantity: 1, locked: true }]);
+      const losing = () =>
+        runtime(
+          undefined,
+          undefined,
+          atSupplyRead(nth, () =>
+            pools.ordering.query("UPDATE ordering_market_listing_inputs SET ship_from_address = '{}'"),
+          ),
+        );
+      const preview = await losing().previewCheckoutFulfillment(asked);
+      expect([...preview.readyLineKeys, ...preview.unavailableLineKeys]).toEqual(["cli_0"]);
+      expect(preview.readyLineKeys).toHaveLength(nth === 1 ? 0 : 1);
+
+      await pools.ordering.query("UPDATE ordering_market_listing_inputs SET ship_from_address = $1::jsonb", [
+        JSON.stringify(shipFromAddress),
+      ]);
+      const outcome = await losing()
+        .createOrdersFromCheckout(asked, context)
+        .then(
+          (created) => created.orderIds.length,
+          (error: unknown) => error,
+        );
+      if (outcome !== 1) expect(outcome).toBeInstanceOf(OrderingDomainError);
+      const origins = await pools.ordering.query<{ name: string }>(
+        `SELECT payload->'shippingOriginSnapshot'->>'name' AS name FROM event_store_events
+         WHERE event_type = 'ordering.order.created'`,
+      );
+      expect(origins.rows).toEqual(outcome === 1 ? [{ name: shipFromAddress.name }] : []);
+    },
+  );
+
+  it("refuses a destination that lacks a part, and names it", async () => {
+    await stock(3);
+    const nowhere = { ...checkout(), shippingAddress: { ...shippingAddress, city: " " } };
+    await expect(runtime().createOrdersFromCheckout(nowhere, context)).rejects.toMatchObject({
+      name: "OrderingDomainError",
+      message: "Shipping destination city is required.",
+    });
+    expect((await pools.ordering.query("SELECT 1 FROM ordering_order_source_claims")).rows).toEqual([]);
   });
 
   it("creates a checkout's orders for the buyer Checkout recorded, and for nobody else", async () => {
@@ -643,7 +791,7 @@ describeDb("a checkout's own holds on Postgres", () => {
       await projected(own);
       await expect(
         runtime(ownedBy(own)).createOrdersFromCheckout({ ...checkout(), customerAccountIsGuest: true }, context),
-      ).rejects.toThrow("Sign in is required to confirm checkout");
+      ).rejects.toMatchObject({ name: "OrderingDomainError", code: "account_sign_in_required" });
       expect(await reservationRequests()).toEqual([]);
       expect(await claimed()).toEqual([]);
     });

@@ -152,6 +152,20 @@ impl Ownership {
         &self.contexts
     }
 
+    /// The rules this process answers by, but for requests that something about them leaves to the
+    /// TypeScript API.
+    pub fn answered(&self) -> impl Iterator<Item = &'static Rule> {
+        let left = |rule: &Rule| {
+            let mut relayed = self.relayed.iter();
+            relayed.any(|one| {
+                one.asked.is_none() && one.method == rule.method && one.path == rule.path
+            })
+        };
+        let kept = self.routes.iter().filter(|route| !route.handed_back);
+        kept.map(|route| route.owned.rule)
+            .filter(move |rule| !left(rule))
+    }
+
     /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
     /// the TypeScript API. A path the two could read differently has none: the TypeScript API
     /// decides what it means.

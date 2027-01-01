@@ -54,6 +54,8 @@ pub struct File {
     pub name: Option<String>,
     /// All of it when there is no `rest`.
     pub first: Bytes,
+    /// What follows `first` and is there already. A file has this or a `rest`.
+    pub more: Vec<Bytes>,
     pub rest: Option<Rest>,
     /// How many bytes `rest` holds from one chunk to the next.
     pub held: usize,
@@ -73,8 +75,19 @@ impl File {
             media,
             name: None,
             first: bytes.into(),
+            more: Vec::new(),
             rest: None,
             held: 0,
+        }
+    }
+
+    /// The same where its bytes are there in several parts, which are never put together.
+    pub fn in_parts(media: &'static str, parts: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        let mut parts = parts.into_iter().map(Bytes::from);
+        let first = parts.next().unwrap_or_default();
+        Self {
+            more: parts.collect(),
+            ..Self::shown(media, first)
         }
     }
 
@@ -97,6 +110,7 @@ impl File {
             media,
             name: Some(name.into()),
             first,
+            more: Vec::new(),
             rest,
             held: 0,
         })

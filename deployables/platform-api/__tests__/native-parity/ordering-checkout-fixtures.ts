@@ -64,6 +64,8 @@ export const things = {
   rushed: 40,
   bulky: 41,
   overlong: 42,
+  overtaken: 43,
+  elsewhere: 44,
 } as const;
 export type Thing = keyof typeof things;
 
@@ -170,7 +172,19 @@ const lock = (unitCount: unknown, fee: string, net: string, terms: Row = {}) => 
 
 const usual = (Object.keys(things) as Thing[]).filter(
   (thing) =>
-    !["locks", "oddLocks", "many", "spread", "held", "crowded", "undone", "capped", "promised", "wide"].includes(thing),
+    ![
+      "locks",
+      "oddLocks",
+      "many",
+      "spread",
+      "held",
+      "crowded",
+      "undone",
+      "capped",
+      "promised",
+      "wide",
+      "elsewhere",
+    ].includes(thing),
 );
 /** How each is sold, where that is not as all are. */
 const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
@@ -193,6 +207,7 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
   nowhere: { listed: { ship_from_address: {} } },
   unmeasured: { listed: { product_measure_snapshot: null } },
   taken: { listed: { price_amount: "200.00", marketplace_sales_fee_unit_amount: "200.00" } },
+  overtaken: { listed: { price_amount: "20.00", marketplace_sales_fee_unit_amount: "20.01" } },
   graded: {
     listed: { graded_card: { gradingCompany: "PSA", grade: "10", certificationNumber: "12345678" } },
   },
@@ -252,6 +267,11 @@ const listings = [
     seller: sellers.other,
     listed: { price_amount: "3.05", marketplace_sales_fee_unit_amount: "0.15" },
   }),
+  // The cheaper one is sent from nowhere.
+  offered("elsewhere", {
+    listed: { price_amount: "1.00", marketplace_sales_fee_unit_amount: "0.05", ship_from_address: {} },
+  }),
+  offered("elsewhere", { n: 2 }),
   offered("spread", { total: 1, listed: { price_amount: "1.00", marketplace_sales_fee_unit_amount: "0.05" } }),
   offered("spread", {
     n: 2,

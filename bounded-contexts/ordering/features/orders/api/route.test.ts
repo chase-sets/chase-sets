@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { OrderingApiEnv } from "../../../api";
+import { OrderingDomainError } from "../domain/common";
 import { createAccountPurchaseOrderRoutes, createAccountSaleOrderRoutes } from "./route";
 import type { OrderingOrderServices } from "./runtime";
 
@@ -32,6 +34,7 @@ function buildApp(
 
   app.route("/account", createAccountPurchaseOrderRoutes(options.services));
   app.route("/account", createAccountSaleOrderRoutes(options.services));
+  app.onError(errorHandler);
 
   return app;
 }
@@ -474,7 +477,7 @@ describe("ordering purchase routes", () => {
   ] as const)("refuses buyer cancellation for %s", async (label, permissions, status, reachesRuntime) => {
     const services = createServices();
     vi.mocked(services.cancelPurchase).mockRejectedValueOnce(
-      new Error(
+      new OrderingDomainError(
         label.startsWith("another")
           ? "Purchase not found."
           : "This purchase's payment is still being confirmed, so it cannot be cancelled until the payment completes or fails.",
@@ -1005,7 +1008,10 @@ describe("ordering purchase routes", () => {
     const services = {
       ...createServices(),
       createOrdersFromCheckout: vi.fn(async () => {
-        throw new Error("Sign in is required to confirm checkout for listings with daily or customer purchase limits.");
+        throw new OrderingDomainError(
+          "Sign in is required to confirm checkout for listings with daily or customer purchase limits.",
+          "account_sign_in_required",
+        );
       }),
     } as unknown as OrderingOrderServices;
     const app = buildApp({
@@ -1123,4 +1129,136 @@ describe("checkout that names an evidence window", () => {
     expect((await checkout({ "x-evidence-window-id": windowId })).status).toBe(401);
     expect(createOrders).not.toHaveBeenCalled();
   });
+});
+
+describe("what a failed order request answers", () => {
+  const json = (body: unknown) => ({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const checkout = { checkoutSessionId: "chk_1", sourceType: "cart-checkout", lines: [{ quantity: 1 }] };
+  type Call = readonly [service: keyof OrderingOrderServices, path: string, init: RequestInit];
+  const calls: readonly Call[] = [
+    ["previewCheckoutFulfillment", "purchases/checkout/preview", json(checkout)],
+    ["createOrdersFromCheckout", "purchases/checkout", json(checkout)],
+    ["findCheckoutOrderIds", "purchases/checkout/orders?checkoutSessionId=chk_1&sourceType=buy-now", {}],
+    ["cancelPurchase", "purchases/ord_1/cancel", { method: "POST" }],
+    ["cancelSale", "sales/ord_1/cancel", { method: "POST" }],
+  ];
+
+  async function ask([service, path, init]: Call, error: unknown) {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const failing = vi.fn(async () => {
+        throw error;
+      });
+      const app = buildApp({
+        actor: {
+          sessionId: "ses_1",
+          tenantId: "tnt_identity",
+          userId: "usr_1",
+          accountId: "acc_1",
+          membershipId: "mbr_1",
+          roleKey: "owner",
+          permissions: ["orders.view", "orders.manage"],
+        },
+        services: { ...createServices(), [service]: failing } as unknown as OrderingOrderServices,
+      });
+      const response = await app.request(`/account/${path}`, init);
+      expect(failing).toHaveBeenCalledOnce();
+      return { status: response.status, body: await response.json(), logged: logged.mock.calls.flat() };
+    } finally {
+      logged.mockRestore();
+    }
+  }
+
+  const answered = (status: number, code: string, message: string) =>
+    Object.assign(new Error(message), { status, body: { error: { code, message } } });
+  const failure = { error: { code: "internal_error", message: "Internal server error." } };
+
+  describe.each(calls)("%s", (...call: Call) => {
+    it.each([
+      ["a plain error", new Error("connect ECONNREFUSED 10.0.0.7:5432")],
+      ["one that begins like a refusal", new Error("Sign in is required by db-7")],
+      ["the database's", Object.assign(new Error('relation "ordering_orders" does not exist'), { code: "42P01" })],
+      ["another context's failure", answered(503, "unavailable", "pool exhausted")],
+      ["an answer nobody waited for", answered(408, "timeout", "upstream 10.0.0.7 timed out")],
+    ])("logs %s and answers without its text or a claim that nothing happened", async (_, error) => {
+      const { status, body, logged } = await ask(call, error);
+      expect(status).toBe(500);
+      expect(body).toEqual(failure);
+      expect(logged).toContain(error);
+    });
+
+    it("keeps the words of its own refusal and of another context's", async () => {
+      expect(await ask(call, new OrderingDomainError("Not now."))).toEqual({
+        status: 400,
+        body: { error: { code: "validation_failed", message: "Not now." } },
+        logged: [],
+      });
+      expect(await ask(call, answered(409, "hold_ended", "This hold has ended."))).toEqual({
+        status: 400,
+        body: { error: { code: "hold_ended", message: "This hold has ended." } },
+        logged: [],
+      });
+    });
+
+    it("does not call it a refusal when another context can't read what it keeps", async () => {
+      const unread = Object.assign(new Error("A threshold must be a valid decimal."), {
+        name: "CommercialTermsDomainError",
+      });
+      const { status, body, logged } = await ask(call, unread);
+      expect(status).toBe(500);
+      expect(body).toEqual(failure);
+      expect(logged).toContainEqual(expect.objectContaining({ cause: unread }));
+    });
+
+    it("never answers with the event store's words when its events changed meanwhile", async () => {
+      const conflict = createEventStoreError("concurrency_conflict", "Expected version 3 of ordering.order-ord_1.");
+      const { status, body, logged } = await ask(call, conflict);
+      if (call[0] === "cancelPurchase" || call[0] === "cancelSale") {
+        expect(status).toBe(409);
+        expect(body).toEqual({
+          error: { code: "conflict", message: "This order changed at the same moment. Check it, then try again." },
+        });
+        expect(logged).toEqual([]);
+      } else {
+        expect(status).toBe(500);
+        expect(body).toEqual(failure);
+        expect(logged).toContainEqual(expect.objectContaining({ cause: conflict }));
+      }
+    });
+  });
+
+  it.each(["purchases/checkout/preview", "purchases/checkout"])(
+    "refuses a checkout with a part that cannot be read: %s",
+    async (path) => {
+      const services = createServices();
+      const app = buildApp({
+        actor: {
+          sessionId: "ses_1",
+          tenantId: "tnt_identity",
+          userId: "usr_1",
+          accountId: "acc_1",
+          membershipId: "mbr_1",
+          roleKey: "owner",
+          permissions: ["orders.manage"],
+        },
+        services,
+      });
+      for (const part of [{ lines: [null] }, { checkoutSessionId: { toString: null } }]) {
+        const response = await app.request(`/account/${path}`, json({ ...checkout, ...part }));
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          error: {
+            code: "validation_failed",
+            message: "Part of this checkout can't be read. Go back to your cart and start again.",
+          },
+        });
+      }
+      expect(services.previewCheckoutFulfillment).not.toHaveBeenCalled();
+      expect(services.createOrdersFromCheckout).not.toHaveBeenCalled();
+    },
+  );
 });

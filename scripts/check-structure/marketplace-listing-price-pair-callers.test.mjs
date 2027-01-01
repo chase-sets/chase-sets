@@ -120,6 +120,7 @@ const registeredSelectedListingSnapshotConsumers = new Set([
   "bounded-contexts/checkout/features/cart/read-model/schema.ts",
   "bounded-contexts/checkout/features/cart/ui/contracts.ts",
   "bounded-contexts/public-presence/features/developer-portal/domain/generated/mcp-tool-catalog.ts",
+  "deployables/platform-api/__tests__/native-parity/agent-carts.ts",
   "deployables/platform-api/__tests__/native-parity/checkout-cart-changes.ts",
   "deployables/platform-api/__tests__/native-parity/checkout-cart-fixtures.ts",
   "deployables/platform-api/__tests__/native-parity/checkout-entry-fixtures.ts",
