@@ -25,7 +25,7 @@
   "final.payment": "Total: {amount}",
   "marketplace.checkout.fee": "Marketplace Checkout Fee",
   "marketplace.checkout.fee.amount": "{amount} Marketplace Checkout Fee",
-  "marketplace.checkout.fee.description": "The Marketplace Checkout Fee depends on how you pay. It is worked out on the full amount charged, including the fee itself, and rounded up to the next cent.",
+  "marketplace.checkout.fee.description": "The Marketplace Checkout Fee depends on how you pay. It is worked out on the amount charged to your card or bank account, including the fee itself, and rounded up to the next cent. There is no fee on what you pay from your wallet.",
   "marketplace.fees": "Marketplace sales fees",
   "no.wallet.balance.is.available.for": "No wallet balance is available for this checkout.",
   "open.purchase": "Open purchase",

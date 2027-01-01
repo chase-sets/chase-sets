@@ -33,7 +33,7 @@ export const paymentStartAndMethodsEnglishTranslations = {
   "payments.routes.marketplace.accountPaymentNew.marketplace.checkout.fee": "Marketplace Checkout Fee",
   "payments.routes.marketplace.accountPaymentNew.marketplace.checkout.fee.amount": "{amount} Marketplace Checkout Fee",
   "payments.routes.marketplace.accountPaymentNew.marketplace.checkout.fee.description":
-    "The Marketplace Checkout Fee depends on how you pay. It is worked out on the full amount charged, including the fee itself, and rounded up to the next cent.",
+    "The Marketplace Checkout Fee depends on how you pay. It is worked out on the amount charged to your card or bank account, including the fee itself, and rounded up to the next cent. There is no fee on what you pay from your wallet.",
   "payments.routes.marketplace.accountPaymentNew.marketplace.fees": "Marketplace sales fees",
   "payments.routes.marketplace.accountPaymentNew.no.wallet.balance.is.available.for":
     "No wallet balance is available for this checkout.",
