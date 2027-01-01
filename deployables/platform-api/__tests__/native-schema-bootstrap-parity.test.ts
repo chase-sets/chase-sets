@@ -233,6 +233,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     options: Readonly<{
       tableLockMs?: number;
       retryMs?: number;
+      looks?: boolean;
       file?: string;
       heard?: (output: string, kill: () => void) => void;
     }> = {},
@@ -263,6 +264,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         urls: Object.fromEntries(side.names.map((name) => [name, throughTls(side.database(name))])),
         tableLockMs: options.tableLockMs ?? 5_000,
         retryMs: options.retryMs ?? 5_000,
+        looks: options.looks ?? false,
       }),
     );
     const code = await new Promise<number | null>((resolve, reject) => {
@@ -343,6 +345,64 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     await typescript(first);
     await same(incumbent, first);
     expect(await digests(incumbent)).toEqual(wanted(names));
+  });
+
+  it("looks at every database without changing one", async () => {
+    const { name, migrations } = stepping[0]!;
+    const { id: step } = migrations.find(({ whenEmpty }) => whenEmpty)!;
+    const side = await empty([CONTROL_DATABASE, name]);
+    const look = async (tableLockMs = 5_000) => {
+      const ran = await native(side, { looks: true, tableLockMs });
+      succeeded(ran);
+      return ran.output
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+    };
+    const found = (database: string, but: Record<string, readonly string[]> = {}) => ({
+      database,
+      missing: [],
+      needsTypescript: [],
+      unknown: [],
+      ...but,
+    });
+    const all = (database: string) => exported.get(database)!.migrations.map(({ id }) => id);
+
+    const nothing = await picture(side.pools[name]!);
+    expect(await look()).toEqual([
+      found(CONTROL_DATABASE, { missing: all(CONTROL_DATABASE) }),
+      found(name, { missing: all(name) }),
+    ]);
+    expect(differences(nothing, await picture(side.pools[name]!))).toEqual([]);
+
+    await typescript(side);
+    expect(await look()).toEqual([found(CONTROL_DATABASE), found(name)]);
+
+    const db = side.pools[name]!;
+    await store(db);
+    await forget(side, name, [step]);
+    await db.query(`INSERT INTO ${ledger} (migration_id, description) VALUES ('later', 'Of a later release.')`);
+    const before = await picture(db);
+    expect(await look()).toEqual([
+      found(CONTROL_DATABASE),
+      found(name, { missing: [step], needsTypescript: [step], unknown: ["later"] }),
+    ]);
+    expect(differences(before, await picture(db))).toEqual([]);
+    expect(await db.query(`SELECT to_regclass('${own}') IS NULL AS untouched`)).toMatchObject({
+      rows: [{ untouched: true }],
+    });
+
+    const holder = await side.pools[CONTROL_DATABASE]!.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query(`LOCK TABLE ${ledger} IN ACCESS EXCLUSIVE MODE`);
+      const [control, context] = await look(300);
+      expect(control!.problem).toContain("(55P03)");
+      expect(context).toMatchObject({ database: name, unknown: ["later"] });
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
   });
 
   it("goes on after a first bootstrap that stopped, with every migration that runs TypeScript still to come", async () => {
@@ -458,6 +518,44 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       "SELECT to_regclass('platform_worker_quiesces') AS made",
     );
     expect(rows).toEqual([{ made: null }]);
+  });
+
+  it("leaves a database to TypeScript that has rows and neither an event nor a ledger", async () => {
+    for (const { name, id } of steps) {
+      const side = await empty([CONTROL_DATABASE, name]);
+      const db = side.pools[name]!;
+      await db.query('CREATE TABLE "Restored first" (id integer)');
+      await db.query("CREATE TABLE restored_next AS SELECT 1 AS id");
+      const before = await picture(db);
+      const refused = await native(side);
+      expect([id, refused.code]).toEqual([id, 1]);
+      expect(refused.output).toContain(`${name} is not empty`);
+      expect(refused.output).toContain(id);
+      expect(differences(before, await picture(db))).toEqual([]);
+    }
+  });
+
+  it("holds events off while it does what TypeScript would", async () => {
+    const side = await empty([CONTROL_DATABASE, ...stepping.map(({ name }) => name)]);
+    for (const { name } of stepping) {
+      const db = side.pools[name]!;
+      const ids = steps.filter((step) => step.name === name).map(({ id }) => id);
+      await db.query(`CREATE TABLE ${ledger} (migration_id text PRIMARY KEY, description text NOT NULL,
+        applied_at timestamptz NOT NULL DEFAULT now())`);
+      // Its row is written in the migration's own transaction.
+      await db.query(`CREATE FUNCTION public.held_off() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.migration_id = ANY(TG_ARGV) AND NOT EXISTS (
+            SELECT FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'relation' AND granted
+              AND relation = to_regclass('event_store_events') AND mode = 'ShareLock'
+          ) THEN RAISE EXCEPTION 'an event could be stored during %', NEW.migration_id; END IF;
+          RETURN NEW;
+        END $$`);
+      await db.query(`CREATE TRIGGER held_off BEFORE INSERT ON ${ledger} FOR EACH ROW
+        EXECUTE FUNCTION public.held_off(${ids.map((id) => `'${id}'`).join(", ")})`);
+    }
+    succeeded(await native(side));
+    expect(await digests(side)).toEqual(wanted(side.names));
   });
 
   it("does not go on without TypeScript when somebody stored an event in between", async () => {

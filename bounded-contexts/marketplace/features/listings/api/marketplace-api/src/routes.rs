@@ -34,10 +34,10 @@ const CLAIM: &str = "/api/marketplace/account/listing-draft-intents/{id}/claim";
 const PREVIEW: &str = "/api/marketplace/account/listings/preview";
 const READINESS: &str = "/api/marketplace/account/listings/evidence-readiness/preview";
 const STANDARD: &str = "/api/marketplace/terms/public-standard/listing-preview";
-const LISTINGS: &str = "/api/marketplace/account/listings";
+pub(crate) const LISTINGS: &str = "/api/marketplace/account/listings";
 const TARGETS: &str = "/api/marketplace/account/listings/target-prices";
-const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
-const LISTING: &str = "/api/marketplace/account/listings/{id}";
+pub(crate) const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
+pub(crate) const LISTING: &str = "/api/marketplace/account/listings/{id}";
 const COVERAGE: &str = "/api/marketplace/account/listings/{id}/evidence-coverage";
 const FEES: &str = "/api/marketplace/account/listings/{id}/fee-history";
 const QUANTITY: &str = "/api/marketplace/account/listings/{id}/quantity-cap";
@@ -58,23 +58,23 @@ const BATCHED: &str = "/api/marketplace/account/listings/batch";
 const PREPARE: &str = "/api/marketplace/account/listings/batch/prepare";
 const RETRY: &str = "/api/marketplace/account/listings/batch/retry";
 const BATCH: &str = "/api/marketplace/account/listings/batch/{batchId}";
-const STOCK: &str = "/api/marketplace/account/listing-inventory";
+pub(crate) const STOCK: &str = "/api/marketplace/account/listing-inventory";
 const LOCATION: &str = "/api/marketplace/account/supply-locations/exists";
-const AVAILABILITY: &str = "/api/marketplace/account/listing-availability";
+pub(crate) const AVAILABILITY: &str = "/api/marketplace/account/listing-availability";
 const CAPACITY: &str = "/api/marketplace/account/order-capacity";
 const LEAVE: &str = "/api/marketplace/account/listing-availability/disable";
 const RETURN: &str = "/api/marketplace/account/listing-availability/enable";
 const WINDOW: &str = "/api/marketplace/account/listing-availability/away-window";
-const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
-const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
+pub(crate) const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
+pub(crate) const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
 const OFFER_PRICE: &str = "/api/marketplace/account/offers/submitted/{id}/price";
 const PAUSE: &str = "/api/marketplace/account/offers/submitted/{id}/pause";
 const RESUME: &str = "/api/marketplace/account/offers/submitted/{id}/resume";
 const WITHDRAW_OFFER: &str = "/api/marketplace/account/offers/submitted/{id}/withdraw";
 const BULK: &str = "/api/marketplace/account/offers/submitted/bulk";
 const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
-const MATCHES: &str = "/api/marketplace/account/offers/matches";
-const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
+pub(crate) const MATCHES: &str = "/api/marketplace/account/offers/matches";
+pub(crate) const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
 const DECLINE: &str = "/api/marketplace/account/offers/matches/{id}/decline";
 const ACCEPT: &str = "/api/marketplace/account/offers/matches/{id}/accept";
 const ACCEPT_TERMS: &str = "/api/marketplace/account/offers/matches/{id}/terms-preview";
@@ -85,35 +85,35 @@ const PAYMENT: &str = "/api/marketplace/account/offer-payment";
 const PAYMENT_COMMAND: &str = "/api/marketplace/account/offer-payment/commands";
 const SUMMARY: &str = "/api/marketplace/products/{productId}/market-summary";
 const OFFERED: &str = "/api/marketplace/products/{productId}/listings";
-const WRITTEN: &str = "/api/marketplace/reviews/written";
-const RECEIVED: &str = "/api/marketplace/reviews/received";
+pub(crate) const WRITTEN: &str = "/api/marketplace/reviews/written";
+pub(crate) const RECEIVED: &str = "/api/marketplace/reviews/received";
 const OPPORTUNITY: &str = "/api/marketplace/reviews/opportunities/orders/{orderId}";
-const REVIEW: &str = "/api/marketplace/reviews/{id}";
+pub(crate) const REVIEW: &str = "/api/marketplace/reviews/{id}";
 const SUBMIT: &str = "/api/marketplace/reviews";
 const UPDATE: &str = "/api/marketplace/reviews/{id}/update";
 const WITHDRAW: &str = "/api/marketplace/reviews/{id}/withdraw";
 const REPLY: &str = "/api/marketplace/reviews/{id}/reply";
 const REPORT: &str = "/api/marketplace/reviews/{id}/report";
 const REPORT_LISTING: &str = "/api/marketplace/listings/{id}/report";
-const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
-const REVIEWS: &str = "/api/marketplace/accounts/{accountId}/reviews";
+pub(crate) const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
+pub(crate) const REVIEWS: &str = "/api/marketplace/accounts/{accountId}/reviews";
 const METRICS: &str = "/api/marketplace/account/seller-metrics";
 const CHIPS: &str = "/api/marketplace/accounts/{accountId}/behavioral-metrics-chips";
-const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
-const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
+pub(crate) const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
+pub(crate) const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
 const UNLISTED_PRICES: &str = "/api/marketplace/account/unlisted-stock/prices";
 const UNLISTED_CONFIRM: &str = "/api/marketplace/account/unlisted-stock/confirm";
 const ATTEMPT: &str = "/api/marketplace/mutation-attempts/{attemptId}";
 const GATE: &str = "/api/marketplace/listing-gate-policy";
 const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
-const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
+pub(crate) const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
 const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
 const ROLLBACK: &str = "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
 const VALIDATE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/validate";
 const REJECT: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/reject";
 const PUT_IN_FORCE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/activate";
-const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
+pub(crate) const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
 const ACTIVATE: &str = "/api/marketplace/policies/offer-payment-consent/activate";
 
 const PAGES: Waits = Waits::On(&["marketplace-listing-projection"]);
@@ -153,8 +153,9 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, LISTINGS_VIEW, WORDS, waits)
 }
 
-const LISTINGS_VIEW: &str = "listings.view";
-const OFFERS_MANAGE: &str = "offers.manage";
+pub const LISTINGS_VIEW: &str = "listings.view";
+pub const LISTINGS_MANAGE: &str = "listings.manage";
+pub const OFFERS_MANAGE: &str = "offers.manage";
 pub const REPUTATION_VIEW: &str = "reputation.view";
 
 /// Those of stock that is not on sale have a code for their words.
@@ -168,7 +169,7 @@ const fn unlisted_read(path: &'static str) -> Rule {
 }
 
 const fn unlisted_change(path: &'static str) -> Rule {
-    change(Method::POST, path, "listings.manage", CODES)
+    change(Method::POST, path, LISTINGS_MANAGE, CODES)
 }
 
 const OPERATORS: Refusals = Refusals {
@@ -190,7 +191,7 @@ const DRAFT_EVIDENCE: &str = "listing-evidence-policy.draft";
 
 /// A change of what a seller sets for the whole account, or of a listing.
 const fn seller_change(method: Method, path: &'static str) -> Rule {
-    change(method, path, "listings.manage", WORDS)
+    change(method, path, LISTINGS_MANAGE, WORDS)
 }
 
 /// What a guest keeps, whom a header names.
@@ -557,12 +558,12 @@ pub static CONTEXT: Context = Context {
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_WINDOW_MS"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_DISABLED"),
-        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_MAX"),
-        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_WINDOW_MS"),
-        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_DISABLED"),
-        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_MAX"),
-        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_WINDOW_MS"),
-        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_DISABLED"),
+        setting(offer_acceptance::SETTINGS[0]),
+        setting(offer_acceptance::SETTINGS[1]),
+        setting(offer_acceptance::SETTINGS[2]),
+        setting(offer_acceptance::SETTINGS[3]),
+        setting(offer_acceptance::SETTINGS[4]),
+        setting(offer_acceptance::SETTINGS[5]),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -592,9 +593,8 @@ struct Routes {
     /// The offers an account makes, and those that come from one address.
     offering: Limiter,
     offered_from: Limiter,
-    /// The same of the offers an account accepts.
-    accepting: Limiter,
-    accepted_from: Limiter,
+    /// The same of the offers an account accepts, here and where it confirms a Sell List.
+    accepting: offer_acceptance::Paced,
     /// Whether offers can be paused, resumed and withdrawn.
     admission: Admission,
     /// Where this runs.
@@ -632,16 +632,7 @@ impl Routes {
                 offer_changes::ADDRESS_KEY,
                 within(60 * MINUTE, 20),
             ),
-            accepting: configured(
-                offer_acceptance::BY_ACCOUNT,
-                offer_acceptance::ACCOUNT_KEY,
-                within(24 * 60 * MINUTE, 100),
-            ),
-            accepted_from: configured(
-                offer_acceptance::BY_ADDRESS,
-                offer_acceptance::ADDRESS_KEY,
-                within(60 * MINUTE, 60),
-            ),
+            accepting: offer_acceptance::Paced::new(hosted),
             admission: Admission {
                 is_open: hosted.setting(offer_lifecycle::OPEN).is_some_and(is_on),
                 control: hosted.database(CONTROL),
@@ -862,25 +853,19 @@ impl Routes {
         if !may {
             return Ok(forbidden());
         }
-        let limiters = match rule.path {
-            SUBMITTED => Some([
-                (&self.offering, offer_changes::BY_ACCOUNT),
-                (&self.offered_from, offer_changes::BY_ADDRESS),
-            ]),
-            ACCEPT => Some([
-                (&self.accepting, offer_acceptance::BY_ACCOUNT),
-                (&self.accepted_from, offer_acceptance::BY_ADDRESS),
-            ]),
-            _ => None,
-        };
-        if let Some([(by_account, account), (by_address, address)]) = limiters {
+        if rule.path == SUBMITTED {
             let key = format!("account:{}", caller.account_id);
-            if let Some(seconds) = by_account.limited_as_made(&key) {
-                return Ok(limited(account, seconds));
+            if let Some(seconds) = self.offering.limited_as_made(&key) {
+                return Ok(limited(offer_changes::BY_ACCOUNT, seconds));
             }
-            if let Some(seconds) = by_address.limited_as_made(&call.address()) {
-                return Ok(limited(address, seconds));
+            if let Some(seconds) = self.offered_from.limited_as_made(&call.address()) {
+                return Ok(limited(offer_changes::BY_ADDRESS, seconds));
             }
+        }
+        if rule.path == ACCEPT
+            && let Some(refused) = self.accepting.refuse(&caller.account_id, &call.address())
+        {
+            return Ok(refused);
         }
         let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
         let (db, admission, id) = (&self.db, &self.admission, call.params.get("id"));
