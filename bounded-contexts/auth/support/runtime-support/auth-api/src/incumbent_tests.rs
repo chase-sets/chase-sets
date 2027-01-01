@@ -314,13 +314,13 @@ fn the_typescript_is_the_one_this_follows() {
             INVITING,
             "  const createAndSendInvitation:",
             "\n  const loadInvitation =",
-            0x83dd_42ce_2546_cbe6,
+            0xfc90_d989_850a_f369,
         ),
         (
             INVITING,
             "  const resendAndSendInvitation:",
             "\n  const getInvitation:",
-            0xf0a0_afe7_6a76_c73c,
+            0xd72e_a39a_027f_edef,
         ),
         (
             ASKING_FOR_LINK,
@@ -2016,10 +2016,21 @@ fn takes(pattern: &str, path: &str) -> bool {
 
 /// The crate's own code by the name of each file, without this one.
 fn crate_text() -> Vec<(String, String)> {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-    let files = std::fs::read_dir(folder).unwrap();
-    let files = files.map(|file| file.unwrap().path());
+    let mut folders = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/src").into()];
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for file in std::fs::read_dir::<std::path::PathBuf>(folder).unwrap() {
+            let path = file.unwrap().path();
+            let found = if path.is_dir() {
+                &mut folders
+            } else {
+                &mut files
+            };
+            found.push(path);
+        }
+    }
     let code: Vec<(String, String)> = files
+        .into_iter()
         .filter(|path| !path.ends_with("incumbent_tests.rs"))
         .map(|path| {
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();

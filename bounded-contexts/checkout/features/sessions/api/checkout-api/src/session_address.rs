@@ -72,13 +72,13 @@ pub(crate) async fn placed(
     easypost: &EasyPost,
     said: &Value,
     decision: Option<Decision>,
-) -> Result<Result<Vec<Stored>, Judged>, Stop> {
+) -> Result<Result<Vec<Stored>, Box<Judged>>, Stop> {
     let address = address(said);
     // Whatever EasyPost fails with, the address is taken as it is.
     let checked = easypost.check(&address).await.ok();
     let judged = match choice::judged(address, checked, decision, &now()) {
         Verdict::Undeliverable => return Err(Stop::refused(UNDELIVERABLE, NOT_DELIVERED)),
-        Verdict::Choice(suggested) => return Ok(Err(suggested)),
+        Verdict::Choice(suggested) => return Ok(Err(suggested.into())),
         Verdict::Accepted(judged) => judged,
     };
     if let Some((code, message)) = unserved(&judged.json()) {

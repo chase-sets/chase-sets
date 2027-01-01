@@ -16,11 +16,12 @@ import {
 } from "./agent-changing";
 import { forget, sameKeys } from "./agent-kept-keys";
 import { during, minted, throughMemberships } from "./agent-operators";
+import { freed } from "./agent-reads";
 import { invented, more, mover, others, owned, session, spare } from "./auth-fixtures";
 import { belongs, bothWait, closed, recovered, relied, without } from "./auth-sessions";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id } from "./callers";
-import { strike } from "./collections-failures";
+import { strike, trap } from "./collections-failures";
 import type { Answer, Answers, Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { committing, events, inserted } from "./identity-attempts";
@@ -297,8 +298,13 @@ export async function failures(bench: Bench) {
   const rename = async (from: string, name: string) => {
     for (const side of sides) await databases.on(side, "auth").query(`ALTER TABLE ${from} RENAME TO ${name}`);
   };
+  // Who asks is read without the name of an account.
+  const unnamed = async (from: string, name: string) => {
+    for (const side of sides)
+      await databases.on(side, "auth").query(`ALTER TABLE auth_identity_accounts RENAME COLUMN ${from} TO ${name}`);
+  };
   const { sessionId } = spare["left behind"];
-  await rename("identity_sessions", "identity_sessions_away");
+  await unnamed("name", "name_away");
   for (const [tool, given] of [
     [list, {}],
     [get, { sessionId }],
@@ -306,25 +312,37 @@ export async function failures(bench: Bench) {
     const its = `${tool} that fails`;
     expected(bench, its, await reads(bench, its, tool, given), internal);
   }
-  await rename("identity_sessions_away", "identity_sessions");
-  for (const [tool, table, given] of [
-    [revoke, "identity_sessions", { sessionId }],
-    [move, "auth_identity_user_memberships", to(sessionId, accounts.stranger)],
-    [revoke, "event_configuration_guard_history", { sessionId }],
-  ] as const) {
-    const its = `${tool} without ${table}`;
-    const ask = asks(tool, given, operator(bench));
-    await rename(table, `${table}_away`);
-    // Who somebody is, is read from the memberships too.
-    const answers = await alike(bench, its, table === "auth_identity_user_memberships" ? 500 : 200, ask);
-    await rename(`${table}_away`, table);
-    if (table === "auth_identity_user_memberships") continue;
+  await unnamed("name_away", "name");
+  // Who somebody is, is read from the memberships too.
+  const memberships = "auth_identity_user_memberships";
+  await rename(memberships, `${memberships}_away`);
+  const moving = asks(move, to(sessionId, accounts.stranger), operator(bench));
+  await alike(bench, `${move} without ${memberships}`, 500, moving);
+  await rename(`${memberships}_away`, memberships);
+  const history = "event_configuration_guard_history";
+  const breaking = {
+    "that is not stored": async () => {
+      const undo = [];
+      for (const side of sides) undo.push(await trap(databases.on(side, "auth"), true, inserted(revoked)));
+      return () => Promise.all(undo.map((it) => it()));
+    },
+    [`without ${history}`]: async () => {
+      await rename(history, `${history}_away`);
+      return () => rename(`${history}_away`, history);
+    },
+  };
+  for (const [how, broken] of Object.entries(breaking)) {
+    const its = `${revoke} ${how}`;
+    const ask = asks(revoke, { sessionId }, operator(bench));
+    const whole = await broken();
+    const answers = await alike(bench, its, 200, ask);
+    await whole();
     expected(bench, its, answers, `${internal} ${unknown}`);
     for (const door of doors)
       expected(bench, `${its}, ${door}`, await alike(bench, `${its}, ${door}`, 200, ask, door), inProgress);
   }
   await change(bench, "a change once all is there", revoke, { sessionId }, over(2));
-  await sameKept(bench, "what was kept of failures", 8);
+  await sameKept(bench, "what was kept of failures", 6);
   await sameKeys(bench, "the keys of failures", 3);
 }
 
@@ -391,6 +409,7 @@ export async function crowds(bench: Bench) {
     const dies = ask(revoke, { sessionId: spare[name].sessionId });
     before = await count();
     await strike(bench, "auth", name, dies, isStored ? committing(revoked) : inserted(revoked), isStored);
+    await freed(bench);
     found(bench, name, await count(), before + Number(isStored));
     for (const wanted of [inProgress, unknown]) {
       for (const door of doors)
@@ -442,7 +461,7 @@ export async function operating(bench: Bench) {
         note(its, await alike(bench, its, 200, asks(tool, ofNobody[tool], headers)), may);
       }
       const its = `${list} for the ${name} ${when}`;
-      const may = isOperator && !isAgentWithout && name !== "agent that writes";
+      const may = isOperator && !isAgentWithout;
       const answers = await same(bench.compare, its, 200, call(list, { limit: 2 }, headers));
       note(its, answers, may);
       // Whose they are does not matter to who operates the platform.
