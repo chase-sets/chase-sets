@@ -419,23 +419,34 @@ export function createPostgresDurableJobWorkUnitStore<
                AND claimed_until > now()
              GROUP BY job_id
            ),
-           -- Only each job's oldest open units, however many it has: more than are ever locked at once.
-           -- Materialized, so that no plan finds them more than once.
+           -- The units that come first, at most 32 of a job, however many jobs and units are open: more than are
+           -- ever locked at once. The jobs are put in order before their units are looked for, so that the later
+           -- ones are not read at all. Materialized, so that no plan finds them more than once.
            oldest AS MATERIALIZED (
-             SELECT job.job_id, ARRAY(
+             SELECT job.job_id, candidate.unit_id
+             FROM (
+               SELECT job.job_id, job.created_at, coalesce(active_job.active_claims, 0) AS active_claims
+               FROM ${jobsTable} AS job
+               LEFT JOIN active_by_job AS active_job
+                 ON active_job.job_id = job.job_id
+               WHERE job.status IN ('queued', 'running')
+                 AND ($6::text[] IS NULL OR job.job_kind = ANY($6::text[]))
+                 AND ($7::text IS NULL OR job.job_id = $7)
+                 AND coalesce(active_job.active_claims, 0) < $5
+               ORDER BY active_claims ASC, job.created_at ASC, job.job_id ASC
+             ) AS job
+             CROSS JOIN LATERAL (
                SELECT open_unit.unit_id
                FROM ${workUnitsTable} AS open_unit
                WHERE open_unit.job_id = job.job_id
                  AND open_unit.state IN ('queued', 'running')
                  AND ($8::text IS NULL OR open_unit.unit_id = $8)
-                 AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
+                 AND CASE open_unit.state WHEN 'queued' THEN true ELSE open_unit.claimed_until <= now() END
                ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
                LIMIT 32
-             ) AS unit_ids
-             FROM ${jobsTable} AS job
-             WHERE job.status IN ('queued', 'running')
-               AND ($6::text[] IS NULL OR job.job_kind = ANY($6::text[]))
-               AND ($7::text IS NULL OR job.job_id = $7)
+             ) AS candidate
+             ORDER BY job.active_claims ASC, job.created_at ASC, job.job_id ASC
+             LIMIT 64
            ),
            claimable AS (
              SELECT unit.job_id, unit.unit_id
@@ -443,7 +454,7 @@ export function createPostgresDurableJobWorkUnitStore<
              JOIN ${jobsTable} AS job
                ON job.job_id = oldest.job_id
              JOIN ${workUnitsTable} AS unit
-               ON unit.job_id = oldest.job_id AND unit.unit_id = ANY(oldest.unit_ids)
+               ON unit.job_id = oldest.job_id AND unit.unit_id = oldest.unit_id
              LEFT JOIN active_by_job AS active_job
                ON active_job.job_id = unit.job_id
              CROSS JOIN workflow_budget

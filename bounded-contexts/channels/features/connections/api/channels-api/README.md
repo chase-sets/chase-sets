@@ -57,6 +57,7 @@ context's reads among them, but for how a connector is paired, which is a mount 
 2. The setup, listing labels, listing matches, listing stock and new listings of an eBay connection use its
    credential, and `/ebay/consent` is part of signing in.
 3. The count for staff reads the table that keeps the credentials.
+4. The cards that may have sold on eBay stay beside the answer to them, which is a change.
 
 Every other change stays there too: everything of eBay but a pause and the answer to a
 difference. A connection to eBay that is to sell, to sell again or to end is handed on by the route itself. Only the

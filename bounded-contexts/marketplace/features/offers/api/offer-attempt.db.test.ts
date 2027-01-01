@@ -84,8 +84,13 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
   type EvidencePolicyEvaluator = NonNullable<
     Parameters<typeof createMarketplaceOfferRuntime>[0]["listingEvidencePolicyEvaluator"]
   >;
-  function runtime(eventStore = store, evidencePolicy?: EvidencePolicyEvaluator) {
+  function runtime(
+    eventStore = store,
+    evidencePolicy?: EvidencePolicyEvaluator,
+    change: Partial<Parameters<typeof createMarketplaceOfferRuntime>[0]> = {},
+  ) {
     return createMarketplaceOfferRuntime({
+      ...change,
       eventStore,
       offerOrderAdmission: uncheckedOfferOrderAdmission,
       db: pools.marketplace,
@@ -186,6 +191,40 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
     });
     return { offers, result, offerId, listingId, sellerAccountId };
   }
+
+  it("does not accept an Offer with an item that may still sell in the seller's listing elsewhere", async () => {
+    const { offerId, listingId, sellerAccountId } = await seedMatch();
+    const mayGoOnSale = vi.fn(async () => false);
+    const offers = runtime(store, undefined, { outsideListingAuthority: { mayGoOnSale } });
+    const quote = await offers.previewOfferAcceptanceTerms({ offerId, listingId, sellerAccountId });
+    const accept = () =>
+      offers.acceptOffer(
+        {
+          offerId,
+          listingId,
+          sellerAccountId,
+          feeQuoteFingerprint: quote.fee_quote_fingerprint,
+          sourceActionKey: "accept_listed_elsewhere",
+        },
+        seller,
+      );
+    const events = async () =>
+      (await pools.marketplace.query("SELECT count(*)::int AS events FROM event_store_events")).rows[0];
+    const before = await events();
+    await expect(accept()).rejects.toMatchObject({ code: "listing_not_eligible" });
+    expect(mayGoOnSale).toHaveBeenCalledExactlyOnceWith({
+      accountId: sellerAccountId,
+      inventoryItemId: "inv_one",
+    });
+    expect(await events()).toEqual(before);
+    // Without an answer nothing is accepted either, and the caller may ask again.
+    mayGoOnSale.mockRejectedValueOnce(new Error("secret"));
+    await expect(accept()).rejects.toMatchObject({ code: "offer_order_admission_unavailable" });
+    expect(await events()).toEqual(before);
+    mayGoOnSale.mockResolvedValue(true);
+    await accept();
+    expect(await events()).not.toEqual(before);
+  });
 
   it("waits with an Offer while a rebuild can still bring the category a photo rule names", async () => {
     const { offerId, listingId, sellerAccountId } = await seedMatch();

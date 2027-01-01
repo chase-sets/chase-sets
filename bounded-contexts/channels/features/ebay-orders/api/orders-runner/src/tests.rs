@@ -1860,7 +1860,7 @@ mod job {
         found(
             &flat(STORE_TS),
             &[
-                "const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line])); const observed = await nameSoldCards(db, job, [...found.values()]); const counted = await findCountedCards(db, job, observed);",
+                "const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line])); const observed = await nameSoldCards(db, job, [...found.values()]); await recordOriginSales( db, job.bindingId, observed.filter((line) => !line.cancelled), ); const counted = await findCountedCards(db, job, observed);",
                 "salesFrom: ( (row.variation === addedCardVariation && counted.get(row.listing_id)) || row.sales_from ).toISOString(),",
                 "managed.set(link.listingId, link.variation === addedCardVariation ? [...others, link] : [link, ...others]);",
             ],

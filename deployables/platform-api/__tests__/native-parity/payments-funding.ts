@@ -1,5 +1,6 @@
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { allowing, knownSince } from "./added-money";
+import { agreedTo, current, inForce, notAgreed } from "./agreements";
 import type { Bench, Subject } from "./bench";
 import { accounts, id, refusal as refusedBy, type CallerName } from "./callers";
 import type { Answer, Ask } from "./compare";
@@ -279,6 +280,22 @@ export async function refusals(bench: Bench) {
   compare.note("what was refused", stripe.difference(0));
   compare.note("what was refused", (await stored(bench)) === before ? null : "was stored");
   await same(bench, "what was refused");
+
+  // Terms that are in force have to be agreed to for the account, before a quote and before a payment.
+  const quote = await quoteOf(bench);
+  const terms = "payments-terms";
+  await inForce(bench, terms, current);
+  for (const [name, all] of notAgreed[terms]) {
+    await agreedTo(bench, terms, all);
+    const code = "funding_payments_terms_required";
+    await refused(bench, `a quote under terms that ${name}`, code, asking(bench, {}));
+    await refused(bench, `a payment under terms that ${name}`, code, starting(bench, 5_002, quote));
+  }
+  await agreedTo(bench, terms, [{}]);
+  const { native } = await does(bench, "a quote under terms somebody agreed to", 200, asking(bench, {}));
+  tells(bench, "a quote under terms somebody agreed to", native, { outcome: "quoted" });
+  await inForce(bench, terms, []);
+  await agreedTo(bench, terms, []);
 }
 
 /** What an amount costs, and which are not taken. */

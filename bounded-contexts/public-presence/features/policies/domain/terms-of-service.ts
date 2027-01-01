@@ -54,9 +54,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
     version: "v3",
     locale: "en",
     href: "/terms",
-    // docs/runbooks/legal-corpus-publication.md says when this changes to `published` with a date.
-    publicationStatus: "approved-not-in-effect",
-    effectiveAt: null,
+    publicationStatus: "published",
+    effectiveAt: "2027-01-03T06:00:00.000Z",
     counselApprovalReference: null,
     ownerApprovalReference: "todd-ruling-4388-6115402920",
     rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
@@ -631,7 +630,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#where-to-send-a-notice",
         ],
         openQuestions: [
-          "The intellectual-property-and-dmca article retains registration-status-unverified for the DMCA designated agent. The text calls that contact our designated agent; registration still has to be proved before this takes effect.",
+          "The Copyright Office lists Chase Sets Limited, Copyright Agent, PO BOX 164, Maize, KS 67101-0164, active since October 8, 2026 (checked January 1, 2027: https://dmca.copyright.gov/dmca/publish/history.html?search=Chase+Sets&id=be9cf875c05d5da078546fa926791408). The intellectual-property-and-dmca article still needs its registration-status-unverified note updated.",
         ],
         assumptions: [
           {

@@ -10,6 +10,7 @@ import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { buildMarketplaceApi, type MarketplaceApiEnv } from "../../../api";
+import { OutsideListingUnavailableError } from "../../../support/request-support/outside-listing";
 import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { initialMarketplaceListingState } from "../domain/domain";
@@ -175,6 +176,14 @@ const table = [
   ],
   ["quantity-sold", "/account/listings/lst_1/publish", "publishListing", 409, "listing_quantity_sold", "quantitySold"],
   [
+    "listed-elsewhere",
+    "/account/listings/lst_1/publish",
+    "publishListing",
+    409,
+    "listing_listed_elsewhere",
+    "listedElsewhere",
+  ],
+  [
     "item-details-loading",
     "/account/listings/lst_1/publish",
     "publishListing",
@@ -199,6 +208,14 @@ const table = [
     "bulkPriceUpdateInvalid",
   ],
   ["evidence-invalid", "/account/listings", "createListing", 400, "listing_evidence_invalid", "evidenceInvalid"],
+  [
+    "outside-listing-unavailable",
+    "/account/listings/lst_1/publish",
+    "publishListing",
+    503,
+    "listing_outside_check_unavailable",
+    "outsideListingUnavailable",
+  ],
   ["photos-busy", "/account/listings", "createListing", 503, "listing_photos_busy", "photosBusy"],
   ["photos-too-slow", "/account/listings", "createListing", 503, "listing_photos_too_slow", "photosTooSlow"],
   [
@@ -243,6 +260,7 @@ function tableError(code: (typeof table)[number][0]): Error {
     case "shipping-measure-missing":
     case "quantity-exceeds-stock":
     case "quantity-sold":
+    case "listed-elsewhere":
     case "command-rejected":
       return new MarketplaceListingDomainError(code, "postgres password=secret");
     case "ship-from-address-missing":
@@ -253,6 +271,8 @@ function tableError(code: (typeof table)[number][0]): Error {
       return new MarketplaceListingBulkPriceUpdatePolicyError("postgres password=secret");
     case "evidence-invalid":
       return new MarketplaceEvidenceGovernanceError("postgres password=secret", "too-many-evidence");
+    case "outside-listing-unavailable":
+      return new OutsideListingUnavailableError();
     case "photos-busy":
       return new ListingPhotosBusyError();
     case "photos-too-slow":

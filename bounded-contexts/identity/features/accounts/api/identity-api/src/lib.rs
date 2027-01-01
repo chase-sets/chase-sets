@@ -11,6 +11,7 @@ mod activation;
 mod address_checks;
 mod addresses;
 pub mod agents;
+mod agreements;
 mod api_key_changes;
 mod api_keys;
 mod attempts;

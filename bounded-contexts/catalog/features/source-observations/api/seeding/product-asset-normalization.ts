@@ -382,6 +382,11 @@ export async function normalizeLorcanaImageAsset(
   );
 }
 
+/** Catalog stores every source picture as WebP. */
+export async function encodeWebp(received: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await sharp(received).webp({ quality: 100 }).toBuffer());
+}
+
 /**
  * Encodes a picture as it is stored, unless it is known already. A later release stores the file as it was
  * received, so a known source has either hash. Without the first one, going back to this release would take
@@ -393,7 +398,7 @@ async function encodeUnknownPicture(
 ): Promise<Readonly<{ existing: ProductAssetSet; sourceBody?: never } | { existing: null; sourceBody: Uint8Array }>> {
   const asReceived = await findExisting(hashBytes(received));
   if (asReceived) return { existing: asReceived };
-  const sourceBody = new Uint8Array(await sharp(received).webp({ quality: 100 }).toBuffer());
+  const sourceBody = await encodeWebp(received);
   const encoded = await findExisting(hashBytes(sourceBody));
   return encoded ? { existing: encoded } : { existing: null, sourceBody };
 }

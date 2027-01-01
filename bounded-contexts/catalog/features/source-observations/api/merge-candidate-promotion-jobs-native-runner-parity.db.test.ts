@@ -102,6 +102,7 @@ it.skipIf(!config)(
         answer,
         tcgdex,
         promo,
+        filed,
         withdraw,
         replace,
         restore,
@@ -903,6 +904,15 @@ it.skipIf(!config)(
           answers.set(itsPicture(label) + "/high.webp", { ...webp, body: await drawn(85 + at, "webp") });
         await pictured("p-promo-later", await lastTry());
         await pictured("p-promo-again", await lastTry());
+        // What the host of pokemon-tcg-data does not send is no picture at once.
+        await scene("elsewhere_pokemon");
+        for (const [at, [label, given]] of Object.entries<Answer>({
+          drawn: { ...png, body: await drawn(95) },
+          unavailable: { status: 503 },
+          page: { ...png, body: garbage },
+        }).entries())
+          await matched(label, [await pokemon("obs_elsewhere_" + label, `88${at}`, filed(label, `88${at}`, given))]);
+        await pictured("p-elsewhere", await submit());
         // TCGdex learns the finish an applied card was printed in. Its Item gets that one, and gives up the products
         // of the other, unless the card has both, nobody knows the new one or another candidate holds it.
         await scene("finished");
@@ -2179,6 +2189,9 @@ const RECEIPTS: readonly string[] = [
   "p-promo-again=ran 6 6 2 0 | processed 6",
   "p-promo-again-says=arrived: skipped-not-eligible Catalog Merge Candidate application is already complete.; corrected: skipped-not-eligible Catalog Merge Candidate application is already complete.; denied: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-promo-again-kept=3 asked, 0 kept",
+  "p-elsewhere=ran 3 3 3 0 | processed 3",
+  "p-elsewhere-says=drawn: promoted create; page: promoted create asset-processing-failed; unavailable: promoted create asset-processing-failed",
+  "p-elsewhere-kept=3 asked, 7 kept",
   "p-finished=ran 7 7 3 0 | processed 7",
   "p-finished-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: promoted create; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-finished-kept=0 asked, 0 kept",

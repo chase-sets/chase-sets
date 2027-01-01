@@ -353,6 +353,7 @@
       "channels.connector-liveness-sweep",
       "channels.ebay-account-deletion-consumer",
       "channels.ebay-account-deletion-receipt-expiry",
+      "channels.ebay-card-origins",
       "channels.ebay-credential-refresh",
       "channels.ebay-listing-comparison",
       "channels.ebay-seller-setup-reconciliation",
@@ -2040,6 +2041,7 @@
       },
       "begins": [],
       "ends": [
+        "channels.ebay-card-origins",
         "channels.ebay-credential-refresh",
         "channels.ebay-listing-comparison",
         "discovery.google-shopping-diagnostics",
@@ -3134,6 +3136,7 @@
       },
       "begins": [],
       "ends": [
+        "channels.ebay-card-origins",
         "channels.ebay-credential-refresh",
         "channels.ebay-listing-comparison",
         "job:channels.ebay-listing-labels.lane-1",

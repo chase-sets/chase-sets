@@ -149,11 +149,11 @@ fn the_files_are_the_incumbent_text() {
             0x90ce_eac2_d3c7_704b
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0xc81e_7b0c_40e7_de43),
+        whole!("providers/", "picture-hosts.ts", 0x8c47_6a3a_ccce_48e2),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x3b3c_edfb_1134_d874
+            0x572e_0aa3_2950_0847
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -464,13 +464,19 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x0641_500c_5d59_e8ba,
+            0x1c11_a755_ca95_64eb,
+        ),
+        (
+            TCGDEX,
+            "async function fetchPokemonTcgDataPicture(",
+            "\n}\n",
+            0x3078_ecec_66dd_75b1,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0x5119_584e_24ac_4231,
+            0xde5c_48bd_e3f3_736e,
         ),
         (
             REGISTRY,

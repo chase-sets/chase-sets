@@ -1,5 +1,6 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
 import { createHash } from "node:crypto";
+import ygojsonPrintPictures from "./ygojson-pictures.json" with { type: "json" };
 
 import { t } from "../../../ui/localization/translator";
 import {
@@ -254,7 +255,13 @@ function createYgoprodeckAdapter(
             yield ygoprodeckEnvelope({
               unitKey: plan.unitKey,
               externalKey: ygoprodeckCardExternalKey(card, selectedPrint),
-              payload: { kind: "single-card", card, selectedPrint, ...ygoprodeckPrintPicture(card), sourceUrl },
+              payload: {
+                kind: "single-card",
+                card,
+                selectedPrint,
+                ...ygoprodeckPrintPicture(card, selectedPrint),
+                sourceUrl,
+              },
               sourceUrl,
               fetchedAt,
             });
@@ -285,7 +292,7 @@ function createYgoprodeckAdapter(
             kind: "single-card",
             card: sanitizedCard,
             selectedPrint,
-            ...ygoprodeckPrintPicture(sanitizedCard),
+            ...ygoprodeckPrintPicture(sanitizedCard, selectedPrint),
             sourceUrl,
           },
           sourceUrl,
@@ -684,12 +691,25 @@ function sanitizeYgoprodeckCard(card: YgoprodeckCard): YgoprodeckCard {
 
 /**
  * YGOPRODeck lists a card's pictures without saying which print shows which art, so a card with
- * alternate art gets no picture instead of possibly another print's. It also lists one picture
- * several times, which is not alternate art. An entry without an address could be.
+ * alternate art gets the scan YGOJSON names for the print, or none instead of possibly another print's.
+ * It also lists one picture several times, which is not alternate art. An entry without an address could be.
  */
-function ygoprodeckPrintPicture(card: YgoprodeckCard): Readonly<{ imageUrls?: readonly string[] }> {
-  const [url, ...otherArt] = new Set((card.card_images ?? []).map(({ image_url }) => stringValue(image_url)));
-  return url && otherArt.length === 0 ? { imageUrls: [url] } : {};
+function ygoprodeckPrintPicture(
+  card: YgoprodeckCard,
+  print: YgoprodeckCardSetPrint | null,
+): Readonly<{ imageUrls?: readonly string[] }> {
+  const [only, ...otherArt] = new Set((card.card_images ?? []).map(({ image_url }) => stringValue(image_url)));
+  const url = otherArt.length === 0 ? only : ygojsonPrintPicture(card, print);
+  return url ? { imageUrls: [url] } : {};
+}
+
+const ygojsonPictures = new Map<string, Readonly<Record<string, string>>>(Object.entries(ygojsonPrintPictures));
+
+/** The scan of this very print that YGOJSON names, by card name, print code and rarity. Taken on 2027-01-01. */
+function ygojsonPrintPicture(card: YgoprodeckCard, print: YgoprodeckCardSetPrint | null): string | undefined {
+  const prints = ygojsonPictures.get(stringValue(card.name) ?? "") ?? {};
+  const key = `${stringValue(print?.set_code)} ${stringValue(print?.set_rarity)}`;
+  return Object.hasOwn(prints, key) ? `https://ms.yugipedia.com//${prints[key]}` : undefined;
 }
 
 function ygoprodeckEnvelope(input: {

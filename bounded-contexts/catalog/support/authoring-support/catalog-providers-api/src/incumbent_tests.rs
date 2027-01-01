@@ -219,7 +219,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "function createScrydexUsageObservationCache(",
             "\n}\n",
-            0x9b90_7660_0b8b_6745,
+            0xb970_5f71_e56d_c784,
         ),
         (
             SCRYDEX,

@@ -243,7 +243,7 @@ export async function takenOver(bench: Bench) {
 }
 
 /** What each thing was named that Stripe was asked to make on the native side. */
-const namesAsked = (bench: Bench) =>
+export const namesAsked = (bench: Bench) =>
   stripeOf(bench)
     .asked()
     .native.flatMap(({ headers }) => headers.filter((header) => header.startsWith("idempotency-key: ")));
