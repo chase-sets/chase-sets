@@ -107,6 +107,7 @@ const PAYOUTS = "settlement.payout-reconciliation";
 const REQUESTED_PAYOUTS = "job:settlement.payout-reconciliation-jobs.lane-1";
 const DEADLINES = "ordering.payment-deadline-sweep";
 const LOST = "ordering.payment-dispute-lost";
+const REFUNDED = "ordering.refunded-order-cancellation";
 const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
@@ -444,6 +445,7 @@ describe("native scheduled jobs", () => {
     expect(nativeJobSchedules([LOST], { ...intervals, lostDisputeCancellationFrom: from })).toEqual([
       { name: LOST, intervalMs: 300_000, from },
     ]);
+    expect(nativeJobSchedules([REFUNDED], intervals)).toEqual([{ name: REFUNDED, intervalMs: 60_000 }]);
     // The refresh runs in neither runtime until it is given an interval; the lane is always due.
     expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
@@ -1416,8 +1418,9 @@ describe("native scheduled jobs", () => {
       REQUESTED_PAYOUTS,
       // Up to 100 overdue orders a pass, each of which waits on Stripe.
       DEADLINES,
-      // Up to 100 orders, each of which waits on Payments' database.
+      // Up to 100 orders each, every one of which waits on Payments' database.
       LOST,
+      REFUNDED,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
       "payments.refund-decisions",
       // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.
@@ -1648,6 +1651,18 @@ describe("native scheduled jobs", () => {
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
       if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
+  });
+
+  it("tells the host's own schedule the question of every job that has one", async () => {
+    const questions = (Object.keys(NATIVE_JOBS) as NativeJobName[]).flatMap((name) => {
+      const job = NATIVE_JOBS[name];
+      return "pendingSql" in job ? [[name, { context: job.targetContextName, sql: job.pendingSql }] as const] : [];
+    });
+    // Text of the build, so no question may hold a value. The host gives one at most, as $1.
+    for (const [name, { sql }] of questions) expect(sql, name).not.toMatch(/\$(?!1\b)|\{schema\}/u);
+    await expect(JSON.stringify(Object.fromEntries(questions), null, 2) + "\n").toMatchFileSnapshot(
+      "../native/src/projections/job_questions.json",
+    );
   });
 
   it("asks whether a search text waits exactly as the embedding job selects them", () => {
@@ -2629,7 +2644,13 @@ describe("a job on the native host at boot", () => {
     expect(errors).toEqual([]);
     const incumbent = (name: string) => ({ name }) as WorkerRunner;
     const { groups, native } = placeNativeJobs(
-      { jobs: [], "inventory-jobs": [], scheduled: [incumbent(CLOSER)], dispatch: [incumbent(DISPATCHER)] },
+      {
+        jobs: [],
+        "inventory-jobs": [],
+        "outbound-jobs": [],
+        scheduled: [incumbent(CLOSER)],
+        dispatch: [incumbent(DISPATCHER)],
+      },
       Object.values(started.jobRunners),
     );
     // The worker's groups of one slot each, as main.ts makes them.
@@ -3045,11 +3066,12 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       "const{groups:jobRunners,native:nativeJobRunners}=placeNativeJobs(jobComposition,hostedJobRunners);",
     );
+    expect(flat).toContain('createRunnerGroup("jobs",jobRunners.jobs,');
+    // One slot no other job can hold, for the lanes that send listing changes.
     expect(flat).toContain(
-      'createRunnerGroup("jobs",jobRunners.jobs.map((runner)=>startsAheadWithWork(runner,pools.channels)),',
+      'createRunnerGroup("outbound-jobs",jobRunners["outbound-jobs"],1,undefined,undefined,createDueListingSendersRead(pools.channels,',
     );
     expect(flat).toContain('createRunnerGroup("inventory-jobs",jobRunners["inventory-jobs"],');
-    expect(flat).toContain('createRunnerGroup("dispatch",jobRunners.dispatch,');
     expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');
     expect(flat.match(/\bjobComposition\b/gu)).toHaveLength(3);
     // Those that take turns with the projections wait for theirs together at a host with a schedule,
@@ -3058,20 +3080,20 @@ describe("platform-worker native job wiring", () => {
       "constturnTakingJobRunners=nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName));",
     );
     expect(flat).toContain(
-      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?dueJobs:undefined,),",
+      ":turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?dueJobs:undefined,),",
     );
     expect(flat).toContain("constreadDueJobs=createDueScheduledRunnersRead(pools.control,config.workerId,");
     expect(flat).toContain("dueRunners:group.dueRunners,");
     // One slot for the admission of the long ones, so a long pass holds back no short job.
     expect(flat).toContain(
-      "createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+      "constapartJobRunners=nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName));",
     );
     expect(flat).toContain(
       "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP&&group.name!==APART_NATIVE_JOBS_RUNNER_GROUP,),),",
     );
     // A lane goes on with its next slice as soon as every other had a turn, as it does in TypeScript.
     expect(flat).toContain(
-      'skipIdleWaitAfterWork:["jobs","inventory-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),',
+      'skipIdleWaitAfterWork:["jobs","inventory-jobs","outbound-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name,),',
     );
   });
 });

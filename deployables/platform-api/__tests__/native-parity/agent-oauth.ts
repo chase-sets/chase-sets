@@ -15,23 +15,23 @@ const clients_ = "identity_ucp_oauth_clients";
 const codes_ = "identity_ucp_oauth_authorization_codes";
 const consents_ = "identity_ucp_oauth_consent_requests";
 const site = "http://api.test";
-const hashed = (text: string) => createHash("sha256").update(text).digest("hex");
-const verifier = "v".repeat(20) + randomBytes(24).toString("hex");
-const challenge = createHash("sha256").update(verifier).digest("base64url");
+export const hashed = (text: string) => createHash("sha256").update(text).digest("hex");
+export const verifier = "v".repeat(20) + randomBytes(24).toString("hex");
+export const challenge = createHash("sha256").update(verifier).digest("base64url");
 
 let addresses = 0;
 /** Each from an address of its own, unless it says which, because the limits count by address. */
-const at = ({ fixture }: Bench, path: string, caller: CallerName, more: Omit<Ask, "path"> = {}): Ask => ({
+export const at = ({ fixture }: Bench, path: string, caller: CallerName, more: Omit<Ask, "path"> = {}): Ask => ({
   ...more,
   path: `${own}${path}`,
   headers: { "x-forwarded-for": `parity-${(addresses += 1)}`, ...fixture.callers[caller].headers, ...more.headers },
 });
-const form = (fields: Readonly<Record<string, string>>): Omit<Ask, "path"> => ({
+export const form = (fields: Readonly<Record<string, string>>): Omit<Ask, "path"> => ({
   method: "POST",
   headers: { "content-type": "application/x-www-form-urlencoded" },
   body: new URLSearchParams(fields).toString(),
 });
-const json = (body: unknown): Omit<Ask, "path"> => ({ method: "POST", body });
+export const json = (body: unknown): Omit<Ask, "path"> => ({ method: "POST", body });
 
 /** What each side made by itself is the same thing on both, and is in no log. */
 function twin({ compare }: Bench, both: Readonly<Record<Side, string>>) {
@@ -301,7 +301,7 @@ export async function consents(bench: Bench) {
   await compare.same("a yes that is late", 400, decide(made, "approve")(bench));
 }
 
-/** What a platform gets for its code comes from the TypeScript API, whoever made the code. */
+/** Until ends are recorded a platform gets its tokens from the TypeScript API, whoever made the code. */
 const exchange = (given: Readonly<Record<Side, string>>, more: Readonly<Record<string, string>> = {}) => {
   const fields = { client_id: asking.plain, redirect_uri: callback, code_verifier: verifier, ...more };
   return (bench: Bench) => {
@@ -313,11 +313,11 @@ const exchange = (given: Readonly<Record<Side, string>>, more: Readonly<Record<s
   };
 };
 type Tokens = Readonly<{ access_token: string; refresh_token: string; expires_in: number }>;
-const masked = ({ text }: Answer) =>
+export const masked = ({ text }: Answer) =>
   readable(text)
     .replace(/ucp_[ar]t_[0-9a-f]{36}/gu, "TOKEN")
     .replace(/"expires_in":"number \d+"/u, "ENDS");
-function given(bench: Bench, answers: Answers) {
+export function given(bench: Bench, answers: Answers) {
   const tokens = each((side) => answers[side].json<Tokens>());
   for (const kind of ["access_token", "refresh_token"] as const)
     twin(
@@ -469,7 +469,7 @@ export async function decisions(bench: Bench) {
   compare.note("the callers", fixture.callers[admin].may?.length ? null : "have no operator");
 }
 
-const renew =
+export const renew =
   (old: Readonly<Record<Side, string>> | string, more: Readonly<Record<string, string>> = {}) =>
   (bench: Bench) => {
     const one = at(bench, "/token", "nobody");

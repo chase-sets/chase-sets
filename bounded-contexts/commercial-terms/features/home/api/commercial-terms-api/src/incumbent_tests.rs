@@ -173,7 +173,7 @@ fn the_typescript_is_the_one_this_follows() {
             PUBLISHED,
             "export const MARKETPLACE_SALES_FEE_SCHEDULE_POLICY_KEY",
             "\nexport const marketplaceSalesFeeSchedulePolicy:",
-            0x14bf_ec26_9d36_9cdc,
+            0x1c9c_8310_8720_8b65,
         ),
         (
             CHECKOUT,

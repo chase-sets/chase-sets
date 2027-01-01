@@ -2,6 +2,8 @@ import { describeParity } from "./native-parity/spec";
 
 const access = () => import("./native-parity/agent-authorizations");
 const oauth = () => import("./native-parity/agent-oauth");
+const endings = () => import("./native-parity/agent-endings");
+const codes = () => import("./native-parity/agent-codes");
 
 describeParity(
   "the native host lets agents in and tells and sets what they may do as the TypeScript API does",
@@ -22,7 +24,18 @@ describeParity(
     "a grant that ends meanwhile": async () => (await access()).races,
     "a write that fails": async () => (await access()).failures,
     "what a token is good for": async () => (await access()).introspection,
+    "an end before ends are recorded": async () => (await endings()).early,
     "how far the end of a grant is": async () => (await access()).revocations,
+    "ends nobody may ask for": async () => (await endings()).refusals,
+    "a grant that ends": async () => (await endings()).ends,
+    "an end something is in the way of": async () => (await endings()).obstacles,
+    "many ends at once": async () => (await endings()).crowds,
+    "a host that dies while a grant ends": async () => (await endings()).deaths,
+    "ends that cannot be read": async () => (await endings()).damages,
+    "tokens for a code": async () => (await codes()).codes,
+    "a code beside a proof": async () => (await codes()).proofs,
+    "a code whose answer is lost": async () => (await codes()).codesLost,
+    "a release that cannot be read": async () => (await access()).unreadable,
     "what is left to the TypeScript API": async () => (await access()).relayed,
     logs: async () => (await access()).logs,
   },

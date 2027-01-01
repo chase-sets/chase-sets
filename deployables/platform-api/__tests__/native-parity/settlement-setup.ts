@@ -125,7 +125,6 @@ export const instead: readonly (readonly [string, Reply, boolean])[] = [
 /** Who may ask for a form, and that nobody is told more than that it cannot be shown. */
 export async function callers(bench: Bench) {
   const { compare } = bench;
-  await bench.databases.control().query("GRANT SELECT ON evidence_window TO platform_api_native");
   const stripe = stripeOf(bench);
   stripe.answers([], refusal(401));
   await everyCaller(bench, "payouts.setup", [

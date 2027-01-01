@@ -24,8 +24,7 @@ import issuanceCases from "../read-model/count-quote-backend/tests/count-issuanc
 import { createScopeSyncCountRuntime } from "./count-runtime";
 import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/providers/provider-integration-profile-store";
-import { createCapturePlannerFixture, pageOneEvidence } from "../tests/count-capture-planner-fixture";
-import { runCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
+import { createCountPlannerFixture, pageOneEvidence } from "../tests/count-planner-fixture";
 import { periodAt, periodReserve, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { periodHistoryPool, periodStoreForTest, periodUsage } from "../tests/count-period-store-fixture";
 
@@ -161,7 +160,7 @@ describe("AC4/AC6 retained count evidence", () => {
       accountRevision: "runtime",
       adapterOptions: { cacheStore: createPgCatalogProviderOptionQueryCacheStore(pool) },
     });
-    const { planner, input } = createCapturePlannerFixture(async (kind) => pageOneEvidence(kind));
+    const { planner, input } = createCountPlannerFixture(async (kind) => pageOneEvidence(kind));
     const { preview, plans } = await planner.resolve(input);
     await expect(
       counts.reserveBatch({ batchId: "job_evidence", preview, plans, context: input.context }),
@@ -370,7 +369,7 @@ function periodHarness(consumed: number, options: { cap?: number } = {}) {
   return { history, clock, store, send, engine, acquire };
 }
 
-describe("AC1/AC2 staging non-capture period-cap boundary", () => {
+describe("AC1/AC2 staging period-cap boundary", () => {
   it("period-cap boundary: whole-quote 49,998 P=2 sends 2; 49,999 P=2 sends 0", async () => {
     const admitted = periodHarness(49_998);
     const complete = await admitted.acquire("whole-quote");
@@ -441,7 +440,7 @@ describe("AC1/AC2 staging non-capture period-cap boundary", () => {
   });
 });
 
-describe("AC2 staging non-capture reserve and snapshot refusals", () => {
+describe("AC2 staging reserve and snapshot refusals", () => {
   const reserve = periodReserve();
   it.each([
     ["absent", undefined],
@@ -592,33 +591,10 @@ describe("AC3 acquireCounts period authority", () => {
     });
     return { store, counts };
   }
-  async function inCapture<T>(runId: string, phase: "acquisition" | "quote", work: () => Promise<T>) {
-    let outcome: unknown;
-    await runCountCaptureRequest(
-      {
-        binding: { runId, requestId: "synthetic-request", phase },
-        ledger: { debit: async () => 1, result: async () => undefined, stop: async () => undefined },
-      },
-      async () => {
-        outcome = await work().catch((error: unknown) => error);
-        return null;
-      },
-    );
-    return outcome;
-  }
-
-  it("staging refuses a missing or unbound authority before reading the quote or sending", async () => {
+  it("staging refuses a missing or malformed authority before reading the quote or sending", async () => {
     const f = runtime("staging");
-    const captureRun = { kind: "capture-run" as const, runId: "capture-run-1" };
     const refusals = [
       await f.counts.acquireCounts(request).catch((error: unknown) => error),
-      await f.counts.acquireCounts({ ...request, periodAuthority: captureRun }).catch((error: unknown) => error),
-      await inCapture("capture-run-2", "acquisition", () =>
-        f.counts.acquireCounts({ ...request, periodAuthority: captureRun }),
-      ),
-      await inCapture("capture-run-1", "quote", () =>
-        f.counts.acquireCounts({ ...request, periodAuthority: captureRun }),
-      ),
       await f.counts
         .acquireCounts({ ...request, periodAuthority: { kind: "reserve", reserve: { ...periodReserve(), extra: 1 } } })
         .catch((error: unknown) => error),
@@ -627,18 +603,12 @@ describe("AC3 acquireCounts period authority", () => {
     expect(f.store.loadQuote).not.toHaveBeenCalled();
   });
 
-  it("only the capture run's own bound acquisition request, or a well-formed reserve, reaches the quote", async () => {
+  it("a well-formed reserve reaches the quote", async () => {
     const f = runtime("staging");
-    const captureRun = { kind: "capture-run" as const, runId: "capture-run-1" };
-    expect(
-      await inCapture("capture-run-1", "acquisition", () =>
-        f.counts.acquireCounts({ ...request, periodAuthority: captureRun }),
-      ),
-    ).toBeInstanceOf(CountAcquisitionRefused);
     await expect(
       f.counts.acquireCounts({ ...request, periodAuthority: { kind: "reserve", reserve: periodReserve() } }),
     ).rejects.toBeInstanceOf(CountAcquisitionRefused);
-    expect(f.store.loadQuote).toHaveBeenCalledTimes(2);
+    expect(f.store.loadQuote).toHaveBeenCalledOnce();
   });
 
   it("outside staging nothing is gated and a period reserve refuses", async () => {

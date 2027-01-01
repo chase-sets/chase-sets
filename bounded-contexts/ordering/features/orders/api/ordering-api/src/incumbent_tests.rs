@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, checkout, cleanup, orders, postage};
+use crate::{CONTEXT, cancel, checkout, cleanup, orders, postage};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -32,6 +32,7 @@ const HOLDS: &str = include_str!(
     "../../../../../../checkout/features/sessions/api/inventory-reservation-authority.ts"
 );
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
+const AGENTS: &str = include_str!("../../../../../support/ucp-support/orders.ts");
 const REPUTATION: &str = include_str!("../../../integrations/reputation/reputation-queries.ts");
 const POSTAGE_ROUTES: &str = include_str!("../../../../postage-policies/api/route.ts");
 const POSTAGE_QUERIES: &str = include_str!("../../../../postage-policies/read-model/queries.ts");
@@ -207,27 +208,39 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
-            "function errorCode(",
+            "function refusalOf(",
             "\n}\n",
-            0xc8d1_e1b6_5380_3bcf,
+            0x0462_9053_8f6b_484d,
+        ),
+        (
+            ROUTES,
+            "function cancellationRefusedResponse(",
+            "\n}\n",
+            0x3141_3661_0548_78b9,
+        ),
+        (
+            ROUTES,
+            "function readCheckoutRequest<",
+            "\nfunction checkoutBodyInvalidResponse(",
+            0x1e22_9f09_8df3_944a,
         ),
         (
             ROUTES,
             "app.get(\"/purchases/checkout/orders\"",
             "\n  });\n",
-            0xd8e8_96e9_b998_df6a,
+            0xa4a4_5d9b_398b_5c6e,
         ),
         (
             ROUTES,
             "app.post(\"/purchases/:id/cancel\"",
             "\n  });\n",
-            0xee7a_b887_553a_7b10,
+            0xc288_a5aa_164b_aaaf,
         ),
         (
             ROUTES,
             "app.post(\"/sales/:id/cancel\"",
             "\n  });\n",
-            0x7219_4666_04f2_b32f,
+            0xf0fb_0db4_db96_b168,
         ),
         (
             RUNTIME,
@@ -395,7 +408,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function parseCheckoutBody(",
             "\n/**\n",
-            0x9553_b033_3002_3a89,
+            0x89e8_76e3_9938_e663,
         ),
         (
             RUNTIME,
@@ -407,7 +420,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/purchases/checkout/preview\"",
             "\n  });\n",
-            0xc988_242c_389d_f246,
+            0x1ea6_db02_0b98_7b77,
         ),
         (
             ROUTES,
@@ -419,13 +432,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/purchases/checkout\",",
             "\n  });\n",
-            0xbf46_b0cb_a9bd_baee,
+            0x0172_b7fb_238d_036f,
         ),
         (
             RUNTIME,
             "function maxCommitPosition(",
             "\nasync function getPurchaseWithDeliverySummary(",
-            0x356b_9807_02d1_29be,
+            0xaf17_03de_b6ef_c11b,
         ),
         (
             RUNTIME,
@@ -443,19 +456,19 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xefd6_46ea_8b59_7ff6,
+            0xfda3_e86e_3f90_f709,
         ),
         (
             RUNTIME,
             "    previewCheckoutFulfillment: async (",
             "\n    findCheckoutOrderIds:",
-            0x3f33_1672_69da_7d03,
+            0xf14c_a16b_4f96_68ea,
         ),
         (
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0xa0cc_ec7e_72ff_061e,
+            0x8176_e4f7_098c_bf93,
         ),
         (
             CAPACITY,
@@ -555,9 +568,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             CHECK_FEE,
-            "import { addMoneyAmounts",
+            "import {\n  addMoneyAmounts,",
             "",
-            0x0857_6f0a_29d5_9f17,
+            0x654a_b48d_c851_4a03,
         ),
         (TAX, "import ", "", 0x066a_e0e3_2639_24a6),
         (
@@ -573,6 +586,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x0194_aca5_dc01_6db4,
         ),
         (PLANS, "import type ", "", 0x8a90_55a9_2b74_8471),
+        (
+            AGENTS,
+            "import { createUcpEnvelope",
+            "",
+            0x920e_aade_af30_1f7d,
+        ),
         (
             MONEY,
             "export function subtractNonNegativeMoneyAmounts(",
@@ -976,6 +995,11 @@ fn a_caller_reads_the_same_words() {
             checkout::STALE,
         ),
         ("orders.api.route.cart.too.large", checkout::TOO_LARGE),
+        ("orders.api.route.changed.meanwhile", cancel::CHANGED),
+        (
+            "orders.api.route.checkout.body.unreadable",
+            checkout::UNREADABLE,
+        ),
         (
             "orders.api.route.checkout.body.invalid",
             checkout::NO_OBJECT,

@@ -592,7 +592,7 @@ mod tests {
 
     fn refused<T>(made: Result<T, Stop>) -> String {
         match made {
-            Err(Stop::Refused(message)) => message,
+            Err(Stop::Refused(message) | Stop::Threw(message)) => message,
             Err(stop) => panic!("{stop:?}"),
             Ok(_) => panic!("not refused"),
         }

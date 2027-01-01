@@ -1384,6 +1384,36 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             WALLET_ROUTES,
+            "function operatorIds(",
+            "\n}\n",
+            0x4648_f5f5_79e4_0d12,
+        ),
+        (
+            WALLET_ROUTES,
+            "function fundingRefundRefusal(",
+            "\n}\n",
+            0x9e86_1451_fcf0_3420,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck\"",
+            "\n  });\n",
+            0xb91e_b76b_fdfe_8780,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/funding-refunds/:fundingId/:refundId/settle-outside-refund\"",
+            "\n  });\n",
+            0x0161_4377_e535_8a9d,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge\"",
+            "\n  });\n",
+            0x4dfb_c774_fe01_abc3,
+        ),
+        (
+            WALLET_ROUTES,
             "app.get(\"/wallet/prepaid/attention\"",
             "\n  });\n",
             0xcc7b_401b_9064_6927,
@@ -1621,11 +1651,8 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 5] = [
+const LEFT: [&str; 2] = [
     "GET /wallet/staging-proof-credits/{accountId}",
-    "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
-    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
-    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
     "POST /wallet/staging-proof-credits",
 ];
 

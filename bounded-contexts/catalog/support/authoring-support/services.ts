@@ -29,17 +29,6 @@ import type { SourceObservationBulkJobReader } from "../../features/source-obser
 import { createScopeSyncBatchRuntime } from "../../features/scope-sync-batches/api/runtime";
 import { createScopeSyncCountRuntime } from "../../features/scope-sync-batches/api/count-runtime";
 import { createCountStore, countAccountSlot } from "../../features/scope-sync-batches/read-model/count-store";
-import {
-  createCountCaptureStore,
-  readCountCaptureEffects,
-} from "../../features/scope-sync-batches/read-model/count-capture-store";
-import {
-  createCountCaptureLifecycle,
-  observeDeployedScrydexUsage,
-  readCountCaptureRoster,
-  readCountCaptureEvidence,
-  type CountCaptureLifecycle,
-} from "../../features/scope-sync-batches/api/count-capture-lifecycle";
 import { createPgCatalogProviderOptionQueryCacheStore } from "../../features/source-observations/api/providers/provider-option-query-cache";
 import { scrydexOnePieceCredentialsFromEnv } from "../../features/source-observations/api/providers/provider-option-queries";
 import type { CatalogAssetStorage } from "../../features/source-observations/api/asset-storage";
@@ -78,8 +67,6 @@ export type CatalogServices = Readonly<{
     bulkJobReader?: SourceObservationBulkJobReader;
   };
   scopeSyncBatches: ReturnType<typeof createScopeSyncBatchRuntime>;
-  // Dormant staging count capture; no other environment composes a capture store.
-  countCapture: CountCaptureLifecycle | null;
   catalogAliases: ReturnType<typeof createCatalogAliasRuntime>;
   attentionQueue: ReturnType<typeof createCatalogAttentionQueueRuntime>;
   authoringBulkJobs: ReturnType<typeof createCatalogAuthoringBulkJobServices>;
@@ -294,24 +281,6 @@ export function createCatalogServices(
       ? { ...sourceObservations, bulkJobReader: ports.bulkJobReader }
       : sourceObservations,
     scopeSyncBatches,
-    countCapture:
-      countEnvironment === "staging"
-        ? createCountCaptureLifecycle({
-            environment: countEnvironment,
-            accountRevision: countAccountRevision,
-            store: createCountCaptureStore(pool),
-            readRoster: (scopeRecordId) => readCountCaptureRoster(db, providerIntegrationProfiles, scopeRecordId),
-            readEffects: (at) => readCountCaptureEffects(db, at),
-            countAuthority: () => countStore.authority(),
-            periodLedger: countStore.periodLedger,
-            observeUsage: observeDeployedScrydexUsage(
-              sourceObservations.providerAdapterRegistry,
-              deps.providerSendRuntime,
-            ),
-            counts: scopeSyncBatches,
-            readCountEvidence: (quote) => readCountCaptureEvidence(db, countStore.slot, quote),
-          })
-        : null,
     catalogAliases,
     attentionQueue,
     authoringBulkJobs,
