@@ -1,15 +1,16 @@
 //! What an extension did with the work a claim gave it: `POST /connections/{id}/report` of `transport-routes.ts`. It
-//! says so once for all of one reservation, and the same words may be sent again. What is about a run of changes goes on
-//! to the TypeScript API, as does an order pull.
+//! says so once for all of one reservation, and the same words may be sent again. By the same route it says what it is
+//! about to upload, and asks before it puts that on sale. An order pull goes on to the TypeScript API.
 
 use super::{
     ACCEPTED, Connector, Identity, Refusal, claims, finish, grants,
     ingest::{closed, is_opaque},
     policy::bearer,
+    runs::{self, Begin, By, Move},
     skus::{is_digest, whole},
 };
 use crate::{NAME as CHANNELS, configuration::Which};
-use chase_sets_api_mounts::{Answer, Call, LARGEST_BODY};
+use chase_sets_api_mounts::{Answer, Call, Failed, LARGEST_BODY};
 use chase_sets_channels_observation_retry_runner::observation::rfc3339;
 use chase_sets_channels_outbound_operations_runner::postgres::{
     reports::report, writers::LinkOutcomes,
@@ -17,9 +18,10 @@ use chase_sets_channels_outbound_operations_runner::postgres::{
 use chase_sets_channels_outbound_operations_runner::{
     bound::Fence,
     live_export::KIND as EXPORT,
-    report::{End, Export, Listing, Report, Taken, WriteBack},
+    report::{End, Export, Listing, Refused, Report, RunEnd, Taken, WriteBack},
 };
-use chase_sets_event_store::{Client, DbError, now, room::changes_only_databases};
+use chase_sets_channels_sync_run_runner::{live_verdict, staged_verdict};
+use chase_sets_event_store::{Client, DbError, StoreError, now, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use chase_sets_projection_runner::postgres::Handler;
 use http::{HeaderName, HeaderValue, StatusCode};
@@ -31,8 +33,30 @@ const REPORT: &str = "report";
 const PULL: &str = "tcgplayer-order-pull";
 const TRACKED: &str = "tcgplayer-tracking-writeback";
 const UNTRACKED: &str = "tcgplayer-ship-without-tracking";
-/// Members that are only there where it is about a run.
-const OF_RUNS: [&str; 3] = ["stagedRun", "liveMove", "runSettlement"];
+/// What the end of a run has that only one of a file a person imported fills.
+const BY_HAND: [&str; 5] = [
+    "verificationSnapshotId",
+    "verificationSnapshotGeneration",
+    "uploadAttemptedAt",
+    "uploadFileName",
+    "importSummary",
+];
+/// `fromStates` and `toStates` of `assertConnectorRunSettlement`
+const FROM: [&str; 4] = [
+    "composed",
+    "claimed",
+    "awaiting-verification",
+    "awaiting-live-verification",
+];
+const TO: [&str; 7] = [
+    "applied",
+    "validation-rejected",
+    "application-unknown",
+    "superseded",
+    "stale-basis",
+    "abandoned",
+    "staged-applied",
+];
 const LONGEST: usize = 512;
 /// `manualSyncIngestContract.configuredBounds.rows`
 const MOST_ROWS: i64 = 1_000_000;
@@ -138,14 +162,97 @@ impl Fits<()> for bool {
     }
 }
 
-/// `assertConnectorReport`
-fn sent(body: &[u8]) -> Result<Report, Unfit> {
+/// What an extension sends.
+#[derive(Debug, PartialEq)]
+enum Sent {
+    Begin(Begin),
+    Move(Move),
+    Report(Report),
+}
+
+fn sent(body: &[u8]) -> Result<Sent, Unfit> {
     // What only JavaScript can read, it reads.
     let value: Value = serde_json::from_slice(body).map_err(|_| Unfit::Left)?;
-    if OF_RUNS.iter().any(|name| value.get(name).is_some()) {
+    if value.get("liveMove").is_some() {
+        return moved(value).fits().map(Sent::Move);
+    }
+    if value.get("stagedRun").is_some() {
+        return begun(value).fits().map(Sent::Begin);
+    }
+    report_of(&value).map(Sent::Report)
+}
+
+/// `isConnectorStagedRunBinding`. What it says of the run is looked at with the connection.
+fn begun(mut value: Value) -> Option<Begin> {
+    let fields = exactly(&value, &["reservationId", "seller", "stagedRun"])?;
+    let seller = fields["seller"].as_str().filter(|it| is_digest(it))?;
+    let (reservation, seller) = (name(fields, "reservationId")?, seller.to_owned());
+    Some(Begin {
+        reservation,
+        seller,
+        run: value["stagedRun"].take(),
+    })
+}
+
+/// `isConnectorLiveMoveAdmission`. So is what was found.
+fn moved(mut value: Value) -> Option<Move> {
+    let fields = exactly(&value, &["reservationId", "liveMove"])?;
+    let of = closed(&fields["liveMove"], &["runId", "stagedReadback"])?;
+    let (reservation, run) = (name(fields, "reservationId")?, name(of, "runId")?);
+    let staged = value["liveMove"].get_mut("stagedReadback");
+    Some(Move {
+        reservation,
+        run,
+        staged: staged.map(Value::take).unwrap_or_default(),
+    })
+}
+
+/// `assertConnectorRunSettlement`. A file that a person imported is none an extension uploaded, so the TypeScript API
+/// says what that is.
+fn ending(value: &Value) -> Result<RunEnd, Unfit> {
+    let mut known = vec![
+        "runId",
+        "expectedRunRevision",
+        "fromState",
+        "toState",
+        "stagedReadback",
+    ];
+    known.extend(BY_HAND);
+    if value.get("liveReadback").is_some() {
+        known.push("liveReadback");
+    }
+    let fields = exactly(value, &known).fits()?;
+    let run = name(fields, "runId").fits()?;
+    let revision = whole(&fields["expectedRunRevision"]).filter(|it| *it >= 0);
+    let revision = revision.fits()?;
+    let from = one_of(fields, "fromState", &FROM).fits()?;
+    let to = one_of(fields, "toState", &TO).fits()?;
+    let plain = |value: &Value| serde_json::from_str(&js::stringify(value)).ok();
+    let staged = match &fields["stagedReadback"] {
+        Value::Null => None,
+        staged => Some(staged_verdict(staged).and_then(|_| plain(staged)).fits()?),
+    };
+    let live = match fields.get("liveReadback") {
+        None => None,
+        Some(live) => Some(live_verdict(live).and_then(|_| plain(live)).fits()?),
+    };
+    let is_by_hand = BY_HAND.iter().any(|name| !fields[*name].is_null());
+    if is_by_hand || js::trim(&run).is_empty() {
         return Err(Unfit::Left);
     }
-    let fields = closed(&value, &["reservationId", "outcomes"]).fits()?;
+    Ok(RunEnd {
+        run,
+        revision,
+        from,
+        to,
+        staged,
+        live,
+    })
+}
+
+/// `assertConnectorReport`
+fn report_of(value: &Value) -> Result<Report, Unfit> {
+    let fields = closed(value, &["reservationId", "outcomes", "runSettlement"]).fits()?;
     let reservation = name(fields, "reservationId").fits()?;
     let all = fields.get("outcomes").and_then(Value::as_array).fits()?;
     if reservation.starts_with(claims::CANARY) {
@@ -157,6 +264,7 @@ fn sent(body: &[u8]) -> Result<Report, Unfit> {
         listings: Vec::new(),
         exports: Vec::new(),
         write_backs: Vec::new(),
+        run: None,
     };
     for outcome in all {
         match outcome.get("operationKind").and_then(Value::as_str) {
@@ -166,6 +274,13 @@ fn sent(body: &[u8]) -> Result<Report, Unfit> {
             _ => report.listings.push(listing(outcome).fits()?),
         }
         is_opaque(outcome, 0).fits()?;
+    }
+    if let Some(run) = fields.get("runSettlement") {
+        report.run = Some(ending(run)?);
+        // No run is made of anything else.
+        if report.listings.len() != all.len() {
+            return Err(Unfit::Left);
+        }
     }
     // As it is when it is read again.
     let outcomes = js::stringify(&fields["outcomes"]);
@@ -185,7 +300,7 @@ fn count(fields: &Map<String, Value>, name: &str) -> Option<i64> {
 }
 
 /// The members of an object that has just these.
-fn exactly<'v>(value: &'v Value, known: &[&str]) -> Option<&'v Map<String, Value>> {
+pub fn exactly<'v>(value: &'v Value, known: &[&str]) -> Option<&'v Map<String, Value>> {
     closed(value, known).filter(|fields| fields.len() == known.len())
 }
 
@@ -375,16 +490,58 @@ fn refused(status: StatusCode, reason: &str) -> Answer {
 }
 
 /// What came of it.
-enum Done {
+pub enum Done {
     Settled,
     Left,
     Refused(Answer, Refusal),
 }
 
+impl Done {
+    fn refused(why: Refused) -> Self {
+        let (status, refusal) = match why {
+            Refused::Unproven => (StatusCode::BAD_REQUEST, Refusal::InvalidRequest),
+            _ => (StatusCode::CONFLICT, Refusal::Conflict),
+        };
+        Self::Refused(refused(status, why.code()), refusal)
+    }
+
+    /// What was sent is not as agreed, or may not be done.
+    pub fn invalid() -> Self {
+        Self::refused(Refused::Unproven)
+    }
+}
+
 /// Why it is rolled back.
-enum Stop {
+pub enum Stop {
     Refusal(Refusal),
     Done(Done),
+}
+
+/// It is not about what the extension has, or no longer.
+pub fn stale() -> Stop {
+    Stop::Done(Done::refused(Refused::Stale))
+}
+
+pub fn invalid() -> Stop {
+    Stop::Done(Done::invalid())
+}
+
+impl From<Refusal> for Stop {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refusal(refusal)
+    }
+}
+
+impl From<Failed> for Stop {
+    fn from(failed: Failed) -> Self {
+        Self::Refusal(failed.into())
+    }
+}
+
+impl From<StoreError> for Stop {
+    fn from(error: StoreError) -> Self {
+        Self::Refusal(error.into())
+    }
 }
 
 impl From<DbError> for Stop {
@@ -437,11 +594,10 @@ impl Connector {
             Err(answer) if answer.status == StatusCode::PAYLOAD_TOO_LARGE => return Ok(Done::Left),
             Err(_) => return Err(Refusal::Unavailable),
         };
-        let invalid = || refused(StatusCode::BAD_REQUEST, "invalid-input");
         let said = match sent(&body) {
             Ok(said) => said,
             Err(Unfit::Left) => return Ok(Done::Left),
-            Err(Unfit::Refused) => return Ok(Done::Refused(invalid(), Refusal::InvalidRequest)),
+            Err(Unfit::Refused) => return Ok(Done::invalid()),
         };
         let which = Which {
             account: of.account,
@@ -454,21 +610,30 @@ impl Connector {
         {
             return finish(held.db, Err(refusal)).await;
         }
-        let pairing = of.pairing.to_owned();
-        let wakes = self.db.wakes().is_some();
-        let settle = async move |client: &Client, awaited: &dyn Fn() -> bool| {
-            let mut handler = Handler::for_request(client, awaited, CHANNELS, wakes);
-            report(&mut handler, &mut LinkOutcomes, &said, &pairing).await
+        let by = By {
+            connection: of.connection,
+            pairing: of.pairing,
         };
-        let (db, taken) = held.db.lend(settle).await?;
-        let done = match taken {
-            Ok(Taken::Settled) => Ok(Done::Settled),
-            Ok(Taken::Elsewhere) => Err(Stop::Done(Done::Left)),
-            Ok(Taken::Refused(why)) => {
-                let answer = refused(StatusCode::CONFLICT, why.code());
-                Err(Stop::Done(Done::Refused(answer, Refusal::Conflict)))
+        let mut db = held.db;
+        let done = match said {
+            Sent::Begin(said) => runs::begin(&mut db, by, &said).await,
+            Sent::Move(said) => runs::admit(&mut db, by, &said).await,
+            Sent::Report(said) => {
+                let pairing = of.pairing.to_owned();
+                let wakes = self.db.wakes().is_some();
+                let settle = async move |client: &Client, awaited: &dyn Fn() -> bool| {
+                    let mut handler = Handler::for_request(client, awaited, CHANNELS, wakes);
+                    report(&mut handler, &mut LinkOutcomes, &said, &pairing).await
+                };
+                let (back, taken) = db.lend(settle).await?;
+                db = back;
+                match taken {
+                    Ok(Taken::Settled) => Ok(Done::Settled),
+                    Ok(Taken::Elsewhere) => Err(Stop::Done(Done::Left)),
+                    Ok(Taken::Refused(why)) => Err(Stop::Done(Done::refused(why))),
+                    Err(_) => Err(Stop::Refusal(Refusal::Unavailable)),
+                }
             }
-            Err(_) => Err(Stop::Refusal(Refusal::Unavailable)),
         };
         match finish(db, done).await {
             Ok(done) | Err(Stop::Done(done)) => Ok(done),
@@ -541,7 +706,7 @@ mod tests {
     }
 
     fn read(value: &Value) -> Result<Report, Unfit> {
-        sent(value.to_string().as_bytes())
+        report_of(&serde_json::from_str(&value.to_string()).unwrap())
     }
 
     fn reported(outcomes: &[Value]) -> Result<Report, Unfit> {
@@ -591,18 +756,16 @@ mod tests {
     fn a_number_is_kept_as_it_is_read_again() {
         let body = r#"{"reservationId":"cor_1","outcomes":[{"operationId":"op_1","attemptId":"at_1",
             "claimGeneration":1.0,"desiredStateSequence":3e0,"outcome":{"kind":"outcome-unknown"}}]}"#;
-        let report = sent(body.as_bytes()).unwrap();
+        let Sent::Report(report) = sent(body.as_bytes()).unwrap() else {
+            panic!("a report")
+        };
         let outcome = of_listing(json!({ "kind": "outcome-unknown" }));
         assert_eq!(report.outcomes, json!([outcome]));
     }
 
     #[test]
-    fn what_is_about_a_run_or_an_order_pull_is_left() {
+    fn what_is_about_an_order_pull_is_left() {
         let report = json!({ "reservationId": "cor_1", "outcomes": [] });
-        for name in OF_RUNS {
-            let report = with(report.clone(), name, Value::Null);
-            assert_eq!(read(&report), Err(Unfit::Left), "{name}");
-        }
         let canary = with(report, "reservationId", json!("cor_canary_1"));
         assert_eq!(read(&canary), Err(Unfit::Left));
         assert_eq!(unfit(json!({ "operationKind": PULL })), Unfit::Left);

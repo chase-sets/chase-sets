@@ -11,7 +11,7 @@ const DAY_MINUTES: i64 = 1_440;
 /// How many times in a row a hold is counted.
 const LONGEST_STREAK: i64 = 12;
 
-/// A whole report of a reservation that has no run.
+/// A whole report of a reservation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
     pub reservation: String,
@@ -20,6 +20,20 @@ pub struct Report {
     pub listings: Vec<Listing>,
     pub exports: Vec<Export>,
     pub write_backs: Vec<WriteBack>,
+    /// How its run ended, of changes that were uploaded together.
+    pub run: Option<RunEnd>,
+}
+
+/// How an extension says its run ended (`ConnectorRunSettlement`), as the last state it was told of knows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunEnd {
+    pub run: String,
+    pub revision: i64,
+    pub from: String,
+    pub to: String,
+    /// What was found in the Staged inventory after the upload, and on sale after the move. Each is well-formed.
+    pub staged: Option<Value>,
+    pub live: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +94,8 @@ pub enum Refused {
     Membership,
     Expired,
     Stale,
+    /// What it says of its run is no proof of how that ended.
+    Unproven,
 }
 
 impl Refused {
@@ -89,6 +105,7 @@ impl Refused {
             Self::Membership => "reservation-membership-mismatch",
             Self::Expired => "reservation-expired",
             Self::Stale => "stale-fence",
+            Self::Unproven => "invalid-input",
         }
     }
 }
@@ -99,7 +116,7 @@ pub enum Taken {
     /// It is settled, or was so before with the same words.
     Settled,
     Refused(Refused),
-    /// It is for a run, or about a row nobody can read here. Nothing was changed.
+    /// It is for somebody else's run, or about a row nobody can read here. Nothing was changed.
     Elsewhere,
 }
 

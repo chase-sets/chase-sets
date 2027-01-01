@@ -94,6 +94,42 @@ fn leftovers(uploads: &[Upload]) -> Vec<Value> {
     left
 }
 
+/// `readStagedUploads`, by listing, each with the one at TCGplayer that it is now.
+async fn uploads(
+    db: &mut Session,
+    connection: &str,
+    named: &HashMap<String, Option<String>>,
+) -> Result<HashMap<String, Vec<Upload>>, Failed> {
+    let listings: Vec<&str> = named.keys().map(String::as_str).collect();
+    let params: [Param<'_>; 3] = [
+        (&listings, Type::TEXT_ARRAY),
+        (&connection, Type::TEXT),
+        (&UPLOADS, Type::INT8),
+    ];
+    let mut uploads: HashMap<String, Vec<Upload>> = HashMap::new();
+    for row in read_on(db, UPLOADED, &params).await? {
+        let id = text(&row, "channel_listing_id")?;
+        // A listing that is another one at TCGplayer now has nothing of ours there.
+        if named.get(id).and_then(Option::as_ref) == Some(&listing(&row)?) {
+            let its_own = uploads.entry(id.to_owned()).or_default();
+            its_own.push(Upload::of(&row)?);
+        }
+    }
+    Ok(uploads)
+}
+
+/// What our uploads may have left waiting of these listings.
+pub async fn left(
+    db: &mut Session,
+    connection: &str,
+    named: &HashMap<String, Option<String>>,
+) -> Result<HashMap<String, Vec<Value>>, Failed> {
+    let uploads = uploads(db, connection, named).await?.into_iter();
+    Ok(uploads
+        .map(|(listing, its_own)| (listing, leftovers(&its_own)))
+        .collect())
+}
+
 /// Whether the export is of a time something can be told from it.
 fn is_fresh(taken: i64, at: i64) -> bool {
     (-AHEAD_MS..=OLDEST_MS).contains(&(at - taken))
@@ -186,20 +222,7 @@ pub async fn add(
             moved.insert(text(&row, "channel_listing_id")?.to_owned());
         }
     }
-    let params: [Param<'_>; 3] = [
-        (&listings, Type::TEXT_ARRAY),
-        (&connection, Type::TEXT),
-        (&UPLOADS, Type::INT8),
-    ];
-    let mut uploads: HashMap<String, Vec<Upload>> = HashMap::new();
-    for row in read_on(db, UPLOADED, &params).await? {
-        let id = text(&row, "channel_listing_id")?;
-        // A listing that is another one at TCGplayer now has nothing of ours there.
-        if named.get(id).and_then(Option::as_ref) == Some(&listing(&row)?) {
-            let its_own = uploads.entry(id.to_owned()).or_default();
-            its_own.push(Upload::of(&row)?);
-        }
-    }
+    let uploads = uploads(db, connection, &named).await?;
 
     let is_fresh = match export {
         Some((_, taken)) => is_fresh(millis(taken)?, millis(at)?),

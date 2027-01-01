@@ -2,12 +2,15 @@
 //! `outbound-sync/domain/staged-hold.ts` over `readSellerHolds` of `api/staged-holds.ts`, and what keeps a
 //! quantity from going up, `tcgplayer-orders/read-model/raise-hold.ts`.
 
-use crate::{Row, column, count, iso, millis, refused, text, texts, unkept};
+use crate::{
+    Row, column, count, iso, manual::bind::Said, millis, read_on, refused, text, texts, unkept,
+};
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_channels_desired_state_runner::awaiting::parse;
+use chase_sets_event_store::{Pool, Session, now};
 use http::StatusCode;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -346,6 +349,44 @@ async fn raise(db: &Pool, connection: &str) -> Result<Option<Raise>, Failed> {
     }
     let lines = rows::all(db, UNRECORDED, &binds[..1]).await?;
     Ok((!lines.is_empty()).then_some(Raise::SaleUnrecorded))
+}
+
+/// What keeps quantities of a connection from going up while an upload is under way: all of them, or those of some
+/// SKUs.
+pub struct Held(Option<Vec<String>>);
+
+impl Held {
+    /// `readRaiseHold`, where how long ago the orders were read does not count.
+    pub async fn of(db: &mut Session, connection: &str) -> Result<Option<Self>, Failed> {
+        let binds = [Said::from(connection), Said(None)];
+        let reading = read_on(db, READING, &Said::all(&binds)).await?;
+        if Raise::of(reading.first())?.is_some() {
+            return Ok(Some(Self(None)));
+        }
+        let lines = read_on(db, UNRECORDED, &Said::all(&binds[..1])).await?;
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        // A line that names no SKU may be of any listing.
+        let skus = lines
+            .iter()
+            .map(|line| text(line, "sku").map(str::to_owned));
+        Ok(Some(Self(skus.collect::<Result<_, _>>().ok())))
+    }
+
+    /// Whether it is about this listing at TCGplayer.
+    pub fn is_of(&self, external: &str) -> bool {
+        let Some(skus) = &self.0 else {
+            return true;
+        };
+        let key = parse(external).map(|(key, _)| key);
+        let sku = key.map(|key| key.strip_prefix("product:").unwrap_or(key));
+        let is_sku = |sku: &&str| {
+            !sku.starts_with('0') && !sku.is_empty() && sku.bytes().all(|b| b.is_ascii_digit())
+        };
+        let sku = sku.filter(is_sku).unwrap_or_default();
+        skus.iter().any(|held| held == sku)
+    }
 }
 
 /// `readRaiseHolds`. One that has ended is told no more, although its changes still wait to be sent.

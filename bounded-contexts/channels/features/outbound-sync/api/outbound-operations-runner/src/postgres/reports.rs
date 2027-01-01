@@ -1,14 +1,15 @@
 //! `reportClaimedOperationOutcomes` for a seller's extension, on the transaction that holds its connection. Everything is
 //! looked at before anything is changed, and its caller keeps nothing of a report that is not settled.
-use super::bound::{End, settle_member};
+use super::bound::{End, Ends, bound_run, end_run, origin, settle_member};
 use super::recovery::USER;
 use super::settles::Outcomes;
 use super::{Bind, Operation, number, one, rows, text, time};
-use crate::bound::Claimant;
+use crate::bound::{Claimant, Fence, Found, Outcome, Run, outcomes as told_of, proves};
 use crate::live_export::is_as_asked;
-use crate::report::{Export, Listing, Refused, Report, Taken, WriteBack};
+use crate::report::{Export, Listing, Refused, Report, RunEnd, Taken, WriteBack};
 use crate::sql;
 use crate::write_back::{REPORTED, WriteBack as Stored};
+use chase_sets_channels_sync_run_runner::{live_verdict, staged_verdict};
 use chase_sets_projection_runner::js;
 use chase_sets_projection_runner::postgres::append::{Context, Decided};
 use chase_sets_projection_runner::postgres::{Audit, Error, Handler};
@@ -31,6 +32,9 @@ pub async fn report(
     };
     if let Some(taken) = settled_so(handler, said, &claimant).await? {
         return Ok(taken);
+    }
+    if let Some(run) = &said.run {
+        return with_run(handler, outcomes, said, run, &claimant).await;
     }
     let of = [Bind::text(&said.reservation)];
     let members = rows(handler, sql::REPORTED_MEMBERS, &of).await?;
@@ -88,11 +92,7 @@ pub async fn report(
         let operation = Operation::read(row)?;
         let listing = listings.get(operation.operation_id.as_str()).copied();
         let listing = listing.filter(|listing| {
-            let fence = &listing.fence;
-            is_theirs(row, &claimant)
-                && operation.attempt_id.as_ref() == Some(&fence.attempt)
-                && operation.claim_generation == fence.generation
-                && operation.source_desired_state_sequence == fence.sequence
+            is_theirs(row, &claimant) && is_claimed_as(&operation, &listing.fence)
         });
         let Some(listing) = listing.filter(|it| are_abandoned || !it.end.is_staged()) else {
             return mismatch;
@@ -160,27 +160,212 @@ pub async fn report(
     for (row, stored, write_back) in marked {
         mark(handler, row, stored, write_back, &at).await?;
     }
+    if let Some(refused) = settle(handler, outcomes, &held, &at).await? {
+        return Ok(Taken::Refused(refused));
+    }
+    receipt(handler, said, &claimant, &at).await?;
+    Ok(Taken::Settled)
+}
+
+/// The same of changes that were uploaded together, whose run ends with them. A lease that is over does not refuse it,
+/// since what was found may come late.
+async fn with_run(
+    handler: &mut Handler<'_>,
+    outcomes: &mut impl Outcomes,
+    said: &Report,
+    ending: &RunEnd,
+    claimant: &Claimant,
+) -> Result<Taken, Error> {
+    let refused = |why| Ok(Taken::Refused(why));
+    let of = [Bind::text(&said.reservation)];
+    let members = rows(handler, sql::REPORTED_MEMBERS, &of).await?;
+    let others = rows(handler, sql::REPORTED_OTHERS, &of).await?;
+    if others.first().ok_or(Error::State)?["held"] == true {
+        return Ok(Taken::Elsewhere);
+    }
+    if members.is_empty() {
+        return match settled_so(handler, said, claimant).await? {
+            Some(taken) => Ok(taken),
+            None => refused(Refused::Membership),
+        };
+    }
+    let listings: HashMap<&str, &Listing> = said
+        .listings
+        .iter()
+        .map(|listing| (listing.fence.operation.as_str(), listing))
+        .collect();
+    if members.len() != said.listings.len() || listings.len() != said.listings.len() {
+        return refused(Refused::Membership);
+    }
+    let at = time::now()?;
+    let run = bound_run(handler, sql::BOUND_RUN, &said.reservation).await?;
+    let is_it = |run: &Run| run.id == ending.run && run.revision == ending.revision;
+    let Some(run) = run.filter(is_it) else {
+        return refused(Refused::Stale);
+    };
+    if run.basis != "connector-readback" {
+        return Ok(Taken::Elsewhere);
+    }
+    let waits = ["awaiting-verification", "awaiting-live-verification"];
+    let waits = waits.contains(&run.state.as_str());
+    let as_it_is = if waits {
+        "application-unknown"
+    } else {
+        &run.state
+    };
+    // One that cannot say what became of its members is refused before it is asked whether it ended.
+    let bound = told_of(&run, as_it_is).ok_or(Error::State)?;
+    if !waits || run.claimant != *claimant {
+        return refused(Refused::Stale);
+    }
+    let bound: HashMap<&str, _> = bound
+        .iter()
+        .map(|(fence, _)| (fence.operation.as_str(), fence))
+        .collect();
+    let mut held = Vec::with_capacity(members.len());
+    for row in &members {
+        let operation = Operation::read(row)?;
+        let listing = listings.get(operation.operation_id.as_str()).copied();
+        held.push((operation, listing, row));
+    }
+    let is_bound = |(operation, _, row): &(Operation, Option<&Listing>, &Row)| {
+        let fence = bound.get(operation.operation_id.as_str());
+        fence.is_some_and(|fence| is_claimed_as(operation, fence)) && is_theirs(row, claimant)
+    };
+    if run.members.len() != held.len() || bound.len() != held.len() || !held.iter().all(is_bound) {
+        return refused(Refused::Membership);
+    }
+    if run.state != ending.from {
+        return refused(Refused::Stale);
+    }
+    let mut named = Vec::with_capacity(held.len());
+    for (operation, listing, row) in held {
+        let listing = listing.filter(|listing| {
+            is_claimed_as(&operation, &listing.fence) && !listing.end.is_staged()
+        });
+        let Some(listing) = listing else {
+            return refused(Refused::Membership);
+        };
+        named.push((operation, listing, row));
+    }
+    if let Some(why) = settle(handler, outcomes, &named, &at).await? {
+        return refused(why);
+    }
+
+    let (staged, live) = found(ending)?;
+    let has_lapsed = time::millis(&time::now()?)? >= run.lease_expires;
+    if !proves(&run, &ending.to, staged, live, has_lapsed) {
+        return refused(Refused::Unproven);
+    }
+    let run = Run {
+        live: live.map(|live| live.is_applied).or(run.live),
+        ..run
+    };
+    let ended = told_of(&run, &ending.to).ok_or(Error::State)?;
+    if !says_just_so(said, &ended) {
+        return Err(Error::State);
+    }
+    let context = origin(handler, &run.id).await?;
+    end_run(handler, &ends(said, ending), &context).await?;
+    receipt(handler, said, claimant, &at).await?;
+    Ok(Taken::Settled)
+}
+
+/// What an extension found, of readbacks that are well-formed.
+fn found(ending: &RunEnd) -> Result<(Option<Found>, Option<Found>), Error> {
+    let of = |verdict: &Value, is_applied: bool| {
+        let members = verdict["counts"]["members"].as_i64();
+        members.map(|members| Found {
+            is_applied,
+            members,
+        })
+    };
+    let staged = ending.staged.as_ref().map(|verdict| {
+        // That somebody else changed it before the upload ends no run.
+        let kind = staged_verdict(verdict).filter(|kind| *kind != "basis-diverged");
+        kind.and_then(|kind| of(verdict, kind == "applied"))
+    });
+    let live = ending.live.as_ref().map(|verdict| {
+        let is_applied = live_verdict(verdict).ok_or(Error::State)?;
+        of(verdict, is_applied).ok_or(Error::State)
+    });
+    // No run has so many members.
+    let none = Found {
+        is_applied: false,
+        members: -1,
+    };
+    Ok((staged.map(|found| found.unwrap_or(none)), live.transpose()?))
+}
+
+/// `sameOutcomes`: whether it says of each member what the run does.
+fn says_just_so(said: &Report, ended: &[(Fence, Outcome)]) -> bool {
+    let outcomes = said.outcomes.as_array().into_iter().flatten();
+    let said: HashMap<&str, &Value> = outcomes
+        .filter_map(|outcome| Some((outcome["operationId"].as_str()?, outcome)))
+        .collect();
+    ended.iter().all(|(fence, outcome)| {
+        let said = said.get(fence.operation.as_str());
+        said.is_some_and(|said| said["outcome"] == outcome.json())
+    })
+}
+
+/// Ends each operation as its listing says, or tells why one cannot.
+async fn settle(
+    handler: &mut Handler<'_>,
+    outcomes: &mut impl Outcomes,
+    held: &[(Operation, &Listing, &Row)],
+    at: &str,
+) -> Result<Option<Refused>, Error> {
     for (operation, listing, row) in held {
         let end = End {
             said: &listing.end,
             raise_waits: row["raise_waits"] == true,
             held: number(row, "staged_hold_count")?,
         };
-        let done = settle_member(handler, outcomes, &operation, end, &at).await;
-        if done == Err(Error::State) && !may_block(handler, &operation).await? {
-            return Ok(Taken::Refused(Refused::Stale));
+        let done = settle_member(handler, outcomes, operation, end, at).await;
+        if done == Err(Error::State) && !may_block(handler, operation).await? {
+            return Ok(Some(Refused::Stale));
         }
         done?;
     }
+    Ok(None)
+}
+
+fn ends<'a>(said: &'a Report, ending: &'a RunEnd) -> Ends<'a> {
+    Ends {
+        run: &ending.run,
+        reservation: &said.reservation,
+        revision: ending.revision,
+        from: &ending.from,
+        to: &ending.to,
+        snapshot: None,
+        summary: None,
+        staged: ending.staged.as_ref(),
+        live: ending.live.as_ref(),
+    }
+}
+
+/// What the receipt says of the run.
+fn of_run(said: &Report) -> Value {
+    let ending = said.run.as_ref();
+    ending.map_or(Value::Null, |ending| ends(said, ending).settlement())
+}
+
+/// `writeSettlementReceipt`
+async fn receipt(
+    handler: &Handler<'_>,
+    said: &Report,
+    claimant: &Claimant,
+    at: &str,
+) -> Result<(), Error> {
     let receipt = [
         Bind::text(&said.reservation),
         Bind::text(claimant.json().to_string()),
         Bind::text(js::stringify(&said.outcomes)),
-        Bind::text("null"),
-        Bind::text(&at),
+        Bind::text(js::stringify(&of_run(said))),
+        Bind::text(at),
     ];
-    one(handler, sql::SETTLEMENT_RECEIPT, &receipt).await?;
-    Ok(Taken::Settled)
+    one(handler, sql::SETTLEMENT_RECEIPT, &receipt).await
 }
 
 /// `assertSettlementReceiptMatches`: none where the reservation has not ended.
@@ -193,7 +378,7 @@ async fn settled_so(
     Ok(found.first().map(|receipt| {
         let is_same = receipt["claimant"] == claimant.json()
             && receipt["outcomes"] == said.outcomes
-            && receipt["run_settlement"].is_null();
+            && receipt["run_settlement"] == of_run(said);
         match is_same {
             true => Taken::Settled,
             false => Taken::Refused(Refused::Membership),
@@ -203,6 +388,12 @@ async fn settled_so(
 
 fn named<'r>(row: &'r Row, name: &str) -> Result<&'r str, Error> {
     row.get(name).and_then(Value::as_str).ok_or(Error::State)
+}
+
+fn is_claimed_as(operation: &Operation, fence: &Fence) -> bool {
+    operation.attempt_id.as_ref() == Some(&fence.attempt)
+        && operation.claim_generation == fence.generation
+        && operation.source_desired_state_sequence == fence.sequence
 }
 
 fn is_theirs(row: &Row, claimant: &Claimant) -> bool {

@@ -10,10 +10,10 @@ mod end;
 mod ingest;
 mod listings;
 mod panel;
-mod run;
+pub mod run;
 mod sheet;
 pub mod snapshot;
-mod step;
+pub mod step;
 mod verify;
 
 pub use attempt::attempted;
