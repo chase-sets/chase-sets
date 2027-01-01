@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 catalog-observation-bulk-review-status = { path = "../../../features/source-observations/read-model/bulk-review-status-native" }
+catalog-scope-sync-count-quote = { path = "../../../features/scope-sync-batches/read-model/count-quote-backend" }
 catalog-source-observation-list = { path = "../../../features/source-observations/read-model/source-observation-list-native" }
 catalog-source-observation-run-status = { path = "../../../features/source-observations/read-model/sync-run-status-native" }
 chase-sets-api-mounts = { path = "../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }

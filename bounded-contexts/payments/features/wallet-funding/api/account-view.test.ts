@@ -160,6 +160,16 @@ const quoteView = {
 };
 
 describe("what an account holder is shown of a Wallet Funding", () => {
+  it("names the bank cutoff from the confirmed quote, never from the later capture", async () => {
+    const bank = {
+      ...state,
+      quote: { ...state.quote, paymentMethodCategory: "bank-account" },
+      capturedAt: "2026-12-28T10:00:00.000Z",
+    };
+    const response = await app({ get: async () => bank }).request(`/wallet-fundings/${fundingId}`);
+    expect(await response.json()).toMatchObject({ refundBefore: "2027-06-22T10:00:00.000Z" });
+  });
+
   it("lists only the named members of a funding, its refunds and its recorded matters", async () => {
     const response = await app({ list: async () => [{ funding_id: fundingId, state }] }).request("/wallet-fundings");
     const text = await response.text();

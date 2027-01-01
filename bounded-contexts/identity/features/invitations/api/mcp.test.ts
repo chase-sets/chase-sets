@@ -75,8 +75,21 @@ function request(arguments_: Record<string, unknown>, requestActor: ResolvedActo
   };
 }
 
+const saved = {
+  version: 1,
+  state: { status: "pending" },
+  storedEvents: [
+    { eventId: "evt_1", globalPosition: "41" },
+    { eventId: "evt_2", globalPosition: "42" },
+  ],
+};
+/** What was saved, as whoever sends the link is told of it. */
+const commit = {
+  commitPositions: [{ sourceContextName: "identity", maxGlobalPosition: "42", eventIds: ["evt_1", "evt_2"] }],
+};
+
 function services() {
-  const commandHandler = vi.fn(async (_input: unknown) => ({ version: 1, state: { status: "pending" } }));
+  const commandHandler = vi.fn(async (_input: unknown) => saved);
   const getInvitationForRead = vi.fn(async () => invitation);
   return {
     services: { commandHandler, getInvitationForRead } as unknown as InvitationServices,
@@ -124,7 +137,7 @@ describe("identity invitation MCP handlers", () => {
     const events: string[] = [];
     f.commandHandler.mockImplementationOnce(async () => {
       events.push("commit");
-      return { version: 1, state: { status: "pending" } };
+      return saved;
     });
     requestInvitationAcceptanceLink.mockImplementationOnce(async () => {
       events.push("delivery");
@@ -139,7 +152,7 @@ describe("identity invitation MCP handlers", () => {
     expect(requestInvitationAcceptanceLink).toHaveBeenCalledWith(
       expect.any(Request),
       expect.stringMatching(/^ivt_/),
-      expect.anything(),
+      commit,
     );
   });
 
@@ -185,7 +198,7 @@ describe("identity invitation MCP handlers", () => {
       const createEvents: string[] = [];
       f.commandHandler.mockImplementationOnce(async (_input: unknown) => {
         createEvents.push("commit");
-        return { version: 1, state: { status: "pending" } };
+        return saved;
       });
       requestInvitationAcceptanceLink.mockImplementationOnce(async () => {
         createEvents.push("delivery");
@@ -227,6 +240,7 @@ describe("identity invitation MCP handlers", () => {
       expect(resendCall.command).not.toHaveProperty("idempotencyKey");
       expect(resendCall.context).toEqual(createActorEventStoreContext(actor));
       expect(requestInvitationAcceptanceLink).toHaveBeenCalledTimes(1);
+      expect(requestInvitationAcceptanceLink).toHaveBeenCalledWith(expect.any(Request), "ivt_1", commit);
     } finally {
       vi.useRealTimers();
     }

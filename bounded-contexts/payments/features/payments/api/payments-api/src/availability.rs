@@ -15,7 +15,9 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{DbError, Pool, Session, Type, column, now};
-use chase_sets_payments_account_limits::{self as account_limits, Pools, created, in_force};
+use chase_sets_payments_account_limits::{
+    self as account_limits, Method, Pools, created, in_force,
+};
 use chase_sets_policy_documents::{
     Definition, consent,
     reads::{self, Policy, Wrong},
@@ -38,13 +40,17 @@ pub const TERMS: &str = "identity.payments-terms-active-version";
 
 const STATUS: &str = "SELECT status FROM identity_accounts WHERE account_id = $1";
 
-/// `walletFundingRemainingAmount`, for the only window there is.
+/// `walletFundingRemainingAmount`, for the only window there is. A debit that is still on its way counts for as long as
+/// it is, and a page that is behind only counts it longer.
 const USED: &str = "\
 SELECT COALESCE(sum(requested_amount), 0)::text AS amount
-FROM payments_wallet_funding_creation_reservations
-WHERE account_id = $1
-  AND NOT released
-  AND created_at > now() - interval '30 days'";
+FROM payments_wallet_funding_creation_reservations c
+WHERE c.account_id = $1
+  AND NOT c.released
+  AND (c.created_at > now() - interval '30 days'
+    OR (c.payment_method_category = 'bank-account' AND NOT EXISTS (
+      SELECT 1 FROM payments_wallet_funding_pages p
+      WHERE p.funding_id = c.funding_id AND p.state->>'capturedAt' IS NOT NULL)))";
 
 /// Every payment that was started and not ended, for `walletFundingBalanceRoom`.
 const STARTED: &str = "\
@@ -65,7 +71,7 @@ pub const NONE_LEFT: &str = "funding_rolling_limit_exceeded";
 pub const NO_ROOM: &str = "funding_balance_limit_exceeded";
 pub const TOO_MUCH: &str = "funding_above_maximum";
 
-/// What the environment says of adding money by card.
+/// What the environment says of adding money.
 #[derive(Debug, Default)]
 pub struct Rules {
     /// Whether Settlement holds it. Money taken while it does not would be shown nowhere.
@@ -115,7 +121,7 @@ impl Policy for Limits {
             context: crate::NAME,
             source: chase_sets_policy_documents::SOURCE,
             key: "payments.wallet-funding-limits",
-            schema: "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: card[]",
+            schema: "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: unique card and/or bank-account, or []",
         }
     }
 
@@ -147,7 +153,8 @@ pub struct Bounds {
     /// Of all that is added in the window.
     in_all: i64,
     pub takes_dollars: bool,
-    pub takes_cards: bool,
+    /// In the order of the policy.
+    pub methods: Vec<Method>,
 }
 
 /// `/^(0|[1-9]\d{0,7})\.\d{2}$/`, and more than nothing.
@@ -162,11 +169,20 @@ fn amount(value: &Value) -> Option<i64> {
         .filter(|cents| *cents > 0)
 }
 
-/// Whether the only one there can be is in the list. None for any other list.
-fn takes(value: &Value, only: &str) -> Option<bool> {
+/// Whether dollars are in a list that can have nothing else. None for any other list.
+fn takes_dollars(value: &Value) -> Option<bool> {
     let list = value.as_array()?;
-    let is_known = list.len() <= 1 && list.iter().all(|one| one == only);
+    let is_known = list.len() <= 1 && list.iter().all(|one| one == "usd");
     is_known.then_some(!list.is_empty())
+}
+
+/// The methods of a list that has each only once. None for any other list.
+fn methods(value: &Value) -> Option<Vec<Method>> {
+    let list = value.as_array()?;
+    let methods = list.iter().map(|one| Method::of(one.as_str()?));
+    let methods: Vec<Method> = methods.collect::<Option<_>>()?;
+    let is_unique = methods.len() <= 2 && (methods.len() < 2 || methods[0] != methods[1]);
+    is_unique.then_some(methods)
 }
 
 impl Bounds {
@@ -179,8 +195,8 @@ impl Bounds {
             least: amount(&value["minimumAmount"])?,
             most: amount(&value["maximumAmount"])?,
             in_all: amount(&value["rollingThirtyDayMaximumAmount"])?,
-            takes_dollars: takes(&value["allowedCurrencies"], "usd")?,
-            takes_cards: takes(&value["allowedMethods"], "card")?,
+            takes_dollars: takes_dollars(&value["allowedCurrencies"])?,
+            methods: methods(&value["allowedMethods"])?,
         };
         (bounds.least <= bounds.most && bounds.most <= bounds.in_all).then_some(bounds)
     }
@@ -349,6 +365,8 @@ impl Allowance {
                 "rollingRemainingAmount": money::amount(left),
             }),
         };
+        let methods = self.bounds.methods.iter().map(|method| method.name());
+        told["allowedMethods"] = methods.collect();
         told["maximumBalanceAmount"] = money::amount(self.most_held).into();
         told["balanceRemainingAmount"] = money::amount(room).into();
         told["newAccount"] = if self.is_new {
@@ -362,13 +380,11 @@ impl Allowance {
         } else {
             Value::Null
         };
-        let wait = self.own.card;
-        let wait = if self.is_new {
-            wait.new
-        } else {
-            wait.established
-        };
-        told["spendWaitHours"] = json!({ "card": wait });
+        let waits = [Method::Card, Method::Bank].map(|method| {
+            let hours = self.own.wait(method).hours(self.is_new);
+            (method.name().to_owned(), Value::from(hours))
+        });
+        told["spendWaitHours"] = Value::Object(waits.into_iter().collect());
         Ok(told)
     }
 }
@@ -423,7 +439,7 @@ async fn available(sources: Sources<'_>, rules: &Rules, account: &str) -> Result
     let bounds = bounds(sources.payments).await?;
     let allowance = Allowance::of(sources.settlement, account, created, own, bounds).await?;
     rule(allowance.bounds.takes_dollars, NO_CURRENCY)?;
-    rule(allowance.bounds.takes_cards, NO_METHOD)?;
+    rule(!allowance.bounds.methods.is_empty(), NO_METHOD)?;
     let mut db = sources.payments.session().await?;
     let left = left(&mut db, account, &allowance.bounds).await?;
     let room = room(&mut db, account, &allowance.held, allowance.most_held, None).await?;
@@ -515,13 +531,13 @@ mod tests {
                 .to_string(),
             json!({
                 "available": true, "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "100.00",
-                "rollingRemainingAmount": "150.00", "maximumBalanceAmount": "2000.00",
+                "rollingRemainingAmount": "150.00", "allowedMethods": ["card"], "maximumBalanceAmount": "2000.00",
                 "balanceRemainingAmount": "2000.00",
                 "newAccount": {
                     "until": "1970-01-31T00:00:00.000Z", "maximumAmount": "100.00",
                     "rollingThirtyDayMaximumAmount": "200.00",
                 },
-                "spendWaitHours": { "card": 72 },
+                "spendWaitHours": { "card": 72, "bank-account": 72 },
             })
             .to_string()
         );
@@ -531,7 +547,10 @@ mod tests {
         let told = grown.told(40_000, 30_000).unwrap();
         assert_eq!(told["maximumAmount"], "300.00");
         assert_eq!(told["newAccount"], Value::Null);
-        assert_eq!(told["spendWaitHours"], json!({ "card": 0 }));
+        assert_eq!(
+            told["spendWaitHours"],
+            json!({ "card": 0, "bank-account": 0 })
+        );
         for (left, room, reason) in [
             (499, 0, NONE_LEFT),
             (500, 499, NO_ROOM),
@@ -560,7 +579,7 @@ mod tests {
             most: 50_000,
             in_all: 200_000,
             takes_dollars: true,
-            takes_cards: true,
+            methods: vec![Method::Card],
         };
         assert_eq!(Bounds::of(&launch), Some(right));
         for (name, value, is_read) in [
@@ -586,6 +605,15 @@ mod tests {
             ("allowedCurrencies", json!(["usd", "usd"]), false),
             ("allowedCurrencies", json!(["eur"]), false),
             ("allowedMethods", json!([]), true),
+            ("allowedMethods", json!(["bank-account"]), true),
+            ("allowedMethods", json!(["bank-account", "card"]), true),
+            ("allowedMethods", json!(["card", "card"]), false),
+            (
+                "allowedMethods",
+                json!(["card", "bank-account", "card"]),
+                false,
+            ),
+            ("allowedMethods", json!(["link"]), false),
             ("allowedMethods", json!("card"), false),
             ("note", json!(1), false),
         ] {

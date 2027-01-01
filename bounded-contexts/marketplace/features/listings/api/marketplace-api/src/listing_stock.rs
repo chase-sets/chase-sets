@@ -10,7 +10,7 @@ use crate::{
     evidence, is_object,
     listing::{self, unread},
     listing_changes::{
-        Event, Limits, Refused, Stop, changed, closing, fit, in_force, kept, limits, number,
+        Event, Limits, Refused, Stop, changed, closing, fit, in_force, kept, limits, number, priced,
     },
     previews::{self, Terms},
     streams::{self, AT_ONCE, History},
@@ -30,6 +30,8 @@ use chase_sets_marketplace_inventory_supply_runner::listing::{
 };
 use chase_sets_marketplace_listing_command_runner::{
     attempt::{Attempt, PUBLISH, QUANTITY},
+    create::{CAP, OVER},
+    engine::{UNMEASURED, UNPRICED},
     follows,
     price::{self, CAPPED},
 };
@@ -41,6 +43,14 @@ use serde_json::{Value, json};
 const PASSES: usize = 5;
 /// How often a change is decided anew because the item's listings changed.
 const TRIES: usize = 5;
+
+/// Why a listing does not go on sale.
+const NO_ITEM: &str = "Listing inventory item is missing.";
+const GONE: &str = "Withdrawn listings cannot be published.";
+const GONE_BEFORE: &str = "Withdrawn listings cannot refresh evidence requirements.";
+const ON_SALE: &str = "Listing is already active.";
+const JUDGED_BEFORE: &str =
+    "Listing evidence requirements changed. Refresh readiness before publication.";
 
 const AVAILABILITY: &str = "marketplace.seller-listing-availability-";
 
@@ -103,6 +113,19 @@ pub async fn change(
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
+    changed(made(db, terms, maker, step, id, headers, &body).await)
+}
+
+/// The same for a body that was read. The events of the change are recorded for its answer.
+pub async fn made(
+    db: &Pool,
+    terms: &Terms,
+    maker: &Maker,
+    step: Step,
+    id: &str,
+    headers: &HeaderMap,
+    body: &Value,
+) -> Result<Answer, Stop> {
     let stream = &format!("{STREAM}{id}");
     let change = Change {
         db,
@@ -111,7 +134,7 @@ pub async fn change(
         id,
         stream,
     };
-    changed(change.made(step, headers, &body).await)
+    change.made(step, headers, body).await
 }
 
 struct Change<'a> {
@@ -251,15 +274,21 @@ impl Change<'_> {
         sellable(&listing)?;
         let price = listing.amount().map_err(unread)?;
         let has_price = price.is_some_and(|price| !price.is_empty());
-        if listing.item.is_empty() || !has_price || !listing.measured() {
-            return Err(Refused::Rejected.into());
+        for (is_there, why) in [
+            (!listing.item.is_empty(), NO_ITEM),
+            (has_price, price::UNPRICED),
+            (listing.measured(), UNMEASURED),
+        ] {
+            if !is_there {
+                return Err(Refused::Rejected.because(why));
+            }
         }
         let at = now();
         let (requirements, readiness) = evidence::judged(self.db, &listing, history, &at).await?;
         // It may have changed while that was looked up.
         let facts = streams::whole(self.db, self.stream, None).await?.facts;
         if self.owned(&facts)?.status == Status::Withdrawn {
-            return Err(Refused::Rejected.into());
+            return Err(Refused::Rejected.because(GONE_BEFORE));
         }
         let mut session = self.db.session().await.map_err(Failed::from)?;
         let (kind, payload) = refreshed(&requirements);
@@ -309,7 +338,7 @@ impl Change<'_> {
                 return Err(Stop::Overtaken);
             }
             if listing.item.is_empty() {
-                return Err(Refused::Rejected.into());
+                return Err(Refused::Rejected.because(NO_ITEM));
             }
             let shelf = Shelf::load(self.db, &listing.item, self.id).await?;
             let left = supply::left(self.db, &listing.item, None).await?;
@@ -403,9 +432,7 @@ impl Change<'_> {
 
 /// `quoteListingTerms`
 pub async fn quoted(of: &Terms, account: &str, price: &str) -> Result<Value, Stop> {
-    if !previews::is_price(price) {
-        return Err(Refused::Rejected.into());
-    }
+    priced(price)?;
     let at = now();
     match terms::resolve(&of.db, Some(&of.accounts), account, price, &at).await {
         Ok(resolved) => Ok(previews::quote(&resolved, &at)),
@@ -415,9 +442,14 @@ pub async fn quoted(of: &Terms, account: &str, price: &str) -> Result<Value, Sto
 }
 
 /// Whether a listing can offer that many units. The seller's page keeps no more.
-pub fn cap(asked: f64) -> Result<i64, Refused> {
-    let is_one = asked.fract() == 0.0 && (1.0..=f64::from(i32::MAX)).contains(&asked);
-    is_one.then_some(asked as i64).ok_or(Refused::Rejected)
+pub fn cap(asked: f64) -> Result<i64, Stop> {
+    if asked.fract() != 0.0 || asked < 1.0 {
+        return Err(Refused::Rejected.because(CAP));
+    }
+    if asked > f64::from(i32::MAX) {
+        return Err(Refused::Rejected.because(OVER));
+    }
+    Ok(asked as i64)
 }
 
 impl Asked {
@@ -469,10 +501,10 @@ impl Asked {
 impl Command<'_> {
     /// The events of it, or none where the listing is so already.
     fn decide(&self, facts: &[Fact], listing: &Listing) -> Result<Vec<Event>, Stop> {
-        if listing.status == Status::Withdrawn {
-            return Err(Refused::Rejected.into());
-        }
+        let is_gone = listing.status == Status::Withdrawn;
         match self {
+            Self::Quantity { .. } if is_gone => Err(Refused::Rejected.into()),
+            Self::Publish { .. } if is_gone => Err(Refused::Rejected.because(GONE)),
             Self::Quantity {
                 cap,
                 follows,
@@ -481,14 +513,20 @@ impl Command<'_> {
             } => offered(facts, listing, *cap, *follows, *limits, added.as_ref()),
             Self::Publish { requirements, at } => {
                 if listing.status == Status::Active {
-                    return Err(Refused::Rejected.into());
+                    return Err(Refused::Rejected.because(ON_SALE));
                 }
                 sellable(listing)?;
                 let has_price = listing.price().map_err(unread)?.is_some();
                 let hash = |of: &Value| of["requirementHash"].clone();
                 let is_judged = required(facts).map(hash) == Some(hash(requirements));
-                if !has_price || !listing.measured() || !is_judged {
-                    return Err(Refused::Rejected.into());
+                for (is_so, why) in [
+                    (has_price, UNPRICED),
+                    (listing.measured(), UNMEASURED),
+                    (is_judged, JUDGED_BEFORE),
+                ] {
+                    if !is_so {
+                        return Err(Refused::Rejected.because(why));
+                    }
                 }
                 Ok(vec![published(listing, at)])
             }
@@ -497,17 +535,17 @@ impl Command<'_> {
 }
 
 /// What a listing of its own needs before anything is asked about it.
-fn sellable(listing: &Listing) -> Result<(), Refused> {
+fn sellable(listing: &Listing) -> Result<(), Stop> {
     if !listing.native {
-        return Err(Refused::Rejected);
+        return Err(Refused::Rejected.because(price::CHANNEL_ONLY));
     }
     if listing.sold_out() {
-        return Err(Refused::SoldOut);
+        return Err(Refused::SoldOut.into());
     }
-    listing
-        .certified()
+    let is_certified = listing.certified();
+    is_certified
         .then_some(())
-        .ok_or(Refused::Uncertified)
+        .ok_or_else(|| Refused::Uncertified.into())
 }
 
 /// `UpdateListingQuantityCap`
@@ -835,6 +873,10 @@ mod tests {
         Err(Stop::Refused(Refused::Rejected))
     }
 
+    fn because<T>(why: &'static str) -> Result<T, Stop> {
+        Err(Refused::Rejected.because(why))
+    }
+
     #[test]
     fn only_a_null_asks_for_all_there_is() {
         for (body, cap) in [
@@ -910,9 +952,10 @@ mod tests {
         let events = set(&more, 5.0, true).unwrap();
         assert_eq!(events[0].1["followsStock"], true);
         assert_eq!(units(&events[0].1["feeLocks"]), [2, 3]);
-        for cap in [0.0, -1.0, 1.5, f64::NAN, f64::INFINITY, 2_147_483_648.0] {
-            assert_eq!(set(&more, cap, false), rejected(), "{cap}");
+        for cap in [0.0, -1.0, 1.5, f64::NAN, f64::INFINITY] {
+            assert_eq!(set(&more, cap, false), because(CAP), "{cap}");
         }
+        assert_eq!(set(&more, 2_147_483_648.0, false), because(OVER));
         let gone = history(&[], &[("withdrawn", json!({}))]);
         assert_eq!(set(&gone, 1.0, false), rejected());
     }
@@ -949,7 +992,7 @@ mod tests {
             assert_eq!(data["feeLocks"][0]["feeQuoteFingerprint"], "new");
             assert_eq!(paused, &json!({ "reason": next }));
         }
-        assert_eq!(sellable(&folded(&sold(None))), Err(Refused::SoldOut));
+        assert_eq!(sellable(&folded(&sold(None))), Err(Refused::SoldOut.into()));
     }
 
     #[test]
@@ -981,10 +1024,13 @@ mod tests {
         let events = publish(&facts, "b").unwrap();
         let data = json!({ "listingId": ID, "sellerAccountId": ACCOUNT, "publishedAt": at });
         assert_eq!(events, [(PUBLISHED, data)]);
-        assert_eq!(publish(&facts, "a"), rejected());
-        assert_eq!(publish(&after(&facts, &events), "b"), rejected());
+        assert_eq!(publish(&facts, "a"), because(JUDGED_BEFORE));
+        assert_eq!(publish(&after(&facts, &events), "b"), because(ON_SALE));
         let unmeasured = [("productMeasureSnapshot", Value::Null)];
-        assert_eq!(publish(&history(&unmeasured, &ready), "b"), rejected());
+        let unmeasured = publish(&history(&unmeasured, &ready), "b");
+        assert_eq!(unmeasured, because(UNMEASURED));
+        let gone = [ready[0].clone(), ("withdrawn", json!({}))];
+        assert_eq!(publish(&history(&measured, &gone), "b"), because(GONE));
         let card = json!({ "gradingCompany": "PSA", "certificationNumber": null });
         let slab = history(&[measured[0].clone(), ("gradedCard", card)], &ready);
         assert_eq!(publish(&slab, "b"), Err(Refused::Uncertified.into()));

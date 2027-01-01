@@ -100,7 +100,10 @@ pub fn told(event: &Event, names: &[String]) -> String {
             })
         }
         Event::Unread { contexts } => json!({ "event": "unread", "contexts": contexts }),
-        Event::Looked => json!({ "event": "looked" }),
+        Event::Looked { waited } => {
+            let waited = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
+            json!({ "event": "looked", "waitedMs": waited })
+        }
     };
     line.to_string() + "\n"
 }

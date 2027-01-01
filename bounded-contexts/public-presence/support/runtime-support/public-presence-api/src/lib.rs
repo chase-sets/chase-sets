@@ -23,6 +23,7 @@ mod waitlist;
 mod waves;
 
 pub use routes::CONTEXT;
+pub use waves::GOVERNED as POLICIES;
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "public-presence";
