@@ -21,7 +21,7 @@ pub use crate::{
     logins::{IN_DISPUTE, Login, Owner as LoginOwner},
     owners::Contact,
     registering::{Named, Registered},
-    registration_consent::{AHEAD, Agreed, FRESH, Keys},
+    registration_consent::{AHEAD, Agreed, FRESH, Keys, Required, UNAFFIRMED},
     user_commands::Sort,
 };
 use chase_sets_api_mounts::{Answer, Commits, Failed};
@@ -208,6 +208,11 @@ impl<'a> ForAuth<'a> {
             Ok(registered) => Ok(Ok(registered)),
             Err(ended) => ended.answer().map(Err),
         }
+    }
+
+    /// What somebody new has to agree to now.
+    pub async fn required(&self) -> Result<Required, Failed> {
+        Required::now(&mut self.commands.db.session().await?).await
     }
 
     /// `createGuestAccountForAuth`: the id of an account for a guest at checkout, who is nobody yet.

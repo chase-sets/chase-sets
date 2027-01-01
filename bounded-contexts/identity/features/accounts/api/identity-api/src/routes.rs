@@ -343,7 +343,12 @@ impl Routes {
             WITHDRAW => return self.withdraw(call, acting.as_ref()).await,
             REPORTS => return reports::submit(&self.db, call).await,
             TERMS => return activation::terms(&self.db, call.signed_in()?).await,
-            ACCEPT => return Ok(activation::accept_terms(call.signed_in()?)),
+            ACCEPT => {
+                let caller = call.signed_in()?;
+                let context = changes::context(caller, call.trace.clone());
+                let done = activation::accept_terms(&self.db, caller, &context, &call.commits);
+                return done.await.or_else(Ended::answer);
+            }
             PREFERENCES if rule.method == Method::PUT => {
                 let context = changes::context(call.signed_in()?, call.trace.clone());
                 let trusts_forwarded = self.trusts_forwarded;

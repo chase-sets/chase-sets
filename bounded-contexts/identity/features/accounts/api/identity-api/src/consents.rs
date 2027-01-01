@@ -170,6 +170,15 @@ impl Consent {
         }
     }
 
+    /// Whether this user agreed in this account to this version of a policy, and did not take it back.
+    pub fn is_given_by(&self, [user, account, policy, version]: [&str; 4]) -> bool {
+        let Some([_, told @ ..]) = &self.told else {
+            return false;
+        };
+        let of = ["user", user, account, policy, version];
+        self.withdrawn_at.is_none() && told.iter().zip(of).all(|(told, wanted)| *told == wanted)
+    }
+
     /// `about`, of what its stream says.
     pub fn about(&self) -> Option<[&str; 3]> {
         let [_, sort, user, account, policy, _] = self.told.as_ref()?;

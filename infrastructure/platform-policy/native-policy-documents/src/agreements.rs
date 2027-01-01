@@ -14,6 +14,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Append, Context, Expected, Pool, Session, StoreError};
+use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Map, Value, json};
 
 /// `CONSENT_POLICY_SCHEMA_SUMMARY`
@@ -132,6 +133,17 @@ impl Text {
         }
     }
 
+    /// When it can be put in force from, in milliseconds. None where that is not said as `isPublicPolicyEffectiveAt`
+    /// has it, and then it cannot be at all.
+    pub fn starts(&self) -> Option<i64> {
+        let from = self.from?;
+        let Parsed::Ms(at) = time::parse(from) else {
+            return None;
+        };
+        let is_said = |told: String| from == told || from == told.replace(".000Z", "Z");
+        time::iso(at).is_some_and(is_said).then_some(at)
+    }
+
     pub async fn standing(&self, session: &mut Session) -> Result<Standing, StoreError> {
         if !self.is_open {
             return Ok(Standing::Closed);
@@ -182,11 +194,7 @@ impl Text {
         user: Option<&str>,
         account: &str,
     ) -> Result<Acceptance, Failed> {
-        let of = [
-            Bind::Text(self.key),
-            Bind::Maybe(user),
-            Bind::Text(account),
-        ];
+        let of = [Bind::Text(self.key), Bind::Maybe(user), Bind::Text(account)];
         let last = rows::all(identity, CURRENT, &of).await?.pop();
         Ok(Acceptance {
             text: *self,
@@ -281,7 +289,8 @@ mod tests {
     fn only_what_is_asked_for_now_counts_as_agreed_to() {
         let given = |version: Option<&str>, last: Option<(&str, &str)>| {
             let last = last.map(|(version, status)| {
-                let last = json!({ "policy_version": version, "recorded_at": "at", "status": status });
+                let last =
+                    json!({ "policy_version": version, "recorded_at": "at", "status": status });
                 last.as_object().unwrap().clone()
             });
             Acceptance {
@@ -314,6 +323,28 @@ mod tests {
             given(None, None).told().to_string(),
             r#"{"policyKey":"terms-of-service","requiredVersion":"","accepted":false,"acceptedVersion":null,"acceptedAt":null}"#
         );
+    }
+
+    #[test]
+    fn a_text_says_when_it_can_be_put_in_force() {
+        let from = |from| Text { from, ..OPEN }.starts();
+        let at = Some(1_798_956_000_000);
+        for said in ["2027-01-03T06:00:00.000Z", "2027-01-03T06:00:00Z"] {
+            assert_eq!(from(Some(said)), at, "{said}");
+        }
+        for other in [
+            "not-a-date",
+            "2026-02-30T00:00:00.000Z",
+            "2027-01-03",
+            "2027-01-03T06:00:00.00Z",
+            "2027-01-03T07:00:00+01:00",
+        ] {
+            assert_eq!(from(Some(other)), None, "{other}");
+        }
+        assert_eq!(from(None), None);
+        for text in TEXTS {
+            assert!(text.starts().is_some(), "{}", text.key);
+        }
     }
 
     #[test]

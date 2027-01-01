@@ -2,10 +2,12 @@
 //! `support/runtime-support/registration-consent-signing.ts`.
 //!
 //! The page is told what has to be agreed to, signed by us, and sends that back with whether it was. So nobody
-//! agrees to a text they were not shown. No policy has to be agreed to yet: see `registering.rs`.
+//! agrees to a text they were not shown. What that is now is asked again when they are registered.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_api_mounts::{Answer, Failed};
+use chase_sets_event_store::Session;
+use chase_sets_policy_documents::agreements::{Guard, REGISTRATION, Standing, Text};
 use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
@@ -66,18 +68,77 @@ pub struct Keys {
 
 /// What somebody agreed to, or that nobody asked them. Only this module makes one, so nobody is registered by a
 /// page without it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Agreed {
-    /// How many texts. Which they are does not matter while none is asked for.
-    texts: usize,
+    /// The key and the version of each text they were shown, in that order. None where nobody asked them.
+    texts: Option<Vec<[String; 2]>>,
 }
 
 impl Agreed {
-    /// For whoever registers without a page to agree on, as `resolveUnaffirmedRegistrationConsent` has it.
-    pub const NOTHING: Self = Self { texts: 0 };
+    /// For whoever registers without a page to agree on, as `resolveUnaffirmedRegistrationConsent` has it. They are
+    /// registered as long as nothing has to be agreed to.
+    pub const NOTHING: Self = Self { texts: None };
 
-    pub(crate) fn is_nothing(self) -> bool {
-        self.texts == 0
+    /// What they were shown and agreed to, if somebody asked them.
+    pub(crate) fn shown(&self) -> Option<&[[String; 2]]> {
+        self.texts.as_deref()
+    }
+}
+
+/// What a new person has to agree to now: `registrationConsentBundles.resolve`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Required {
+    /// In the order they are asked for.
+    pub texts: Vec<&'static Text>,
+    /// What says so, also of a text nobody has to agree to now.
+    pub guards: Vec<Guard>,
+}
+
+impl Required {
+    pub async fn now(session: &mut Session) -> Result<Self, Failed> {
+        let mut required = Self::default();
+        for text in REGISTRATION {
+            let standing = text.standing(session).await?;
+            required.add(text, standing)?;
+        }
+        Ok(required)
+    }
+
+    /// Where nobody can tell what is in force of one, nobody is asked for the rest of them either.
+    fn add(&mut self, text: &'static Text, standing: Standing) -> Result<(), Failed> {
+        match standing {
+            Standing::Closed => {}
+            Standing::Inactive(guard) => self.guards.push(guard),
+            Standing::Required(guard) => {
+                self.texts.push(text);
+                self.guards.push(guard);
+            }
+            Standing::Unresolved => {
+                let why = "what a new person has to agree to is not known";
+                return Err(Failed(why.into()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether whoever was not asked can be registered.
+    pub(crate) fn lets_go(&self) -> Result<(), Answer> {
+        self.texts.is_empty().then_some(()).ok_or_else(unaffirmed)
+    }
+
+    /// Whether these are the texts that were shown, in the same order.
+    pub fn are(&self, shown: &[[String; 2]]) -> bool {
+        let asked = self.texts.iter().map(|text| [text.key, text.version]);
+        asked.eq(shown
+            .iter()
+            .map(|[key, version]| [key.as_str(), version.as_str()]))
+    }
+
+    /// The key, the version and the address of each.
+    pub fn listed(&self) -> Vec<[&'static str; 3]> {
+        let each = self.texts.iter();
+        each.map(|text| [text.key, text.version, text.href])
+            .collect()
     }
 }
 
@@ -109,12 +170,16 @@ impl Keys {
     }
 
     /// `GET /internal/auth/registration-consent`: what has to be agreed to at this time, signed.
-    pub fn mint(&self, now: i64) -> Result<Answer, Failed> {
+    pub fn mint(&self, required: &Required, now: i64) -> Result<Answer, Failed> {
         let at = time::iso(now).ok_or_else(|| Failed("a time out of its range".into()))?;
-        let signature = signed(&self.current, &payload(&[], &at));
+        let texts = required.listed();
+        let signature = signed(&self.current, &payload(&texts, &at));
+        let each = texts.into_iter().map(|[policy, version, href]| {
+            json!({ "policyKey": policy, "version": version, "href": href })
+        });
         Ok(Answer::ok(json!({
             "bundleKey": BUNDLE,
-            "requirements": [],
+            "requirements": each.collect::<Vec<_>>(),
             "resolvedAt": at,
             "signature": signature,
         })))
@@ -140,11 +205,14 @@ impl Keys {
         if sent.at - now > AHEAD {
             return Err(refused(EXPIRED, "not-yet-valid", TOO_EARLY));
         }
-        let texts = sent.requirements.len();
-        if texts > 0 && !sent.is_affirmed {
-            return Err(refused(UNAFFIRMED, "unaffirmed", NOT_AFFIRMED));
+        if !sent.requirements.is_empty() && !sent.is_affirmed {
+            return Err(unaffirmed());
         }
-        Ok(Agreed { texts })
+        let each = sent.requirements.iter();
+        let each = each.map(|[key, version, _]| [*key, *version].map(str::to_owned));
+        Ok(Agreed {
+            texts: Some(each.collect()),
+        })
     }
 
     /// Every key is compared, so that the time it takes does not say which one it was.
@@ -199,6 +267,11 @@ impl<'a> Sent<'a> {
             is_affirmed,
         })
     }
+}
+
+/// To whoever was not asked, or did not agree.
+fn unaffirmed() -> Answer {
+    refused(UNAFFIRMED, "unaffirmed", NOT_AFFIRMED)
 }
 
 /// To whoever agreed to a text that is not asked for, or no longer.
@@ -258,13 +331,24 @@ mod tests {
     use super::*;
 
     const AT: i64 = 1_767_323_045_678;
+    const NONE: Required = Required {
+        texts: Vec::new(),
+        guards: Vec::new(),
+    };
+
+    fn both() -> Required {
+        Required {
+            texts: REGISTRATION.to_vec(),
+            guards: Vec::new(),
+        }
+    }
 
     fn keys() -> Keys {
         Keys::of(Some(" new "), Some("old,, older "), Some("between us")).unwrap()
     }
 
     fn minted(keys: &Keys) -> Value {
-        json!({ "resolution": keys.mint(AT).unwrap().body, "affirmed": false })
+        json!({ "resolution": keys.mint(&NONE, AT).unwrap().body, "affirmed": false })
     }
 
     /// One that asks for something, signed as we would.
@@ -308,7 +392,7 @@ mod tests {
             assert_eq!(keys.previous, ["old"]);
             // Both made with `createHmac` of Node.
             assert_eq!(keys.current, "BCRNznPDb2h2IFCxDHnyz3WjCOtCpHuJ89O-Pjqm0XE");
-            let minted = keys.mint(AT).unwrap().body;
+            let minted = keys.mint(&NONE, AT).unwrap().body;
             assert_eq!(
                 minted["signature"],
                 "T-PEQHGdlgwSlP1RccHt8HYQNEcW4gOXJEnIYSNOKsY"
@@ -319,7 +403,7 @@ mod tests {
     #[test]
     fn what_is_signed_is_what_node_signs() {
         // Made with `createHmac` of Node.
-        let minted = keys().mint(AT).unwrap().body;
+        let minted = keys().mint(&NONE, AT).unwrap().body;
         assert_eq!(minted["resolvedAt"], "2026-01-02T03:04:05.678Z");
         assert_eq!(
             payload(&[], "2026-01-02T03:04:05.678Z"),
@@ -338,7 +422,9 @@ mod tests {
 
     #[test]
     fn what_we_signed_counts_for_a_day_under_any_key_of_ours() {
-        let nothing = Ok(Agreed::NOTHING);
+        let nothing = Ok(Agreed {
+            texts: Some(Vec::new()),
+        });
         for key in ["new", "old", "older"] {
             let sent = minted(&Keys::of(Some(key), None, None).unwrap());
             assert_eq!(keys().agreed(Some(&sent), AT), nothing, "{key}");
@@ -366,13 +452,60 @@ mod tests {
     fn a_text_that_is_asked_for_has_to_be_agreed_to() {
         let texts = [["terms", "1", "/terms"], ["privacy", "2", "/privacy"]];
         let agreed = keys().agreed(Some(&asking(&texts, true)), AT).unwrap();
-        assert!(!agreed.is_nothing());
+        assert_eq!(agreed.shown().unwrap(), [["terms", "1"], ["privacy", "2"]]);
         assert_eq!(why(&asking(&texts, false)).0, "unaffirmed");
         // In another order it is another list.
         let mut turned = asking(&texts, true);
         let list = turned["resolution"]["requirements"].as_array_mut();
         list.unwrap().reverse();
         assert_eq!(why(&turned).0, "signature-invalid");
+    }
+
+    #[test]
+    fn what_is_asked_for_now_is_signed_and_agreed_to_as_it_was_shown() {
+        let minted = keys().mint(&both(), AT).unwrap().body;
+        let listed = minted["requirements"].to_string();
+        assert_eq!(
+            listed,
+            format!(
+                r#"[{{"policyKey":"terms-of-service","version":"{}","href":"/terms"}},{{"policyKey":"privacy-policy","version":"{}","href":"/privacy"}}]"#,
+                REGISTRATION[0].version, REGISTRATION[1].version
+            )
+        );
+        let sent = |is_affirmed: bool| json!({ "resolution": minted, "affirmed": is_affirmed });
+        assert_eq!(why(&sent(false)).0, "unaffirmed");
+        let agreed = keys().agreed(Some(&sent(true)), AT).unwrap();
+        let mut agreed = agreed.shown().unwrap().to_vec();
+        assert!(both().are(&agreed) && !NONE.are(&agreed) && NONE.are(&[]));
+        agreed.reverse();
+        assert!(!both().are(&agreed));
+        agreed.reverse();
+        agreed[1][1] = "v0".into();
+        assert!(!both().are(&agreed));
+        assert!(!both().are(&agreed[..1]));
+    }
+
+    #[test]
+    fn whoever_was_not_asked_is_registered_only_while_nothing_is_asked_for() {
+        assert_eq!(Agreed::NOTHING.shown(), None);
+        assert_eq!(NONE.lets_go(), Ok(()));
+        let refused = both().lets_go().unwrap_err();
+        assert_eq!(
+            refused.body.to_string(),
+            format!(
+                r#"{{"error":{{"code":"{UNAFFIRMED}","reason":"unaffirmed","message":"{NOT_AFFIRMED}"}}}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn what_nobody_can_tell_of_one_text_is_asked_of_nobody() {
+        let mut required = Required::default();
+        for text in REGISTRATION {
+            required.add(text, Standing::Closed).unwrap();
+        }
+        assert_eq!(required, NONE);
+        assert!(required.add(REGISTRATION[0], Standing::Unresolved).is_err());
     }
 
     #[test]

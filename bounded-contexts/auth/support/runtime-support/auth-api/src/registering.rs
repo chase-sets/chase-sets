@@ -19,7 +19,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_auth_request_actor::of_role;
 use chase_sets_event_store::{Pool, create_id};
-use chase_sets_identity_api::for_auth::{Agreed, ForAuth, Keys, Named, Registered, Sort};
+use chase_sets_identity_api::for_auth::{Agreed, ForAuth, Keys, Named, Registered, Required, Sort};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -140,7 +140,8 @@ impl Registering {
     }
 
     /// `registrationConsentFrom`: what somebody agreed to whom another way than `POST /register` registers. Who brought
-    /// nothing agreed to nothing. What they brought counts as it is or not at all.
+    /// nothing was not asked, and is registered only while nothing has to be agreed to. What they brought counts as it
+    /// is or not at all.
     pub fn brought(&self, sent: Option<&Value>) -> Result<Result<Agreed, Answer>, Failed> {
         match sent.filter(|sent| !sent.is_null()) {
             None => Ok(Ok(Agreed::NOTHING)),
@@ -149,8 +150,9 @@ impl Registering {
     }
 
     /// What has to be agreed to.
-    pub fn consent(&self) -> Result<Answer, Failed> {
-        self.keys()?.mint(now()?)
+    pub async fn consent(&self, identity: &Pool) -> Result<Answer, Failed> {
+        let required = Required::now(&mut identity.session().await?).await?;
+        self.keys()?.mint(&required, now()?)
     }
 
     pub fn closed(&self) -> Option<Answer> {

@@ -16,8 +16,9 @@ const REPLACEMENT: &str = include_str!("../../replacement.ts");
 const RESOLVER: &str = include_str!("../../resolver.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const STREAMS: &str = include_str!("../../policy-document-stream.ts");
-const BUNDLES: &str =
-    include_str!("../../../../bounded-contexts/identity/features/consents/domain/consent-bundle.ts");
+const BUNDLES: &str = include_str!(
+    "../../../../bounded-contexts/identity/features/consents/domain/consent-bundle.ts"
+);
 const ACTIVE: &str = include_str!(
     "../../../../bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts"
 );
@@ -367,7 +368,10 @@ fn the_texts_are_the_published_ones() {
         assert_eq!(ACTIVE.matches(&schema).count(), 1);
     }
     let registration = agreements::REGISTRATION.map(|text| format!("\"{}\"", text.key));
-    let registration = format!("members: Object.freeze([{}] as const)", registration.join(", "));
+    let registration = format!(
+        "members: Object.freeze([{}] as const)",
+        registration.join(", ")
+    );
     assert_eq!(BUNDLES.matches(&registration).count(), 1);
 }
 
