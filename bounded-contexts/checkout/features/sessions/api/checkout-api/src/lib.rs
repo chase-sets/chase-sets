@@ -16,6 +16,7 @@ mod delivered_quote;
 mod incumbent_tests;
 mod list_change;
 mod list_checkout;
+mod list_claims;
 mod list_confirm;
 mod list_confirmation;
 mod list_handoff;

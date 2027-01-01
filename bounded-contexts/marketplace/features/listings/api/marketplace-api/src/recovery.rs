@@ -227,12 +227,21 @@ async fn named(db: &Pool, sent: Sent, attempt: &attempts::Attempt) -> Found {
     }
 }
 
-/// What a change that has a stream of its own stored last, for a context that asked for it. None where nobody
-/// can say that it did.
-pub async fn stored(db: &Pool, attempt: &attempts::Attempt) -> Option<Stored> {
+/// Why a change that was made is not shown to have been made under its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unproven {
+    /// Nothing is stored under the name, so it was made in another way.
+    Elsewhere,
+    /// Nobody can say.
+    Unread,
+}
+
+/// What a change that has a stream of its own stored last, for a context that asked for it.
+pub async fn stored(db: &Pool, attempt: &attempts::Attempt) -> Result<Stored, Unproven> {
     match named(db, Sent::Named(attempt.kind()), attempt).await {
-        Found::Done(_, last) => Some(*last),
-        _ => None,
+        Found::Done(_, last) => Ok(*last),
+        Found::Nothing => Err(Unproven::Elsewhere),
+        Found::Another | Found::Unknown => Err(Unproven::Unread),
     }
 }
 

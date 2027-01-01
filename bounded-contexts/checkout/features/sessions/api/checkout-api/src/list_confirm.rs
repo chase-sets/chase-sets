@@ -7,8 +7,9 @@ use crate::{
     cart_attempt::hash,
     list_change::STREAM,
     list_checkout::{
-        self, NOT_THE_SAME, PRE_CONFIRM, STALE, Seller, Stop, changed, refused, worded,
+        self, NOT_THE_SAME, OPEN, PRE_CONFIRM, STALE, Seller, Stop, changed, refused, worded,
     },
+    list_claims::{Claim, Sale},
     list_confirmation::{self, Found},
     list_handoff::{self, Handoff, Here, Interrupted, UNREVIEWED},
     list_lines::{CONFIRMED, NO_LINE},
@@ -16,7 +17,7 @@ use crate::{
     list_readiness::{Snapshot, decisions},
     list_seller::Choices,
     readiness::either,
-    session_change::{CHANGED, INVALID},
+    session_change::INVALID,
     session_state::says,
 };
 use chase_sets_api_mounts::{Answer, Failed};
@@ -39,6 +40,7 @@ pub(crate) const NOWHERE: &str =
     "Seller confirmation evidence must include ship-from serviceability facts.";
 pub(crate) const UNPAID: &str = "Seller confirmation evidence must include payout readiness facts.";
 pub(crate) const INTERRUPTED: &str = "checkout_handoff_interrupted";
+pub(crate) const UNFINISHED: &str = "Another sale from this Sell List isn't finished. Go back to it and confirm it again. If you can't, remove what it already sold or listed from your Sell List, then start a new sale.";
 
 /// What a body asks to confirm.
 #[derive(Debug, PartialEq)]
@@ -153,13 +155,33 @@ impl Seller<'_> {
             }
         };
 
+        let sale = Sale {
+            seller: self.id,
+            version: list.version,
+            confirmation: &asked.id,
+        };
+        self.has_read_all()?;
+        let held_by_another = match self.claim(&sale).await? {
+            Claim::Ours => None,
+            Claim::Taken => Some(refused(OPEN, UNFINISHED)),
+            Claim::Moved => Some(changed()),
+        };
+        if let Some(stop) = held_by_another {
+            return self.unless_confirmed(asked, &request, stop).await;
+        }
         let steps = Here {
             sales: &self.others.sales,
             by,
         };
         let handoff = match list_handoff::handoff(&steps, &asked.id, &reviewed).await? {
             Ok(handoff) => handoff,
-            Err(interrupted) => return Err(Stop::Told(stopped(interrupted))),
+            Err(interrupted) => {
+                // The seller is told why the sale stopped. A claim that stays only makes them change the list first.
+                if interrupted.sold_nothing && self.release(&sale).await.is_err() {
+                    tracing::warn!("a claim of a Sell List could not be taken back");
+                }
+                return Err(Stop::Told(stopped(interrupted)));
+            }
         };
         let receipts = by.commits.told();
         let receipts = receipts.map(|receipt| json!({ "commandReceipt": receipt }));
@@ -180,9 +202,7 @@ impl Seller<'_> {
                     let told = told(self.id, &asked.id, version, completed, row);
                     return Ok(with_receipts(told, receipts));
                 }
-                Err(StoreError::Conflict) => {
-                    Stop::Told(Answer::error(StatusCode::CONFLICT, "conflict", CHANGED))
-                }
+                Err(StoreError::Conflict) => Stop::overtaken(),
                 Err(error) => error.into(),
             }
         } else {
