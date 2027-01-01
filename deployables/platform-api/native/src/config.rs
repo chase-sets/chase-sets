@@ -972,7 +972,7 @@ mod tests {
                 [false, true, false],
             ),
             (
-                "CATALOG_INTEGRATION_IMPORT_DISABLED",
+                "CATALOG_INTEGRATION_IMPORTS_DISABLED",
                 "tcgdex",
                 [true, false, false],
             ),
