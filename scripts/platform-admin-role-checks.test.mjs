@@ -39,7 +39,6 @@ const approved = {
   "bounded-contexts/catalog/features/provider-scope-mapping/api/mcp.ts": 2,
   "bounded-contexts/catalog/features/reference-data/api/mcp.ts": 2,
   "bounded-contexts/catalog/features/scope-registry/api/mcp.ts": 1,
-  "bounded-contexts/catalog/features/scope-sync-batches/api/count-capture-lifecycle.ts": 1,
   "bounded-contexts/catalog/features/scope-sync-batches/api/mcp.ts": 1,
   "bounded-contexts/catalog/features/scope-sync-batches/api/route.ts": 1,
   "bounded-contexts/catalog/features/source-observations/api/admin/primary-workbench-surface-read.ts": 1,

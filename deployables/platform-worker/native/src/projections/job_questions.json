@@ -1,0 +1,142 @@
+{
+  "marketplace.review-opportunity-publication": {
+    "context": "marketplace",
+    "sql": "SELECT 1 FROM marketplace_review_opportunity_work AS work WHERE generation > published_generation AND (last_fact IS NOT NULL OR EXISTS (SELECT 1 FROM marketplace_review_order_sources AS source WHERE source.order_id = work.order_id)) LIMIT 1"
+  },
+  "marketplace.managed-offer-work": {
+    "context": "marketplace",
+    "sql": "SELECT 1 FROM marketplace_managed_offer_work WHERE status <> 'completed' AND available_at <= now() LIMIT 1"
+  },
+  "marketplace.unlisted-stock-work": {
+    "context": "marketplace",
+    "sql": "SELECT 1 FROM marketplace_unlisted_stock_reviews WHERE status IN ('pricing', 'listing') AND available_at <= now() LIMIT 1"
+  },
+  "job:settlement.payout-reconciliation-jobs.lane-1": {
+    "context": "settlement",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM settlement_payout_reconciliation_jobs WHERE job_kind IN ('payout-reconciliation') AND ((status = 'running' AND claim_owner_id IN ('parked:job:settlement.payout-reconciliation-jobs.lane-1', 'parked:job:settlement.payout-reconciliation-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))) OR EXISTS (SELECT 1 FROM settlement_payout_reconciliation_work_units AS unit JOIN settlement_payout_reconciliation_jobs AS job ON job.job_id = unit.job_id WHERE job.status IN ('queued', 'running') AND job.job_kind IN ('payout-reconciliation') AND ((unit.state = 'running' AND unit.claim_owner_id = 'parked:job:settlement.payout-reconciliation-jobs.lane-1') OR (unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now()))))"
+  },
+  "job:pricing.recommendation-jobs.lane-1": {
+    "context": "pricing",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM pricing_recommendation_jobs WHERE job_kind IN ('refresh', 'apply', 'apply-approved') AND ((status = 'running' AND claim_owner_id IN ('parked:job:pricing.recommendation-jobs.lane-1', 'parked:job:pricing.recommendation-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))) OR EXISTS (SELECT 1 FROM pricing_recommendation_work_units AS unit JOIN pricing_recommendation_jobs AS job ON job.job_id = unit.job_id WHERE job.status IN ('queued', 'running') AND job.job_kind IN ('dismiss') AND ((unit.state = 'running' AND unit.claim_owner_id = 'parked:job:pricing.recommendation-jobs.lane-1') OR (unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now()))))"
+  },
+  "job:pricing.repricing-evaluation-jobs.lane-1": {
+    "context": "pricing",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM pricing_repricing_evaluation_jobs WHERE job_kind IN ('repricing-evaluation') AND ((status = 'running' AND claim_owner_id IN ('parked:job:pricing.repricing-evaluation-jobs.lane-1', 'parked:job:pricing.repricing-evaluation-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now())))"
+  },
+  "job:pricing.bulk-reprice-jobs.lane-1": {
+    "context": "pricing",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM pricing_bulk_reprice_jobs WHERE job_kind IN ('bulk-reprice') AND ((status = 'running' AND claim_owner_id IN ('parked:job:pricing.bulk-reprice-jobs.lane-1', 'parked:job:pricing.bulk-reprice-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now())))"
+  },
+  "job:pricing.repricing-dry-run-jobs.lane-1": {
+    "context": "pricing",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM pricing_repricing_dry_run_jobs WHERE job_kind IN ('repricing-dry-run') AND ((status = 'running' AND claim_owner_id IN ('parked:job:pricing.repricing-dry-run-jobs.lane-1', 'parked:job:pricing.repricing-dry-run-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now())))"
+  },
+  "fulfillment.support-return-labels": {
+    "context": "fulfillment",
+    "sql": "SELECT 1 FROM fulfillment_support_return_label_work work WHERE work.due_at <= now() AND (work.operation = 'issue' OR NOT EXISTS (SELECT 1 FROM fulfillment_support_return_label_work issue WHERE issue.support_request_id = work.support_request_id AND issue.operation = 'issue' AND issue.due_at IS NOT NULL)) LIMIT 1"
+  },
+  "discovery.search-embedding-enrichment": {
+    "context": "discovery",
+    "sql": "SELECT 1 FROM discovery_search_items AS item WHERE item.status = 'active' AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1) LIMIT 1"
+  },
+  "job:discovery.google-shopping-full-sync-jobs.lane-1": {
+    "context": "discovery",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM discovery_google_shopping_sync_jobs WHERE job_kind IN ('full-sync') AND ((status = 'running' AND claim_owner_id IN ('parked:job:discovery.google-shopping-full-sync-jobs.lane-1', 'parked:job:discovery.google-shopping-full-sync-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now())))"
+  },
+  "job:discovery.google-shopping-incremental-sync-jobs.lane-1": {
+    "context": "discovery",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM discovery_google_shopping_sync_jobs WHERE job_kind IN ('incremental-sync') AND ((status = 'running' AND claim_owner_id IN ('parked:job:discovery.google-shopping-incremental-sync-jobs.lane-1', 'parked:job:discovery.google-shopping-incremental-sync-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))) OR EXISTS (SELECT 1 FROM discovery_google_shopping_incremental_sync_requests WHERE not_before <= now())"
+  },
+  "job:discovery.google-shopping-diagnostics-jobs.lane-1": {
+    "context": "discovery",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM discovery_google_shopping_sync_jobs WHERE job_kind IN ('diagnostics-refresh') AND ((status = 'running' AND claim_owner_id IN ('parked:job:discovery.google-shopping-diagnostics-jobs.lane-1', 'parked:job:discovery.google-shopping-diagnostics-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now())))"
+  },
+  "channels.ebay-seller-setup-reconciliation": {
+    "context": "channels",
+    "sql": "SELECT 1 FROM channels_ebay_setup_cycles cycle JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id WHERE NOT cycle.retired AND cycle.due_at IS NOT NULL AND COALESCE(cycle.lease_until,cycle.due_at)<=now() LIMIT 1"
+  },
+  "job:channels.outbound-operations.lane-1": {
+    "context": "channels",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM channel_outbound_operations WHERE status = 'in-flight' AND claimed_until <= now()) OR EXISTS (SELECT 1 FROM channel_order_pull_operations WHERE status = 'in-flight' AND claimed_until <= now()) OR EXISTS (SELECT 1 FROM channel_live_export_operations WHERE status = 'in-flight' AND claimed_until <= now()) OR EXISTS (SELECT 1 FROM channel_tracking_writeback_operations WHERE status = 'in-flight' AND claimed_until <= now()) OR EXISTS (SELECT 1 FROM channel_ready_to_ship_canaries WHERE state IN ('armed', 'claimed') AND expires_at <= now()) OR EXISTS (SELECT 1 FROM channel_outbound_operations AS waiting JOIN channel_connections AS connection ON connection.connection_id = waiting.connection_id AND connection.status = 'disconnected' WHERE waiting.status = 'pending') OR EXISTS (SELECT 1 FROM channel_tracking_writeback_operations AS waiting JOIN channel_connections AS connection ON connection.connection_id = waiting.connection_id AND connection.status = 'disconnected' WHERE waiting.status = 'pending') OR EXISTS (SELECT 1 FROM channel_outbound_operations AS pending JOIN channel_connections AS connection ON connection.connection_id = pending.connection_id AND connection.status = 'active' AND connection.provider_key <> 'tcgplayer' JOIN channel_outbound_lanes AS lane ON lane.connection_id = pending.connection_id AND lane.channel_listing_id = pending.channel_listing_id AND lane.blocked_operation_id IS NULL WHERE pending.status = 'pending' AND pending.next_attempt_at <= now()) OR EXISTS (SELECT 1 FROM channel_connections AS connection JOIN channel_connector_pairings AS pairing ON pairing.connection_id = connection.connection_id AND pairing.state = 'paired' LEFT JOIN channel_live_export_schedules AS schedule ON schedule.connection_id = connection.connection_id WHERE connection.status = 'active' AND connection.provider_key = 'tcgplayer' AND (schedule.connection_id IS NULL OR schedule.next_due_at <= now() OR ((EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting\n      WHERE waiting.connection_id = connection.connection_id AND waiting.blocked_operation_id IS NOT NULL\n        AND waiting.blocked_reason = 'outcome-unknown'\n        AND waiting.blocked_at <= now() - interval '300 seconds'\n        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer\n          WHERE newer.connection_id = waiting.connection_id AND newer.status <> 'failed'\n            AND newer.enqueued_at >= waiting.blocked_at + interval '300 seconds'))\n    OR EXISTS (SELECT 1 FROM channel_outbound_operations AS held\n      JOIN channel_sync_run_rows AS moved ON moved.channel_listing_id = held.channel_listing_id\n        AND moved.member_kind <> 'refused'\n      JOIN channel_sync_runs AS run ON run.run_id = moved.run_id AND run.connection_id = held.connection_id\n        AND run.move_attempted_at IS NOT NULL\n      WHERE held.connection_id = connection.connection_id AND held.status = 'pending'\n        AND held.last_rejection_code = 'staged-liveSnapshot'\n        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer\n          WHERE newer.connection_id = held.connection_id AND newer.status <> 'failed'\n            AND newer.enqueued_at >= run.move_attempted_at)))\n    AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS recent\n      WHERE recent.connection_id = connection.connection_id\n        AND recent.enqueued_at > now() - interval '1800 seconds'))) AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS live WHERE live.connection_id = connection.connection_id AND live.status IN ('pending', 'in-flight')))"
+  },
+  "job:channels.ebay-listing-checks.lane-1": {
+    "context": "channels",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM channels_ebay_listing_checks WHERE state = 'checking' AND due_at <= now()) OR EXISTS (SELECT 1 FROM channels_ebay_new_listings AS queued JOIN channels_connection_facts AS connection ON connection.connection_id = queued.connection_id AND connection.status = 'active' WHERE queued.due_at <= now())"
+  },
+  "job:channels.ebay-listing-labels.lane-1": {
+    "context": "channels",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM channels_ebay_label_runs AS run JOIN channels_connection_facts AS connection ON connection.connection_id = run.connection_id AND connection.status = 'active' WHERE run.due_at <= now() AND ($1::boolean OR run.stage = 'sent')) OR EXISTS (SELECT 1 FROM channels_ebay_listing_labels AS label JOIN channels_connection_facts AS connection ON connection.connection_id = label.connection_id AND connection.status = 'active' WHERE label.look_at <= now()) OR (extract(epoch FROM now())::bigint % 600 < 5 AND (EXISTS (SELECT 1 FROM channels_ebay_label_runs AS run WHERE NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings AS binding WHERE binding.current_connection_id = run.connection_id)) OR EXISTS (SELECT 1 FROM channels_ebay_listing_labels AS label WHERE label.asked_at<now()-interval '90 days' OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings AS binding WHERE binding.current_connection_id = label.connection_id))))"
+  },
+  "job:channels.ebay-listing-stock.lane-1": {
+    "context": "channels",
+    "sql": "SELECT 1 WHERE ($1::boolean AND EXISTS (SELECT 1 FROM channels_ebay_stock_runs AS run JOIN channels_connection_facts AS connection ON connection.connection_id = run.connection_id AND connection.status = 'active' WHERE run.due_at <= now())) OR (extract(epoch FROM now())::bigint % 600 < 5 AND (EXISTS (SELECT 1 FROM channels_ebay_stock_runs AS run WHERE NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings AS binding WHERE binding.current_connection_id = run.connection_id)) OR EXISTS (SELECT 1 FROM channels_ebay_listing_stock AS stock WHERE stock.asked_at<now()-interval '90 days' OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings AS binding WHERE binding.current_connection_id = stock.connection_id))))"
+  },
+  "job:channels.ebay-listing-photos.lane-1": {
+    "context": "channels",
+    "sql": "SELECT 1 WHERE ($1::boolean AND EXISTS (SELECT 1 FROM channels_ebay_listing_photos AS photos LEFT JOIN channels_ebay_listing_stock AS stock ON stock.connection_id = photos.connection_id AND stock.listing_id = photos.listing_id AND stock.account_id = photos.account_id AND stock.status = 'added' JOIN channels_connection_facts AS connection ON connection.connection_id = photos.connection_id AND connection.status = 'active' WHERE photos.due_at IS NOT NULL AND (photos.due_at <= now() OR photos.lease_id IS NOT NULL) AND coalesce(stock.draft_id, photos.draft_id) IS NOT NULL)) OR (extract(epoch FROM now())::bigint % 600 < 5 AND EXISTS (SELECT 1 FROM channels_ebay_listing_photos AS photos WHERE photos.asked_at<now()-interval '90 days' OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings AS binding WHERE binding.current_connection_id = photos.connection_id) OR (photos.draft_id IS NULL AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_stock AS stock WHERE stock.connection_id = photos.connection_id AND stock.listing_id = photos.listing_id))))"
+  },
+  "inventory.channel-sku-rematch": {
+    "context": "inventory",
+    "sql": "SELECT 1 FROM inventory_channel_sku_links WHERE state = 'matching' AND facts IS NOT NULL AND NOT ignored AND next_attempt_at <= statement_timestamp() LIMIT 1"
+  },
+  "job:inventory.import-batch-jobs.lane-1": {
+    "context": "inventory",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM inventory_import_batch_jobs WHERE job_kind IN ('create', 'create-snapshot-v1', 'create-connector-shadow-v1', 'commit') AND ((status = 'running' AND claim_owner_id IN ('parked:job:inventory.import-batch-jobs.lane-1', 'parked:job:inventory.import-batch-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))) OR EXISTS (SELECT 1 FROM inventory_import_batch_work_units AS unit JOIN inventory_import_batch_jobs AS job ON job.job_id = unit.job_id WHERE job.status IN ('queued', 'running') AND job.job_kind IN ('create', 'create-snapshot-v1', 'create-connector-shadow-v1', 'commit') AND ((unit.state = 'running' AND unit.claim_owner_id = 'parked:job:inventory.import-batch-jobs.lane-1') OR (unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now())))) OR EXISTS (SELECT 1 FROM inventory_import_draft_listing_outbox WHERE next_attempt_at <= now() AND (state = 'pending' OR (state = 'sending' AND claimed_until <= now()))) OR EXISTS (SELECT 1 FROM inventory_import_batch_jobs AS job WHERE job.status = 'running' AND job.claimed_until IS NULL AND job.job_kind IN ('create', 'create-snapshot-v1', 'create-connector-shadow-v1', 'commit') AND NOT EXISTS (SELECT 1 FROM inventory_import_batch_work_units AS unit WHERE unit.job_id = job.job_id AND unit.state NOT IN ('completed', 'failed', 'skipped')))"
+  },
+  "job:catalog.authoring-bulk-jobs.lane-1": {
+    "context": "catalog",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM catalog_authoring_bulk_jobs WHERE job_kind IN ('catalog.authoring.dimensions.lifecycle', 'catalog.authoring.fields.lifecycle', 'catalog.authoring.components.lifecycle', 'catalog.authoring.blueprints.lifecycle', 'catalog.authoring.categories.lifecycle', 'catalog.authoring.reference-types.lifecycle', 'catalog.authoring.reference-records.lifecycle', 'catalog.authoring.items.lifecycle', 'catalog.authoring.items.edit') AND ((status = 'running' AND claim_owner_id IN ('parked:job:catalog.authoring-bulk-jobs.lane-1', 'parked:job:catalog.authoring-bulk-jobs.lane-1~last')) OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))) OR EXISTS (SELECT 1 FROM catalog_authoring_bulk_work_units AS unit JOIN catalog_authoring_bulk_jobs AS job ON job.job_id = unit.job_id WHERE job.status IN ('queued', 'running') AND job.job_kind IN ('catalog.authoring.items.publish', 'catalog.authoring.items.remove-drafts') AND ((unit.state = 'running' AND unit.claim_owner_id = 'parked:job:catalog.authoring-bulk-jobs.lane-1') OR (unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now())))) OR EXISTS (SELECT 1 FROM catalog_authoring_bulk_jobs AS job WHERE job.status IN ('queued', 'running') AND job.job_kind IN ('catalog.authoring.items.publish', 'catalog.authoring.items.remove-drafts') AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes' AND NOT EXISTS (SELECT 1 FROM catalog_authoring_bulk_work_units AS unit WHERE unit.job_id = job.job_id AND unit.state NOT IN ('completed', 'failed', 'skipped')))"
+  },
+  "job:catalog.source-observation-bulk-jobs.lane-1": {
+    "context": "catalog",
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit JOIN catalog_source_observation_bulk_review_jobs AS job ON job.job_id = unit.job_id WHERE job.status IN ('queued', 'running') AND job.job_kind IN ('reject', 'defer', 'promote', 'reapply', 'merge-candidate-promote', 'merge-candidate-defer', 'merge-candidate-promote-application-v1') AND ((unit.state = 'running' AND unit.claim_owner_id = 'parked:job:catalog.source-observation-bulk-jobs.lane-1') OR ((unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now())) AND (job.status = 'queued' OR unit.job_id NOT IN (SELECT job_id FROM catalog_source_observation_bulk_review_work_units WHERE state = 'queued' AND attempt_count > 0 AND updated_at > now() - LEAST(60000, 1000 * power(2, LEAST(attempt_count - 1, 10))) * interval '1 millisecond'))))) OR EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running') AND job.job_kind IN ('reject', 'defer', 'promote', 'reapply', 'merge-candidate-promote', 'merge-candidate-defer', 'merge-candidate-promote-application-v1') AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes' AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id AND unit.state NOT IN ('completed', 'failed', 'skipped')))"
+  },
+  "auth.agent-grant-revocation-recovery": {
+    "context": "identity",
+    "sql": "SELECT 1 FROM identity_agent_grant_revocation_work WHERE completed = false AND next_attempt_at <= now() AND EXISTS (SELECT 1 FROM event_store_events WHERE stream_id = 'identity.agent-grant-revocation-release-v1') LIMIT 1"
+  },
+  "auth.agent-webhook-dispatcher": {
+    "context": "auth",
+    "sql": "SELECT 1 FROM identity_agent_webhook_deliveries WHERE (status = 'pending' AND next_attempt_at <= now() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= now()) LIMIT 1"
+  },
+  "auth.notification-dispatcher": {
+    "context": "auth",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "discovery.notification-dispatcher": {
+    "context": "discovery",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "fulfillment.notification-dispatcher": {
+    "context": "fulfillment",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "marketplace.notification-dispatcher": {
+    "context": "marketplace",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "notifications.notification-dispatcher": {
+    "context": "notifications",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "ordering.notification-dispatcher": {
+    "context": "ordering",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "payments.notification-dispatcher": {
+    "context": "payments",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "platform-operations.notification-dispatcher": {
+    "context": "platform-operations",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "public-presence.notification-dispatcher": {
+    "context": "public-presence",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  },
+  "settlement.notification-dispatcher": {
+    "context": "settlement",
+    "sql": "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp() AND attempt_count < max_attempts) OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1"
+  }
+}

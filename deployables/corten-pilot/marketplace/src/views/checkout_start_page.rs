@@ -87,6 +87,12 @@ fn recovery(t: CheckoutMsg, p: Pilot, kind: Recovery, screen: &StartScreen) -> (
         }
         Recovery::CartEmpty => (t.recovery_buy_cart_empty(), t.recovery_buy_cart_empty_description(), cart(), Some(browse())),
         Recovery::CartTooLarge => (p.start_cart_too_large_title(), p.start_cart_too_large(), cart(), None),
+        Recovery::NotStarted => (
+            p.start_not_started_title(),
+            p.start_not_started(),
+            (screen.here.clone(), t.recovery_refresh_checkout()),
+            Some(cart()),
+        ),
         Recovery::TooMany => (
             p.start_guest_limit_title(),
             p.start_guest_limit(),
