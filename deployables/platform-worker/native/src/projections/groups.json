@@ -587,6 +587,19 @@
     "support.support-request.return-refund-released",
     "support.support-request.review-reminder-emitted"
   ],
+  "relayedSources": [
+    "catalog",
+    "checkout",
+    "commercial-terms",
+    "identity",
+    "inventory",
+    "marketplace",
+    "ordering",
+    "payments",
+    "platform-operations",
+    "public-presence",
+    "settlement"
+  ],
   "jobs": {
     "alarms": ["settlement.liability-reconciliation"],
     "warnings": {
