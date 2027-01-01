@@ -48,6 +48,11 @@ pub static KEEP: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+/// A file is copied in one statement. That took 1 to 4 seconds for 50,000 and 100,000 rows on a database in
+/// memory, and a statement of a change has 5. So these have more, and what follows has those 5 again.
+const LONGER: &str = "SET LOCAL statement_timeout = '20s'";
+const AS_BEFORE: &str = "SET LOCAL statement_timeout = '5s'";
+
 /// The rows that were kept, in their order.
 const ROWS: &str = "DECLARE import_commit_rows NO SCROLL CURSOR FOR \
     SELECT entry.value FROM inventory_import_commit_inputs AS input \
@@ -178,6 +183,7 @@ async fn ask(session: &mut Session, context: &Context, batch: &str) -> Result<Va
         let left = left.filter(|(_, can_commit)| *can_commit);
         (waiting, _) = left.ok_or(Stop::Refused(why.into()))?;
     }
+    session.batch(LONGER).await?;
     let (input, kept) = keep(session, context, batch).await?;
     let progress = json!({
         "phase": "queued",
@@ -197,6 +203,7 @@ async fn ask(session: &mut Session, context: &Context, batch: &str) -> Result<Va
     let job = jobs::add(session, context, job).await?;
     let units = [bind(&id), bind(&input), bind(&UNIT)];
     session.execute(SHARE, &units).await?;
+    session.batch(AS_BEFORE).await?;
     Ok(job)
 }
 

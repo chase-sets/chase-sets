@@ -304,9 +304,12 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    `GET /import-batches/jobs/{jobId}` how far it is.
 5. Everything it refuses is 400 `validation_failed` with a text of its own. Its body is not looked at.
 6. The database copies the accepted rows itself, and their hash is then taken 250 rows at a time. So a file
-   of any size is put into stock here, and none of it is left to the TypeScript API. What is stored and its
-   hash are the same, except that a number in a column of the file itself stays written as it was, `0.10` for
-   example, where the TypeScript API stores `0.1`. Both read and hash it alike.
+   is no longer left to the TypeScript API because it has many rows, only where a page of it needs more than a
+   request may hold here, or there is no room for one in time. Nothing of it is stored before. Each of these
+   statements has 20 seconds instead of 5. PostgreSQL keeps at most 256 MiB of rows in one value, whichever
+   API is asked: 100,000 rows fitted, and 200,000 did not. What is stored and its hash are the same, except
+   that a number in a column of the file itself stays written as it was, `0.10` for example, where the
+   TypeScript API stores `0.1`. Both read and hash it alike.
 
 ## How stock is set aside and shared
 
