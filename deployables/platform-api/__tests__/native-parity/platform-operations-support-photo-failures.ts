@@ -1,8 +1,8 @@
-import type { Bench } from "./bench";
+import { atOnce, type Bench } from "./bench";
 import { id } from "./callers";
 
 import { draw, type Part } from "./picture-forms";
-import { align, crowd, dies, gaps, leaves } from "./platform-operations-feedback";
+import { align, crowd, dies, gaps, leaves, stored } from "./platform-operations-feedback";
 import { order } from "./platform-operations-support-opening";
 import {
   add,
@@ -19,7 +19,7 @@ import {
   withPhoto,
   type Wish,
 } from "./platform-operations-support-photos";
-import { attempt, begun, doors, tell } from "./platform-operations-support-steps";
+import { attempt, begun, doors, paired, tell } from "./platform-operations-support-steps";
 import { asideKey, type Kept as InBucket } from "./pictures";
 import { crowded, deaths, times } from "./writes";
 
@@ -142,11 +142,9 @@ export async function untaken(bench: Bench) {
 
 /** The case that an upload was for, which the attempt alone names before it is opened. */
 async function caseOf({ databases }: Bench, one: string) {
-  const { rows } = await databases
-    .on("native", context)
-    .query<{
-      found: string;
-    }>("SELECT substring(stream_id FROM 'sup_[0-9A-Za-z]+') AS found FROM event_store_events WHERE stream_id LIKE $1", [`%${one}%`]);
+  const { rows } = await databases.on("native", context).query<{
+    found: string;
+  }>("SELECT substring(stream_id FROM 'sup_[0-9A-Za-z]+') AS found FROM event_store_events WHERE stream_id LIKE $1", [`%${one}%`]);
   return rows[0]!.found;
 }
 
@@ -223,10 +221,13 @@ export async function left(bench: Bench) {
 export async function everything(bench: Bench) {
   const { compare, databases, fixture, hosts, pictures } = bench;
   const isApart = apart.map((one) => `stream_id NOT LIKE '%${one}%'`).join(" AND ") || "true";
+  await paired(bench);
   const rows = await compare.rows(
     "the events",
     (side) => databases.on(side, context),
-    `SELECT (to_jsonb(event) - 'global_position')::text AS row FROM event_store_events event
+    // The native host stores who asked once their photos have arrived. When they asked is part of what it stores.
+    `SELECT (to_jsonb(event) - 'global_position' - CASE event_type WHEN 'support.evidence-access-attempt-recorded'
+        THEN ARRAY['recorded_at', 'occurred_at'] ELSE '{}' END)::text AS row FROM event_store_events event
       WHERE ${isApart} ORDER BY global_position`,
   );
   compare.note("the events", rows > 200 ? null : `are ${rows}`);
@@ -255,16 +256,20 @@ export async function races(bench: Bench) {
   const puts = () => pictures.made().length;
   for (const [what, make] of routes) {
     const [, same] = await make(bench, small);
-    const before = puts();
+    const [before, events] = [puts(), await stored(bench)];
     const asked = what === "first photos" ? 1 : crowded;
-    await crowd(
+    const name = `${what} many times`;
+    const answers = await atOnce(
       bench,
-      `${what} many times`,
+      name,
       [201, 503],
       times(() => same),
-      () => asked + 4,
     );
-    compare.note(`${what} many times`, puts() === before + 1 ? null : `keep ${puts() - before} files`);
+    const isDone = answers.some(({ status }) => status === 201);
+    // Whoever comes before the first has put the photo puts it there too, under its name, which takes two events.
+    const more = (await stored(bench)) - events - asked - 4;
+    compare.note(name, isDone && more >= 0 && more % 2 === 0 ? null : `store ${more} events more than one alone`);
+    compare.note(name, puts() === before + 1 ? null : `keep ${puts() - before} files`);
 
     for (const door of doors) await compare.alone(`${what} once more`, "native", same, door, 201);
   }

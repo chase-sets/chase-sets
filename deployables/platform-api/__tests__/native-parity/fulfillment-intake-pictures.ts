@@ -79,7 +79,8 @@ export async function picturesTaken(bench: Bench) {
       const show = (side: Side) => at(pictureOf(own[side].attachmentId), staff);
       await compare.same(`${name}, before anything names it`, 404, show);
       const other = door === "front" ? "back" : "front";
-      const named = (side: Side) => record(bench, null, { evidence: [own[side]] });
+      // No two parcels may be kept under one name.
+      const named = (side: Side) => record(bench, null, { evidence: [own[side]], custodyIdentifier: name });
       await compare.same(`${name}, in a parcel`, 201, named, { door: other });
       await bench.sync();
       const shown = await compare.same(`${name}, shown`, 200, show);
@@ -94,7 +95,7 @@ export async function picturesTaken(bench: Bench) {
 }
 
 const fixtures = new URL(
-  "../../../../bounded-contexts/platform-operations/features/support-requests/api/__fixtures__/",
+  "../../../../bounded-contexts/platform-operations/features/support-requests/api/__fixtures__/evidence/",
   import.meta.url,
 );
 /** What is wrong first is told first, and nothing is kept. */
