@@ -31,6 +31,7 @@ import { add, delivery, on, paymentsHears, then, type Row } from "./payments-web
 import { stripeOf } from "./settlement-stripe";
 import type { Reply } from "./stripe";
 import { event, outcomeOf, statusOf, type Outcome } from "./stripe-deliveries";
+import { ago, day } from "./times";
 import { deaths, times, writesIn } from "./writes";
 
 const settlement = writesIn("settlement");
@@ -277,6 +278,38 @@ export async function debits(bench: Bench) {
     const answer = then ? { body: atStripe(n, quote, then) } : ends;
     await hears(bench, name, told(n, quote, unpaid, broke), "taken", has(n, now, now === unpaid ? broke : {}, answer));
     await isCounted(bench, name, n, counted);
+  }
+
+  // A bank can take one back long after it was paid. However often that is told, it is lost once.
+  for (const [what, paidAt] of [
+    ["soon", ago(day)],
+    ["after weeks", ago(50 * day)],
+  ] as const) {
+    n += 1;
+    await records(bench, n, [...debited(n, quote), underWay(), fact("captured", { occurredAt: paidAt })]);
+    await page(bench, n);
+    const name = `a debit the bank took back ${what}`;
+    const returned = () =>
+      event("charge.dispute.closed", {
+        id: `dp_fund_${n}`,
+        object: "dispute",
+        charge: `ch_fund_${n}`,
+        payment_intent: intentOf(n),
+        amount: Math.round(Number(quote.processor_amount) * 100),
+        currency: "usd",
+        status: "lost",
+        reason: "insufficient_funds",
+        balance_transactions: [{ fee: 400, currency: "usd" }],
+      });
+    const first = returned();
+    await hears(bench, name, first, "taken", says(n, quote));
+    await hears(bench, `${name}, again`, first, "inbox-conflict", says(n, quote));
+    await hears(bench, `${name}, told anew`, returned(), "taken", says(n, quote));
+    const { rows } = await on(bench, "native").query<{ lost: number }>(
+      "SELECT count(*)::int AS lost FROM event_store_events WHERE stream_id = $1 AND event_type = $2",
+      [streamOf(n), "payments.wallet-funding-dispute-recorded"],
+    );
+    bench.compare.note(name, rows[0]!.lost === 1 ? null : `it is lost ${rows[0]!.lost} times`);
   }
 }
 
