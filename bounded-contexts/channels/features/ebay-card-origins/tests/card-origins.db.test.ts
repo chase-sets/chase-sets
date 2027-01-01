@@ -833,5 +833,10 @@ describe("the daily look at the eBay listings that cards were added from", () =>
     // A check that moves listings reads once more at its end.
     await read(50);
     expect(await missing(s)).toEqual([card, managed]);
+    // What it finds there counts as well.
+    await read(60, ...both);
+    await read(70);
+    await read(70, ...both);
+    expect(await missing(s)).toEqual([]);
   });
 });

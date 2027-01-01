@@ -310,6 +310,18 @@ describe("safe Listing errors", () => {
     expect([response.status, (await response.json()).error.code]).toEqual([400, "listing_price_below_fee"]);
   });
 
+  it.each(["publish", "quantity-cap"])("says at %s that the item sells elsewhere, or that nobody can tell", async (path) => {
+    for (const [error, status, code] of [
+      [tableError("listed-elsewhere"), 409, "listing_listed_elsewhere"],
+      [tableError("outside-listing-unavailable"), 503, "listing_outside_check_unavailable"],
+    ] as const) {
+      const refuse = async () => Promise.reject(error);
+      const app = buildApp({ publishListing: refuse, updateListingQuantityCap: refuse });
+      const response = await app.request(`/account/listings/lst_1/${path}`, jsonRequest({ quantityCap: 2 }));
+      expect([response.status, (await response.json()).error.code]).toEqual([status, code]);
+    }
+  });
+
   it("redacts bulk price outcome messages without changing row outcomes or successful writes", async () => {
     const response = await buildApp({
       applyBulkListingPriceUpdates: vi.fn<MarketplaceListingServices["applyBulkListingPriceUpdates"]>(async () => [

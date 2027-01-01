@@ -790,7 +790,8 @@ A card added from an eBay listing can sell on eBay before Chase Sets manages tha
 selling twice, with the same switch as the rest of the eBay connection:
 
 - It can't be published here, and an offer on it can't be accepted, until its eBay listing is managed or the seller says
-  that the card is still there. Publishing answers `listing_listed_elsewhere`.
+  that the card is still there. Publishing answers `listing_listed_elsewhere`. So does a new quantity for a listing that
+  sold out, when that would put it back on sale. Nothing is stored then, the quantity included.
 - When eBay reports an order for the card's listing, or a listing check has read every listing of the seller and no
   longer finds it for sale, the `channels.ebay-card-origins` job pauses whatever is for sale here of the card, however it
   came on sale. It looks every 30 seconds. The pause reason is `channel-inbound-dark`, the same as during a manual sync.
@@ -800,7 +801,7 @@ more than 90 days ago. So the same job looks for such listings once a day by its
 who has a card in stock that was added more than a day ago, whose listing is not managed and of which nothing has
 changed as far as is known. Any finished listing check counts as the day's look. The look reads the listing search
 alone, changes nothing that the seller sees of their own checks, and is tried again after three hours when it did not
-finish. A listing that eBay was asked to move in the last day is left for the next look.
+finish. A listing that it can't find is left for the next look when a scan of the last day names it as moved.
 `cards_check_due_at` in `channels_ebay_seller_bindings` is when the next one may start, and `cards_read_at` when the
 last finished reading began. A warning named
 `the daily look at cards from eBay did not finish` gives the connection and the reason. `census-deferred` means that
@@ -828,7 +829,8 @@ An API of an earlier release does not refuse yet, so during a rollout a card can
 pauses it once its eBay listing is known to have sold or ended. A card that was paused before and is on sale again is
 paused anew, five minutes after its last pause at the earliest.
 
-When Channels can't be read, publishing answers 503 `listing_outside_check_unavailable`, accepting an offer answers 503
+When Channels can't be read, publishing and that new quantity answer 503 `listing_outside_check_unavailable`, accepting an
+offer answers 503
 `offer_order_admission_unavailable`, and nothing is changed.
 
 ### Photos from a seller's eBay listings

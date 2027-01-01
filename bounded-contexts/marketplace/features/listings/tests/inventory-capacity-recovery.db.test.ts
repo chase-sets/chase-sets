@@ -383,9 +383,9 @@ describeDb("inventory capacity recovery through stored events and projections", 
           expect(buyers).toBe(state.status === "active" ? listing?.visible_quantity : 0);
           return [state.status, state.pauseReason, listing?.quantity_cap, listing?.visible_quantity];
         },
-        setQuantity: async (quantityCap: number, listingId = "lst_typed") => {
-          const quote = await f.listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
-          await f.listings.updateListingQuantityCap(
+        setQuantity: async (quantityCap: number, listingId = "lst_typed", listings = f.listings) => {
+          const quote = await listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+          await listings.updateListingQuantityCap(
             {
               ...listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap }),
               feeQuoteFingerprint: quote.fee_quote_fingerprint,
@@ -592,6 +592,64 @@ describeDb("inventory capacity recovery through stored events and projections", 
         ["active", null, 3, 3],
       ]);
     });
+
+    it("asks whether the item sells elsewhere before a new quantity puts it back on sale", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 1);
+      const mayGoOnSale = vi.fn(async () => false);
+      const listings = f.restart(undefined, undefined, undefined, { mayGoOnSale });
+      await f.sell("ord_a", { lst_typed: 1 });
+      const sold = await f.count();
+
+      await expect(f.setQuantity(2, "lst_typed", listings)).rejects.toMatchObject({ code: "listed-elsewhere" });
+      expect(mayGoOnSale).toHaveBeenCalledExactlyOnceWith({ accountId: "acc_seller", inventoryItemId: "inv_shared" });
+      mayGoOnSale.mockRejectedValueOnce(new Error("secret"));
+      await expect(f.setQuantity(2, "lst_typed", listings)).rejects.toMatchObject({
+        name: "OutsideListingUnavailableError",
+      });
+      expect(await f.count()).toBe(sold);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+
+      mayGoOnSale.mockResolvedValue(true);
+      await f.setQuantity(2, "lst_typed", listings);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      // It is on sale already, so nothing is put back.
+      mayGoOnSale.mockClear();
+      await f.setQuantity(3, "lst_typed", listings);
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+      expect(mayGoOnSale).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["seller", false],
+      ["channel-inbound-dark", true],
+      ["policy-input-missing", true],
+    ] as const)(
+      "asks for a new quantity of one that %s kept off sale only if it goes back by itself",
+      async (reason, asks) => {
+        const f = await selling(5);
+        await f.create("lst_typed", 1);
+        await f.listings.pauseListing(
+          { ...listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed", reason }), reason },
+          context,
+        );
+        await f.sellOnChannel("sale_a", "lst_typed", 1);
+        expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+        const mayGoOnSale = vi.fn(async () => false);
+        const listings = f.restart(undefined, undefined, undefined, { mayGoOnSale });
+        const set = f.setQuantity(2, "lst_typed", listings);
+        if (asks) {
+          await expect(set).rejects.toMatchObject({ code: "listed-elsewhere" });
+          expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+          return;
+        }
+        await set;
+        expect(mayGoOnSale).not.toHaveBeenCalled();
+        expect((await f.shown()).slice(0, 2)).toEqual(["paused", reason]);
+        const publish = listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_typed" });
+        await expect(listings.publishListing(publish, context)).rejects.toMatchObject({ code: "listed-elsewhere" });
+      },
+    );
 
     it("counts down as TCGplayer or eBay sells units, and goes off sale at zero with stock left", async () => {
       const f = await selling(5);
@@ -1197,10 +1255,12 @@ async function fixture(pool: PgTransactionalPool, total: number) {
     >[0]["listingEvidencePolicyEvaluator"],
     eventStore: EventStore = store,
     db: PgTransactionalPool = pool,
+    outsideListingAuthority?: Parameters<typeof createMarketplaceListingRuntime>[0]["outsideListingAuthority"],
   ) =>
     createMarketplaceListingRuntime({
       eventStore,
       db,
+      ...(outsideListingAuthority ? { outsideListingAuthority } : {}),
       checkpointStore: createPostgresProjectionStore({ db }),
       listingEvidencePolicyEvaluator,
       commercialTermsResolver: {

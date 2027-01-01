@@ -120,7 +120,8 @@ const searchLagSeconds = 60 * 60;
  * once a reading that began later is recorded. A check that moves listings reads twice under one `startedAt`, in order.
  * A managed listing is never missing: its sales were counted here until it ended. The next daily look is a day away.
  *
- * eBay's search can still show a listing for a while after it sold, so one found soon after a sale is not taken for live.
+ * eBay's search can still show a listing for a while after it sold, so one found soon after a sale is not taken for live,
+ * and a sale recorded since `startedAt` stands.
  *
  * It comes after every change to order reads and sale links, which is the order in which eBay's orders are saved.
  */
@@ -140,7 +141,7 @@ export async function recordOriginReading(
   await db.query(
     `UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
-       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>=$4 THEN missing_at END
+       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>$4 THEN missing_at END
          WHEN ${managedSql} THEN missing_at ELSE coalesce(missing_at,$4) END,
        managed_at=CASE WHEN ${managedSql} THEN coalesce(managed_at,$4) END,
        confirmed_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE confirmed_at END,

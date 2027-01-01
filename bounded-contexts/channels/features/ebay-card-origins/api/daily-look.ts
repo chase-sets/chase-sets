@@ -62,7 +62,7 @@ export function createDailyCardLook(deps: {
       await deps.ebayConnection.withSellerSetupCredential(look, async (db, envelope) => {
         const { scope, head, streamId } = await readEbayMatchState(look, db, envelope.rowId);
         // A listing that eBay was asked to move may not be found anywhere for a moment. The scan goes on naming it
-        // until the seller checks again, also when it has ended since.
+        // until the seller checks again, also when it has ended since, so only a scan from the last day is heeded.
         const moved = head?.payload.adopted ?? [];
         const open = head && moved.length && (await scannedToday(db, streamId, head.stream_version)) ? moved : [];
         const reading = readOriginListings([], { status: "complete", listings }, open);
