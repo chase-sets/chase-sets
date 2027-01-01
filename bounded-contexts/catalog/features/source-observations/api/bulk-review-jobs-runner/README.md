@@ -134,6 +134,12 @@ pass. That does not count, and the next pass finds the sets. A pass that ends be
 as in a picture after a very slow first step, leaves the claim to run out. The next claim begins the
 unit once more, and the tenth that ends like this fails it.
 
+The promotion or the update of one observation ends by comparing what it applied with what the record
+says now. If an import has recorded something else since, the unit fails with "An import changed this
+source observation while it was being applied. Apply it again." The observation stays open, and its
+Item or set keeps what it was given. The next promotion refreshes an Item that a plan of such an
+earlier revision made, all of it. An Item that has only a part of that plan is refused.
+
 A candidate that is applied already gets what its Item still lacks, as a picture or a card's
 variant, and the facts that its records state differently now, unless somebody set or reviewed them.
 A picture is only looked for while the Item has none, not even one by its address alone, and never
@@ -255,9 +261,6 @@ begun is finished with the picture it has.
   that met a database error that passes, is tried again.
 - A record without a member that its kind always has, such as an option of a product that names no
   dimension, is refused with "The command of a plan cannot be read."
-- A record that an import changed while it was applied is not said to be promoted, or brought up to
-  date, by what was applied. Its observation fails with "An import changed this source observation while
-  it was being applied. Apply it again." and stays open. The Item or the set keeps what it was given.
 - A name whose source is of no known category never counts as official.
 - An Item with contents to promote is refused before anything is written. No import records any.
 - A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may

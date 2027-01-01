@@ -189,6 +189,45 @@ fn a_changed_record_changes_its_item() {
 }
 
 #[test]
+fn an_item_of_an_earlier_revision_is_refreshed() {
+    let mut whole = world();
+    run(&mut whole);
+    let (stream, _) = made_of(&whole);
+    // Whoever made it stopped before the observation said so, and its record changed since.
+    whole.streams.get_mut(RECORD).unwrap().truncate(1);
+    let mut since = whole.streams[RECORD][0].payload["normalized"].clone();
+    since["rarity"] = "Secret".into();
+    let mut world = whole.clone();
+    record(&mut world, "o1", "recorded", &since);
+    let told = run(&mut world);
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let now = Item::read(&world.streams[&stream]).unwrap();
+    assert_eq!(now.field("id-rarity"), Some(&json!("Secret")));
+    assert_eq!(world.kinds(RECORD), ["recorded", "recorded", "promoted"]);
+
+    // A record that says the same again leaves the plan to be finished.
+    let mut world = whole.clone();
+    let same = world.streams[RECORD][0].payload.clone();
+    let mut same = same.as_object().unwrap().clone();
+    same.insert("status".into(), "observed".into());
+    world.add(
+        RECORD,
+        "catalog.source-observation.refreshed",
+        Value::Object(same),
+    );
+    let length = world.streams[&stream].len();
+    assert_eq!(run(&mut world).status, "promoted");
+    assert_eq!(world.streams[&stream].len(), length);
+
+    // One that has only a part of its plan can be finished by that plan alone.
+    let mut world = whole;
+    world.streams.get_mut(&stream).unwrap().pop();
+    record(&mut world, "o1", "recorded", &since);
+    let words = "promotion-target-partial-command-or-unrelated-suffix";
+    assert_eq!(refusal(&mut world), words);
+}
+
+#[test]
 fn an_item_that_is_the_same_card_is_joined() {
     let mut world = world();
     run(&mut world);
@@ -614,6 +653,7 @@ fn a_stream_that_moves_ends_the_try_and_the_next_one_does_it() {
             kind: "catalog.source-observation.deferred".into(),
             payload: json!({ "reviewStatus": "observed" }),
             corrects: None,
+            at: None,
         };
         Some((RECORD.to_owned(), entry))
     };

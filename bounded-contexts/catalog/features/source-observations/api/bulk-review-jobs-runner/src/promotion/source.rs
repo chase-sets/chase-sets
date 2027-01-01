@@ -81,6 +81,13 @@ impl Revision {
     }
 }
 
+/// `sourceRevisionEventTypes`: an event that changes what a record says. One that refreshes it says
+/// the same again.
+pub fn is_revision(entry: &Entry) -> bool {
+    let kind = entry.kind.strip_prefix(RECORD);
+    matches!(kind, Some("recorded" | "changed"))
+}
+
 /// `PromotionTargetSource`
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {

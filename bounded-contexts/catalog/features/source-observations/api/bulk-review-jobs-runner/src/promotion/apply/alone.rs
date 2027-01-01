@@ -315,10 +315,15 @@ async fn placed<S: Store>(
         blueprint: &mapping.blueprint,
     };
     let session = target::acquired(store, wanted, &mut authority).await?;
-    let is_its_own = own.is_none() && session.target == keys::source_target(&author.revision.id);
+    let id = &author.revision.id;
+    let is_begun = own.is_none()
+        && session.target == keys::source_target(id)
+        && !session
+            .evidence
+            .is_of_earlier_revision(id, &session.target)?;
     let mode = match held(&session)?.id() {
         // An Item that a promoted observation names is there, or its target was refused.
-        Some(_) if !is_its_own => Mode::Refresh,
+        Some(_) if !is_begun => Mode::Refresh,
         _ => Mode::Create,
     };
     Ok(Step::Next(Box::new(Rest::Placed(Placed {

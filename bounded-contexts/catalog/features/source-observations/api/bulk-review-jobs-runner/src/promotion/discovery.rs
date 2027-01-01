@@ -99,6 +99,35 @@ impl Evidence {
         Ok(targets)
     }
 
+    /// `createdByEarlierRevision`: whether a plan of an earlier revision of this record made the
+    /// Item, all of it. That promotion stopped before it said so, and what the record says now can
+    /// never complete its plan.
+    pub fn is_of_earlier_revision(&self, observation: &str, item: &str) -> Result<bool, Refusal> {
+        let record = self.history(&format!("{}{observation}", source::STREAM));
+        let revised = record.iter().rfind(|entry| source::is_revision(entry));
+        let Some(revised) = revised.and_then(|entry| entry.at) else {
+            return Ok(false);
+        };
+        let held = self.item_history(item);
+        for key in self.keys.values() {
+            // A later try binds an older plan again, so only what was bound before the revision
+            // tells what the plan was made from.
+            for entry in self.history(&key.stream()?) {
+                if entry.at.is_none_or(|at| at > revised) {
+                    continue;
+                }
+                let bound = binding::bound_by(entry)?.filter(|bound| bound.target == item);
+                let plan = bound.and_then(|bound| bound.execution);
+                if plan.is_some_and(|plan| {
+                    plan.baseline == 0 && plan.expected().next().is_some() && plan.is_complete(held)
+                }) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn released(&self, key: &Key, targets: &IndexSet<String>) -> Result<bool, Refusal> {
         let targets = targets.iter().map(String::as_str).collect();
         binding::is_released(key, &targets, self.history(&key.stream()?))
