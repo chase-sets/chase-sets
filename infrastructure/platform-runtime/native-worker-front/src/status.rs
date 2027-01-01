@@ -1,7 +1,7 @@
 //! What the internal routes tell.
 
 use crate::{Board, Unverified, Worker};
-use chase_sets_platform_runtime::{WakeTimestampSource, attribute_projection_hot_lag};
+use chase_sets_platform_runtime::attribute_projection_hot_lag;
 use chase_sets_projection_runner::postgres::append::now;
 use chase_sets_projection_schedule::{Cause, Failure};
 use serde_json::{Map, Value, json};
@@ -58,13 +58,5 @@ pub(crate) async fn hot_lag(worker: &impl Worker, board: &impl Board) -> Result<
     let at = now().map_err(|_| Failure::from(Cause::Refused))?;
     let status = told(worker, board).await?;
     let snapshots = board.snapshots().await?;
-    // What it told holds its dates as text.
-    let source = WakeTimestampSource::SerializedSnapshot;
-    Ok(attribute_projection_hot_lag(
-        &at,
-        &status,
-        &snapshots,
-        &[],
-        source,
-    ))
+    Ok(attribute_projection_hot_lag(&at, &status, &snapshots, &[]))
 }
