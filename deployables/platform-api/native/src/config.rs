@@ -821,7 +821,10 @@ mod tests {
         };
         let told = started(&[token, address]).unwrap();
         let databases: Vec<_> = told.databases.urls.keys().copied().collect();
-        assert_eq!(databases, ["auth", "channels", "identity", "platform-operations"]);
+        assert_eq!(
+            databases,
+            ["auth", "channels", "identity", "platform-operations"]
+        );
         let said = format!("{told:?}");
         assert!(said.contains(token.0) && !said.contains(token.1), "{said}");
         for (more, wrong) in [
