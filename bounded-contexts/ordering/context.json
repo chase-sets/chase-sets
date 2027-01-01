@@ -44,6 +44,21 @@
         "public"
       ],
       "lockScope": "job:ordering.refunded-order-cancellation"
+    },
+    {
+      "id": "ordering.interrupted-order-release",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createOrderingInterruptedOrderRunners",
+      "group": "scheduled",
+      "order": 105,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:ordering.interrupted-order-release"
     }
   ],
   "contextName": "ordering",
