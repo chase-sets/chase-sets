@@ -361,11 +361,9 @@ export async function stored(bench: Bench) {
 async function links({ compare, databases }: Bench) {
   const [typescript, native] = await Promise.all(
     sides.map(async (side) => {
-      const mails = await databases
-        .on(side, "auth")
-        .query<{
-          token: string | null;
-        }>("SELECT substring(message_json::text FROM 'invite_[0-9a-f]{36}') AS token FROM notification_outbox");
+      const mails = await databases.on(side, "auth").query<{
+        token: string | null;
+      }>("SELECT substring(message_json::text FROM 'invite_[0-9a-f]{36}') AS token FROM notification_outbox");
       const sent = mails.rows.map(({ token }) =>
         createHash("sha256")
           .update(token ?? "")
