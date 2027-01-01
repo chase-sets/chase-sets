@@ -174,6 +174,67 @@ fn a_set_s_own_page_has_the_unit_for_its_cards_beside_the_chosen_one() {
 }
 
 #[test]
+fn a_set_asks_for_products_only_where_the_mapping_is_of_its_language() {
+    let sealed = "tcgplayer:pokemon:sealed-product:source-observation-import";
+    let profiles = [TCGDEX, sealed].map(|unit| profile(unit, &["expansion"]));
+    let of = |language: &str, chosen: &[&str]| {
+        let own = Mapping {
+            language_code: Some(language.into()),
+            ..mapping(TCGDEX)
+        };
+        let coordinates = Coordinates {
+            product_line_id: 3,
+            set_name_id: 604,
+            search_name: "Base Set".into(),
+        };
+        let mapped = Mapping {
+            sealed_coordinates: Some(coordinates),
+            ..Mapping {
+                unit_key: sealed.into(),
+                provider_key: "tcgplayer".into(),
+                ..listed()
+            }
+        };
+        let mut scope = scope("set");
+        scope["languageCode"] = json!(language);
+        if !chosen.is_empty() {
+            scope["providerParticipation"] = json!({ "selectedUnitKeys": chosen });
+        }
+        let plan = plan(&scope, &[own, mapped], &profiles).unwrap();
+        let units = plan["units"].as_array().unwrap().iter();
+        let units: Vec<_> = units.map(|unit| unit["unitKey"].clone()).collect();
+        (json!(units), plan["startAllowed"] == true)
+    };
+    assert_eq!(of("en", &[]), (json!([TCGDEX, sealed]), true));
+    assert_eq!(of("ja", &[]), (json!([TCGDEX]), true));
+    // Who names the unit is told why it cannot be asked.
+    assert_eq!(of("ja", &[sealed]), (json!([sealed]), false));
+}
+
+#[test]
+fn units_of_two_forms_start_together_where_the_scope_names_none() {
+    let others = "scrydex:one-piece:single-card:source-observation-import";
+    let chosen = [CHOSEN, others];
+    let profiles = [CHOSEN, others, CARDS].map(|unit| profile(unit, &["expansion"]));
+    let mappings = [mapping(CHOSEN), mapping(others), listed()];
+    let of = |form: Option<&str>| {
+        let mut scope = scope("set");
+        scope["productDomain"] = json!("one-piece");
+        scope["languageCode"] = json!("en");
+        scope["productForm"] = json!(form);
+        scope["providerParticipation"] = json!({ "selectedUnitKeys": chosen });
+        let plan = plan_for_page(&scope, &mappings, &profiles, &Counts::new()).unwrap();
+        let units = plan["units"].as_array().unwrap();
+        let eligible = units
+            .iter()
+            .filter(|unit| unit["eligibility"] == "eligible");
+        (units.len(), eligible.count(), plan["startAllowed"] == true)
+    };
+    assert_eq!(of(None), (3, 3, true));
+    assert_eq!(of(Some("sealed-product")), (2, 1, false));
+}
+
+#[test]
 fn a_mapping_without_a_product_line_is_of_the_game_of_its_unit() {
     let sets = [Listed {
         unit: CARDS.into(),

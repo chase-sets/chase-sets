@@ -36,7 +36,7 @@ fn the_rules_are_the_incumbent_text() {
             PLANNER,
             "export async function previewCatalogSyncProviderParticipation(",
             "export function normalizeCatalogSyncScope(",
-            0xdf23_7aec_8ff0_85cd,
+            0xbfa8_f53c_d84f_8c4f,
         ),
         (
             PLANNER,
