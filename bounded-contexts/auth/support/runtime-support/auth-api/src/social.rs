@@ -138,15 +138,15 @@ pub struct Browser<'a> {
 }
 
 impl Browser<'_> {
-    /// `readRegistrationConsentCookie`: what they agreed to for signing up with this company. None where nobody can
-    /// read it.
-    fn agreed(&self, provider: &str) -> Option<Value> {
+    /// `readRegistrationConsentCookie`: what they agreed to before this way to the company. None where nobody can read
+    /// it.
+    fn agreed(&self, provider: &str, state: &str) -> Option<Value> {
         let mut kept = coerce::parse(self.kept?.as_bytes())?;
-        let is_for_it = kept["for"] == provider;
+        let is_for_it = kept["for"] == provider && kept["attempt"] == state;
         is_for_it.then(|| kept["submission"].take())
     }
 
-    /// `clearRegistrationConsentCookie`: it was used, or refused.
+    /// `clearRegistrationConsentCookie`: it was used or refused, or they begin anew.
     fn forgets(&self) -> Option<(&'static str, &'static str, i64)> {
         self.kept.map(|_| (CONSENT, "", 0))
     }
@@ -172,6 +172,8 @@ impl With<'_> {
 /// Somebody who came back.
 struct Came {
     provider: &'static str,
+    /// What they were sent away with.
+    state: String,
     journey: Journey,
     return_to: String,
     /// The page of the admin site they signed in for.
@@ -316,7 +318,9 @@ impl Social {
         ];
         rows::all(db, KEEP, &of).await?;
         let workspace = site.and_then(|_| hinted(&self.workspaces));
-        redirect(&company.page(&state, &with.back(provider)?, workspace))
+        let mut answer = redirect(&company.page(&state, &with.back(provider)?, workspace))?;
+        set(&mut answer, with.browser.forgets(), with.browser.is_secure)?;
+        Ok(answer)
     }
 
     /// Takes the browser back from a company. What it was sent with is used up by the first who has it, whatever comes
@@ -391,6 +395,7 @@ async fn sent(db: &Pool, company: &Known, state: &str) -> Result<Option<Came>, F
     };
     Ok(Some(Came {
         provider: company.name(),
+        state: state.to_owned(),
         journey,
         return_to,
         destination,
@@ -631,7 +636,9 @@ async fn register(
         "" => called(email),
         name => name,
     };
-    let brought = with.browser.agreed(came.provider);
+    let is_asked = came.journey == Journey::Registration;
+    let brought = is_asked.then(|| with.browser.agreed(came.provider, &came.state));
+    let brought = brought.flatten();
     let Ok(agreed) = with.reached.registering.brought(brought.as_ref())? else {
         return Ok(Err(came.unagreed(with.browser)?));
     };
@@ -827,6 +834,7 @@ mod tests {
     fn came(journey: Journey, destination: Option<Destination>) -> Came {
         Came {
             provider: GOOGLE,
+            state: "social_1".into(),
             journey,
             return_to: "/sell?x=1&y=\u{e9}".into(),
             destination,
@@ -878,10 +886,10 @@ mod tests {
                 kept,
             }
         }
-        let agreed = |kept: &str| of(Some(kept)).agreed(GOOGLE);
+        let agreed = |kept: &str| of(Some(kept)).agreed(GOOGLE, "social_1");
         let said = json!({ "affirmed": true });
         assert_eq!(
-            agreed(r#"{"for":"google","submission":{"affirmed":true}}"#),
+            agreed(r#"{"for":"google","attempt":"social_1","submission":{"affirmed":true}}"#),
             Some(said)
         );
         for none in [
@@ -890,13 +898,20 @@ mod tests {
             "null",
             "[]",
             "\"google\"",
-            r#"{"submission":{"affirmed":true}}"#,
-            r#"{"for":"facebook","submission":{"affirmed":true}}"#,
+            r#"{"attempt":"social_1","submission":{"affirmed":true}}"#,
+            r#"{"for":"facebook","attempt":"social_1","submission":{"affirmed":true}}"#,
+            r#"{"for":"google","submission":{"affirmed":true}}"#,
+            r#"{"for":"google","attempt":null,"submission":{"affirmed":true}}"#,
+            r#"{"for":"google","attempt":"social_2","submission":{"affirmed":true}}"#,
         ] {
             assert_eq!(agreed(none), None, "{none}");
         }
-        assert_eq!(agreed(r#"{"for":"google"}"#), Some(Value::Null));
-        assert_eq!(of(None).agreed(GOOGLE), None);
+        let silent = r#"{"for":"google","attempt":"social_1"}"#;
+        assert_eq!(agreed(silent), Some(Value::Null));
+        assert_eq!(of(None).agreed(GOOGLE, "social_1"), None);
+        let facebook = r#"{"for":"facebook","attempt":"social_1","submission":1}"#;
+        let at_facebook = of(Some(facebook)).agreed("facebook", "social_1");
+        assert_eq!(at_facebook, Some(json!(1)));
 
         let refused = |kept| came(Journey::SignIn, None).unagreed(of(kept)).unwrap();
         let to = "/register?socialLoginError=registration_consent_unavailable&returnTo=%2Fsell%3Fx%3D1%26y%3D%C3%A9";

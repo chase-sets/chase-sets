@@ -509,7 +509,7 @@ fn the_typescript_is_the_one_this_follows() {
             LINKS,
             "  app.post(\"/magic-link/consume\",",
             "\n  });\n",
-            0xe2dd_0edf_9572_6ba8,
+            0x6039_acfe_b16c_d77e,
         ),
         (
             STORE,
@@ -629,7 +629,7 @@ fn the_typescript_is_the_one_this_follows() {
             SOCIAL,
             "const SOCIAL_LOGIN_SIGN_IN_FALLBACK_PATH = ",
             "",
-            0x316a_b4fe_0bb4_ddba,
+            0x913e_26da_b134_bef4,
         ),
         (
             PROVIDERS,
@@ -719,7 +719,7 @@ fn the_typescript_is_the_one_this_follows() {
             REDIRECTS,
             "export function readRegistrationConsentCookie(",
             "\n}\n",
-            0x7c66_ebb9_2a37_750f,
+            0x82f8_34aa_1a28_f8a2,
         ),
         (
             REDIRECTS,
@@ -1436,7 +1436,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  });\n",
             0xb020_5be8_609e_f432,
         ),
-        (JOURNEY, "type JourneyInput = ", "", 0x8934_7b4f_c3fa_fcea),
+        (JOURNEY, "type JourneyInput = ", "", 0x86e3_7d9f_e7a1_2df0),
         (
             ATTEMPT,
             "export const ATTEMPT_MAX_EVENTS = ",

@@ -29,8 +29,11 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{
     DbError, Pool, Session, StoreError, Type, column, create_id, read_stream,
 };
-use chase_sets_identity_api::for_auth::{Authority, ForAuth, Named, Person, Sort, fingerprint};
+use chase_sets_identity_api::for_auth::{
+    AHEAD, Authority, FRESH, ForAuth, Named, Person, Sort, fingerprint,
+};
 use chase_sets_owner_writes::{Failure, transaction};
+use chase_sets_projection_runner::time::{self, Parsed};
 use http::StatusCode;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -539,7 +542,7 @@ impl Journey<'_> {
         if kind == Kind::Password && input.password().is_none() {
             return Err(Unfit::Invalid.into());
         }
-        if lets.person.is_none() && is_out_of_date(input.agreed.as_ref()) {
+        if lets.person.is_none() && is_out_of_date(input.agreed.as_ref(), registering::now()?) {
             return Err(Stop::Refused(terms_needed()));
         }
         let proof = match &lets.person {
@@ -897,10 +900,18 @@ fn goes_on(input: &Input, binding: &Binding) -> bool {
 }
 
 /// `requireCurrentRegistrationConsent`: whether somebody was shown something else than what has to be agreed to now,
-/// which is nothing. It only spares them an attempt that could not end. Identity still says whether it counts.
-fn is_out_of_date(brought: Option<&Value>) -> bool {
-    let brought = brought.filter(|it| is_said(it));
-    brought.is_some_and(|it| it["resolution"]["requirements"] != json!([]))
+/// which is nothing, or longer ago than it counts. It only spares them an attempt that could not end. Identity still
+/// says whether it counts.
+fn is_out_of_date(brought: Option<&Value>, now: i64) -> bool {
+    let Some(shown) = brought.filter(|it| is_said(it)) else {
+        return false;
+    };
+    let shown = &shown["resolution"];
+    let is_fresh = match shown["resolvedAt"].as_str().map(time::parse) {
+        Some(Parsed::Ms(at)) => (-AHEAD..=FRESH).contains(&(now - at)),
+        _ => false,
+    };
+    !is_fresh || shown["requirements"] != json!([])
 }
 
 fn terms_needed() -> Answer {
@@ -982,7 +993,11 @@ mod tests {
 
     #[test]
     fn what_was_shown_has_to_be_what_is_asked_now() {
-        let shown = |texts: Value| json!({ "resolution": { "requirements": texts } });
+        const NOW: i64 = 1_767_323_045_678;
+        let at = |ago| time::iso(NOW - ago).unwrap();
+        let of = |at: Value, texts: Value| json!({ "resolution": { "requirements": texts, "resolvedAt": at } });
+        let shown = |texts: Value| of(json!(at(0)), texts);
+        let since = |ago| of(json!(at(ago)), json!([]));
         for (brought, is_old) in [
             (None, false),
             (Some(json!(null)), false),
@@ -995,8 +1010,17 @@ mod tests {
             (Some(json!({})), true),
             (Some(json!([])), true),
             (Some(json!("agreed")), true),
+            (Some(since(FRESH)), false),
+            (Some(since(FRESH + 1)), true),
+            (Some(since(-AHEAD)), false),
+            (Some(since(-AHEAD - 1)), true),
+            (Some(of(Value::Null, json!([]))), true),
+            (Some(of(json!(""), json!([]))), true),
+            (Some(of(json!("soon"), json!([]))), true),
+            (Some(of(json!(NOW), json!([]))), true),
         ] {
-            assert_eq!(is_out_of_date(brought.as_ref()), is_old, "{brought:?}");
+            let is = is_out_of_date(brought.as_ref(), NOW);
+            assert_eq!(is, is_old, "{brought:?}");
         }
         let told = terms_needed();
         assert_eq!(told.status, StatusCode::BAD_REQUEST);

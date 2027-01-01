@@ -85,8 +85,12 @@ export const backNew = async (
   bench: Bench,
   said: Said,
   row: Readonly<Record<string, unknown>> = {},
-  headers?: Headers,
-) => back(bench, await sent(bench, row), said, headers, row.provider_name as Company | undefined);
+  headers?: Headers | ((state: string) => Headers),
+) => {
+  const state = await sent(bench, row);
+  const own = typeof headers === "function" ? headers(state) : headers;
+  return back(bench, state, said, own, row.provider_name as Company | undefined);
+};
 
 const secretIn = ({ headers }: Answer) =>
   /\b(?:session|acct|social)_[0-9a-f]{36}\b/u.exec(`${headers["set-cookie"]} ${headers.location}`)?.[0] ?? null;
@@ -95,7 +99,7 @@ const hashOf = (answer: Answer) => {
   return secret && digest(secret);
 };
 /** A browser is sent on, and told so without a word. */
-async function goes(bench: Bench, name: string, ask: AskOf, door: Door = "front") {
+export async function goes(bench: Bench, name: string, ask: AskOf, door: Door = "front") {
   const answers = await bench.compare.same(name, 302, ask, { door, hashOf });
   bench.compare.note(name, answers.native.text === "" ? null : "says something");
   return answers;

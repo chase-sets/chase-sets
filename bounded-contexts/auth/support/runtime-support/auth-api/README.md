@@ -381,7 +381,8 @@ Two things differ from the TypeScript:
 10. Whoever is new may bring `registrationConsent`, what the page showed them with their answer, and it is held to item 1
     of "Registering by a page". Without it, or with null, they agreed to nothing, which is enough while no policy asks for
     more. Where it is refused, nobody was registered and the same code can be used again until it is over. How often it
-    was tried wrong still counts. Whoever is there already is not asked.
+    was tried wrong still counts. Whoever is there already is not asked. With a link, an answer that the browser kept
+    comes with the link it was given for, as `registrationConsentTokenId`. With another one it counts as none.
 
 ## Using a link
 
@@ -428,9 +429,10 @@ Two things differ from the TypeScript:
 10. Letters beyond ASCII in the address of a page are escaped. The TypeScript sends some of them as they are and fails
    for the others.
 11. What somebody new agreed to comes in the cookie `chase_sets_registration_consent`, which the page sets with the company
-   it is for. One for another company, or one that nobody can read, counts as none. Where it is refused they go to the
-   registration page, wherever they came from, with `registration_consent_unavailable` and the page they wanted. The cookie is
-   cleared then, and by every sign-in.
+   it is for and the `state` they were sent there with. It is read only of somebody who came to register. One for another
+   company or another `state`, or one that nobody can read, counts as none. Where it is refused they go to the registration
+   page, wherever they came from, with `registration_consent_unavailable` and the page they wanted. The cookie is cleared
+   then, by every sign-in, and when a browser is sent to a company.
 12. Where the address changed while the login was linked, the answer is `provider_failed`. The TypeScript says that the
    login belongs to somebody else.
 
@@ -474,8 +476,9 @@ Two things differ from the TypeScript:
 5. Whoever is new is registered as in items 4 and 5 of "Using a code" and item 3 of "Using a link", with the id that the
    attempt gave them. Who may register is not asked, because somebody invited them. A password that is too weak is 400,
    and that try does not count. What they agreed to comes with the attempt as `registrationConsent`. One that shows other
-   texts than are asked for now is 400 `registration_consent_expired` before anything is stored. Everything else about it
-   is for Identity to say once the attempt has begun, and the same attempt goes on with one that counts.
+   texts than are asked for now, or that is more than a day old or more than 5 minutes ahead, is 400
+   `registration_consent_expired` before anything is stored. Everything else about it is for Identity to say once the
+   attempt has begun, and the same attempt goes on with one that counts.
 6. A passkey is made as in "Making a passkey", for the address that was invited. What it was to sign is used up in the
    transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one. One that is
    refused is 400 `invitation_attempt_invalid` here.

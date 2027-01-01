@@ -62,6 +62,14 @@ pub struct Links {
     tries: Attempts,
 }
 
+/// What came with the link. An answer that the browser kept names the link it was given for, and counts for no other.
+fn brought<'a>(body: &'a Value, link: &str) -> Option<&'a Value> {
+    let is_for_it = body
+        .get("registrationConsentTokenId")
+        .is_none_or(|it| it == link);
+    body.get("registrationConsent").filter(|_| is_for_it)
+}
+
 impl Links {
     pub fn new(hosted: &Hosted) -> Self {
         Self {
@@ -99,10 +107,34 @@ impl Links {
             account: body["accountId"].as_str(),
             name: None,
             refused: REFUSED,
-            brought: body.get("registrationConsent"),
+            brought: brought(body, token),
             again: (AGAIN, token),
         };
         let user = used["user_id"].as_str();
         reached::sign_in(changes, lifetimes, with, user, shown).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_browser_kept_counts_for_one_link() {
+        let agreed = json!({ "affirmed": true });
+        for (named, is_heard) in [
+            (json!({}), true),
+            (json!({ "registrationConsentTokenId": "cmd_1" }), true),
+            (json!({ "registrationConsentTokenId": "cmd_2" }), false),
+            (json!({ "registrationConsentTokenId": "" }), false),
+            (json!({ "registrationConsentTokenId": null }), false),
+            (json!({ "registrationConsentTokenId": ["cmd_1"] }), false),
+        ] {
+            let mut body = named.clone();
+            body["registrationConsent"] = agreed.clone();
+            let wanted = is_heard.then_some(&agreed);
+            assert_eq!(brought(&body, "cmd_1"), wanted, "{named}");
+            assert_eq!(brought(&named, "cmd_1"), None);
+        }
     }
 }

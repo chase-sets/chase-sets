@@ -21,7 +21,7 @@ pub use crate::{
     logins::{IN_DISPUTE, Login, Owner as LoginOwner},
     owners::Contact,
     registering::{Named, Registered},
-    registration_consent::{Agreed, Keys},
+    registration_consent::{AHEAD, Agreed, FRESH, Keys},
     user_commands::Sort,
 };
 use chase_sets_api_mounts::{Answer, Commits, Failed};

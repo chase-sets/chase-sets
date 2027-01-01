@@ -359,7 +359,7 @@ fn taken() -> Answer {
     Answer::error(StatusCode::CONFLICT, code, why)
 }
 
-fn now() -> Result<i64, Failed> {
+pub fn now() -> Result<i64, Failed> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
     let now = now.and_then(|now| i64::try_from(now.as_millis()).ok());
     now.ok_or_else(|| Failed("the clock is out of its range".into()))
