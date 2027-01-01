@@ -85,7 +85,18 @@ pub async fn request(db: &Pool, maker: &Maker, work: Work, body: Body) -> Result
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    let (mode, size) = (mode(&body), batch(some(&body, "batchSize")?));
+    let job = start(db, maker, work, mode(&body), some(&body, "batchSize")?).await?;
+    Ok(Answer::new(StatusCode::ACCEPTED, job))
+}
+
+/// `enqueueFullSyncJob` and `enqueueDiagnosticsRefreshJob`: a job over every row there is for it.
+pub async fn start(
+    db: &Pool,
+    maker: &Maker,
+    work: Work,
+    mode: &str,
+    size: Option<f64>,
+) -> Result<Value, Failed> {
     let (kind, count, message) = match work {
         Work::Full => ("full-sync", EVERY, FULL),
         Work::Diagnostics => ("diagnostics-refresh", SENT, DIAGNOSTICS),
@@ -94,16 +105,15 @@ pub async fn request(db: &Pool, maker: &Maker, work: Work, body: Body) -> Result
     let total = counted.first().and_then(|row| row.get("total")?.as_i64());
     let payload = json!({
         "mode": mode,
-        "batchSize": size,
+        "batchSize": batch(size),
         "requestedByUserId": maker.user(),
         "requestedForAccountId": maker.account(),
     });
     let total = total.ok_or_else(rows::unread)?;
-    let job = add(db, maker, kind, &payload, total, message).await?;
-    Ok(Answer::new(StatusCode::ACCEPTED, job))
+    add(db, maker, kind, &payload, total, message).await
 }
 
-/// `POST /google-shopping/maintenance/sync-jobs`: what its preview would show, unless that is nothing.
+/// `POST /google-shopping/maintenance/sync-jobs`
 pub async fn maintain(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Failed> {
     let body = match read(body).await? {
         Ok(body) => body,
@@ -115,16 +125,26 @@ pub async fn maintain(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Fa
         refresh_window_days: some(&body, "refreshWindowDays")?,
         now_ms: now_ms(),
     };
-    let summary = match read_maintenance_preview(&Reads(db), request).await {
-        Ok(summary) => summary,
-        Err(MaintenanceError::InvalidTimestamp) => return Ok(invalid(NO_TIME)),
+    Ok(match keep_up(db, maker, request).await {
+        Ok(told) if told["job"].is_null() => Answer::ok(told),
+        Ok(told) => Answer::new(StatusCode::ACCEPTED, told),
+        Err(MaintenanceError::InvalidTimestamp) => invalid(NO_TIME),
         Err(MaintenanceError::Read(failed)) => return Err(failed),
         Err(MaintenanceError::OverLimit | MaintenanceError::UnexpectedAction) => {
             return Err(rows::unread());
         }
-    };
+    })
+}
+
+/// `enqueueMaintenanceSyncJob`: a job over what its preview shows, and none where that is nothing.
+pub async fn keep_up(
+    db: &Pool,
+    maker: &Maker,
+    request: MaintenanceRequest<'_>,
+) -> Result<Value, MaintenanceError<Failed>> {
+    let summary = read_maintenance_preview(&Reads(db), request).await?;
     if summary["total"] == 0 {
-        return Ok(Answer::ok(json!({ "summary": summary, "job": null })));
+        return Ok(json!({ "summary": summary, "job": null }));
     }
     let (listings, reasons) = due(&summary);
     let total = listings.len();
@@ -137,9 +157,9 @@ pub async fn maintain(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Fa
         "requestedForAccountId": maker.account(),
     });
     let kind = "incremental-sync";
-    let job = add(db, maker, kind, &payload, total as i64, MAINTENANCE).await?;
-    let told = json!({ "summary": summary, "job": job });
-    Ok(Answer::new(StatusCode::ACCEPTED, told))
+    let job = add(db, maker, kind, &payload, total as i64, MAINTENANCE).await;
+    let job = job.map_err(MaintenanceError::Read)?;
+    Ok(json!({ "summary": summary, "job": job }))
 }
 
 /// The listings of a preview, each once, and why each is due.

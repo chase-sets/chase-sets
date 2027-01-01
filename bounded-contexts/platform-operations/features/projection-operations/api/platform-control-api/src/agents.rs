@@ -17,6 +17,7 @@ const fn tool(name: &'static str) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, OFFER),
+        answers_once: false,
         reads_too: &[],
     }
 }
