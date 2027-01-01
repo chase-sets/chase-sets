@@ -388,8 +388,9 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
-   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used. That a
-   provider failed is kept and told again like any other answer.
+   here may have come after the change, and a provider that gave no clear answer may have made it. So the caller is told
+   that the outcome is unknown, and the key stays used. That a provider clearly refused is kept and told again like any
+   other answer.
    An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
    runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
