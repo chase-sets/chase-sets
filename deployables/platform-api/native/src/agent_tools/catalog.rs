@@ -13,7 +13,7 @@ const WRITTEN: &str = include_str!("services.json");
 /// `UCP_MCP_APP_RESOURCE_MIME_TYPE`
 pub const WIDGET: &str = "text/html;profile=mcp-app";
 /// `UCP_MCP_PRODUCT_CARDS_RESOURCE_URI`
-const CARDS: &str = "ui://chase-sets/product-cards/v2.html";
+pub const CARDS: &str = "ui://chase-sets/product-cards/v2.html";
 /// `DEFAULT_MCP_CAPABILITY_AVAILABILITY`
 const UNLESS_SAID: &str = "planned";
 const AVAILABLE: &str = "available";
@@ -63,6 +63,12 @@ pub struct Widget {
     pub html: Option<String>,
     /// Whether it links to items and shows their pictures.
     pub is_cards: bool,
+}
+
+/// A widget as it was built. None where it was not, or says nothing.
+pub fn built(widgets: &Path, file: &str) -> Option<String> {
+    let html = std::fs::read_to_string(widgets.join(file)).ok()?;
+    (!html.trim().is_empty()).then_some(html)
 }
 
 /// `matchResourceUri`: what an address names in the places a template has for it. None for another address.
@@ -342,10 +348,7 @@ impl Catalog {
     pub fn new(widgets: &Path, answers: Option<&dyn Fn(&str) -> bool>) -> Self {
         let mut written: Value = serde_json::from_str(WRITTEN).expect("the catalog is JSON");
         let files = written["widgets"].take();
-        let html = |file: &Value| {
-            let html = std::fs::read_to_string(widgets.join(file.as_str()?)).ok()?;
-            (!html.trim().is_empty()).then_some(html)
-        };
+        let html = |file: &Value| built(widgets, file.as_str()?);
         let (mut addresses, mut offers) = (Vec::new(), Vec::new());
         let taken = |from: Option<Value>| match from {
             Some(Value::Array(taken)) => taken,

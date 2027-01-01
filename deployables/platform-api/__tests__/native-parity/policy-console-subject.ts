@@ -28,6 +28,8 @@ const set: readonly PlatformApiContextName[] = [
   "commercial-terms",
   "marketplace",
   "discovery",
+  "pricing",
+  "ordering",
 ];
 
 /** What keeps the documents of each context. Its others may follow contexts that are not part of the test. */

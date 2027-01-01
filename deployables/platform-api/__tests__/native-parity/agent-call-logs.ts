@@ -1,6 +1,6 @@
 import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { McpAuditSink, McpIdempotencyStore } from "@chase-sets/platform-runtime/mcp";
-import { createPostgresUcpIdempotencyStore } from "@chase-sets/platform-runtime/ucp";
+import { createPostgresUcpIdempotencyStore, type UcpIdempotencyStore } from "@chase-sets/platform-runtime/ucp";
 import type { Bench } from "./bench";
 import { role, sides, type Databases, type Side } from "./databases";
 import { until } from "./streams";
@@ -13,7 +13,11 @@ const logOf = its(log);
 export const keysOf = its(keys);
 
 /** What the TypeScript API keeps of what agents call. */
-export type CallsKept = Readonly<{ audit: McpAuditSink; idempotencyStore: McpIdempotencyStore }>;
+export type CallsKept = Readonly<{
+  audit: McpAuditSink;
+  idempotencyStore: McpIdempotencyStore;
+  checkoutsKept: UcpIdempotencyStore;
+}>;
 
 /** Where each side keeps what agents called. What is behind the native host writes where that one does. */
 export async function openCallLogs(databases: Databases): Promise<(side: Side) => CallsKept> {
@@ -28,10 +32,12 @@ export async function openCallLogs(databases: Databases): Promise<(side: Side) =
       control.query(text.replaceAll(log, logOf(side)).replaceAll(keys, keysOf(side)), values);
     const db = { query } as Parameters<typeof createPostgresMcpAuditLog>[0];
     const kept = createPostgresMcpAuditLog(db);
+    const lives = { retentionMs: 7 * 24 * 60 * 60 * 1000 };
     return {
       // As `main.ts` does: who called is not told when it could not be kept.
       audit: (record) => kept.record(record).catch(() => undefined),
-      idempotencyStore: createPostgresUcpIdempotencyStore<unknown>(db, { retentionMs: 7 * 24 * 60 * 60 * 1000 }),
+      idempotencyStore: createPostgresUcpIdempotencyStore<unknown>(db, lives),
+      checkoutsKept: createPostgresUcpIdempotencyStore(db, lives),
     };
   };
 }
