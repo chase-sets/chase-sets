@@ -116,3 +116,32 @@ async fn an_event_that_waits_for_something_else_has_few_turns_more_and_the_other
     assert!((b + 1..=2 * b).contains(&b_moving), "{runs:?}");
     assert!(a_moving + 1 >= a && a >= 28, "{runs:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_event_that_was_told_of_and_waits_is_asked_again_as_soon_too() {
+    let world = World::new();
+    world.awaiting.set(true);
+    let ms = |n| sleep(Duration::from_millis(n));
+    during(&world, async |_| {
+        seconds(5).await;
+        ms(100).await;
+        world.append("two");
+        world.looks.look_now("two");
+        ms(400).await;
+        assert_eq!(world.count("ready b 6"), 1);
+        world.noted();
+        // Less than a second after that turn, so that only being told of it brings the next.
+        world.until.set(Some(7));
+        world.runs.borrow_mut().extend(elsewhere(1));
+        world.append("two");
+        world.looks.look_now("two");
+        ms(200).await;
+        assert_eq!(world.count("run b"), 1);
+        assert_eq!(world.count("ready b 7"), 0);
+        // The next look at the rows finds this, 300 ms from here and before its second is over.
+        world.stored.borrow_mut()[2] = active(7);
+        ms(400).await;
+        assert_eq!(world.count("ready b 7"), 1, "{:?}", world.noted());
+    })
+    .await;
+}

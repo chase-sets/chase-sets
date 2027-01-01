@@ -1785,6 +1785,10 @@ async fn a_checkpoint_that_another_worker_moved_is_told_once() {
         world.stored.borrow_mut()[0].members = moved;
         seconds(5).await;
         assert_eq!(told(), ["6"]);
+        // Rows older than that, as of a look that began before, say nothing new.
+        world.stored.borrow_mut()[0].members = active(5).members;
+        seconds(1).await;
+        assert_eq!(told(), [""; 0]);
     })
     .await;
 }

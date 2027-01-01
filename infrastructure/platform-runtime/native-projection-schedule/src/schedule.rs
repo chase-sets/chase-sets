@@ -574,7 +574,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.wants = None;
         }
         track.due = Some(Instant::now() + Duration::from_millis(wait));
-        track.quiet = ended == Ended::Quiet;
+        track.quiet = ended == Ended::Quiet && track.held_open.is_none();
         track.queued = false;
         if matches!(ended, Ended::Moved) {
             track.slow = took >= LONG_TURN;
@@ -1188,7 +1188,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 return;
             }
         }
-        track.early = early;
+        // Not one that an event brings that was told of: that may turn out to wait.
+        track.early = early && !track.ends_rest();
         self.enqueue(i, track);
     }
 
