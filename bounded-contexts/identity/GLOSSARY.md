@@ -407,7 +407,7 @@ A **Consent Bundle** is the ordered set of consent policies one surface asks a s
 
 A bundle has a **declared member** list and a **derived requirement** list, and they are different things. A declared member is a consent policy the surface is *allowed* to require. A derived requirement is a member bound to the exact version a [[Consent Activation Authority]] says is active right now, plus where that version is readable.
 
-The Consent Bundle resolves bundles, answers per-policy and per-bundle acceptance, and backs the Terms of Service acceptance gate. Terms of Service acceptance records the exact version its resolved member requires. The registration page shows the ordered requirements a [[Registration Consent Resolution]] carries. Registration records the person's agreement to those versions atomically, guarded by every authority it read. A changed requirement sends the person back to review the new terms.
+Consent recording is bound to a resolved bundle. Terms of Service acceptance records the exact version its resolved member requires. The registration page shows the ordered requirements a [[Registration Consent Resolution]] carries. Registration records the person's agreement to those versions atomically, guarded by every authority it read. A changed requirement sends the person back to review the new terms.
 
 Notes:
 
