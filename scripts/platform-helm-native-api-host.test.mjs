@@ -220,7 +220,7 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
-    const changed = ["channels", "collections", "marketplace", "notifications"];
+    const changed = ["channels", "collections", "commercial-terms", "customer-feedback", "marketplace", "notifications"];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
