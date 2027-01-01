@@ -1133,7 +1133,12 @@ mod tests {
             for read in asked.reads {
                 assert!(reads(read), "{name} reads {read}");
             }
-            for setting in asked.settings {
+            // A confirmation opens no photo, so what only their store is set with is left to Marketplace.
+            let is_store = |name: &str| {
+                name.starts_with("MARKETPLACE_LISTING_PHOTO_S3_")
+                    || name.starts_with("NATIVE_LISTING_PICTURE_")
+            };
+            for setting in asked.settings.iter().filter(|one| !is_store(one.name)) {
                 let mut own = CONTEXT.settings.iter();
                 let own = own.find(|own| own.name == setting.name);
                 let is_enough = own.is_some_and(|own| own.is_needed || !setting.is_needed);
