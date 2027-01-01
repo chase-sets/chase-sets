@@ -346,8 +346,7 @@ Staging Stripe webhook endpoints:
 - Connect money movement: `https://marketplace.staging.chasesets.com/api/settlement/provider/money-movement/webhooks`
 
 Stripe Dashboard owns the persistent shared-environment destinations; Terraform
-does not create them. Use the repository probe before editing a Payments
-destination:
+does not create them. Use the repository probe before editing a destination:
 
 ```bash
 STRIPE_SECRET_KEY=sk_test_... pnpm run ops stripe:webhook-endpoint -- verify --environment staging
@@ -356,8 +355,13 @@ STRIPE_SECRET_KEY=sk_live_... pnpm run ops stripe:webhook-endpoint -- verify --e
 
 The probe is mode-bound and read-only. It requires one enabled canonical
 Payments destination and reports legacy matches plus missing events from the
-repository registry. Production is always verify-only. To migrate the one known
-dash-form staging destination, run:
+repository registry. Under `connect` it reports the Connect destination the same
+way, against the Accounts v1 event list, and whether it receives events from
+connected accounts. It answers `unknown`, and fails, when Stripe's event
+destination list does not show that; check the destination in the Stripe
+Dashboard then. In production it looks for the Connect destination on both
+`marketplace.chasesets.com` and `chasesets.com`. Production is always
+verify-only. To migrate the one known dash-form staging destination, run:
 
 ```bash
 STRIPE_SECRET_KEY=sk_test_... pnpm run ops stripe:webhook-endpoint -- repoint-staging --environment staging
