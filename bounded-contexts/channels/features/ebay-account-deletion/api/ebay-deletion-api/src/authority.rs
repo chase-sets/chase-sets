@@ -402,7 +402,9 @@ impl Keys {
     }
 
     async fn minted(&self) -> Result<Token, Fault> {
-        let Application { id, secret, base } = &self.application;
+        let Application {
+            id, secret, base, ..
+        } = &self.application;
         let pair = Zeroizing::new(format!("{id}:{}", secret.as_str()));
         let request = self
             .client
