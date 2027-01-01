@@ -1,5 +1,5 @@
 import { createECDH, createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   parseChannelCredentialKeyring,
@@ -153,30 +153,33 @@ async function start(): Promise<Ebay> {
     if (method !== "GET" || !name || authorization !== `Bearer ${accessToken}`) return { status: 401, body: {} };
     return keys[decodeURIComponent(name)] ?? key();
   };
+  const answered = async (request: IncomingMessage, response: ServerResponse, chunks: readonly Buffer[]) => {
+    const path = request.url ?? "";
+    asked.set(path, (asked.get(path) ?? 0) + 1);
+    const { authorization = "", "content-type": type = "", "accept-language": language } = request.headers;
+    const sent = Buffer.concat(chunks).toString("utf8");
+    const side: Side = request.headers[incumbent] ? "typescript" : "native";
+    // The one API's fetch names every language where it is told of none, and the other names none.
+    const named = language === "*" ? undefined : language;
+    const said = [named, request.headers["content-language"], type].join();
+    const isSeller = authorization.startsWith(`Bearer ${sellerTokens.access}`);
+    const told =
+      (await signingIn(side, request.method ?? "", path, authorization, said, sent)) ??
+      (isSeller ? await shelved(side, request.method ?? "", path, said, sent) : undefined) ??
+      (language === "en-US"
+        ? answer(request.method ?? "", path, authorization, type, sent)
+        : { status: 400, body: { errors: [{ errorId: 25709 }] } });
+    const { status = 200, body = "", after = 0 } = told;
+    setTimeout(() => {
+      response.writeHead(status, { "content-type": "application/json", ...(status === 302 && { location: "/" }) });
+      response.end(typeof body === "string" ? body : JSON.stringify(body));
+    }, after);
+  };
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", async () => {
-      const path = request.url ?? "";
-      asked.set(path, (asked.get(path) ?? 0) + 1);
-      const { authorization = "", "content-type": type = "", "accept-language": language } = request.headers;
-      const sent = Buffer.concat(chunks).toString("utf8");
-      const side: Side = request.headers[incumbent] ? "typescript" : "native";
-      // The one API's fetch names every language where it is told of none, and the other names none.
-      const named = language === "*" ? undefined : language;
-      const said = [named, request.headers["content-language"], type].join();
-      const isSeller = authorization.startsWith(`Bearer ${sellerTokens.access}`);
-      const told =
-        (await signingIn(side, request.method ?? "", path, authorization, said, sent)) ??
-        (isSeller ? await shelved(side, request.method ?? "", path, said, sent) : undefined) ??
-        (language === "en-US"
-          ? answer(request.method ?? "", path, authorization, type, sent)
-          : { status: 400, body: { errors: [{ errorId: 25709 }] } });
-      const { status = 200, body = "", after = 0 } = told;
-      setTimeout(() => {
-        response.writeHead(status, { "content-type": "application/json", ...(status === 302 && { location: "/" }) });
-        response.end(typeof body === "string" ? body : JSON.stringify(body));
-      }, after);
+    request.on("end", () => {
+      answered(request, response, chunks).catch((error: unknown) => response.destroy(error as Error));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
