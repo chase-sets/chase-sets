@@ -33,7 +33,7 @@ const BATCH: i64 = 100;
 /// No item starts later in a pass than this, so one whose every request takes its
 /// longest leaves the pass five seconds to record it. A pass cut off before that is
 /// safe to repeat: the next reads the refund that stands.
-pub const STARTING: Duration = Duration::from_secs(10);
+pub(crate) const STARTING: Duration = Duration::from_secs(10);
 /// How often a wallet is read again when something else moved it. The incumbent's
 /// `WALLET_MAX_COMMIT_ATTEMPTS`.
 pub(crate) const WALLET_TRIES: u32 = 5;

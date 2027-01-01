@@ -78,8 +78,9 @@ for a refund.
 2. A decision is stored as an event of its own, `refund-check:<operation>:<time>`, and
    applied as the carrier's message would be. Once it is stored, the first job finishes what
    stops halfway.
-3. A pass asks about 20 voids at most, begins none after its first ten seconds, which the
-   channel labels' voids share, and ends after three that failed.
+3. A pass asks about 20 voids at most, begins none after its first 25 seconds, and ends
+   after three that failed. The channel labels' voids come first and begin none after ten
+   seconds, so one that EasyPost does not answer leaves time for these.
 
 A pass names a void by its operation:
 
@@ -87,7 +88,7 @@ A pass names a void by its operation:
   another account or mode, which is not asked about;
 - when the decision could not be applied, with the result of its event, such as `unmatched`
   or `authority-mismatch`, where the incumbent says `not-applied` and has the result as its
-  `detail`;
+  `detail`, but `quarantined` for an event that it quarantined;
 - when the carrier could not be asked, or its answer not be stored, with the codes of
   `postage-operation-runner` or of the first job, where the incumbent says `failed`.
 
@@ -102,7 +103,7 @@ A pass names a void by its operation:
 - An event whose claim has lapsed and was taken over changes nothing.
 - A failure has a code in place of the error's name.
 - A pass that loses the database or its lease ends there.
-- The second job begins no look after ten seconds of its pass. The incumbent asks about all
+- The second job begins no look after 25 seconds of its pass. The incumbent asks about all
   twenty however long the carrier takes.
 
 ## Grants

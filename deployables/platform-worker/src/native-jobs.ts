@@ -467,7 +467,7 @@ export const NATIVE_JOBS = Object.freeze({
     asksEasyPost: true,
   }),
   // Fulfillment: follows channel label voids the carrier has not settled, and gives a refunded label's
-  // postage back to the seller's wallet.
+  // postage back to the seller's wallet. Then it asks about the refunds of shipments' labels the carrier never decided.
   "fulfillment.postage-label-void-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
     furtherContextNames: Object.freeze(["settlement"] as const),

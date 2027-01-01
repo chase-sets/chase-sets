@@ -5,10 +5,7 @@
 use super::*;
 use chase_sets_easypost::{EasyPost, RefundStatus};
 pub use chase_sets_fulfillment_postage_operation_runner::postgres::{FURTHER, LabelVoids};
-use chase_sets_fulfillment_postage_operation_runner::{
-    PROVIDER,
-    postgres::{STARTING, follow_label_voids},
-};
+use chase_sets_fulfillment_postage_operation_runner::{PROVIDER, postgres::follow_label_voids};
 use chase_sets_projection_runner::{
     js,
     postgres::steps::{Fault, Tally},
@@ -21,6 +18,9 @@ pub(crate) const QUIET_DAYS: i32 = 3;
 pub(crate) const REST_DAYS: i32 = 1;
 pub(crate) const ATTENTION_DAYS: i32 = 30;
 pub(crate) const MOST: usize = 20;
+/// No look begins later in a pass than this. The channel labels' voids begin none after ten
+/// seconds, so one that EasyPost leaves without an answer for its fifteen still leaves time.
+const LOOKING: Duration = Duration::from_secs(25);
 /// A carrier that does not answer is left alone until the next pass.
 pub(crate) const MOST_FAILED: usize = 3;
 
@@ -104,7 +104,7 @@ enum Looked {
 async fn check(steps: &mut Steps<'_>, easypost: &EasyPost, done: &mut Tally) -> Result<(), Error> {
     let mut failures = 0;
     for _ in 0..MOST {
-        if failures == MOST_FAILED || steps.elapsed() >= STARTING {
+        if failures == MOST_FAILED || steps.elapsed() >= LOOKING {
             break;
         }
         // Kept whatever the look comes to, so nobody asks about this one again for a day.
