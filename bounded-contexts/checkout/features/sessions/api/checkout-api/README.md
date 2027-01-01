@@ -347,8 +347,9 @@ access their READMEs list, even where the environment does not name them:
     `PROJECTION_INLINE_APPLY_ENABLED` is `true`. That is the best effort of
     [ADR 0025](../../../../../../docs/adr/0025-write-path-inline-projection-apply.md): the worker applies
     every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
-    can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
-    it on, measure there how long an addition takes until the cart shows it.
+    can show a native change later: the next read of the cart waits for the worker. An environment that has the
+    setting on and answers Checkout's changes natively, as staging does, should have the time from an addition
+    to the cart that shows it measured. Where that is too long, `checkout:writes` goes back to its exceptions.
 13. A Sell List whose events cannot be read is not changed, and its sender is told 500. The TypeScript routes
     say 400 of it, and name what they could not read.
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list

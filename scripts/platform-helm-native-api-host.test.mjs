@@ -242,6 +242,7 @@ describe("the platform API's native host in its pod", () => {
       "catalog",
       "catalog-promotions",
       "channels",
+      "checkout",
       "collections",
       "commercial-terms",
       "customer-feedback",
