@@ -52,6 +52,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_commercial_terms_api::CONTEXT,
     &chase_sets_customer_feedback_api::CONTEXT,
     &chase_sets_discovery_api::CONTEXT,
+    &chase_sets_ebay_deletion_api::CONTEXT,
     &chase_sets_fulfillment_api::CONTEXT,
     &chase_sets_identity_api::CONTEXT,
     &chase_sets_inventory_api::CONTEXT,

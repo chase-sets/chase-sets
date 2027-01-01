@@ -113,7 +113,7 @@ pub(crate) fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 13] = [
+const NO_DATABASE: [&str; 14] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -121,6 +121,7 @@ const NO_DATABASE: [&str; 13] = [
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
     chase_sets_channels_api::connector::NAME,
+    chase_sets_ebay_deletion_api::NAME,
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
@@ -504,6 +505,8 @@ impl Config {
         }
         webhooks::Settings::read(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        chase_sets_ebay_deletion_api::Settings::read(|name| settings.get(name).map(String::as_str))
+            .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
         Most::read(|name| settings.get(name).map(String::as_str))
             .map_err(ConfigRefused::NotPositive)?;
         grants_rule(|name| settings.get(name).map(String::as_str))
@@ -802,6 +805,37 @@ mod tests {
     }
 
     #[test]
+    fn what_proves_an_address_to_ebay_is_checked_and_never_shown() {
+        const ADDRESS: &str = "https://example.com/api/channels-webhooks/ebay/account-deletion";
+        let sealed = "sealed".repeat(6);
+        let token = ("EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN", sealed.as_str());
+        let address = ("EBAY_ACCOUNT_DELETION_ENDPOINT", ADDRESS);
+        let started = |more: &[(&str, &str)]| {
+            let name = (CONTEXTS, chase_sets_ebay_deletion_api::NAME);
+            let vars = [&NATIVE[..], &[name], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let told = started(&[token, address]).unwrap();
+        let databases: Vec<_> = told.databases.urls.keys().copied().collect();
+        assert_eq!(databases, ["auth", "channels", "identity", "platform-operations"]);
+        let said = format!("{told:?}");
+        assert!(said.contains(token.0) && !said.contains(token.1), "{said}");
+        for (more, wrong) in [
+            (&[token][..], address.0),
+            (&[address], token.0),
+            (&[token, (address.0, "https://127.0.0.1/sealed")], address.0),
+        ] {
+            let refused = started(more).unwrap_err();
+            assert!(matches!(refused, ConfigRefused::UnusableSetting(name, _) if name == wrong));
+            assert!(!format!("{refused} {refused:?}").contains("sealed"));
+        }
+    }
+
+    #[test]
     fn only_a_preview_reaches_its_plaintext_database_over_a_verified_connection() {
         let plain = "postgresql://api:secret@preview-postgres:5432/all?sslmode=disable";
         let url = |more: &[(&str, &str)]| {
@@ -1000,6 +1034,7 @@ mod tests {
             [
                 (CATALOG_PROVIDERS, "catalog"),
                 (chase_sets_channels_api::connector::NAME, "channels"),
+                (chase_sets_ebay_deletion_api::NAME, "channels"),
                 (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
                 (POLICY_CONSOLE, PLATFORM_OPERATIONS),
                 (SELLER_DESK, "marketplace"),
