@@ -131,8 +131,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             RECOMMENDATION_AGENTS,
             "function readRequiredString(",
-            "  const explainSignals: McpToolHandler",
-            0xe804_0e79_e197_b58f,
+            "  const readRecommendationResource: McpResourceHandler",
+            0x8cac_6157_666d_e5b8,
         ),
         (
             RECOMMENDATION_AGENTS,
@@ -145,6 +145,12 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function recommendAccountPrice(",
             "\n}\n",
             0xd0ec_96fa_eb39_befc,
+        ),
+        (
+            RECOMMENDATION_QUERIES,
+            "export async function explainAccountPricingSignals(",
+            "\n}\n",
+            0x7718_e400_58b3_1bbc,
         ),
         (
             POLICY_ROUTES,
