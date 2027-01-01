@@ -17,6 +17,8 @@ connection:
    stored status is `expired`, so no release can commit it. An export whose job is there
    already gets only the work units it lacks. An export of more than 1,000 rows has them
    staged before this transaction, which only makes sure that all are there.
+   A row of more than 2,000 columns or 256 KiB is refused by itself: its number and the
+   reason are staged, and nothing of what it says.
 3. An export Inventory cannot read keeps the reason on its marker. That is an outcome,
    not an error.
 
