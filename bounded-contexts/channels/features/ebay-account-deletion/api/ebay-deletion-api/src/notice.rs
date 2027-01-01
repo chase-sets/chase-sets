@@ -181,7 +181,7 @@ fn offset(zone: &str) -> Option<i64> {
         _ => return None,
     };
     let (hours, minutes) = rest.split_once(':')?;
-    let number = |text: &str, most: i64| {
+    let number = |text: &str, most: i64| -> Option<i64> {
         let is_two = text.len() == 2 && text.bytes().all(|it| it.is_ascii_digit());
         let number = text.parse().ok().filter(|_| is_two);
         number.filter(|it| *it <= most)
