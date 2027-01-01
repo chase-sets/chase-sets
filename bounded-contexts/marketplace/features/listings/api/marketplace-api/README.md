@@ -520,6 +520,13 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     400 `listing_price_below_fee` where the fee would be more than the price, and 500 where there are no terms.
     Where only the evidence is asked for, no rule about prices holds for such a price. An item no item is named
     like is 400 `listing_request_id_invalid`, and one the account does not have 400 `inventory_item_not_found`.
+    With a `listingId` the price is asked for that listing: `listing_units` says what each of its units would
+    leave by the terms it was listed at, where units that pay the same are one entry, and is empty for a listing
+    that is sold out. An id nothing can be stored under is 400 `listing_request_id_invalid`, before the price is
+    looked at. A listing the account does not have is 404 `listing_not_found`, one made for a channel 400
+    `listing_command_rejected`, and a price below the fee of any of its units 400 `listing_price_below_fee`. Where
+    only the fee of now is more than the price and the listing has units, the answer is 200 with `basis_amount` and
+    `listing_units` alone.
 23. The first thing wrong with an offer, a price or a decline is told in the words of the TypeScript route, as
     400 `validation_failed`. No body names no fields, and one that is no JSON or no object is refused, as in the
     changes of point 12. So is an offer, a card or a product by an id nothing can be stored under, before anything
