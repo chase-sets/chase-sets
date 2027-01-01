@@ -234,7 +234,8 @@ impl Confirming<'_> {
         may_repeat: &mut bool,
     ) -> Result<Option<Value>, Halt> {
         let session = self.who.session;
-        for _ in 0..MOST_TRIES {
+        let mut tries = 0;
+        while tries < MOST_TRIES {
             let attempt = line.attempt(session, follows.as_deref());
             let body = json!({
                 "checkoutSessionId": session,
@@ -283,6 +284,7 @@ impl Confirming<'_> {
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned);
+            tries += 1;
         }
         Err(Halt::refused(INVALID, UNCERTAIN))
     }

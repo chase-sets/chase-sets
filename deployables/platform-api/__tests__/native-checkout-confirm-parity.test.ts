@@ -11,6 +11,7 @@ describeParity(
     "cards and carts that are paid": async () => (await confirms()).buys,
     "cards that are typed": async () => (await confirms()).cards,
     "stock that somebody else has": async () => (await confirms()).stock,
+    "a hold that is lost": async () => (await confirms()).lost,
     "what an order takes out of the carts": async () => (await confirms()).carts,
     "an Offer": async () => (await confirms()).offers,
     "a host without an account": async () => (await confirms()).relayed,
