@@ -303,15 +303,31 @@ const listingCompositionCases = [
   },
   {
     name: "case 4c: a repeated request whose stock changed reserves nothing while its first terminal is %s",
-    identity: "1c8cd798ffb32a30",
+    identity: "86c2143fcfc7efa3",
   },
   {
     name: "case 4c: a request that stopped before it reserved anything finishes under its own open terminal",
-    identity: "6602945ab521398b",
+    identity: "e5fd904636690575",
   },
   {
     name: "case 4d: class M pre-COMMIT failure rolls back terminal CAS and both event streams",
-    identity: "20012497ec0bfa1a",
+    identity: "cd92270ee6480506",
+  },
+  {
+    name: "case 4f: a listing repriced again and again keeps going on sale while its stock does not change",
+    identity: "4469dfac64ea9361",
+  },
+  {
+    name: "case 4g: two sends of one activation at the same moment both answer that it is on sale",
+    identity: "97b0095e1eb5c7ba",
+  },
+  {
+    name: "case 4g: sends of one activation that race from the start never end each other",
+    identity: "67ae86ab8c3dfbfd",
+  },
+  {
+    name: "case 4h: a %s whose COMMIT gets no answer is told as unknown, and the same request then finishes",
+    identity: "04edfb496b7d9683",
   },
   {
     name: "case 4e: class M replaced consumer incarnation cannot commit captured stock authority",
@@ -494,14 +510,14 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(result.partitionUnitCount).toBe(2);
   });
 
-  it("preserves all 71 non-bootstrap composition case identities and their DB enrollment", () => {
+  it("preserves all 75 non-bootstrap composition case identities and their DB enrollment", () => {
     const fileName = "listing-channel-activation-composition.db.test.ts";
     const entry = `__tests__/${fileName}`;
     const census = derivePlatformApiDbTestCensus();
     expect(census.dbEntries).toContain(entry);
     expect(census.bootstrapEntries).not.toContain(entry);
     expect(platformApiNonBootstrapDbCensus.entries[entry]).toBe("test:db:1");
-    expect(listingCompositionCases).toHaveLength(71);
+    expect(listingCompositionCases).toHaveLength(75);
     expect(deriveBootstrapDbCaseIdentities(fileName, readFileSync(join(testDirectory, fileName), "utf8"))).toEqual(
       listingCompositionCases,
     );

@@ -114,6 +114,7 @@ const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-m
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
 const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
+const CONTACT_PROOF: &str = include_str!("../../../../users/api/contact-proof.ts");
 const SWITCHED_OFF: &str = include_str!("../../../../users/api/switched-off-methods.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
@@ -350,7 +351,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0xf0e4_49e3_8f21_3160,
+            0xe5f3_be78_6f77_23d2,
         ),
         (
             API,
@@ -1773,7 +1774,13 @@ fn the_typescript_is_the_one_this_follows() {
             SWITCHED_OFF,
             "const MAX_ATTEMPTS = 5;\n",
             "",
-            0xa3e3_466d_0333_72d2,
+            0xe29a_612a_af79_cd21,
+        ),
+        (
+            CONTACT_PROOF,
+            "export function contactProofOf(",
+            "",
+            0x03a5_a1f2_d8e3_3a9b,
         ),
         (
             USER_RUNTIME,
@@ -1797,7 +1804,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0xf0e4_49e3_8f21_3160,
+            0xe5f3_be78_6f77_23d2,
         ),
         (
             HOLDER,

@@ -180,11 +180,18 @@ export async function revocations(bench: Bench) {
     await no(bench, "its refresh", byRefresh(client, now.refresh), door);
     await shows(bench, connection, "unpaired", door);
 
-    for (const change of [`access_expires_at = ${past}`, `expires_at = ${past}`, `revoked_at = ${past}`]) {
+    for (const change of [`expires_at = ${past}`, `revoked_at = ${past}`]) {
       const over = await paired(bench, door);
       await granted(bench, over.connection, change);
       await no(bench, `access after ${change.split(" ")[0]}`, revoking(over.access), door);
     }
+    // Access that has expired is enough to end the pairing with.
+    const late = await paired(bench, door);
+    await granted(bench, late.connection, `access_expires_at = ${past}`);
+    await no(bench, "the refresh token of expired access", revoking(late.refresh), door);
+    await compare.same("access that has expired", 200, revoking(late.access), { door });
+    await no(bench, "expired access twice", revoking(late.access), door);
+    await shows(bench, late.connection, "unpaired", door);
     // It may still give up what nobody can use any more.
     const ended = await paired(bench, door);
     await held.goesOn(bench, ended.connection, "disconnected");

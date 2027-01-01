@@ -132,6 +132,30 @@ macro_rules! projections {
     };
 }
 
+/// What a read of the Catalog waits for where nobody says which of them it needs.
+pub const PROJECTIONS: &[Projection] = projections! {
+    "catalog-dimension-projection" "v1"
+    "catalog-display-template-projection" "v1"
+    "catalog-field-projection" "v1"
+    "catalog-reference-data-projection" "v1"
+    "catalog-component-projection" "v1"
+    "catalog-admin-component-detail-projection" "v1"
+    "catalog-blueprint-projection" "v1"
+    "catalog-admin-blueprint-detail-projection" "v1"
+    "catalog-category-projection" "v1"
+    "catalog-admin-category-projection" "v1"
+    "catalog-item-projection" "v1"
+    "catalog-admin-catalog-item-projection" "v1"
+    "catalog-product-contents-projection" "v1"
+    "catalog-product-measures-projection" "v1"
+    "catalog-scope-registry-projection" "v1"
+    "catalog-provider-scope-mapping-projection" "v1"
+    "catalog-source-observation-projection" "v1"
+    "catalog-alias-projection" "v1"
+    "catalog-attention-dismissal-projection" "v1"
+    "catalog-product-measure-resolution" "v2"
+};
+
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -336,28 +360,7 @@ pub static CONTEXT: Context = Context {
             counting(Method::POST, batches::RESUME),
             counting(Method::POST, batches::RETRY),
         ],
-        projections: projections! {
-            "catalog-dimension-projection" "v1"
-            "catalog-display-template-projection" "v1"
-            "catalog-field-projection" "v1"
-            "catalog-reference-data-projection" "v1"
-            "catalog-component-projection" "v1"
-            "catalog-admin-component-detail-projection" "v1"
-            "catalog-blueprint-projection" "v1"
-            "catalog-admin-blueprint-detail-projection" "v1"
-            "catalog-category-projection" "v1"
-            "catalog-admin-category-projection" "v1"
-            "catalog-item-projection" "v1"
-            "catalog-admin-catalog-item-projection" "v1"
-            "catalog-product-contents-projection" "v1"
-            "catalog-product-measures-projection" "v1"
-            "catalog-scope-registry-projection" "v1"
-            "catalog-provider-scope-mapping-projection" "v1"
-            "catalog-source-observation-projection" "v1"
-            "catalog-alias-projection" "v1"
-            "catalog-attention-dismissal-projection" "v1"
-            "catalog-product-measure-resolution" "v2"
-        },
+        projections: PROJECTIONS,
     },
     // Where the requests are that rest on what an item is in.
     reads: &[MARKETPLACE],

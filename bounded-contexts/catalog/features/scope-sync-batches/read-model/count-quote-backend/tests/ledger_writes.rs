@@ -101,7 +101,7 @@ impl<'a> Tx<'a> {
     }
 }
 
-impl CountLedgerWriteTransaction<&'static str> for Tx<'_> {
+impl CountLedgerTransaction<&'static str> for Tx<'_> {
     async fn lock_headroom(&mut self, statement: CountLedgerLock) -> Result<(), &'static str> {
         self.call("lock");
         assert_eq!(
@@ -109,38 +109,6 @@ impl CountLedgerWriteTransaction<&'static str> for Tx<'_> {
             format!("catalog-count:{}", self.slot.binding())
         );
         Ok(())
-    }
-    async fn read_quote_payload(
-        &mut self,
-        key: CountLedgerQuoteKey<'_>,
-    ) -> Result<Option<Box<RawValue>>, &'static str> {
-        self.call("load");
-        assert_eq!(key.bindings(), [self.slot.binding(), QUOTE]);
-        Ok(self.payload.take())
-    }
-    async fn has_approval(&mut self, key: CountLedgerQuoteKey<'_>) -> Result<bool, &'static str> {
-        self.call("approval");
-        assert_eq!(key.bindings(), [self.slot.binding(), QUOTE]);
-        Ok(self.already_approved)
-    }
-    async fn has_result_debit(
-        &mut self,
-        key: CountResultDebitKey<'_>,
-    ) -> Result<bool, &'static str> {
-        self.call("debit");
-        self.trace.borrow_mut().debit_key = Some(key.bindings().map(str::to_owned));
-        Ok(self.has_debit)
-    }
-    async fn read_allocations(
-        &mut self,
-        key: CountLedgerQuoteKey<'_>,
-    ) -> Result<Vec<CountLedgerAllocationRow>, &'static str> {
-        self.call("allocation");
-        assert_eq!(
-            key.allocation_bindings(),
-            (self.slot.binding(), Some(QUOTE), None)
-        );
-        Ok(std::mem::take(&mut self.allocation))
     }
     async fn append_count_event(
         &mut self,
@@ -180,6 +148,41 @@ impl CountLedgerWriteTransaction<&'static str> for Tx<'_> {
         } else {
             Ok(())
         }
+    }
+}
+
+impl CountLedgerWriteTransaction<&'static str> for Tx<'_> {
+    async fn read_quote_payload(
+        &mut self,
+        key: CountLedgerQuoteKey<'_>,
+    ) -> Result<Option<Box<RawValue>>, &'static str> {
+        self.call("load");
+        assert_eq!(key.bindings(), [self.slot.binding(), QUOTE]);
+        Ok(self.payload.take())
+    }
+    async fn has_approval(&mut self, key: CountLedgerQuoteKey<'_>) -> Result<bool, &'static str> {
+        self.call("approval");
+        assert_eq!(key.bindings(), [self.slot.binding(), QUOTE]);
+        Ok(self.already_approved)
+    }
+    async fn has_result_debit(
+        &mut self,
+        key: CountResultDebitKey<'_>,
+    ) -> Result<bool, &'static str> {
+        self.call("debit");
+        self.trace.borrow_mut().debit_key = Some(key.bindings().map(str::to_owned));
+        Ok(self.has_debit)
+    }
+    async fn read_allocations(
+        &mut self,
+        key: CountLedgerQuoteKey<'_>,
+    ) -> Result<Vec<CountLedgerAllocationRow>, &'static str> {
+        self.call("allocation");
+        assert_eq!(
+            key.allocation_bindings(),
+            (self.slot.binding(), Some(QUOTE), None)
+        );
+        Ok(std::mem::take(&mut self.allocation))
     }
 }
 
@@ -923,6 +926,22 @@ impl UsageAuthorityReads<&'static str> for Tx<'_> {
     }
 }
 
+impl UsageLedgerTransaction<&'static str> for Tx<'_> {
+    async fn write_usage_authority(
+        &mut self,
+        write: UsageAuthorityWrite<'_>,
+    ) -> Result<(), &'static str> {
+        self.call("usage-write");
+        let row = write.bindings().map(str::to_owned);
+        assert!(self.trace.borrow_mut().authority.replace(row).is_none());
+        if self.dberror == Some("write") {
+            Err("write")
+        } else {
+            Ok(())
+        }
+    }
+}
+
 impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
     async fn count_executions(
         &mut self,
@@ -985,19 +1004,6 @@ impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
             .latest
             .pop_front()
             .flatten())
-    }
-    async fn write_usage_authority(
-        &mut self,
-        write: UsageAuthorityWrite<'_>,
-    ) -> Result<(), &'static str> {
-        self.call("usage-write");
-        let row = write.bindings().map(str::to_owned);
-        assert!(self.trace.borrow_mut().authority.replace(row).is_none());
-        if self.dberror == Some("write") {
-            Err("write")
-        } else {
-            Ok(())
-        }
     }
     async fn read_usage_totals(
         &mut self,

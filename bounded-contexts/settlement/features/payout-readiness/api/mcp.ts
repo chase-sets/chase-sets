@@ -1,7 +1,12 @@
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
-import { ensureMcpActorAccount, readMcpStringArgument, type McpToolHandler } from "@chase-sets/platform-runtime/mcp";
+import {
+  ensureMcpActorAccount,
+  readMcpStringArgument,
+  type McpToolHandler,
+  type McpToolHandlerInput,
+} from "@chase-sets/platform-runtime/mcp";
 import { readCommandKey } from "@chase-sets/primitives/command-key";
-import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import type { PayoutReadinessServices } from "./runtime";
 
 export type SettlementPayoutReadinessMcpHandlers = Readonly<{
@@ -79,17 +84,20 @@ export function createSettlementPayoutReadinessMcpHandlers(
     };
   };
 
-  const createOnboardingLink: McpToolHandler = async ({ actor, arguments: args }) => {
+  async function onboardingLink({ actor, arguments: args }: McpToolHandlerInput, isRepeat: boolean) {
     rejectDryRun(args);
     const scopedActor = ensureMcpActorAccount(actor, readRequiredString(args, "accountId"));
     requirePermission(scopedActor, "payouts.setup");
+    const key = readProviderCommandKey(args.idempotencyKey);
     const result = await services.createHostedPayoutSetupLink(
       {
         accountId: scopedActor.accountId as AccountId,
-        contactEmail: readMcpStringArgument(args, "contactEmail"),
+        // The first call set the contact email. It may have changed since.
+        contactEmail: isRepeat ? undefined : readMcpStringArgument(args, "contactEmail"),
         returnUrl: readHostedUrl(args, "returnUrl"),
         refreshUrl: readHostedUrl(args, "refreshUrl"),
-        idempotencyKey: readProviderCommandKey(args.idempotencyKey),
+        // Under the key of the first call the provider would answer with the link of the first call.
+        idempotencyKey: isRepeat ? `${key}:${createId("setup")}` : key,
       },
       createActorEventStoreContext(scopedActor),
     );
@@ -103,7 +111,12 @@ export function createSettlementPayoutReadinessMcpHandlers(
       expiresAt: result.expiresAt,
       readiness: result.readiness,
     };
-  };
+  }
+  // The page of a link closes within minutes and opens once, so a repeat gets a link of its own.
+  const createOnboardingLink: McpToolHandler = Object.assign(
+    (input: McpToolHandlerInput) => onboardingLink(input, false),
+    { repeat: (input: McpToolHandlerInput) => onboardingLink(input, true) },
+  );
 
   return {
     toolHandlers: {

@@ -406,7 +406,7 @@ export async function relayed(bench: Bench) {
     await compare.same(
       operation,
       operation === "claim" ? 401 : 403,
-      { method: "POST", path: `/channel-connector/connections/none/${operation}`, body: {} },
+      { method: "POST", path: `${oauth}/connections/none/${operation}`, body: {} },
       relayed,
     );
   const client = await registered(bench);

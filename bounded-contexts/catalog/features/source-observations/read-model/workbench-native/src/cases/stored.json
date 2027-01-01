@@ -1,0 +1,1151 @@
+{
+  "empty": {
+    "scopes": [],
+    "profiles": [],
+    "overview": null
+  },
+  "all": {
+    "scopes": [
+      {
+        "provider_key": "tcgdex",
+        "language_code": "en",
+        "expansion_id": "swsh1",
+        "expansion_name": "Sword & Shield",
+        "series_id": "swsh",
+        "series_name": "Sword & Shield",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "tcgdex",
+        "language_code": "ja",
+        "expansion_id": "SV1a",
+        "expansion_name": "Triplet Beat",
+        "series_id": "SV",
+        "series_name": "Scarlet & Violet",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "tcgplayer",
+        "language_code": "en",
+        "expansion_id": "604",
+        "expansion_name": "Base Set",
+        "series_id": "",
+        "series_name": "",
+        "product_line_id": "3",
+        "product_line_name": "Pokemon",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "tcgplayer",
+        "language_code": "en",
+        "expansion_id": "",
+        "expansion_name": "Limited Edition Alpha",
+        "series_id": "7",
+        "series_name": "Core",
+        "product_line_id": "1",
+        "product_line_name": "Magic",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "scryfall",
+        "language_code": "en",
+        "expansion_id": "lea",
+        "expansion_name": "Limited Edition Alpha",
+        "series_id": "",
+        "series_name": "",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "scrydex",
+        "language_code": "ja",
+        "expansion_id": "OP01",
+        "expansion_name": "",
+        "series_id": "",
+        "series_name": "",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      }
+    ],
+    "profiles": [
+      {
+        "providerKey": "tcgdex",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "2026.05.01",
+        "ingestionUnitKey": "tcgdex:pokemon:card:import",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "test",
+        "active": false,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "pokemon/card"
+        ],
+        "languageOptions": [
+          "en"
+        ],
+        "sourceOptionKinds": [],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      },
+      {
+        "providerKey": "tcgdex",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "2026.06.04",
+        "ingestionUnitKey": "tcgdex:pokemon:card:import",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "active",
+        "active": true,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "pokemon/card"
+        ],
+        "languageOptions": [
+          "en"
+        ],
+        "sourceOptionKinds": [
+          {
+            "queryKind": "languages",
+            "queryKeySynonyms": [
+              "language"
+            ],
+            "displayName": "Language",
+            "scope": "language",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          },
+          {
+            "queryKind": "series",
+            "queryKeySynonyms": [],
+            "displayName": "Series",
+            "scope": "series",
+            "parentScope": "language",
+            "parentRequired": false,
+            "parentValueKind": "language-code",
+            "parentDiagnosticText": "TCGdex series option queries use the selected language."
+          },
+          {
+            "queryKind": "expansions",
+            "queryKeySynonyms": [
+              "expansion"
+            ],
+            "displayName": "Expansion",
+            "scope": "expansion",
+            "parentScope": "series",
+            "parentRequired": false,
+            "parentValueKind": "series-id",
+            "parentDiagnosticText": "TCGdex expansion option queries may use a Series parent value."
+          }
+        ],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      },
+      {
+        "providerKey": "tcgplayer",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "magic.2",
+        "ingestionUnitKey": "tcgplayer:mtg:single-card:import",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "active",
+        "active": true,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "pokemon/card"
+        ],
+        "languageOptions": [
+          "en"
+        ],
+        "sourceOptionKinds": [
+          {
+            "queryKind": "product-lines",
+            "queryKeySynonyms": [
+              "productLineId"
+            ],
+            "displayName": "Product Line",
+            "scope": "product-line/category",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          },
+          {
+            "queryKind": "set-names",
+            "queryKeySynonyms": [
+              "setName"
+            ],
+            "displayName": "Set Name",
+            "scope": "set-name",
+            "parentScope": "product-line/category",
+            "parentRequired": true,
+            "parentValueKind": "product-line-id",
+            "parentDiagnosticText": "Select Product Line before Set Name."
+          }
+        ],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      },
+      {
+        "providerKey": "tcgplayer",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "pokemon.1",
+        "ingestionUnitKey": "tcgplayer:pokemon:single-card:source-observation-import",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "active",
+        "active": true,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "pokemon/card"
+        ],
+        "languageOptions": [
+          "en",
+          "ja"
+        ],
+        "sourceOptionKinds": [
+          {
+            "queryKind": "product-lines",
+            "queryKeySynonyms": [
+              "productLineId"
+            ],
+            "displayName": "Product Line",
+            "scope": "product-line/category",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          },
+          {
+            "queryKind": "set-names",
+            "queryKeySynonyms": [
+              "setName"
+            ],
+            "displayName": "Set Name",
+            "scope": "set-name",
+            "parentScope": "product-line/category",
+            "parentRequired": true,
+            "parentValueKind": "product-line-id",
+            "parentDiagnosticText": "Select Product Line before Set Name."
+          }
+        ],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      },
+      {
+        "providerKey": "scrydex",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "sealed.1",
+        "ingestionUnitKey": "scrydex:one-piece:sealed:import",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "active",
+        "active": true,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "product",
+          "one-piece/sealed"
+        ],
+        "languageOptions": [
+          " ja "
+        ],
+        "sourceOptionKinds": [
+          {
+            "queryKind": "expansion",
+            "queryKeySynonyms": [],
+            "displayName": "expansion",
+            "scope": "expansion",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          },
+          {
+            "queryKind": "product",
+            "queryKeySynonyms": [],
+            "displayName": "product",
+            "scope": "product",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          }
+        ],
+        "mappingOutputKind": "one-piece-sealed-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      }
+    ],
+    "overview": null
+  },
+  "drafts": {
+    "scopes": [],
+    "profiles": [
+      {
+        "providerKey": "tcgdex",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "2026.05.01",
+        "ingestionUnitKey": "tcgdex:pokemon:card:import",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "test",
+        "active": false,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "pokemon/card"
+        ],
+        "languageOptions": [
+          "en"
+        ],
+        "sourceOptionKinds": [],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      },
+      {
+        "providerKey": "scryfall",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "d.1",
+        "ingestionUnitKey": " ",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "test",
+        "active": false,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "pokemon/card"
+        ],
+        "languageOptions": [
+          "en"
+        ],
+        "sourceOptionKinds": [
+          {
+            "queryKind": "languages",
+            "queryKeySynonyms": [
+              "language"
+            ],
+            "displayName": "Language",
+            "scope": "language",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          },
+          {
+            "queryKind": "series",
+            "queryKeySynonyms": [],
+            "displayName": "Series",
+            "scope": "series",
+            "parentScope": "language",
+            "parentRequired": false,
+            "parentValueKind": "language-code",
+            "parentDiagnosticText": "TCGdex series option queries use the selected language."
+          },
+          {
+            "queryKind": "expansions",
+            "queryKeySynonyms": [
+              "expansion"
+            ],
+            "displayName": "Expansion",
+            "scope": "expansion",
+            "parentScope": "series",
+            "parentRequired": false,
+            "parentValueKind": "series-id",
+            "parentDiagnosticText": "TCGdex expansion option queries may use a Series parent value."
+          }
+        ],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      }
+    ],
+    "overview": {
+      "readiness": {
+        "units": [
+          {
+            "providerKey": "scryfall",
+            "unitKey": "scryfall:magic:card:import"
+          },
+          {
+            "providerKey": "tcgdex",
+            "unitKey": "a"
+          },
+          {
+            "providerKey": "tcgdex",
+            "unitKey": "b"
+          }
+        ]
+      }
+    }
+  },
+  "odd": {
+    "scopes": [
+      {
+        "provider_key": "",
+        "language_code": "",
+        "expansion_id": "",
+        "expansion_name": "",
+        "series_id": "",
+        "series_name": "",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "tcgdex",
+        "language_code": "en",
+        "expansion_id": "swsh1",
+        "expansion_name": "Sword & Shield",
+        "series_id": "swsh",
+        "series_name": "Sword & Shield",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "tcgdex",
+        "language_code": "ja",
+        "expansion_id": "SV1a",
+        "expansion_name": "Triplet Beat",
+        "series_id": "SV",
+        "series_name": "Scarlet & Violet",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "tcgplayer",
+        "language_code": "en",
+        "expansion_id": "604",
+        "expansion_name": "Base Set",
+        "series_id": "",
+        "series_name": "",
+        "product_line_id": "3",
+        "product_line_name": "Pokemon",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "tcgplayer",
+        "language_code": "en",
+        "expansion_id": "",
+        "expansion_name": "Limited Edition Alpha",
+        "series_id": "7",
+        "series_name": "Core",
+        "product_line_id": "1",
+        "product_line_name": "Magic",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "scryfall",
+        "language_code": "en",
+        "expansion_id": "lea",
+        "expansion_name": "Limited Edition Alpha",
+        "series_id": "",
+        "series_name": "",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      },
+      {
+        "provider_key": "scrydex",
+        "language_code": "ja",
+        "expansion_id": "OP01",
+        "expansion_name": "",
+        "series_id": "",
+        "series_name": "",
+        "product_line_id": "",
+        "product_line_name": "",
+        "total_observations": 7,
+        "observed_observations": 3,
+        "changed_observations": 1,
+        "promoted_observations": 2,
+        "rejected_observations": 1,
+        "first_observed_at": "2027-01-02T03:04:05.000Z",
+        "latest_observed_at": "2027-01-03T03:04:05.000Z",
+        "latest_source_updated_at": null
+      }
+    ],
+    "profiles": [
+      {
+        "providerKey": "tcgdex",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "2026.06.04",
+        "ingestionUnitKey": "",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "active",
+        "active": true,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [
+          "Trading Cards!/--",
+          "x"
+        ],
+        "languageOptions": [
+          "en"
+        ],
+        "sourceOptionKinds": [
+          {
+            "queryKind": "languages",
+            "queryKeySynonyms": [
+              "language"
+            ],
+            "displayName": "Language",
+            "scope": "language",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          },
+          {
+            "queryKind": "series",
+            "queryKeySynonyms": [],
+            "displayName": "Series",
+            "scope": "series",
+            "parentScope": "language",
+            "parentRequired": false,
+            "parentValueKind": "language-code",
+            "parentDiagnosticText": "TCGdex series option queries use the selected language."
+          },
+          {
+            "queryKind": "expansions",
+            "queryKeySynonyms": [
+              "expansion"
+            ],
+            "displayName": "Expansion",
+            "scope": "expansion",
+            "parentScope": "series",
+            "parentRequired": false,
+            "parentValueKind": "series-id",
+            "parentDiagnosticText": "TCGdex expansion option queries may use a Series parent value."
+          }
+        ],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      },
+      {
+        "providerKey": "Odd Provider",
+        "profileKey": "tcgdex-pokemon-card",
+        "profileVersion": "2026.06.04",
+        "ingestionUnitKey": "",
+        "displayName": "TCGdex Pokemon cards",
+        "lifecycle": "active",
+        "active": true,
+        "status": "planned",
+        "connectorKind": "tcgdex-json",
+        "profile": {
+          "providerKey": "tcgdex",
+          "supportedScopes": [
+            "pokemon/card"
+          ]
+        },
+        "sourceContract": {
+          "owner": "chase-sets/catalog",
+          "repository": "chase-sets/chase-sets",
+          "commit": null,
+          "documentPath": "bounded-contexts/catalog/docs/provider-integration-profiles.md",
+          "fixtureSetVersion": "tcgdex-proof-v1"
+        },
+        "fixtures": {
+          "fixtureRoot": "bounded-contexts/catalog/features/source-observations/api/__fixtures__/tcgdex",
+          "coveredFlows": [
+            "normal",
+            "changed",
+            "replay"
+          ],
+          "liveProviderCallsAllowed": false
+        },
+        "retirementPlan": null,
+        "executableMappingContract": {},
+        "referenceCount": 0,
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "promotion-command-plan"
+        ],
+        "supportedScopes": [],
+        "languageOptions": [
+          "en"
+        ],
+        "sourceOptionKinds": [
+          {
+            "queryKind": "languages",
+            "queryKeySynonyms": [
+              "language"
+            ],
+            "displayName": "Language",
+            "scope": "language",
+            "parentScope": null,
+            "parentRequired": false,
+            "parentValueKind": null,
+            "parentDiagnosticText": null
+          },
+          {
+            "queryKind": "series",
+            "queryKeySynonyms": [],
+            "displayName": "Series",
+            "scope": "series",
+            "parentScope": "language",
+            "parentRequired": false,
+            "parentValueKind": "language-code",
+            "parentDiagnosticText": "TCGdex series option queries use the selected language."
+          },
+          {
+            "queryKind": "expansions",
+            "queryKeySynonyms": [
+              "expansion"
+            ],
+            "displayName": "Expansion",
+            "scope": "expansion",
+            "parentScope": "series",
+            "parentRequired": false,
+            "parentValueKind": "series-id",
+            "parentDiagnosticText": "TCGdex expansion option queries may use a Series parent value."
+          }
+        ],
+        "mappingOutputKind": "provider-product",
+        "hasExecutableMappingContract": true,
+        "migrationEvidence": null,
+        "authoringAudit": null,
+        "sectionFingerprints": {
+          "basics": "sha256:basics-read",
+          "provider-options": "sha256:provider-options-read",
+          "connector": "sha256:connector-read",
+          "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+          "source-contract": "sha256:source-contract-read",
+          "fixtures": "sha256:fixtures-read",
+          "source-observation": "sha256:source-observation-read",
+          "normalized-observation": "sha256:normalized-observation-read",
+          "external-references": "sha256:external-references-read",
+          "selected-options": "sha256:selected-options-read",
+          "reference-hierarchy": "sha256:reference-hierarchy-read",
+          "duplicate-prevention": "sha256:duplicate-prevention-read",
+          "promotion-plan": "sha256:promotion-plan-read",
+          "retirement-plan": "sha256:retirement-plan-read",
+          "migration-evidence": "sha256:migration-evidence-read"
+        },
+        "validation": {
+          "status": "valid",
+          "diagnostics": []
+        }
+      }
+    ],
+    "overview": {
+      "readiness": {
+        "units": []
+      }
+    }
+  }
+}

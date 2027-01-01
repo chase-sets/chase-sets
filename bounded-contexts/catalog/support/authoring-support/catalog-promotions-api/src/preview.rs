@@ -172,6 +172,13 @@ pub async fn preview(
     Ok(Preview { told, blocked })
 }
 
+/// `SourceObservationPromotionPreview`, from the start on, for a page that shows it beside others.
+pub async fn previewed(db: &Pool, sent: &Value) -> Result<Value, Stop> {
+    let asked = Asked::read(sent)?;
+    let mut catalog = Catalog::plain(db).await?;
+    Ok(preview(&mut catalog, &asked, None).await?.told)
+}
+
 /// The answer to whoever looks. Only what is told from the start on can be confirmed.
 pub async fn told(db: &Pool, sent: &Value) -> Result<Value, Stop> {
     let asked = Asked::read(sent)?;

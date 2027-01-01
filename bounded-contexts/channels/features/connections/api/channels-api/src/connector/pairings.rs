@@ -570,9 +570,9 @@ impl Connector {
         Ok(())
     }
 
-    /// `revoke`: an extension gives its access up. Only a token that lets nobody in is told to be none.
+    /// `revoke`: an extension gives its access up. Only a token with nothing to end is told to be none.
     pub async fn revoke(&self, token: &str, identity: &mut Identity) -> Result<(), Refusal> {
-        let grant = grants::by_access(&self.auth, token).await?;
+        let grant = grants::to_end(&self.auth, token).await?;
         let grant = grant.ok_or(Refusal::InvalidCredential)?;
         let of = grant.binding()?;
         let which = Which {

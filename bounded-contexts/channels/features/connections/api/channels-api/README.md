@@ -225,7 +225,8 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 What the extension relies on, and so what a change here must keep:
 
 1. It deletes its access when a revoke answers `{"error":"invalid-credential"}`. That is told only of a token that
-   lets nobody in. A database that does not answer, a lock that is not given up and a row that cannot be read are 503
+   has nothing to end: one nobody has, one that was replaced, and one whose grant has ended. Access that has expired
+   still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and a row that cannot be read are 503
    `{"error":"unavailable"}`, and it asks again.
 2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
    So an exchange is never handed on. One lock or statement is waited for up to 20 seconds, which does not bound the
