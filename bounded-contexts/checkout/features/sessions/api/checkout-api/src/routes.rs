@@ -343,6 +343,7 @@ pub static CONTEXT: Context = Context {
 };
 
 /// Of `reads`, the databases that no read and no wait asks. Only a confirmed Sell List accepts an offer.
+/// No test sees a read that does: whoever adds one takes its database out of this list.
 pub const READ_BY_CHANGES: &[&str] = &["pricing"];
 
 /// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
