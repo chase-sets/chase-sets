@@ -11,9 +11,11 @@ what the buyer gets back and reserves it as a refund in Payments' own streams:
 - `payments.refund-decisions` takes up the decisions that had to wait.
 
 **None of them asks Stripe for anything.** A reserved refund stays `processing` on its effect row until
-`payments.reconciliation` asks Stripe for it in its next pass, whichever runtime runs that. The
-incumbent groups and job ask at once, after their commit, and leave to that job only what failed. So a
-refund decided here reaches Stripe up to one reconciliation interval later.
+`payments.reconciliation` asks Stripe for it, whichever runtime runs that. The incumbent groups and job
+ask at once, after their commit, and leave to that job only what failed. A pass here that reserved a refund
+makes that job due when it has ended: at once, or 30 seconds after its last start. So a refund decided here
+reaches Stripe some seconds later, and at the next reconciliation interval if the job could not be brought
+forward, for example because the process died first.
 
 This crate selects nothing. The host runs the groups when `WORKER_NATIVE_PROJECTION_GROUPS` lists
 them and the job when `WORKER_NATIVE_JOBS` does. Staging and production list the job.
@@ -66,7 +68,7 @@ them and the job when `WORKER_NATIVE_JOBS` does. Staging and production list the
 
 ## Where it differs from the incumbent
 
-- It asks Stripe for nothing, as above.
+- It asks Stripe for nothing, and has `payments.reconciliation` do so soon, as above.
 - What went wrong is kept on a row in this runner's own words, with one of the two codes above, and
   not as the text of the error.
 - A support event for a request that has no effect row, and does not say which order it is about, ends
@@ -104,6 +106,9 @@ target. The job binds Payments. The Payments role needs:
 - SELECT and INSERT on `event_store_events`, with USAGE on its position sequence
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - what every group needs of the projection tables
+
+In the control database, the role that holds the leases updates `platform_scheduled_runners`, as it does for
+every scheduled job.
 
 Before listing any of the three, confirm that `payments.reconciliation` runs, in either runtime. Before
 listing a group, confirm that its live group has no blocked stream and no unfinished rebuild.
