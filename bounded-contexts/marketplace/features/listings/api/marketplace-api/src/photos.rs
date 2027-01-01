@@ -8,11 +8,6 @@ use chase_sets_marketplace_public_gallery::{Base, address};
 use chase_sets_projection_runner::Fact;
 use serde_json::Value;
 
-/// `hydrateStoredListingPhoto`: a photo as it is stored, with what an older one was stored without.
-pub fn hydrated(stored: &Value) -> Result<Value, Failed> {
-    photos::hydrated(stored).map_err(|_| rows::unread())
-}
-
 /// `state.evidence`: every photo a listing was ever given, those it no longer shows included.
 pub fn folded(history: &[Fact]) -> Result<Vec<Value>, Failed> {
     photos::folded(history).map_err(|_| Failed("a listing's photos could not be read".into()))
@@ -49,7 +44,7 @@ pub fn delivered(base: &Base, listing: &str, photo: &mut Value) -> Result<(), Fa
 pub mod tests {
     use super::*;
     use crate::listing::tests::{created, facts};
-    use chase_sets_marketplace_listing_photos::photos::MEMBERS;
+    use chase_sets_marketplace_listing_photos::photos::{MEMBERS, hydrated};
     use chase_sets_projection_runner::js;
     use serde_json::json;
 
