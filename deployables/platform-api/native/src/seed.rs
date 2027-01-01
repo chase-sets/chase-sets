@@ -4,7 +4,7 @@
 //!
 //! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds what a setting says.
 
-use crate::config::database_setting;
+use crate::config::{database_address, database_setting};
 use chase_sets_api_mounts::Failed;
 use chase_sets_auth_api::platform_admin::set_password;
 use chase_sets_catalog_api::{
@@ -96,9 +96,8 @@ async fn ensure(
     let admin = Admin::of(&setting)?;
     let has_workers = has_workers(setting(PROFILE).as_deref())?;
     let pool = |context: &str| {
-        let name = database_setting(context);
-        let url = setting(&name).filter(|url| !url.trim().is_empty());
-        let url = url.ok_or_else(|| format!("{name} is not set"))?;
+        let url = database_address(&setting, context);
+        let url = url.ok_or_else(|| format!("{} is not set", database_setting(context)))?;
         Ok::<_, String>(Pool::new(&url, LIMITS))
     };
     // Before anything is changed, so that a missing address does not leave half of it done.

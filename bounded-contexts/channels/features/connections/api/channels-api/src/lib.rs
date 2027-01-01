@@ -29,7 +29,7 @@ mod sale_changes;
 mod sales;
 
 pub use attention::of_account as attention_of;
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, PROJECTIONS};
 
 use chase_sets_api_mounts::{Answer, Body, Caller, Failed, coerce, rows};
 use chase_sets_event_store::{Context, Param, Session, Trace};

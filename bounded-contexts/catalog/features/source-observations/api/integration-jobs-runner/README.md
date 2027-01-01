@@ -192,6 +192,10 @@ TCGdex tells them, name none. If that mark was the card's own, no other variant 
 Japanese cards of sixteen sets that TCGdex has no rarity for, or says `None` of, get the printed one
 that is listed by number in `src/tcgdex/variants.rs`. A rarity TCGdex states stands.
 
+In the Japanese sets `SM8b` and `SM12a` each card printed without a rarity symbol also has a mirror, which
+is a reverse foil. TCGdex marks none, so both prints are recorded whatever its marks and TCGplayer's prices say.
+It also has the rarity and the finish of cards 11 and 12 of `SM12a` the wrong way round, and they are put right.
+
 The word `None` is no rarity. Any other card gets `No rarity mark` if its `localId` is a plain number
 from 1 to the `cardCount.official` in its own record, and no rarity otherwise. A count written as text
 is none. The ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either where that list is
