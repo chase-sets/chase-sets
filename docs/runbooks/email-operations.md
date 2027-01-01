@@ -98,7 +98,7 @@ The waitlist's welcome, founders fee, open offers and beta opening emails, its w
 1. The postal address is the `public-presence.waitlist-emails` policy, with the value `{ "postalAddress": "Chase Sets Limited, PO Box 164, Maize, KS 67101-0164" }`. That is the address in our Privacy Policy and Terms. Nothing sets it by itself: someone enters it in the platform policy console of each environment, after this release and one more successful one, in the order below. It is empty until then. Never enter an address we do not receive mail at.
 2. While it is empty, none of these emails is queued or sent, the worker logs "A waitlist email was not queued", and a wave cannot be admitted. Order, payment and security emails are not affected.
 3. The worker reads the address, and whether the person has stopped these emails, again right before it sends one. The email shows the address as it is then. If there is none, the email is ended and the worker logs "A waitlist email was not sent".
-4. Nobody is sent later what was withheld meanwhile, not even after a projection replay, once the address is set, the person asks for these emails again or an account's signup turns up. So clear the address only to stop these emails, not to edit it: save the new address over the old one.
+4. The worker decides whether to withhold an email when it handles the event, not at the signup itself. An email recorded as withheld is never sent, not even after a projection replay, once the address is set, the person asks for these emails again or an account's signup turns up. So clear the address only to stop these emails, not to edit it: save the new address over the old one.
 5. An ended email keeps its `notification_outbox` row. `provider_name` says why: `waitlist-emails-stopped`, `waitlist-emails-no-postal-address`, or `waitlist-emails-no-link` for one that an older release queued without a link. Such a row has the status `sent`, as every suppressed delivery does, but nothing was sent.
 6. Each of these emails is one request to SES per attempt, and every further attempt comes from the outbox after the checks above. Other emails are still tried up to three times within one attempt.
 7. The link leads to `/unsubscribe` on the public site that `CHASE_SETS_PUBLIC_ORIGIN` names for the worker, or to `https://chasesets.com` when it is not set. Opening it changes nothing; its button, or the mail program's own, stops these emails at once and marks those still waiting `failed` with "not sent: the address stopped waitlist emails". The same page can ask for them again. An email that is already being sent at that moment can still arrive.
@@ -115,7 +115,7 @@ Roll out in this order:
 5. Enter the postal address in the platform policy console, effective now and without an end: `{ "postalAddress": "Chase Sets Limited, PO Box 164, Maize, KS 67101-0164" }`.
 6. Join the waitlist with an address of our own. The welcome email shows the postal address, and its link opens the page.
 
-From step 2 until step 5 these emails stop in that environment, and none that is withheld meanwhile is sent later. One that an older release queued has no link, so it is ended when it is due, even after step 5. A signup's last email is due 14 days after it.
+From step 2 until step 5 these emails stop in that environment. One recorded as withheld in that time is never sent. One that an older release queued has no link. If it still has none when it is due, it is not sent, even after step 5. A signup's last email is due 14 days after it.
 
 **Never take `platform-worker` back to a release without these rules.** Roll forward, or put these rules into the release you need to go back to. An older worker ignores the postal address, everyone's choice and the record of what was withheld. It emails people who unsubscribed even when the outbox is empty and nobody can join the waitlist: it only has to reach a delayed `identity.account.founders-window-opened` event, or a recent one again in a replay. Its emails have no link and no address.
 
@@ -131,7 +131,7 @@ Do not take `platform-api` or the public site back below this release either onc
 
 `public_presence_waitlist_email_choices` holds the links and choices, and `public_presence_waitlist_email_withheld` holds what was withheld. A projection replay cannot rebuild either. Keep both in every restore, and do not restore them to an earlier time than the last email sent: links made since then stop working, and people who unsubscribed since then are emailed again.
 
-Before the first send with a new address or mail provider setting, check in a received message that the DKIM signature covers `List-Unsubscribe` and `List-Unsubscribe-Post`. Mail programs offer their own button only then.
+The DKIM signature has to cover `List-Unsubscribe` and `List-Unsubscribe-Post`, or mail programs do not offer their own button. Check it on an authorized test message before general sending starts, and again after a change of the mail provider's settings.
 
 ## Verification
 
