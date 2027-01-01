@@ -27,7 +27,9 @@ const told = (answer: Answer) => {
   if (answer.status !== 201) return readable(answer.text);
   const attachment = attachmentOf(answer);
   const isAYear = attachment.retentionUntil === after(365, attachment.uploadedAt);
-  return readable(JSON.stringify({ attachment: { ...attachment, retentionUntil: isAYear || attachment.retentionUntil } }));
+  return readable(
+    JSON.stringify({ attachment: { ...attachment, retentionUntil: isAYear || attachment.retentionUntil } }),
+  );
 };
 /** Both keep one picture, and the same of it. */
 async function taken(bench: Bench, name: string, ask: AskOf, door: Door = "front", relayed = door === "back") {
@@ -54,9 +56,7 @@ async function keepsNothing(bench: Bench, name: string, run: () => Promise<void>
 }
 
 export async function pictureCallers(bench: Bench) {
-  await keepsNothing(bench, "every caller", () =>
-    everyCaller(bench, "return-intake.manage", [["POST", path, 400]]),
-  );
+  await keepsNothing(bench, "every caller", () => everyCaller(bench, "return-intake.manage", [["POST", path, 400]]));
 }
 
 /** A picture that came to one host is named and shown at the other. */
@@ -131,20 +131,12 @@ export async function pictureRefusals(bench: Bench) {
         (type) => [`of type ${type}`, other, change({ type })] as const,
       ),
       ["of nothing", "too-large", change({ body: Buffer.alloc(0) })],
-      [
-        "of more than 10 MiB",
-        "too-large",
-        change({ body: Buffer.concat([small.body, Buffer.alloc(10 * mebibyte)]) }),
-      ],
+      ["of more than 10 MiB", "too-large", change({ body: Buffer.concat([small.body, Buffer.alloc(10 * mebibyte)]) })],
       ["of too many pixels", "too-large", change({ body: wide })],
       ["of another type than it says", content, change({ type: "image/jpeg" })],
       ["of words", content, change({ body: Buffer.from("no picture") })],
       ["of half a picture", content, change({ body: small.body.subarray(0, small.body.length / 2) })],
-      [
-        "that moves",
-        content,
-        change({ body: await readFile(new URL("animated.webp", fixtures)), type: "image/webp" }),
-      ],
+      ["that moves", content, change({ body: await readFile(new URL("animated.webp", fixtures)), type: "image/webp" })],
       ["a scan stops", "security-rejected", change({ body: Buffer.concat([small.body.subarray(0, 8), eicar]) })],
     ] as readonly (readonly [string, string, readonly Part[], Of?])[]) {
       const { native } = await compare.same(`a picture ${name}`, 400, send(bench, parts, of));
