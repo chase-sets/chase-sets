@@ -6,6 +6,8 @@ export const moveRequestSize = 5;
 const maximumUnclearRequests = 2;
 // What a check needs to read eBay again once nothing more is asked for.
 const timeToLookMs = 180_000;
+/** How often eBay is read again for listings it shows nowhere. */
+export const maximumLooks = 3;
 
 type Refusal = { listingId: string; errorId: number | null };
 
@@ -24,8 +26,8 @@ export type ListingMove = Readonly<{
   unmoved: readonly string[];
   unclearRequests: number;
   stopped: boolean;
-  // Every request is over, and eBay is being read again.
-  looking: boolean;
+  // Every request is over once eBay is read again. This is the number of that reading, from 1.
+  looks: number;
 }>;
 
 /** What the seller is told. Listings are named by their titles. */
@@ -48,7 +50,7 @@ export function startMove(listings: ListingMove["listings"]): ListingMove {
     unmoved: [],
     unclearRequests: 0,
     stopped: false,
-    looking: false,
+    looks: 0,
   };
 }
 
@@ -90,6 +92,14 @@ export function withoutRequest(move: ListingMove): ListingMove {
 /** Listings eBay surely did not move: it refused them or was never asked. */
 export function notMoved(move: ListingMove): string[] {
   return [...move.refused.map(({ listingId }) => listingId), ...notAsked(move)];
+}
+
+/**
+ * Listings eBay may have moved that it shows neither inside the Inventory API nor outside it. Their stock must stay
+ * held: as far as the list goes, nobody sells it.
+ */
+export function unseenMoves(move: ListingMove, inside: ReadonlySet<string>, outside: ReadonlySet<string>) {
+  return [...move.moved, ...move.unclear].filter((id) => !inside.has(id) && !outside.has(id));
 }
 
 /** Settles the unclear listings by what eBay has now: inside the Inventory API or still outside it. */

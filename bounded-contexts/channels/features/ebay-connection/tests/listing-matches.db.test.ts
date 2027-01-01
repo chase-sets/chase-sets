@@ -836,9 +836,12 @@ describe("committed existing offer links", () => {
         [owner, ids],
       );
       const moved = new Set<string>();
+      // Moved, but not shown by eBay yet.
+      const hidden = new Set<string>();
       const requests: string[][] = [];
       const ebay = {
         moved,
+        hidden,
         requests,
         /** What eBay does with the n-th request, counted from 1. It moves every listing and says so unless told. */
         answer: async (_: number, listings: string[]): Promise<{ status: number; body: unknown }> => ({
@@ -874,7 +877,7 @@ describe("committed existing offer links", () => {
           await ebay.read();
           const sku = /[?&]sku=card(\d+)/u.exec(url)?.[1];
           if (!sku) {
-            const inside = [...moved].sort();
+            const inside = [...moved].filter((id) => !hidden.has(id)).sort();
             return inside.length
               ? {
                   total: inside.length,
@@ -1014,6 +1017,44 @@ describe("committed existing offer links", () => {
          WHERE event_type='channels.ebay-listing-scan.completed' ORDER BY global_position DESC LIMIT 1`,
       );
       expect(rows).toEqual([{ adopted: s.ids.slice(0, 5) }]);
+    });
+
+    it("reads eBay again until it shows what it moved, and holds the stock if it never does", async () => {
+      const held = async (s: Awaited<ReturnType<typeof sellerWithListings>>) =>
+        (
+          await s.db.query<{ held: string[] }>(
+            `SELECT payload->'heldItems' AS held FROM event_store_events
+             WHERE event_type='channels.ebay-listing-scan.completed' ORDER BY global_position DESC LIMIT 1`,
+          )
+        ).rows[0]!.held;
+      const s = await sellerWithListings(3);
+      const [late, never] = s.ids as [string, string, string];
+      const first = await s.scan();
+      const [lateKey] = s.all(first).choices;
+      s.ebay.hidden.add(late);
+      s.ebay.read = async () => {
+        // eBay shows it from the second look on.
+        const { rows } = await s.db.query(
+          "SELECT FROM channels_ebay_listing_checks WHERE connection_id=$1 AND request->'move'->>'looks'='2'",
+          [s.connectionId],
+        );
+        if (rows.length) s.ebay.hidden.delete(late);
+      };
+      await s.ask({ ...s.all(first), choices: [lateKey] });
+      const shown = await s.end();
+      expect(shown).toMatchObject({ linked: 1, adoption: { moved: 1, unclear: [] }, legacy: { adoptable: 2 } });
+
+      s.ebay.hidden.add(never);
+      const [next] = s.all(shown).choices;
+      await s.ask({ ...s.all(shown), choices: [next] });
+      expect(await s.end()).toMatchObject({
+        state: "failed",
+        reason: "adoption-uncertain",
+        adoption: { moved: 1, refused: [], left: [], unclear: [] },
+        proof: "",
+      });
+      expect(await held(s)).toContain("card" + never);
+      expect(s.ebay.requests).toEqual([[late], [never]]);
     });
 
     it("keeps the list and the answers when eBay can't be read after the move", async () => {

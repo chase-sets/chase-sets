@@ -11,12 +11,14 @@ import type { ChannelExistingOffer } from "../../listing-composition/domain/cont
 import { matchEbayListings, parseMatchCommand, type ListingCheckpoint, type Scan } from "../domain/listing-matches";
 import { censusLimits, type CensusLimits, type LegacyCensus } from "../domain/legacy-listings";
 import {
+  maximumLooks,
   moveResult,
   nextMoveRequest,
   notMoved,
   recordMoveAnswer,
   settleMove,
   startMove,
+  unseenMoves,
   withoutRequest,
 } from "../domain/listing-move";
 import { describeEbayOffers, missingEbayFacts } from "../domain/offer-details";
@@ -72,7 +74,7 @@ export async function readEbayMatchState(target: SetupTarget, db: PgQueryable, r
   };
   const streamId = "channels.ebay-listing-scan-" + binding.binding_id;
   const head = await readScanHead(db, streamId, target.accountId);
-  // Kept outside the scope so earlier proofs stay comparable.
+  // Outside the scope: what the seller reviewed doesn't depend on it.
   const census = binding.capabilities.includes("listingCensus");
   // The credential row stands for the seller's eBay account, whichever token it holds: a check outlives a renewal.
   // A new consent can let the next check read more.
@@ -209,12 +211,12 @@ export function createEbayListingMatches(deps: {
       if (job.restarts >= 3) throw new EbaySetupError("inventory-changing");
       if (job.remainingMs <= 0) throw new EbaySetupError("check-timeout");
       if (job.attempts > 3) throw new EbaySetupError("incomplete");
-      if (move && !move.looking) {
+      if (move && !move.looks) {
         // One request a pass, so other sellers' checks go on between them.
         move = withoutRequest(move);
         const listings = nextMoveRequest(move, job.remainingMs);
         if (!listings.length) {
-          move = { ...move, looking: true };
+          move = { ...move, looks: 1 };
           await saveMove(deps.db, job, move, { wait: settleSeconds });
           return 1;
         }
@@ -292,12 +294,20 @@ export function createEbayListingMatches(deps: {
             )
           : []),
       ];
-      if (move)
-        move = settleMove(
-          move,
-          new Set(offers.map((offer) => offer.listingId)),
-          new Set(census.status === "complete" ? census.listings.map((listing) => listing.listingId) : []),
+      if (move) {
+        const inside = new Set(offers.map((offer) => offer.listingId));
+        const outside = new Set(
+          census.status === "complete" ? census.listings.map((listing) => listing.listingId) : [],
         );
+        // A scan without a listing that was just moved would release its stock while eBay still sells it.
+        if (unseenMoves(move, inside, outside).length) {
+          if (move.looks >= maximumLooks) throw new EbaySetupError("adoption-uncertain");
+          move = { ...move, looks: move.looks + 1 };
+          await saveMove(deps.db, job, move, { wait: settleSeconds });
+          return 1;
+        }
+        move = settleMove(move, inside, outside);
+      }
       const adoption = move ? { adoption: moveResult(move) } : {};
       // The scan stops saying that eBay was asked to move what it surely did not.
       const unmoved = new Set(move ? notMoved(move) : []);

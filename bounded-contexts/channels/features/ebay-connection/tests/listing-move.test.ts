@@ -6,6 +6,7 @@ import {
   recordMoveAnswer,
   settleMove,
   startMove,
+  unseenMoves,
   withoutRequest,
   type ListingMove,
   type MoveAnswer,
@@ -62,7 +63,10 @@ describe("a move of listings into eBay's Inventory API", () => {
       refused: [{ listingId: "2", errorId: 25002 }],
       unclear: ["3", "4", "5"],
     });
-    const settled = settleMove(move, new Set(["1", "3"]), new Set(["3", "4", "6"]));
+    const [inside, outside] = [new Set(["1", "3"]), new Set(["3", "4", "6"])];
+    expect(unseenMoves(move, inside, outside)).toEqual(["5"]);
+    expect(unseenMoves(move, new Set(["3", "5"]), outside)).toEqual(["1"]);
+    const settled = settleMove(move, inside, outside);
     expect(settled).toMatchObject({ moved: ["1", "3"], unmoved: ["4"], unclear: ["5"] });
     expect(moveResult(settled)).toEqual({
       moved: 2,

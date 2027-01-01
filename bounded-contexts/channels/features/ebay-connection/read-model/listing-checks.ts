@@ -159,7 +159,7 @@ export async function listingCheck(
     state: row.state,
     checked: row.checked,
     total: row.total,
-    ...(move && !move.looking
+    ...(move && !move.looks
       ? {
           moving: {
             done: move.moved.length + move.refused.length + move.unclear.length,
@@ -239,13 +239,13 @@ export async function beginMove(
   if (!rows.length) throw new EbaySetupError("generation-conflict");
 }
 
-// Saves how far a move got. Before a request the lease is held for eBay's answer; otherwise the next pass,
-// which may be another worker's, goes on after the wait.
+// Saves how far a move got, and forgets what an earlier reading of eBay found. Before a request the lease is held for
+// eBay's answer; otherwise the next pass, which may be another worker's, goes on after the wait.
 export async function saveMove(db: PgQueryable, job: Claim, move: ListingMove, next: "request" | { wait: number }) {
   const { rows } = await db.query(
     `UPDATE channels_ebay_listing_checks SET request=request||jsonb_build_object('move',$3::jsonb),
    lease_id=CASE WHEN $4::integer IS NULL THEN lease_id END,
-   attempts=CASE WHEN $4 IS NULL THEN attempts ELSE 0 END,
+   attempts=CASE WHEN $4 IS NULL THEN attempts ELSE 0 END,checked=0,total=NULL,checkpoint=NULL,
    due_at=clock_timestamp()+make_interval(secs=>coalesce($4,90))
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
     [job.bindingId, job.lease, JSON.stringify(move), next === "request" ? null : next.wait],
