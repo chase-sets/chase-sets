@@ -557,6 +557,8 @@ it.skipIf(!config)(
         signal?: boolean | null;
         /** The entry whose order and payment it shares, when they are not its own. */
         of?: string;
+        /** The entry whose payment alone it shares. */
+        pays?: string;
         /** A row alone, whose wallet's stream has no such entry. */
         rowOnly?: true;
       };
@@ -566,6 +568,7 @@ it.skipIf(!config)(
         const { amount = "40.00", kind = "sale", direction = "credit", funds = "pending" } = given;
         const { posted = 3, delivered = 3, status = "delivered", deliveredBy = account, signal = true } = given;
         const { of = id } = given;
+        const { pays = of } = given;
         if (!given.rowOnly)
           await stored(stream(account), "settlement.wallet.ledger-entry-posted", {
             accountId: account,
@@ -576,7 +579,7 @@ it.skipIf(!config)(
             currencyCode: "usd",
             fundsStatus: funds,
             orderId: "ord_" + of,
-            paymentId: "pay_" + of,
+            paymentId: "pay_" + pays,
             payoutId: null,
             description: null,
             postedAt: ago(posted),
@@ -590,7 +593,7 @@ it.skipIf(!config)(
           currency_code: "usd",
           funds_status: funds,
           order_id: "ord_" + of,
-          payment_id: "pay_" + of,
+          payment_id: "pay_" + pays,
           posted_at: ago(posted),
           updated_at: ago(posted),
         });
@@ -693,8 +696,9 @@ it.skipIf(!config)(
           .map((event) => {
             const data = JSON.parse(String(event.payload)) as Record<string, string>;
             if (data.holdId) return `${data.holdId} ${data.reason} ${data.amount}`;
+            const isTaken = String(event.event_type).endsWith("-available-recorded") && data.direction === "debit";
             return data.ledgerEntryId
-              ? `${data.ledgerEntryId} ${data.amount ?? data.availableAmount}`
+              ? `${data.ledgerEntryId} ${isTaken ? "-" : ""}${data.amount ?? data.availableAmount}`
               : `${data.accountId} at ${data.balanceAmount}`;
           })
           .join("; ");
@@ -988,6 +992,46 @@ it.skipIf(!config)(
         await both("t-stale-rows", "funds");
         await gone();
         console.info("t: refunded sales");
+
+        // A refund that is pending with its sale is released with it, whichever credit of the
+        // order is due first, and the wallet stands as all of it leaves it. Another order of
+        // the same payment waits for its own time, and a support case holds both.
+        for (const account of ["acc_w1", "acc_w2", "acc_w3"]) await seller(account);
+        const pendingRefund = (account: string, of: string, amount: string, given: Entry = {}) =>
+          entry(account, of + "_refund", {
+            of,
+            amount,
+            kind: "refund",
+            direction: "debit",
+            posted: 1,
+            signal: null,
+            ...given,
+          });
+        await entry("acc_w1", "w_allowance", { amount: "1.00", kind: "rebate", posted: 3.5 });
+        await entry("acc_w1", "w_sale", { of: "w_allowance", amount: "10.04", posted: 3.4, signal: null });
+        await pendingRefund("acc_w1", "w_allowance", "3.00");
+        await entry("acc_w2", "w_owed", { direction: "debit", amount: "15.00", funds: "available" });
+        await stored(stream("acc_w2"), "settlement.wallet.negative-balance-entered", {
+          accountId: "acc_w2",
+          balanceAmount: "-15.00",
+          enteredAt: at(0),
+        });
+        await entry("acc_w2", "w_back", { amount: "20.00", posted: 3.3 });
+        await pendingRefund("acc_w2", "w_back", "6.00");
+        await entry("acc_w3", "w_one", { posted: 3.2 });
+        const undue = { pays: "w_one", status: "dispatched", delivered: null, signal: null } as const;
+        await entry("acc_w3", "w_two", { ...undue, posted: 0.5 });
+        await pendingRefund("acc_w3", "w_two", "5.00", { ...undue, posted: 0.4 });
+        await entry("acc_w2", "w_next", { amount: "1.00", posted: 3.1 });
+        await entry("acc_w3", "w_held", { posted: 3.1 });
+        await pendingRefund("acc_w3", "w_held", "5.00");
+        await supportHold("w_held", "acc_w3", true);
+        await comeDue();
+        await both("w-with-refunds", "funds");
+        await comeDue();
+        await both("w-stale-rows", "funds");
+        await gone();
+        console.info("w: sales with a pending refund");
 
         // An entry the wallet does not have stops the sweep where it stands.
         await seller("acc_g");
@@ -1512,6 +1556,8 @@ const RECEIPTS = [
   "f-overdrawn=ran 3 3 3 | processed 3 | f_not_enough 10.00; f_enough 30.00; acc_f at 25.00; f_more 1.00",
   "t-refunded=ran 3 3 3 | processed 3 | t_full 47.00; t_shipping 3.00; t_rest 30.00",
   "t-stale-rows=ran 3 3 0 | processed 3 | ",
+  "w-with-refunds=ran 5 5 4 | processed 5 | w_allowance 1.00; w_sale 10.04; w_allowance_refund -3.00; w_back 20.00; w_back_refund -6.00; w_one 40.00; w_next 1.00; acc_w2 at 0.00",
+  "w-stale-rows=ran 5 5 0 | processed 5 | ",
   "g-refused=item refused | failed | g_first 40.00",
   "g-mended=ran 1 1 1 | processed 1 | g_last 40.00",
   "h-launch=ran 0 0 0 | processed 0 | ",
