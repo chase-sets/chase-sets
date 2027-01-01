@@ -27,15 +27,18 @@ const HOSTS: [(&str, &[&str]); 7] = [
     ("ygoprodeck", &["images.ygoprodeck.com"]),
 ];
 /// `unnamedPictureFolders`: sets with cards whose picture TCGdex has but does not name, and where it
-/// keeps them. A gallery's are under the main set it was packed with. Those of the promos
-/// and of the Japanese sets are in the set's own folder, for some numbers only.
-const UNNAMED: [(&str, &str); 14] = [
+/// keeps them. A gallery's are under the main set it was packed with. Those of `sm3.5` and `sm7.5`
+/// are in a folder named without the dot. Those of the promos and of the Japanese sets are in the
+/// set's own folder. Some numbers have none.
+const UNNAMED: [(&str, &str); 16] = [
     ("swsh4.5sv", "swsh/swsh4.5"),
     ("swsh9tg", "swsh/swsh9"),
     ("swsh10tg", "swsh/swsh10"),
     ("swsh11tg", "swsh/swsh11"),
     ("swsh12tg", "swsh/swsh12"),
     ("swsh12.5gg", "swsh/swsh12.5"),
+    ("sm3.5", "sm/sm35"),
+    ("sm7.5", "sm/sm75"),
     ("svp", "sv/svp"),
     ("mep", "me/mep"),
     ("S8b", "S/S8b"),
