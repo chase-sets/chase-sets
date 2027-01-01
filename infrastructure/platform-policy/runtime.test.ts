@@ -11,6 +11,8 @@ import type {
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import { carryPgCommitOutcome, isPgCommitOutcomeUnknown, withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createPolicyCache } from "./cache";
 import { gracePeriodPolicy } from "./examples/grace-period-policy";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
@@ -526,6 +528,70 @@ const activeWindow = {
 } as const;
 
 const createParams = { value: { graceDays: 5 }, ...activeWindow, actorUserId: "usr_admin" };
+
+/** Stores every append and loses its answer, as when the connection ends at COMMIT. The store calls that a conflict. */
+function losingAnswers(eventStore: EventStore) {
+  const appendToStreams = vi.fn<NonNullable<EventStore["appendToStreams"]>>(async (inputs) => {
+    await eventStore.appendToStreams!(inputs);
+    const lost = await withPgTransaction(
+      {
+        connect: async () => ({
+          query: async (sql: string) => {
+            if (sql === "COMMIT") throw new Error("Connection terminated unexpectedly");
+            return { rows: [] };
+          },
+          release: () => {},
+        }),
+      },
+      async () => null,
+    ).catch((error: unknown) => error);
+    throw carryPgCommitOutcome(lost, createEventStoreError("concurrency_conflict", "Retryable Postgres conflict."));
+  });
+  return { eventStore: { ...eventStore, appendToStreams } satisfies EventStore as EventStore, appendToStreams };
+}
+
+describe("a policy change whose COMMIT got no answer", () => {
+  it.each(["inactive", "active"] as const)("is sent once and stays unknown for a new %s document", async (status) => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const losing = losingAnswers(eventStore);
+    const runtime = createPolicyRuntime({ eventStore: losing.eventStore, db: createFakePolicyDb().db });
+
+    await expect(
+      runtime.createPolicyDocument(gracePeriodPolicy, { ...createParams, status }, context),
+    ).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+
+    expect(losing.appendToStreams).toHaveBeenCalledTimes(1);
+    expect(allEvents).toHaveLength(1);
+  });
+
+  it("stays unknown for a revision in force", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+    const { documentId } = await createPolicyRuntime({ eventStore, db }).createPolicyDocument(
+      gracePeriodPolicy,
+      createParams,
+      context,
+    );
+    await projectAll(eventStore, db);
+    const runtime = createPolicyRuntime({ eventStore: losingAnswers(eventStore).eventStore, db });
+
+    await expect(
+      runtime.revisePolicyDocument(gracePeriodPolicy, documentId, { ...createParams, value: { graceDays: 6 } }, context),
+    ).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+  });
+
+  it("is settled by the stored events for a policy's first document", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const runtime = createPolicyRuntime({
+      eventStore: losingAnswers(eventStore).eventStore,
+      db: createFakePolicyDb().db,
+    });
+    const { status: _status, ...first } = createParams;
+
+    await expect(runtime.createFirstPolicyDocument(gracePeriodPolicy, first, context)).resolves.toBeUndefined();
+    expect(allEvents).toHaveLength(1);
+  });
+});
 
 function revisedEvent(documentId: string, graceDays: number) {
   return {
