@@ -485,6 +485,8 @@ export async function requestEbayMove(
   try {
     response = await post(migrateUrl(grant), grant.accessToken, { requests }, signal);
   } catch (error) {
+    // eBay's request limit counts whatever came with it.
+    if (error instanceof EbayAnswerRefused && error.status === 429) return { ...answer, limited: true };
     return unclear({ part: "request", ...failed(error) });
   }
   const { status, body } = response;

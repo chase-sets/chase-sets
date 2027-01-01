@@ -676,8 +676,8 @@ stock in the listed quantity, condition and grade and no other live eBay listing
 same custom label, eBay product or copy. The scan records moved listing IDs so their offers can link
 despite the location eBay created for the move. A confirmation covers up to 50 listings, which go to
 eBay five at a time in the background, and every answer is kept as it comes. A listing whose outcome is
-uncertain is never asked for again automatically: the same check reads eBay once more at the end, and
-what eBay has then says whether it moved.
+uncertain is never asked for again automatically. The same check reads eBay up to three more times at the
+end: one that the Inventory API has by then did move, and any other stays open until a later check.
 
 ## eBay Sale Link
 

@@ -36564,6 +36564,10 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
             "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
             "ebay_all_moved" => json!({"census":"complete","adoptable":0,"rows":[]}),
+            "ebay_left" => json!({"census":"complete","adoptable":1,"rows":[
+                {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
+                {"title":"Mew 8/64","quantity":1,"priceUsd":"80.00","items":1,"match":"matched","matches":1,"blocker":"move-open","adoptKey":null}
+            ]}),
             "ebay_many" => json!({"census":"complete","adoptable":51,"rows":(1..=51).map(|n| json!({
                 "title":format!("Card {n}"),"quantity":1,"priceUsd":"5.00","items":1,"match":"matched","matches":1,"blocker":null,
                 "adoptKey":format!("adopt-{n}")
@@ -40189,7 +40193,8 @@ async fn a_move_of_ebay_listings_shows_how_far_it_is_and_what_is_left() {
     // eBay was read again: what moved is linked, and the rest can move from the same page.
     let (words, html) = shown("ebay_left").await;
     assert!(words.contains("Moved 25 listings.") && !words.contains("Moved 25 listings. Check again"), "{words}");
-    assert!(words.contains("These didn’t move yet. You can choose them again below."), "{words}");
+    assert!(words.contains("We didn’t get to these yet, so they didn’t move. The list below shows what you can move now."), "{words}");
+    assert!(words.contains("eBay doesn’t show it as moved yet. Check your listings again in a few minutes."), "{words}");
     assert!(html.contains(r#"value="adopt-charizard" checked"#) && words.contains("Move selected listings"), "{html}");
     assert!(!words.contains("We couldn’t tell whether these moved"), "{words}");
     let (words, _) = shown("ebay_all_moved").await;
@@ -40200,7 +40205,7 @@ async fn a_move_of_ebay_listings_shows_how_far_it_is_and_what_is_left() {
     for expected in [
         "We couldn’t read your eBay listings after the move.",
         "Moved 5 listings. Check again to link them to your inventory.",
-        "These didn’t move yet. Check your listings again to choose them.",
+        "We didn’t get to these yet, so they didn’t move. Check your listings again to choose them.",
         "We couldn’t tell whether these moved.",
         "Mew 8/64",
         "Can move to Chase Sets: 1",

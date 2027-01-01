@@ -592,6 +592,15 @@ describe("moving a listing into the Inventory API", () => {
     expect(await ask(poster([{ status: 429, body: {} }]), ["1", "2"])).toEqual({ ...answered, limited: true });
   });
 
+  it.each(["", "slow down", '{"errors":['])("stops at eBay's request limit when its body is %j", async (body) => {
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 429 }));
+    try {
+      expect(await ask(postEbayJson, ["1", "2"])).toEqual({ ...answered, limited: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps what an unclear answer does say, and leaves only the other listings open", async () => {
     for (const [answer, outcome] of [
       [{ status: 500, body: {} }, { unclear: ["1", "2"] }],

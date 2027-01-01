@@ -6,7 +6,7 @@ export const moveRequestSize = 5;
 const maximumUnclearRequests = 2;
 // What a check needs to read eBay again once nothing more is asked for.
 const timeToLookMs = 180_000;
-/** How often eBay is read again for listings it shows nowhere. */
+/** How often eBay is read again for listings it doesn't show as moved. */
 export const maximumLooks = 3;
 
 type Refusal = { listingId: string; errorId: number | null };
@@ -20,10 +20,8 @@ export type ListingMove = Readonly<{
   sent: readonly string[];
   moved: readonly string[];
   refused: readonly Refusal[];
-  // eBay may have moved these. They are not asked for again; reading eBay afterwards settles them.
+  // eBay may have moved these. They are not asked for again; the Inventory API showing one settles it.
   unclear: readonly string[];
-  // eBay still had these outside the Inventory API after an unclear answer.
-  unmoved: readonly string[];
   unclearRequests: number;
   stopped: boolean;
   // Every request is over once eBay is read again. This is the number of that reading, from 1.
@@ -34,7 +32,7 @@ export type ListingMove = Readonly<{
 export type MoveResult = {
   moved: number;
   refused: { title: string | null; errorId: number | null }[];
-  // Not moved and not refused: the seller can choose them again.
+  // Never asked for: the seller can choose them again.
   left: { title: string | null }[];
   // Neither eBay's answer nor the check afterwards said whether these moved.
   unclear: { title: string | null }[];
@@ -47,7 +45,6 @@ export function startMove(listings: ListingMove["listings"]): ListingMove {
     moved: [],
     refused: [],
     unclear: [],
-    unmoved: [],
     unclearRequests: 0,
     stopped: false,
     looks: 0,
@@ -60,7 +57,6 @@ function notAsked(move: ListingMove) {
     ...move.moved,
     ...move.refused.map(({ listingId }) => listingId),
     ...move.unclear,
-    ...move.unmoved,
   ]);
   return move.listings.map(({ id }) => id).filter((id) => !asked.has(id));
 }
@@ -95,23 +91,19 @@ export function notMoved(move: ListingMove): string[] {
 }
 
 /**
- * Listings eBay may have moved that it shows neither inside the Inventory API nor outside it. Their stock must stay
- * held: as far as the list goes, nobody sells it.
+ * Listings eBay may have moved that the Inventory API doesn't show. It can be behind, and the listing search has
+ * listings of every origin, so nothing says that one of these did not move.
  */
-export function unseenMoves(move: ListingMove, inside: ReadonlySet<string>, outside: ReadonlySet<string>) {
-  return [...move.moved, ...move.unclear].filter((id) => !inside.has(id) && !outside.has(id));
+export function unseenMoves(move: ListingMove, inside: ReadonlySet<string>) {
+  return [...move.moved, ...move.unclear].filter((id) => !inside.has(id));
 }
 
-/** Settles the unclear listings by what eBay has now: inside the Inventory API or still outside it. */
-export function settleMove(move: ListingMove, inside: ReadonlySet<string>, outside: ReadonlySet<string>): ListingMove {
-  const has = (place: ReadonlySet<string>) => move.unclear.filter((id) => place.has(id));
-  const moved = has(inside);
-  const unmoved = has(outside).filter((id) => !inside.has(id));
+/** Counts the unclear listings that the Inventory API has as moved. */
+export function settleMove(move: ListingMove, inside: ReadonlySet<string>): ListingMove {
   return {
     ...move,
-    moved: [...move.moved, ...moved],
-    unmoved: [...move.unmoved, ...unmoved],
-    unclear: move.unclear.filter((id) => !inside.has(id) && !outside.has(id)),
+    moved: [...move.moved, ...move.unclear.filter((id) => inside.has(id))],
+    unclear: move.unclear.filter((id) => !inside.has(id)),
   };
 }
 
@@ -122,7 +114,7 @@ export function moveResult(move: ListingMove): MoveResult {
   return {
     moved: ended.moved.length,
     refused: ended.refused.map(({ listingId, errorId }) => ({ title: titles.get(listingId) ?? null, errorId })),
-    left: named([...ended.unmoved, ...notAsked(ended)]),
+    left: named(notAsked(ended)),
     unclear: named(ended.unclear),
   };
 }

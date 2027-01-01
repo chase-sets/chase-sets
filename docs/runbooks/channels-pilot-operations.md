@@ -572,11 +572,18 @@ doesn't account for a listing, that listing stays open, and the move stops after
 request. It also stops when eBay limits requests, or when under three minutes of the check's 15 are
 left. Ten seconds after the last request the same check reads the seller's listings again, which needs
 no further check of the day's number. The page then shows what moved, already linked, what eBay
-refused, and what didn't move, and the seller can move those from there.
+refused, and what it was never asked for, and the seller can move the rest from there.
 
-If eBay can't be read after a move, or still doesn't show a listing it moved after three readings, the
-page keeps the old list and the answers it did get, offers nothing on it, and asks for a new check. The
-stock of those listings stays on hold until a check finds them. If the check before a move fails, nothing was asked of eBay:
+Only the Inventory API shows that a listing moved. The listing search has listings of every origin,
+so finding one there says nothing. A listing that may have moved and isn't in the Inventory API is
+looked for up to three times, ten seconds apart. After that the page says that eBay doesn't show it as
+moved yet, doesn't offer it, and keeps its stock on hold. The seller's next check decides: it links the
+listing, or offers it again.
+
+If eBay can't be read after a move, or shows such a listing nowhere at all, the page keeps the old list
+and the answers it did get, offers nothing on it, and asks for a new check. Stock stays on hold as
+before. The next complete check counts, as it does for any listing: one that eBay shows nowhere then has
+ended, and its stock is free again. If the check before a move fails, nothing was asked of eBay:
 the list stays and can be confirmed again.
 
 A finished check stays valid when the seller's eBay token is renewed, about every 90 minutes. A new

@@ -252,6 +252,17 @@ export function createEbayListingMatches(deps: {
         previousSkus: job.skus,
         skus,
       });
+      let open: string[] = [];
+      if (move) {
+        const inside = new Set(read.map((offer) => offer.listingId));
+        open = unseenMoves(move, inside);
+        if (open.length && move.looks < maximumLooks) {
+          move = { ...move, looks: move.looks + 1 };
+          await saveMove(deps.db, job, move, { wait: settleSeconds });
+          return 1;
+        }
+        move = settleMove(move, inside);
+      }
       // eBay's quantities were read before this moment, so orders from here on are not in them.
       const quantitiesReadBy = new Date();
       // The census resumes only with the inventory census it was saved beside.
@@ -278,6 +289,9 @@ export function createEbayListingMatches(deps: {
       const census = await readCensus();
       // Without the search there is no list to go on with, and the one before the move stays.
       if (move && census.status !== "complete") throw new EbaySetupError("incomplete");
+      // Shown nowhere, such a listing would release its stock while eBay may still sell it.
+      if (census.status === "complete" && open.some((id) => !census.listings.some(({ listingId }) => listingId === id)))
+        throw new EbaySetupError("adoption-uncertain");
       const offers = describeEbayOffers(read, census, target.connectionId, before.head?.payload.assigned ?? []);
       const missing = missingEbayFacts(offers);
       if (missing)
@@ -294,20 +308,6 @@ export function createEbayListingMatches(deps: {
             )
           : []),
       ];
-      if (move) {
-        const inside = new Set(offers.map((offer) => offer.listingId));
-        const outside = new Set(
-          census.status === "complete" ? census.listings.map((listing) => listing.listingId) : [],
-        );
-        // A scan without a listing that was just moved would release its stock while eBay still sells it.
-        if (unseenMoves(move, inside, outside).length) {
-          if (move.looks >= maximumLooks) throw new EbaySetupError("adoption-uncertain");
-          move = { ...move, looks: move.looks + 1 };
-          await saveMove(deps.db, job, move, { wait: settleSeconds });
-          return 1;
-        }
-        move = settleMove(move, inside, outside);
-      }
       const adoption = move ? { adoption: moveResult(move) } : {};
       // The scan stops saying that eBay was asked to move what it surely did not.
       const unmoved = new Set(move ? notMoved(move) : []);
@@ -329,6 +329,7 @@ export function createEbayListingMatches(deps: {
             : previous,
           action,
           census,
+          open,
         );
         const result = { ...screen, ...adoption };
         if (!scope.writable) {

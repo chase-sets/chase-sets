@@ -115,10 +115,10 @@ pub struct LegacyListing {
 pub struct Adoption {
     pub moved: usize,
     pub refused: Vec<Refusal>,
-    /// Confirmed listings that eBay did not move and did not refuse. Absent from a Channels that
+    /// Confirmed listings that eBay was never asked to move. Absent from a Channels that
     /// does not read eBay again after a move, whose list is out of date then.
     pub left: Option<Vec<Named>>,
-    /// Those nobody knows about.
+    /// Those eBay may have moved.
     pub unclear: Vec<Named>,
 }
 

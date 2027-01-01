@@ -56,23 +56,23 @@ describe("a move of listings into eBay's Inventory API", () => {
     expect(nextMoveRequest(started, minutes(3))).toHaveLength(5);
   });
 
-  it("settles what was unclear by where eBay has each listing", () => {
+  it("counts an unclear listing as moved once the Inventory API has it, and never as left", () => {
     const move = recordMoveAnswer(send(started), {
       ...nothing,
       moved: ["1"],
       refused: [{ listingId: "2", errorId: 25002 }],
       unclear: ["3", "4", "5"],
     });
-    const [inside, outside] = [new Set(["1", "3"]), new Set(["3", "4", "6"])];
-    expect(unseenMoves(move, inside, outside)).toEqual(["5"]);
-    expect(unseenMoves(move, new Set(["3", "5"]), outside)).toEqual(["1"]);
-    const settled = settleMove(move, inside, outside);
-    expect(settled).toMatchObject({ moved: ["1", "3"], unmoved: ["4"], unclear: ["5"] });
+    expect(unseenMoves(move, new Set(["4", "5"]))).toEqual(["1", "3"]);
+    const inside = new Set(["1", "3"]);
+    expect(unseenMoves(move, inside)).toEqual(["4", "5"]);
+    const settled = settleMove(move, inside);
+    expect(settled).toMatchObject({ moved: ["1", "3"], unclear: ["4", "5"] });
     expect(moveResult(settled)).toEqual({
       moved: 2,
       refused: [{ title: "Card 2", errorId: 25002 }],
-      left: titled(["4", ...ids.slice(5)]),
-      unclear: titled(["5"]),
+      left: titled(ids.slice(5)),
+      unclear: titled(["4", "5"]),
     });
     // eBay may still finish what it was asked and did not answer for.
     expect(notMoved(settled)).toEqual(["2", ...ids.slice(5)]);

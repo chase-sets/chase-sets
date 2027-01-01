@@ -717,9 +717,9 @@ describe("committed existing offer links", () => {
         confirm: true,
       }),
     ).toMatchObject({
-      // eBay did not answer, and still has the listing where it was.
-      adoption: { moved: 0, refused: [], left: [{ title: "Seller Hub Dragonite" }], unclear: [] },
-      legacy: { adoptable: 1 },
+      // eBay did not answer, and may still be moving it: this list doesn't offer it again.
+      adoption: { moved: 0, refused: [], left: [], unclear: [{ title: "Seller Hub Dragonite" }] },
+      legacy: { adoptable: 0, rows: [{ blocker: "move-open", adoptKey: null }] },
     });
     // An uncertain move is never repeated by the job.
     expect(moves()).toBe(2);
@@ -836,12 +836,15 @@ describe("committed existing offer links", () => {
         [owner, ids],
       );
       const moved = new Set<string>();
-      // Moved, but not shown by eBay yet.
+      // Moved, but not in the Inventory API's answers yet.
       const hidden = new Set<string>();
+      // Not in the search of listings of every origin either.
+      const gone = new Set<string>();
       const requests: string[][] = [];
       const ebay = {
         moved,
         hidden,
+        gone,
         requests,
         /** What eBay does with the n-th request, counted from 1. It moves every listing and says so unless told. */
         answer: async (_: number, listings: string[]): Promise<{ status: number; body: unknown }> => ({
@@ -854,7 +857,7 @@ describe("committed existing offer links", () => {
         moved.add(listingId);
         return { listingId, statusCode: 200, inventoryItems: [{ sku: "card" + listingId, offerId: "9" + listingId }] };
       }
-      const outside = (id: string) => {
+      const searched = (id: string) => {
         const reference = legacyReference(id);
         reference.listing.sellerProduct.title = "Card " + id;
         reference.listing.items[0]!.sku = "card" + id;
@@ -862,7 +865,7 @@ describe("committed existing offer links", () => {
         return reference;
       };
       const post = vi.fn<EbayPost>(async (url, _token, body) => {
-        if (url === listingSearchUrl(grant())) return censusPage(ids.filter((id) => !moved.has(id)).map(outside));
+        if (url === listingSearchUrl(grant())) return censusPage(ids.filter((id) => !gone.has(id)).map(searched));
         const listings = (body as { requests: { listingId: string }[] }).requests.map(({ listingId }) => listingId);
         requests.push(listings);
         return ebay.answer(requests.length, listings);
@@ -986,13 +989,17 @@ describe("committed existing offer links", () => {
       await s.ask(s.all(await s.scan()));
       const stopped = await s.end();
       expect(s.ebay.requests).toHaveLength(2);
-      // Reading eBay again says what the answers did not.
+      // Reading eBay again shows what did move. What it doesn't show may still be moving, and waits for the next check.
       expect(stopped).toMatchObject({
         linked: 5,
-        adoption: { moved: 5, refused: [], left: titles(s.ids.slice(5)), unclear: [] },
-        legacy: { adoptable: 7 },
+        adoption: { moved: 5, refused: [], left: titles(s.ids.slice(10)), unclear: titles(s.ids.slice(5, 10)) },
+        legacy: { adoptable: 2 },
       });
-      await s.ask(s.all(stopped));
+      const blocked = stopped.legacy.rows.filter((row) => row.blocker === "move-open");
+      expect(blocked.map(({ title }) => ({ title }))).toEqual(titles(s.ids.slice(5, 10)));
+      const next = await s.scan();
+      expect(next.legacy).toMatchObject({ adoptable: 7 });
+      await s.ask(s.all(next));
       expect(await s.end()).toMatchObject({
         linked: 12,
         adoption: { moved: 7, refused: [], left: [], unclear: [] },
@@ -1019,7 +1026,7 @@ describe("committed existing offer links", () => {
       expect(rows).toEqual([{ adopted: s.ids.slice(0, 5) }]);
     });
 
-    it("reads eBay again until it shows what it moved, and holds the stock if it never does", async () => {
+    it("reads eBay again until it shows what it moved, and neither offers nor releases what it doesn't show", async () => {
       const held = async (s: Awaited<ReturnType<typeof sellerWithListings>>) =>
         (
           await s.db.query<{ held: string[] }>(
@@ -1027,8 +1034,8 @@ describe("committed existing offer links", () => {
              WHERE event_type='channels.ebay-listing-scan.completed' ORDER BY global_position DESC LIMIT 1`,
           )
         ).rows[0]!.held;
-      const s = await sellerWithListings(3);
-      const [late, never] = s.ids as [string, string, string];
+      const s = await sellerWithListings(4);
+      const [late, slow, never] = s.ids as [string, string, string, string];
       const first = await s.scan();
       const [lateKey] = s.all(first).choices;
       s.ebay.hidden.add(late);
@@ -1042,11 +1049,22 @@ describe("committed existing offer links", () => {
       };
       await s.ask({ ...s.all(first), choices: [lateKey] });
       const shown = await s.end();
-      expect(shown).toMatchObject({ linked: 1, adoption: { moved: 1, unclear: [] }, legacy: { adoptable: 2 } });
+      expect(shown).toMatchObject({ linked: 1, adoption: { moved: 1, unclear: [] }, legacy: { adoptable: 3 } });
+
+      // The search has listings of every origin, so finding one there doesn't say that it stayed.
+      s.ebay.hidden.add(slow);
+      await s.ask({ ...s.all(shown), choices: s.all(shown).choices.slice(0, 1) });
+      const behind = await s.end();
+      expect(behind).toMatchObject({
+        linked: 1,
+        adoption: { moved: 1, left: [], unclear: [] },
+        legacy: { adoptable: 2, rows: [{ title: "Card " + slow, blocker: "move-open", adoptKey: null }, {}, {}] },
+      });
+      expect(await held(s)).toContain("card" + slow);
 
       s.ebay.hidden.add(never);
-      const [next] = s.all(shown).choices;
-      await s.ask({ ...s.all(shown), choices: [next] });
+      s.ebay.gone.add(never);
+      await s.ask({ ...s.all(behind), choices: s.all(behind).choices.slice(0, 1) });
       expect(await s.end()).toMatchObject({
         state: "failed",
         reason: "adoption-uncertain",
@@ -1054,7 +1072,7 @@ describe("committed existing offer links", () => {
         proof: "",
       });
       expect(await held(s)).toContain("card" + never);
-      expect(s.ebay.requests).toEqual([[late], [never]]);
+      expect(s.ebay.requests).toEqual([[late], [slow], [never]]);
     });
 
     it("keeps the list and the answers when eBay can't be read after the move", async () => {

@@ -3278,6 +3278,7 @@ fn EbayLegacyPanel<'a>(
                                     <p class={Muted}>
                                         {match row.blocker.as_deref() {
                                             Some("quantity") if row.quantity.is_none() => t.ebay_matches_blocker_quantity(),
+                                            Some("move-open") => p.ebay_move_open(),
                                             blocker => blocker_words(t, blocker.unwrap_or_default()),
                                         }}
                                     </p>
