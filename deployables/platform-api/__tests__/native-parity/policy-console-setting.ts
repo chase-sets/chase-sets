@@ -354,6 +354,9 @@ export async function troubled(bench: Bench) {
     const told = await crowd(bench, `${key} set by many`, [201, 400], many, (done) => done);
     const done = told.filter(({ status }) => status === 201).length;
     compare.note(`${key} set by many`, done === 1 ? null : `${done} are stored`);
+    // All of them asked of one side's rows.
+    await compare.alone(`${key} set on the other side`, "typescript", post(bench, key, wanted), "front", 201);
+    await align(bench);
     await seen(bench, [context]);
     await gaps(bench);
   }
