@@ -200,9 +200,9 @@ a context taken out takes its exceptions with it.
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
-   `policy-console`, which reads those of the ten contexts with policies, and
+   `policy-console`, which reads those of the ten contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, are no contexts either, nor is
+   Payments, and `channel-connector`, which has those of Channels and Auth, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
@@ -268,6 +268,8 @@ a context taken out takes its exceptions with it.
 14. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
     settings of the same names, for `agent-authorizations`. Its
     [README](../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api/README.md) lists them.
+    `channel-connector`, which pairs a seller's extension, reads the three of `UCP_OAUTH_*_TTL_MS` too:
+    [README](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#pairing-the-sellers-extension).
 15. The settings of the mount `notification-webhooks`, one of them a secret:
    [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
    It uses the database of `notifications`. Its log and error texts hold only the names of settings.

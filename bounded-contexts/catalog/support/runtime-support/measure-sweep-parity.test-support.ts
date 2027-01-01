@@ -1,5 +1,6 @@
 import { expect, vi } from "vitest";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { syntheticPublication } from "@chase-sets/event-core-postgres/measure-publication-test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { all, until } from "../../features/source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
 import { saveTestProfile } from "../../features/product-measures/read-model/profile-rows.test-support";
@@ -286,7 +287,7 @@ export async function measureSweeps(
   note("e-another-event-plain", await published(native.db, "plain_001"));
   note("e-another-event-slab", await published(native.db, "slab_002"));
 
-  // f: publications in parts, and one no event can hold.
+  // f: a large publication, the same one stored in parts by an earlier release, and one no event can hold.
   const sized = (bytes: number) =>
     onBoth(
       "UPDATE catalog_product_measure_profiles SET measure_snapshot=measure_snapshot || jsonb_build_object('note',repeat('x',$1::int)) WHERE key='slab'",
@@ -296,11 +297,17 @@ export async function measureSweeps(
     "UPDATE catalog_items SET status='archived' WHERE catalog_item_id LIKE 'slab%' AND catalog_item_id>'slab_003'",
   );
   await sized(30_000);
-  await settled("f-parts");
-  note("f-parts-item", await published(native.db, "slab_003"));
+  await settled("f-large");
+  const large = (await eventsOf(native.db, PREFIX)).filter((event) => event.stream_id === PREFIX + "slab_003").at(-1);
+  const { products } = JSON.parse(String(large!.payload));
+  const { parts, completion } = await syntheticPublication(products, 1, "slab_003", 2);
+  await appended(
+    PREFIX + "slab_003",
+    ...[...parts, completion].map(({ type, data }) => [type, data as JsonObject] as const),
+  );
   await anew();
-  await settled("f-parts-again");
-  await sized(70_000);
+  await settled("f-parts");
+  await sized(1_100_000);
   await agreed("f-too-large");
   await agreed("f-too-large-next");
   await agreed("f-too-large-not-before-an-hour");
