@@ -29473,9 +29473,9 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 wallet["prepaid_balance_amount"] = json!("40.00");
                 wallet["spendable_balance_amount"] = json!("66.83");
             }
-            // `funder` added $50.00, and none of it waits. `funder_reserved` has asked for it back, and
+            // `funder_added` added $50.00, and none of it waits. `funder_reserved` has asked for it back, and
             // `funder_untold`'s Settlement does not say what waits yet.
-            if ["funder", "funder_reserved", "funder_untold"].contains(&session) {
+            if ["funder_added", "funder_reserved", "funder_untold"].contains(&session) {
                 wallet["spendable_balance_amount"] = json!(if session == "funder_reserved" { "26.83" } else { "76.83" });
                 wallet["prepaid_balance_amount"] = json!("50.00");
                 if session != "funder_untold" {
@@ -30516,7 +30516,7 @@ async fn a_payment_into_the_balance_says_only_what_payments_and_settlement_know(
             false,
         ),
     ] {
-        let (status, headers, html) = pilot.send(get(&format!("{ADD_FUNDS}/{id}?labels={KEPT_REVIEW}"), Some("funder"))).await;
+        let (status, headers, html) = pilot.send(get(&format!("{ADD_FUNDS}/{id}?labels={KEPT_REVIEW}"), Some("funder_added"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
         let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
         assert!(csp.contains("https://js.stripe.com"), "{csp}");
