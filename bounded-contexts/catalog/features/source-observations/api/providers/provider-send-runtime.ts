@@ -127,8 +127,8 @@ export function bindProviderAdapter(adapter: ProviderAdapter): ProviderAdapter {
         () => adapter.listOptions(input),
       );
     },
-    planImport(scope) {
-      return runProviderSendRequest(scopeRequest(provider, scope, "planning"), () => adapter.planImport(scope));
+    planImport(scope, round) {
+      return runProviderSendRequest(scopeRequest(provider, scope, "planning"), () => adapter.planImport(scope, round));
     },
     async *fetchPayloads(plan, options) {
       const request = scopeRequest(provider, plan.scope, "payload");

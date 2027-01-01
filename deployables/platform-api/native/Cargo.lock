@@ -942,6 +942,7 @@ dependencies = [
  "base64 0.22.1",
  "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
+ "chase-sets-auth-api",
  "chase-sets-easypost",
  "chase-sets-event-store",
  "chase-sets-fulfillment-api",
@@ -2378,6 +2379,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

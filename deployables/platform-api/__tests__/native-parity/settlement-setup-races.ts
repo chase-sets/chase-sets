@@ -38,7 +38,7 @@ import { minute } from "./times";
 import { deaths, times } from "./writes";
 
 /** What each interface says to anything that is asked of the seller's account. */
-const says = (path: string): Reply => {
+export const says = (path: string): Reply => {
   if (path.startsWith("/v1/accounts?")) return none;
   if (path === "/v2/core/accounts" || path === "/v1/accounts") return made;
   if (path === "/v1/balance_settings") return kept;

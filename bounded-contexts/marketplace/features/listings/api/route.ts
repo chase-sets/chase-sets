@@ -2125,6 +2125,8 @@ export function createAccountListingRoutes(
         "inventory-item-not-found",
         "quantity-exceeds-stock",
         "quantity-sold",
+        "listed-elsewhere",
+        "outside-listing-unavailable",
         "command-rejected",
         "certification-number-required",
         "item-details-loading",

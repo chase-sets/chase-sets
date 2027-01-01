@@ -6,7 +6,10 @@ describe("findCurrentConsent", () => {
   it("returns null without querying when no subject is given", async () => {
     const db = { query: vi.fn() } as unknown as PgQueryable;
 
-    const result = await findCurrentConsent(db, { policyKey: "terms-of-service" });
+    const result = await findCurrentConsent(db, {
+      policyKey: "terms-of-service",
+      subject: { userId: "", accountId: "acc_1" },
+    });
 
     expect(result).toBeNull();
     expect(db.query).not.toHaveBeenCalled();
@@ -29,15 +32,14 @@ describe("findCurrentConsent", () => {
     const db = { query } as unknown as PgQueryable;
 
     const result = await findCurrentConsent(db, {
-      userId: "usr_1",
-      accountId: "acc_1",
+      subject: { userId: "usr_1", accountId: "acc_1" },
       policyKey: "terms-of-service",
     });
 
     expect(result).toEqual(row);
     const [sql, values] = query.mock.calls[0]!;
-    expect(sql).toContain("FROM identity_consent_current_states");
-    expect(sql).toContain("ORDER BY updated_at DESC");
+    expect(sql).toContain("FROM identity_consents c");
+    expect(sql).toContain("ORDER BY c.recorded_at DESC");
     expect(sql).toContain("policy_key = $1");
     expect(values).toEqual(["terms-of-service", "usr_1", "acc_1"]);
   });
@@ -45,7 +47,10 @@ describe("findCurrentConsent", () => {
   it("returns null when no matching fact exists", async () => {
     const db = { query: vi.fn(async () => ({ rows: [] })) } as unknown as PgQueryable;
 
-    const result = await findCurrentConsent(db, { userId: "usr_new", policyKey: "terms-of-service" });
+    const result = await findCurrentConsent(db, {
+      subject: { userId: "usr_new", accountId: "acc_1" },
+      policyKey: "terms-of-service",
+    });
 
     expect(result).toBeNull();
   });
@@ -91,14 +96,15 @@ describe("listSubjectExactCurrentConsents", () => {
     await listSubjectExactCurrentConsents(db, {
       subjectType: "user",
       subjectId: "usr_1",
+      accountId: "acc_1",
       policyKeys: ["terms-of-service", "privacy-policy"],
     });
 
     const [sql, values] = query.mock.calls[0]!;
-    expect(sql).toContain("c.subject_type = $1");
-    expect(sql).toContain("c.subject_id = $2");
+    expect(sql).toContain("h.subject_type = $1");
+    expect(sql).toContain("h.user_id = $2 AND h.account_id = $4");
     expect(sql).not.toMatch(/\bOR\b/);
-    expect(values).toEqual(["user", "usr_1", ["terms-of-service", "privacy-policy"]]);
+    expect(values).toEqual(["user", "usr_1", ["terms-of-service", "privacy-policy"], "acc_1"]);
   });
 
   it("qualifies every column reference across the ordinality join", async () => {
@@ -108,6 +114,7 @@ describe("listSubjectExactCurrentConsents", () => {
     await listSubjectExactCurrentConsents(db, {
       subjectType: "account",
       subjectId: "acc_1",
+      accountId: "acc_1",
       policyKeys: ["seller-agreement"],
     });
 
@@ -136,6 +143,7 @@ describe("listSubjectExactCurrentConsents", () => {
     const result = await listSubjectExactCurrentConsents(db, {
       subjectType: "account",
       subjectId: "acc_1",
+      accountId: "acc_1",
       policyKeys: ["seller-agreement", "payments-terms"],
     });
 

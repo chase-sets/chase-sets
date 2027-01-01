@@ -134,9 +134,9 @@ pub use cart_item::{
 pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
-    ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbayPhotosPage, EbaySalesId,
-    EbaySalesPanel, EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId,
-    OrdersToCheckPanel,
+    ChannelsPending, EbayCheckPanel, EbayGonePage, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage,
+    EbayPhotosPage, EbaySalesId, EbaySalesPanel, EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel,
+    OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use check_details_page::CheckDetailsPage;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
@@ -149,7 +149,7 @@ pub use form_fields::FormFields;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
-pub use inventory_item_page::{InventoryItemPage, refused_stock};
+pub use inventory_item_page::{InventoryItemPage, ItemSaleId, refused_stock};
 pub use inventory_page::{CreateItemForm, InventoryPage, SaleForm, refused_item};
 pub use item_detail::{
     ItemDetail, breadcrumb_json_ld, item_live_parts, item_page, item_picture, product_json_ld, purchase_limit,
@@ -389,7 +389,7 @@ pub const SECURITY: &[Component] =
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
 pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dialog::Dialog, RecordCard, Fold, TeamPage];
 /// The user's agreements (`/account/consents`), a card each.
-pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, RecordCard];
+pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, platform::ui::checkbox::Checkbox, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
 /// their stylesheet, what a review is drawn with, and corten-ui's handler that makes a refused Report
 /// review's dialog modal.

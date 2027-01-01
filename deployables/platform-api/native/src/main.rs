@@ -4,7 +4,7 @@
 use chase_sets_platform_api::caller::bound;
 use chase_sets_platform_api::{
     CONTEXTS, agent_grant_revocation, config::Config, preview_databases, release_bootstrap,
-    release_start, schema_apply, schema_look, seed, started, workers_stopped,
+    release_start, schema_apply, schema_look, seed, session_capability, started, workers_stopped,
 };
 use std::{collections::BTreeMap, env, ffi::OsString, io, process::ExitCode};
 
@@ -69,6 +69,10 @@ async fn main() -> ExitCode {
         Some((agent_grant_revocation::COMMAND, arguments)) => {
             let complain = |line: String| eprintln!("{line}");
             Some(agent_grant_revocation::run(arguments, setting, say, complain).await)
+        }
+        Some((session_capability::COMMAND, arguments)) => {
+            let complain = |line: String| eprintln!("{line}");
+            Some(session_capability::run(arguments, setting, say, complain))
         }
         Some((schema_apply::COMMAND, arguments)) => {
             Some(schema_apply::run(arguments, setting, say).await)

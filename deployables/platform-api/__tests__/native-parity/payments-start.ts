@@ -198,9 +198,9 @@ export async function both(bench: Bench, name: string, status: number, ask: AskO
     await does(bench, `${name}, ${door}`, status, ask, { door, ...(code !== undefined && { code }) });
 }
 /** Refused by this rule on both sides, with nothing stored and Stripe not asked. */
-export async function refused(bench: Bench, name: string, code: string, ask: AskOf, status = 400) {
+export async function refused(bench: Bench, name: string, code: string, ask: AskOf, status = 400, how: How = {}) {
   const before = await stored(bench);
-  await does(bench, name, status, ask, { code });
+  await does(bench, name, status, ask, { ...how, code });
   bench.compare.note(name, (await stored(bench)) === before ? null : "was stored");
 }
 
@@ -223,12 +223,21 @@ export async function ordered(bench: Bench, changes: readonly Row[] = [{}], call
 }
 type Quote = Readonly<{ payment_method_category: string; quote_fingerprint: string }>;
 /** The fee its buyer agrees to. */
-export async function feeOf(bench: Bench, ids: readonly string[], method = "card", caller: CallerName = "owner") {
+export async function feeOf(
+  bench: Bench,
+  ids: readonly string[],
+  method = "card",
+  caller: CallerName = "owner",
+  credit = "0",
+) {
   const { compare, at } = bench;
   const { native } = await compare.same(
     `the cost of ${ids.join()}`,
     200,
-    at(`${cost}?${new URLSearchParams(ids.map((one) => ["orderId", one]))}`, caller),
+    at(
+      `${cost}?${new URLSearchParams([...ids.map((one) => ["orderId", one]), ["requestedBalanceCreditAmount", credit]])}`,
+      caller,
+    ),
   );
   const { payment_method_quotes: quotes } = native.json<Readonly<{ payment_method_quotes: readonly Quote[] }>>();
   return quotes.find((quote) => quote.payment_method_category === method)!.quote_fingerprint;

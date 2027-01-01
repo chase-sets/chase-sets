@@ -70,7 +70,8 @@ async fn previewed(
         if revision.is_empty() {
             return Err(Stop::refused(REQUIRED, NO_REVISION));
         }
-        return kept(who, revision, &Value::Null).await.map(Some);
+        let (_, stored) = kept(who, revision, &Value::Null).await?;
+        return Ok(Some(stored));
     }
     let known = ["priority", "expedited", "standard"].into_iter();
     let known = known
@@ -92,28 +93,51 @@ pub async fn recorded(
     session: &Row,
     asked: Asked<'_>,
 ) -> Result<Vec<Stored>, Stop> {
-    let snapshot = if session
-        .get("source_type")
-        .is_some_and(|from| from == "offer-intent")
-    {
+    let snapshot = snapshot(who, others, session, asked.option, asked.address).await?;
+    let (_, stored) = kept_as(who, asked.revision, &snapshot).await?;
+    Ok(stored)
+}
+
+/// `previewCheckoutFulfillmentThroughOrdering`
+pub(crate) async fn snapshot(
+    who: &Chooser<'_>,
+    others: &Others,
+    session: &Row,
+    option: Option<&str>,
+    address: Option<Value>,
+) -> Result<Value, Stop> {
+    if is_offer(session) {
         // It ends in an Offer, and what that will cost is not known yet.
-        Value::Null
-    } else {
-        let body = request(session, asked.option, asked.address);
-        heard(others.previews.preview(who.buyer, &body).await?)?
-    };
-    let revision = match asked.revision {
+        return Ok(Value::Null);
+    }
+    let body = request(session, option, address);
+    heard(others.previews.preview(who.buyer, &body).await?)
+}
+
+/// Whether a checkout ends in an Offer.
+pub(crate) fn is_offer(session: &Row) -> bool {
+    let from = session.get("source_type");
+    from.is_some_and(|from| from == "offer-intent")
+}
+
+/// Keeps what Ordering said, under its own revision unless another is named.
+pub(crate) async fn kept_as(
+    who: &Chooser<'_>,
+    revision: &str,
+    snapshot: &Value,
+) -> Result<(Row, Vec<Stored>), Stop> {
+    let revision = match revision {
         "" => js::trim(snapshot["revision"].as_str().unwrap_or_default()),
         revision => revision,
     };
     if revision.is_empty() {
         return Err(Stop::refused(REQUIRED, NO_REVISION));
     }
-    kept(who, revision, &snapshot).await
+    kept(who, revision, snapshot).await
 }
 
 /// What Ordering is asked: `previewCheckoutFulfillmentThroughOrdering`.
-fn request(session: &Row, option: Option<&str>, address: Option<Value>) -> Value {
+pub(crate) fn request(session: &Row, option: Option<&str>, address: Option<Value>) -> Value {
     let said = |name: &str| session.get(name).cloned().unwrap_or_default();
     let source = match said("source_type") {
         cart if cart == sessions::CART => "cart-checkout".into(),
@@ -138,9 +162,13 @@ fn request(session: &Row, option: Option<&str>, address: Option<Value>) -> Value
 }
 
 /// `recordFulfillmentPreview`
-async fn kept(who: &Chooser<'_>, revision: &str, snapshot: &Value) -> Result<Vec<Stored>, Stop> {
+async fn kept(
+    who: &Chooser<'_>,
+    revision: &str,
+    snapshot: &Value,
+) -> Result<(Row, Vec<Stored>), Stop> {
     let decide = |state: &State| decided(state, revision, snapshot, &now()).map(Some);
-    who.change(decide).await.map(|(_, stored)| stored)
+    who.change(decide).await
 }
 
 /// `RecordFulfillmentPreview` of `decideCheckoutSession`

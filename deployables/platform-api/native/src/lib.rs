@@ -25,6 +25,7 @@ pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
+pub mod session_capability;
 pub mod streams;
 pub mod wakes;
 pub mod workers_stopped;

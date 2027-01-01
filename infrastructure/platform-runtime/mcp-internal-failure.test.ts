@@ -14,7 +14,7 @@ const actor: ResolvedActor = {
   accountId: "account_1",
   membershipId: "member_1",
   roleKey: "manager",
-  permissions: ["inventory.view", "orders.view", "payouts.request", "payouts.view"],
+  permissions: ["inventory.view", "orders.manage", "orders.view", "payouts.request", "payouts.view"],
 };
 const TOOL = "settlement.request-payout";
 const RESOURCE = "chase-sets://inventory/{accountId}/import-batches/{batchId}";
@@ -164,6 +164,31 @@ describe("MCP answers to a failure", () => {
     await call("tools/call", payout);
     expect(handler).toHaveBeenCalledTimes(1);
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, unknown, string]>([
+    ["a failure of ours", internal[1]![1], "internal-error"],
+    ["a provider's failure", new ProviderTimeoutError(10_000), "provider-error"],
+    ["a refusal in the owner's words", refusals[0]![1], "owner-command-failed"],
+  ])("tells apart in the audit how a change of its owner's ended: %s", async (_name, error, reason) => {
+    const name = "checkout.add-cart-line";
+    const { audits, call } = appWith({ toolHandlers: { [name]: failing(error) } });
+
+    const answer = await call("tools/call", {
+      name,
+      arguments: {
+        accountId: "account_1",
+        catalogItemId: "cat_1",
+        productId: "product_1",
+        quantity: 1,
+        idempotencyKey: "0f8fad5b-d9cb-469f-a165-70867728950e",
+        confirmed: true,
+        confirmationText: "Add Cart Line.",
+      },
+    });
+
+    expect(answer.result).toMatchObject({ isError: true });
+    expect(audits).toEqual([expect.objectContaining({ outcome: "failed", reason })]);
   });
 
   it.each(internal)("answers a refused admission in general words and logs it: %s", async (_name, error) => {
