@@ -78,6 +78,7 @@ fn entry(kind: String, payload: Value) -> Entry {
         kind,
         payload,
         corrects: None,
+        at: None,
     }
 }
 
