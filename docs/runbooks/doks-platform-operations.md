@@ -715,7 +715,7 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 Do not go back to an image from before [#15237 Read an item's shipping measures from its one row](https://github.com/chase-sets/chase-sets/pull/15237) (commit `794c7bb787`). It reads postage measures from the dropped table. Use a forward recovery release.
 
-For an image from after `794c7bb787` and before `ccd9662f73`:
+For an image from `794c7bb787` or later and before `ccd9662f73`:
 
 - Do not use a plain Helm rollback. It runs no bootstrap, so the table stays away and every write of measures fails.
 - Deploy the image instead. Its bootstrap creates the table empty. If the image still has `catalog.item-product-measures-fill`, that bootstrap also deletes the measures of every item, so follow steps 2 to 4 below before you reopen.
