@@ -6,6 +6,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as inventoryModule } from "..";
 import { loadInventoryStockHolds } from "../support/runtime-support/stock-history";
 
@@ -27,7 +28,7 @@ const tenants = ["tnt_one", "tnt_two"];
 const accounts = ["acc_one", "acc_two", "acc_three"];
 const items = Array.from({ length: 6 }, (_, n) => `inv_${n}`);
 
-type Fact = Readonly<{ eventType: string; payload: Record<string, unknown> }>;
+type Fact = Readonly<{ eventType: string; payload: JsonObject }>;
 type Search = Readonly<{ sql: string; values: readonly unknown[] }>;
 type Scan = Readonly<{
   "Node Type": string;
@@ -73,12 +74,12 @@ function numbers(seed: number) {
 
 /** The histories a Hold can have, and ones it should not have. */
 function history(next: (below: number) => number, holdId: string): readonly Fact[] {
-  const placed = (more: Record<string, unknown> = {}): Fact => ({
+  const placed = (more: JsonObject = {}): Fact => ({
     eventType: "inventory.hold.placed",
     payload: {
       holdId,
-      accountId: accounts[next(accounts.length)],
-      itemId: items[next(items.length)],
+      accountId: accounts[next(accounts.length)]!,
+      itemId: items[next(items.length)]!,
       quantity: 1,
       reason: "Synthetic",
       notes: null,
@@ -95,7 +96,10 @@ function history(next: (below: number) => number, holdId: string): readonly Fact
   const released: Fact = { eventType: "inventory.hold.released", payload: { holdId, releaseReason: "manual" } };
   const expired: Fact = { eventType: "inventory.hold.expired", payload: { holdId } };
   const extended: Fact = { eventType: "inventory.hold.extended", payload: { holdId, extensionCount: 1 } };
-  const unknown: Fact = { eventType: "inventory.hold.unknown", payload: { holdId, itemId: items[next(items.length)] } };
+  const unknown: Fact = {
+    eventType: "inventory.hold.unknown",
+    payload: { holdId, itemId: items[next(items.length)]! },
+  };
   const histories: readonly (readonly Fact[])[] = [
     [placed()],
     [placed(), released],
@@ -151,7 +155,7 @@ describeDb("finding the Holds of an item", () => {
       streamId: "inventory.item-inv_0",
       expectedVersion: "no_stream",
       context: contextOf(tenants[0]!),
-      events: [{ eventType: "inventory.item.created", payload: { itemId: items[0], accountId: accounts[0] } }],
+      events: [{ eventType: "inventory.item.created", payload: { itemId: items[0]!, accountId: accounts[0]! } }],
     });
 
     const sizes = new Set<number>();
