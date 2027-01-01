@@ -948,7 +948,9 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
             context,
           });
           const entryEvent = result.newEvents.find(
-            (event): event is WalletLedgerEntryPostedEvent => event.type === "settlement.wallet.ledger-entry-posted",
+            (event): event is WalletLedgerEntryPostedEvent =>
+              event.type === "settlement.wallet.ledger-entry-posted" &&
+              event.data.ledgerEntryId === params.ledgerEntryId,
           );
           if (!entryEvent) {
             throw new SettlementDomainError("Wallet command did not produce a committed ledger entry snapshot.");

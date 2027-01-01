@@ -33,6 +33,8 @@ Delivery is the gate. Release normally requires a recorded delivery for the orde
 
 The one exception is an order refunded in full at your cost. The refund comes out of your wallet, and that order's own pending proceeds are released to cover it, without waiting for delivery, the clearance window, or a hold.
 
+If only part of an order is refunded at your cost while its money is still pending, the refund comes out of that pending money first. Your available balance covers only what the order's pending money does not. The rest of the order's money still becomes available on the normal schedule.
+
 ## The clearance window
 
 Two windows exist today: a standard window of {{policy:settlement.clearance.base.days}} after delivery and an extended window of {{policy:settlement.clearance.extended.days}} after delivery.
