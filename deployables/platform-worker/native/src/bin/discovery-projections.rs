@@ -238,15 +238,9 @@ impl Line for GroupStepped {
     }
 }
 
-/// One pass of a job: `ran <due> <ran> <acted>`, `not-due`, or `contended`
-/// while another worker holds the job's lease.
 impl Line for JobPass {
     fn line(self) -> String {
-        match self {
-            JobPass::Contended => "contended\n".into(),
-            JobPass::NotDue => "not-due\n".into(),
-            JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}\n"),
-        }
+        Done::from(self).line()
     }
 }
 
@@ -265,24 +259,102 @@ impl Line for idle::Answer {
 
 /// The most failed items one reply names. `due` less `ran` counts them all.
 const FAILED_NAMED: usize = 8;
+/// The most amounts one reply has.
+const MEASURED: usize = 4;
+/// The most a reply counts: the worker reads nine digits.
+const COUNTED: u64 = 999_999_999;
 
-/// A job's pass, then each item that failed without ending it as
-/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code, then each
-/// amount it measured as ` <name>:<amount>`.
+/// One pass of a job: `not-due`, `contended` while another worker holds the job's lease,
+/// or `ran <due> <ran> <acted>`, then each item that failed without ending the pass as
+/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code, then each amount it
+/// measured as ` <name>:<amount>`.
+///
+/// The worker takes any other reply for a pass that failed (`parseJobReply`). By now the
+/// pass has committed what it did, so its runner's counts and words are written as a reply
+/// the worker accepts: what acted also ran, and what ran or failed was also due.
 impl Line for Done {
     fn line(self) -> String {
-        let mut line = self.pass.line();
-        line.pop();
+        let (due, ran, acted) = match self.pass {
+            JobPass::Contended => return "contended\n".into(),
+            JobPass::NotDue => return "not-due\n".into(),
+            JobPass::Ran { due, ran, acted } => (due, ran, acted),
+        };
+        let failed = self.failed.len() as u64;
+        let most = COUNTED.saturating_sub(failed);
+        let acted = acted.min(most);
+        let ran = ran.clamp(acted, most);
+        let due = due.clamp((ran + failed).min(COUNTED), COUNTED);
+        let mut line = format!("ran {due} {ran} {acted}");
         for failed in self.failed.iter().take(FAILED_NAMED) {
-            let code = failed.code.as_deref().unwrap_or("-");
-            line.push_str(&format!(" {}={code}", failed.item));
+            let code = match failed.code.as_deref() {
+                None => "-",
+                Some(code) if is_code(code) => code,
+                Some(_) => "unnamed-failure",
+            };
+            line.push_str(&format!(" {}={code}", item_name(&failed.item)));
         }
-        for (name, amount) in &self.amounts {
+        let amounts = self.amounts.iter();
+        for (name, amount) in amounts.filter(|(n, a)| is_amount(n, a)).take(MEASURED) {
             line.push_str(&format!(" {name}:{amount}"));
         }
         line.push('\n');
         line
     }
+}
+
+/// An item's name in a reply: 96 letters, digits, dots, hyphens and underscores at most.
+fn item_name(item: &str) -> String {
+    let named = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    let name: String = item
+        .chars()
+        .take(96)
+        .map(|c| if named(c) { c } else { '_' })
+        .collect();
+    if name.is_empty() {
+        return "unnamed".into();
+    }
+    name
+}
+
+/// Whether the worker reads `code` as why an item failed: a SQLSTATE, `unrenderable`, or
+/// two to four words, which may end in a provider's status and error type.
+fn is_code(code: &str) -> bool {
+    let all = |text: &str, is: fn(&u8) -> bool| text.bytes().all(|byte| is(&byte));
+    if code == "unrenderable"
+        || code.len() == 5 && all(code, |b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return true;
+    }
+    let parts: Vec<&str> = code.split('-').collect();
+    let word = |part: &&&str| (2..=20).contains(&part.len()) && all(part, u8::is_ascii_lowercase);
+    let words = parts.iter().take_while(word).count();
+    let status = |part: &str| part.len() == 3 && all(part, u8::is_ascii_digit);
+    let kind = |part: &str| (1..=64).contains(&part.len()) && all(part, u8::is_ascii_alphanumeric);
+    (2..=4).contains(&words)
+        && match &parts[words..] {
+            [] => true,
+            [at] => status(at),
+            [at, of] => status(at) && kind(of),
+            _ => false,
+        }
+}
+
+/// Whether the worker reads this as an amount: `<name>Amount` and two decimals.
+fn is_amount(name: &str, amount: &str) -> bool {
+    let all = |text: &str, is: fn(&u8) -> bool| text.bytes().all(|byte| is(&byte));
+    let named = name.strip_suffix("Amount").is_some_and(|of| {
+        of.starts_with(|c: char| c.is_ascii_lowercase())
+            && of.len() <= 26
+            && all(of, u8::is_ascii_alphabetic)
+    });
+    let whole = amount.strip_prefix('-').unwrap_or(amount).split_once('.');
+    named
+        && whole.is_some_and(|(units, cents)| {
+            (1..=12).contains(&units.len())
+                && cents.len() == 2
+                && all(units, u8::is_ascii_digit)
+                && all(cents, u8::is_ascii_digit)
+        })
 }
 
 fn reply<T: Line>(result: Result<Option<T>, Error>) -> String {
