@@ -1348,8 +1348,14 @@ it.skipIf(!config)(
                 return receipt + " | " + (await unitStates(db, job));
               };
               await both(tag, job, {
-                meanwhile: () => during(native, "TRIGGER imports AFTER INSERT ON event_store_events", () => worked(() => probe())),
-                theirs: () => during(inc, "CONSTRAINT TRIGGER imports AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED", incumbent),
+                meanwhile: () =>
+                  during(native, "TRIGGER imports AFTER INSERT ON event_store_events", () => worked(() => probe())),
+                theirs: () =>
+                  during(
+                    inc,
+                    "CONSTRAINT TRIGGER imports AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED",
+                    incumbent,
+                  ),
               });
             };
             const fresh = await pokemon("obs_since_new", "600");
