@@ -88,7 +88,7 @@ export function answerUnfilteredCountsFromStore(
         return counts;
       });
       // The cache answers at once from a count it holds. Otherwise this request would wait for one.
-      const held = await Promise.race([counted, WAITING]);
+      const held = await Promise.race<SearchFacets | typeof WAITING>([counted, WAITING]);
       if (held !== WAITING) return held;
       const kept = await Promise.race([stored(), counted.then(noCounts, noCounts)]);
       if (!kept) return counted;
