@@ -1,9 +1,6 @@
 //! Which picture a promoted card gets, and what its Catalog Item then says of it.
 //! `seeding/product-asset-normalization.ts` and the picture parts of the application.
-use super::{
-    Refusal, alike, author::Author, is_truthy, item::Item, keys, list, profile::small,
-    source::Revision, text,
-};
+use super::{Refusal, alike, author::Author, item::Item, keys, list, profile::small, text};
 use chase_sets_projection_runner::js;
 use indexmap::IndexSet;
 use serde_json::{Value, json};
@@ -168,7 +165,7 @@ pub fn folder_of_set(set: &str) -> Option<&'static str> {
 
 /// `mayShowUnnamedPicture`: whether what the provider sent has to be read to know if this address was
 /// worked out.
-pub fn may_be_worked_out(of: &Revision) -> bool {
+pub fn may_be_worked_out(of: &super::source::Revision) -> bool {
     let base = base(of.facts()).unwrap_or_default();
     let mut folders = UNNAMED.iter().map(|(_, folder)| format!("/{folder}/"));
     folders.any(|folder| base.contains(&folder))
@@ -176,9 +173,9 @@ pub fn may_be_worked_out(of: &Revision) -> bool {
 
 /// `isUnnamedTcgdexPicture`: whether Catalog worked the address out because the record names no
 /// picture. Then there may be none. What is not a card as TCGdex sends one says nothing.
-pub fn is_worked_out(of: &Revision) -> bool {
+pub fn is_worked_out(of: &super::source::Revision) -> bool {
     let sent = &of.payload;
-    may_be_worked_out(of) && sent.get("localId").is_some() && !is_truthy(&sent["image"])
+    may_be_worked_out(of) && sent.get("localId").is_some() && !super::is_truthy(&sent["image"])
 }
 
 /// `imageEvidence`: what a record says of its picture.
