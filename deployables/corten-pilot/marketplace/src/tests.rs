@@ -21556,6 +21556,8 @@ fn offer_matches(session: &str, method: &Method, path: &str) -> Option<Response>
         ("POST", "/off_taken/decline") => {
             refusal(StatusCode::BAD_REQUEST, "offer_command_rejected", "Offer match has already been declined.")
         }
+        // Nobody knows whether this one was stored.
+        ("POST", "/off_short/decline") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Private words."),
         ("POST", rest) if rest.ends_with("/decline") => {
             committed(StatusCode::CREATED, "marketplace", "61", json!({ "id": "off_ready", "status": "declined" }))
         }
@@ -21949,6 +21951,8 @@ fn submitted_offers(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         ("POST", rest) if rest.starts_with("/off_taken/") => {
             refusal(StatusCode::CONFLICT, "offer_transition_rejected", "Offer is final.")
         }
+        // Nobody knows whether this one was stored.
+        ("POST", "/off_paused/pause") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Private words."),
         ("POST", _) => refusal(StatusCode::NOT_FOUND, "not_found", "Submitted offer not found."),
         _ => return None,
     })
@@ -22489,6 +22493,28 @@ async fn the_status_filter_reads_that_status_and_an_unknown_one_reads_all() {
     assert!(calls.iter().any(|c| c.trim_end().ends_with("limit=100&offset=0")), "{calls:?}");
     let (_, _, html) = pilot.send(get("/account/offers/submitted?status=withdrawn", Some("trader"))).await;
     assert!(text(&html).contains("No withdrawn offers Choose another status to see your other offers."), "{html}");
+}
+
+#[tokio::test]
+async fn an_offer_change_without_a_known_result_says_so_and_can_be_sent_again() {
+    let pilot = Pilot::new().await;
+    for page in ["/account/offers/submitted", "/account/offers/submitted/off_paused"] {
+        let (status, _, html) = pilot.send(post(page, "trader", "row=pause%3Aoff_paused", false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        let words = text(&html);
+        assert!(words.contains("We couldn't confirm that change.") && words.contains("Charizard"), "{words}");
+        assert!(!words.contains("Nothing was changed") && !words.contains("Private words"), "{words}");
+    }
+    let key = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    let (status, _, html) = pilot
+        .send(post("/account/offers/matches/off_short", "trader", &format!("intent=decline-offer&attemptId={key}"), false))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    let words = text(&html);
+    assert!(words.contains("We couldn't confirm that this offer was declined.") && !words.contains("Private"), "{words}");
+    // The page asked once more, as the same attempt.
+    let sent = format!(r#"POST /api/marketplace/account/offers/matches/off_short/decline {{"attemptId":"{key}"}}"#);
+    assert_eq!(list_calls(&pilot, "/api/marketplace/account/offers/matches/off_short/decline"), [sent.clone(), sent]);
 }
 
 #[tokio::test]
