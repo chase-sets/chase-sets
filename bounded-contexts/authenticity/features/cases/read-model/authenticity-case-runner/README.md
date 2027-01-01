@@ -14,7 +14,8 @@ The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each fact becomes the one statement of the incumbent
 `buildAuthenticityCaseProjectionHandlers` with the values node-postgres would
 bind, sent as text: a string as itself, a number or boolean through `String`,
-undefined and null as NULL, and the fact's stream version for the
+undefined and null as NULL, a list as a PostgreSQL array literal, an object as
+its `JSON.stringify`, and the fact's stream version for the
 `last_stream_version` guard.
 
 - `authenticity.case.opened` upserts the case as awaiting inbound with its
@@ -41,11 +42,8 @@ from outside the group refuses it.
 
 ## Differences from the incumbent
 
-- A payload that is not an object, or an array or object member bound
-  directly as text, stalls the group without writing rather than being
-  applied. The incumbent's page read refuses the first itself. It applies the
-  others, an object as `JSON.stringify` in its jsonb key order, which this
-  port does not reproduce, so the group needs a handback to pass them.
+None that is known. A payload that is not an object stalls the group without
+writing, as the incumbent's page read refuses it.
 
 ## Evidence and cutover
 
@@ -56,7 +54,6 @@ quarantine through a case taken through every transition, a returned case, a
 transition for an unknown case, one whose stream version is behind the case it
 names, a re-opening with a null snapshot and a numeric member, handback in
 both directions, truncate and replay, operator rebuild, PostgreSQL rejections
-and retries, and the stalls. Before wiring, census the stored case facts for
-the stalling shapes above: one such fact stalls the group until a handback.
-The cutover needs the runbook's readiness fingerprint and handback rehearsal
+and retries, and lists and objects where a text or a time is expected. The
+cutover needs the runbook's readiness fingerprint and handback rehearsal
 like any other group.
