@@ -810,6 +810,8 @@ export const manualSyncRoutes = [
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
+  // A new listing that comes as a form is not named here. Without the settings for photos the host sends one with
+  // photos on, and with them it answers that too.
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",

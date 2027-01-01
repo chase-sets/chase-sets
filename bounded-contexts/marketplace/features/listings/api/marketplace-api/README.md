@@ -278,14 +278,17 @@ in Inventory.
     withdrawal are what Pricing's requests rest on. Those are settled in the same transaction first
     ([`native-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md)).
     A number of a certificate is judged by the policy of evidence, and decided again, up to five times in all,
-    where another change came before it. A price, limits, a pause and a withdrawal are not. What is decided again
-    is so too where the COMMIT got no answer in time. The listing, read again, then tells whether it was stored.
+    where another change came before it. A price, limits, a pause and a withdrawal are not. Where the COMMIT of a
+    price, a pause or a withdrawal got no answer in time, the answer is 500, as the change may be stored.
 16. How many units a listing offers, and that it goes on sale, is decided beside the item's other listings and
     what is left of the item (`listing_stock.rs`). The append also names the version of the item's own stream,
     which every such change writes, so of two listings changed at once one is decided again. Units on sale for
     the first time must all be there. A listing that was on sale before may offer what is left, as long as it is
     the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
     seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
+    A new listing, a quantity and a publish are also decided again where the COMMIT got no answer in time. The
+    listing, read again, then tells whether it was stored. Without an answer to the last try it is 500. So is a
+    connection or a query that took too long, at once.
 17. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
     its own, and stays where the listing is not ready. A rule by a Blueprint or a Category is only left out once
     Marketplace has all that Catalog said of the item. Until then nothing is stored, and the seller is told so. A
@@ -693,7 +696,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     pictures does not start or does not answer. Nothing was stored then. A download that took 20 seconds here goes there
     too, and then takes both times. Without the settings for photos a new listing is still made here from a form of up to
     1 MiB that has none. One of an item that only its page has shown so far is 503 `listing_photos_busy` instead, as
-    the item is stored by then.
+    the item is stored by then. An environment may leave the upload, the replacement and the JPEG to the TypeScript
+    API by name. That says nothing of a new listing's form, which goes by the settings for photos alone.
 
 ## Proof
 
