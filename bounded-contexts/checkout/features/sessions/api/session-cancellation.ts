@@ -22,7 +22,7 @@ function inWords(error: unknown): unknown {
   }>;
   const said = body?.error?.message;
   const isRefusal = typeof status === "number" && status >= 400 && status < 500 && status !== 408;
-  return isRefusal && body && !(typeof said === "string" && said.trim())
+  return isRefusal && body && typeof body === "object" && !(typeof said === "string" && said.trim())
     ? new CheckoutDomainError(t("checkout.features.sessions.api.route.request.failed"))
     : error;
 }
