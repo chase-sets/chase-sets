@@ -125,8 +125,9 @@ async function goingOn(bench: Bench) {
     await add(bench, n, 3, range(3, 1));
     must(bench, `${state}: what is new`, await told(3));
     must(bench, `${state}: a place`, (await places(bench)) === 1);
-    await become(bench, n, state);
+    // The runtimes store both at once. A stream that finds the operation over ends, so the event comes first here.
     await add(bench, n, 4, [snapshot(4, state)]);
+    await become(bench, n, state);
     await endedWell(`${state}: its end`, open);
     const [typescript, native] = sides.map((side) => events({ text: open[side].text() }));
     compare.note(`${state}: all of it`, compare.twins.difference(typescript!, native!));
