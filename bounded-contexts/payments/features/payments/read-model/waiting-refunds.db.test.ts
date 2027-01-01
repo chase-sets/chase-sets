@@ -14,6 +14,7 @@ import {
   enqueueWebhookProviderOperation,
   listPaymentProviderOperationsNeedingReconciliation,
   releaseProviderOperationClaims,
+  reopenParkedRefundEffectOperation,
   webhookProviderOperationKinds,
 } from "./queries";
 import { readWaitingRefundAges } from "./waiting-refunds";
@@ -80,17 +81,25 @@ describeDb("waiting refunds", () => {
     // A pass that claims all three reaches the first two alone and hands the newest back unasked.
     expect((await claim("first", 3)).map((operation) => operation.operation_key)).toEqual(["detach", "old", "new"]);
     await releaseProviderOperationClaims(pools.payments, { operationKeys: ["new"], ownerId: "first" });
-    expect(await minutes()).toEqual([20, 40]);
+    // Nothing says yet whether the oldest was sent: the pass may hang on it, or have died.
+    expect(await minutes()).toEqual([40, 0]);
 
     // The processor did not answer: the refund has been asked for, also while it waits for its next try.
     await deferWebhookProviderOperationRetry(pools.payments, { operationKey: "old", errorMessage: "No answer." });
     expect(await minutes()).toEqual([20, 40]);
 
-    await claim("second", 3);
-    expect(await minutes()).toEqual([0, 40]);
+    // The next pass claims the newest and dies. It still counts as unsent.
+    expect((await claim("second", 3)).map((operation) => operation.operation_key)).toContain("new");
+    expect(await minutes()).toEqual([20, 40]);
     await pools.payments.query(
       "UPDATE payments_provider_operations SET status = CASE operation_key WHEN 'old' THEN 'failed' ELSE 'succeeded' END",
     );
     expect(await minutes()).toEqual([0, 0]);
+
+    // An operator resumes the parked one ten minutes ago. It waits from then on, whatever failed before.
+    const resumed = { operationKey: "old", idempotencyKey: "old:2" };
+    const reopenedAt = new Date(Date.now() - 10.5 * 60_000).toISOString();
+    expect(await reopenParkedRefundEffectOperation(pools.payments, { ...resumed, reopenedAt })).toBe(true);
+    expect(await minutes()).toEqual([10, 0]);
   });
 });

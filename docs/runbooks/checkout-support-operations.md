@@ -290,14 +290,19 @@ open. Resume the recorded refund instead (step 4).
      minutes the job is not running, so look at the worker. When it is newer,
      read its attention items, and escalate if none of them names the refund.
      The alert `payments-refund-not-sent` fires for such a refund 20 minutes
-     after it was reserved. It reads `chase_sets_payments_refund_waiting_seconds`,
-     where stage `reserved` is the age of the oldest one. The worker takes that
-     reading every minute, outside its jobs. When the alert names the stage
-     `unread` instead, the worker has not been able to take it: look for
+     after it was reserved or resumed, and its staging twin is a warning. It
+     reads `chase_sets_payments_refund_waiting_seconds`, where stage `reserved`
+     is the age of the oldest one. That also counts a refund a pass has claimed
+     (`attempts` above zero) without recording how the try ended, because the
+     pass may have hung or died before it. The worker takes the reading every
+     minute, outside its jobs. When `payments-refund-waiting-unread` fires
+     instead, a worker has not been able to take it: look for
      `platform-worker.waiting-refunds.unread` in its log and at its connection
-     to Payments' database, and read the effect rows by hand meanwhile.
-   - `processing` with `attempts` above zero means the processor has not
-     confirmed the refund yet. Payment reconciliation submits it again, a
+     to Payments' database, and read the effect rows by hand meanwhile. What
+     that worker last reported goes on rising until it reads again, also after
+     the refund was sent.
+   - `processing` with `attempts` above zero and a `last_error` means the
+     processor was asked and has not confirmed the refund yet. Payment reconciliation submits it again, a
      little later each time (5 minutes at first, an hour at most).
      `payments_work_claims.last_error` for the operation holds the last
      failure. Nothing needs doing, and the buyer has been told nothing. The

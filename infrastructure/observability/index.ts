@@ -699,8 +699,8 @@ export function trackProjectionPasses(
 }
 
 /**
- * Publishes how long the longest-waiting refund has waited, by stage: `reserved` here and never asked for, or
- * `asked` of the payment processor and not confirmed. A third stage, `unread`, says how long ago that was last
+ * Publishes how long the longest-waiting refund has waited, by stage: `reserved` here with no try to send it on
+ * record, or `asked` of the payment processor and not confirmed. A third stage, `unread`, says how long ago that was last
  * read. All are read at export, so they go on rising while nothing is read. Call once, after observability has
  * started; the result takes each reading.
  */

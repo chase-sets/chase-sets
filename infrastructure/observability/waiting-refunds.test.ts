@@ -71,35 +71,57 @@ type Rule = {
   }>;
 };
 
-describe("the alert on a refund that was never sent", () => {
+describe("the alerts on waiting refunds", () => {
   const source = readFileSync(join(root, "stack/grafana/provisioning/alerting/payments-alerts.yml"), "utf8");
   const group = (parse(source) as { groups: Array<{ interval: string; rules: Rule[] }> }).groups[0]!;
-  const rule = group.rules[0]!;
-  const model = (refId: string) => rule.data.find((query) => query.refId === refId)!.model;
-
-  /** Each series' age in minutes, minute by minute, and the minutes in which the alert fires for it. */
-  const series: ReadonlyArray<
-    Readonly<{ environment: string; stage: Stage; age: (minute: number) => number; fires: readonly number[] }>
-  > = [
-    // Reserved at minute 0, so past 15 minutes at 16, and five minutes later at 21. Sent at 30.
-    { environment: "production", stage: "reserved", age: (minute) => (minute < 30 ? minute : 0), fires: [21, 29] },
-    { environment: "production", stage: "asked", age: (minute) => minute, fires: [] },
-    { environment: "production", stage: "unread", age: () => 1, fires: [] },
-    { environment: "staging", stage: "reserved", age: (minute) => minute % 15, fires: [] },
-    { environment: "staging", stage: "unread", age: (minute) => minute, fires: [21, 29, 30, 40] },
-    { environment: "preview", stage: "reserved", age: (minute) => minute, fires: [] },
+  const model = (rule: Rule, refId: string) => rule.data.find((query) => query.refId === refId)!.model;
+  const [unsent, unsentInStaging, unread] = [
+    "payments-refund-not-sent",
+    "payments-refund-not-sent-staging",
+    "payments-refund-waiting-unread",
   ];
 
-  it("fires five minutes after the fifteenth, also when nothing is read, and not once Stripe was asked", () => {
-    expect(rule.noDataState).toBe("OK");
-    const threshold = model("C").conditions![0]!.evaluator;
-    expect(threshold.type).toBe("gt");
+  /** Each series' age in minutes, minute by minute, and the alert that fires for it in which minutes. */
+  const series: ReadonlyArray<
+    Readonly<{ environment: string; stage: Stage; age: (minute: number) => number; fires?: [string, number[]] }>
+  > = [
+    // Reserved at minute 0, so past 15 minutes at 16, and five minutes later at 21. Sent at 30.
+    {
+      environment: "production",
+      stage: "reserved",
+      age: (minute) => (minute < 30 ? minute : 0),
+      fires: [unsent!, [21, 29]],
+    },
+    { environment: "production", stage: "asked", age: (minute) => minute },
+    { environment: "production", stage: "unread", age: () => 1 },
+    // Resumed at minute 18, when the pass that sent it had not come.
+    {
+      environment: "staging",
+      stage: "reserved",
+      age: (minute) => (minute < 18 ? minute : minute - 18),
+      fires: [unsentInStaging!, [40]],
+    },
+    { environment: "staging", stage: "unread", age: (minute) => minute, fires: [unread!, [21, 29, 30, 40]] },
+    { environment: "preview", stage: "reserved", age: (minute) => minute },
+  ];
+
+  it("fire five minutes after the fifteenth, each for its own stage, and not once Stripe was asked", () => {
+    expect(group.rules.map(({ uid, labels }) => [uid, labels.severity])).toEqual([
+      [unsent, "critical"],
+      [unsentInStaging, "warning"],
+      [unread, "warning"],
+    ]);
+    const rules = group.rules.map((rule) => {
+      expect(rule.noDataState).toBe("OK");
+      const threshold = model(rule, "C").conditions![0]!.evaluator;
+      expect(threshold.type).toBe("gt");
+      const expr = `(${model(rule, "A").expr}) > ${threshold.params[0]}`;
+      return { alert: rule.uid, expr, for: rule.for, labels: rule.labels };
+    });
     const scratch = join(root, "..", "..", ".tmp");
     mkdirSync(scratch, { recursive: true });
     const directory = mkdtempSync(join(scratch, "refund-alert-"));
     try {
-      const expr = `(${model("A").expr}) > ${threshold.params[0]}`;
-      const rules = [{ alert: rule.uid, expr, for: rule.for, labels: rule.labels }];
       writeFileSync(
         join(directory, "rules.yml"),
         stringify({ groups: [{ name: "payments", interval: group.interval, rules }] }),
@@ -116,13 +138,15 @@ describe("the alert on a refund that was never sent", () => {
                 series: `${METRIC}{environment="${environment}",stage="${stage}",instance="worker"}`,
                 values: Array.from({ length: 41 }, (_, minute) => age(minute) * 60).join(" "),
               })),
-              alert_rule_test: [15, 20, 21, 29, 30, 40].map((minute) => ({
-                eval_time: `${minute}m`,
-                alertname: rule.uid,
-                exp_alerts: series
-                  .filter(({ fires }) => fires.includes(minute))
-                  .map(({ environment, stage }) => ({ exp_labels: { ...rule.labels, environment, stage } })),
-              })),
+              alert_rule_test: [15, 20, 21, 29, 30, 40].flatMap((minute) =>
+                group.rules.map((rule) => ({
+                  eval_time: `${minute}m`,
+                  alertname: rule.uid,
+                  exp_alerts: series
+                    .filter(({ fires }) => fires?.[0] === rule.uid && fires[1].includes(minute))
+                    .map(({ environment, stage }) => ({ exp_labels: { ...rule.labels, environment, stage } })),
+                })),
+              ),
             },
           ],
         }),
