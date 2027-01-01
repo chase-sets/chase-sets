@@ -81,6 +81,12 @@ desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README
 files have rows that only their seller can put right, and needs `SELECT` on `inventory_import_batches`,
 `inventory_import_batch_rows` and `inventory_import_connector_shadows`.
 
+`for_ebay.rs` answers no route either. The [eBay routes of a
+seller](../../../../../channels/features/ebay-connection/api/ebay-seller-api/README.md) ask it which graded cards are
+in stock, and add those a seller confirms from their listings at eBay. A listing always comes to the same item, which is
+made with the message for its draft listing or not at all, by the same rules as `POST /items`. Only one is added for an
+account at a time.
+
 ## What agents read
 
 At `/mcp`, `agents.rs` answers these tools and addresses with what the read of a route finds. The
