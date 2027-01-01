@@ -1105,11 +1105,12 @@ describe("render platform Helm values", () => {
       "auth.session-closure-recovery",
       "fulfillment.carrier-event-retry",
       "ordering.refunded-order-cancellation",
+      "ordering.interrupted-order-release",
       "job:discovery.google-shopping-full-sync-jobs.lane-1",
       "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
       "job:discovery.google-shopping-diagnostics-jobs.lane-1",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(59);
+    expect(new Set(doksStagingNativeJobs).size).toBe(60);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);

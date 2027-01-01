@@ -592,7 +592,7 @@ export const doksProductionNativeJobs = [
   "channels-live-export-snapshots",
 ];
 // Staging also hands the host the dispatchers that send each context's email, the lane of sellers' price uploads, and
-// six that finish what a request, a reader or a provider's message left open.
+// seven that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
@@ -612,6 +612,7 @@ export const doksStagingNativeJobs = [
   "auth.session-closure-recovery",
   "fulfillment.carrier-event-retry",
   "ordering.refunded-order-cancellation",
+  "ordering.interrupted-order-release",
   // Google Shopping's lanes ask Google nothing while the sync is off, as it is there: what is due becomes a dry run.
   "job:discovery.google-shopping-full-sync-jobs.lane-1",
   "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
