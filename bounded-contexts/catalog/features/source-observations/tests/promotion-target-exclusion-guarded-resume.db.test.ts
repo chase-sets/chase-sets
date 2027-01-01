@@ -20,6 +20,7 @@ import { guardPromotionMaterial } from "../api/promotion/promotion-material-guar
 import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
+import { earlierSourceObservations } from "./stepwise-promotion-session";
 import tcgdexCard from "../api/__fixtures__/tcgdex/normal.json";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -122,21 +123,25 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     }
   }
 
-  // The target is bound, then the plan, then every Item event commits at once.
+  // The target is bound, then the plan and every Item event commit at once. Earlier releases bound the plan first.
   it.each([
-    { commit: 1, crash: "after", applied: false },
-    { commit: 2, crash: "after", applied: false },
-    { commit: 3, crash: "before", applied: false },
-    { commit: 3, crash: "after", applied: true },
-  ])("resumes a real guarded promotion that stops $crash commit $commit", async ({ commit, crash, applied }) => {
+    { release: "this", commit: 1, crash: "after", applied: false },
+    { release: "this", commit: 2, crash: "before", applied: false },
+    { release: "this", commit: 2, crash: "after", applied: true },
+    { release: "an earlier", commit: 2, crash: "after", applied: false },
+    { release: "an earlier", commit: 3, crash: "before", applied: false },
+    { release: "an earlier", commit: 3, crash: "after", applied: true },
+  ])("resumes a promotion of $release release that stops $crash commit $commit", async (stopsAt) => {
+    const { release, commit, crash, applied } = stopsAt;
+    const promotions = release === "this" ? services.sourceObservations : earlierSourceObservations(pool, services);
     const retained = await retainedPlan("crash-A");
     const planned = contentOf(decidedBatches(retained.plan.commands).flat());
     expect(retained.plan.commands).toHaveLength(15);
     const stop = stopPromotion(crash, commit);
     try {
-      await expect(
-        services.sourceObservations.promoteObservation({ observationId: "crash-A", context }),
-      ).rejects.toThrow("synthetic-promotion-crash");
+      await expect(promotions.promoteObservation({ observationId: "crash-A", context })).rejects.toThrow(
+        "synthetic-promotion-crash",
+      );
     } finally {
       stop.restore();
     }
@@ -269,12 +274,14 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       );
     }
 
-    /** Promotes with the other names and stops after a commit: 2 binds the plan, 3 writes the Item. */
+    /** An earlier release promotes with the other names and stops after a commit: 2 binds the plan, 3 writes the Item. */
     async function stoppedWithOtherNames(commit: number) {
       const namesOfNow = otherNames();
       const stop = stopPromotion("after", commit);
       files.clear();
-      await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+      await expect(
+        earlierSourceObservations(pool, services, storage).promoteObservation({ observationId: id, context }),
+      ).rejects.toThrow("synthetic-promotion-crash");
       stop.restore();
       namesOfNow();
       expect(stop.commits()).toBe(commit);
@@ -655,7 +662,9 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       const baseline = (await itemHistory(targetId)).length;
       await recordCard("second", { sourceImageUrls: [] });
       const stop = stopPromotion("after", 2);
-      await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+      await expect(
+        earlierSourceObservations(pool, services, storage).promoteObservation({ observationId: id, context }),
+      ).rejects.toThrow("synthetic-promotion-crash");
       stop.restore();
       const session = await acquire(targetId, [{ level: "member", observationId: id }]);
       const { batches } = [...session.evidence.bindings.values()].find((binding) => binding?.execution)!.execution!;
