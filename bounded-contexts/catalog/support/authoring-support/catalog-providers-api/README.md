@@ -405,6 +405,8 @@ These answers differ from those of the TypeScript API:
 19. A refresh that fails for what the database, a stored profile or an answer that is no list says is told in fixed
     sentences. The TypeScript API tells the error itself.
 20. `HEAD` of a quote is answered as `GET` is. The TypeScript API holds it to the origin of the page, as a change.
+21. `chase_sets_catalog_integration_option_queries_total` does not count what a refresh that is asked for here asks a
+    provider. The schedule tells how each ended.
 
 ## Proof
 

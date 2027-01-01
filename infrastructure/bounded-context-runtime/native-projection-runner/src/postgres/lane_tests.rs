@@ -241,6 +241,17 @@ fn a_claim_is_left_as_its_work_stopped() {
 }
 
 #[test]
+fn a_lane_is_told_what_became_of_a_claim_it_left() {
+    assert_eq!(Step::Park.outcome(), None);
+    assert_eq!(Step::HandOff.outcome(), Some(Outcome::Released));
+    assert_eq!(Step::Release.outcome(), Some(Outcome::Released));
+    assert_eq!(Step::Fail(None).outcome(), Some(Outcome::Failed));
+    let told = [UnitState::Completed, UnitState::Skipped, UnitState::Failed];
+    let told = told.map(|state| Outcome::from(state).as_str());
+    assert_eq!(told, ["completed", "skipped", "failed"]);
+}
+
+#[test]
 fn a_unit_s_claim_says_how_many_were_lost_before_it() {
     for (token, before) in [
         ("durable-job-claim_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0),

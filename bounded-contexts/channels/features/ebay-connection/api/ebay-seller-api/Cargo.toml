@@ -10,11 +10,18 @@ chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-conte
 chase-sets-channels-api = { path = "../../../connections/api/channels-api" }
 # A seller's credential and their connection's own events.
 chase-sets-channels-ebay = { path = "../ebay-client", features = ["native-postgres"] }
+# What a connection's seller was asked to put right.
+chase-sets-channels-connection-health-runner = { path = "../../../connection-health/api/connection-health-runner", features = ["native-postgres"] }
 # What a seller chose for eBay and lets Chase Sets do there.
 chase-sets-channels-ebay-listing-check-runner = { path = "../listing-check-runner", features = ["native-postgres"] }
+# When a seller's access is renewed.
+chase-sets-channels-ebay-credential-refresh-runner = { path = "../credential-refresh-runner", features = ["native-postgres"] }
 # The list of graded cards the worker made, and whether a card is a draft here.
 chase-sets-channels-ebay-listing-photos-runner = { path = "../../../ebay-listing-photos/api/listing-photos-runner", features = ["native-postgres"] }
 chase-sets-channels-ebay-listing-stock-runner = { path = "../../../ebay-listing-stock/api/listing-stock-runner", features = ["native-postgres"] }
+# What eBay lists that a seller can choose, and what is wrong with a choice.
+chase-sets-channels-ebay-setup-check-runner = { path = "../setup-check-runner", features = ["native-postgres"] }
+chase-sets-channels-ebay-setup-runner = { path = "../../read-model/setup-reconciliation-runner" }
 # When a listing is compared with eBay after a sale.
 chase-sets-channels-ebay-orders-runner = { path = "../../../ebay-orders/api/orders-runner", features = ["native-postgres"] }
 # How a seller is asked about an order.
@@ -30,7 +37,9 @@ chrono = { version = "0.4", default-features = false, features = ["now", "std"] 
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["time"] }
 tracing = "0.1"
+zeroize = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
