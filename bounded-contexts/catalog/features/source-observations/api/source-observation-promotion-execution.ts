@@ -131,7 +131,7 @@ export async function createCatalogDraftFromObservation(input: {
   const picture = pictureToPlan(
     input,
     "create",
-    await preparePromotionPicture({ ...input, findPlanned: plannedPictures(input.targetSession, "create") }),
+    await preparePromotionPicture({ ...input, ...knownPictures(input.targetSession, "create") }),
   );
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
@@ -230,7 +230,7 @@ export async function refreshCatalogItemFromObservation(input: {
       : pictureToPlan(
           input,
           "refresh",
-          await preparePromotionPicture({ ...input, findPlanned: plannedPictures(targetSession, "refresh") }),
+          await preparePromotionPicture({ ...input, ...knownPictures(targetSession, "refresh") }),
         );
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
@@ -669,9 +669,16 @@ function boundPicture(
   return null;
 }
 
-function plannedPictures(session: PromotionTargetSession | undefined, mode: "create" | "refresh") {
-  return (sourceHash: string) =>
-    session ? boundPicture(session, mode, (picture) => picture.sourceHash === sourceHash) : null;
+/** The Item's pictures as its stream has them, because its row can be behind, and those of its unfinished plan. */
+function knownPictures(
+  session: PromotionTargetSession | undefined,
+  mode: "create" | "refresh",
+): Pick<Parameters<typeof storePromotionProductAssetSet>[0], "currentProductAssetSets" | "findPlanned"> {
+  if (!session) return {};
+  return {
+    currentProductAssetSets: session.evidence.items.get(session.targetId)?.productAssetSets,
+    findPlanned: (sourceHash) => boundPicture(session, mode, (picture) => picture.sourceHash === sourceHash),
+  };
 }
 
 /** An Item's own picture with its sizes made again from its stored source. No provider is asked. */

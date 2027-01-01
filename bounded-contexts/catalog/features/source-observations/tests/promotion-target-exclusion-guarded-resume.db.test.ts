@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
@@ -18,6 +19,8 @@ import {
 import { loadCatalogItemPromotionProfile } from "../api/source-observation-promotion-execution";
 import { guardPromotionMaterial } from "../api/promotion/promotion-material-guards";
 import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
+import { sourceObservationStreamId } from "../api/source-observation-stream-identity";
+import { magicObservation } from "./magic-provider-role-fixture";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
 import tcgdexCard from "../api/__fixtures__/tcgdex/normal.json";
@@ -405,6 +408,88 @@ describeDb("promotion target exclusion through real Catalog services", () => {
         expect(await pictures()).toEqual([expect.not.arrayContaining(stored), stored]);
         await expectPromoted();
       });
+    });
+  });
+
+  describe("a repeated promotion before the Item's row has caught up", () => {
+    const { files, storage, serve } = usePromotionPictures();
+    const own = magicObservation("scryfall-card-print");
+    const promoteCard = () =>
+      createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations.promoteObservation({
+        observationId: own.observationId,
+        context,
+      });
+    const projectObservations = () =>
+      drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+
+    async function firstPromotion() {
+      const normalized = {
+        ...own.normalized,
+        imageUrls: ["https://cards.scryfall.io/normal/front/0/0/0000579f-7b35-4ed3-b44c-db2a538066fe.jpg"],
+      } as typeof own.normalized;
+      await services.sourceObservations.commandHandler({
+        streamId: sourceObservationStreamId(own.observationId),
+        command: { type: "RecordSourceObservation", ...own, normalized },
+        context,
+      });
+      await projectObservations();
+      const { catalogItemId } = await promoteCard();
+      await projectObservations();
+      return catalogItemId!;
+    }
+
+    async function shownPicture(catalogItemId: string) {
+      const last = (await itemHistory(catalogItemId)).findLast(
+        ({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set",
+      );
+      const [picture] = (last!.payload as { productAssetSets: ProductAssetSet[] }).productAssetSets;
+      return picture!;
+    }
+
+    async function rowNamesSource(catalogItemId: string, sourceHash: string) {
+      const { rows } = await pool.query<{ sets: string | null }>(
+        "SELECT product_asset_sets::text AS sets FROM catalog_items WHERE catalog_item_id = $1",
+        [catalogItemId],
+      );
+      return rows.some(({ sets }) => sets?.includes(sourceHash));
+    }
+
+    it("keeps a picture whose source a later release stored as it was received", async () => {
+      await serve("#884422");
+      const catalogItemId = await firstPromotion();
+      const received = new Uint8Array(await (await fetch("https://synthetic.invalid")).arrayBuffer());
+      const asReceived = {
+        ...(await shownPicture(catalogItemId)),
+        sourceHash: createHash("sha256").update(received).digest("hex"),
+      };
+      await services.items.commandHandler({
+        streamId: `catalog.item-${catalogItemId}`,
+        command: { type: "SetCatalogItemProductAssetSets", productAssetSets: [asReceived] },
+        context,
+      });
+      expect(await rowNamesSource(catalogItemId, asReceived.sourceHash)).toBe(false);
+
+      files.clear();
+      await expect(promoteCard()).resolves.toMatchObject({ catalogItemId });
+
+      expect([...files]).toEqual([]);
+      expect(await shownPicture(catalogItemId)).toEqual(asReceived);
+    });
+
+    it("keeps a picture whose source was encoded", async () => {
+      await serve("#884422");
+      const catalogItemId = await firstPromotion();
+      await serve("#224488");
+      await promoteCard();
+      await projectObservations();
+      const second = await shownPicture(catalogItemId);
+      expect(await rowNamesSource(catalogItemId, second.sourceHash)).toBe(false);
+
+      files.clear();
+      await expect(promoteCard()).resolves.toMatchObject({ catalogItemId });
+
+      expect([...files]).toEqual([]);
+      expect(await shownPicture(catalogItemId)).toEqual(second);
     });
   });
 
