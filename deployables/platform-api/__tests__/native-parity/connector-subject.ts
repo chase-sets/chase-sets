@@ -51,6 +51,11 @@ export const connector: Subject = {
         channels_seller_availability_facts, channels_inventory_item_facts, channels_inventory_hold_facts,
         channels_catalog_item_category_facts, channels_external_catalog_item_reference_facts,
         channels_external_product_reference_facts`,
+      // What it uploads, whose listings nobody changes while it begins or is put on sale, and what keeps a quantity low.
+      "INSERT, UPDATE ON channel_sync_runs",
+      "INSERT ON channel_sync_run_rows",
+      "UPDATE ON channels_channel_listing_links",
+      "SELECT ON channel_order_attention",
       "SELECT (binding_id, account_id, current_connection_id) ON channels_ebay_seller_bindings",
       "SELECT (connection_id, account_id, setup_generation) ON channels_ebay_seller_setup",
       "SELECT (binding_id, connection_id, account_id, state) ON channels_ebay_listing_checks",

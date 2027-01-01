@@ -330,9 +330,24 @@ What the extension relies on, and so what a change here must keep:
     listings of a report. It is forgotten where the seller signed in again while the extension had them.
 25. An export ends with any report of it. An order that was not tried waits again behind the others, and any other end
     is told to Fulfillment by `channels.tracking-writeback.reported`.
-26. A report that begins, moves or ends a run, and one about an order pull, goes on as it came. So does one for a
-    reservation that holds either, one about an export or an order that is not stored as it was made, one with a time
-    that not every year has, and one that point 21 would hand on.
+26. By the same route an extension says what it is about to upload, with how TCGplayer shows each listing and the digest
+    of it all, before it writes any of it. What is wanted of each listing is read here, and only where the file is
+    that, and every listing is still taken and linked as it was, a run is made that waits for its end. The same words
+    again change nothing. A connection has one such run at a time. Where the extension is signed in as another seller,
+    or the file says something else, it is 400 `invalid-input`, and 409 `stale-fence` where something has changed
+    since.
+27. A quantity does not go up while a sale may be missing: while sales of the connection are not read, or an order of
+    that SKU is not recorded yet. Then nothing is begun, what TCGplayer shows is kept for the next claim, and the
+    answer is 400 `invalid-input`.
+28. What was uploaded is put on sale once, after the extension asked. It may where it found everything in the Staged
+    inventory, the lease of the run is not over, every listing is still wanted just so, and no quantity has to wait.
+29. A run ends with the report of its listings: as `staged-applied` where all of it was found in the Staged inventory
+    but not put on sale, as `applied` where all of it was found on sale, and as `application-unknown` after any other
+    reading, or without one once its lease is over. What was found has to be of as many listings as the run has, or it
+    is 400 `invalid-input`. The receipt keeps the digest of what was found.
+30. A report about an order pull goes on as it came. So does one for a reservation that holds one, the end of a run that
+    was made of an imported file or has anything of one, one about an export or an order that is not stored as it was
+    made, one with a time that not every year has, and one that point 21 would hand on.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -387,7 +402,9 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    and `UPDATE` on `channel_outbound_reservation_settlements`, `UPDATE` on `channel_live_export_operations` and
    `channel_tracking_writeback_operations`, `DELETE` on `channel_outbound_operations`, and what the
    [runner of wishes](../../../listing-composition/integrations/desired-state-runner/README.md) needs in Channels for
-   `record_outcome`, which tells a listing's link how its change ended.
+   `record_outcome`, which tells a listing's link how its change ended. For an upload it needs `INSERT` and `UPDATE`
+   on `channel_sync_runs`, `INSERT` on `channel_sync_run_rows`, `UPDATE` on `channels_channel_listing_links`, which
+   are only locked, and `SELECT` on `channel_order_attention`.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for
