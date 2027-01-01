@@ -12,6 +12,7 @@ import {
   decideCatalogItem,
   evolveCatalogItem,
   initialCatalogItemState,
+  type CatalogItemCommand,
   type CatalogItemEvent,
 } from "../../catalog-items/domain/domain";
 import type { TcgplayerSealedProductObservationResult } from "../../operator-session/api/sealed-product-observations";
@@ -149,7 +150,7 @@ export async function linkTcgplayerCardProducts(
     codec: createPassthroughDomainEventCodec<CatalogItemEvent>(),
     initialState: () => initialCatalogItemState,
     evolve: evolveCatalogItem,
-    decide: (state, command) => {
+    decide: (state, command: CatalogItemCommand) => {
       // The read model these matches come from may not show a product the Item was given since.
       if (command.type === "LinkExternalCatalogItemReference" && hasAnotherProduct(state, command.externalKey))
         throw new CatalogDomainError("The Catalog Item has another TCGplayer product.");
