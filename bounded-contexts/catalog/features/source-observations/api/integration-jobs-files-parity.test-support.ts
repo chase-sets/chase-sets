@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
-import type { World } from "./integration-jobs-native-runner-parity.test-support";
+import { cutShort, type World } from "./integration-jobs-native-runner-parity.test-support";
 import type { Bench } from "./integration-jobs-tcgdex-parity.test-support";
 
 const CARDS = "mtgjson:mtg:single-card:reference-data";
@@ -87,11 +87,11 @@ export async function setsInOneFile(bench: Bench) {
     "not-found": {},
     busy: { [TSP]: { status: 429, body: "{}" } },
     "hung-up": { [TSP]: { hangsUp: true } },
-    "cut-short": { [TSP]: { body: '{"data":{}', cutShort: true } },
+    "cut-short": { [TSP]: cutShort('{"data":{}') },
     marked: { [TSP]: { body: "\ufeff" + JSON.stringify({ data: { ...about, cards: [card("1")] } }) } },
     empty: { [TSP]: { body: "{}" } },
-    "no-data": { [TSP]: { body: '{"meta":{},"data":""}' } },
-    "a-list": { [TSP]: { body: '{"data":[{"cards":[1]}]}' } },
+    "no-data": { [TSP]: { body: JSON.stringify({ meta: {}, data: "" }) } },
+    "a-list": { [TSP]: { body: JSON.stringify({ data: [{ cards: [1] }] }) } },
     "no-cards": file([]),
     "null-cards": file(null),
     nameless: file([card("1"), card("2", { name: null }), card("3")]),

@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
-import type { World } from "./integration-jobs-native-runner-parity.test-support";
+import { cutShort, type World } from "./integration-jobs-native-runner-parity.test-support";
 import type { Bench } from "./integration-jobs-tcgdex-parity.test-support";
 
 const CAST = "https://api.lorcast.com/v0/sets/";
@@ -89,7 +89,7 @@ export async function setsOfLorcana(bench: Bench) {
     "not-found": {},
     busy: { [CARDS]: { status: 429, body: "{}" } },
     "hung-up": { [CARDS]: { hangsUp: true } },
-    "cut-short": { [CARDS]: { body: "[{", cutShort: true } },
+    "cut-short": { [CARDS]: cutShort("[{") },
     empty: { [CARDS]: answer([]) },
     idless: { [CARDS]: answer([cast("1"), cast("2", { id: " " }), cast("3")]) },
     nameless: { [CARDS]: answer([cast("1"), cast("2", { name: null })]) },
@@ -166,7 +166,7 @@ export async function setsOfLorcana(bench: Bench) {
     "not-found": {},
     busy: { [SET_FILE]: { status: 503, body: "{}" } },
     "hung-up": { [SET_FILE]: { hangsUp: true } },
-    "cut-short": { [SET_FILE]: { body: '{"cards":[', cutShort: true } },
+    "cut-short": { [SET_FILE]: cutShort('{"cards":[') },
     nameless: { [SET_FILE]: answer(file([filed(1)], { name: " " })) },
     "card-idless": { [SET_FILE]: answer(file([filed(1), filed(2, { id: null }), filed(3)])) },
     "card-nameless": { [SET_FILE]: answer(file([filed(1), filed(2, { fullName: " " })])) },

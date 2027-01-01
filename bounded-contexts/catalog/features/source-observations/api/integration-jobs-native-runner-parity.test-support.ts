@@ -209,6 +209,8 @@ export type Reply = Readonly<{
   before?: readonly Reply[];
 }>;
 export type World = Readonly<Record<string, Reply>>;
+/** An answer that ends before its stated length. */
+export const cutShort = (body: string): Reply => ({ body, cutShort: true });
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Stands in for every provider on this machine, at `<base>/host/path` for `https://host/path`. */

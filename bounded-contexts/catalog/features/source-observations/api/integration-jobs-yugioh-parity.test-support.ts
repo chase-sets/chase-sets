@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
-import type { World } from "./integration-jobs-native-runner-parity.test-support";
+import { cutShort, type World } from "./integration-jobs-native-runner-parity.test-support";
 import type { Bench } from "./integration-jobs-tcgdex-parity.test-support";
 
 const CARDS = "ygoprodeck:yugioh:single-card:reference-data";
@@ -139,7 +139,7 @@ export async function setsOfYugioh(bench: Bench) {
     "not-found": {},
     busy: { [DECK_CARDS]: { status: 429, body: "{}" } },
     "hung-up": { [DECK_CARDS]: { hangsUp: true } },
-    "cut-short": { [DECK_CARDS]: { body: '{"data":[', cutShort: true } },
+    "cut-short": { [DECK_CARDS]: cutShort('{"data":[') },
     told: { [DECK_CARDS]: complaint("No card matching your query was found in the database.") },
     "told-later": {
       [DECK_CARDS]: answer({ data: [card(1, [print("1")])], meta: { next_page: second } }),
@@ -201,7 +201,7 @@ export async function setsOfYugioh(bench: Bench) {
     "not-found": {},
     busy: { [SET_FILE]: { status: 503, body: "{}" } },
     "hung-up": { [SET_FILE]: { hangsUp: true } },
-    "cut-short": { [SET_FILE]: { body: '{"id":"', cutShort: true } },
+    "cut-short": { [SET_FILE]: cutShort('{"id":"') },
     "another-id": { [SET_FILE]: answer(file("another")) },
     "number-id": { [SET_FILE]: answer(file(ID, { id: 7 })) },
     "null-id": { [SET_FILE]: answer(file(ID, { id: null })) },
