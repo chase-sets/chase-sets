@@ -520,6 +520,8 @@ export type WalletLedgerEntryAvailableEvent = DomainEvent<
     ledgerEntryId: LedgerEntryId;
     amount: string;
     availableAt: string;
+    /** Present when a pending debit cleared: it takes its amount from available balance. Absent for a credit. */
+    direction?: "debit";
   }>
 >;
 
@@ -1013,29 +1015,54 @@ function hasLedgerEntry(entries: readonly WalletLedgerEntry[], ledgerEntryId: Le
   return entries.some((entry) => entry.ledgerEntryId === ledgerEntryId);
 }
 
+const isSaleCredit = (entry: WalletLedgerEntry) =>
+  entry.direction === "credit" && (entry.kind === "sale" || entry.kind === "rebate");
+
+const isRefundDebit = (entry: WalletLedgerEntry) => entry.direction === "debit" && entry.kind === "refund";
+
+/** One payment's sale to this account: what the order brought in and what was refunded of it. */
+function entriesOfSale(state: WalletState, { orderId, paymentId }: Pick<WalletLedgerEntry, "orderId" | "paymentId">) {
+  const entries =
+    orderId && paymentId
+      ? state.entries.filter((entry) => entry.orderId === orderId && entry.paymentId === paymentId)
+      : [];
+  const credits = entries.filter(isSaleCredit);
+  const refunds = entries.filter(isRefundDebit);
+  const isPending = (entry: WalletLedgerEntry) => entry.fundsStatus === "pending";
+  return { credits, refunds, pending: [...credits.filter(isPending), ...refunds.filter(isPending)] };
+}
+
+/** Clears pending entries: a credit adds to available balance, and a debit takes from it. */
+function clearedEntryEvents(
+  accountId: AccountId,
+  entries: readonly WalletLedgerEntry[],
+  availableAt: string,
+): WalletEvent[] {
+  return entries.map(({ ledgerEntryId, amount, direction }) => ({
+    type: "settlement.wallet.ledger-entry-available-recorded",
+    data: { accountId, ledgerEntryId, amount, availableAt, ...(direction === "debit" ? { direction } : {}) },
+  }));
+}
+
 /**
- * The still pending credits of the sale that this refund debit completes the refund of: its order's refund debits,
- * this one included, reach the order's sale and rebate credits. `listPendingCreditEntriesMaturedBy` applies the same
- * rule to refunds posted before the wallet did.
+ * What is still pending of the sale that this refund debit completes the refund of: its order's refund debits, this
+ * one included, reach the order's sale and rebate credits. `listPendingCreditEntriesMaturedBy` applies the same rule
+ * to refunds posted before the wallet did.
  */
-function pendingCreditsRefundedInFull(state: WalletState, command: PostLedgerEntryCommand): WalletLedgerEntry[] {
-  const { orderId, paymentId } = command;
+function pendingEntriesRefundedInFull(state: WalletState, command: PostLedgerEntryCommand): WalletLedgerEntry[] {
+  const { orderId = null, paymentId = null } = command;
   if (command.kind !== "refund" || command.direction !== "debit" || command.fundsStatus !== "available") return [];
   if (!orderId || !paymentId) return [];
-  const ofSale = state.entries.filter((entry) => entry.orderId === orderId && entry.paymentId === paymentId);
-  const credits = ofSale.filter(
-    (entry) => entry.direction === "credit" && (entry.kind === "sale" || entry.kind === "rebate"),
-  );
-  const refunds = ofSale.filter((entry) => entry.direction === "debit" && entry.kind === "refund");
+  const { credits, refunds, pending } = entriesOfSale(state, { orderId, paymentId });
   const total = (entries: readonly WalletLedgerEntry[]) =>
     entries.reduce((sum, entry) => addMoney(sum, entry.amount), "0.00");
   const refunded = addMoney(total(refunds), normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }));
-  return compareMoney(refunded, total(credits)) >= 0 ? credits.filter((entry) => entry.fundsStatus === "pending") : [];
+  return compareMoney(refunded, total(credits)) >= 0 ? pending : [];
 }
 
 /**
  * Pays a full refund from its own sale's pending money first, so the seller's other money never covers it meanwhile.
- * Only the balance after the whole posting decides the wallet's standing: freeing the credits must not end a debt, or
+ * Only the balance after the whole posting decides the wallet's standing: freeing that money must not end a debt, or
  * start its grace period again, when nothing was paid.
  */
 function decideFullRefundPosting(
@@ -1044,14 +1071,8 @@ function decideFullRefundPosting(
   refunded: readonly WalletLedgerEntry[],
 ): WalletEvent[] {
   assert(state.accountId !== null, "Wallet must be opened first.");
-  const { accountId } = state;
   const availableAt = ensureIsoTimestamp(command.postedAt, "Ledger entry posting must record a timestamp.");
-  const freed = refunded.map(
-    ({ ledgerEntryId, amount }): WalletEvent => ({
-      type: "settlement.wallet.ledger-entry-available-recorded",
-      data: { accountId, ledgerEntryId, amount, availableAt },
-    }),
-  );
+  const freed = clearedEntryEvents(state.accountId, refunded, availableAt);
   return [...freed, ...decideLedgerEntryPosting(freed.reduce(evolveWallet, state), command, null)];
 }
 
@@ -1210,7 +1231,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
     }
     case "PostLedgerEntry": {
       const freshSpend: PrepaidSpendSource = { reserved: [], holdId: null, fresh: true };
-      const refunded = pendingCreditsRefundedInFull(state, command);
+      const refunded = pendingEntriesRefundedInFull(state, command);
       if (refunded.length > 0) return decideFullRefundPosting(state, command, refunded);
       if (command.spendHoldId === undefined) {
         return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? freshSpend : null);
@@ -1243,20 +1264,14 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       assert(entry.direction === "credit", "Only pending credit entries can become available.");
 
       const availableAt = ensureIsoTimestamp(command.availableAt, "Ledger entry availability must record a timestamp.");
-      const nextAvailableBalanceAmount = addMoney(state.availableBalanceAmount, entry.amount);
+      // A sale with refunds that are pending against it clears as a whole. Otherwise its full proceeds could be paid
+      // out before the refunds are taken from them.
+      const { pending } = entriesOfSale(state, entry);
+      const clearsWithRefunds = isSaleCredit(entry) && pending.some(isRefundDebit);
+      const cleared = clearedEntryEvents(state.accountId, clearsWithRefunds ? pending : [entry], availableAt);
+      const { availableBalanceAmount } = cleared.reduce(evolveWallet, state);
 
-      return [
-        {
-          type: "settlement.wallet.ledger-entry-available-recorded",
-          data: {
-            accountId: state.accountId,
-            ledgerEntryId: entry.ledgerEntryId,
-            amount: entry.amount,
-            availableAt,
-          },
-        },
-        ...negativeBalanceTransitionEvents(state, nextAvailableBalanceAmount, availableAt),
-      ];
+      return [...cleared, ...negativeBalanceTransitionEvents(state, availableBalanceAmount, availableAt)];
     }
     case "EvaluateNegativeBalanceCollections": {
       assert(state.accountId !== null, "Wallet must be opened first.");
@@ -2059,11 +2074,13 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         updatedAt: event.data.postedAt,
       };
     }
-    case "settlement.wallet.ledger-entry-available-recorded":
+    case "settlement.wallet.ledger-entry-available-recorded": {
+      const [leavesPending, entersAvailable] =
+        event.data.direction === "debit" ? [addMoney, subtractMoney] : [subtractMoney, addMoney];
       return {
         ...state,
-        pendingBalanceAmount: addMoney(state.pendingBalanceAmount, `-${event.data.amount}`),
-        availableBalanceAmount: addMoney(state.availableBalanceAmount, event.data.amount),
+        pendingBalanceAmount: leavesPending(state.pendingBalanceAmount, event.data.amount),
+        availableBalanceAmount: entersAvailable(state.availableBalanceAmount, event.data.amount),
         entries: state.entries.map((entry) =>
           entry.ledgerEntryId === event.data.ledgerEntryId
             ? {
@@ -2075,6 +2092,7 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         ),
         updatedAt: event.data.availableAt,
       };
+    }
     case "settlement.wallet.negative-balance-entered":
       return {
         ...state,
