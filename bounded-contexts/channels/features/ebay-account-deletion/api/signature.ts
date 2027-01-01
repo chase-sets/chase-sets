@@ -151,7 +151,7 @@ export function createEbayDeletionKeyAuthority(
   const keys = new Map<string, EbayNotificationKey & { expiresAt: number }>();
   /** Until when eBay is not asked again about a name it did not know. */
   const refused = new Map<string, number>();
-  /** New names share one limit. Each known name has its own, so new names never hold it up. */
+  /** New names share one limit. Each known name has its own, so new names never use it up. */
   const questions = createInMemoryRateLimiter({ max: questionsPerMinute, windowMs: 60_000, now });
   const flights = new Map<string, Promise<EbayNotificationKey>>();
   const host = config?.environment === "production" ? "https://api.ebay.com" : "https://api.sandbox.ebay.com";
