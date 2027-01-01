@@ -1872,6 +1872,7 @@ name = "chase-sets-platform-control-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-catalog-providers-api",
  "chase-sets-event-store",
  "chase-sets-platform-operations-api",
  "chase-sets-projection-runner",
