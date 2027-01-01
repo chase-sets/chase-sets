@@ -137,10 +137,11 @@ a short `status` beside it.
 
 1. Below `/api/marketplace/support-requests`: who looked at the photos of a case, `/ops/{id}/attachments/access-audit`.
 2. `POST /api/platform/policy-console/{policyKey}/revisions` for a policy this host cannot judge, and all of the
-   console where `policy-console` is not named, and `/provider-connections`. The host also relays
+   console where `policy-console` is not named. The host also relays
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`, `/insights/ops/series`
    and `/insights/offer-economics/summary` unless `platform-control` is on, which answers them
-   (`features/projection-operations/api/platform-control-api`).
+   (`features/projection-operations/api/platform-control-api`), and `/provider-connections` unless `catalog-providers`
+   is on beside it.
 3. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
 4. The three routes of photos where this host has no bucket, and the two that take some where it has no program to
    draw them with (`photos_left`), or too little room. [Photos of a case](#photos-of-a-case) says more.

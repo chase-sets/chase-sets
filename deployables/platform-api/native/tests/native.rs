@@ -243,6 +243,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "NATIVE_LISTING_PICTURE_MAKER" | "NATIVE_LISTING_PICTURE_LIBRARY" => {
             Some(std::env::temp_dir().to_str().unwrap().to_owned())
         }
+        "NATIVE_SCRYDEX_CREDENTIALS" => Some("missing".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),

@@ -1430,17 +1430,15 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 2] = [
-    "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
-    "/api/platform/provider-connections",
-];
+const LEFT: [&str; 1] = ["/api/marketplace/support-requests/ops/{id}/attachments/access-audit"];
 
 /// The reads over several contexts, which the mount `platform-control` answers.
-const ELSEWHERE: [&str; 5] = [
+const ELSEWHERE: [&str; 6] = [
     "/api/platform/insights/offer-economics/summary",
     "/api/platform/insights/ops/series",
     "/api/platform/insights/ops/summary",
     "/api/platform/operations-attention",
+    "/api/platform/provider-connections",
     "/api/platform/support-reference-lookup/{reference}",
 ];
 
