@@ -32,11 +32,7 @@ fn columns(changed: &[(&str, Option<&str>)]) -> Map<String, Value> {
 
 /// The staged header, its hash and the rows as they are stored.
 fn staged(rows: &[Given<'_>], location: Option<&str>) -> Result<(String, Value), String> {
-    let columns: Vec<_> = rows
-        .iter()
-        .map(|(_, changed, ..)| columns(changed))
-        .collect();
-    let listings: Vec<_> = rows.iter().zip(&columns).map(listing).collect();
+    let listings: Vec<_> = rows.iter().map(listing).collect();
     let export = Export {
         account: "acc_1",
         connection: "chc_1",
@@ -44,7 +40,8 @@ fn staged(rows: &[Given<'_>], location: Option<&str>) -> Result<(String, Value),
         sequence: 1,
         captured_at: "2026-12-01T10:00:00Z",
         content: &"ab".repeat(32),
-        rows: &listings,
+        count: listings.len(),
+        row: &|at| listings.get(at).cloned(),
     };
     let staged = export.staged(location)?;
     let kept = listings.iter().enumerate().map(|(at, listing)| {
@@ -56,14 +53,12 @@ fn staged(rows: &[Given<'_>], location: Option<&str>) -> Result<(String, Value),
     Ok((staged.hash, kept.collect()))
 }
 
-fn listing<'a>(
-    ((number, _, delta, price), columns): (&'a Given<'a>, &'a Map<String, Value>),
-) -> Listing<'a> {
+fn listing((number, changed, delta, price): &Given<'_>) -> Listing {
     Listing {
         number: *number,
-        columns,
+        columns: columns(changed),
         delta: *delta,
-        price,
+        price: (*price).to_owned(),
     }
 }
 
@@ -84,7 +79,8 @@ fn an_export_always_names_the_same_batch_job_and_input() {
         sequence: 1,
         captured_at: "",
         content: &"ab".repeat(32),
-        rows: &[],
+        count: 0,
+        row: &|_| None,
     };
     let identity = Identity {
         batch: "imb_9da2d5d63efd0a36aa4d32a4".into(),
