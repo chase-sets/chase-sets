@@ -133,10 +133,11 @@ a short `status` beside it.
 
 1. Below `/api/marketplace/support-requests`: what was attached, and who looked at it.
 2. `POST /api/platform/policy-console/{policyKey}/revisions` for a policy this host cannot judge, and all of the
-   console where `policy-console` is not named, and `/provider-connections`. The host also relays
+   console where `policy-console` is not named. The host also relays
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`, `/insights/ops/series`
    and `/insights/offer-economics/summary` unless `platform-control` is on, which answers them
-   (`features/projection-operations/api/platform-control-api`).
+   (`features/projection-operations/api/platform-control-api`), and `/provider-connections` unless `catalog-providers`
+   is on beside it.
 3. The other `POST`s: to attach files to a support request.
 4. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
    The TypeScript API has the store of the files, and records who asked for them. Until this host has both, these

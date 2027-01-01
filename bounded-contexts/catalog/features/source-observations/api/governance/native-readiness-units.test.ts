@@ -34,8 +34,11 @@ const versionInForce = {
   profile: { connector: { kind: "{connectorKind}" } },
 } as unknown as CatalogProviderIntegrationProfileVersionRecord;
 
-/** Every provider in the order of the runtime. Only Scrydex would send anything, and `status` answers it. */
-function readUnits(status: number) {
+/**
+ * Every provider in the order of the runtime. Only Scrydex would send anything, and `status` answers it. Without one
+ * there is no key to ask it with.
+ */
+function readUnits(status: number | null) {
   const answer = {
     data: {
       period_start: "2027-01-01T00:00:00.000Z",
@@ -59,8 +62,11 @@ function readUnits(status: number) {
     createYgoprodeckProviderAdapter(),
     createYgojsonProviderAdapter(),
     createScrydexOnePieceProviderAdapter({
-      credentials: { apiKey: "stand-in", teamId: "stand-in" },
-      fetch: async () => Response.json(answer, { status }),
+      credentials: { apiKey: status === null ? "" : "stand-in", teamId: "stand-in" },
+      fetch: async () => {
+        if (status === null) throw new Error("Scrydex is asked without a key.");
+        return Response.json(answer, { status });
+      },
       now: () => new Date("2027-01-05T10:00:00.000Z"),
     }),
   ]);
@@ -78,16 +84,18 @@ function readUnits(status: number) {
 }
 
 // The native host reads no fixtures and has no adapters. What they tell without asking anybody is in its crate: a line
-// for each unit, with Scrydex as it is after a usage check, and then what it tells of a key it could not use.
+// for each unit, with Scrydex as it is after a usage check, and then what it tells of a key it could not use and of none.
 it("gives the native API what the adapters tell of their units", async () => {
   const { units } = await readUnits(200);
+  const scrydex = async (status: number | null) =>
+    (await readUnits(status)).units.find((unit) => unit.descriptor.providerKey === "scrydex")!;
   const refused = await Promise.all(
-    [401, 403].map(async (status) => {
-      const found = (await readUnits(status)).units.find((unit) => unit.descriptor.providerKey === "scrydex");
-      const { state, importBlocking, diagnosticCode, message } = found!.credentialReadiness[0]!;
+    [401, 403, null].map(async (status) => {
+      const { state, importBlocking, diagnosticCode, message } = (await scrydex(status)).credentialReadiness[0]!;
       return { state, importBlocking, diagnosticCode, message };
     }),
   );
-  const lines = [...units, { refused }].map((line) => JSON.stringify(line).replace(host, "https://provider.example"));
+  const [withoutAKey] = (await scrydex(null)).transportDiagnostics;
+  const lines = [...units, { refused, withoutAKey }].map((line) => JSON.stringify(line).replace(host, "https://provider.example"));
   await expect(`${lines.join("\n")}\n`).toMatchFileSnapshot(path.normalize(file));
 });
