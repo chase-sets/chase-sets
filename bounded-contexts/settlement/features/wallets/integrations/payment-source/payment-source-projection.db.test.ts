@@ -965,7 +965,9 @@ describe("seller capture credit real event store", () => {
     expect(await funds.cleared()).toEqual([]);
     await funds.refund(saleA, "ord_a", "0.01", "55.00");
     await funds.release(soon);
-    expect(await funds.cleared()).toEqual([...creditsOf("pay_a", "ord_a"), ...(await refundsOf("pay_a")).slice(0, 2)].sort());
+    expect(await funds.cleared()).toEqual(
+      [...creditsOf("pay_a", "ord_a"), ...(await refundsOf("pay_a")).slice(0, 2)].sort(),
+    );
     expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
   });
 
