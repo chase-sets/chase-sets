@@ -182,7 +182,7 @@ impl<'v> Facts<'v> {
 
 /// `mergeRepeatedSaleLines`: rows of one product, SKU and price are one line of
 /// their summed quantity, as far as a line can say it.
-pub(crate) fn merged<'v>(lines: &[Line<'v>]) -> Vec<Line<'v>> {
+pub fn merged<'v>(lines: &[Line<'v>]) -> Vec<Line<'v>> {
     let mut merged: Vec<Line<'v>> = Vec::with_capacity(lines.len());
     for line in lines {
         let known = line.product.is_some() && line.sku.is_some();

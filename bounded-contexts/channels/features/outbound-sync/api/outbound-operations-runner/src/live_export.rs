@@ -6,11 +6,14 @@
 //! The incumbent's other scheduler, `scheduleDueOrderPulls`, is not ported: it
 //! writes nothing without an order-pull authority, and no deployment has one.
 use chase_sets_channels_live_export_snapshot_runner::policy::Exports;
+use chase_sets_channels_live_export_snapshot_runner::snapshot::Limits;
 use chase_sets_projection_runner::js;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{Mutex, PoisonError};
 
+/// `liveExportOperationKind`
+pub const KIND: &str = "tcgplayer-live-export";
 /// How many due connections one pass looks at.
 pub const DUE_PER_PASS: usize = 100;
 /// `liveExportHeaderSha256`: the columns the extension must find.
@@ -73,6 +76,10 @@ pub struct Export {
 impl Export {
     /// None for a connection id `assertLiveExportPayload` refuses.
     pub fn of(connection: &str, generation: i64, policy: &Exports) -> Option<Self> {
+        Self::within(connection, generation, policy.limits)
+    }
+
+    fn within(connection: &str, generation: i64, limits: Limits) -> Option<Self> {
         let named = !js::trim(connection).is_empty() && js::length(connection) <= 512;
         named.then_some(())?;
         let identity = sha256(&format!("live-export\0{connection}\0{generation}"));
@@ -85,7 +92,7 @@ impl Export {
             "exportId": export,
             "scheduleGeneration": generation,
             "parserProfile": { "id": "tcgplayer-live-export/v1", "headerSha256": HEADER },
-            "limits": { "maxBytes": policy.limits.bytes, "maxRecords": policy.limits.records },
+            "limits": { "maxBytes": limits.bytes, "maxRecords": limits.records },
             "bounds": {
                 "fetchTimeoutMs": FETCH_MS,
                 "postTimeoutMs": POST_MS,
@@ -101,6 +108,31 @@ impl Export {
             payload,
         })
     }
+}
+
+/// Whether a stored operation is the one that asks for its export (`mapRow`).
+pub fn is_as_asked(row: &Map<String, Value>) -> bool {
+    let text = |name: &str| row.get(name).and_then(Value::as_str);
+    let asked = || {
+        let limit = |name: &str| row.get("payload")?["limits"][name].as_i64();
+        let limits = Limits {
+            bytes: limit("maxBytes")?,
+            records: limit("maxRecords")?,
+        };
+        let generation = match row.get("schedule_generation")? {
+            Value::String(text) => text.parse().ok()?,
+            number => number.as_i64()?,
+        };
+        Export::within(text("connection_id")?, generation, limits)
+    };
+    asked().is_some_and(|asked| {
+        row.get("payload") == Some(&asked.payload)
+            && text("operation_kind") == Some(KIND)
+            && text("operation_id") == Some(asked.operation.as_str())
+            && text("export_id") == Some(asked.export.as_str())
+            && text("payload_digest") == Some(asked.digest.as_str())
+            && row.get("outcome") == Some(&Value::Null)
+    })
 }
 
 pub(crate) fn sha256(text: &str) -> String {

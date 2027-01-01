@@ -26,6 +26,8 @@ export type { ClosedAccountsPort } from "./features/wallets/read-model/closed-ac
 export type { OperatorAccountsPort } from "./features/wallets/api/operator-accounts";
 export { createSettlementChannelLabelFunding } from "./features/wallets/api/channel-label-funding";
 export { createSettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
+export { createSettlementPrepaidHoldingsReader } from "./features/wallets/api/prepaid-spend-wait";
+export type { PrepaidSpendWaitPort } from "./features/wallets/api/prepaid-spend-wait";
 export { createSettlementPrepaidBalanceSwitch } from "./features/wallets/api/prepaid-balance-switch";
 export { applyKeptSettlementWalletFundingFacts } from "./features/wallets/api/prepaid-balance-start";
 export type { SettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
