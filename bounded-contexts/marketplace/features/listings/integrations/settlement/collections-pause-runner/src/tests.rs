@@ -348,6 +348,40 @@ fn an_attempt_the_stream_already_holds_decides_nothing() {
     assert_eq!(decide(&[version]), Ok(None));
 }
 
+/// Added money moves through a wallet as events of its own, which pause nobody, and no amount of the one event that
+/// does is read.
+#[test]
+fn added_money_pauses_nobody() {
+    let source = include_str!("../../../../../../../settlement/features/wallets/domain/domain.ts");
+    let wallet: std::collections::BTreeSet<&str> = source
+        .split('"')
+        .filter(|text| text.starts_with("settlement.wallet."))
+        .collect();
+    let added = wallet
+        .iter()
+        .filter(|kind| kind.contains(".prepaid-"))
+        .count();
+    assert_eq!(added, 8, "{wallet:?}");
+    for kind in wallet.into_iter().chain(["settlement.wallet.not-known.v9"]) {
+        let pauses = kind == COLLECTIONS_OPENED;
+        // The pass steps over a type that is not handled, whatever its payload holds.
+        assert_eq!(EVENT_TYPES.contains(&kind), pauses, "{kind}");
+        let split = json!({
+            "accountId": "acc_seller", "balanceAmount": "-125.00", "amount": "-1.00",
+            "prepaidPortions": [{ "fundingId": "wfp_1", "amount": "12.50" }],
+        });
+        let expected = pauses.then(seller);
+        assert_eq!(command(&fact(kind, split)), Ok(expected), "{kind}");
+    }
+    for amount in [json!("0.00"), json!("125.00"), json!(-1), Value::Null] {
+        let payload = json!({ "accountId": "acc_seller", "balanceAmount": amount });
+        assert_eq!(
+            command(&fact(COLLECTIONS_OPENED, payload)),
+            Ok(Some(seller()))
+        );
+    }
+}
+
 #[test]
 fn another_type_passes_by_and_a_payload_that_is_no_object_stalls() {
     let closed = fact("settlement.wallet.credited", json!([]));

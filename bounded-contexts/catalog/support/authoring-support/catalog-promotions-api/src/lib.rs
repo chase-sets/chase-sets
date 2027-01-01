@@ -5,6 +5,7 @@
 
 mod activation;
 mod admission;
+pub mod agents;
 mod detach;
 mod evidence;
 #[cfg(test)]

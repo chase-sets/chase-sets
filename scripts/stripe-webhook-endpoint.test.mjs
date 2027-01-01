@@ -13,6 +13,7 @@ import {
   replaceStripePaymentsWebhookEndpointVersion,
   runStripePaymentsWebhookEndpointCommand,
   verifyStripePaymentsWebhookEndpoint,
+  verifyStripeWebhookEndpoints,
 } from "./stripe-webhook-endpoint.mjs";
 import { STRIPE_DELIVERABLE_PAYMENT_WEBHOOK_EVENTS } from "./stripe-webhook-events.mjs";
 import registry from "../infrastructure/stripe-config/webhook-events.json" with { type: "json" };
@@ -245,6 +246,206 @@ describe("Stripe shared Payments webhook endpoint", () => {
     expect(output).not.toContain("sk_live_leaked_fixture");
     expect(output).not.toContain("whsec_leaked_fixture");
     expect(output).not.toContain("sk_live_sensitive_fixture");
+  });
+});
+
+describe("Stripe Connect webhook endpoint verification", () => {
+  const connectPath = "/api/settlement/provider/money-movement/webhooks";
+  const input = { environment: "production", stripeApiKey: "sk_live_fixture" };
+  const payments = endpoint({
+    id: "we_payments",
+    url: "https://marketplace.chasesets.com/api/payments/provider/webhooks",
+    livemode: true,
+  });
+  const connect = (overrides = {}) =>
+    endpoint({
+      id: "we_connect",
+      url: `https://chasesets.com${connectPath}`,
+      livemode: true,
+      enabled_events: ["account.updated", "payout.paid", "payout.failed"],
+      ...overrides,
+    });
+  const destination = (overrides = {}) => ({
+    id: "we_connect",
+    event_payload: "snapshot",
+    events_from: ["@accounts"],
+    webhook_endpoint: { url: `https://chasesets.com${connectPath}` },
+    ...overrides,
+  });
+  const stripe = (endpoints, destinations, calls = []) => ({
+    fetch: async (url, init = {}) => {
+      calls.push({ url, init });
+      if (!url.includes("/v2/core/event_destinations")) return response({ data: endpoints, has_more: false });
+      return destinations instanceof Response ? destinations : response({ data: destinations, next_page_url: null });
+    },
+  });
+
+  it.each(["https://chasesets.com", "https://marketplace.chasesets.com"])(
+    "accepts one complete Connect endpoint on %s and only reads",
+    async (host) => {
+      const calls = [];
+      const url = `${host}${connectPath}`;
+      const result = await runStripePaymentsWebhookEndpointCommand(
+        ["verify", "--environment", "production"],
+        { STRIPE_SECRET_KEY: input.stripeApiKey },
+        stripe([payments, connect({ url, secret: "whsec_sensitive_fixture" })], [destination()], calls),
+      );
+      expect(result).toMatchObject({ ok: true, errors: [], connect: { ok: true, accountsApi: "v1" } });
+      expect(result.endpoints.map(({ id }) => id)).toEqual(["we_payments"]);
+      expect(result.connect.endpoints).toEqual([
+        {
+          id: "we_connect",
+          url,
+          status: "enabled",
+          livemode: true,
+          apiVersion: registry.apiVersion,
+          enabledEventCount: 3,
+          missingRequiredEvents: [],
+          listensToConnectedAccounts: "yes",
+        },
+      ]);
+      expect(calls.every(({ init }) => (init.method ?? "GET") === "GET")).toBe(true);
+      expect(JSON.stringify(result)).not.toMatch(/whsec_|sk_live_/);
+    },
+  );
+
+  it("names each missing event and fails although Payments is complete", async () => {
+    const result = await verifyStripeWebhookEndpoints(
+      input,
+      stripe([payments, connect({ enabled_events: ["payout.paid"] })], [destination()]),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.errors).toEqual(["The Connect endpoint is missing required events: account.updated, payout.failed."]);
+  });
+
+  it("reads a subscription to every event as complete", async () => {
+    const result = await verifyStripeWebhookEndpoints(
+      input,
+      stripe([payments, connect({ enabled_events: ["*"] })], [destination()]),
+    );
+    expect(result.connect.endpoints[0].missingRequiredEvents).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it.each([
+    ["disabled", { status: "disabled" }, "The Connect endpoint is not enabled."],
+    ["on an older version", { api_version: "2026-03-25.dahlia" }, "must pin API version"],
+    ["in the other mode", { livemode: false }, "does not match live mode"],
+  ])("fails an endpoint that is %s", async (_name, overrides, message) => {
+    const result = await verifyStripeWebhookEndpoints(input, stripe([payments, connect(overrides)], [destination()]));
+    expect(result.ok).toBe(false);
+    expect(result.errors).toEqual([expect.stringContaining(message)]);
+  });
+
+  it("fails on no Connect endpoint and on two", async () => {
+    const none = await verifyStripeWebhookEndpoints(input, stripe([payments], []));
+    expect(none.errors).toEqual(["Expected exactly one Connect endpoint; found 0."]);
+    const second = connect({ id: "we_second", url: `https://marketplace.chasesets.com${connectPath}` });
+    const two = await verifyStripeWebhookEndpoints(
+      input,
+      stripe([payments, connect(), second], [destination(), destination({ id: "we_second" })]),
+    );
+    expect(two.errors).toEqual(["Expected exactly one Connect endpoint; found 2."]);
+  });
+
+  it("fails an endpoint that only hears our own account", async () => {
+    const result = await verifyStripeWebhookEndpoints(
+      input,
+      stripe([payments, connect()], [destination({ events_from: ["@self"] })]),
+    );
+    expect(result.connect.endpoints[0].listensToConnectedAccounts).toBe("no");
+    expect(result.errors).toEqual(["The Connect endpoint does not receive events from connected accounts."]);
+  });
+
+  it("matches by address when the destination has another id", async () => {
+    const result = await verifyStripeWebhookEndpoints(
+      input,
+      stripe([payments, connect()], [destination({ id: "ed_other" })]),
+    );
+    expect(result.connect.endpoints[0].listensToConnectedAccounts).toBe("yes");
+  });
+
+  it.each([
+    ["nothing matches", []],
+    ["only a thin destination matches", [destination({ event_payload: "thin" })]],
+    ["the destination does not say what it sends", [destination({ event_payload: undefined })]],
+    ["the field is missing", [destination({ events_from: undefined })]],
+    [
+      "two destinations at the address disagree",
+      [destination({ id: "ed_1" }), destination({ id: "ed_2", events_from: ["@self"] })],
+    ],
+  ])("answers unknown and fails when %s", async (_name, destinations) => {
+    const result = await verifyStripeWebhookEndpoints(input, stripe([payments, connect()], destinations));
+    expect(result.connect.endpoints[0].listensToConnectedAccounts).toBe("unknown");
+    expect(result.errors).toEqual([expect.stringContaining("no clear match")]);
+  });
+
+  it("still reports the endpoints, without secrets, when the destinations cannot be read", async () => {
+    const refused = response({ error: "sk_live_leaked_fixture may not read this" }, 403);
+    const result = await verifyStripeWebhookEndpoints(input, stripe([payments, connect()], refused));
+    expect(result.connect.endpoints[0]).toMatchObject({
+      missingRequiredEvents: [],
+      listensToConnectedAccounts: "unknown",
+    });
+    expect(result.errors).toEqual([expect.stringContaining("Stripe answered 403")]);
+    expect(JSON.stringify(result)).not.toContain("sk_live_leaked_fixture");
+  });
+
+  const key = "sk_live_leaked_fixture";
+  it.each([
+    ["the request fails", () => Promise.reject(new Error(`cannot fetch https://${key}@stripe.test`))],
+    ["the answer is not JSON", () => new Response(`${key} is not JSON`)],
+    ["the answer is empty", () => new Response("")],
+    ["the answer has no list", () => response({})],
+    ["the list does not say whether it goes on", () => response({ data: [destination()] })],
+  ])("answers unknown, in fixed words, when %s on any page", async (_name, broken) => {
+    for (const brokenPage of [1, 2]) {
+      const result = await verifyStripeWebhookEndpoints(input, {
+        fetch: async (url) => {
+          if (url.includes("/v1/")) return response({ data: [payments, connect()], has_more: false });
+          if (brokenPage === 1 || url.includes("page=2")) return broken();
+          return response({ data: [destination()], next_page_url: "/v2/core/event_destinations?page=2" });
+        },
+      });
+      expect(result.connect.endpoints[0].listensToConnectedAccounts).toBe("unknown");
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain(key);
+    }
+  });
+
+  it("does not quote an endpoint list that is not JSON", async () => {
+    const fetch = async () => new Response("whsec_leaked_fixture");
+    await expect(verifyStripeWebhookEndpoints(input, { fetch })).rejects.toThrow(
+      /^GET \/v1\/webhook_endpoints did not answer with JSON\.$/,
+    );
+  });
+
+  it("follows pages of the same list and never sends the key to another address", async () => {
+    const calls = [];
+    const paged = (next) => ({
+      fetch: async (url, init) => {
+        calls.push(url);
+        if (url.includes("/v1/")) return response({ data: [payments, connect()], has_more: false });
+        expect(init.redirect).toBe("error");
+        return url.includes("page=2")
+          ? response({ data: [destination()], next_page_url: null })
+          : response({ data: [], next_page_url: next });
+      },
+    });
+    const followed = await verifyStripeWebhookEndpoints(input, paged("/v2/core/event_destinations?page=2"));
+    expect(followed.ok).toBe(true);
+    for (const next of [
+      "https://elsewhere.test/v2/core/event_destinations?page=2",
+      `https://${key}@api.stripe.com/v2/core/event_destinations?page=2`,
+      `/v2/core/${key}?page=2`,
+      "https://[",
+    ]) {
+      calls.length = 0;
+      const result = await verifyStripeWebhookEndpoints(input, paged(next));
+      expect(result.connect.endpoints[0].listensToConnectedAccounts).toBe("unknown");
+      expect(calls).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain(key);
+    }
   });
 });
 

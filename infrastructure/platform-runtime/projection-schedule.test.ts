@@ -98,6 +98,7 @@ describe("the schedule", () => {
     hold: SchedulePort["hold"] = async () => () => {},
     attest: SchedulePort["attest"] = async () => LINE,
     turns?: "small" | "any",
+    wakes?: "told",
   ) {
     vi.useFakeTimers({ now: 0 });
     const connections: {
@@ -122,7 +123,12 @@ describe("the schedule", () => {
           end,
           told,
         });
-        return { ended, stop: () => void told.push("stop"), kill: () => (told.push("kill"), end()) };
+        return {
+          ended,
+          look: (source) => void told.push(`look ${source}`),
+          stop: () => void told.push("stop"),
+          kill: () => (told.push("kill"), end()),
+        };
       },
     };
     const input = {
@@ -131,12 +137,14 @@ describe("the schedule", () => {
       onUnread: vi.fn(),
       onLooked: vi.fn(),
       onConnection: vi.fn(),
+      onEventToTurn: vi.fn(),
     };
     const schedule = createNativeProjectionSchedule({
       port,
       fingerprint: LINE,
       pollIntervalMs: 250,
       ...(turns ? { turns } : {}),
+      ...(wakes ? { wakes } : {}),
       now: () => Date.now(),
       ...input,
     });
@@ -373,6 +381,70 @@ describe("the schedule", () => {
     const { connections, say } = await started();
     say(line);
     expect(connections[0]!.told).toEqual(["kill"]);
+  });
+
+  it("tells the host of events only while it looks at its groups, and the relay whenever it stops", async () => {
+    const { schedule, connections, reports, onEventToTurn } = scheduling(undefined, undefined, undefined, "told");
+    const down = vi.fn();
+    const ignore = schedule.wakes.onDown(down);
+    const one = dispatch("p");
+    schedule.pump("one", { dispatch: one, ...reports() });
+    expect([schedule.wakes.has("p:catalog:v1"), schedule.wakes.has("q:catalog:v1")]).toEqual([true, false]);
+    schedule.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = connections[0]!;
+    first.say("started");
+    // It has not looked at any source yet, so the relay still stores the wakes.
+    schedule.wakes.look("catalog");
+    expect([schedule.wakes.isLooking(), schedule.wakes.isDown(), first.told]).toEqual([false, false, []]);
+    first.say({ event: "looked", waitedMs: 0 });
+    schedule.wakes.look("catalog");
+    expect([schedule.wakes.isLooking(), first.told]).toEqual([true, ["look catalog"]]);
+
+    schedule.wakes.expect("p:catalog:v1", "7", new Date(0).toISOString());
+    await vi.advanceTimersByTimeAsync(40);
+    const told = status("p");
+    first.say({
+      event: "status",
+      group: "one",
+      status: { ...told, subscriptions: told.subscriptions.map((member) => ({ ...member, lastGlobalPosition: "7" })) },
+    });
+    expect(onEventToTurn.mock.calls).toEqual([[{ wake: "told", durationMs: 40 }]]);
+
+    first.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(down).toHaveBeenCalledTimes(1);
+    expect([schedule.wakes.isLooking(), schedule.wakes.isDown()]).toEqual([false, true]);
+    // Neither an attempt that the host still keeps waiting nor one that only started ends that.
+    await vi.advanceTimersByTimeAsync(1_000);
+    connections.at(-1)!.say("busy");
+    await vi.advanceTimersByTimeAsync(1_000);
+    connections.at(-1)!.say("started");
+    expect([schedule.wakes.isDown(), down.mock.calls.length]).toEqual([true, 1]);
+    connections.at(-1)!.say({ event: "looked", waitedMs: 0 });
+    expect([schedule.wakes.isLooking(), schedule.wakes.isDown()]).toEqual([true, false]);
+
+    // A pass that this worker asked for itself is not told of over the connection.
+    schedule.wakes.expect("p:catalog:v1", "9", new Date(Date.now()).toISOString());
+    const release = await schedule.hold("one")(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(30);
+    const passed = {
+      ...told,
+      subscriptions: told.subscriptions.map((member) => ({ ...member, lastGlobalPosition: "9" })),
+    };
+    vi.spyOn(one.group, "getStatus").mockReturnValue(passed as never);
+    release!();
+    expect(onEventToTurn.mock.calls.slice(1)).toEqual([[{ wake: "told", durationMs: 30 }]]);
+    // One that failed before it read them says nothing newer, and takes nothing back.
+    vi.spyOn(one.group, "getStatus").mockReturnValue(told as never);
+    (await schedule.hold("one")(new AbortController().signal))!();
+    schedule.wakes.expect("p:catalog:v1", "9", new Date(Date.now()).toISOString());
+    expect(onEventToTurn.mock.calls.length).toBe(3);
+
+    ignore();
+    connections.at(-1)!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([schedule.wakes.isDown(), down.mock.calls.length]).toEqual([true, 1]);
   });
 
   it("goes on when a report throws", async () => {

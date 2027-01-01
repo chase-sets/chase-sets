@@ -50,6 +50,7 @@ A reservation whose request cannot be read, or does not know it, stays open and 
 1. Every step has 5 seconds, a connection as well. The limits hold for the caller's own statements in
    such a transaction too, but there it is the server that tells.
 2. `Failure::TimedOut` settles nothing: the step may have been done. `is_transient` does not cover it.
+   A `COMMIT` has a step of its own, `Step::Commit`: all of the transaction may be stored, also a moment later.
 3. `Failure` is shown in the words of the TypeScript, without what a database said of itself.
 4. Work that is handed to `finish` may be done twice, so it must have no effect outside its
    transaction.

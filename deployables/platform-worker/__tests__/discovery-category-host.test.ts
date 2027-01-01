@@ -67,6 +67,7 @@ import {
   loadNativeSchedulerMode,
   loadNativeJobSchedule,
   loadNativeTurns,
+  loadNativeWake,
 } from "../src/config";
 import { NATIVE_JOBS, nativeJobDelivers, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
 import {
@@ -5111,9 +5112,19 @@ describe("platform-worker category host wiring", () => {
     expect(loadNativeTurns("any", "off")).toBe("one");
     expect(() => loadNativeTurns("pages", "native")).toThrow("must be one, small or any");
     expect(parts).toContain(
-      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
+      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,wakes:config.nativeWake==="native"?"told":"stored",},}:{}),',
     );
     expect(flat).toContain("trackWait: trackScheduleWait,");
+    expect(flat).toContain("onEventToTurn: recordProjectionEventToTurn,");
+    // The relay leaves wakes out only beside a schedule that runs.
+    expect(flat).toContain("scheduledWakes: nativeSchedule?.wakes,");
+    expect([undefined, "off", " native "].map((mode) => loadNativeWake(mode, "native"))).toEqual([
+      "off",
+      "off",
+      "native",
+    ]);
+    expect(loadNativeWake("native", "off")).toBe("off");
+    expect(() => loadNativeWake("told", "native")).toThrow("must be off or native");
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeGreaterThan(0);

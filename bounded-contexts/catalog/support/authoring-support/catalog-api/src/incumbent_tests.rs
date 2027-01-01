@@ -1539,6 +1539,48 @@ fn the_typescript_is_the_one_this_follows() {
             0x03f8_7306_4575_1e4d,
         ),
         (
+            CREATIONS,
+            "export const MAX_SCOPES_PER_CREATION =",
+            "\n/** Why a mapping of a created",
+            0x3e61_599b_69ec_67e2,
+        ),
+        (
+            CREATIONS,
+            "export async function createScopesFromProposals(",
+            "",
+            0xf5af_62e0_1255_b23e,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "  app.post(\"/canonical-scope-record-proposals/create\"",
+            "\n  return app;",
+            0xcf64_21b7_7cdd_8c7f,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "/** The answer for each set, in the order asked",
+            "\n/**\n * Exactly one mode",
+            0x9354_1a7a_c00b_2539,
+        ),
+        (
+            DISCOVERY_RUNTIME,
+            "    createScopesFromProposals: (input) =>",
+            "\n  };\n",
+            0xc67c_13b0_d0cd_b77b,
+        ),
+        (
+            PROPOSAL_QUERIES,
+            "export async function listScopeRecordProposalsById(",
+            "\nexport type ScopeRecordProposalPageInput =",
+            0xe411_5bfc_31c9_43e6,
+        ),
+        (
+            MAPPING_ROWS,
+            "export async function listOtherScopesMappedToProviderSet(",
+            "\nexport async function getProviderScopeMapping(",
+            0x3e82_609d_876b_e0f4,
+        ),
+        (
             DISCOVERY_RUNTIME,
             "    acceptCanonicalScopeRecordProposal: (input) =>",
             "\n    createScopesFromProposals:",
@@ -3202,7 +3244,8 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 7] = [
     ("POST", "/reapply"),
 ];
 
-/// What this crate leaves of these features. `catalog-promotions-api` answers the second.
+/// What this crate leaves of these features. `catalog-promotions-api` answers the second, and
+/// `catalog-providers-api` the last.
 const LEFT: [(&str, &str); 4] = [
     ("GET", "/api/catalog/attention-queue"),
     (
@@ -3782,6 +3825,9 @@ fn a_caller_reads_the_same_words() {
     for (code, told) in acceptance::tests::reasons() {
         said(DISCOVERY_WORDS, told);
         assert!(ACCEPTANCE.contains(&format!("\"{code}\"")), "{code}");
+    }
+    for told in crate::creating::tests::words() {
+        said(DISCOVERY_WORDS, &told);
     }
     let words = part(ALIAS_WORDS, "export const ", "");
     let labels: Vec<&str> = words

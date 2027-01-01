@@ -2224,6 +2224,41 @@ it.skipIf(!config)(
           [accountOf("y-newer")],
         );
         await evened();
+        // What it replaces is cleared away apart from it. When that fails the check is queued all the same, and a
+        // later export clears it away.
+        await inStock("UPDATE inventory_import_batch_jobs SET status='completed' WHERE payload->>'accountId'=$1", [
+          accountOf("y-whole"),
+        ]);
+        await sent("y-whole", "second", live(ago(4), ...shelf));
+        await comeDue();
+        const cleared = await refusing(native.stock, "inventory_import_source_cleanup", "INSERT", "true");
+        note("y-uncleared", await probe(), await ts(), ...(await standing("y-whole")));
+        await cleared();
+        await sent("y-whole", "third", live(ago(3), { sku: "2501" }));
+        await again("y-cleared");
+        note("y-cleared-reads", ...(await standing("y-whole")));
+        // Another worker takes the job while a part is being staged, and goes on behind the last one that was kept.
+        await large("y-stolen");
+        const paused = await slow(native.stock, "inventory_import_snapshot_rows", 6, "NEW.row_index = 1500");
+        const first = probe();
+        const limit = Date.now() + 30_000;
+        while ((await staged("y-stolen")) !== "1000 of 2500") {
+          if (Date.now() > limit) throw new Error("the pass never kept its first part");
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await native.control.query(
+          "UPDATE platform_control_leases SET owner_id='thief',fencing_token=fencing_token+1,expires_at=now() WHERE lease_name=$1",
+          [lease],
+        );
+        await native.channels.query(
+          "UPDATE channel_live_export_consumer SET lease_until=$1 WHERE connection_id='y-stolen'",
+          [ago(1)],
+        );
+        await native.control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        const second = probe();
+        note("y-stolen", await first, await second, await ts(), ...(await standing("y-stolen")));
+        await paused();
+        await evened();
         console.info("y: large exports");
       });
       expect(receipts).toEqual(RECEIPTS);
@@ -2457,14 +2492,18 @@ const RECEIPTS: readonly string[] = [
   "x-kept-reads=2401 matching claim 0, 2402 matching claim 0 | 205 replaced failed 1 rows, 226 queued 1 rows | 1:1+2:1 noted 226 read 226 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0, 2402 matching claim 0 | 225 replaced failed 1 rows, 227 queued 1 rows | 1:1+2:1 noted 227 read 227",
   "y-whole=ran 2 2 1 | processed 1 | ",
   "y-whole-reads=228 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 228",
-  "y-part-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-part-begun=ran 2 2 1 snapshots.y-part:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
   "y-part=ran 1 1 0 | processed 1 | 229 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 229",
-  "y-taken-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-taken-begun=ran 2 2 1 snapshots.y-taken:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
   "y-taken=processed 0 | processed 1 | 230 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 230",
-  "y-moved-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-moved-begun=ran 2 2 1 snapshots.y-moved:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
   "y-moved=ran 1 1 0 | processed 1 | 231 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 231",
   "y-refused=ran 2 1 0 snapshots.y-refused:record-refused | nothing | 1000 of 2500 | 1:2500 noted 0 read",
   "y-mended=ran 1 1 0 | processed 1 | 232 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 232",
-  "y-newer-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-newer-begun=ran 2 2 1 snapshots.y-newer:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
   "y-newer=ran 1 1 1 | processed 2 | 234 queued 1 rows | 1 of 1, 2000 of 2500 | 1:2500+2:1 noted 0 read 234",
+  "y-uncleared=ran 1 1 1 | processed 1 | 228 replaced completed 2500 rows, 235 queued 2500 rows | 2500 of 2500, 2500 of 2500 | 1:2500+2:2500 noted 0 read 235",
+  "y-cleared=ran 1 1 1 | processed 1 | ",
+  "y-cleared-reads=235 replaced failed 2500 rows, 236 queued 1 rows | 1 of 1, 2500 of 2500 | 1:2500+2:2500+3:1 noted 0 read 236",
+  "y-stolen=lease lost | ran 2 2 0 | processed 1 | 237 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 237",
 ];
