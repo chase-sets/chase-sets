@@ -11,6 +11,8 @@ themselves; for the others the worker does.
 | `POST /start`                            | Begins a sign-in and says where at eBay the seller goes                                   | `channels.manage`                                        |
 | `POST /callback`                         | Ends the sign-in of a seller who came back, and keeps what they allowed                   | `channels.manage`                                        |
 | `POST /declined`                         | Ends a sign-in the seller did not finish                                                  | `channels.manage`                                        |
+| `GET /missing-cards`                     | Lists the cards added from eBay that may be gone                                          | `channels.view`, `channels.manage`                       |
+| `POST /missing-cards`                    | Takes the seller's word that one of them is still there                                   | `channels.manage`, `listings.manage`                     |
 | `GET /connections/{id}`                  | Tells how the connection stands, and its sales to who may see them                        | `channels.view`, `orders.view` for the sales             |
 | `POST /connections/{id}/orders/checked`  | Takes the seller's answer about one line of an order                                      | `channels.manage`, `orders.view`, `orders.manage`        |
 | `GET /connections/{id}/listing-labels`   | Shows the custom labels and the list to confirm                                           | `channels.view`, `channels.manage`                       |
@@ -59,11 +61,18 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    draft listing by [Inventory's rules](../../../../../inventory/features/inventory-items/api/inventory-api/README.md).
    What came of it is kept at once. None is begun after 20 seconds, and `finish` goes on with those left. A card whose certificate is
    in stock already, or that the seller's last matching check did not see for sale, is left out.
-7. **Photos.** They belong to cards added from the list, and to drafts here with the certificate and the grade of a
+7. **Cards that may be gone.** A card that was added from a listing at eBay may sell there too. Once that listing has
+   sold or ended, or once no check can say what became of it because eBay is no longer connected, the card waits for the
+   seller's word as long as it is in stock. The latest 100 are told with the number of all. One whose sales at eBay are
+   counted here isn't among them, and neither is one with an order that is still being recorded or asked about. The
+   seller's word that a card is still there is kept, and the worker then puts back the listings it paused. It repeats what
+   the seller was shown, so it is `generation-conflict` for a card that went missing anew since, for one with such an order
+   and for one that eBay may still be selling. The same word again changes nothing.
+8. **Photos.** They belong to cards added from the list, and to drafts here with the certificate and the grade of a
    listing on it. The worker brings them. A seller names two photos of a draft as its front and its back, for 1 to 25
    drafts at once. Each draft is recorded by itself, at the version it was judged at and up to five times anew when it
    changed meanwhile, and the answer names those that were not. A page has 25 cards.
-8. **Matches.** The worker reads the seller's listings at eBay and says which is which here
+9. **Matches.** The worker reads the seller's listings at eBay and says which is which here
    ([`listing-check-runner`](../listing-check-runner/README.md)). A seller asks for that, says what a listing is, has
    those that are matched managed from here, or has up to 50 moved to where they can be, which they confirm each time.
    All but the first need the proof of the last list, and leave to change listings at eBay. One check of a seller goes on
@@ -71,7 +80,7 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    listings reserves the calls it may make. Where the seller's or the application's day has no room left, or the last
    look was less than two minutes ago, nothing begins, and the last results are told with the reason and the time when
    there is room again. Some checks of a seller's day are kept for a move and for managing.
-9. **Setup.** eBay lists the seller's shipping, payment and return policies and their locations, one list after the
+10. **Setup.** eBay lists the seller's shipping, payment and return policies and their locations, one list after the
    other, in 20 seconds at most. A list that does not come whole is told as `incomplete`, and the log names the members
    of eBay's answer and never what they hold. What the last daily check found wrong is told too. What eBay lists as
    usable again is left out, and the check is asked for anew, at most once a minute.
@@ -86,9 +95,9 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    once more. It and the end of a sign-in have 60 seconds to answer where the other routes have 30, so at least 8 are left
    for the databases. A choice that is cut off before it is stored is not kept, and the next one finds the locations
    that were made for it.
-10. **Credentials.** The setup, the labels, the matches, the new listings, the cards that become stock and asking for
+11. **Credentials.** The setup, the labels, the matches, the new listings, the cards that become stock and asking for
    photos need the seller's credential to open and to be current. Nothing of it is told or logged.
-11. Refusals are 409 with a code. A failure is 409 `unavailable`, and its cause is logged.
+12. Refusals are 409 with a code. A failure is 409 `unavailable`, and its cause is logged.
 
 ## Where it differs
 
@@ -145,8 +154,8 @@ In the database of Channels the login needs, besides what every wait needs:
 - For the matches, `SELECT, INSERT, UPDATE` on `channels_ebay_listing_checks` and
   `channels_ebay_listing_census_reservations`.
 - For cards that become stock and for photos, `SELECT, INSERT, UPDATE` on `channels_ebay_stock_runs`, and these with
-  `DELETE` on `channels_ebay_listing_stock` and `channels_ebay_listing_photos`. For those cards,
-  `SELECT, INSERT, UPDATE` on `channels_ebay_card_origins`.
+  `DELETE` on `channels_ebay_listing_stock` and `channels_ebay_listing_photos`. For those cards
+  and for the ones that may be gone, `SELECT, INSERT, UPDATE` on `channels_ebay_card_origins`.
 - For the setup, `INSERT, UPDATE` on `channels_ebay_seller_setup`, `UPDATE` on `channels_ebay_setup_cycles`, `INSERT` on
   `event_store_streams` and `event_store_events`, `USAGE` on the sequence of its positions, `SELECT, INSERT, UPDATE` on
   `channel_connection_health`, `channel_connection_attention` and `event_configuration_journal_heads`, `SELECT, INSERT` on
