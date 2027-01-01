@@ -260,17 +260,19 @@ Of a payout:
    again. The platform has to have what is sent, less only the fee that every payout costs.
 2. A seller whose payouts go somewhere else since less than a day is answered 400 `step_up_required`. Nothing in the
    request changes that.
-3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken just before the
-   payout is stored. Whoever sends it again is told of that payout as it is now, and nothing else happens; with
-   another amount it is 400. While its payout is not there the same key is answered 503
-   `payout_request_unconfirmed` after half a second, whatever the amount. Without a key every request is a payout.
-   1. A payout is stored only while its key names it, and the key is given back only while the payout is not stored.
-      Both lock the key's row first. So a key is free again once nothing can be stored for it: the payout is refused,
-      what decides it cannot be read, or it could not be stored.
-   2. When the key names another payout or is gone by then, nothing is stored, and the payout that the key stands for
-      is the answer, or 503. The same when a request that is refused cannot give its key back.
-   3. Before any request with a key is refused, its key is looked up once more: another request with that key may have
-      been paid meanwhile, and that payout is the answer then.
+3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken before anything else
+   is looked at, for an amount of at most 9999999999.99. Without a key every request is a payout.
+   1. Whoever sends a key again whose payout is stored is told of that payout as it is now, and nothing else happens.
+      With another amount it is 400.
+   2. Whoever sends one again whose payout is not stored yet makes that very payout: everything is looked at again, and
+      it is stored under the same id. So requests with one key store one payout at most, and each of them answers with
+      it. With another amount, or with none, it is 503 `payout_request_unconfirmed` and nothing else happens.
+   3. A payout is stored only while its key names it, and the key is given back only while the payout is not stored.
+      Both lock the key's row first. A request is refused only once its key is given back, and then nobody can store
+      that payout any more: whoever takes the key next asks for another one.
+   4. When the key names another payout or is gone by then, nothing is stored, and the payout of the same amount that
+      the key stands for is the answer, or 503. The same when a request that is refused cannot give its key back.
+   5. Where something cannot be read, the request is 503 and the key stays. Sent again, it goes on with its payout.
 4. The month that counts the payout, the payout, and what it takes from the wallet are stored together, at the
    versions that were read, up to five times. Which payout is the first of a month, and what it costs, is decided
    there. When the database does not say whether they were stored, the request looks for the payout for up to five
@@ -282,7 +284,9 @@ Of a payout:
    is not enough for both, the request is 400, nothing is stored, and Stripe is not asked.
 6. Then the request takes the hold on the payout that the workers' check takes as well, for two minutes at a time.
    Before each request to Stripe it puts on record what it asks for, and renews the hold. Without the hold it asks
-   for nothing, and tells of the payout as far as it knows it. The check settles it.
+   for nothing, and tells of the payout as far as it knows it. Nor does it ask when the record says that somebody
+   asked for the transfer or the payout before, whatever became of that: it may have been done without an answer. The
+   check looks at Stripe, and settles it.
 7. Stripe is asked for a transfer to the seller's account, for that account to pay out only when it is told to, and
    for the payout. Each has an idempotency key for good, made of the payout's id, and none is asked for twice here.
 8. When Stripe says that it will never do it, the payout fails: the transfer comes back to the platform first, and
