@@ -9,9 +9,17 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  createPostgresProjectionStore,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "../../../index";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
+import { cancelExternalChannelSale } from "../../channel-sales/api/cancellation";
+import { createInventoryExternalChannelSaleRuntime } from "../../channel-sales/api/runtime";
+import { createInventoryHoldCollisionRuntime } from "../../hold-collisions/api/runtime";
+import { readSoldStockCosts } from "../read-model/sold-stock-costs";
 import { receiptFact } from "../domain/receipt-cost";
 import type { InventoryProductSchema } from "../integrations/catalog/versioning";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
@@ -56,7 +64,7 @@ describeDb("correcting a graded card", () => {
   /** What was asked of the card's listings and channels, in order. */
   let asked: string[];
   let channels: { managed: boolean; listed: boolean; knowsWithdrawn: boolean; ownListing: boolean };
-  let past: { behind: boolean; listed: boolean };
+  let past: { behind: boolean };
   let moves: unknown[];
   let fail: string | null;
 
@@ -71,7 +79,7 @@ describeDb("correcting a graded card", () => {
     await bootstrapContextDatabase(inventoryModule, pools.inventory);
     asked = [];
     channels = { managed: false, listed: false, knowsWithdrawn: true, ownListing: false };
-    past = { behind: false, listed: false };
+    past = { behind: false };
     moves = [];
     fail = null;
     const step = async <T>(name: string, answer: T) => {
@@ -334,20 +342,19 @@ describeDb("correcting a graded card", () => {
     expect(await stock()).toEqual(expect.arrayContaining([{ grade: "9.5", quantity: 1 }]));
   });
 
-  const sell = (itemId: string, orderLineIdentity = "line") =>
-    services.channelSales.record(
-      {
-        accountId,
-        inventoryItemId: itemId,
-        storageLocationId: "loc_shelf",
-        saleKey: { version: "v1", providerKey: "ebay", sellerEnvironmentLineage: "shop", orderLineIdentity },
-        requestedQuantity: 1,
-        unitPriceAmount: "90.00",
-        currencyCode: "USD",
-        soldAt: "2026-12-30T12:00:00.000Z",
-      },
-      context,
-    );
+  const saleOf = (itemId: string, orderLineIdentity = "line") =>
+    ({
+      accountId,
+      inventoryItemId: itemId,
+      listingId: "lst_old",
+      storageLocationId: "loc_shelf",
+      saleKey: { version: "v1", providerKey: "ebay", sellerEnvironmentLineage: "shop", orderLineIdentity },
+      requestedQuantity: 1,
+      unitPriceAmount: "90.00",
+      currencyCode: "USD",
+      soldAt: "2026-12-30T12:00:00.000Z",
+    }) as const;
+  const sell = (itemId: string, line?: string) => services.channelSales.record(saleOf(itemId, line), context);
 
   it("takes a sale that a channel reports for the earlier item out of the corrected one, once", async () => {
     const old = await add();
@@ -366,6 +373,22 @@ describeDb("correcting a graded card", () => {
       event_type: "inventory.item.adjusted",
       payload: { itemId: third, quantityDelta: -1, reasonCode: "sold-external-channel" },
     });
+    // What the card cost is found, and a cancellation names the item the stock left.
+    const { sale } = sold as Extract<typeof sold, { status: "committed" }>;
+    const eventId = sale.inventoryAdjustmentEventId!;
+    expect((await readSoldStockCosts(pools.inventory, accountId, [{ itemId: old, eventId }])).get(eventId)).toEqual(
+      (await readSoldStockCosts(pools.inventory, accountId, [{ itemId: third, eventId }])).get(eventId),
+    );
+    expect((await readSoldStockCosts(pools.inventory, accountId, [{ itemId: old, eventId }])).size).toBe(1);
+    await cancelExternalChannelSale(
+      { eventStore: createPostgresEventStore({ pool: pools.inventory }), db: pools.inventory },
+      { accountId, saleKey: saleOf(old).saleKey },
+      context,
+    );
+    const { rows: cancelled } = await pools.inventory.query(
+      "SELECT payload FROM event_store_events WHERE event_type='inventory.external-channel-sale.cancelled'",
+    );
+    expect(cancelled).toMatchObject([{ payload: { inventoryItemId: third, listingId: "lst_old" } }]);
     expect(await sell(old, "another")).toMatchObject({ sale: { appliedQuantity: 0, refusedQuantity: 1 } });
     // Only what a channel sold follows the card. A seller changes the item they see.
     await expect(
@@ -376,15 +399,31 @@ describeDb("correcting a graded card", () => {
     ).rejects.toThrow();
   });
 
-  it("never loses the card when a sale and the correction come at once", async () => {
-    for (let time = 0; time < 5; time += 1) {
-      const number = String(20_000_001 + time);
-      const old = await add({ certificationNumber: number });
-      await Promise.allSettled([correct(old, { certificationNumber: number }), sell(old, number)]);
-      expect(await sell(old, number)).toMatchObject({ sale: { appliedQuantity: 1 } });
+  it.each([1, 2])(
+    "never counts a sale of nothing when the correction comes after its read %i of the card",
+    async (at) => {
+      const old = await add();
+      const store = createPostgresEventStore({ pool: pools.inventory });
+      let reads = 0;
+      const deps = {
+        eventStore: {
+          ...store,
+          readStream: async (input: Parameters<typeof store.readStream>[0]) => {
+            const read = await store.readStream(input);
+            if (input.streamId === "inventory.item-" + old && ++reads === at) itemOf(await correct(old));
+            return read;
+          },
+        },
+        checkpointStore: createPostgresProjectionStore({ db: pools.inventory }),
+        db: pools.inventory,
+      };
+      const interrupted = createInventoryExternalChannelSaleRuntime(deps, createInventoryHoldCollisionRuntime(deps));
+      await expect(interrupted.record(saleOf(old), context)).rejects.toMatchObject({ code: "concurrency_conflict" });
+      expect(await stock()).toEqual([{ grade: "10", quantity: 1 }]);
+      expect(await sell(old)).toMatchObject({ sale: { appliedQuantity: 1 } });
       expect(await stock()).toEqual([]);
-    }
-  });
+    },
+  );
 
   it("knows its own number however it is written", async () => {
     const old = await add({ certificationNumber: "#1234 5678" });
@@ -457,17 +496,14 @@ describeDb("correcting a graded card", () => {
 
   it("says that a correction isn't finished while something of it is left on a channel", async () => {
     const old = await add();
-    past = { behind: false, listed: true };
+    past = { behind: true };
     const answer = await correct(old);
     const corrected = itemOf(answer);
-    // No draft yet: it could go on eBay beside the listing that is still there.
-    expect(asked).not.toContain("draft");
-    expect(answer).toMatchObject({ listing: { unfinished: true } });
+    expect(answer).toMatchObject({ listing: { listingId: expect.any(String), unfinished: true } });
     expect((await read(corrected))!.listing.unfinished).toBe(true);
-    past = { behind: true, listed: false };
     const retry = () => services.slabCorrections!.remakeSlabDraft({ accountId, itemId: corrected }, context);
-    expect(await retry()).toMatchObject({ listingId: expect.any(String), unfinished: true });
-    past = { behind: false, listed: false };
+    expect(await retry()).toMatchObject({ unfinished: true });
+    past = { behind: false };
     expect(await retry()).toMatchObject({ unfinished: false });
     expect((await read(corrected))!.listing.unfinished).toBe(false);
   });

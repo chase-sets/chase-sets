@@ -5,19 +5,12 @@ import { addedCardVariation } from "../../ebay-orders/read-model/added-cards";
 
 type Past = Readonly<{ accountId: string; earlierItemIds: readonly string[] }>;
 
-/** Open listings Chase Sets manages on eBay for the items `named` in SQL, until eBay confirmed that they ended. */
-const listedSql = (named: string, more = "") => `EXISTS (SELECT 1 FROM channels_ebay_sale_links sale
-  WHERE sale.account_id=$1 AND sale.inventory_item_id=${named} AND sale.variation<>'${addedCardVariation}'
-    AND sale.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM channels_channel_listing_links known
-      WHERE known.connection_id=sale.connection_id AND known.listing_id=sale.listing_id AND known.publish_state='delisted')${more})`;
-
-/** Listings these items were added from. A listing that came to be managed is over by now, and stays with its item. */
+/** Listings these items were added from. A listing that came to be managed stays with its item. */
 const addedFromSql = `origin.account_id=$1 AND origin.item_id=ANY($2::text[]) AND origin.status='added' AND NOT ${managedSql}`;
 
 async function readPast(db: PgQueryable, { accountId, earlierItemIds }: Past) {
-  const { rows } = await db.query<{ behind: boolean; listed: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM channels_ebay_listing_stock origin WHERE ${addedFromSql}) AS behind,
-       ${listedSql("ANY($2::text[])")} AS listed`,
+  const { rows } = await db.query<{ behind: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM channels_ebay_listing_stock origin WHERE ${addedFromSql}) AS behind`,
     [accountId, earlierItemIds],
   );
   return rows[0]!;
@@ -37,8 +30,8 @@ export function createSlabCorrectionChannelPort(pool: PgTransactionalPool) {
       withdrawnListingIds,
     }: Readonly<{ accountId: string; itemId: string; withdrawnListingIds: readonly string[] }>) => {
       // A listing on its way to eBay counts from the moment a worker has it, because eBay may have it by then. One that
-      // only waits is dropped once it is known to be withdrawn. One that was never changed from here is not ended by a
-      // withdrawal, so nothing waits for it. Right after it was made, its link may not be known yet.
+      // only waits is dropped once it is known to be withdrawn. Nothing waits for an eBay listing that is managed: it may
+      // only end once its item is empty, and `prepareItem` keeps the new item off sale until then.
       const { rows } = await pool.query<{
         managed: boolean;
         listed: boolean;
@@ -51,9 +44,11 @@ export function createSlabCorrectionChannelPort(pool: PgTransactionalPool) {
          open_link AS (
            SELECT link.* FROM channels_channel_listing_links link JOIN listing USING(listing_id)
            JOIN channel_connections connection ON connection.connection_id=link.connection_id
-             AND connection.status<>'disconnected')
+             AND connection.status<>'disconnected'
+           WHERE NOT EXISTS (SELECT 1 FROM channels_ebay_sale_links sale WHERE sale.connection_id=link.connection_id
+             AND sale.listing_id=link.listing_id AND sale.variation<>'${addedCardVariation}'))
          SELECT EXISTS (SELECT 1 FROM open_link link
-             WHERE (link.external_listing_id IS NOT NULL AND link.last_pushed_quantity IS NOT NULL
+             WHERE (link.external_listing_id IS NOT NULL AND link.last_desired_intent IS NOT NULL
                  AND link.publish_state<>'delisted')
                OR EXISTS (SELECT 1 FROM channel_outbound_operations operation
                  WHERE operation.connection_id=link.connection_id AND operation.channel_listing_id=link.channel_listing_id
@@ -62,13 +57,9 @@ export function createSlabCorrectionChannelPort(pool: PgTransactionalPool) {
                  WHERE lane.connection_id=link.connection_id AND lane.channel_listing_id=link.channel_listing_id
                    AND lane.blocked_reason='outcome-unknown'))
            OR EXISTS (SELECT 1 FROM channels_ebay_new_listings queued JOIN listing USING(listing_id)
-             WHERE queued.due_at IS NOT NULL AND (queued.publishing_at IS NOT NULL OR queued.lease_id IS NOT NULL))
-           OR ${listedSql(
-             "$2",
-             ` AND NOT EXISTS (SELECT 1 FROM channels_channel_listing_links seen WHERE seen.connection_id=sale.connection_id
-                AND seen.listing_id=sale.listing_id AND seen.external_listing_id IS NOT NULL)`,
-           )} AS managed,
-         ${listedSql("$2")} AS listed,
+             WHERE queued.due_at IS NOT NULL AND (queued.publishing_at IS NOT NULL OR queued.lease_id IS NOT NULL)) AS managed,
+         EXISTS (SELECT 1 FROM channels_ebay_sale_links sale WHERE sale.account_id=$1 AND sale.inventory_item_id=$2
+           AND sale.variation<>'${addedCardVariation}' AND sale.ended_at IS NULL) AS listed,
          NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS given(listing_id) WHERE NOT EXISTS (
            SELECT 1 FROM channels_listing_publication_facts fact
            WHERE fact.listing_id=given.listing_id AND fact.listing_status='withdrawn')) AS "knowsWithdrawn",
@@ -81,7 +72,8 @@ export function createSlabCorrectionChannelPort(pool: PgTransactionalPool) {
 
     /**
      * The new item may not go on sale where the old one may not. Without a row nothing stands against it, so it gets its
-     * own before it exists. Pauses stay with the old item's listings.
+     * own before it exists. Pauses stay with the old item's listings. An eBay listing that is managed for the old item
+     * comes first: it stands against the new one until it is over, whatever the seller said about an earlier listing.
      */
     prepareItem: ({
       accountId,
@@ -90,6 +82,18 @@ export function createSlabCorrectionChannelPort(pool: PgTransactionalPool) {
     }: Readonly<{ accountId: string; fromItemId: string; toItemId: string }>) =>
       withPgTransaction(pool, async (db) => {
         await rememberAddedCards(db, accountId);
+        await db.query(
+          `INSERT INTO channels_ebay_card_origins (account_id,item_id,binding_id,external_listing_id,added_at)
+           SELECT sale.account_id,$3,binding.binding_id,sale.external_listing_id,now() FROM channels_ebay_sale_links sale
+           JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=sale.connection_id
+             AND binding.account_id=sale.account_id
+           WHERE sale.account_id=$1 AND sale.inventory_item_id=$2 AND sale.variation<>'${addedCardVariation}'
+             AND (sale.ended_at IS NULL OR EXISTS (SELECT 1 FROM channels_ebay_card_origins origin
+               WHERE origin.account_id=$1 AND origin.item_id=$2))
+           ORDER BY sale.ended_at DESC NULLS FIRST,sale.external_listing_id LIMIT 1
+           ON CONFLICT DO NOTHING`,
+          [accountId, fromItemId, toItemId],
+        );
         await db.query(
           `INSERT INTO channels_ebay_card_origins (account_id,item_id,binding_id,external_listing_id,added_at,seen_at,
              missing_at,managed_at,sold_at,confirmed_at)

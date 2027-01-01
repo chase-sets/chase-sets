@@ -126,6 +126,8 @@ export function turnaroundReceiptEntryFact(
   event: InventoryEvent<"inventory.item.created"> | InventoryEvent<"inventory.item.adjusted">,
 ): TurnaroundReceiptEntryFact | null {
   const { receipt, acquisitionOccurrence } = event.data;
+  // A corrected card was bought once, and the item it was before has that receipt.
+  if ("correctedFromItemId" in event.data && event.data.correctedFromItemId) return null;
   if (receipt === undefined || receipt.quantity <= 0) return null;
   const occurred = acquisitionOccurrence?.kind === "occurred" ? acquisitionOccurrence : null;
   return {

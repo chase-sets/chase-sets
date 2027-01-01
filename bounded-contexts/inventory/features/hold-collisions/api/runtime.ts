@@ -61,7 +61,7 @@ import {
   type InventoryHoldCollisionPlan,
   type InventoryHoldCollisionRecordedEvent,
 } from "../domain/domain";
-import { readCorrectedItemId } from "../../inventory-items/api/corrected-item";
+import { correctedItemOf, maximumCorrectedItems } from "../../inventory-items/api/corrected-item";
 import { buildInventoryHoldCollisionProjectionHandlers } from "../read-model/projection";
 import { InventoryOfflineSaleUnconfirmedError, offlineSaleUnconfirmed } from "./offline-sale-outcome";
 
@@ -158,6 +158,20 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
           "External channel sales require protect-orders, a null actor role, and reasonCode sold-external-channel.",
         );
       }
+      /**
+       * A channel can report a sale after the card it sold was corrected. The card is then the later item. Decided from
+       * the very history whose version the change is stored against, so a correction in between makes it a conflict.
+       */
+      async function loadReducedItem(itemId: string, followed = 0) {
+        const streamId = `inventory.item-${itemId}`;
+        const item = await itemRepository.load(streamId);
+        const events = await readCompleteStream(deps.eventStore, { streamId });
+        const later = externalChannelSale ? correctedItemOf(events.slice(0, item.version)) : null;
+        if (!later) return { itemId, item, events };
+        if (followed === maximumCorrectedItems)
+          throw new InventoryDomainError("This card was corrected too often to follow.");
+        return loadReducedItem(later, followed + 1);
+      }
       const commandFingerprint = offlineSale
         ? inventoryAdjustmentCommandFingerprint({
             accountId: params.accountId,
@@ -224,16 +238,12 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
       try {
         for (let attempt = 1; attempt <= 3; attempt += 1) {
           try {
-            // A channel can report a sale after the card it sold was corrected. The card is then the later item.
-            const itemId = externalChannelSale
-              ? await readCorrectedItemId(deps.eventStore, params.itemId)
-              : params.itemId;
-            const item = await itemRepository.load(`inventory.item-${itemId}`);
+            const { itemId, item, events } = await loadReducedItem(params.itemId);
             if (item.state.id !== itemId || item.state.accountId !== params.accountId) {
               throw new InventoryDomainError("Inventory item not found.");
             }
             validateInventoryItemStockHistory({
-              events: await readCompleteStream(deps.eventStore, { streamId: `inventory.item-${itemId}` }),
+              events,
               itemId,
               accountId: params.accountId,
               tenantId: context.tenantId,

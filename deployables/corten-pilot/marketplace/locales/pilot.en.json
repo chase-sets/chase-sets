@@ -533,7 +533,7 @@
     "what_happens": "When you save:",
     "happens_listing": "Its listing ends. A new draft takes its place, with the same price and photos.",
     "happens_fee": "You check the price before the new draft goes on sale. It gets the sales fee in effect now.",
-    "happens_channels": "It also goes off sale on your other channels first. On eBay, the new draft becomes a new listing, so you lose the old one’s watchers.",
+    "happens_channels": "It also goes off sale on your other channels. On eBay, the new draft becomes a new listing, so you lose the old one’s watchers.",
     "happens_kept": "Its cost, purchase date, location and history are kept. Your stock count stays the same.",
     "save": "Save correction",
     "finish": "Finish correction",

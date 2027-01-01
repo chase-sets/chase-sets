@@ -55,15 +55,13 @@ type CardPast = Item & Readonly<{ earlierItemIds: readonly string[] }>;
 export type CardChannelsPast = Readonly<{
   /** The eBay listing it was added from still names an earlier item. */
   behind: boolean;
-  /** An eBay listing Chase Sets manages for an earlier item is still up. */
-  listed: boolean;
 }>;
 export type CardChannels = Readonly<{
   /** Chase Sets put it for sale there and has not seen it go off sale yet. */
   managed: boolean;
   /**
-   * An eBay listing Chase Sets manages is up, whether or not it was ever changed from here. One that never was stays up
-   * until the item it sells is empty, so the card does not wait for it and its new draft does.
+   * Chase Sets manages an eBay listing of it. That one ends once the item it sells is empty, so the card does not wait
+   * for it: the corrected item can't go on sale before then.
    */
   listed: boolean;
   /** Channels knows that each of these listings is withdrawn, so nothing puts them on sale there any more. */
@@ -118,7 +116,7 @@ export type SlabCorrectionServices = Readonly<{
 const maximumAppends = 3;
 const streamOf = (itemId: string) => `inventory.item-${itemId}`;
 const nothingListed: CardListing = { listingId: null, unfinished: false };
-const nothingLeft: CardChannelsPast = { behind: false, listed: false };
+const nothingLeft: CardChannelsPast = { behind: false };
 /** As numbers are compared in stock: without spaces, a leading # or a difference of case. */
 const sameNumber = (one: string, other: string) => {
   const [left, right] = [one, other].map((number) =>
@@ -312,8 +310,6 @@ export function createSlabCorrectionServices(
     if (!loaded || loaded.laterItemId) return nothingListed;
     const card = { accountId, itemId, earlierItemIds: await earlierItems(accountId, loaded) };
     const past = card.earlierItemIds.length ? await channels.moveAddedListing(card) : nothingLeft;
-    // The new draft could put the card on eBay beside a listing that is still up there.
-    if (past.listed) return { ...(await listings.readListing(card)), unfinished: true };
     const listing = await listings.remakeDraft(card, context);
     return { ...listing, unfinished: listing.unfinished || past.behind };
   }
@@ -362,7 +358,7 @@ export function createSlabCorrectionServices(
         laterItemId: loaded.laterItemId,
         listing: {
           ...listing,
-          unfinished: loaded.state.totalQuantity > 0 && (listing.unfinished || left.behind || left.listed),
+          unfinished: loaded.state.totalQuantity > 0 && (listing.unfinished || left.behind),
         },
         channels: { ...now, managed: now.managed || now.listed },
       };

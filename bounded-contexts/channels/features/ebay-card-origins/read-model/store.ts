@@ -13,8 +13,25 @@ const orderAskedSql = `EXISTS (SELECT 1 FROM channels_ebay_sale_links link
     AND link.variation='${addedCardVariation}' AND line.checked_at IS NULL
     AND (line.state IN ('pending','recording') OR ${ebayOrderCheckReasonSql("line")} IS NOT NULL))`;
 
+/**
+ * Chase Sets manages or managed this eBay listing for the item the card was before its details were corrected, so its
+ * sales are counted here. A card that was added from a listing has a row of its own there, and is not meant.
+ */
+const handedOnSql = (
+  more = "",
+) => `(EXISTS (SELECT 1 FROM channels_ebay_sale_links before WHERE before.account_id=origin.account_id
+    AND before.external_listing_id=origin.external_listing_id AND before.inventory_item_id<>origin.item_id
+    AND before.variation<>'${addedCardVariation}'${more})
+  AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock WHERE stock.account_id=origin.account_id
+    AND stock.item_id=origin.item_id AND stock.status='added'))`;
+const overSql = ` AND (before.ended_at IS NOT NULL OR EXISTS (SELECT 1 FROM channels_channel_listing_links link
+  WHERE link.connection_id=before.connection_id AND link.listing_id=before.listing_id AND link.publish_state='delisted'))`;
+
+/** A sale on eBay is counted here, for this item or for the one it was before. */
+const countedSql = `(${managedSql} OR ${handedOnSql()})`;
+
 /** Whether nothing stands against selling the card here: it is managed, or the seller said that it is still there. */
-const settledSql = `(origin.confirmed_at IS NOT NULL OR ${managedSql})`;
+const settledSql = `(origin.confirmed_at IS NOT NULL OR ${managedSql} OR ${handedOnSql(overSql)})`;
 
 /** Whether a listing check can still say what became of the eBay listing. */
 const reachableSql = `(origin.external_listing_id IS NOT NULL AND EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
@@ -57,7 +74,7 @@ export async function rememberCardsOfConnection(db: PgQueryable, connectionId: s
   await db.query(
     `UPDATE channels_ebay_card_origins origin SET managed_at=now() FROM channels_ebay_seller_bindings binding
      WHERE origin.managed_at IS NULL AND binding.binding_id=origin.binding_id AND binding.current_connection_id=$1
-       AND ${managedSql}`,
+       AND ${countedSql}`,
     [connectionId],
   );
 }
@@ -95,13 +112,13 @@ export async function recordOriginReading(
     `UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
        missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>=$4 THEN missing_at END
-         WHEN ${managedSql} THEN missing_at ELSE coalesce(missing_at,$4) END,
-       managed_at=CASE WHEN ${managedSql} THEN coalesce(managed_at,$4) END,
+         WHEN ${countedSql} THEN missing_at ELSE coalesce(missing_at,$4) END,
+       managed_at=CASE WHEN ${countedSql} THEN coalesce(managed_at,$4) END,
        confirmed_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE confirmed_at END,
        retry_at=now(),attempts=0
      WHERE binding_id=$1 AND external_listing_id<>ALL($3::text[]) AND added_at<$4
        AND (confirmed_at IS NULL OR confirmed_at<$4)
-       AND (external_listing_id<>ALL($2::text[]) OR sold_at IS NULL OR sold_at<$4-make_interval(secs => $5) OR ${managedSql})`,
+       AND (external_listing_id<>ALL($2::text[]) OR sold_at IS NULL OR sold_at<$4-make_interval(secs => $5) OR ${countedSql})`,
     [bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds],
   );
 }
@@ -124,7 +141,7 @@ export async function recordOriginSales(
        retry_at=now(),attempts=0
      FROM (SELECT listing_id,max(sold_at) AS sold_at FROM unnest($2::text[],$3::timestamptz[]) line(listing_id,sold_at)
        GROUP BY listing_id) sale
-     WHERE origin.binding_id=$1 AND origin.external_listing_id=sale.listing_id AND NOT ${managedSql}
+     WHERE origin.binding_id=$1 AND origin.external_listing_id=sale.listing_id AND NOT ${countedSql}
        AND (origin.sold_at IS NULL OR origin.sold_at<sale.sold_at)
        AND (origin.seen_at IS NULL OR origin.seen_at-make_interval(secs => $4)<sale.sold_at)`,
     [bindingId, sales.map((sale) => sale.listingId), sales.map((sale) => sale.soldAt), searchLagSeconds],
