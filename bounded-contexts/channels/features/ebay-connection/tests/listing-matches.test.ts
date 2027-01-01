@@ -448,6 +448,22 @@ describe("slabs of a grading company eBay only calls Other", () => {
     const linked = (title: string) =>
       matchEbayListings(scope, [offered(null)], [stocked(ags)], null, { intent: "scan" }, census(title)).screen.linked;
     expect([linked("Dragonite AGS 9"), linked("Dragonite FCG 9")]).toEqual([1, 0]);
+
+    // Left unmatched once, it is looked at again when the seller corrects the title.
+    const run = (title: string, previous: Scan | null, command: Parameters<typeof matchEbayListings>[4]) =>
+      matchEbayListings(scope, [offered(null)], [stocked(ags)], previous, command, census(title));
+    const first = run("Dragonite 9", null, { intent: "scan" });
+    const left = run("Dragonite 9", first.scan, {
+      intent: "review",
+      proof: first.screen.proof,
+      choices: [first.screen.rows[0]!.leaveKey!],
+    });
+    expect(left.scan.dismissed).toHaveLength(1);
+    expect(run("Dragonite 9", left.scan, { intent: "scan" }).scan.dismissed).toHaveLength(1);
+    expect(run("Dragonite AGS 9", left.scan, { intent: "scan" })).toMatchObject({
+      screen: { linked: 1 },
+      scan: { dismissed: [] },
+    });
   });
 });
 

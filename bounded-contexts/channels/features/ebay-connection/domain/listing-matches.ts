@@ -290,7 +290,13 @@ export function matchEbayListings(
     const available = candidates.filter(
       (item) => !active.some((link) => link.listingId === item.listingId || link.inventoryItemId === item.itemId),
     );
-    const dismissal = digest([offer, identity.map((item) => [item.listingId, item.itemId])]);
+    // A title from the search can decide a match too, so a corrected one asks the seller again.
+    const searched = offer.title === null && identity.some((item) => item.unnamedGrader !== undefined);
+    const dismissal = digest([
+      offer,
+      identity.map((item) => [item.listingId, item.itemId]),
+      ...(searched ? [base.title] : []),
+    ]);
     return { offer, base, duplicate, identity, candidates, previousLink, matched, available, dismissal };
   });
   const assigned: Assignment[] = [];
