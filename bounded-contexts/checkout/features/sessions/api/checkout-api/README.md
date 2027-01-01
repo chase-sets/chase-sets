@@ -408,6 +408,9 @@ READMEs list, even where the environment does not name them:
     orders, or the end of an earlier declined payment. After that this host alone answers it. Where it finds no
     room it is 500, or 409 once its payment was begun, and it can be sent again. EasyPost may have been asked
     whether an address exists by then, and the TypeScript API asks that again.
+29. A confirmation takes room for all of its steps before the first, six times what its session takes. For 250 cards, the
+    most an order has, that was 31 MiB from one seller, 34 from 25 and 62 from 250. What passes the 32 MiB a write may
+    hold is left to the TypeScript API whole, and so is a repeat of it.
 
 ## Proof
 
