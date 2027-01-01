@@ -556,6 +556,7 @@ describe("a card that was added from an eBay listing", () => {
     ["was recorded", "recorded", null, false, false],
   ])("is asked about only once nothing is open about its order, which %s", async (_, state, detail, cancelled, open) => {
     const s = await shop();
+    await s.check();
     const { rows } = await s.db.query<{ binding: string }>(
       "SELECT binding_id AS binding FROM channels_ebay_seller_bindings",
     );
