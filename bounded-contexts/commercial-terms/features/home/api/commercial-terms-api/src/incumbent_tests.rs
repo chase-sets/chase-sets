@@ -85,19 +85,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "async function reconcileCriticalCommercialTermsPolicies(",
             "\n}\n",
-            0x9ef7_8937_01e1_d6b0,
-        ),
-        (
-            SEED,
-            "async function seedMarketplaceSalesFeeScheduleIfMissing(",
-            "\n}\n",
-            0x7160_4779_a8dd_c8a9,
-        ),
-        (
-            SEED,
-            "async function seedCheckoutProcessingFeePolicyIfMissing(",
-            "\n}\n",
-            0x796e_c9da_bed8_f6e8,
+            0x9f7c_d42a_625e_f847,
         ),
         (
             PUBLISHED,

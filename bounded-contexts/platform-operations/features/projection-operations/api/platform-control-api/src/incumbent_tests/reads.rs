@@ -81,10 +81,72 @@ const FRAUD: &str = include_str!(
     "../../../../../../../../bounded-contexts/payments/features/payments/read-model/fraud-signals.ts"
 );
 
+const CONNECTIONS_ROUTE: &str = include_str!(
+    "../../../../../../../../bounded-contexts/platform-operations/features/provider-connections/api/routes.ts"
+);
+const CONNECTIONS_ACCESS: &str = include_str!(
+    "../../../../../../../../bounded-contexts/platform-operations/features/provider-connections/api/access.ts"
+);
+const CONNECTIONS: &str = include_str!(
+    "../../../../../../../../bounded-contexts/platform-operations/features/provider-connections/api/runtime.ts"
+);
+const CONNECTIONS_AGE: &str = include_str!(
+    "../../../../../../../../bounded-contexts/platform-operations/features/provider-connections/api/freshness.ts"
+);
+const CONNECTIONS_SOURCES: &str = include_str!(
+    "../../../../../../../../bounded-contexts/platform-operations/features/provider-connections/api/cross-context.ts"
+);
+const SELLERS: &str = include_str!(
+    "../../../../../../../../bounded-contexts/channels/features/connections/read-model/operator-read-source.ts"
+);
+const SELLERS_HEALTH: &str = include_str!(
+    "../../../../../../../../bounded-contexts/channels/features/connection-health/read-model/store.ts"
+);
+const WORDS: &str = include_str!(
+    "../../../../../../../../contracts/localization/locales/en/platform-operations.ts"
+);
+
 /// To the end of a file where there is no text it ends before.
 #[test]
 fn the_typescript_of_the_reads_is_the_one_this_follows() {
     let pins = [
+        (
+            CONNECTIONS_ROUTE,
+            "export function createProviderConnectionsRoutes(",
+            "",
+            0x9218_55f3_1f8b_a0f2,
+        ),
+        (
+            CONNECTIONS_ACCESS,
+            "export function requireProviderConnectionsActor(",
+            "",
+            0xd6c8_dc1e_2d35_e19f,
+        ),
+        (
+            CONNECTIONS,
+            "async function readSection(",
+            "",
+            0x0d45_3974_a3a1_118b,
+        ),
+        (
+            CONNECTIONS_AGE,
+            "function timestampMillis(",
+            "",
+            0xa4e7_5b9c_5c8d_df8b,
+        ),
+        (
+            CONNECTIONS_SOURCES,
+            "export function createProviderConnectionsCrossContext(",
+            "",
+            0xcc53_7579_6c51_8f6b,
+        ),
+        (SELLERS, "const pageSize = 100;", "", 0x4830_686b_c16b_2dcd),
+        (
+            SELLERS_HEALTH,
+            "export async function readOperatorHealthSummaries(",
+            "\n}\n",
+            0xb06d_9ae4_2f4c_815c,
+        ),
         (
             OFFER_AGENTS,
             "function readOptionalText(",
@@ -297,6 +359,22 @@ fn the_typescript_of_the_reads_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+#[test]
+fn who_may_not_see_the_connections_is_told_so_in_the_same_words() {
+    let words = WORDS.replace('\r', "");
+    for (name, says) in [
+        ("authenticationRequired", crate::connections::SIGNED_OUT),
+        ("forbidden", crate::connections::FORBIDDEN),
+    ] {
+        let name = format!("  \"platformOperations.providerConnections.{name}\":");
+        let (_, rest) = words.split_once(&name).unwrap();
+        assert!(
+            rest.trim_start().starts_with(&format!("\"{says}\",\n")),
+            "{name}"
+        );
+    }
 }
 
 #[test]

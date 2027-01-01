@@ -13,6 +13,7 @@ use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 
+mod attachments;
 mod cases;
 mod console;
 mod evidence;
@@ -1429,18 +1430,15 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 3] = [
-    "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
-    "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
-    "/api/platform/provider-connections",
-];
+const LEFT: [&str; 1] = ["/api/marketplace/support-requests/ops/{id}/attachments/access-audit"];
 
 /// The reads over several contexts, which the mount `platform-control` answers.
-const ELSEWHERE: [&str; 5] = [
+const ELSEWHERE: [&str; 6] = [
     "/api/platform/insights/offer-economics/summary",
     "/api/platform/insights/ops/series",
     "/api/platform/insights/ops/summary",
     "/api/platform/operations-attention",
+    "/api/platform/provider-connections",
     "/api/platform/support-reference-lookup/{reference}",
 ];
 
@@ -1826,8 +1824,13 @@ fn a_party_can_do_the_same() {
             "" => "/".to_owned(),
             path => path.replace('{', ":").replace('}', ""),
         };
-        // A party that decides a case itself is refused by the rules, and leaves no attempt.
-        if path == "/:id/resolve" {
+        // A party that decides a case itself is refused by the rules, and leaves no attempt. Photos that come
+        // before their case belong to one, and have a handler of their own.
+        let others = [
+            "/:id/resolve",
+            "/participant-attempts/:attemptId/attachments",
+        ];
+        if others.contains(&&*path) {
             continue;
         }
         let (_, name) = paths.iter().find(|(known, _)| *known == path).unwrap();

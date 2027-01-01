@@ -18,7 +18,7 @@ use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
-use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
+use chase_sets_catalog_providers_api::{NAME as CATALOG_PROVIDERS, tells_connections};
 use chase_sets_event_store::{
     Limits,
     room::{SIZES, Sizes},
@@ -364,6 +364,7 @@ impl Config {
             ),
             (cannot_search, Method::GET, SEARCH, wrong),
             (cannot_search, Method::POST, agent_commerce::SEARCH, wrong),
+            (cannot_search, Method::POST, agent_commerce::TALK, wrong),
         ];
         let handed_back = handed_back
             .into_iter()
@@ -385,6 +386,18 @@ impl Config {
         }
         if !is_open(Work::Activation, set) {
             ownership.hand_back(&Method::POST, ACTIVATED);
+        }
+
+        let photos = chase_sets_platform_operations_api::photos_left(set);
+        for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
+            ownership.hand_back(&method, path);
+        }
+
+        // Only the mount that asks the Catalog's providers knows how they stand.
+        let mut named = ownership.contexts().iter();
+        let has_providers = named.any(|one| one.mount.name == CATALOG_PROVIDERS);
+        if !has_providers || !tells_connections(set) {
+            ownership.hand_back(&Method::GET, chase_sets_platform_control_api::CONNECTIONS);
         }
 
         if set(CURSOR_SECRET).is_some() {
@@ -534,6 +547,8 @@ impl Config {
             .map_err(ConfigRefused::NotPositive)?;
         grants_rule(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        agent_commerce::window(|name| settings.get(name).map(String::as_str))
+            .map_err(ConfigRefused::NotPositive)?;
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
@@ -585,7 +600,7 @@ mod tests {
 
     use super::*;
     use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
-    use corten::http::HeaderMap;
+    use corten::http::{HeaderMap, HeaderValue, header::CONTENT_LENGTH};
 
     static LISTS: Context = Context {
         mount: &Mount {
@@ -909,7 +924,7 @@ mod tests {
             let expected = if is_native {
                 vec![]
             } else {
-                vec![agent_commerce::SEARCH]
+                vec![agent_commerce::SEARCH, agent_commerce::TALK]
             };
             assert_eq!(told, expected);
         }
@@ -1130,6 +1145,36 @@ mod tests {
     }
 
     #[test]
+    fn connections_to_providers_are_native_only_where_it_is_known_how_they_stand() {
+        const KEY: [(&str, &str); 3] = [
+            ("SCRYDEX_API_KEY", "a"),
+            ("SCRYDEX_TEAM_ID", "b"),
+            ("DEPLOYMENT_ENVIRONMENT", "staging"),
+        ];
+        const MISSING: (&str, &str) = ("NATIVE_SCRYDEX_CREDENTIALS", "missing");
+        let native = |contexts: &str, more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rev().find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let path = chase_sets_platform_control_api::CONNECTIONS;
+            owned
+                .route(&Method::GET, path, None, &HeaderMap::new())
+                .is_some()
+        };
+        let both = "platform-control,catalog-providers";
+        assert!(native(both, &KEY));
+        assert!(native(both, &[MISSING]));
+        assert!(!native(both, &[]));
+        assert!(!native(both, &KEY[1..]));
+        assert!(!native(both, &[KEY[0], KEY[1]]));
+        assert!(!native("platform-control", &KEY));
+        assert!(!native("platform-control", &[MISSING]));
+    }
+
+    #[test]
     fn promotions_of_many_are_native_only_where_nothing_stops_any() {
         let native = |more: &'static str, value: &'static str, path: &str| {
             let var = |name: &str| {
@@ -1164,6 +1209,53 @@ mod tests {
             "tcgdex",
             REAPPLY
         ));
+    }
+
+    #[test]
+    fn photos_are_native_only_with_a_place_to_keep_them_and_a_program_to_draw_them() {
+        let shown = [
+            "/api/marketplace/support-requests/case/attachments/one",
+            "/api/marketplace/operations/return-intake/evidence/one",
+        ];
+        let taken = [
+            "/api/marketplace/support-requests/case/attachments",
+            "/api/marketplace/support-requests/participant-attempts/one/attachments",
+            "/api/marketplace/operations/return-intake/evidence",
+        ];
+        let native = |more: &[(&str, &str)]| {
+            let owned = built("fulfillment,platform-operations", more).ownership;
+            // One of unknown length is relayed for that alone.
+            let sent = HeaderMap::from_iter([(CONTENT_LENGTH, HeaderValue::from_static("0"))]);
+            let is_native =
+                |method: &Method, path: &str| owned.route(method, path, None, &sent).is_some();
+            // What a case is does not depend on any of it.
+            let case = "/api/marketplace/support-requests/case";
+            assert!(is_native(&Method::GET, case));
+            (
+                shown.map(|path| is_native(&Method::GET, path)),
+                taken.map(|path| is_native(&Method::POST, path)),
+            )
+        };
+        let bucket = [
+            ("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", "s3"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_BUCKET", "photos"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_REGION", "auto"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID", "id"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        let here = std::env::temp_dir();
+        let here = here.to_str().unwrap();
+        let program = [
+            ("NATIVE_LISTING_PICTURE_MAKER", here),
+            ("NATIVE_LISTING_PICTURE_LIBRARY", here),
+        ];
+        assert_eq!(native(&[]), ([false; 2], [false; 3]));
+        assert_eq!(native(&program), ([false; 2], [false; 3]));
+        assert_eq!(native(&bucket), ([true; 2], [false; 3]));
+        assert_eq!(
+            native(&[&bucket[..], &program].concat()),
+            ([true; 2], [true; 3])
+        );
     }
 
     #[test]
@@ -1273,9 +1365,17 @@ mod tests {
 
     #[test]
     fn the_places_for_agents_are_positive_numbers() {
-        for name in crate::agent_tools::SETTINGS {
+        const OPEN: (&str, &str) = ("CHASE_SETS_CHECKOUT_CLOSED", "false");
+        // The last of the changes' settings is how old a signature may be.
+        let ages = agent_commerce::CHANGES
+            .last()
+            .map(|last| (AGENT_COMMERCE, last.name));
+        let places = crate::agent_tools::SETTINGS
+            .into_iter()
+            .flat_map(|name| [AGENT_TOOLS, AGENT_COMMERCE].map(|mount| (mount, name)));
+        for (mount, name) in places.chain(ages) {
             for (told, is_good) in [("3", true), ("0", false), ("-1", false), ("many", false)] {
-                let vars = [&NATIVE[..], &[(CONTEXTS, AGENT_TOOLS), (name, told)]].concat();
+                let vars = [&NATIVE[..], &[(CONTEXTS, mount), OPEN, (name, told)]].concat();
                 let var = |name: &str| {
                     let found = vars.iter().rfind(|(key, _)| *key == name);
                     found.map(|(_, value)| (*value).to_owned())

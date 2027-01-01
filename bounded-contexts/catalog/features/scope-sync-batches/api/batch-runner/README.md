@@ -42,7 +42,7 @@ The `tcgplayer` units are requests that the operator's browser extension fetches
 3. A run of such a scope belongs to one start of it: its batch, record and attempt. A start that a dead worker left without imports is gone on with.
 4. A request of the same operator for the same, under the same profile version, is joined while it waits for its answer. Else a job and a row of `catalog_set_name_requests` are written. The run is linked to it either way.
 
-One request is open at a time. A pass closes the open one if it has expired, with "extension-unavailable" for its job and the scopes that wait for it, and what the extension had sent of it is not kept. Without an open one it opens the oldest that waits, for 15 minutes. `CATALOG_INTEGRATION_WORKER_MODE=disabled` stops both. The API does the same when an extension asks for work, and an advisory lock keeps the two apart.
+One request is open at a time. A pass closes the open one if it has expired, with "extension-unavailable" for its job and the scopes that wait for it, and what the extension had sent of it is not kept. Without an open one it opens the oldest that waits, for 15 minutes. `CATALOG_INTEGRATION_WORKER_MODE=disabled` stops both. The API does the same when an extension asks for work (`postgres::current`, which the native API calls), and an advisory lock keeps the two apart.
 
 ### Ending a scope
 

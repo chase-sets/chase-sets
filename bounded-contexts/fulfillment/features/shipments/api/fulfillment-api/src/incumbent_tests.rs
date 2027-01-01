@@ -3,14 +3,14 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, actions, changes, command_center, evidence, intake, label_words,
+    CONTEXT, actions, changes, command_center, evidence, evidence_upload, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, return_words,
     returns, review_words,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
     ship_to, shipments, taking,
 };
-use chase_sets_api_mounts::{Access, Rule, Waits};
+use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -131,6 +131,8 @@ const RETURN_QUERIES: &str = include_str!("../../../../return-shipments/read-mod
 const RETURN_EVENTS: &str = include_str!("../../../../return-shipments/domain/domain.ts");
 const INTAKE: &str = include_str!("../../../../return-shipments/domain/facility-intake.ts");
 const UNNAMED: &str = include_str!("../../../../return-shipments/domain/unidentified-package.ts");
+const UNNAMED_STORE: &str =
+    include_str!("../../../../return-shipments/api/unidentified-package-event-store.ts");
 const EVIDENCE: &str = include_str!("../../../../return-shipments/api/evidence.ts");
 const RETURN_RULES: &str = include_str!("../../../../return-shipments/domain/common.ts");
 const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
@@ -832,7 +834,13 @@ fn the_typescript_is_the_one_this_follows() {
             RETURN_RUNTIME,
             "  const { commandHandler, repository } = createAggregateCommandHandler(",
             "\n  const labelPurchase",
-            0xddc2_65d6_5816_b3e0,
+            0xa2da_71a2_2510_03d0,
+        ),
+        (
+            UNNAMED_STORE,
+            "import type { EventStore }",
+            "",
+            0xaa5b_4a3e_a848_ae36,
         ),
         (
             RETURN_QUERIES,
@@ -890,6 +898,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RETURNS,
+            "  app.post(\"/evidence\", async",
+            "\n  });\n",
+            0x6185_4e6a_acaf_1b99,
+        ),
+        (
+            RETURNS,
+            "function requiredFacilityId(",
+            "\nfunction isConcurrencyConflict(",
+            0x054a_16c3_a801_1242,
+        ),
+        (
+            RETURNS,
             "  app.get(\"/evidence/:attachmentId\"",
             "\n  });\n",
             0xc20b_a4ec_9b8c_32a4,
@@ -911,6 +931,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    completeFacilityIntake: async (",
             "\n    uploadEvidence",
             0x3621_f3aa_7c85_f915,
+        ),
+        (
+            RETURN_RUNTIME,
+            "    uploadEvidence: (input) =>",
+            "\n    getEvidence: async (",
+            0x4bdf_7806_f08f_d247,
         ),
         (
             RETURN_RUNTIME,
@@ -949,6 +975,12 @@ fn the_typescript_is_the_one_this_follows() {
             "function facilityStorageSegment(",
             "\nfunction hasExpectedSignature(",
             0xa28c_27ff_b42c_d59a,
+        ),
+        (
+            EVIDENCE,
+            "function hasExpectedSignature(",
+            "\nexport async function verifyStoredReturnIntakeEvidence(",
+            0x55e3_14c8_e2d1_3493,
         ),
         (
             EVIDENCE,
@@ -1317,7 +1349,7 @@ fn the_typescript_is_the_one_this_follows() {
             PRODUCTS,
             "const conditionCodes =",
             "",
-            0x0cb1_1bd6_3e42_b9f8,
+            0x1f78_f17b_25f7_927b,
         ),
         (
             ALIASES,
@@ -2038,7 +2070,7 @@ fn the_typescript_is_the_one_this_follows() {
             KNOWN_MEASURES,
             "export async function listResolvedProductMeasuresByProductIds(",
             "\n}\n",
-            0x7ef5_d3ff_c138_638b,
+            0x4ad0_7cbe_181a_04a1,
         ),
         (
             PLANNED_FROM,
@@ -2826,8 +2858,6 @@ fn labels_are_voided_as_the_incumbent_does() {
 }
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers: it keeps files.
-const LEFT: [&str; 1] = ["POST /api/marketplace/operations/return-intake/evidence"];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createAccountShipmentRoutes", ROUTES),
@@ -2863,9 +2893,9 @@ fn routes(under: &str, code: &str) -> Vec<String> {
         })
         .collect()
 }
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here too.
 #[test]
-fn every_route_is_here_or_left_on_purpose() {
+fn every_route_is_here() {
     let mounts = part(API, "export function buildFulfillmentApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let (mut offered, mut mounted) = (Vec::new(), Vec::new());
@@ -2883,16 +2913,11 @@ fn every_route_is_here_or_left_on_purpose() {
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules;
-    for left in LEFT {
-        let (method, path) = left.split_once(' ').unwrap();
-        let taken = |rule: &Rule| rule.method == method && takes(rule.path, path);
-        assert!(!rules.iter().any(taken), "{left}");
-    }
     let here = rules
         .iter()
         .filter(|rule| rule.path.starts_with(BASE))
         .map(|rule| format!("{} {}", rule.method, rule.path));
-    let mut here: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
+    let mut here: Vec<String> = here.collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
@@ -3044,6 +3069,16 @@ fn a_caller_reads_the_same_words() {
     for told in [returns::NO_FACILITY, returns::NO_IDENTIFIER] {
         assert!(RETURNS.contains(&format!("\"{told}\"")), "{told}");
     }
+    let pictures = [
+        evidence_upload::OTHER_TYPE,
+        evidence_upload::SIZE,
+        evidence_upload::MISMATCH,
+        evidence_upload::REJECTED,
+        evidence_upload::NOT_NOW,
+        evidence_upload::TOO_LARGE,
+        evidence_upload::MANY,
+        evidence_upload::UNREADABLE,
+    ];
     for (source, told) in [
         (RETURNS, &[intake::NO_RETURN, intake::NO_PACKAGE][..]),
         (RETURNS, &[intake::NOT_EXPECTED, intake::POLICY]),
@@ -3061,6 +3096,10 @@ fn a_caller_reads_the_same_words() {
         (UNNAMED, &[intake::NO_RECONCILER, intake::NO_RECONCILING]),
         (RETURNS, &[taking::NO_PACKAGE_ID]),
         (RETURNS, &[evidence::NOT_FOUND, evidence::EXPIRED]),
+        (RETURNS, &[evidence_upload::NO_PICTURE]),
+        (EVIDENCE, &pictures.map(|(_, words)| words)),
+        (EVIDENCE, &pictures.map(|(code, _)| code)),
+        (EVIDENCE, &[evidence_upload::SCANNED]),
         (
             EVIDENCE,
             &[evidence::ELSEWHERE, evidence::MISSING, evidence::ALTERED],
@@ -3319,9 +3358,9 @@ fn what_a_facility_finds_is_named_the_same() {
 #[test]
 fn a_bucket_is_named_as_the_typescript_names_it() {
     let names = part(CONFIG, "function loadListingPhotoStorageConfig(", "\n}\n");
-    for setting in evidence::SETTINGS {
-        let named = format!("EnvName: \"{}\",", setting.name);
-        assert_eq!(names.matches(&named).count(), 1, "{}", setting.name);
+    for setting in chase_sets_support_evidence_pictures::BUCKET_SETTINGS {
+        let named = format!("EnvName: \"{setting}\",");
+        assert_eq!(names.matches(&named).count(), 1, "{setting}");
     }
     let made = part(
         HOST_START,
@@ -3331,4 +3370,14 @@ fn a_bucket_is_named_as_the_typescript_names_it() {
     assert!(made.contains("createS3ObjectStorage({ ...storageConfig,"));
     let given = "createReturnIntakeEvidenceStorage(config.listingPhotoStorage)";
     assert_eq!(HOST_START.matches(given).count(), 1);
+}
+
+/// Both hosts have to take the same lock for a custody identifier, and to look for it in the same place.
+#[test]
+fn a_custody_identifier_is_asked_for_as_the_typescript_asks() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for statement in [crate::taking::CUSTODY, crate::taking::HOLDER] {
+        let statement = words(statement);
+        assert!(words(UNNAMED_STORE).contains(&statement), "{statement}");
+    }
 }

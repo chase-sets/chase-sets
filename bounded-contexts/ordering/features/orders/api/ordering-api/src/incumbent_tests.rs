@@ -14,6 +14,7 @@ const ORDER_AGENTS: &str = include_str!("../../mcp.ts");
 const POSTAGE_AGENTS: &str = include_str!("../../../../postage-policies/api/mcp.ts");
 const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const SHIPPING_RATES: &str = include_str!("../../../domain/shipping-rates.ts");
 const CLEANUP: &str = include_str!("../../cleanup-authority.ts");
 const GIVEN_BACK: &str =
     include_str!("../../../../../../inventory/features/holds/api/cleanup-authority.ts");
@@ -92,6 +93,12 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            SHIPPING_RATES,
+            "export const defaultShippingRates",
+            "",
+            0x3c3b_9b87_d477_bb51,
+        ),
         (
             CALLED,
             "export function readMcpStringArgument(",
