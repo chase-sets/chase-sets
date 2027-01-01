@@ -2,8 +2,10 @@ import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inve
 import {
   canonicalClaimRegistry,
   resolveUnresolvedPublicDisclosureText,
+  type CanonicalClaimDefinition,
   type CanonicalClaimId,
 } from "./canonical-claims";
+import { policyPlainText } from "./policy-markup";
 import type { PublicPolicyRegistryEntry } from "./policy-registry";
 
 export type CanonicalClaimViolation = Readonly<{
@@ -60,6 +62,15 @@ export function projectCanonicalClaimReviewCorpus(
   );
 }
 
+/** The sentences a reader sees, in lower case. A line, list item or table cell always ends one. */
+function visibleSentences(source: string): readonly string[] {
+  return policyPlainText(source)
+    .toLowerCase()
+    .split(/\n|(?<=[.!?])\s+/)
+    .map((sentence) => sentence.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
 function citationParts(ref: string): readonly string[] {
   return ref
     .split(";")
@@ -83,33 +94,58 @@ function citationParts(ref: string): readonly string[] {
  * unresolved must carry a structural claim-disclosure segment for it (the
  * claim-aware boundary, not free-form prose), and no section's rendered
  * draft text corpus-wide may contain a claim's narrow, per-claim forbidden
- * settled-style phrasing while that claim remains unresolved (defense in
- * depth, independent of section/file naming).
+ * phrasing (defense in depth, independent of section/file naming). The text
+ * a numbered document opens with is checked the same way.
+ *
+ * An owner-decided claim may be stated only by a section that declares it, in
+ * words the owner approved, in a document the same ruling approved, and it
+ * keeps an open question until counsel has reviewed it. In that section every
+ * sentence that touches the claim must be one of the approved ones.
  */
 export function evaluateCanonicalClaimConsistency(
   registry: readonly PublicPolicyRegistryEntry[],
   repoRoot: string,
+  claims: Readonly<Record<string, CanonicalClaimDefinition>> = canonicalClaimRegistry,
 ): readonly CanonicalClaimViolation[] {
   const violations: CanonicalClaimViolation[] = [];
 
   for (const entry of registry) {
     const policyKey = entry.artifact.metadata.policyKey;
-    for (const section of entry.artifact.sections) {
-      const lowered = section.draftText.toLowerCase();
-      for (const [claimId, definition] of Object.entries(canonicalClaimRegistry)) {
-        if (definition.status !== "unresolved") {
+    const texts = [
+      { id: "title", text: entry.artifact.title, declared: [] as readonly string[] },
+      { id: "description", text: entry.artifact.description, declared: [] as readonly string[] },
+      ...entry.artifact.sections.map((section) => ({
+        id: section.id,
+        text: `${section.title}\n${section.draftText}`,
+        declared: (section.reviewManifest.canonicalClaims ?? []).map(({ claimId }): string => claimId),
+      })),
+    ];
+    for (const { id, text, declared } of texts) {
+      const lowered = policyPlainText(text).toLowerCase();
+      for (const [claimId, definition] of Object.entries(claims)) {
+        if (definition.status === "settled") {
           continue;
         }
         for (const phrase of definition.forbiddenAssertionPhrases ?? []) {
           if (lowered.includes(phrase.toLowerCase())) {
             violations.push({
               policyKey,
-              sectionId: section.id,
+              sectionId: id,
               claimId,
               reason:
                 `renders a forbidden settled-style assertion ('${phrase}') in its public draft text for the ` +
-                `unresolved canonical claim '${claimId}' — this applies regardless of whether the section ` +
+                `${definition.status} canonical claim '${claimId}' — this applies regardless of whether the section ` +
                 "declares that claim in its own canonicalClaims manifest.",
+            });
+          }
+        }
+        for (const term of declared.includes(claimId) ? [] : (definition.ownerDecision?.governedTerms ?? [])) {
+          if (term.test(lowered)) {
+            violations.push({
+              policyKey,
+              sectionId: id,
+              claimId,
+              reason: `touches the owner-decided claim '${claimId}' ('${term.source}') without declaring it.`,
             });
           }
         }
@@ -122,9 +158,7 @@ export function evaluateCanonicalClaimConsistency(
     for (const section of entry.artifact.sections) {
       const claimRefs = section.reviewManifest.canonicalClaims ?? [];
       for (const claimRef of claimRefs) {
-        const definition = (
-          canonicalClaimRegistry as Record<string, (typeof canonicalClaimRegistry)[keyof typeof canonicalClaimRegistry]>
-        )[claimRef.claimId];
+        const definition = claims[claimRef.claimId];
         if (!definition) {
           violations.push({
             policyKey,
@@ -190,7 +224,7 @@ export function evaluateCanonicalClaimConsistency(
               policyKey,
               sectionId: section.id,
               claimId: claimRef.claimId,
-              reason: "is registered unresolved but this section cites settled-style product-truth evidence for it.",
+              reason: `is registered ${definition.status} but this section cites settled-style product-truth evidence for it.`,
             });
           }
           if (section.reviewManifest.openQuestions.length === 0) {
@@ -198,8 +232,47 @@ export function evaluateCanonicalClaimConsistency(
               policyKey,
               sectionId: section.id,
               claimId: claimRef.claimId,
-              reason: "is registered unresolved but this section carries no open question reflecting that.",
+              reason: `is registered ${definition.status} but this section carries no open question reflecting that.`,
             });
+          }
+          if (definition.status === "owner-decided") {
+            const sentences = visibleSentences(`${section.title}\n${section.draftText}`);
+            const {
+              approvedStatements = [],
+              governedTerms = [],
+              sectionTerms = [],
+              reference,
+            } = definition.ownerDecision ?? {};
+            const approved = new Set(approvedStatements.flat());
+            for (const sentence of sentences) {
+              if (!approved.has(sentence) && [...governedTerms, ...sectionTerms].some((term) => term.test(sentence))) {
+                violations.push({
+                  policyKey,
+                  sectionId: section.id,
+                  claimId: claimRef.claimId,
+                  reason: `is owner-decided but this section touches it in a sentence the owner did not approve: '${sentence}'`,
+                });
+              }
+            }
+            if (
+              !approvedStatements.some((statements) => statements.every((statement) => sentences.includes(statement)))
+            ) {
+              violations.push({
+                policyKey,
+                sectionId: section.id,
+                claimId: claimRef.claimId,
+                reason: "is owner-decided but this section does not state it in the words the owner approved.",
+              });
+            }
+            if (reference === undefined || entry.artifact.metadata.ownerApprovalReference !== reference) {
+              violations.push({
+                policyKey,
+                sectionId: section.id,
+                claimId: claimRef.claimId,
+                reason: "is owner-decided but the ruling that decided it did not approve this document.",
+              });
+            }
+            continue;
           }
           const hasDisclosure = (section.claimDisclosures ?? []).some(
             (disclosure) => disclosure.claimId === claimRef.claimId,
@@ -219,9 +292,7 @@ export function evaluateCanonicalClaimConsistency(
       }
 
       for (const disclosure of section.claimDisclosures ?? []) {
-        const definition = (
-          canonicalClaimRegistry as Record<string, (typeof canonicalClaimRegistry)[keyof typeof canonicalClaimRegistry]>
-        )[disclosure.claimId];
+        const definition = claims[disclosure.claimId];
         if (!definition) {
           violations.push({
             policyKey,
@@ -238,7 +309,7 @@ export function evaluateCanonicalClaimConsistency(
             sectionId: section.id,
             claimId: disclosure.claimId,
             reason:
-              "renders a claimDisclosures segment for a claim the canonical registry marks settled; use ordinary draftText prose instead.",
+              "renders a claimDisclosures segment for a claim the canonical registry does not mark unresolved; use ordinary draftText prose instead.",
           });
         } else if (!definition.unresolvedPublicDisclosure) {
           violations.push({

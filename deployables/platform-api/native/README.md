@@ -275,6 +275,10 @@ a context taken out takes its exceptions with it.
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
 start, `platform-api.native.handed-back`, with the reason. No log line holds the value of a setting.
 
+Before it listens, each context it answers may store what has to be there first (`Answers::begin`). Today only
+[Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role)
+does. The host does not start where that fails or takes more than 20 seconds. The log says why.
+
 At its start the host raises its limit on open files to what the container allows, since each relayed
 stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.
 
@@ -435,9 +439,7 @@ TypeScript bootstrap alone.
 Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
-2. To record at its start who may say what an account may do beyond its role, as the TypeScript API does at its own.
-   See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
-3. What the bootstrap makes sure of in the Catalog (`seedCatalogDatabase` under `catalog-integration-bootstrap`): its
+2. What the bootstrap makes sure of in the Catalog (`seedCatalogDatabase` under `catalog-integration-bootstrap`): its
    integration profiles and the profiles of product measures. A new environment has none without it.
 
 ## Database access

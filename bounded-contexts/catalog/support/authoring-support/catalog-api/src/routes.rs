@@ -5,7 +5,7 @@ use crate::{
     NAME, Stop, acceptance, aliases, attention, authored, batches, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, coverage, dimensions, discoveries, fields, impact, import_changes,
+    components, contents, coverage, dimensions, discoveries, fields, held, impact, import_changes,
     imports, items, jobs, mappings, measures, observation, observations, profiles, publishing,
     queue,
     references::{self, ReferenceRecord, ReferenceType},
@@ -14,7 +14,7 @@ use crate::{
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Mount, Params,
+    Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
     Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
@@ -308,6 +308,7 @@ pub static CONTEXT: Context = Context {
             post(batches::CANCEL),
             post(batches::RESUME),
             post(batches::RETRY),
+            post(held::RESOLVE),
             read(measures::ALL),
             post(measures::ALL),
             post(measures::PREVIEW),
@@ -346,6 +347,12 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed(observations::OPTIONS),
             relayed(observations::SURFACE),
+            // A file that this host has no room for. The TypeScript API takes up to 16 MiB.
+            Relayed {
+                method: Method::POST,
+                path: held::RESOLVE,
+                asked: Some(Asked::Larger(held::LARGEST)),
+            },
         ],
         projections: PROJECTIONS,
     },
@@ -496,6 +503,7 @@ impl Routes {
                 changes_only_databases();
                 batches::command(db, path, (id, ""), call.signed_in()?).await?
             }
+            ("POST", held::RESOLVE) => held::resolve(db, call).await?,
             ("POST", batches::RETRY) => {
                 let (id, set) = (call.params.get("batchId"), call.params.get("scopeRecordId"));
                 changes_only_databases();
@@ -703,7 +711,13 @@ mod tests {
             }),
             params: rule.params(path),
             query: Query::parse(Some("scopeRecordId=csr_1&operation=retire")),
-            headers: HeaderMap::from_iter([(http::header::IF_MATCH, "a".parse().unwrap())]),
+            headers: HeaderMap::from_iter([
+                (http::header::IF_MATCH, "a".parse().unwrap()),
+                (
+                    http::header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=a".parse().unwrap(),
+                ),
+            ]),
             body: Body::new(async { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -765,6 +779,7 @@ mod tests {
             attention::COMMANDS => r#"{ "intent": "restore", "itemKey": "a" }"#,
             impact::REAPPLY => r#"{ "providerKey": "a", "profileVersion": "v1" }"#,
             scope_states::STATE => SCOPE,
+            held::RESOLVE => HELD,
             measures::ALL => MEASURED,
             measures::PREVIEW => r#"{ "action": "archive", "profileId": "pmp_1" }"#,
             path if path.starts_with(measures::ALL) => "",
@@ -794,6 +809,12 @@ mod tests {
         "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
         "fields": {}, "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
     }"#;
+
+    /// A file with one set.
+    const HELD: &str = concat!(
+        "--a\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.csv\"\r\n\r\n",
+        "Product Line,Set Name\r\nMagic,A\r\n--a--",
+    );
 
     /// A set, as a page asks how far it is.
     const SCOPE: &str = r#"{

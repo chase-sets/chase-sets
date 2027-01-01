@@ -3,7 +3,8 @@ export const policiesEnglishTranslations = {
   "publicPresence.info.authenticityTerms.eyebrow": "Authenticity service terms",
   "publicPresence.info.founders.eyebrow": "Founders offer",
   "publicPresence.info.paymentsTerms.eyebrow": "Payments terms",
-  "publicPresence.info.policies.approved.description": "It applies to you only once it takes effect and you accept it.",
+  "publicPresence.info.policies.approved.description":
+    "It applies to you only once it takes effect and, if it is a contract, you accept it.",
   "publicPresence.info.policies.approved.effectivePending": "Not in effect yet",
   "publicPresence.info.policies.approved.title": "This version isn't in effect yet",
   "publicPresence.info.policies.counselPending.description":
@@ -35,7 +36,7 @@ export const policiesEnglishTranslations = {
   "publicPresence.info.terms.toc.label": "Terms sections",
   "publicPresence.info.terms.toc.title": "On this page",
   "publicPresence.routes.agentTerms.meta.description":
-    "The versioned Chase Sets agent connector terms artifact, registered for counsel review before any language takes effect.",
+    "Read the Chase Sets terms for connecting a software agent to your account and for building on our interfaces.",
   "publicPresence.routes.agentTerms.meta.title": "Agent Connector Terms | Chase Sets",
   "publicPresence.routes.authenticityTerms.meta.description":
     "The versioned Chase Sets authenticity service terms artifact, registered for counsel review before any language takes effect.",
@@ -44,13 +45,13 @@ export const policiesEnglishTranslations = {
     "Read the proposed eligibility rules, benefits and limits. The Founders offer is still under review and is not yet in effect.",
   "publicPresence.routes.founders.meta.title": "Founders Offer Draft | Chase Sets",
   "publicPresence.routes.paymentsTerms.meta.description":
-    "The versioned Chase Sets payments terms artifact, registered for counsel review before any language takes effect.",
+    "Read how paying, holds, wallets and payouts work on Chase Sets.",
   "publicPresence.routes.paymentsTerms.meta.title": "Payments Terms | Chase Sets",
   "publicPresence.routes.privacy.meta.description":
-    "Read the Chase Sets privacy policy for public-site and early access data.",
+    "Read what personal information Chase Sets collects, why, who receives it and what you can ask us to do.",
   "publicPresence.routes.privacy.meta.title": "Privacy | Chase Sets",
   "publicPresence.routes.sellerAgreement.meta.description":
-    "The versioned Chase Sets seller agreement artifact, registered for counsel review before any language takes effect.",
+    "Read the Chase Sets rules for listing, selling and shipping items.",
   "publicPresence.routes.sellerAgreement.meta.title": "Seller Agreement | Chase Sets",
   "publicPresence.routes.terms.meta.description":
     "Read the Chase Sets terms of service for public-site access and marketplace workflows.",

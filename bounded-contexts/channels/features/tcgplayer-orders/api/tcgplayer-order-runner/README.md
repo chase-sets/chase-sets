@@ -4,8 +4,8 @@ The opt-in `native-postgres` feature runs one pass of `channels-tcgplayer-orders
 the worker job that takes the orders a seller's connector read from TCGplayer out
 of the seller's stock. It runs on the shared runner's `run_steps_fenced` under the
 job's own lease and schedule row, so it and the TypeScript worker never run the
-job at the same time. The native host runs it when `WORKER_NATIVE_JOBS` names it,
-as staging's does. It reads what the connector already stored and
+job at the same time. The native host runs it when `WORKER_NATIVE_JOBS` names it;
+no deployed worker does now. It reads what the connector already stored and
 contacts no provider.
 
 ## A pass
