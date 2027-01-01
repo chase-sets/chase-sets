@@ -453,7 +453,7 @@ export async function applyContextSchema(
 
   const elapsedMs = Date.now() - startedAt;
   throw new Error(
-    `Schema bootstrap hit PostgreSQL ${lastRetryCondition.condition} for ${attempts} attempts over ${elapsedMs}ms while applying idempotent schema SQL. Another database session may be holding a relation lock; retry the deploy after the lock clears or inspect active database sessions if this persists.`,
+    `Schema bootstrap hit PostgreSQL ${lastRetryCondition.condition} for ${attempts} attempts over ${elapsedMs}ms while applying idempotent schema SQL. Another database session may be holding a relation lock, or an earlier bootstrap's statement may still be running; retry the deploy after the lock clears or inspect active database sessions if this persists.`,
     { cause: lastRetryableError },
   );
 }
