@@ -1695,7 +1695,9 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       await jobsDone(mixed, 30_000);
       expect((await worker.lines("native-job-schedule.started")).length).toBe(schedule === "native" ? 1 : 0);
       expect(await worker.lines("platform-worker.runner.failed")).toEqual([]);
-      const failed = (await worker.lines()).filter((line) => line.message?.startsWith("Native scheduled job item failed"));
+      const failed = (await worker.lines()).filter((line) =>
+        String(line.message).startsWith("Native scheduled job item failed"),
+      );
       expect(failed).toEqual([]);
       expect(await worker.signal("SIGTERM")).toBe(0);
       expect(await jobLeases()).toEqual([]);
