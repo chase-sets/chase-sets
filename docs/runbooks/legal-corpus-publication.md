@@ -48,7 +48,7 @@ LEFT JOIN event_store_events e ON e.stream_id = w.stream_id
 ORDER BY w.policy_key, e.stream_version;
 ```
 
-For a fresh installation expect two rows, one per key, no events and absent or zero current versions. Those are readable, never-activated authorities. A query error is a stop, not an empty result. If there are events, do not infer inactivity from the last row alone. Require a successful read with Identity's `readConsentActivationAuthority` for each mapped key against this store: the full history must decode, `isActive` must be false and `activeVersion` and `activeDocumentId` null. Stop on an active, unreadable or inconsistent history. Do not write to either table.
+Expect exactly two rows, one per key, with no events and absent or zero current versions. Those are readable, never-activated authorities. If either stream has events, the query fails or the result differs in any other way, stop and ask engineering. Do not release or write to either table.
 
 ## Document And Activation
 

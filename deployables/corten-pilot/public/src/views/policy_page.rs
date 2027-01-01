@@ -76,6 +76,10 @@ impl Words {
     }
 }
 
+fn effective_date(t: PolicyMsg, at: SystemTime) -> String {
+    t.date(at, DateStyle::Long).zone(Visitor::named("America/Chicago")).to_string()
+}
+
 #[component(css)]
 pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy, now: SystemTime) -> impl Render + 'a {
     let mut words = Words::of(t, doc, policy);
@@ -129,7 +133,7 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy, now: SystemTim
                 <p>
                     {effective}
                     if let Some((iso, at)) = date {
-                        " " <time datetime={iso}>{t.date(at, DateStyle::Long).zone(Visitor::named("America/Chicago"))}</time> "."
+                        " " <time datetime={iso}>{effective_date(t, at)}</time> "."
                     }
                 </p>
                 <p>{&words.locale}</p>
@@ -235,4 +239,13 @@ fn Inlines<'a>(content: &'a [Inline]) -> impl Render + 'a {
             }
         }
     }
+}
+
+#[test]
+fn the_effective_date_is_the_day_in_wichita_even_when_utc_is_a_day_ahead() {
+    use corten::i18n::Messages as _;
+
+    let t = PolicyMsg::for_locale("en");
+    let at = parse_timestamp("2027-01-03T05:59:00.000Z").unwrap();
+    assert_eq!(effective_date(t, at), "January 2, 2027");
 }
