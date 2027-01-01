@@ -16,7 +16,7 @@ const schedules = "catalog_provider_refresh_schedule";
 const versions = "catalog_provider_integration_profile_versions";
 
 /** Where each provider keeps the list it is asked for first. */
-const lists = {
+export const lists = {
   lorcanajson: "https://lorcanajson.org/files/current/en/allCards.json",
   lorcast: "https://api.lorcast.com/v0/sets",
   mtgjson: "https://mtgjson.com/api/v5/SetList.json",
@@ -31,7 +31,7 @@ const large: readonly Provider[] = ["lorcanajson", "mtgjson", "ygojson"];
 const everyone = (Object.keys(lists) as Provider[]).filter((provider) => !large.includes(provider));
 
 /** What is left of a run. Of a time that lies ahead, how far it does. */
-const tables = {
+export const tables = {
   schedules: `SELECT (to_jsonb(one) - 'next_run_at')::text || (next_run_at - last_run_started_at)::text AS row
     FROM ${schedules} one WHERE last_run_started_at IS NOT NULL ORDER BY provider_key`,
   observations: `SELECT to_jsonb(one)::text AS row FROM catalog_provider_scope_observations one
@@ -95,7 +95,7 @@ const listed = async () => {
   return (JSON.parse(await readFile(fixture, "utf8")) as Readonly<{ answers: World }>).answers;
 };
 
-const withProviders = (run: (bench: Bench, it: Refreshing, free: StandIn, world: World) => Promise<void>) =>
+export const withProviders = (run: (bench: Bench, it: Refreshing, free: StandIn, world: World) => Promise<void>) =>
   withScrydex(async (bench, scrydex) => {
     const free = await startFreeProviders();
     try {

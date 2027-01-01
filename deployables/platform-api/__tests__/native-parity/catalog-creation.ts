@@ -19,7 +19,7 @@ const lines = { pokemon: "pokemon-trading-card-game", magic: "magic-the-gatherin
 const lineOf = (game: keyof typeof lines) => `ref_creation_line_${game}`;
 
 /** What is left of a request, in the order it came to be. */
-const tables = {
+export const tables = {
   events: `SELECT (to_jsonb(one) - 'global_position')::text AS row FROM event_store_events one ORDER BY global_position`,
   proposals: `SELECT to_jsonb(one)::text AS row FROM catalog_scope_record_proposals one ORDER BY proposal_id`,
   leases: `SELECT to_jsonb(one)::text AS row FROM catalog_sync_fanout_leases one ORDER BY lease_key`,
@@ -96,7 +96,7 @@ async function prepare({ both }: Creating, { databases }: Bench) {
       });
 }
 
-const withTcgdex = (run: (bench: Bench, it: Creating, tcgdex: StandIn) => Promise<void>) =>
+export const withTcgdex = (run: (bench: Bench, it: Creating, tcgdex: StandIn) => Promise<void>) =>
   withScrydex(async (bench, scrydex) => {
     const tcgdex = await startFreeProviders();
     try {
@@ -110,7 +110,7 @@ const withTcgdex = (run: (bench: Bench, it: Creating, tcgdex: StandIn) => Promis
   });
 
 /** A set of TCGdex as a proposal has it: neither its code nor when it came out. */
-const unknown = (setId: string, more: Row = {}, said: Row = {}): Row => ({
+export const unknown = (setId: string, more: Row = {}, said: Row = {}): Row => ({
   product_domain: "pokemon",
   scope_kind: "expansion",
   official_set_code: null,
@@ -118,14 +118,14 @@ const unknown = (setId: string, more: Row = {}, said: Row = {}): Row => ({
   evidence: { [setId]: { providerKey: "tcgdex", externalId: setId, label: setId, languageCode: "en", ...said } },
   ...more,
 });
-const reply = (body: unknown, more: Partial<Reply> = {}): Reply => ({
+export const reply = (body: unknown, more: Partial<Reply> = {}): Reply => ({
   status: 200,
   text: typeof body === "string" ? body : JSON.stringify(body),
   ...more,
 });
 const setsAt = (language: string, ...ids: readonly string[]) =>
   ids.map((one) => `api.tcgdex.net/v2/${language}/sets/${one}`);
-const named = (proposalId: string, more: Row = {}) => ({ proposalId, ...more });
+export const named = (proposalId: string, more: Row = {}) => ({ proposalId, ...more });
 
 /** Who may make sets, and what a request has to look like. */
 export const creationRefused = withTcgdex(async (bench, { asking, both, kept, make, sets }) => {

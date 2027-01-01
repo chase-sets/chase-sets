@@ -24,8 +24,9 @@ const account = (credits: Readonly<Record<string, unknown>>): Reply => ({
 export const well = account({ credits_remaining: 900, total_credits_consumed: 100 });
 
 /** The body, with the host that the native side has for the address of a sample product of TCGplayer. */
-export const sameHost = ({ text }: Answer) =>
-  readable(text.replaceAll("https://mp-search-api.tcgplayer.com/", "https://provider.example/"));
+export const neutralHost = (text: string) =>
+  text.replaceAll("https://mp-search-api.tcgplayer.com/", "https://provider.example/");
+export const sameHost = ({ text }: Answer) => readable(neutralHost(text));
 
 /** Both sides with a stand-in for Scrydex, and what one of the two pages is asked with. */
 export const providers = (bench: Bench, scrydex: Scrydex, page = path) => {
@@ -157,11 +158,9 @@ export const answered = withScrydex(async (bench, scrydex) => {
 export const stopped = withScrydex(async (bench, scrydex) => {
   const { start, asks, both, same } = providers(bench, scrydex);
   scrydex.answer(well);
-  const { rows: before } = await bench.databases
-    .on("typescript", "catalog")
-    .query<{
-      row: unknown;
-    }>(`SELECT to_jsonb(one) AS row FROM ${versions} one WHERE provider_key IN ('tcgdex', 'tcgplayer')`);
+  const { rows: before } = await bench.databases.on("typescript", "catalog").query<{
+    row: unknown;
+  }>(`SELECT to_jsonb(one) AS row FROM ${versions} one WHERE provider_key IN ('tcgdex', 'tcgplayer')`);
   const card = "tcgdex:pokemon:single-card:source-observation-import";
   for (const settings of [
     { CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "read-only", CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "scryfall" },
