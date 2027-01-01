@@ -159,7 +159,7 @@ async function founded({ databases }: Bench, n: number) {
   return accountId;
 }
 
-const born = (n: number, contactMethodId = id("ctm", n)): Step => [
+const born = (n: number, contactMethodId: string = id("ctm", n)): Step => [
   "created",
   {
     userId: id("usr", n),
