@@ -540,13 +540,13 @@ fn the_typescript_is_the_one_this_follows() {
             INTERRUPTED,
             "const abandonedAfterSeconds",
             "",
-            0xb3f4_a4d8_b3ec_ec8e,
+            0x9cbd_8cfc_88d8_63a4,
         ),
         (
             JOBS,
             "export function createOrderingInterruptedOrderRunners(",
             "\n}\n",
-            0x44d6_507f_70ab_5052,
+            0x4337_4f8f_a4bd_60a9,
         ),
         (
             ORDERED,
