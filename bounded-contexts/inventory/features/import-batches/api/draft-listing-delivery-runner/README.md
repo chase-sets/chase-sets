@@ -28,6 +28,8 @@ A refusal is kept as `<error code>:<diagnostic>`. A message refused as
 second, then after twice as long each time, up to an hour. The eighth delivery is
 the last of a message Marketplace read and will not list (`listing-rejected`). Where
 Marketplace could not be reached or was not ready, it is the 84th, after about three days.
+A product without a shipping measure (`shipping-measure-pending`) can get one much later, so
+its waits grow up to a day and the 100th delivery is the last, after about three months.
 Marketplace creates one draft for a message however often it gets it.
 
 `Delivered::logged` is the line the incumbent's worker logs of a refusal: the

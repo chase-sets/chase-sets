@@ -51,6 +51,7 @@ export type {
 export type { OrderingServices } from "./support/runtime-support/services";
 
 export {
+  createOrderingInterruptedOrderRunners,
   createOrderingLostDisputeRunners,
   createOrderingPaymentDeadlineSweepRunners,
   createOrderingRefundedOrderRunners,
