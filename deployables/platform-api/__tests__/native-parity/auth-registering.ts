@@ -44,10 +44,10 @@ type Resolution = Readonly<{
   resolvedAt: string;
   signature?: unknown;
 }>;
-type AgreedOf = (side: Side) => unknown;
+export type AgreedOf = (side: Side) => unknown;
 
 /** What each side says has to be agreed to. It is of another moment on each. */
-async function toAgree(bench: Bench, name: string, door: Door = "front", by: CallerName = "nobody") {
+export async function toAgree(bench: Bench, name: string, door: Door = "front", by: CallerName = "nobody") {
   const answers = await bench.compare.same(name, 200, bench.at(consent, by), {
     door,
     told: ({ text }: Answer) => readable(text).replace(/(?<="signature":")[A-Za-z0-9_-]{43}(?=")/u, "signed"),
@@ -72,7 +72,7 @@ export function signed(change: Partial<Resolution> = {}, key: string = consentKe
 let turn = 0;
 type More = Readonly<{ by?: CallerName; body?: object; agreed?: AgreedOf; headers?: Readonly<Record<string, string>> }>;
 /** What the page sends, with what one host gave to agree to. The hosts give it in turn. */
-async function registers(bench: Bench, email: unknown, more: More = {}): Promise<(side: Side) => Ask> {
+export async function registers(bench: Bench, email: unknown, more: More = {}): Promise<(side: Side) => Ask> {
   const { by = "nobody", body, headers = elsewhere() } = more;
   const agreed = more.agreed ?? (await toAgree(bench, "what is agreed to", doors[(turn += 1) % 2]));
   return (side) => post(bench, path, { email, registrationConsent: agreed(side), ...body }, by, headers);

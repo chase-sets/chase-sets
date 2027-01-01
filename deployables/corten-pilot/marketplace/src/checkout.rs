@@ -528,6 +528,7 @@ pub struct Screen {
     pub recorded_payment: Option<PaymentSummary>,
     pub wallet: Option<Wallet>,
     pub wallet_unavailable: bool,
+    pub review_terms: bool,
     pub addresses: Vec<SavedAddress>,
     pub address: SessionAddress,
     pub methods: Vec<String>,
@@ -963,6 +964,7 @@ impl Screen {
             recorded_payment,
             wallet,
             wallet_unavailable,
+            review_terms: false,
             addresses,
             address,
             methods,
@@ -1327,11 +1329,11 @@ async fn render(
                 _ => ("usd", "0.00"),
             };
             let method = asked_method(&place, &instruments);
-            let mut read = caller.payment_preview(total, currency, credit, &method).await;
+            let mut read = waiting.payment_preview(total, currency, credit, &method).await;
             // A balance that does not cover the order is not offered alone, so the page shows a card's
             // fee, not the balance's.
             if method == "platform-credit" && read.as_ref().is_ok_and(|quote| !balance_covers(quote)) {
-                read = caller.payment_preview(total, currency, credit, "card").await;
+                read = waiting.payment_preview(total, currency, credit, "card").await;
             }
             read.map_err(|error| tracing::warn!("the payment quote could not be read: {error}")).ok()
         }
@@ -1363,6 +1365,9 @@ async fn render(
     };
     let shown = Place { after_write: None, ..place.clone() };
     let mut screen = Screen::new(reads, place, error);
+    if !guest && screen.balance_withheld() {
+        screen.review_terms = crate::consents::needs_review(&waiting, "terms-of-service").await;
+    }
     screen.ambiguous = matches!(answer, Answer::Ambiguous) || start_ambiguous || held.is_some();
     screen.held = held;
     // A payment may already have started, so the page does not say the orders wait for one.
