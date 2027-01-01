@@ -2950,6 +2950,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-account-limits"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-payments-account-risk-runner"
 version = "0.1.0"
 dependencies = [
@@ -2969,6 +2977,7 @@ dependencies = [
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-account-limits",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-wallet-funding-outcome-runner",
@@ -3954,6 +3963,7 @@ name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",

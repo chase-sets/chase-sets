@@ -2,10 +2,14 @@
 //! purchase can take it: `account-limits.ts`, `account-limits-policy.ts` and `spend-wait.ts`. README.md says who asks,
 //! and what of the databases that needs.
 
+#[cfg(feature = "event-store")]
+mod pools;
 #[cfg(test)]
 mod tests;
 
 use chase_sets_projection_runner::time::{self, Parsed};
+#[cfg(feature = "event-store")]
+pub use pools::Pools;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,

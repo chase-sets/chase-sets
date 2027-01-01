@@ -1,6 +1,9 @@
 use crate::*;
 use chase_sets_projection_runner::Fact;
-use chase_sets_settlement_fulfillment_source_runner::{Stop, wallet};
+use chase_sets_settlement_fulfillment_source_runner::{
+    Stop,
+    wallet::{self, Rule},
+};
 use serde_json::{Value, json};
 
 const AT: &str = "2026-12-24T12:00:00.000Z";
@@ -825,7 +828,10 @@ mod purchases {
             settle(&fold(vec![held(&again)]), json!({})),
             (vec![ended(&again, bought), charged("4.63")], false)
         );
-        let events = funds.settle(&open, &label(json!({})), AT).unwrap().0;
+        let events = funds
+            .settle(&open, &label(json!({})), AT, &Rule::default())
+            .unwrap()
+            .0;
         assert_eq!(
             events[1].1["description"],
             "Shipping label for order A-1, A-2"
@@ -849,7 +855,10 @@ mod purchases {
             assert_eq!(release(&never), Ok(vec![]));
         }
         let foreign = label(json!({ "postageCurrency": "cad" }));
-        assert_eq!(funds.settle(&open, &foreign, AT), Err(Stop::Poison));
+        assert_eq!(
+            funds.settle(&open, &foreign, AT, &Rule::default()),
+            Err(Stop::Poison)
+        );
     }
 
     #[test]
@@ -889,7 +898,10 @@ mod purchases {
         let placed = |id: &str| format!("spend-hold-placed {id} 4.50 -");
         let expired = |id: &str| format!("spend-hold-released {id} 4.50 expired");
         assert_eq!(reserve(&fold(vec![])), (vec![placed(hold)], Reserved::Held));
-        let events = funds.reserve(&fold(vec![]), &at).unwrap().0;
+        let events = funds
+            .reserve(&fold(vec![]), &at, &Rule::default())
+            .unwrap()
+            .0;
         assert_eq!(events[0].1["expiresAt"], day("21T12:00:00"));
         // What it has an hour more is still its own.
         let last = day("20T13:00:00");
@@ -914,7 +926,9 @@ mod purchases {
         let other = fold(vec![holding("hold_channel_label_pop_2", &last)]);
         assert_eq!(reserve(&other), (vec![], Reserved::Insufficient));
         // A seller without a wallet gets one, and nothing is held in it.
-        let (events, reserved) = funds.reserve(&Wallet::default(), &at).unwrap();
+        let (events, reserved) = funds
+            .reserve(&Wallet::default(), &at, &Rule::default())
+            .unwrap();
         assert_eq!((events.len(), events[0].0), (1, wallet::OPENED));
         assert_eq!(reserved, Reserved::Insufficient);
     }

@@ -10,11 +10,13 @@ use super::{
     listed, requested, whole,
 };
 use crate::{
-    availability::{self, Rules},
+    availability::{self, Allowance, Created, Rules, Sources},
     fees, methods,
 };
 use chase_sets_api_mounts::{Answer, Commits, Failed, money};
-use chase_sets_event_store::{Context, Param, Pool, Type, column, create_id, is_id, now};
+use chase_sets_event_store::{
+    Context, DbError, Param, Pool, Session, Type, column, create_id, is_id, now,
+};
 use chase_sets_payments_wallet_funding_outcome_runner::{
     self as runner, Funding,
     asked::{NewRefund, Wrong},
@@ -30,6 +32,7 @@ use chase_sets_stripe::{
 };
 use http::{HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const FAILED: &str = "funding_request_failed";
 const NOT_REFUNDED: &str = "refund_request_failed";
@@ -40,6 +43,14 @@ const NO_AMOUNT: &str = "validation_failed";
 const FUNDING: &str = "wfp";
 const REFUND: &str = "wfr";
 
+/// Nobody can say in time what the account holds, or whether another of its payments is counted right now.
+const UNAVAILABLE: &str = "funding_balance_unavailable";
+/// The longest one statement of a start, or its wait for the account's turn, may take.
+const LIMIT: &str =
+    "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)";
+const MOST: &str = "5000ms";
+/// The longest a start waits for its second look at the wallet.
+const LOOKS_FOR: Duration = Duration::from_secs(5);
 /// Whoever creates payments of one account waits for its turn here, so that together they stay within its limit.
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const RESERVED: &str = "\
@@ -68,6 +79,14 @@ pub struct Till<'a> {
 fn cents(text: &str) -> Result<i64, Halt> {
     let cents = money::cents(js::trim(text)).filter(|cents| *cents > 0);
     cents.ok_or(Halt::Rule(NO_AMOUNT))
+}
+
+/// What a statement of `reserve` that failed is told as: one that took too long is a refusal, with nothing written.
+fn slow(error: DbError) -> Halt {
+    match error {
+        DbError::Refused(code) if code == "55P03" || code == "57014" => Halt::Rule(UNAVAILABLE),
+        error => error.into(),
+    }
 }
 
 /// `Boolean(value)`
@@ -179,9 +198,26 @@ impl Till<'_> {
         }
     }
 
-    /// Why the account cannot pay now, whatever the amount.
-    async fn refusal(&self) -> Result<Option<&'static str>, Failed> {
-        availability::refusal(self.identity, self.rules, self.account()).await
+    fn sources(&self) -> Sources<'_> {
+        Sources {
+            payments: self.payments,
+            settlement: self.settlement,
+            identity: self.identity,
+        }
+    }
+
+    /// Refuses an account that cannot pay now, whatever the amount.
+    async fn open(&self) -> Result<Created, Halt> {
+        availability::open(self.sources(), self.rules, self.account()).await
+    }
+
+    /// Whether the account can pay now.
+    async fn is_open(&self) -> Result<bool, Halt> {
+        match self.open().await {
+            Ok(_) => Ok(true),
+            Err(Halt::Rule(_)) => Ok(false),
+            Err(failed) => Err(failed),
+        }
     }
 
     pub async fn create(&self, body: &Value) -> Answer {
@@ -206,23 +242,22 @@ impl Till<'_> {
             return self.started(id, known).await.told(id, None);
         }
         let bounds = availability::bounds(self.payments).await?;
-        let bounds = bounds.ok_or(Halt::Rule(availability::INVALID))?;
         let is_taken = bounds.takes_dollars && asked.currency == "usd";
         rule(is_taken, availability::NO_CURRENCY)?;
         let is_taken = bounds.takes_cards && asked.method == fees::CARD;
         rule(is_taken, availability::NO_METHOD)?;
         rule(cents >= bounds.least, "funding_below_minimum")?;
-        rule(cents <= bounds.most, "funding_above_maximum")?;
-        if let Some(reason) = self.refusal().await? {
-            return Err(Halt::Rule(reason));
-        }
+        rule(cents <= bounds.most, availability::TOO_MUCH)?;
+        let created = self.open().await?;
+        let own = availability::own_limits(self.sources()).await?;
+        let allowance = Allowance::of(self.settlement, account, created, own, bounds).await?;
+        rule(cents <= allowance.bounds.most, availability::TOO_MUCH)?;
         let (policy, _) = fees::in_force(self.terms).await?;
         let quote = fees::quote(&policy, fees::CARD, cents)?;
         let quoted = |outcome: &str| json!({ "fundingId": id, "outcome": outcome, "quote": quote });
         let Some(fingerprint) = &asked.fingerprint else {
             let mut db = self.payments.session().await?;
-            let left = availability::left(&mut db, account, &bounds).await?;
-            rule(cents <= left, availability::NONE_LEFT)?;
+            allowance.fits(&mut db, account, cents).await??;
             return Ok(Answer::ok(quoted("quoted")));
         };
         if quote["quote_fingerprint"] != **fingerprint {
@@ -243,10 +278,15 @@ impl Till<'_> {
         });
         let offer = offer.as_object().cloned().unwrap_or_default();
         books.record(|it| it.offer(offer.clone())).await?;
-        self.reserve(id, &amount, cents, &bounds).await?;
+        self.reserve(id, &amount, cents, &allowance).await?;
         let (claimed, is_new) = books.record(|it| it.claim_creation(&now())).await?;
         if !is_new {
             return self.started(id, claimed).await.told(id, None);
+        }
+        if let Err(halt) = self.still_fits(id, cents, allowance.most_held).await {
+            // Only whoever claimed a creation asks Stripe for it. This one did and never will.
+            books.record(|it| it.never_asked(&now())).await?;
+            return Err(halt);
         }
         let charged = quote["processor_amount"].as_str().and_then(money::cents);
         let charged = charged.ok_or_else(|| Halt::Failed("a fee quote has no amount".into()))?;
@@ -287,17 +327,32 @@ impl Till<'_> {
         Ok(Some((reference.to_owned(), customer)))
     }
 
-    /// `reserveWalletFundingCreation`: counts the amount against the account's limit, once.
+    /// `reserveWalletFundingCreation`: counts the amount against the account's limits, once. Nothing but this
+    /// connection is waited for while it has the account's turn.
     async fn reserve(
         &self,
         id: &str,
         amount: &str,
         cents: i64,
-        bounds: &availability::Bounds,
+        allowance: &Allowance,
     ) -> Result<(), Halt> {
-        let account = self.account();
         let mut db = self.payments.session().await?;
         db.begin().await?;
+        let counted = self.count(&mut db, id, amount, cents, allowance).await;
+        counted.map_err(slow)??;
+        Ok(db.commit().await?)
+    }
+
+    async fn count(
+        &self,
+        db: &mut Session,
+        id: &str,
+        amount: &str,
+        cents: i64,
+        allowance: &Allowance,
+    ) -> Result<Result<(), Halt>, DbError> {
+        let account = self.account();
+        db.query(LIMIT, &[(&MOST, Type::TEXT)]).await?;
         let name = format!("payments.wallet-funding-limits:{account}");
         db.query(LOCK, &[(&name, Type::TEXT)]).await?;
         let prior = db.query(RESERVED, &[(&id, Type::TEXT)]).await?;
@@ -305,18 +360,31 @@ impl Till<'_> {
             let (whose, of, is_released): (&str, &str, bool) =
                 (column(prior, 0)?, column(prior, 1)?, column(prior, 2)?);
             let is_same = whose == account && of == amount && !is_released;
-            rule(is_same, "funding_creation_identity_conflict")?;
-        } else {
-            let left = availability::left(&mut db, account, bounds).await?;
-            rule(cents <= left, availability::NONE_LEFT)?;
-            let of: [Param<'_>; 3] = [
-                (&id, Type::TEXT),
-                (&account, Type::TEXT),
-                (&amount, Type::TEXT),
-            ];
-            db.execute(RESERVE, &of).await?;
+            return Ok(rule(is_same, "funding_creation_identity_conflict"));
         }
-        Ok(db.commit().await?)
+        if let Err(halt) = allowance.fits(db, account, cents).await? {
+            return Ok(Err(halt));
+        }
+        let of: [Param<'_>; 3] = [
+            (&id, Type::TEXT),
+            (&account, Type::TEXT),
+            (&amount, Type::TEXT),
+        ];
+        db.execute(RESERVE, &of).await?;
+        Ok(Ok(()))
+    }
+
+    /// `requireReservedFundingStillFits`: money may have come back to the wallet since the request first looked. Every
+    /// start looks here after its own amount is counted, so of two that do not fit together the later look sees both.
+    /// No connection to Payments is held while the wallet is read.
+    async fn still_fits(&self, id: &str, cents: i64, most: i64) -> Result<(), Halt> {
+        let account = self.account();
+        let held = availability::held(self.settlement, account);
+        let held = tokio::time::timeout(LOOKS_FOR, held).await;
+        let held = held.map_err(|_| Halt::Rule(UNAVAILABLE))??;
+        let mut db = self.payments.session().await?;
+        let room = availability::room(&mut db, account, &held, most, Some(id)).await?;
+        rule(cents <= room, availability::NO_ROOM)
     }
 
     /// Has Stripe create the payment. After any failure it may be there or not.
@@ -363,7 +431,7 @@ impl Till<'_> {
         let Some(reference) = funding.reference().filter(|_| is_payable) else {
             return Ok(None);
         };
-        if self.refusal().await?.is_some() {
+        if !self.is_open().await? {
             return Ok(None);
         }
         let secret = self.stripe.funding_secret(id, reference);
@@ -439,7 +507,7 @@ impl Till<'_> {
             Outcome::Failed => "declined",
             Outcome::Pending => "ready",
         };
-        if self.refusal().await?.is_some() {
+        if !self.is_open().await? {
             return Ok(Stands::at("unavailable"));
         }
         let secret = self.stripe.funding_secret(books.id, &payment.reference);

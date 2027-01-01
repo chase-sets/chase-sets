@@ -2095,14 +2095,14 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             "label-postage",
             &postage::REPLAY,
             &[][..],
-            &["FULFILLMENT", "SETTLEMENT"][..],
+            &["FULFILLMENT", "SETTLEMENT", "PAYMENTS", "IDENTITY"][..],
             "",
         ),
         (
             "payment-source",
             &payments::REPLAY,
             &[][..],
-            &["PAYMENTS", "SETTLEMENT"][..],
+            &["PAYMENTS", "SETTLEMENT", "IDENTITY"][..],
             "",
         ),
         (
@@ -2156,6 +2156,8 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         let further: &[&str] = match name {
             "order-reserve" | "order-dispatch" => &["marketplace"],
             "channel-order" => &["ordering", "catalog", "inventory"],
+            "label-postage" => &["payments", "identity"],
+            "payment-source" => &["identity"],
             _ => &[],
         };
         assert!(group.further().eq(further.iter().copied()));
