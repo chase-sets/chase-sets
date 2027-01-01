@@ -41,6 +41,26 @@ that has a key for it.
 The host relays the rest: every other write, [some of what Stripe reports](#what-stripe-reports) and, unless the host
 has a key for it, [what asks Stripe](#what-asks-stripe).
 
+An agent also reads a payment at `/mcp`. The two tools and the address of a payment are in `agents.rs`, after
+`mcp.ts`, and the host has seen who asks
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)). They tell a payment as
+it is recorded, with what happened to it, and never ask Stripe. So they are answered here while the timeline is,
+also on a host without a key for it. One that waits for its buyer to confirm it has a `payment_page_url` as well, the
+page of the marketplace where the buyer does that (`CHASE_SETS_MARKETPLACE_ORIGIN`). An address that leaves a place empty
+is refused in words, but after one that names another account.
+
+Two more tools save another way to pay. The first has Stripe show a page of its own, where the owner enters it, and
+the second says what came of that. They need what the two routes for a setup need, and are answered here while those are.
+
+1. The key of the call is the id of the attempt, so the routes and the tool never use one id for two changes. The same
+   call again tells the page that was made, and Stripe is not asked. Once that page was filled in, has expired or is
+   23 hours old, the call is refused in words, and another page needs a new key.
+2. A page that Stripe did not name with an `https` address is refused in words. The setup is stored all the same.
+3. Whatever fails while a page is made is told as not confirmed. Where Stripe fails later, or its answer cannot be
+   read, the agent is told that the setup could not be confirmed and that nothing was charged. Any other failure is
+   told as an internal error. The log has its kind, without what Stripe said.
+4. The agent is told how the method is shown and whether it can be used, and nothing that Stripe calls it.
+
 ## Who may read what
 
 1. Payment methods and wallet fundings need `orders.view`. A guest reads the other nine with

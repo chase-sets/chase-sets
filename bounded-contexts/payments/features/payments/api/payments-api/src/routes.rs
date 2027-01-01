@@ -17,7 +17,7 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
     Limiter, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
-    sites::{Sites, TRUSTS_PROXY},
+    sites::{MARKETPLACE, Sites, TRUSTS_PROXY},
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_marketplace_public_gallery::{
@@ -39,7 +39,7 @@ const METHODS: &str = "/api/marketplace/account/payment-methods";
 const PAYMENTS: &str = "/api/marketplace/account/payments";
 const RECOVER: &str = "/api/marketplace/account/checkout/recover";
 const PAYMENT: &str = "/api/marketplace/account/payments/{id}";
-const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
+pub(crate) const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
 const CHECK: &str = "/api/marketplace/account/wallet-fundings/{fundingId}/check";
@@ -48,8 +48,8 @@ const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/d
 const REMOVE: &str = "/api/marketplace/account/payment-methods/{instrumentId}/remove";
 const REFRESH: &str = "/api/marketplace/account/payment-methods/reconcile";
 /// Where the setup of another method begins.
-const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
-const SETUP_OVER: &str =
+pub(crate) const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
+pub(crate) const SETUP_OVER: &str =
     "/api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile";
 
 /// Where an operator puts a refund that was set aside back in line.
@@ -89,7 +89,7 @@ pub const MODE: &str = "/api/marketplace/payment-provider-mode";
 /// Whether an account can add to its balance now.
 const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
 
-const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
+pub(crate) const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 /// Whether nobody may check out yet.
 const CLOSED: &str = "CHASE_SETS_CHECKOUT_CLOSED";
 pub(crate) const TERMS: &str = "commercial-terms";
@@ -288,6 +288,7 @@ pub static CONTEXT: Context = Context {
         optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_WINDOW_MS"),
         optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_DISABLED"),
         TRUSTS_PROXY,
+        MARKETPLACE,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -349,7 +350,10 @@ impl Answers for Routes {
                 DEFAULT => chosen::choose(db, call, acting).await,
                 REMOVE => removed::remove(db, stripe()?, call, acting).await,
                 REFRESH => refreshed::refresh(db, stripe()?, call).await,
-                SETUPS => self.desk()?.begin(call, acting).await,
+                SETUPS => {
+                    let key = self.publishable_key.as_deref();
+                    self.desk()?.begin(call, acting, self.sites, key).await
+                }
                 SETUP_OVER => self.desk()?.finish(call).await,
                 RESUME => resumed::resume(db, stripe()?, call).await,
                 CHECK | REFUNDS => self.fund(rule, call, acting).await,
@@ -371,8 +375,6 @@ impl Routes {
         Ok(Desk {
             db: &self.payments,
             stripe: stripe()?,
-            sites: self.sites,
-            publishable_key: self.publishable_key.as_deref(),
         })
     }
 
@@ -527,7 +529,7 @@ impl Routes {
 }
 
 /// The account a request that asks Stripe is here for.
-fn stripe() -> Result<&'static Stripe, Failed> {
+pub(crate) fn stripe() -> Result<&'static Stripe, Failed> {
     chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
 }
 
