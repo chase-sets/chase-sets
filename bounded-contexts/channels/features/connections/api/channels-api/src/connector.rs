@@ -15,6 +15,7 @@ mod incumbent_tests;
 mod ingest;
 mod pairings;
 mod policy;
+mod report;
 mod said;
 mod skus;
 
@@ -51,6 +52,7 @@ const TOKEN: &str = "/channel-connector/oauth/token";
 const REVOKE: &str = "/channel-connector/oauth/revoke";
 const CLAIM: &str = "/channel-connector/oauth/connections/{id}/claim";
 const INGEST: &str = "/channel-connector/oauth/connections/{id}/ingest";
+const REPORT: &str = "/channel-connector/oauth/connections/{id}/report";
 const PACE: &str = "/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy";
 
 /// The extension waits half a minute for tokens. A lock that is not given up costs it the access Auth has just
@@ -97,6 +99,7 @@ pub static CONTEXT: Context = Context {
             rule(Method::GET, PACE, Access::Open, Waits::None),
             rule(Method::POST, CLAIM, Access::Open, Waits::None),
             rule(Method::POST, INGEST, Access::Open, Waits::None),
+            rule(Method::POST, REPORT, Access::Open, Waits::None),
         ],
         // It is refused, which no handler of a `GET` can tell from one.
         relayed: &[
@@ -109,6 +112,12 @@ pub static CONTEXT: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: INGEST,
+                asked: Some(Asked::Larger(LARGEST_BODY)),
+            },
+            // So is what became of very many changes.
+            Relayed {
+                method: Method::POST,
+                path: REPORT,
                 asked: Some(Asked::Larger(LARGEST_BODY)),
             },
         ],
@@ -296,6 +305,9 @@ impl Connector {
         }
         if rule.path == INGEST {
             return Ok(self.ingest(call).await);
+        }
+        if rule.path == REPORT {
+            return Ok(self.report(call).await);
         }
         let mut identity = Identity::default();
         if rule.path == PACE {

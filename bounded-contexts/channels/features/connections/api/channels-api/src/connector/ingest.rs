@@ -172,7 +172,7 @@ fn records(payload: &Value, most: i64) -> Option<&[Value]> {
 }
 
 /// `assertOpaqueJson`. No text of a body this host reads is longer than the policy allows one to be.
-fn is_opaque(value: &Value, depth: usize) -> bool {
+pub fn is_opaque(value: &Value, depth: usize) -> bool {
     depth <= DEEPEST
         && match value {
             Value::Null | Value::Bool(_) => true,

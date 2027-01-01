@@ -7,9 +7,9 @@ use super::settles::{Outcomes, terminalize};
 use super::writers::context_of;
 use super::{Bind, Operation, count, number, one, required, rows, text, time};
 use crate::bound::{
-    self, Claimant, Expiry, Fence, Held, Member, Outcome, RAISE_HELD, Run, expire, kept,
-    outcomes as told,
+    self, Claimant, Expiry, Fence, Held, Member, Outcome, RAISE_HELD, Run, expire, outcomes as told,
 };
+use crate::report::{self, Hold};
 use crate::settle::{Link, Terminal};
 use crate::sql;
 use chase_sets_channels_sync_run_runner::{
@@ -203,15 +203,8 @@ async fn settle(
         .collect();
     for operation in held {
         let outcome = by_operation.get(operation.operation_id.as_str());
-        settle_member(
-            handler,
-            outcomes,
-            operation,
-            outcome.ok_or(Error::State)?,
-            false,
-            at,
-        )
-        .await?;
+        let said = said_of(outcome.ok_or(Error::State)?);
+        settle_member(handler, outcomes, operation, End::of(&said, false), at).await?;
     }
     let stream = stream(&run.id);
     let context = origin(handler, &stream).await?;
@@ -291,8 +284,9 @@ pub async fn end(
         .collect();
     for (operation, raise_waits) in &held {
         let outcome = by_operation.get(operation.operation_id.as_str());
-        let outcome = outcome.ok_or(Error::State)?;
-        settle_member(handler, outcomes, operation, outcome, *raise_waits, &at).await?;
+        let said = said_of(outcome.ok_or(Error::State)?);
+        let end = End::of(&said, *raise_waits);
+        settle_member(handler, outcomes, operation, end, &at).await?;
     }
     end_run(handler, &ends, context).await?;
     receipt(handler, &run, &ends, &said, &at).await?;
@@ -332,31 +326,64 @@ fn claim(operation: &Operation) -> Option<Held> {
     })
 }
 
-/// `settleClaimedMember` for what an expired claim can end as: an abandoned
-/// member never carries a Staged verdict here.
-async fn settle_member(
+/// What a run says of a member, as a report says it. An abandoned one never carries a word of the Staged inventory.
+fn said_of(outcome: &Outcome) -> report::End {
+    match outcome {
+        Outcome::Applied(_) => report::End::Applied(outcome.result()),
+        Outcome::Refused => report::End::Rejected("validation".into()),
+        Outcome::Unknown => report::End::Unknown,
+        Outcome::Abandoned => report::End::Abandoned("released".into()),
+    }
+}
+
+/// How a member ends.
+pub(super) struct End<'a> {
+    pub said: &'a report::End,
+    /// It went out below the quantity that is wanted.
+    pub raise_waits: bool,
+    /// How many times in a row the same hold was told of.
+    pub held: i64,
+}
+
+impl<'a> End<'a> {
+    fn of(said: &'a report::End, raise_waits: bool) -> Self {
+        Self {
+            said,
+            raise_waits,
+            held: 0,
+        }
+    }
+}
+
+/// `settleClaimedMember`
+pub(super) async fn settle_member(
     handler: &mut Handler<'_>,
     outcomes: &mut impl Outcomes,
     operation: &Operation,
-    outcome: &Outcome,
-    raise_waits: bool,
+    end: End<'_>,
     at: &str,
 ) -> Result<(), Error> {
-    let (reason, rejection) = match outcome {
-        Outcome::Abandoned => return abandon(handler, operation, at).await,
-        Outcome::Applied(_) => (None, None),
-        Outcome::Refused => (Some("validation"), Some("validation")),
-        Outcome::Unknown => (Some("outcome-unknown"), None),
+    let (result, reason, rejection) = match end.said {
+        report::End::Abandoned(said) => {
+            return abandon(handler, operation, said, end.held, at).await;
+        }
+        report::End::Applied(result) => (result.clone(), None, None),
+        report::End::Rejected(code) => {
+            let result = json!({ "kind": "rejected", "code": code });
+            (result, Some(code.clone()), Some(code.clone()))
+        }
+        report::End::Unknown => {
+            let unknown = "outcome-unknown";
+            (json!({ "kind": unknown }), Some(unknown.to_owned()), None)
+        }
     };
     let terminal = Terminal {
         succeeded: reason.is_none(),
-        reason: reason.map(str::to_owned),
-        rejection: rejection.map(str::to_owned),
+        reason,
+        rejection,
     };
-    let link = outcomes
-        .record(handler, operation, &outcome.result())
-        .await?;
-    let still_waits = raise_waits && terminal.succeeded && link == Link::Applied;
+    let link = outcomes.record(handler, operation, &result).await?;
+    let still_waits = end.raise_waits && terminal.succeeded && link == Link::Applied;
     if still_waits && keep_raise(handler, operation, at).await? {
         return Ok(());
     }
@@ -376,7 +403,13 @@ async fn keep_raise(handler: &Handler<'_>, operation: &Operation, at: &str) -> R
     Ok(count(handler, sql::RAISE_WAITS, &binds).await? == 1)
 }
 
-async fn abandon(handler: &Handler<'_>, operation: &Operation, at: &str) -> Result<(), Error> {
+async fn abandon(
+    handler: &Handler<'_>,
+    operation: &Operation,
+    said: &str,
+    held: i64,
+    at: &str,
+) -> Result<(), Error> {
     let mut binds = vec![
         Bind::text(&operation.operation_id),
         Bind::int(operation.revision),
@@ -387,13 +420,30 @@ async fn abandon(handler: &Handler<'_>, operation: &Operation, at: &str) -> Resu
     if newer(handler, sql::ABANDONED_NEWER, operation).await? {
         return one(handler, sql::ABANDONED_DELETE, &binds).await;
     }
+    let last = operation.last_rejection_code.as_deref();
+    let reservation = operation.reservation_id.as_deref();
+    let mut has_recovered = false;
+    if let Some(reservation) = reservation.filter(|_| Hold::asks_session(said, last)) {
+        let of = [
+            Bind::text(&operation.connection_id),
+            Bind::text(reservation),
+        ];
+        has_recovered = !rows(handler, sql::SESSION_RECOVERED, &of).await?.is_empty();
+    }
+    let hold = Hold::of(said, last, held, has_recovered);
     binds.extend([
-        Bind::text(at),
-        Bind::null(),
-        Bind::int(0),
-        Bind::of(kept(operation.last_rejection_code.as_deref())),
+        Bind::text(time::iso(time::millis(at)? + hold.wait_ms)?),
+        Bind::of(hold.reason),
+        Bind::int(hold.streak),
+        Bind::of(hold.kept),
     ]);
-    one(handler, sql::ABANDONED_PENDING, &binds).await
+    one(handler, sql::ABANDONED_PENDING, &binds).await?;
+    if hold.reason.is_some() {
+        // Only a sign-in seen after this may end the hold, and only while nothing else changed it.
+        let stamp = [Bind::text(&operation.operation_id), Bind::text(at)];
+        count(handler, sql::HOLD_STAMPED, &stamp).await?;
+    }
+    Ok(())
 }
 
 fn stream(run: &str) -> String {

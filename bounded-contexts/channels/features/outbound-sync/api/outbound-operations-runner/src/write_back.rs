@@ -86,6 +86,11 @@ impl WriteBack {
             Ended::LeaseExpired => ("unknown", "lease-expired"),
             Ended::NotConnected => ("rejected", "not-connected"),
         };
+        self.ended(state, reason, at)
+    }
+
+    /// The same of one that the extension told of.
+    pub fn ended(&self, state: &str, reason: &str, at: &str) -> Value {
         json!({
             "operationId": self.operation,
             "connectionId": self.connection,
