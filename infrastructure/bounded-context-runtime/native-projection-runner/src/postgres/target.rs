@@ -893,6 +893,9 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
         self.record_deferred(s, k, e.stream_id, e.global_position, e.stream_version)
             .await
     }
+    fn leaves_across_streams(&self) -> bool {
+        self.member.across_streams
+    }
     /// Past the page's time to start events, a fact does its own work, so that the
     /// page can end with it.
     fn leave_to_next(&mut self, event: &Fact, next: &Fact) {

@@ -12,6 +12,7 @@ import {
   validNativePictures,
   type NativePictures,
 } from "./native-catalog-jobs";
+import { nativeHostLines } from "./native-host-lines";
 import {
   isNativeJobName,
   isNativeJobReason,
@@ -1147,9 +1148,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
       env: { ...options.telemetry, ...environment() },
-      stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
+      stdio: [pipes ? "pipe" : "ignore", "ignore", "pipe"],
       windowsHide: true,
     });
+    const lines = nativeHostLines(options.logger);
+    current.stderr?.setEncoding("utf8").on("data", lines.read).on("end", lines.end).on("error", lines.end);
     // A host that already exited closes its end; the write side then errors, not the worker.
     current.stdin?.on("error", () => {});
     const startedAt = Date.now();

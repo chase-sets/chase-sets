@@ -26,6 +26,7 @@ transaction:
    `Object.values`, `refundAttentionKey`'s `JSON.stringify` and
    `addMoney` and `subtractMoney` from `contracts/primitives/money.ts`. An
    operator's acknowledgement of a recorded matter is kept once, on its entry.
+   A failed bank debit keeps its reason and time until it is authorized again.
 4. A state with no truthy quote or status throws.
 5. The guarded upsert binds the funding id, the quote's account, the provider
    reference, the status, the state as `JSON.stringify` text and the stream

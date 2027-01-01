@@ -42,6 +42,7 @@ export async function trap(pool: PgTransactionalPool, fails: boolean, write: Cau
     BEGIN
       PERFORM pg_advisory_xact_lock(${lock.join(", ")});
       ${fails ? "RAISE EXCEPTION 'the parity test broke this write';" : ""}
+      IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
       RETURN NEW;
     END $$;
     DROP TRIGGER IF EXISTS parity_trap ON ${write.table};
@@ -58,7 +59,7 @@ export async function until(what: string, done: () => Promise<boolean>) {
   }
 }
 
-/** Holds the lock while `during` runs, and passes it what waits until a write is caught in the trap. */
+/** Holds the lock while `during` runs, and passes it what waits until a write to this database is caught in the trap. */
 export async function holding(pool: PgTransactionalPool, during: (caught: () => Promise<void>) => Promise<void>) {
   const client = await pool.connect();
   try {
@@ -66,7 +67,8 @@ export async function holding(pool: PgTransactionalPool, during: (caught: () => 
     await during(() =>
       until("the write that waits", async () => {
         const waiting = await client.query<{ waiting: boolean }>(
-          "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND NOT granted) AS waiting",
+          `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) AS waiting`,
           [...lock],
         );
         return waiting.rows[0]?.waiting === true;
