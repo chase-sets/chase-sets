@@ -8,8 +8,9 @@ mod sale;
 #[cfg(test)]
 mod tests;
 
+pub use sale::ABSORBS;
 #[cfg(test)]
-pub use sale::{ABSORBS, COUNT, KEEP, LAST, SOLD};
+pub use sale::{COUNT, KEEP, LAST, SOLD};
 
 use super::{
     Connector, Identity, Refusal, finish,

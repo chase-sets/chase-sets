@@ -542,16 +542,16 @@ impl Turn<'_> {
         let mut kinds = claim.kinds().to_vec();
         // An order that is given out while an earlier pairing may still send could end as perhaps sent, without having
         // been begun.
-        if self.reads && kinds.iter().any(|kind| is_shipping(&kind)) {
+        if self.reads && kinds.iter().any(|kind| is_shipping(kind)) {
             let now = now();
             let asked = [of.connection, of.pairing, &now];
             if self.connector.is_there(EARLIER, &asked).await? {
-                kinds.retain(|kind| !is_shipping(&kind));
+                kinds.retain(|kind| !is_shipping(kind));
             }
         }
         let waits =
             |kind: &&'static str| is_orders_turn && ["publish", "update", EXPORT].contains(kind);
-        let now = kinds.iter().copied().filter(|kind| !waits(&kind)).collect();
+        let now = kinds.iter().copied().filter(|kind| !waits(kind)).collect();
         let mut given = Given {
             reservation: self.reserves(most, now).await?,
             ..Given::default()
