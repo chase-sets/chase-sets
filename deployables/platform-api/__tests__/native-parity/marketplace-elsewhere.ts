@@ -21,9 +21,6 @@ export const added = (bench: Bench, item: string, change: Row = {}) =>
     binding_id: "bnd_1",
     external_listing_id: String((listings += 1)),
     added_at: ago(day),
-    hold_ids: [],
-    retry_at: ago(day),
-    attempts: 0,
     ...change,
   });
 
