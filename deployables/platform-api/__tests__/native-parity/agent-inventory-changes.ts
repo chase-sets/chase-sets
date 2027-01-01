@@ -695,6 +695,7 @@ export async function sentIn(bench: Bench) {
     ],
     ["for a place nobody knows", { ...aFile, defaultStorageLocationName: "Attic" }, noActive("Attic")],
     ["for a place that is archived", { ...aFile, defaultStorageLocationName: " another " }, noActive("another")],
+    ["for a place with a link in it", { ...aFile, defaultStorageLocationId: "loc_https://example.test" }, null],
     [
       "whose rows are wrong, and its place",
       { ...isNative, parsedRows: [row(0)], defaultStorageLocationName: "Attic" },
