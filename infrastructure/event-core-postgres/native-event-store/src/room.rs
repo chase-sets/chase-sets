@@ -723,6 +723,7 @@ pub async fn makes(bytes: usize) -> Result<(), DbError> {
 
 /// Takes room for `bytes` that a request is about to read, so that it finds it there. What is read then
 /// counts as always, and only what is more than `bytes` needs more room.
+/// It belongs to the whole request, so two parts of one that do this at once share it.
 pub async fn sets_aside(bytes: usize) -> Result<(), DbError> {
     makes(bytes).await?;
     gives_back(bytes);
