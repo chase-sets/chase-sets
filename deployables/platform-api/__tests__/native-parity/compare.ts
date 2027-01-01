@@ -399,7 +399,7 @@ export class Comparison {
     ])) {
       if (transport.has(header)) continue;
       const isCommit = header.startsWith("chase-sets-commit-");
-      if (isCommit && commits === "unheard") continue;
+      if (commits === "unheard" && header === "chase-sets-commit-receipt") continue;
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       // The native host's server adds that an answer with a cookie is for one browser alone.
       if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;
@@ -408,6 +408,9 @@ export class Comparison {
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const [one, other] = [left, right].map((value) => {
+          // What native names is the last that the other names, since it did not hear of the first.
+          if (commits === "unheard" && header === "chase-sets-commit-event-ids")
+            return value.split(",").slice(-right.split(",").length).join(",");
           const text = headerText(header, header === "location" ? place(value) : value);
           if (isCommit && commits === "elsewhere") return text.replace(isPlace, "its place");
           return counts ? counted(header, text) : text;
