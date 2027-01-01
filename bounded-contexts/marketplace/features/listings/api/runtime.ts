@@ -2378,7 +2378,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       },
       async (registeredListingIds) => {
         // Checked against the item's own registry inside the append's version guard, so two requests cannot both pass.
-        if (onlyIfUnlisted) await assertStockUnlisted(registeredListingIds, listingId, supply.available_quantity);
+        // The draft Inventory asked for with a new item can come late, when the seller has listed the item themselves.
+        if (onlyIfUnlisted || creationSource === "inventory-new-item-draft")
+          await assertStockUnlisted(registeredListingIds, listingId, onlyIfUnlisted ? supply.available_quantity : 1);
         const quantityCap =
           params.quantityCap ?? (await everythingInStock(registeredListingIds, listingId, supply.available_quantity));
         return { quantityCap, feeLock: quote ? feeLockFromMarketplaceTermsQuote(quantityCap, quote) : null };
@@ -2742,6 +2744,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         shipFromCode: params.shipFromCode,
         shipFromAddress: params.shipFromAddress,
       });
+      const newItem = params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId);
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")
@@ -2758,10 +2761,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         },
         context,
         {
-          creationSource:
-            params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId)
-              ? "inventory-new-item-draft"
-              : "inventory-import-draft",
+          creationSource: newItem ? "inventory-new-item-draft" : "inventory-import-draft",
         },
       );
       assert(result.feeQuoteFingerprint, "Listing fee quote fingerprint is missing.");

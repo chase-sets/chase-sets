@@ -90,15 +90,21 @@ FROM (
 /**
  * The item rows whose item has no product row. A row that a publication changes while this waits for it is kept:
  * the statement removes a row only as it saw it.
+ *
+ * Each item row asks the product rows' index for one entry of its item and stops at the first. Asked as a join
+ * (NOT EXISTS), every item row read a page of the product rows as well, which took longer than the statement's
+ * time limit where those pages were not in memory.
  */
 export const removeItemProductMeasuresWithoutProductsSql = `DELETE FROM catalog_item_product_measures AS kept
 USING catalog_item_product_measures AS seen
 WHERE seen.catalog_item_id = kept.catalog_item_id
   AND seen.updated_at = kept.updated_at
-  AND NOT EXISTS (
-    SELECT FROM catalog_resolved_product_measures AS product
+  AND (
+    SELECT true
+    FROM catalog_resolved_product_measures AS product
     WHERE product.catalog_item_id = seen.catalog_item_id
-  )`;
+    LIMIT 1
+  ) IS NULL`;
 
 /**
  * Every product of both tables side by side, each product of an item row put together again from its measure, id
@@ -143,8 +149,16 @@ export type ItemProductMeasuresFillLine = Readonly<
       lastItemId: string;
       itemsLeft: number | null;
     } & FillProgress)
-  | { type: "catalog.item-product-measures-fill.failed"; code: string | null; message: string }
+  | {
+      type: "catalog.item-product-measures-fill.failed";
+      step: ItemProductMeasuresFillStep;
+      code: string | null;
+      message: string;
+    }
 >;
+
+/** What a run was doing: a batch of items that are behind, or the removal of item rows without product rows. */
+export type ItemProductMeasuresFillStep = "batch" | "removal";
 
 export type ItemProductMeasuresFillSummary = Readonly<{
   complete: boolean;
@@ -189,9 +203,18 @@ function bounded<Row extends Record<string, unknown>>(
  * Fills until every item is level or the budget is passed, and reports which. It throws what a statement
  * throws, its time limit included; what earlier batches wrote stays.
  */
-export async function fillItemProductMeasures(
+export function fillItemProductMeasures(
   db: PgTransactionalPool,
   options: ItemProductMeasuresFillOptions = {},
+): Promise<ItemProductMeasuresFillSummary> {
+  return fill(db, options, { step: "batch" });
+}
+
+/** The fill, which notes in `at` the step it is in, for the one who reports a failure. */
+async function fill(
+  db: PgTransactionalPool,
+  options: ItemProductMeasuresFillOptions,
+  at: { step: ItemProductMeasuresFillStep },
 ): Promise<ItemProductMeasuresFillSummary> {
   const batchSize = options.batchSize ?? itemProductMeasuresFillBatchSize;
   const budgetMs = options.budgetMs ?? itemProductMeasuresFillBudgetMs;
@@ -241,6 +264,7 @@ export async function fillItemProductMeasures(
   } while (!complete && elapsedMs() < budgetMs);
 
   if (complete) {
+    at.step = "removal";
     const removed =
       elapsedMs() < budgetMs
         ? ((await bounded(db, statementTimeoutMs, removeItemProductMeasuresWithoutProductsSql)).rowCount ?? 0)
@@ -279,8 +303,9 @@ export async function fillItemProductMeasuresAtBootstrap(
   db: PgTransactionalPool,
   options: ItemProductMeasuresFillOptions = {},
 ): Promise<ItemProductMeasuresFillSummary | null> {
+  const at: { step: ItemProductMeasuresFillStep } = { step: "batch" };
   try {
-    return await fillItemProductMeasures(db, options);
+    return await fill(db, options, at);
   } catch (error) {
     if (options.signal?.aborted) {
       throw error;
@@ -288,6 +313,7 @@ export async function fillItemProductMeasuresAtBootstrap(
     const code = (error as { code?: unknown } | null)?.code;
     (options.log ?? logAsJson)({
       type: "catalog.item-product-measures-fill.failed",
+      step: at.step,
       code: typeof code === "string" ? code : null,
       message: error instanceof Error ? error.message : String(error),
     });

@@ -440,6 +440,7 @@ export const doksProductionNativeProjectionGroups = [
   "fraud-hold",
   "group-admission",
   "shipment-source",
+  "collision-case",
   "returned-stock",
   "recovered-intake",
   // Orders of other channels, and what those channels are told about them.
@@ -468,6 +469,8 @@ export const doksProductionNativeProjectionGroups = [
   "refund-basis",
   "sold-quantity",
   "quantity-claims",
+  // Pricing's own copy of the platform policies.
+  "policy-pricing",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -497,10 +500,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  // Only staging lists `collision-case`, after the other group of support cases.
-  ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "shipment-source" ? [group, "collision-case"] : group,
-  ),
+  ...doksProductionNativeProjectionGroups,
   // Sign-in emails.
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
@@ -514,9 +514,8 @@ export const doksStagingNativeProjectionGroups = [
   "coverage-recover",
   // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
   "desired-state",
-  // The stock an order asks for, and Pricing's own copy of the platform policies.
+  // The stock an order asks for.
   "order-reserve",
-  "policy-pricing",
   // The typed quantity a channel sale takes, the postage of labels, and what became of the reports on feedback cases.
   "channel-sold",
   "label-postage",
@@ -538,6 +537,8 @@ export const doksProductionNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
+  // Previews a repricing policy before a seller saves it.
+  "job:pricing.repricing-dry-run-jobs.lane-1",
   "marketplace.managed-offer-work",
   "marketplace.managed-offer-recovery",
   "payments.refund-decisions",
@@ -561,15 +562,18 @@ export const doksProductionNativeJobs = [
   // Publishes, retires, edits or removes the Catalog records an operator chose. No such job may be open while a
   // release lists it or hands it back: the other runtime starts a retiring or editing job over.
   "job:catalog.authoring-bulk-jobs.lane-1",
+  // The repricing rounds, the check of what sellers' channels show, sellers' import files, and the hourly sweep of
+  // rows that no context keeps.
+  "job:pricing.repricing-evaluation-jobs.lane-1",
+  "channels-drift-reconciliation",
+  "job:inventory.import-batch-jobs.lane-1",
+  "retention-sweeps",
 ];
-// Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
-// email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
-// their Live exports, the hourly sweep of rows that no context keeps, and
-// five that finish what a request, a reader or a provider's message left open.
+// Staging also hands the host the dispatchers that send each context's email, the rest of the work that sellers and
+// operators start, sellers' Live exports, and five that finish what a request, a reader or a provider's message left
+// open.
 export const doksStagingNativeJobs = [
-  ...doksProductionNativeJobs.flatMap((job) =>
-    job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
-  ),
+  ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
   "discovery.notification-dispatcher",
   "fulfillment.notification-dispatcher",
@@ -581,13 +585,9 @@ export const doksStagingNativeJobs = [
   "public-presence.notification-dispatcher",
   "settlement.notification-dispatcher",
   "job:pricing.recommendation-jobs.lane-1",
-  "job:pricing.repricing-evaluation-jobs.lane-1",
   "job:pricing.bulk-reprice-jobs.lane-1",
   "marketplace.unlisted-stock-work",
-  "channels-drift-reconciliation",
-  "job:inventory.import-batch-jobs.lane-1",
   "channels-live-export-snapshots",
-  "retention-sweeps",
   "channels-tcgplayer-orders",
   "inventory.checkout-hold-expiry",
   "catalog.product-measure-sweep",
@@ -601,6 +601,8 @@ export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", 
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
 export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
+// The host sends its own log lines and metrics to the worker's collector. Staging only.
+export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEMETRY", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -611,6 +613,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
   ...doksWorkerNativeTurnsEnv,
+  ...doksStagingWorkerNativeTelemetryEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -757,17 +760,21 @@ export const nativeApiStagingExcept = [
 // Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
 // one out of both hands it back.
 export const nativeApiProductionContexts = {
+  checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
+  "platform-operations": nativeApiContexts["platform-operations"],
   settlement: nativeApiContexts.settlement,
 };
 export const nativeApiProductionExcept = [
+  "checkout:writes",
   "collections:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
+  "platform-operations:writes",
   "settlement:writes",
 ];
 

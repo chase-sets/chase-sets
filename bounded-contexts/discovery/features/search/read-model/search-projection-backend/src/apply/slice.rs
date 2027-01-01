@@ -206,7 +206,7 @@ impl<T: Transaction> Pass<'_, T> {
         if ids.is_empty() {
             return Ok(());
         }
-        self.query(sql::SLICE_LOCKS, &[json!(ids)])?;
+        self.send(sql::SLICE_LOCKS, &[json!(ids)])?;
         let columns: Vec<_> = columns.into_iter().map(Value::Array).collect();
         let written: Vec<super::cascade::Item> = self
             .query(sql::SLICE_UPSERT, &columns)?
@@ -228,11 +228,11 @@ impl<T: Transaction> Pass<'_, T> {
             kept.push(id);
         }
         let kept = json!(kept);
-        self.query(
+        self.send(
             sql::SLICE_TERMS,
             &[kept.clone(), json!(owners), json!(words)],
         )?;
-        self.query(sql::SLICE_MARKET, &[kept])?;
+        self.send(sql::SLICE_MARKET, &[kept])?;
         Ok(())
     }
 }

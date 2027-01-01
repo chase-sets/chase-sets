@@ -1613,12 +1613,14 @@ export function createChangedObservationRefreshHarness(
             shared: new Map(),
             bindings: new Map(),
           },
-          applyCommands: async (commands, commandContext) => {
-            for (const command of commands)
-              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
-            return state;
+          applyCommands: async () => {
+            throw new Error("Synthetic orchestration port applies whole plans");
           },
           preparePlan: async () => 0,
+          applyPlan: async ({ commands }, commandContext) => {
+            for (const command of commands)
+              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
+          },
           guard: () => undefined,
           append: async () => {
             throw new Error("Synthetic orchestration port only accepts commands");
