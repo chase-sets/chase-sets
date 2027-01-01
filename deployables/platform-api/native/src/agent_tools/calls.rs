@@ -36,6 +36,7 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_catalog_api::agents::many::TOOLS,
     &chase_sets_catalog_api::agents::upkeep::TOOLS,
     &chase_sets_channels_api::agents::TOOLS,
+    &chase_sets_checkout_api::agents::SESSION_TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_fulfillment_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
@@ -175,6 +176,10 @@ impl Calls {
                 continue;
             }
             let runs = (of.runs)(hosted);
+            let answered = answered.filter(|tool| {
+                let routes = runs.makes_too(tool);
+                routes.is_some_and(|routes| routes.iter().all(|route| here.routes.contains(route)))
+            });
             natives.extend(answered.map(|tool| {
                 let runs = runs.clone();
                 (tool.name, Native { tool, runs })
@@ -227,13 +232,14 @@ impl Calls {
     }
 
     /// `callTool`, for what [`Offer`] lets in. An error is a call that found no room or no connection here and
-    /// has left nothing. None of that is kept: another host may still answer it.
+    /// has left nothing, and None one that only the TypeScript API can answer. Neither is kept: another host
+    /// may still answer it.
     pub async fn call(
         &self,
         offer: &Offer,
         params: &Value,
         calling: Calling<'_>,
-    ) -> Result<Told, Failed> {
+    ) -> Result<Option<Told>, Failed> {
         let arguments = params.get("arguments");
         let who = Who::of(calling.asker);
         let keep = |outcome, reason, limit| {
@@ -253,18 +259,18 @@ impl Calls {
             Ok(caller) => caller,
             Err((told, reason)) => {
                 keep(Outcome::Denied, Some(reason), None);
-                return Ok(told);
+                return Ok(Some(told));
             }
         };
         if let Some(refusal) = schema::refusal(&offer.schema, arguments) {
             keep(Outcome::Denied, Some(INVALID.into()), None);
-            return Ok(Told::refusal(&refusal));
+            return Ok(Some(Told::refusal(&refusal)));
         }
         let given = arguments.and_then(Value::as_object);
         let text = |name: &str| given.and_then(|given| given.get(name)?.as_str());
         if offer.keeper == Some(Keeper::Owner) && !text(KEY).is_some_and(is_key) {
             keep(Outcome::Denied, Some(NO_KEY.into()), None);
-            return Ok(Told::refusal(NO_KEY));
+            return Ok(Some(Told::refusal(NO_KEY)));
         }
         let unconfirmed = || {
             let asked = offer.confirmation.as_ref();
@@ -280,16 +286,16 @@ impl Calls {
         );
         if let Some((told, reason)) = refused {
             keep(Outcome::Denied, Some(reason), None);
-            return Ok(told);
+            return Ok(Some(told));
         }
         let unkeyed = offer.keeper.and_then(|_| kept::refused(text(KEY)));
         if let Some(why) = unkeyed {
             keep(Outcome::Denied, Some(why.into()), None);
-            return Ok(Told::refusal(why));
+            return Ok(Some(Told::refusal(why)));
         }
         if offer.keeper.is_some() && self.grants.refuse(calling.asker, &offer.name) {
             keep(Outcome::Denied, Some(TOO_OFTEN.into()), Some(Kind::Write));
-            return Ok(Told::refusal(TOO_OFTEN));
+            return Ok(Some(Told::refusal(TOO_OFTEN)));
         }
         let arguments = given.cloned().unwrap_or_default();
         let mut call = self.for_context(offer, arguments, caller, calling.clone());
@@ -300,7 +306,7 @@ impl Calls {
             }
             let (words, reason) = described(stopped);
             keep(Outcome::Denied, Some(reason), None);
-            return Ok(Told::refusal(&words));
+            return Ok(Some(Told::refusal(&words)));
         }
         let key = (offer.keeper == Some(Keeper::Platform))
             .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
@@ -315,18 +321,18 @@ impl Calls {
                     }
                     Some(result) => {
                         keep(Outcome::Allowed, Some(AGAIN.into()), None);
-                        return Ok(Told::Result(result));
+                        return Ok(Some(Told::Result(result)));
                     }
                     None => Some(kept::UNKNOWN),
                 },
-                Found::InProgress => return Ok(Told::refusal(kept::IN_PROGRESS)),
+                Found::InProgress => return Ok(Some(Told::refusal(kept::IN_PROGRESS))),
                 Found::Conflict => Some(kept::OTHER_ARGUMENTS),
                 Found::Unknown => Some(kept::UNKNOWN),
                 Found::TooOld => Some(kept::TOO_OLD),
             };
             if let Some(why) = refused {
                 keep(Outcome::Denied, Some(why.into()), None);
-                return Ok(Told::refusal(why));
+                return Ok(Some(Told::refusal(why)));
             }
         }
         // What a repetition comes to changes nothing about its key.
@@ -349,12 +355,12 @@ impl Calls {
                     self.kept.free(key).await?;
                 }
                 keep(Outcome::Denied, Some(why.into()), Some(offer.kind));
-                return Ok(Told::refusal(why));
+                return Ok(Some(Told::refusal(why)));
             }
         };
         let ran = self.run(offer, call).await;
         let ended = ended(ran, called, Told::refusal, keeper).await;
-        if let Ok(ended) = &ended {
+        if let Ok(Some(ended)) = &ended {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
                 let is_good_once = answers_once && ended.outcome == Outcome::Allowed;
                 let told = if is_good_once { &*kept::NOT_KEPT } else { told };
@@ -364,7 +370,7 @@ impl Calls {
             keep(ended.outcome, ended.reason.clone(), None);
         }
         taken.give_back().await;
-        ended.map(|ended| ended.told)
+        ended.map(|ended| ended.map(|ended| ended.told))
     }
 
     /// `readResource`, as `call` is `callTool`. `named` is what the address names. None is counted.
@@ -374,7 +380,7 @@ impl Calls {
         uri: &str,
         named: Map<String, Value>,
         calling: Calling<'_>,
-    ) -> Result<Told, Failed> {
+    ) -> Result<Option<Told>, Failed> {
         let who = Who::of(calling.asker);
         let content = |mime: &str, text: String| {
             let mut content = Map::new();
@@ -388,7 +394,7 @@ impl Calls {
         }) = &offer.widget
         {
             let words = format!("{title} resource not found.");
-            return Ok(Told::error(-32002, &words));
+            return Ok(Some(Told::error(-32002, &words)));
         }
         let keep = |outcome, reason| {
             self.audit.keep(Record {
@@ -418,7 +424,7 @@ impl Calls {
             Ok(caller) => caller,
             Err((told, reason)) => {
                 keep(Outcome::Denied, Some(reason));
-                return Ok(told);
+                return Ok(Some(told));
             }
         };
         let ended = match &offer.widget {
@@ -440,8 +446,10 @@ impl Calls {
                 ended(ran, contents, failure, None).await
             }
         }?;
-        keep(ended.outcome, ended.reason);
-        Ok(ended.told)
+        Ok(ended.map(|ended| {
+            keep(ended.outcome, ended.reason);
+            ended.told
+        }))
     }
 
     fn native(&self, offer: &Offer) -> &Native {
@@ -501,7 +509,7 @@ fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
 fn described(stopped: Stopped) -> (String, String) {
     match stopped {
         Stopped::Told(words) => (words.clone(), words),
-        Stopped::Failed(_) => (INTERNAL.into(), INTERNAL_REASON.into()),
+        Stopped::Failed(_) | Stopped::Relayed => (INTERNAL.into(), INTERNAL_REASON.into()),
     }
 }
 
@@ -568,14 +576,15 @@ fn failure(words: &str) -> Told {
 }
 
 /// What became of a call that ran: something to tell and to keep, whatever it was. Only one that found no
-/// room or no connection, and has left nothing, has neither. So what is kept once is never asked of another
-/// host as well. `keeper` is whose it is to make a change once.
+/// room or no connection, and has left nothing, has neither, nor has one that is None, for the TypeScript API
+/// to answer. So what is kept once is never asked of another host as well. `keeper` is whose it is to make a
+/// change once.
 async fn ended(
     ran: Result<Value, Stopped>,
     tells: impl FnOnce(&Value) -> String,
     refuses: impl FnOnce(&str) -> Told,
     keeper: Option<Keeper>,
-) -> Result<Ended, Failed> {
+) -> Result<Option<Ended>, Failed> {
     let (told, has_room) = match ran {
         Ok(value) => {
             let told = tells(&value);
@@ -589,7 +598,10 @@ async fn ended(
     if (!has_room || room::ran_short()) && room::left_nothing() {
         return Err(Failed("a tool found no room or no connection".into()));
     }
-    Ok(match told {
+    if matches!(told, Err(Stopped::Relayed)) && keeper.is_none() && room::left_nothing() {
+        return Ok(None);
+    }
+    Ok(Some(match told {
         Ok(told) => Ended {
             told: Told::Result(told),
             outcome: Outcome::Allowed,
@@ -612,7 +624,7 @@ async fn ended(
                 is_known,
             }
         }
-    })
+    }))
 }
 
 /// `mcpWidgetResourceContent`. `addresses` are those of the shop, for a widget that links to items.
@@ -655,9 +667,8 @@ mod tests {
     #[tokio::test]
     async fn whatever_a_tool_ends_with_there_is_something_to_tell() {
         let long = json!({ "text": "a \"b\"\n\u{e9}", "none": null });
-        let ran = ended(Ok(long.clone()), called, Told::refusal, None)
-            .await
-            .unwrap();
+        let ran = ended(Ok(long.clone()), called, Told::refusal, None).await;
+        let ran = ran.unwrap().unwrap();
         assert_eq!((ran.outcome, ran.reason), (Outcome::Allowed, None));
         let Told::Result(told) = ran.told else {
             panic!("a call that ran has a result")
@@ -675,11 +686,14 @@ mod tests {
                 "Item not found.",
             ),
             (failed, INTERNAL, INTERNAL_REASON),
+            // Nobody knows here whether it has left nothing.
+            (Stopped::Relayed, INTERNAL, INTERNAL_REASON),
         ] {
             let is_told = matches!(stopped, Stopped::Told(_));
             let again = || match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
+                Stopped::Relayed => Stopped::Relayed,
             };
             // Whoever may have changed something by a key the host keeps is told where that leaves them.
             let unsure = format!("{words} {}", kept::UNKNOWN);
@@ -690,7 +704,7 @@ mod tests {
                 (Some(Keeper::Platform), of_platform, reason),
             ] {
                 let ran = ended(Err(again()), called, Told::refusal, keeper).await;
-                let ran = ran.unwrap();
+                let ran = ran.unwrap().unwrap();
                 assert_eq!(ran.told, Told::refusal(words));
                 assert_eq!(
                     (ran.outcome, ran.reason.as_deref(), ran.is_known),
@@ -733,7 +747,36 @@ mod tests {
             } else {
                 Outcome::Failed
             };
-            assert!(ran.is_err() || ran.is_ok_and(|ran| ran.outcome == expected));
+            assert!(ran.is_err() || ran.is_ok_and(|ran| ran.unwrap().outcome == expected));
+        }
+    }
+
+    /// The TypeScript API is asked only for a read, and only if nothing was sent that may be stored.
+    #[tokio::test]
+    async fn what_only_the_typescript_can_answer_is_left_to_it_unless_something_was_done() {
+        let rooms = room::Room::new(room::SIZES, Duration::from_millis(1));
+        for (has_sent, keeper) in [
+            (false, None),
+            (false, Some(Keeper::Owner)),
+            (true, None),
+            (true, Some(Keeper::Owner)),
+        ] {
+            let work = async {
+                room::changes_only_databases();
+                if has_sent {
+                    room::sends();
+                }
+                ended(Err(Stopped::Relayed), called, Told::refusal, keeper).await
+            };
+            let (ran, _) = rooms.write(work).await;
+            let reason = ran.unwrap().map(|ran| {
+                assert_eq!(ran.told, Told::refusal(INTERNAL));
+                assert_eq!(ran.outcome, Outcome::Failed);
+                ran.reason.unwrap()
+            });
+            let is_left = !has_sent && keeper.is_none();
+            let expected = (!is_left).then(|| keeper.map_or(INTERNAL_REASON, |_| NOT_MADE));
+            assert_eq!(reason.as_deref(), expected);
         }
     }
 
@@ -819,8 +862,8 @@ mod tests {
         assert_eq!(told, format!("<meta {expected}><meta {ORIGINS}>"));
     }
 
-    /// A context's handlers over databases that never answer.
-    fn answers(context: &Context) -> Arc<dyn Answers> {
+    /// What a context's handlers are made of, with databases that never answer and an account at the carrier.
+    fn nowhere(context: &Context) -> Hosted {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -831,7 +874,8 @@ mod tests {
         let names = context.reads.iter().chain([&context.mount.name]);
         let databases = names.map(|name| (*name, pool.clone())).collect();
         let limits = Arc::new(Limits::new(pool));
-        (context.answers)(&Hosted::new(databases, HashMap::new(), limits))
+        let settings = HashMap::from([("EASYPOST_API_KEY", "nobody".to_owned())]);
+        Hosted::new(databases, settings, limits)
     }
 
     /// What is offered does what a route here does. A read stores nothing. A change has a key under which its
@@ -849,6 +893,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
+            include_str!("../../../__tests__/native-parity/agent-checkout-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-economics.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
@@ -881,7 +926,9 @@ mod tests {
         for of in OFFERED {
             let mut contexts = crate::CONTEXTS.iter();
             let context = contexts.find(|it| it.mount.name == of.context).unwrap();
-            let answers = answers(context);
+            let hosted = nowhere(context);
+            let answers = (context.answers)(&hosted);
+            let runs = (of.runs)(&hosted);
             for tool in of.tools {
                 let (method, path) = &tool.same_as;
                 let mut rules = context.mount.rules.iter();
@@ -910,6 +957,20 @@ mod tests {
                     "{} asks for less than its route, or for no less",
                     tool.name
                 );
+                let makes_too = runs.makes_too(tool);
+                for (method, path) in
+                    makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
+                {
+                    let mut rules = context.mount.rules.iter();
+                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
+                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!asked.is_read, "{} changes something", tool.name);
+                    assert!(
+                        is_as_strict(made),
+                        "{} asks for less than {path}",
+                        tool.name
+                    );
+                }
                 for path in tool.reads_too {
                     let mut rules = context.mount.rules.iter();
                     let read = rules.find(|it| it.method == Method::GET && it.path == *path);
@@ -940,12 +1001,12 @@ mod tests {
             assert_eq!(offer.confirmation.is_some(), is_change, "{}", offer.name);
         }
         // Without anything to run there is nothing to call but the widgets.
-        let catalog = Catalog::new(nowhere, Some(&|_| false));
+        let catalog = Catalog::new(no_pages, Some(&|_| false));
         assert!(
             catalog
                 .offers()
                 .all(|offer| offer.name.starts_with("ui://"))
         );
-        assert_eq!(Catalog::new(nowhere, None).offers().count(), 0);
+        assert_eq!(Catalog::new(no_pages, None).offers().count(), 0);
     }
 }

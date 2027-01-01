@@ -175,7 +175,7 @@ impl AgentCart {
     }
 }
 
-fn told(words: &str) -> Stopped {
+pub(super) fn told(words: &str) -> Stopped {
     Stopped::Told(words.to_owned())
 }
 
