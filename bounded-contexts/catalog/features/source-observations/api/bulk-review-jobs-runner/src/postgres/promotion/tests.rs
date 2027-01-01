@@ -1,5 +1,5 @@
 use super::*;
-use crate::postgres::BulkReviews;
+use crate::{postgres::BulkReviews, promotion::Correction};
 use chase_sets_projection_runner::postgres::lane::Lane;
 
 const HIERARCHY: &str =
@@ -34,6 +34,60 @@ fn goes_on_with_what_is_left_of_a_step() {
     assert_eq!(
         [limit_after(true), limit_after(false)],
         [Duration::MAX, LIMIT]
+    );
+}
+
+/// An append has one metadata for a stream, and the events keep their order over all streams.
+#[test]
+fn puts_events_of_several_metadata_into_appends_that_follow_one_another() {
+    let observation = || By::Observation("obs_1".to_owned());
+    let candidate = || By::Candidate(Correction::of("cand_1"));
+    let event = |kind, by: Option<By>| Written {
+        by,
+        ..Written::new(kind, json!({}))
+    };
+    let write = |stream: &str, expected, events| Write {
+        stream: stream.to_owned(),
+        expected,
+        events,
+    };
+    let writes = [
+        write("a", 0, vec![event("one", None)]),
+        write(
+            "b",
+            4,
+            vec![
+                event("two", Some(observation())),
+                event("three", Some(observation())),
+                event("four", Some(candidate())),
+                event("five", None),
+            ],
+        ),
+        write("c", 2, vec![event("six", None)]),
+    ];
+    let parts = parts(&writes).unwrap();
+    let told = |part: &Part<'_>| {
+        let kinds: Vec<_> = part.events.iter().map(|event| event.kind).collect();
+        format!(
+            "{} {} {} {}",
+            part.stream,
+            part.loaded,
+            kinds.join("+"),
+            part.metadata
+        )
+    };
+    let appends = parts.iter().map(|parts| parts.iter().map(told).collect());
+    let appends: Vec<Vec<String>> = appends.collect();
+    assert_eq!(
+        appends,
+        [
+            vec![
+                "a 0 one {}",
+                "b 4 two+three {\"promotedFromObservationId\":\"obs_1\"}"
+            ],
+            vec!["b 6 four {\"correctedByCandidateId\":\"cand_1\"}"],
+            vec!["b 7 five {}", "c 2 six {}"],
+        ]
     );
 }
 

@@ -836,6 +836,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             AGENTS,
+            "  const expiredWrite: ",
+            "\n  // A lookup alone",
+            0x3368_fe71_97ae_bca2,
+        ),
+        (
+            AGENTS,
+            "  const closed = () =>",
+            "\n  const handlers = {",
+            0x6093_6d88_d503_1e69,
+        ),
+        (
+            AGENTS,
+            "    update_checkout: handler(",
+            "\n  return {\n    restHandlers",
+            0xf58f_4b62_fb28_2326,
+        ),
+        (
+            AGENTS,
+            "async function normalizeLineItems(",
+            "\nfunction checkoutContinueUrl(",
+            0x9019_923c_9fa8_2d7f,
+        ),
+        (
+            AGENTS,
+            "function assertHandoffLive(",
+            "\n}\n",
+            0x57cd_4006_87c2_fc81,
+        ),
+        (
+            AGENTS,
+            "function readObject(",
+            "\nfunction validationError(",
+            0xf1a8_7ef1_d07f_371f,
+        ),
+        (
+            AGENTS,
             "function validationError(",
             "",
             0xab85_d06d_c910_9d28,
@@ -1234,7 +1270,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0x2480_da2f_cdfd_610b,
+            0x44f4_b00f_79ea_baa6,
         ),
         (
             CONFIRMING,
@@ -1894,9 +1930,6 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// This still answers from the TypeScript.
-const NOT_HERE: [&str; 1] = ["/api/marketplace/guest/sell-list/offer-reviews"];
-
 /// What asks the payment provider.
 const NOT_CHOSEN_HERE: [&str; 1] =
     ["/api/marketplace/account/checkout-sessions/{sessionId}/confirm"];
@@ -1921,9 +1954,9 @@ fn paths(method: &str, under: &str, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A read the TypeScript gains must be moved here.
 #[test]
-fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
+fn every_read_of_a_buyer_or_a_seller_is_here() {
     let mounts = part(API, "export function buildCheckoutApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let mounted: Vec<(&str, &str)> = mounts
@@ -1968,7 +2001,7 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
         let rules = CONTEXT.mount.rules.iter();
         rules.filter_map(move |rule| (rule.method == method).then_some(rule.path))
     };
-    let mut here: Vec<&str> = of(Method::GET).chain(NOT_HERE).collect();
+    let mut here: Vec<&str> = of(Method::GET).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
     let mut offered = Vec::new();

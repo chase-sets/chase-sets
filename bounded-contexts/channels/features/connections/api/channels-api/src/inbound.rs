@@ -166,7 +166,8 @@ where
         Ok::<_, Error>((done, handler.told()))
     };
     let (mut session, done) = session.lend(lent).await?;
-    let done = done.map_err(|error| Failed(format!("a pairing was not ended: {error:?}")))?;
+    let done =
+        done.map_err(|error| Failed(format!("nothing was changed of {context}: {error:?}")))?;
     session.commit().await?;
     Ok(done)
 }
