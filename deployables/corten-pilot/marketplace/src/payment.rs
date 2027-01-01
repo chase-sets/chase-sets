@@ -58,7 +58,7 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{AccountPayment, BuyerAction, OrderDetail, Orders as _, PaymentCalls as _, PaymentOrder, Side},
+    api::{AccountPayment, BuyerAction, CheckoutSessions as _, OrderDetail, Orders as _, PaymentCalls as _, PaymentOrder, Side},
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
     clock::Clock,
@@ -150,6 +150,8 @@ pub struct PaymentScreen {
     pub deadline: Option<String>,
     /// When the payment's dispute opened.
     pub dispute_opened_at: Option<String>,
+    /// What its checkout asked for that was not ordered, by name.
+    pub left_out: Vec<String>,
     pub support_details: bool,
     pub defaults: Option<Defaults>,
     /// A guest checkout's payment (`isGuestCheckoutPayment`).
@@ -423,6 +425,27 @@ async fn dispute_opened_at(config: &Shared, headers: &HeaderMap, payment: &Accou
     }
 }
 
+/// What stayed in the cart when the payment's checkout was ordered. A slow or failed read never holds the
+/// page back: the cart itself still shows it.
+async fn left_out(config: &Shared, headers: &HeaderMap, payment: &AccountPayment) -> Vec<String> {
+    let checkout = payment.source_context.as_deref() == Some("checkout");
+    let Some(id) = payment.source_reference_id.as_deref().filter(|_| checkout) else {
+        return Vec::new();
+    };
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(DEADLINE_WAIT, caller.checkout_session(id)).await {
+        Ok(Ok(session)) => session.left_out(),
+        Ok(Err(error)) => {
+            tracing::warn!("a payment's checkout could not be read: {error}");
+            Vec::new()
+        }
+        Err(_) => {
+            tracing::warn!("a payment's checkout took too long to read");
+            Vec::new()
+        }
+    }
+}
+
 /// What the page needs, read after `receipt`: the screen, or the page to answer instead.
 #[allow(clippy::too_many_arguments)]
 async fn read(
@@ -448,10 +471,11 @@ async fn read(
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
     let caller = config.platform.caller(headers, config.proto, None);
-    let (orders, deadline, dispute_opened_at) = tokio::join!(
+    let (orders, deadline, dispute_opened_at, left_out) = tokio::join!(
         caller.payment_orders(&payment.order_ids),
         deadline(config, headers, &payment),
         dispute_opened_at(config, headers, &payment),
+        left_out(config, headers, &payment),
     );
     let orders = match orders {
         Ok(orders) => orders,
@@ -481,6 +505,7 @@ async fn read(
         orders,
         deadline,
         dispute_opened_at,
+        left_out,
         watch,
     })
 }

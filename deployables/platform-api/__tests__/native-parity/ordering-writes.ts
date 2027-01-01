@@ -55,13 +55,21 @@ const ordersOf = (n: number | string, sourceType = "cart-checkout") =>
 /** Which orders a checkout made. */
 export async function checkouts(bench: Bench) {
   const { compare, at } = bench;
-  const asked = async (name: string, path: string, right: readonly number[], caller: CallerName = "owner") => {
+  type Told = Readonly<{ orderIds: readonly string[]; orderedLines?: unknown }>;
+  const asked = async (
+    name: string,
+    path: string,
+    right: readonly number[],
+    caller: CallerName = "owner",
+    lines: readonly unknown[] | null = null,
+  ) => {
     const { native } = await compare.same(`checkout: ${name}`, 200, at(path, caller));
-    const told = () => native.json<{ orderIds: readonly string[] }>().orderIds;
-    expected(bench, `checkout: ${name}`, native, () => told().join(), right.map((n) => id("ord", n)).join());
+    const told = () => native.json<Told>();
+    expected(bench, `checkout: ${name}`, native, () => told().orderIds.join(), right.map((n) => id("ord", n)).join());
+    expected(bench, `checkout: the lines of ${name}`, native, () => told().orderedLines ?? null, lines);
   };
-  await asked("made", ordersOf(made.made), [1, 2]);
-  await asked("bought now", ordersOf(made.boughtNow, "buy-now"), [3]);
+  await asked("made", ordersOf(made.made), [1, 2], "owner", [{ lineKey: "cli_1", quantity: 2 }]);
+  await asked("bought now", ordersOf(made.boughtNow, "buy-now"), [3], "owner", []);
   await asked("bought another way", ordersOf(made.boughtNow), []);
   await asked("of another", ordersOf(made.ofAnother), []);
   await asked("of another, by that one", ordersOf(made.ofAnother), [4], "recovery");
@@ -93,7 +101,31 @@ export async function checkouts(bench: Bench) {
   };
   await compare.same("checkout: that is there", 200, after(position));
   await compare.same("checkout: ahead", 503, after(position + 1));
+
+  // Its orders are looked for, and meanwhile whoever made them stores that they are, with the lines they hold.
+  const late = made.pending;
+  const lines = [{ lineKey: "cli_late", quantity: 3 }];
+  await held.blocking(
+    bench,
+    (client) => client.query("LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE"),
+    async (release) => {
+      const all = asked("made as it is asked for", ordersOf(late), [ofPending[0], ofPending[1]], "owner", lines);
+      await held.waiting(bench, context);
+      await note(bench, late, { status: "created", ordered_lines: JSON.stringify(lines) });
+      await release();
+      await all;
+    },
+    context,
+  );
+  await note(bench, late, { status: "pending", ordered_lines: null });
 }
+
+const note = (bench: Bench, n: number, of: Readonly<{ status: string; ordered_lines: string | null }>) =>
+  everywhere(
+    bench,
+    "UPDATE ordering_order_source_claims SET status = $1, ordered_lines = $2 WHERE source_reference_id = $3",
+    [of.status, of.ordered_lines, source(n)],
+  );
 
 /** Who may change what. */
 export async function writers(bench: Bench) {

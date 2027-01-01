@@ -18,6 +18,7 @@ const CAPACITY: &str = include_str!("../../order-capacity.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const LIMITS: &str = include_str!("../../purchase-limits.ts");
 const CLAIMS: &str = include_str!("../../order-source-claims.ts");
+const ORDERED: &str = include_str!("../../ordered-lines.ts");
 const UNITS: &str = include_str!("../../listing-quantity-claims.ts");
 const ORDER: &str = include_str!("../../../domain/domain.ts");
 const PLANS: &str = include_str!("../../../domain/demand-plans.ts");
@@ -228,7 +229,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.get(\"/purchases/checkout/orders\"",
             "\n  });\n",
-            0xa4a4_5d9b_398b_5c6e,
+            0xd4ec_a158_878b_c2ed,
         ),
         (
             ROUTES,
@@ -252,13 +253,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const claimedOrderStreamStatus = ",
             "\n  const completedOrderSourceResult",
-            0xdb5b_7b4f_3e7c_85e4,
+            0x715c_829d_4d3f_04c5,
         ),
         (
             RUNTIME,
-            "findCheckoutOrderIds: async (",
+            "findCheckoutOrders: async (",
             "\n    },\n",
-            0xbc5b_c7b2_9b8d_6396,
+            0xafc5_293b_3935_fe29,
         ),
         (
             RUNTIME,
@@ -300,7 +301,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "function mapOrderSourceClaim(",
             "\nexport async function claimOrderSource(",
-            0x7ca8_6ab9_c904_5047,
+            0x9404_02bc_2eed_2cbd,
         ),
         (
             SOURCES,
@@ -450,25 +451,25 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const completedOrderSourceResult = async (",
             "\n  };\n",
-            0xd96f_d33d_948b_8aea,
+            0xab0d_2429_0903_b538,
         ),
         (
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xfda3_e86e_3f90_f709,
+            0x9164_df1d_bd3b_5b05,
         ),
         (
             RUNTIME,
             "    previewCheckoutFulfillment: async (",
-            "\n    findCheckoutOrderIds:",
+            "\n    findCheckoutOrders:",
             0xf14c_a16b_4f96_68ea,
         ),
         (
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0x8176_e4f7_098c_bf93,
+            0xc8e2_6a72_74da_eeac,
         ),
         (
             CAPACITY,
@@ -501,10 +502,16 @@ fn the_typescript_is_the_one_this_follows() {
             0xc9ba_bf3e_55e9_29bb,
         ),
         (
+            ORDERED,
+            "export function orderedCheckoutLines(",
+            "\n}\n",
+            0x6624_7adc_2fa3_a8fd,
+        ),
+        (
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0xf9fc_ac00_a365_711b,
+            0x7d3f_1ba4_c6e7_7c39,
         ),
         (
             SUPPLY,

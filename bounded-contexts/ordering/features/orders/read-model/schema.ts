@@ -155,10 +155,13 @@ CREATE TABLE IF NOT EXISTS ordering_order_source_claims (
   buyer_account_id text NOT NULL,
   order_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
   status text NOT NULL CHECK (status IN ('pending', 'created', 'compensating')),
+  ordered_lines jsonb NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (source_type, source_reference_id)
 );
+ALTER TABLE ordering_order_source_claims
+  ADD COLUMN IF NOT EXISTS ordered_lines jsonb NULL;
 
 CREATE TABLE IF NOT EXISTS ordering_evidence_window_sources (
   window_id text NOT NULL CHECK (window_id ~ '^[0-9a-f]{32}$'),
@@ -464,6 +467,14 @@ ON CONFLICT (source_type, source_reference_id) DO NOTHING`,
     statements: [
       `ALTER TABLE ordering_order_line_pages
   ADD COLUMN IF NOT EXISTS card_variant text NULL`,
+    ],
+  },
+  {
+    migrationId: "20261231_ordering_order_source_lines",
+    description: "Keep which of a checkout's lines its orders hold, and how many copies.",
+    statements: [
+      `ALTER TABLE ordering_order_source_claims
+  ADD COLUMN IF NOT EXISTS ordered_lines jsonb NULL`,
     ],
   },
 ];

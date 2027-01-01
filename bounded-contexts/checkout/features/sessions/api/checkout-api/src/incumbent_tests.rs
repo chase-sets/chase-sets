@@ -612,7 +612,7 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ATTEMPTS,
             "async function decideBatch(",
             "\n  function baseResult(",
-            0xba3b_ce24_9185_e5e3,
+            0xc142_1c8d_be14_2570,
         ),
         (
             CART_ATTEMPTS,
@@ -774,7 +774,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_READ,
             "export function stateToCheckoutSessionRow(",
             "\nexport function assertBuyerDeliveryAddressServiceable(",
-            0x685f_cc36_8ca0_de5e,
+            0x5fc7_fbc6_d4ce_59d6,
         ),
         (
             SESSION_READ,
@@ -846,7 +846,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_READ,
             "    getSession: async (sessionId, accountId) =>",
             "\n    getLastRecordedQuote:",
-            0x1f81_e3a3_f16c_1908,
+            0x62fa_51e2_3669_57c9,
         ),
         (
             SESSION_ENTRY,
@@ -870,7 +870,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_DOMAIN,
             "export function retainedOrderCartCleanup(",
             "\n}\n",
-            0xf723_4d0d_9eda_d221,
+            0x7d6a_4211_51da_c552,
         ),
         (
             SESSION_DOMAIN,

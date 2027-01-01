@@ -316,11 +316,33 @@ impl State {
             let once: HashSet<&str> = lines.iter().copied().collect();
             once.len() == lines.len() && lines.iter().all(|id| !id.is_empty() && known(id))
         };
+        // Of these lines only some copies were ordered.
+        let whole = texts("lineIds");
+        let partly = match plan.get("partlyOrderedLines") {
+            None => Some(&[][..]),
+            Some(lines) => lines.as_array().map(Vec::as_slice),
+        };
+        let is_partly = |lines: &[Value]| {
+            lines.iter().all(|one| {
+                let id = one.get("lineId");
+                let copies = one.get("quantity").and_then(Value::as_f64);
+                let copies = copies.filter(|copies| *copies > 0.0 && copies.fract() == 0.0);
+                let is_of = |line: &Value| {
+                    line.get("cartLineId") == id && copies < line["quantity"].as_f64()
+                };
+                let is_whole = |whole: &Vec<&str>| whole.iter().any(|it| id == Some(&json!(it)));
+                copies.is_some()
+                    && session.iter().any(is_of)
+                    && lines.iter().filter(|it| it.get("lineId") == id).count() == 1
+                    && !whole.as_ref().is_some_and(is_whole)
+            })
+        };
         let fits = !self.list("orderIds")?.is_empty()
             && self.0.get("sourceType").is_some_and(|from| from == "cart")
             && plan.get("buyerAccountId") == buyer
             && texts("sourceOwnerKeys") == Some(sources)
-            && texts("lineIds").is_some_and(is_whole);
+            && partly.is_some_and(is_partly)
+            && whole.is_some_and(is_whole);
         fits.then_some(true).ok_or_else(|| invalid(INVALID_PLAN))
     }
 
@@ -336,6 +358,24 @@ impl State {
         texts("sourceOwnerKeys")
             .zip(texts("lineIds"))
             .filter(|_| !is_swept)
+    }
+
+    /// `leftOutCartLines`: writes the cart lines that the orders do not hold in full, where there are any.
+    /// They, or their other copies, stayed in the cart.
+    pub fn tell_left_out(&self, row: &mut Row) -> Result<(), Stop> {
+        let cleanup = self.0.get(CLEANUP);
+        let ordered = cleanup.and_then(|cleanup| cleanup["plan"]["lineIds"].as_array());
+        let Some(ordered) = ordered else {
+            return Ok(());
+        };
+        let lines = self.list("lines")?.iter();
+        let lines = lines.filter_map(|line| line.get("cartLineId"));
+        let left = lines.filter(|id| says(Some(id)) && !ordered.contains(id));
+        let left: Vec<Value> = left.cloned().collect();
+        if !left.is_empty() {
+            row.insert("cart_line_ids_left_out".into(), left.into());
+        }
+        Ok(())
     }
 
     /// `stateToCheckoutSessionRow`
@@ -368,6 +408,7 @@ impl State {
                 row.insert(column.into(), value);
             }
         }
+        self.tell_left_out(&mut row)?;
         Ok(row)
     }
 }

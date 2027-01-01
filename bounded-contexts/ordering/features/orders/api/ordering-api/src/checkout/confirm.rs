@@ -5,8 +5,9 @@
 
 use super::{
     asked::{Asked, Line},
-    claims::{self, Claim, Source},
+    claims::{self, Claim, Made, Source},
     holds,
+    ordered::{Held, Wanted, ordered},
     plan::{Draft, NOT_NOW, Plan, Ready},
     preview::{Basis, Sources},
     triage::settled,
@@ -55,6 +56,8 @@ struct Orders {
     units: Vec<(String, i32)>,
     /// What the first line of each listing calls it.
     titles: HashMap<String, String>,
+    /// The lines that can be had, as they were asked for.
+    wanted: Vec<Wanted>,
 }
 
 /// Orders that are being made.
@@ -94,8 +97,8 @@ pub async fn confirm(
     let mut session = from.ordering.session().await?;
     let made = claims::earlier(&mut session, &source, maker).await?;
     drop(session);
-    if let Some(orders) = made {
-        return Ok(told(&orders, &[], &[]));
+    if let Some(made) = made {
+        return Ok(told(made, &[], &[]));
     }
     if asked.lines.is_empty() {
         return Err(Stop::refused("Checkout must contain at least one line."));
@@ -151,7 +154,10 @@ impl Confirm {
         }
         let lines = asked.lines.iter().enumerate();
         let lines = lines.filter(|(at, line)| keys.iter().any(|key| *key == line.key(*at)));
-        let lines: Vec<&Line> = lines.map(|(_, line)| line).collect();
+        let lines: Vec<(usize, &Line)> = lines.collect();
+        let wanted = lines.iter().map(|(at, line)| Wanted::of(line, *at));
+        let wanted = wanted.collect();
+        let lines: Vec<&Line> = lines.into_iter().map(|(_, line)| line).collect();
         let ready = settled(supply, &lines)?;
         let plan = basis.plan(&ready)?;
         let units = plan.units();
@@ -212,6 +218,7 @@ impl Confirm {
             },
             units,
             titles,
+            wanted,
         })
     }
 }
@@ -294,8 +301,8 @@ fn ids(draft: &Draft) -> Result<Ids, Stop> {
 impl Making {
     async fn run(mut self) -> Result<Answer, Stop> {
         let mut session = self.db.session().await?;
-        if let Some(orders) = claims::claim(&mut session, &self.claim).await? {
-            return Ok(told(&orders, &[], &[]));
+        if let Some(made) = claims::claim(&mut session, &self.claim).await? {
+            return Ok(told(made, &[], &[]));
         }
         let stop = match self.make(&mut session).await {
             Ok(made) => return Ok(made),
@@ -364,14 +371,25 @@ impl Making {
         if made.is_empty() {
             return Err(Stop::refused(NOTHING));
         }
+        let held = drafts().filter(|(draft, _)| !full.contains(&&*draft.seller));
+        let held = held.flat_map(|(draft, _)| &draft.lines);
+        let held = held.map(|line: &Priced| Held {
+            listing: &line.listing,
+            product: &line.product,
+            quantity: line.quantity,
+        });
+        let lines = ordered(&orders.wanted, held);
         let left_out = drafts().filter(|(draft, _)| full.contains(&&*draft.seller));
         let left_out = left_out.flat_map(|(draft, _)| &draft.lines);
         let listings = left_out.map(|line| line.described["listingId"].as_str().map(str::to_owned));
         let left_out: Option<Vec<String>> = listings.collect();
         let left_out = left_out.ok_or_else(rows::unread)?;
-        let stored = claims::store(session, claim, &made, &left_out, maker).await?;
-        let made: Vec<String> = made.into_iter().map(|(order, _)| order).collect();
-        Ok(told(&made, &full, &stored))
+        let stored = claims::store(session, claim, &made, &lines, &left_out, maker).await?;
+        let made = Made {
+            orders: made.into_iter().map(|(order, _)| order).collect(),
+            lines: Some(lines),
+        };
+        Ok(told(made, &full, &stored))
     }
 }
 
@@ -393,8 +411,9 @@ async fn card_variants(
 }
 
 /// `stored` is empty for orders that were there before.
-fn told(orders: &[String], full: &[&str], stored: &[Stored]) -> Answer {
-    let mut told = json!({ "orderIds": orders, "rejectedSellerAccountIds": full });
+fn told(made: Made, full: &[&str], stored: &[Stored]) -> Answer {
+    let mut told = super::told(made);
+    told["rejectedSellerAccountIds"] = json!(full);
     if let Some(latest) = stored.iter().map(|event| event.position).max() {
         let latest = latest.to_string();
         let events: Vec<&str> = stored.iter().map(|event| &*event.id).collect();
@@ -599,17 +618,21 @@ mod tests {
             performed_by_user_id: String::new(),
             for_account_id: String::new(),
         };
+        let made = |lines| Made {
+            orders: vec!["ord_1".into()],
+            lines,
+        };
         let told_ = told(
-            &["ord_1".into()],
+            made(Some(json!([{ "lineKey": "cli_1", "quantity": 2 }]))),
             &["acc_1"],
             &[stored("evt_1", 7), stored("evt_2", 9)],
         );
         assert_eq!(told_.status, StatusCode::CREATED);
         assert_eq!(
             told_.body.to_string(),
-            r#"{"orderIds":["ord_1"],"rejectedSellerAccountIds":["acc_1"],"commitPosition":"9","commitEventIds":["evt_1","evt_2"],"commitPositions":[{"sourceContextName":"ordering","maxGlobalPosition":"9","eventIds":["evt_1","evt_2"]}],"status":"created"}"#
+            r#"{"orderIds":["ord_1"],"orderedLines":[{"lineKey":"cli_1","quantity":2}],"rejectedSellerAccountIds":["acc_1"],"commitPosition":"9","commitEventIds":["evt_1","evt_2"],"commitPositions":[{"sourceContextName":"ordering","maxGlobalPosition":"9","eventIds":["evt_1","evt_2"]}],"status":"created"}"#
         );
-        let before = told(&["ord_1".into()], &[], &[]);
+        let before = told(made(None), &[], &[]);
         assert_eq!(
             before.body.to_string(),
             r#"{"orderIds":["ord_1"],"rejectedSellerAccountIds":[],"status":"created"}"#

@@ -335,6 +335,8 @@ impl Carts<'_> {
     }
 
     /// Out of every cart of the owner. One that is in none is removed already.
+    /// Taking only some copies out, and out of other carts too, is asked by the cleanup after an order alone,
+    /// which the TypeScript does.
     async fn remove(&mut self, line: &str) -> Result<Outcome, Failed> {
         if self.claimed.is_none() {
             self.claimed = Some(cart::claimed(self.db, self.owner).await?);

@@ -57,6 +57,7 @@ mod inventory_item_page;
 mod inventory_page;
 mod item_detail;
 mod item_tile;
+mod left_out;
 mod listing_differences_page;
 mod listing_evidence;
 mod listing_new_page;
@@ -291,8 +292,14 @@ pub const CART: &[Component] =
 
 /// The buy checkout page (`/checkout/buy/session/{id}`) and the script that says a changed field
 /// needs its totals updated.
-pub const CHECKOUT: &[Component] =
-    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PhoneSummary, platform::ui::steps::Steps];
+pub const CHECKOUT: &[Component] = &[
+    CheckoutPage,
+    left_out::LeftOut,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+    PhoneSummary,
+    platform::ui::steps::Steps,
+];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
 pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
@@ -446,8 +453,14 @@ pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
 pub const MONEY: &[Component] = &[MoneyPage, platform::ui::dialog::Dialog, platform::ui::stats::Stats];
 /// Add funds (`/account/desk/money/add`), drawn with the money page's stylesheet, and its payment's page
 /// with the payment page's, Stripe's step and the Stripe.js loader it imports.
-pub const ADD_FUNDS: &[Component] =
-    &[MoneyPage, PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
+pub const ADD_FUNDS: &[Component] = &[
+    MoneyPage,
+    PaymentPage,
+    left_out::LeftOut,
+    payment_page::PaymentEntry,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+];
 /// Withdraw to card (`/account/desk/money/withdraw`), drawn with the money page's stylesheet.
 pub const WITHDRAW: &[Component] = &[MoneyPage];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
@@ -462,6 +475,7 @@ pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::Con
 /// for the buyer's orders (`/account/payments/new`, no script).
 pub const PAYMENT: &[Component] = &[
     PaymentPage,
+    left_out::LeftOut,
     payment_page::PaymentEntry,
     stripe_paper::StripePaper,
     payment_page::stripe::COMPONENT,

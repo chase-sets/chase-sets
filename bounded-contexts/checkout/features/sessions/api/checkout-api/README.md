@@ -323,7 +323,9 @@ READMEs list, even where the environment does not name them:
    writes one.
 8. A Checkout Session is told from its page. While nothing has come of it, it is read from its events as
    well, and they are told where they know of an order, a payment, an Offer or a cancellation that the page
-   does not. A session that is ordered and not paid is told with the quote its orders were made from.
+   does not. A session that is ordered and not paid is told with the quote its orders were made from. A cart
+   that is ordered, paid or not, is told with the lines its orders do not hold in full, which stayed in the cart
+   (`cart_line_ids_left_out`). It is left out where there are none, or where nobody noted what was ordered.
 9. The cart of a session that nobody has ordered is judged again on every read, with what its buyer decided
    before. If it is not the same any more, the answer is 400: `readiness_snapshot_stale`,
    `split_group_handoff_stale` or `unresolved_fulfillment`. A cart its buyer had before signing in is part of
