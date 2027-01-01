@@ -225,7 +225,7 @@ export const acquiredCounts = withScrydex(async (bench, scrydex) => {
 
   // What was stopped after the quote is told by the TypeScript API, and nothing is stored or asked for.
   made = await quoted("a unit that is stopped");
-  await host({ CATALOG_INTEGRATION_IMPORTS_DISABLED: "scrydex" });
+  await it.start({ CATALOG_INTEGRATION_IMPORTS_DISABLED: "scrydex" });
   for (const [name, more] of [
     ["a unit that is stopped", {}],
     ["all of a unit that is stopped", whole],
@@ -239,7 +239,7 @@ export const acquiredCounts = withScrydex(async (bench, scrydex) => {
     }
     await it.kept(name);
   }
-  await host();
+  await it.start();
   is("a unit that is open again", await pay("a unit that is open again", made, 2), "complete");
   await afresh();
 
