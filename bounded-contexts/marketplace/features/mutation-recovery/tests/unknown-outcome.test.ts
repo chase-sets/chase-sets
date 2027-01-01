@@ -250,15 +250,15 @@ it("stays unknown when the record of the attempt can't be read either", async ()
   const params = await acceptance();
   loseNext(store);
   const readStream = store.readStream.bind(store);
-    const sent = vi.mocked(store.appendToStreams!);
-    let refusedReads = 0;
+  const sent = vi.mocked(store.appendToStreams!);
+  let refusedReads = 0;
   vi.spyOn(store, "readStream").mockImplementation(async (input) => {
-      if (input.streamId.startsWith("marketplace.offer-acceptance-attempt-v1-") && sent.mock.calls.length > 0) {
-        refusedReads += 1;
+    if (input.streamId.startsWith("marketplace.offer-acceptance-attempt-v1-") && sent.mock.calls.length > 0) {
+      refusedReads += 1;
       throw new Error("Connection terminated unexpectedly");
-      }
+    }
     return readStream(input);
   });
   await expect(offers.acceptOffer(params, as(params.sellerAccountId))).rejects.toSatisfy(isPgCommitOutcomeUnknown);
-    expect(refusedReads).toBe(1);
+  expect(refusedReads).toBe(1);
 });
