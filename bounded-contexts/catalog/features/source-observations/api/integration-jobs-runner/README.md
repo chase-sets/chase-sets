@@ -303,6 +303,9 @@ one records nothing twice and writes what is still missing.
   cannot be read."
 - An answer of YGOPRODeck, YGOJSON, Lorcast or LorcanaJSON that is no JSON, or holds something else than
   sets, cards or a product, fails the set in words of its own. So does a next page of YGOPRODeck's at another address.
+- The incumbent waits 60 seconds for MTGJSON, and for YGOPRODeck, YGOJSON and Lorcast without a limit of
+  its own. It takes an answer of any size, and follows a redirect to any address.
+- MTGJSON, YGOJSON, Lorcast and LorcanaJSON are asked with the headers that YGOPRODeck is asked with.
 - TCGdex is asked under the name that the native refresh of provider scopes uses.
 - The time a job's observations were made is never before the job started.
 - A provider that writes the same time of a card's last change in another way changed the card.
