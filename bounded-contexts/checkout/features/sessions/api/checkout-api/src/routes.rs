@@ -9,7 +9,7 @@ use crate::{
     cart_commands::{self, Way},
     cart_merge, found, list_change,
     list_checkout::{self, Seller},
-    list_confirmation, list_merge,
+    list_confirm, list_confirmation, list_merge,
     list_review::{self, Reviewer},
     list_screen, offer_match,
     others::Others,
@@ -25,12 +25,15 @@ use crate::{
     support,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Limit,
-    Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Commits, Context, Failed,
+    Hosted, Limit, Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription,
+    TRUSTED, Waits, coerce,
     launch::{self, Checkout},
+    nearest_address,
 };
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
+use chase_sets_marketplace_api::for_checkout::{self as sales, Asking};
 use chase_sets_ordering_api::for_checkout;
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
@@ -63,6 +66,8 @@ const REVIEW: &str = "/api/marketplace/account/sell-list/composite-review";
 const GUEST_REVIEW: &str = "/api/marketplace/guest/sell-list/composite-review";
 /// Whether the list can be sold as its seller decided, and what they reviewed and are about to confirm.
 const LIST_READINESS: &str = "/api/marketplace/account/sell-list/readiness";
+/// What a seller reviewed is sold.
+const CONFIRM: &str = "/api/marketplace/account/sell-list/confirm";
 const GUEST_LIST_READINESS: &str = "/api/marketplace/guest/sell-list/readiness";
 const GUEST_LIST: &str = "/api/marketplace/guest/sell-list";
 const LIST_COMMANDS: &str = "/api/marketplace/account/sell-list/commands";
@@ -232,6 +237,7 @@ pub static CONTEXT: Context = Context {
             asked(LIST_COMMANDS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_READINESS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_REMOVE, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CONFIRM, Access::SignedIn, Some(SIGNED_OUT)),
             signed_in(
                 REVIEW,
                 Waits::On(&[
@@ -296,7 +302,8 @@ pub static CONTEXT: Context = Context {
     },
     // Ordering's preview is made from the first two and Checkout's own, and a hold is let go in the next two.
     // What a sale comes to is Marketplace's to say, by Commercial Terms and who the seller is, and how a
-    // seller ships is Fulfillment's. Whether anything is held against one is Settlement's.
+    // seller ships is Fulfillment's. Whether anything is held against one is Settlement's. To accept an offer
+    // Marketplace asks Pricing too.
     reads: &[
         "ordering",
         "commercial-terms",
@@ -305,6 +312,7 @@ pub static CONTEXT: Context = Context {
         "identity",
         "fulfillment",
         "settlement",
+        "pricing",
     ],
     settings: &[
         Setting {
@@ -321,6 +329,15 @@ pub static CONTEXT: Context = Context {
         EASYPOST_KEY,
         EASYPOST_MODE,
         EASYPOST_BASE,
+        // How many offers an account and an address accept, and which address that is.
+        optional(TRUSTED),
+        optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
+        optional(sales::SETTINGS[0]),
+        optional(sales::SETTINGS[1]),
+        optional(sales::SETTINGS[2]),
+        optional(sales::SETTINGS[3]),
+        optional(sales::SETTINGS[4]),
+        optional(sales::SETTINGS[5]),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -355,6 +372,8 @@ struct Routes {
     captures: Limiter,
     list_captures: Limiter,
     limits: Arc<Limits>,
+    /// Whether the headers of the proxy in front say where a request comes from.
+    is_trusted: bool,
 }
 
 impl Routes {
@@ -369,6 +388,9 @@ impl Routes {
             captures: Limiter::new(CAPTURES, MOST_CAPTURES),
             list_captures: Limiter::new(CAPTURES, MOST_CAPTURES),
             limits: hosted.limits.clone(),
+            is_trusted: hosted
+                .setting(TRUSTED)
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
         }
     }
 }
@@ -492,6 +514,7 @@ impl Routes {
             }
             LIST => sell_list::account(db, account).await,
             LIST_READINESS => self.list_judged(false, call).await,
+            CONFIRM => self.list_confirmed(call).await,
             REVIEW => {
                 let compares = call.query.get("includeStandardComparison") == Some("true");
                 let path = call.query.get("sellListPath");
@@ -768,6 +791,32 @@ impl Routes {
         }
     }
 
+    /// A seller confirms their list. Marketplace is asked for them from where they are.
+    async fn list_confirmed(&self, call: Call) -> Result<Answer, Failed> {
+        let context = by(call.signed_in()?, &call);
+        let address = nearest_address(&call, self.is_trusted);
+        let address = address.filter(|address| !address.is_empty());
+        let body = match call.body.read().await {
+            Ok(body) => coerce::parse(&body),
+            Err(refused) => return Ok(refused),
+        };
+        let caller = call.caller.as_ref().ok_or_else(unhandled)?;
+        let asking = Asking {
+            caller,
+            trace: call.trace.clone(),
+            commits: Commits::default(),
+            address: address.unwrap_or_else(|| "local".into()),
+        };
+        let seller = Seller {
+            db: &self.db,
+            others: &self.others,
+            commits: &call.commits,
+            context: &context,
+            id: &caller.account_id,
+        };
+        list_confirm::confirm(&seller, &asking, body.as_ref()).await
+    }
+
     /// Whether a cart can be checked out as its buyer has decided. A body nobody can read decides
     /// nothing.
     async fn judged(
@@ -896,7 +945,7 @@ fn forbidden(message: &str) -> Answer {
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
 fn refused_to_a_guest(path: &str, kind: Option<&str>) -> Option<&'static str> {
     match path {
-        LIST | REVIEW | LIST_READINESS | READINESS | ADDRESSES | MATCH | CONFIRMED
+        LIST | REVIEW | LIST_READINESS | CONFIRM | READINESS | ADDRESSES | MATCH | CONFIRMED
         | GUEST_LIST_MERGE => Some(NOT_A_SELLER),
         QUOTE => Some(FORBIDDEN),
         ATTEMPT if kind != Some(ENTRY) => Some(FORBIDDEN),

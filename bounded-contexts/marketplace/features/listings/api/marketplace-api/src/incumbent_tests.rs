@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
+    CONTEXT, agents, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
     batches::sha256, commands, consent, drafts, evidence_policy, evidence_steps, gate, listing,
     listing_changes, listing_photo_files, listing_reports, listings, offer_acceptance,
     offer_changes, offers, policy_changes, previews, public, reports, reviews, routes,
@@ -15,6 +15,13 @@ use http::Method;
 use serde_json::Value;
 
 const API: &str = include_str!("../../../../../api.ts");
+const AGENTS: &str = include_str!("../../mcp.ts");
+const OFFER_AGENTS: &str = include_str!("../../../../offers/api/mcp.ts");
+const OFFER_SHAPE: &str = include_str!("../../../../offers/api/response-shape.ts");
+const REVIEW_AGENTS: &str = include_str!("../../../../reviews/api/mcp.ts");
+const UNLISTED_AGENTS: &str = include_str!("../../../../unlisted-stock/api/mcp.ts");
+const EVIDENCE_AGENTS: &str = include_str!("../../../../listing-evidence-policy/api/mcp.ts");
+const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const INDEX: &str = include_str!("../../../../../index.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const PAGES: &str = include_str!("../../page-query.ts");
@@ -83,6 +90,8 @@ const OFFER_PAYMENT_ROUTES: &str =
 const CONSENT_ROUTES: &str =
     include_str!("../../../../offer-payment-consent/api/activation-route.ts");
 const ATTEMPT_ROUTES: &str = include_str!("../../../../mutation-recovery/api/route.ts");
+const ATTEMPT_CLIENT: &str = include_str!("../../../../mutation-recovery/api/client.ts");
+const CLIENT: &str = include_str!("../../../../../client.ts");
 const DESK_ROUTES: &str = include_str!("../../../../seller-desk/api/route.ts");
 const UNLISTED_ROUTES: &str = include_str!("../../../../unlisted-stock/api/route.ts");
 const UNLISTED: &str = include_str!("../../../../unlisted-stock/api/runtime.ts");
@@ -189,6 +198,102 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CALLED,
+            "export function readMcpStringArgument(",
+            "\n}\n",
+            0xe428_9087_6790_cc5f,
+        ),
+        (
+            CALLED,
+            "export function ensureMcpActorAccount(",
+            "\n}\n",
+            0x07f6_7b6a_0c09_1dee,
+        ),
+        (
+            AGENTS,
+            "function readRequiredString(",
+            "\n}\n",
+            0xcbea_4d59_7128_0e3f,
+        ),
+        (
+            AGENTS,
+            "function readOptionalPositiveIntegerArgument(",
+            "function readPositiveInteger(",
+            0x10ed_954d_3fbe_db4f,
+        ),
+        (
+            AGENTS,
+            "function listingUriParts(",
+            "\n}\n",
+            0x03f7_a90b_6a3c_335f,
+        ),
+        (
+            DOMAIN,
+            "export const LISTING_STATUSES",
+            "\n",
+            0xd7b8_13a9_6499_2e49,
+        ),
+        (
+            AGENTS,
+            "  const listListings: McpToolHandler",
+            "  const createListing: McpToolHandler",
+            0xd726_1506_1c57_e727,
+        ),
+        (
+            AGENTS,
+            "  const readListingResource: McpResourceHandler",
+            "\n  };\n",
+            0x9f0f_8dea_93ad_cea4,
+        ),
+        (
+            OFFER_AGENTS,
+            "function readOptionalPositiveInteger(",
+            "function readVersionSelection(",
+            0xccc5_2142_8f39_779f,
+        ),
+        (
+            OFFER_AGENTS,
+            "function requirePermission(",
+            "function offerReceipt(",
+            0xde9b_42b1_a985_fa3d,
+        ),
+        (
+            OFFER_AGENTS,
+            "  const listOffers: McpToolHandler",
+            "\n  return {\n    toolHandlers: {",
+            0x5eb2_8e3b_7f10_f2c4,
+        ),
+        (
+            OFFER_SHAPE,
+            "const publicOfferFields = [",
+            "/** Buyer-private standing",
+            0xc929_e38f_97a4_7c7c,
+        ),
+        (
+            REVIEW_AGENTS,
+            "async function resolveSubjectAccountId(",
+            "",
+            0xfadc_b0dd_3683_60ef,
+        ),
+        (
+            REVIEW_QUERIES,
+            "export async function getAccountIdBySlug(",
+            "\n}\n",
+            0x2018_63ab_01c5_4af9,
+        ),
+        (
+            UNLISTED_AGENTS,
+            "function readActor(",
+            "      \"marketplace.start-unlisted-stock-review\"",
+            0x3992_8e3d_a574_b333,
+        ),
+        (
+            EVIDENCE_AGENTS,
+            "  const getOverview: McpToolHandler",
+            "  const createDraft: McpToolHandler",
+            0xbe74_8db9_6948_c6db,
+        ),
         (
             ROUTES,
             "async function fileToPhotoUpload(",
@@ -1737,6 +1842,25 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function validateReviewReportOutcome(",
             "",
             0xf7b0_f13b_cc8b_a16c,
+        ),
+        // `Sales::accept`, for whom the TypeScript asks over HTTP.
+        (
+            CLIENT,
+            "function errorField(",
+            "\n}\n",
+            0xb690_335d_0712_aec3,
+        ),
+        (
+            CLIENT,
+            "function isDefiniteMarketplaceCommandResponse(",
+            "\n}\n",
+            0xa252_c129_9231_6aa5,
+        ),
+        (
+            ATTEMPT_CLIENT,
+            "class MarketplaceCommandRecoveryError",
+            "",
+            0x348b_2b1f_1971_1600,
         ),
         (
             ATTEMPT_ROUTES,
@@ -3853,6 +3977,25 @@ fn an_order_without_a_place_is_refused_in_the_same_words() {
     }
     let words = "\"We can't accept offers right now. Try again in a few minutes.\"";
     assert_eq!(WORDS.matches(words).count(), 1);
+}
+
+/// What an agent is told where there is nothing for what it asked.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for (source, words) in [
+        (AGENTS, agents::NO_LISTING),
+        (AGENTS, listing::NOT_FOUND),
+        (OFFER_AGENTS, agents::NO_OFFER),
+        (OFFER_AGENTS, agents::OFFERS_OF_NOBODY),
+        (OFFER_AGENTS, offers::MISSING),
+        (REVIEW_AGENTS, agents::NO_REPUTATION),
+        (REVIEW_AGENTS, agents::NO_REVIEW),
+        (REVIEW_AGENTS, agents::REVIEWS_OF_NOBODY),
+        (REVIEW_AGENTS, reviews::MISSING),
+    ] {
+        let thrown = format!("throw new Error(\"{words}\");");
+        assert!(source.contains(&thrown), "{words}");
+    }
 }
 
 /// What is told of an offer below its fee, and of more offers under a policy than one event can say.

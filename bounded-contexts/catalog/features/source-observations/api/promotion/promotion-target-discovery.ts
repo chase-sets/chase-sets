@@ -3,12 +3,17 @@ import { z } from "zod";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import { EVENT_STORE_READ_PAGE_SIZE_MAX, type StoredEvent } from "@chase-sets/event-core/storage";
+import {
+  compareGlobalPosition,
+  EVENT_STORE_READ_PAGE_SIZE_MAX,
+  type StoredEvent,
+} from "@chase-sets/event-core/storage";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import {
   evolveSourceObservation,
   evolveSourceObservationWithoutSourcePayload,
   initialSourceObservationState,
+  isSameSourceObservationRevision,
   SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
   sourceObservationLinkExternalKey,
   type SourceObservationEvent,
@@ -203,6 +208,53 @@ export function locatedPromotionSourceTargets(
     }
   }
   return targets;
+}
+
+/**
+ * Whether the Item was created in full by a plan that was bound before this record changed. That promotion stopped
+ * before it marked the record, so what the record says now is a refresh of the Item and can never complete that plan.
+ */
+export function createdByEarlierRevision(
+  evidence: PromotionTargetDiscovery,
+  observationId: string,
+  targetId: string,
+): boolean {
+  const source = evidence.sources.get(observationId);
+  const item = (evidence.histories.get(`catalog.item-${targetId}`) ?? []).map(({ eventType, payload }) => ({
+    eventType,
+    payload,
+  }));
+  if (!source || item.length === 0) return false;
+  const recordedAt = new Map(
+    evidence.histories
+      .get(`${sourceStreamPrefix}${observationId}`)
+      ?.map((event) => [event.streamVersion, event.globalPosition]),
+  );
+  const changedSince = (bound: StoredEvent) => {
+    const later = source.revisionVersions.findIndex(
+      (version) => compareGlobalPosition(recordedAt.get(version)!, bound.globalPosition) > 0,
+    );
+    const planned = source.revisions[later - 1];
+    return (
+      planned !== undefined &&
+      source.revisions.slice(later).some((revision) => !isSameSourceObservationRevision(planned, revision))
+    );
+  };
+  // Later attempts bind an older execution again, so each of a key's events may be the one that first made it.
+  return [...evidence.keys.values()].some((key) =>
+    (evidence.histories.get(promotionTargetBindingStream(key)) ?? []).some((event) => {
+      if (event.eventType !== "catalog.promotion-target.bound") return false;
+      const { targetId: bound, execution } = promotionTargetBindingSchema.parse(event.payload);
+      const created = execution?.batches.flat() ?? [];
+      return (
+        bound === targetId &&
+        execution?.baselineVersion === 0 &&
+        created.length > 0 &&
+        isDeepStrictEqual(item.slice(0, created.length), created) &&
+        changedSince(event)
+      );
+    }),
+  );
 }
 
 function referencePair({ providerKey, externalKey }: Readonly<{ providerKey: string; externalKey: string }>) {
