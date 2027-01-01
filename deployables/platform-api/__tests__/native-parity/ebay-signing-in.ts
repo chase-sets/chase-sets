@@ -332,7 +332,7 @@ export async function unreadGrants(bench: Bench) {
     ["a mark before it", { body: `\ufeff${text}` }],
     ["a life with an exponent", { body: text.replace("7200", "7.2e3") }, 200],
     ["a life with a fraction of nothing", { body: text.replace("7200", "7200.0") }, 200],
-    ["a member twice", { body: text.replace("{", '{"expires_in":1,') }, 200],
+    ["a member twice", { body: `{"expires_in":1,${text.slice(1)}` }, 200],
     ["too much", { body: text + " ".repeat(65_536) }],
     ["as much as is read", { body: text + " ".repeat(65_536 - Buffer.byteLength(text)) }, 200],
     ["an answer that takes long", { body: good, after: 21_000 }],
