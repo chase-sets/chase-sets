@@ -22,7 +22,7 @@ It follows `route.ts`, `signature.ts`, `runtime.ts` and `staff-route.ts` beside 
 4. **200 only when it is kept.** Without a setting, a key from eBay or the database the answer is 503, so eBay sends the
    notice again.
 5. **Staff** look for one user's receipts, at most 32 of them and 64 KiB, and count the connections to eBay's production
-   and their credentials that are still here. The count waits for what was just stored; nothing else here does.
+   and their credentials that are still here. Like every read, the count waits for what its caller says it just stored.
 
 Acting on a receipt and removing it once it is over are the worker's.
 

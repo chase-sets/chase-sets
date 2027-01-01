@@ -77,7 +77,7 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
-            rule(Method::GET, NOTICES, Access::Open, Waits::None),
+            rule(Method::GET, NOTICES, Access::Open, Waits::All),
             rule(Method::POST, NOTICES, Access::Open, Waits::None),
             rule(Method::POST, LOOKUP, Access::Optional, Waits::None),
             rule(Method::GET, COUNT, Access::Optional, Waits::All),
