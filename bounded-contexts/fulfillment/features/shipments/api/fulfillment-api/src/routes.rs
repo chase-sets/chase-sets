@@ -25,6 +25,7 @@ use chase_sets_api_mounts::{
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_object_storage::Bucket;
+use chase_sets_payments_account_limits::Pools;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -95,6 +96,7 @@ const CHANNELS: &str = "channels";
 const IDENTITY: &str = "identity";
 const INVENTORY: &str = "inventory";
 pub(crate) const ORDERING: &str = "ordering";
+const PAYMENTS: &str = "payments";
 pub(crate) const SETTLEMENT: &str = "settlement";
 /// The databases behind the orders a seller may choose for a batch of labels.
 pub(crate) const QUEUE_READS: [&str; 5] = [CATALOG, CHANNELS, INVENTORY, ORDERING, SETTLEMENT];
@@ -298,8 +300,11 @@ pub static CONTEXT: Context = Context {
         },
     },
     // For the cards and the places a pick list names, the orders a channel shows, who is an operator,
-    // the postage policy in force, and the wallet that a label which is not bought gives its money back to.
-    reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING, SETTLEMENT],
+    // the postage policy in force, the wallet that a label which is not bought gives its money back to, and when
+    // the money that was added to it can be spent.
+    reads: &[
+        CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING, PAYMENTS, SETTLEMENT,
+    ],
     settings: &SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -372,6 +377,7 @@ struct Routes {
     ordering: Pool,
     identity: Pool,
     settlement: Pool,
+    payments: Pool,
     sources: Sources,
     /// Where a facility's pictures are.
     pictures: Option<Bucket>,
@@ -387,6 +393,7 @@ impl Routes {
             ordering: hosted.database(ORDERING),
             identity: hosted.database(IDENTITY),
             settlement: hosted.database(SETTLEMENT),
+            payments: hosted.database(PAYMENTS),
             sources: sources(hosted),
             pictures: evidence::bucket(hosted),
         }
@@ -580,6 +587,10 @@ impl Routes {
         let labels = self.easypost.as_ref().map(|easypost| Labels {
             db: &self.db,
             settlement: &self.settlement,
+            waits: Some(Pools {
+                payments: &self.payments,
+                identity: &self.identity,
+            }),
             context: &context,
             commits: &call.commits,
             mode: easypost.mode().as_str(),
