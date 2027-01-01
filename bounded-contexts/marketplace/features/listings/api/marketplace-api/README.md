@@ -434,6 +434,10 @@ work it out there even where the environment does not name `marketplace`. It nee
 `event_store_events` and `event_store_streams`, in Commercial Terms on `commercial_terms_account_pages` and
 `platform_policy_documents`, and in Identity on `event_store_events`.
 
+A confirmed Sell List has offers accepted and listings created and published. These are the routes' own changes, asked
+for the seller, with the permissions and the access that the routes need. How many offers are accepted is counted
+together with the route.
+
 ## Database access
 
 The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For the changes its login needs

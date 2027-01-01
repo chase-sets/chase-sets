@@ -155,6 +155,7 @@ pub mod drain;
 mod group;
 mod group_recovery;
 pub mod handoffs;
+pub mod holds;
 pub mod idle;
 pub mod job;
 pub mod lane;

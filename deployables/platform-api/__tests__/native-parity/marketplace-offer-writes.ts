@@ -1022,9 +1022,14 @@ type Limited = Readonly<{
   another: CallerName;
   others: readonly [CallerName, ...CallerName[]];
   mayNot: CallerName;
+  /** How many of the account's own one side may have counted before. */
+  before?: number;
 }>;
 /** An account, and an address, sends so many and no more to each host. */
-export async function limited({ compare }: Bench, { send, most, alone, another, others, mayNot }: Limited) {
+export async function limited(
+  { compare }: Bench,
+  { send, most, alone, another, others, mayNot, before = 60 }: Limited,
+) {
   const from = (address: string, caller: CallerName) => {
     const ask = send(caller);
     return { ...ask, headers: { ...ask.headers, "x-forwarded-for": `${address}, 10.0.0.1` } };
@@ -1034,7 +1039,7 @@ export async function limited({ compare }: Bench, { send, most, alone, another, 
     for (let sent = 0; sent <= allowed; sent += 20)
       for (const answers of await Promise.all(Array.from({ length: 20 }, (_, n) => compare.ask(asks(sent + n)))))
         for (const side of sides) passed[side] += answers[side].status === 429 ? 0 : 1;
-    const isRight = sides.every((side) => passed[side] <= allowed && passed[side] > allowed - 60);
+    const isRight = sides.every((side) => passed[side] <= allowed && passed[side] > allowed - before);
     compare.note(name, isRight ? null : `is ${passed.typescript} and ${passed.native}`);
   };
   /** The sides began to count at different times: a native host counts anew when it starts. */
