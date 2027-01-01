@@ -20,6 +20,7 @@ mod components;
 mod contents;
 pub mod counts;
 mod coverage;
+mod creation;
 pub mod dates;
 mod dimensions;
 mod discoveries;
@@ -98,6 +99,7 @@ pub mod requests {
             lock as lock_importing_again,
         },
         command::not_stored,
+        creation::{By, Creation, LAST, Question, Said},
         impact::{Scope, Use},
         import_changes::UNSUPPORTED,
         imports::{active as active_imports, recent as recent_imports, run as sync_run, under_way},

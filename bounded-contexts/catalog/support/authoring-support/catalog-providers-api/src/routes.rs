@@ -3,7 +3,7 @@
 use crate::{
     CATALOG, NAME, batches, confirm, counts, ledger, overview, queue,
     scrydex::Scrydex,
-    units,
+    sets, units,
     usage::Account,
     workbench::{self, SOURCE_OPTIONS, SURFACE},
 };
@@ -17,6 +17,7 @@ use chase_sets_catalog_api::{
     requests::{ATTENTION_QUEUE, Stop, any},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Controls, EVIDENCE_SETTINGS};
+use chase_sets_catalog_provider_scope_refresh_runner::http::Providers;
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_projection_runner::{js, time};
 use http::Method;
@@ -29,13 +30,24 @@ const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
 const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
 const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
+const CREATE: &str =
+    "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals/create";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 const KEY: &str = "SCRYDEX_API_KEY";
 const TEAM: &str = "SCRYDEX_TEAM_ID";
 /// A plain HTTP address on this machine that is asked instead of Scrydex, for a test.
 const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
-const OWN: [&str; 5] = [KEY, TEAM, STAND_IN, SEND_WINDOW, TRUSTS_PROXY.name];
+/// The same in front of TCGdex: it answers for `https://host/path` at `<address>/host/path`.
+const TCGDEX_STAND_IN: &str = "NATIVE_TCGDEX_BASE_URL";
+const OWN: [&str; 6] = [
+    KEY,
+    TEAM,
+    STAND_IN,
+    TCGDEX_STAND_IN,
+    SEND_WINDOW,
+    TRUSTS_PROXY.name,
+];
 
 /// Each may be missing, which has a meaning of its own.
 const SETTINGS: [Setting; EVIDENCE_SETTINGS.len() + OWN.len()] = {
@@ -94,6 +106,7 @@ pub static CONTEXT: Context = Context {
             rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
             rule(Method::POST, QUOTE, "catalog.manage", Waits::None),
             rule(Method::POST, ACQUIRE, "catalog.manage", Waits::None),
+            rule(Method::POST, CREATE, "catalog.manage", Waits::None),
             of_an_operator(QUOTED, Waits::All),
         ],
         relayed: &[
@@ -110,7 +123,7 @@ pub static CONTEXT: Context = Context {
 /// None where the TypeScript API answers.
 struct Routes(Option<Asking>);
 
-/// What a process needs to ask Scrydex for the Catalog.
+/// What a process needs to ask Scrydex and TCGdex for the Catalog.
 pub struct Asking {
     pub catalog: Pool,
     /// Whose counts of a provider's sets are read.
@@ -119,6 +132,7 @@ pub struct Asking {
     /// When the settings were read.
     since: String,
     pub account: Arc<Account>,
+    pub tcgdex: Providers,
     sites: Sites,
 }
 
@@ -136,6 +150,7 @@ impl Asking {
         let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"))?;
         let slot = ledger::slot(&environment)?;
         let scrydex = Scrydex::new(&set(KEY)?, &set(TEAM)?, set(STAND_IN).as_deref())?;
+        let tcgdex = Providers::below(sets::HOST, set(TCGDEX_STAND_IN).as_deref())?;
         let catalog = hosted.database(CATALOG);
         Some(Self {
             controls: Controls::read(|name| hosted.setting(name).map(str::to_owned)).ok()?,
@@ -143,6 +158,7 @@ impl Asking {
             account: Arc::new(Account::new(scrydex, slot, catalog.clone())),
             catalog,
             environment,
+            tcgdex,
             sites: Sites::of(hosted),
         })
     }
@@ -198,9 +214,10 @@ pub fn now() -> Result<String, Failed> {
 }
 
 impl Answers for Routes {
-    /// Scrydex is asked for one set after the other, and each may take a second or more.
+    /// Scrydex is asked for one set after the other, and each may take a second or more. Sets are made one
+    /// after the other as well, once TCGdex was asked about them.
     fn is_slow(&self, rule: &Rule) -> bool {
-        rule.path == ACQUIRE
+        [ACQUIRE, CREATE].contains(&rule.path)
     }
 
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
@@ -237,6 +254,17 @@ impl Answers for Routes {
                 }
                 (SOURCE_OPTIONS, Some(caller)) => {
                     workbench::source_options(asking, caller, &call.query).await
+                }
+                (CREATE, Some(caller)) => {
+                    let trace = call.trace.as_ref();
+                    let answer = match any(call.body).await {
+                        Ok(sent) => {
+                            let sent = sent.unwrap_or_default();
+                            sets::create(asking, caller, trace, &call.commits, &sent).await
+                        }
+                        Err(stop) => Err(stop),
+                    };
+                    told(answer)
                 }
                 (PREVIEW | CONFIRM, Some(caller)) => {
                     let trace = call.trace.as_ref();

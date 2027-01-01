@@ -34,6 +34,9 @@ const SESSION: &str = include_str!(
     "../../../../features/operator-session/ui/admin-panel/operator-session-admin-types.ts"
 );
 const SCOPES: &str = observations!("read-model/queries.ts");
+const CLIENT: &str = observations!("api/providers/tcgdex-client.ts");
+const SET_FACTS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/proposal-set-facts.ts");
 const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
 const VERSIONS: &str = observations!("api/providers/provider-integration-profile-store.ts");
 /// What plans a batch of syncs and stores it.
@@ -629,6 +632,37 @@ fn the_typescript_is_the_one_this_follows() {
             "function scrydexBaseUrl(",
             "\n}\n",
             0xe50a_c103_a23c_20b6,
+        ),
+        // Sets that are made of proposals.
+        (
+            SET_FACTS,
+            "const CONCURRENT_READS =",
+            "\n/** The TCGdex set this proposal",
+            0xc41e_1ba3_906a_5a7c,
+        ),
+        (
+            CLIENT,
+            "const SET_FACTS_TIMEOUT_MS =",
+            "\nexport async function fetchTcgdexSetObservationPayloads(",
+            0x30ed_e1d0_eec2_0d4c,
+        ),
+        (
+            CLIENT,
+            "function expansionAbbreviation(",
+            "\n}\n",
+            0xf02b_d78c_ce37_7e38,
+        ),
+        (
+            RUNTIME,
+            "      readTcgdexSetFacts: async (",
+            "\n      queryIntegrationOptions:",
+            0x5f90_2153_479f_7f88,
+        ),
+        (
+            RUNTIME,
+            "function assertTcgdexOptionListAllowed(",
+            "\n}\n",
+            0x5e3b_c42d_ea79_84e1,
         ),
         // A batch.
         (

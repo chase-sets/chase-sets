@@ -40,9 +40,9 @@ const MAPPED: &str = r#"SELECT provider_key AS "providerKey", unit_key AS "unitK
      FROM catalog_provider_scope_mappings WHERE scope_record_id = $1"#;
 
 /// A unit of a provider: the provider's key and its own.
-type Unit = (String, String);
+pub type Unit = (String, String);
 
-fn unit(of: &Value) -> Option<Unit> {
+pub fn unit(of: &Value) -> Option<Unit> {
     let text = |name: &str| of[name].as_str().map(str::to_owned);
     Some((text("providerKey")?, text("unitKey")?))
 }
@@ -76,17 +76,17 @@ async fn units(commands: &Commands<'_>, proposal: &Proposal) -> Result<Vec<Unit>
 }
 
 /// A mapping as its events have it.
-struct Mapping {
+pub struct Mapping {
     stream: String,
-    id: String,
-    now: Option<Review>,
+    pub id: String,
+    pub now: Option<Review>,
     version: i64,
     /// What was proposed, one after another.
-    proposed: Vec<Value>,
+    pub proposed: Vec<Value>,
 }
 
 impl Mapping {
-    async fn on(
+    pub async fn on(
         commands: &Commands<'_>,
         scope: &str,
         (provider, unit): (&str, &str),
@@ -104,7 +104,7 @@ impl Mapping {
         })
     }
 
-    async fn append(&self, commands: &Commands<'_>, event: Event) -> Result<(), Stop> {
+    pub async fn append(&self, commands: &Commands<'_>, event: Event) -> Result<(), Stop> {
         let stored = commands.append(&self.stream, self.version, [event]).await?;
         commands.commits.record(NAME, &stored);
         Ok(())
@@ -118,7 +118,7 @@ fn proposed(events: Vec<Stored>) -> Vec<Value> {
 }
 
 /// `providerSetCoordinate`: what tells one set of a provider from another.
-fn coordinate(proposed: &Value) -> Option<&str> {
+pub fn coordinate(proposed: &Value) -> Option<&str> {
     let coordinates = &proposed["coordinates"];
     let mut names = ["setId", "setName", "seriesId"].iter();
     names.find_map(|name| coordinates[*name].as_str())
@@ -133,8 +133,9 @@ fn observed(proposed: &Value) -> Option<&str> {
 }
 
 /// `ownMappingObservation`: sets of a provider that have the same code share a proposal, and each of
-/// them wrote over the one before. This finds the one that has the proposal's own name.
-fn own<'a>(proposed: &'a [Value], name: &str) -> Option<&'a Value> {
+/// them wrote over the one before. This finds the one that has the proposal's own name, and tells what
+/// the others are called.
+pub fn own<'a>(proposed: &'a [Value], name: &str) -> (Option<&'a Value>, Vec<&'a str>) {
     // The last word on each of the sets.
     let mut sets: Vec<(&str, &Value)> = Vec::new();
     for one in proposed {
@@ -144,12 +145,17 @@ fn own<'a>(proposed: &'a [Value], name: &str) -> Option<&'a Value> {
             None => sets.push((set, one)),
         }
     }
-    if let [(_, only)] = sets.as_slice() {
-        return Some(only);
-    }
-    let mut named = sets.iter().filter(|(_, one)| observed(one) == Some(name));
-    let own = named.next().map(|(_, one)| *one);
-    own.filter(|_| named.next().is_none())
+    let sets: Vec<&Value> = sets.into_iter().map(|(_, one)| one).collect();
+    let own = if let [only] = sets.as_slice() {
+        Some(*only)
+    } else {
+        let mut named = sets.iter().filter(|one| observed(one) == Some(name));
+        let own = named.next().copied();
+        own.filter(|_| named.next().is_none())
+    };
+    let others = sets.into_iter();
+    let others = others.filter(|one| !own.is_some_and(|own| std::ptr::eq(own, *one)));
+    (own, others.filter_map(observed).collect())
 }
 
 /// `buildProviderScopeMappingCandidate` for the record a proposal was accepted onto.
@@ -233,7 +239,7 @@ fn names_something(coordinates: &Value) -> bool {
 }
 
 /// The proposal that a mapping was carried over for, and the record it was carried over from.
-const BY: &str = "canonicalScopeRecordProposalId";
+pub const BY: &str = "canonicalScopeRecordProposalId";
 const FROM: &str = "repointedFromScopeRecordId";
 
 /// `isThisRepoint`: whether an earlier try proposed the mapping a record has.
@@ -249,7 +255,7 @@ fn is_over(review: &Review) -> bool {
 }
 
 /// `requires a provider key`, for what evidence names.
-fn named((provider, unit): &Unit) -> Result<Unit, Refused> {
+pub fn named((provider, unit): &Unit) -> Result<Unit, Refused> {
     let (provider, unit) = (key(provider), key(unit));
     must(
         !provider.is_empty(),
@@ -306,7 +312,7 @@ pub async fn repoint(
             })),
             there => {
                 if there.is_none() {
-                    let own = own(&old.proposed, proposal.text("name"));
+                    let (own, _) = own(&old.proposed, proposal.text("name"));
                     let event = moved(own.unwrap_or(&now.proposal), proposal, scope, at, &actor)?;
                     new.append(commands, event).await?;
                 }
@@ -358,7 +364,7 @@ mod tests {
     #[test]
     fn the_last_word_on_the_set_with_the_name_of_the_proposal_counts() {
         let own = |proposed: &[Value]| {
-            let own = own(proposed, "A").cloned();
+            let (own, _) = own(proposed, "A");
             own.map(|one| one["confidence"].as_str().unwrap().to_owned())
         };
         let exact = Some("exact".to_owned());
@@ -382,6 +388,10 @@ mod tests {
             own(&[at_set("1", "B", "high"), at_set("2", "C", "exact")]),
             None
         );
+        let (_, others) = super::own(&two, "A");
+        assert_eq!(others, ["B"]);
+        let (_, others) = super::own(&two, "C");
+        assert_eq!(others, ["A", "B"]);
         // Without a label its coordinate is its name.
         let named = mapped(json!({ "coordinates": { "setName": "A" }, "evidence": {} }));
         assert_eq!(own(&[at_set("1", "B", "high"), named]), exact);

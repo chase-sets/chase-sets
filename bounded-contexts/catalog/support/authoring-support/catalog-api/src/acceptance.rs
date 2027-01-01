@@ -16,17 +16,20 @@ use chase_sets_catalog_provider_scope_refresh_runner::{
     text,
 };
 use chase_sets_catalog_set_keys::{RECORDS, Reads};
-use chase_sets_event_store::{StoreError, Stored, read_stream};
+use chase_sets_event_store::{Param, Row, StoreError, Stored, Type, column, read_stream};
 use http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Mutex, PoisonError},
+};
 
 pub const ACCEPT: &str =
     "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept";
 
 /// Why a proposal is not accepted.
-struct Reason(StatusCode, &'static str, &'static str);
+pub struct Reason(StatusCode, &'static str, &'static str);
 
 const MISSING: Reason = Reason(
     StatusCode::NOT_FOUND,
@@ -63,7 +66,7 @@ const HISTORY: Reason = Reason(
     "scope_record_proposal_reference_history_conflict",
     "The Reference Record history for this proposal does not match the record this acceptance would author.",
 );
-const BUSY: Reason = Reason(
+pub const BUSY: Reason = Reason(
     StatusCode::CONFLICT,
     "scope_record_proposal_creation_busy",
     "Another request is creating Scope Records. Nothing was changed. Try again in a moment.",
@@ -94,32 +97,66 @@ const ATTRIBUTE: Reason = Reason(
     "A required Scope Record attribute is missing after the request values are applied.",
 );
 
+/// What the code of every reason starts with.
+const REASON: &str = "scope_record_proposal_";
+
 impl Reason {
+    /// As a caller is told it.
+    pub fn error(&self, details: Value) -> Value {
+        let Self(_, code, message) = self;
+        json!({ "code": code, "message": message, "details": details })
+    }
+
     fn with(&self, details: Value) -> Stop {
-        let Self(status, code, message) = self;
-        let error = json!({ "code": code, "message": message, "details": details });
-        Stop::Told(Answer::new(*status, json!({ "error": error })))
+        let error = self.error(details);
+        Stop::Told(Answer::new(self.0, json!({ "error": error })))
+    }
+
+    pub fn is_why(&self, stop: &Stop) -> bool {
+        code(stop) == Some(self.1)
+    }
+}
+
+/// The code of what a caller is told.
+fn code(stop: &Stop) -> Option<&str> {
+    match stop {
+        Stop::Told(answer) => answer.body["error"]["code"].as_str(),
+        Stop::Failed(_) => None,
+    }
+}
+
+/// Whether someone else wrote to one of the streams.
+pub fn is_conflict(stop: &Stop) -> bool {
+    code(stop) == Some("conflict")
+}
+
+/// Why a proposal was refused, as a caller is told it. Anything else stays what it is.
+pub fn refusal(stop: Stop) -> Result<Value, Stop> {
+    let is_reason = code(&stop).is_some_and(|code| code.starts_with(REASON));
+    match stop {
+        Stop::Told(mut answer) if is_reason => Ok(answer.body["error"].take()),
+        stop => Err(stop),
     }
 }
 
 /// `CanonicalScopeRecordProposalAcceptRequest`
 #[derive(Debug, PartialEq)]
-enum Asked {
+pub enum Asked {
     Bind(String),
     Create(Given),
 }
 
 /// What a caller adds to a proposal.
-#[derive(Debug, Default, PartialEq)]
-struct Given {
-    parent: Option<String>,
-    released: Option<String>,
-    code: Option<String>,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Given {
+    pub parent: Option<String>,
+    pub released: Option<String>,
+    pub code: Option<String>,
 }
 
 impl Asked {
     /// `parseScopeRecordProposalAcceptRequest`: one of the two and nothing it does not know.
-    fn read(sent: &Value) -> Option<Self> {
+    pub fn read(sent: &Value) -> Option<Self> {
         let mut modes = sent.as_object()?.iter();
         let (mode, given) = modes.next()?;
         let given = given.as_object().filter(|_| modes.next().is_none())?;
@@ -166,7 +203,7 @@ pub struct Proposal {
 }
 
 impl Proposal {
-    fn read(told: Value) -> Result<Self, Failed> {
+    pub fn read(told: Value) -> Result<Self, Failed> {
         let named = |name: &str| told[name].as_str().unwrap_or_default();
         let read = Domain::named(named("productDomain")).zip(Kind::named(named("scopeKind")));
         let (domain, kind) = read.ok_or_else(|| Failed("a proposal is of no game".into()))?;
@@ -188,7 +225,7 @@ impl Proposal {
         onto.filter(|_| self.text("reviewStatus") == "accepted")
     }
 
-    fn languages(&self) -> Vec<&str> {
+    pub fn languages(&self) -> Vec<&str> {
         let languages = self.told["languageEditions"].as_array();
         let languages = languages.into_iter().flatten();
         languages.filter_map(Value::as_str).collect()
@@ -234,6 +271,9 @@ macro_rules! proposal {
 }
 
 const PROPOSAL: &str = proposal!("catalog_scope_record_proposals WHERE proposal_id = $1");
+
+/// `listScopeRecordProposalsById`
+pub const PROPOSALS: &str = proposal!("catalog_scope_record_proposals WHERE proposal_id = ANY($1)");
 
 /// `markCanonicalScopeRecordProposalAccepted`: one that was decided about meanwhile stays as it is.
 const MARK: &str = concat!(
@@ -303,7 +343,7 @@ const HOLDER: &str = "SELECT jsonb_build_object(
 /// A record a proposal could be of. One that the read models do not show yet is made of its events.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Known {
+pub struct Known {
     scope_record_id: String,
     reference_record_id: String,
     key: String,
@@ -571,13 +611,26 @@ fn unread() -> Failed {
     Failed("a row is not as it was asked for".into())
 }
 
+/// Records that the read models do not show yet, by their ids. None for one that nothing can be told of.
+/// Who accepts several proposals reads each of them once.
+pub type Unshown = Mutex<HashMap<String, Option<Known>>>;
+
 /// `readUnprojectedScopes`
-async fn unprojected(open: &mut Open) -> Result<Vec<Known>, Stop> {
+async fn unprojected(open: &mut Open, unshown: &Unshown) -> Result<Vec<Known>, Stop> {
+    let all = || unshown.lock().unwrap_or_else(PoisonError::into_inner);
     let mut known = Vec::new();
     for row in open.rows(UNPROJECTED, &[]).await? {
         let id = row["id"].as_str().ok_or_else(unread)?;
-        let record = History::on(open, id).await?.and_then(|history| history.now);
-        known.extend(record.and_then(|record| Known::written(id, &row, &record)));
+        let read = all().get(id).cloned();
+        let one = if let Some(one) = read {
+            one
+        } else {
+            let record = History::on(open, id).await?.and_then(|history| history.now);
+            let one = record.and_then(|record| Known::written(id, &row, &record));
+            all().insert(id.into(), one.clone());
+            one
+        };
+        known.extend(one);
     }
     Ok(known)
 }
@@ -681,23 +734,43 @@ struct Settled {
     stored: Vec<Stored>,
 }
 
-struct Accept<'a> {
-    commands: &'a Commands<'a>,
-    id: &'a str,
-    asked: &'a Asked,
+pub struct Accept<'a> {
+    pub commands: &'a Commands<'a>,
+    pub id: &'a str,
+    pub asked: &'a Asked,
+    pub unshown: &'a Unshown,
+}
+
+/// What became of a proposal that was accepted.
+pub struct Accepted {
+    pub proposal: Proposal,
+    /// The record it is accepted onto.
+    pub scope: String,
+    /// What was made of that record, where a caller asked for a new one.
+    pub record: Value,
+    pub mappings: Value,
 }
 
 impl Accept<'_> {
+    /// `acceptCanonicalScopeRecordProposal`
+    pub async fn carry_out(&self) -> Result<Accepted, Stop> {
+        match self.once().await {
+            // What there is now decides.
+            Err(stop) if is_conflict(&stop) => self.once().await,
+            accepted => accepted,
+        }
+    }
+
     /// `acceptOnce`. A new record and the acceptance are written together, under the lease that
     /// every creation of a set takes. What providers call the set follows one by one, and a caller
     /// who asks again finishes that.
-    async fn once(&self) -> Result<Answer, Stop> {
+    async fn once(&self) -> Result<Accepted, Stop> {
         let db = self.commands.db;
-        let (mode, mut open) = match self.asked {
-            Asked::Bind(_) => ("bind", Open::begin(db).await?),
+        let mut open = match self.asked {
+            Asked::Bind(_) => Open::begin(db).await?,
             Asked::Create(_) => {
                 let leased = keys::lease(db).await?;
-                ("create", leased.ok_or_else(|| BUSY.with(json!({})))?)
+                leased.ok_or_else(|| BUSY.with(json!({})))?
             }
         };
         let settled = match self.settle(&mut open).await {
@@ -721,13 +794,12 @@ impl Accept<'_> {
             ..
         } = settled;
         let mappings = repointing::repoint(self.commands, &proposal, &scope).await?;
-        Ok(Answer::ok(json!({
-            "mode": mode,
-            "scopeRecordId": scope,
-            "proposal": proposal.told,
-            "referenceRecord": record,
-            "mappings": mappings,
-        })))
+        Ok(Accepted {
+            proposal,
+            scope,
+            record,
+            mappings,
+        })
     }
 
     async fn settle(&self, open: &mut Open) -> Result<Settled, Stop> {
@@ -823,11 +895,9 @@ impl Accept<'_> {
         // and never missed.
         let mut new = Vec::new();
         if now.is_none() {
-            new = unprojected(open).await?;
+            new = unprojected(open, self.unshown).await?;
             let of = (proposal.domain.as_str(), kind.as_str());
-            let known = open.rows(KNOWN, &[of.0, of.1, id]).await?;
-            let known = known.iter().map(Known::deserialize);
-            let mut known = known.collect::<Result<Vec<_>, _>>().map_err(|_| unread())?;
+            let mut known = known(open, [of.0, of.1, id]).await?;
             let shown: HashSet<_> = known
                 .iter()
                 .map(|one| one.scope_record_id.clone())
@@ -860,6 +930,20 @@ impl Accept<'_> {
             .append_on(&mut open.0, &stream, version, events);
         stored.await
     }
+}
+
+/// The records a proposal could be of. Their rows are not kept, because a game has hundreds of sets and a
+/// caller may make fifty at once.
+async fn known(open: &mut Open, binds: [&str; 3]) -> Result<Vec<Known>, Stop> {
+    let binds: [Param<'_>; 3] = binds.each_ref().map(|bind| (bind as _, Type::TEXT));
+    let read = |rows: Vec<Row>| {
+        let known = rows.iter().map(|row| {
+            let row: Value = column(row, 0).map_err(|_| unread())?;
+            Known::deserialize(row).map_err(|_| unread())
+        });
+        known.collect::<Result<Vec<_>, Failed>>()
+    };
+    Ok(open.0.query_into(KNOWN, &binds, read).await??)
 }
 
 /// Whether a record that the read models do not show yet could be of a proposal of a game and kind.
@@ -898,18 +982,24 @@ pub async fn command(
     }
     let sent = sent::any(body).await?.unwrap_or_default();
     let asked = Asked::read(&sent).ok_or_else(|| Stop::Told(unclear()))?;
-    let asked = &asked;
     let accept = Accept {
         commands,
         id,
-        asked,
+        asked: &asked,
+        unshown: &Unshown::default(),
     };
-    let answer = match accept.once().await {
-        // Someone else wrote to one of the streams. What there is now decides.
-        Err(Stop::Told(told)) if told.body["error"]["code"] == "conflict" => accept.once().await,
-        answer => answer,
+    let accepted = accept.carry_out().await?;
+    let mode = match asked {
+        Asked::Bind(_) => "bind",
+        Asked::Create(_) => "create",
     };
-    answer.map(Some)
+    Ok(Some(Answer::ok(json!({
+        "mode": mode,
+        "scopeRecordId": accepted.scope,
+        "proposal": accepted.proposal.told,
+        "referenceRecord": accepted.record,
+        "mappings": accepted.mappings,
+    }))))
 }
 
 #[cfg(test)]

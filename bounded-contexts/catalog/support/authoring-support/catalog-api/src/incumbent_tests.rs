@@ -157,6 +157,8 @@ const PROPOSALS: &str = include_str!(
 );
 const CREATIONS: &str =
     include_str!("../../../../features/provider-scope-discovery/api/proposal-bulk-creation.ts");
+const SET_FACTS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/proposal-set-facts.ts");
 const DISCOVERY_RUNTIME: &str =
     include_str!("../../../../features/provider-scope-discovery/api/runtime.ts");
 const DISCOVERY_TARGETS: &str =
@@ -1201,6 +1203,43 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function listUnprojectedAcceptedScopes(",
             "",
             0x8d00_049a_a2d7_c03d,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "  app.post(\"/canonical-scope-record-proposals/create\"",
+            "\n  return app;\n",
+            0xcf64_21b7_7cdd_8c7f,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "export function scopeCreationResponse(",
+            "\n/**\n * Exactly one mode",
+            0x72cd_61ce_50cd_25a0,
+        ),
+        (
+            PROPOSAL_QUERIES,
+            "export async function listScopeRecordProposalsById(",
+            "\n}\n",
+            0xbc56_61a4_47a5_42cd,
+        ),
+        (
+            MAPPING_QUERIES,
+            "export async function listOtherScopesMappedToProviderSet(",
+            "\n}\n",
+            0x4733_f71c_f608_cdbf,
+        ),
+        (SET_FACTS, "function tcgdexSet(", "", 0xca50_fbdc_bdca_23f2),
+        (
+            CREATIONS,
+            "export const MAX_SCOPES_PER_CREATION =",
+            "\n/**\n * Creations run one at a time",
+            0xc379_5dd6_535e_2bca,
+        ),
+        (
+            CREATIONS,
+            "export async function createScopesFromProposals(",
+            "",
+            0xf5af_62e0_1255_b23e,
         ),
         (
             CREATIONS,
@@ -3263,9 +3302,14 @@ fn a_caller_reads_the_same_words() {
         ),
     );
     said(DISCOVERY_WORDS, crate::schedule::NOT_FOUND);
-    for (code, told) in acceptance::tests::reasons() {
+    let reasons = acceptance::tests::reasons().into_iter();
+    for (code, told) in reasons.chain(crate::creation::tests::reasons()) {
         said(DISCOVERY_WORDS, told);
         assert!(ACCEPTANCE.contains(&format!("\"{code}\"")), "{code}");
+    }
+    for [code, told] in [crate::creation::FAILED, crate::creation::UNCLEAR] {
+        said(DISCOVERY_ROUTES, code);
+        said(DISCOVERY_WORDS, told);
     }
     let words = part(ALIAS_WORDS, "export const ", "");
     let labels: Vec<&str> = words

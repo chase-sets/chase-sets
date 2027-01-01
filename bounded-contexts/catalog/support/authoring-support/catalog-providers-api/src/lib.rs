@@ -13,6 +13,7 @@ mod overview;
 mod queue;
 mod routes;
 mod scrydex;
+mod sets;
 mod units;
 mod usage;
 mod workbench;
