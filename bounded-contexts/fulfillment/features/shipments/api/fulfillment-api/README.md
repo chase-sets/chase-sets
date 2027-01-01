@@ -503,6 +503,9 @@ stored it.
    nevertheless is stored in the same transaction.
 11. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
    version there is, and one with another facility or another custody is refused. Without an id it gets a new one.
+   A new one is refused where another already has its custody identifier, at whichever facility, and is told the
+   id of the first that has it. Both hosts take the same lock for an identifier in the transaction that stores
+   the parcel, and ask the stored events, since the pages can be behind.
 
 ## Settings
 
