@@ -18,7 +18,8 @@ import {
   SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY as cardUnit,
 } from "../../source-observations/api/providers/scrydex/adapter";
 import { countQueryKey } from "../domain/count-acquisition";
-import { countAccountSlot, lockCountHeadroom } from "../read-model/count-store";
+import { countAccountSlot, createCountStore, lockCountHeadroom } from "../read-model/count-store";
+import { storeBatchImport } from "../read-model/import-credits";
 import { createScopeSyncBatchStore } from "../read-model/store";
 import type { ClaimedScopeSyncBatchUnit } from "./worker";
 
@@ -564,6 +565,29 @@ const periodUnknown =
         });
       },
     );
+
+    it("stores a paid import once for a run, also after that import has ended", async () => {
+      await confirm(["op1"], 9);
+      const claim = (await createScopeSyncBatchStore(pool).repository.claimNext({
+        claimOwnerId: "first",
+        claimTtlMs: 30_000,
+      }))!;
+      const { syncRunId } = await start(claim);
+      await ended("failed");
+      const again = (run: string) => {
+        const store = vi.fn(async () => "stored");
+        const { batchId, scopeRecordId, attemptCount: attempt, plan } = claim;
+        const unit = plan.participationPreview.units.find((entry) => entry.unitKey === cardUnit)!;
+        const input = { batchId, scopeRecordId, attempt, syncRunId: run, unit };
+        return { store, answer: storeBatchImport(pool, createCountStore(pool, slot), input, store) };
+      };
+      const same = again(syncRunId);
+      await expect(same.answer).rejects.toThrow("This run already asked Scrydex for the set.");
+      expect(same.store).not.toHaveBeenCalled();
+      const other = again("another-run");
+      await expect(other.answer).rejects.toThrow("This batch no longer imports the set.");
+      expect(other.store).not.toHaveBeenCalled();
+    });
 
     it("knows whose import it is when a later batch with the set was cancelled too", async () => {
       const first = await confirm(["op1"], 2);

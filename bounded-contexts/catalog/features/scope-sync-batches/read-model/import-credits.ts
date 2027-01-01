@@ -87,6 +87,14 @@ export function storeBatchImport<T>(
     await lockCountHeadroom(tx, counts.slot);
     const batch = await readBatch(tx, input);
     if (!batch.isImporting) throw new Error(notImporting);
+    // A browser run may be continued by a second worker, after its paid import has asked and ended.
+    const asked = await tx.query(
+      `SELECT 1 FROM catalog_source_observation_integration_durable_jobs
+       WHERE job_kind = 'import' AND payload->>'syncRunId' = $1 AND payload->'scope'->>'ingestionUnitKey' = $2
+       LIMIT 1`,
+      [input.syncRunId, input.unit.unitKey],
+    );
+    if (asked.rows.length > 0) throw new Error("This run already asked Scrydex for the set. Retry the set.");
     const month = await counts.importCredits(tx);
     const { rows } = await tx.query<{ own: string; open: string; own_unknown: string; open_unknown: string }>(
       importsSql,
