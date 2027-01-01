@@ -294,7 +294,7 @@ pub async fn check(handler: &Handler<'_>, of: &Of<'_>, wish: Option<&Wish>) -> R
     if wish.is_some() && !row.as_ref().is_some_and(|row| row["same"] == true) {
         return Err(Refusal::GenerationConflict.into());
     }
-    Ok(row.map_or(Ok(Shown::Nothing), told)?)
+    row.map_or(Ok(Shown::Nothing), told)
 }
 
 /// What a seller sees of the row, or why they can't.
