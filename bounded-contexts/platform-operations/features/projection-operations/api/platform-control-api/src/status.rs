@@ -27,7 +27,8 @@ const RUNNERS: &str = "SELECT runner_name, runner_kind, owner_id, fencing_token,
     FROM platform_runner_statuses ORDER BY runner_name";
 
 /// The workers seen in the last ten minutes, of the others the newest hundred of a week, and how many
-/// there are of each. `readWorkerHeartbeatHistory`
+/// there are of each. `readWorkerHeartbeatHistory`, without the event types a worker reads, which
+/// `classifyWorkerHeartbeats` leaves out: they are most of a row, and nobody asks for them here.
 const WORKERS: &str = "WITH snapshot AS (SELECT statement_timestamp() AS snapshot_at), \
     classified AS ( \
       SELECT heartbeat.worker_id, heartbeat.worker_kind, heartbeat.metadata, heartbeat.started_at, \
@@ -46,10 +47,15 @@ const WORKERS: &str = "WITH snapshot AS (SELECT statement_timestamp() AS snapsho
       WHERE history_state = 'active_or_stale' \
       UNION ALL \
       SELECT worker_id, worker_kind, metadata, started_at, heartbeat_at, history_state FROM recent_expired \
+    ), \
+    told AS ( \
+      SELECT worker_id, worker_kind, CASE WHEN jsonb_typeof(metadata) = 'object' \
+        THEN metadata - 'consumedEventTypes' ELSE metadata END AS metadata, started_at, heartbeat_at \
+      FROM bounded_workers \
     ) \
     SELECT snapshot.snapshot_at, \
-      COALESCE((SELECT jsonb_agg(to_jsonb(worker) - 'history_state' \
-        ORDER BY worker.heartbeat_at DESC, worker.worker_id DESC) FROM bounded_workers AS worker), '[]'::jsonb) AS workers, \
+      COALESCE((SELECT jsonb_agg(to_jsonb(worker) ORDER BY worker.heartbeat_at DESC, worker.worker_id DESC) \
+        FROM told AS worker), '[]'::jsonb) AS workers, \
       (SELECT count(*) FROM classified WHERE history_state = 'active_or_stale') AS active_or_stale, \
       (SELECT count(*) FROM classified WHERE history_state = 'expired') AS expired, \
       (SELECT count(*) FROM classified WHERE history_state = 'expired' \
