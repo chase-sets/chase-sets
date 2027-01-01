@@ -27,34 +27,47 @@ const PRECREATED_FORK_RULES = [
 ];
 
 // Adding a table, column or index leaves stored rows as they are. These statements do not. They count in any file.
+// Each is judged whole, from one semicolon to the next, so that a table named on the next line and a condition or
+// guard that was taken away are both seen.
 const DESTRUCTIVE_STATEMENTS = [
   /\bDROP\s+(?:TABLE|COLUMN|SCHEMA|TYPE|SEQUENCE)\b/i,
-  /\bALTER\s+TABLE\b.*\bDROP\s+(?!(?:CONSTRAINT|DEFAULT|NOT|EXPRESSION|IDENTITY)\b)[\w"$]/i,
   /\bTRUNCATE\s+[\w"$]/i,
   /\bALTER\s+COLUMN\b/i,
   /\bALTER\s+[\w"]+\s+(?:SET\s+DATA\s+)?TYPE\b/i,
   /\bSET\s+(?:UN)?LOGGED\b/i,
   /\bRENAME\s+(?:TO|COLUMN|CONSTRAINT|[\w"]+\s+TO)\b/,
-  /\balter\s+table\b.*\brename\b/i,
-  // The hook with which a registered migration rewrites rows, where a migration defines it, not where code mentions it.
-  /(?<![.\w])dataStep\s*(?::|\(|=(?!=))/,
+  // A column dropped or renamed without the word COLUMN, on a later line of its ALTER TABLE. A quote in between may
+  // end the string that holds the ALTER TABLE, so such a statement is left to the lines below.
+  /\bALTER\s+TABLE\b[^'"`]*\bDROP\s+(?!(?:CONSTRAINT|DEFAULT|NOT|EXPRESSION|IDENTITY)\b)[\w"$]/i,
+  /\balter\s+table\b[^'"`]*\brename\b/i,
   // Events are what everything else is rebuilt from, and ordinary code only appends them.
-  /\b(?:DELETE\s+FROM|UPDATE)\s+(?:ONLY\s+)?(?:public\.)?"?event_store_events\b/i,
-  /\bDELETE\s+FROM\s+(?:ONLY\s+)?(?:public\.)?"?event_store_streams\b/i,
+  /\b(?:DELETE\s+FROM|UPDATE)\s+(?:ONLY\s+)?[\w."]*\bevent_store_events\b/i,
+  /\bDELETE\s+FROM\s+(?:ONLY\s+)?[\w."]*\bevent_store_streams\b/i,
+];
+// These say what they do in two places, and between two semicolons of a program the second place can belong to
+// another statement. They are judged on each line a release adds.
+const DESTRUCTIVE_LINES = [
+  /\bALTER\s+TABLE\b.*\bDROP\s+(?!(?:CONSTRAINT|DEFAULT|NOT|EXPRESSION|IDENTITY)\b)[\w"$]/i,
+  /\balter\s+table\b.*\brename\b/i,
+  // The hook with which a registered migration rewrites rows, a shorthand property included. Calling it is no change.
+  /(?<![.\w])dataStep\b/,
 ];
 // These statements run only in a database that holds no event and no applied migration, so never on stored rows. The
-// schema that an image exports calls the list `whenEmpty`.
-const EMPTY_DATABASE_STATEMENTS = /(?:\bemptyDatabaseStatements|"whenEmpty")\s*:\s*\[[^\]]*\]/g;
-// Ordinary code updates and deletes rows all the time. Schema work does it once, to rows already stored. A whole file
-// is schema work by its name. In any other file, the braces around a `migrationId` are.
+// schema that an image exports calls the list `whenEmpty`. A `]` inside the list ends it early, and the rest counts.
+const EMPTY_DATABASE_STATEMENTS = /(?:\bemptyDatabaseStatements|"whenEmpty")\s*:\s*\[[^\]]*\],?/g;
+// Ordinary code updates and deletes rows all the time. Schema work does it once, to rows already stored: a file
+// named for a schema or migration, and any file that declares a migration. The code that stores events names their
+// tables through variables, so every row rewrite there counts too.
 const SCHEMA_FILE = /(?:schema|migrations?)[^/]*\.[a-z]+$|\/migrations?\//i;
-const MIGRATION = /\bmigrationId\b/g;
+const MIGRATION = /\bmigrationId\b/;
+const EVENT_STORE_FILE =
+  /(?:event-store|eventstore|upcaster|event-upcaster|stored-events?)|^infrastructure\/event-core-postgres\/(?:schema\.|owner-stream-reservation\.|native-owner-writes\/src\/)/i;
 const ROW_REWRITES = [
   /\bDELETE\s+FROM\b/i,
   /\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)[\w."$]/,
   /\bupdate\s+(?:only\s+)?[\w."$]+\s+set\b/i,
 ];
-const STORED_DATA_REASON = "A statement that drops, rewrites or renames stored data was added.";
+const STORED_DATA_REASON = "A statement that drops, rewrites or renames stored data was added or changed.";
 const DEPLOYED_ROOTS = ["bounded-contexts", "contracts", "deployables", "infrastructure"];
 const STATEMENT_FILES = DEPLOYED_ROOTS.flatMap((root) =>
   ["js", "mjs", "rs", "sql", "ts"].map((extension) => `:(glob)${root}/**/*.${extension}`),
@@ -62,53 +75,41 @@ const STATEMENT_FILES = DEPLOYED_ROOTS.flatMap((root) =>
 // A helper that tests keep beside the code they test. It runs in production only if deployed code names it.
 const TEST_SUPPORT_FILE = /[.-]test-support\.[cm]?[jt]sx?$/;
 
-// The first and last line of each migration a file declares, or null when its braces do not say where one ends.
-function migrationLines(text) {
-  const lineOf = (index) => text.slice(0, index).split("\n").length;
-  const ranges = [];
-  for (const { index } of text.matchAll(MIGRATION)) {
-    let start = index;
-    let depth = 0;
-    while (start > 0 && depth >= 0) {
-      start -= 1;
-      if (text[start] === "}") depth += 1;
-      else if (text[start] === "{") depth -= 1;
-    }
-    if (depth >= 0) return null;
-    let end = start;
-    depth = 0;
-    do {
-      if (text[end] === "{") depth += 1;
-      else if (text[end] === "}") depth -= 1;
-      end += 1;
-    } while (depth > 0 && end < text.length);
-    if (depth > 0) return null;
-    ranges.push([lineOf(start), lineOf(end - 1)]);
-  }
-  return ranges;
+// The lines and the statements of a file, without the statements that run only in an empty database. A string can
+// hold a whole script with its line ends written out.
+function piecesOf(filePath, text) {
+  const read = String(text ?? "")
+    .replace(EMPTY_DATABASE_STATEMENTS, "")
+    // A string can also carry on over a line end that a backslash hides.
+    .replace(/\\\r?\n/g, "\n")
+    .replace(/\\[nr]/g, "\n")
+    .replace(/\\t/g, " ");
+  // A template without a placeholder cannot hold another template, so it ends at its own quote.
+  const endsAtQuote = (statement) => /\.[cm]?[jt]s$/.test(filePath) && !statement.includes("${");
+  return {
+    lines: read.split("\n").map((line) => line.trim()),
+    statements: read
+      .split(";")
+      .flatMap((statement) => (endsAtQuote(statement) ? statement.split(/(?<!\\)`/) : [statement]))
+      .map((statement) => statement.replace(/\s+/g, " ").trim()),
+  };
 }
 
-// The files in which a release added a statement that can change rows already stored, whatever table it names, and
-// the test helpers among them that no deployed file names.
-export function storedDataMatches(addedLines, source = {}) {
-  const migrations = new Map();
-  // A file that cannot be read, braces that do not close, and a line whose place in a file with a migration is
-  // unknown all count as inside a migration.
-  const isInMigration = (filePath, lineNumber) => {
-    if (!migrations.has(filePath)) {
-      let ranges = null;
-      try {
-        if (source.readFile) ranges = migrationLines(source.readFile(source.releaseCommit, filePath));
-      } catch {
-        // Where its migrations are stays unknown.
-      }
-      migrations.set(filePath, ranges);
-    }
-    const ranges = migrations.get(filePath);
-    if (ranges === null || (ranges.length > 0 && !Number.isInteger(lineNumber))) return true;
-    return ranges.some(([first, last]) => lineNumber >= first && lineNumber <= last);
-  };
+// The pieces that a text holds more often than the text before it did.
+function added(before, after) {
+  const had = new Map();
+  for (const piece of before) had.set(piece, (had.get(piece) ?? 0) + 1);
+  return after.filter((piece) => {
+    const left = had.get(piece) ?? 0;
+    had.set(piece, left - 1);
+    return left < 1;
+  });
+}
 
+// The files in which a release added or changed a statement that can change rows already stored, whatever table it
+// names, and the test helpers among them that no deployed file names. Each file comes with its text in the commit
+// production runs and in the release; `null` stands for a file that a commit does not have.
+export function storedDataMatches(changedFiles, source = {}) {
   // True when nothing but tests, documents and other such helpers name the file anywhere in the deployed code.
   const runsOnlyInTests = (filePath, seen = new Set()) => {
     if (isTestOnlyOrDocumentationFile(filePath) || seen.has(filePath)) return true;
@@ -126,29 +127,39 @@ export function storedDataMatches(addedLines, source = {}) {
     }
   };
 
-  const matches = new Map();
-  const testSupport = new Set();
-  for (const { filePath, line, lineNumber } of addedLines) {
-    if (matches.has(filePath) || testSupport.has(filePath) || isTestOnlyOrDocumentationFile(filePath)) continue;
-    // A string can hold a whole script with its line ends written out.
-    const text = line.replace(EMPTY_DATABASE_STATEMENTS, "").replace(/\\[nrt]/g, " ");
-    const changesStoredRows =
-      DESTRUCTIVE_STATEMENTS.some((statement) => statement.test(text)) ||
-      (ROW_REWRITES.some((statement) => statement.test(text)) &&
-        (SCHEMA_FILE.test(filePath) || isInMigration(filePath, lineNumber)));
-    if (!changesStoredRows) continue;
-    if (isTestSupport(filePath)) testSupport.add(filePath);
-    else matches.set(filePath, { filePath, ruleId: "stored-data-statement", reason: STORED_DATA_REASON });
+  const matches = [];
+  const testSupportFiles = [];
+  for (const { filePath, baseText, releaseText } of changedFiles) {
+    if (releaseText === null || isTestOnlyOrDocumentationFile(filePath)) continue;
+    const rewritesCount = MIGRATION.test(releaseText) || SCHEMA_FILE.test(filePath) || EVENT_STORE_FILE.test(filePath);
+    const before = piecesOf(filePath, baseText);
+    const after = piecesOf(filePath, releaseText);
+    const statement =
+      added(before.statements, after.statements).find(
+        (text) =>
+          DESTRUCTIVE_STATEMENTS.some((pattern) => pattern.test(text)) ||
+          (rewritesCount && ROW_REWRITES.some((pattern) => pattern.test(text))),
+      ) ?? added(before.lines, after.lines).find((line) => DESTRUCTIVE_LINES.some((pattern) => pattern.test(line)));
+    if (statement === undefined) continue;
+    if (isTestSupport(filePath)) testSupportFiles.push(filePath);
+    else
+      matches.push({
+        filePath,
+        ruleId: "stored-data-statement",
+        reason: STORED_DATA_REASON,
+        statement: statement.slice(0, 200),
+      });
   }
-  return { matches: [...matches.values()], testSupportFiles: [...testSupport] };
+  return { matches, testSupportFiles };
 }
 
-function git(args, { exec = execFileSync, cwd } = {}) {
-  return exec("git", ["-c", "core.quotepath=off", ...args], { cwd, encoding: "utf8", maxBuffer: 1024 ** 3 });
-}
-
-export function readCommitFile(commit, filePath, options) {
-  return git(["show", `${commit}:${filePath}`], options);
+function git(args, { exec = execFileSync, cwd, ...options } = {}) {
+  return exec("git", ["-c", "core.quotepath=off", ...args], {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 1024 ** 3,
+    ...options,
+  });
 }
 
 // The deployed files of a commit whose text holds these words.
@@ -165,30 +176,43 @@ export function findCommitFilesNaming(commit, words, options) {
   }
 }
 
-export function readAddedLines(baseCommit, releaseCommit, options) {
-  const diff = git(
-    ["diff", "--no-ext-diff", "--no-color", "--no-renames", "--text", "--unified=0"].concat(
-      ["--src-prefix=a/", "--dst-prefix=b/", `${baseCommit}...${releaseCommit}`, "--"],
-      STATEMENT_FILES,
-    ),
+// The files a release changed since it left the base, each with its whole text before and after.
+export function readChangedFiles(baseCommit, releaseCommit, options) {
+  const from = git(["merge-base", baseCommit, releaseCommit], options).trim();
+  const names = git(
+    ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", from, releaseCommit, "--", ...STATEMENT_FILES],
     options,
-  );
-  const lines = [];
-  let filePath = "";
-  let inHeader = false;
-  let lineNumber = 0;
-  for (const text of diff.split("\n")) {
-    // A file header can only follow the "---" header, so an added line that looks like one stays an added line.
-    if (inHeader && text.startsWith("+++ ")) {
-      inHeader = false;
-      if (text !== "+++ /dev/null" && !text.startsWith("+++ b/")) throw new Error("a changed file has a quoted name");
-      filePath = text.slice("+++ b/".length);
-    } else if (text.startsWith("diff --git ")) inHeader = true;
-    else if (!inHeader && text.startsWith("@@ ")) lineNumber = Number(/^@@ -\S+ \+(\d+)/.exec(text)?.[1]);
-    else if (!inHeader && text.startsWith("+")) lines.push({ filePath, line: text.slice(1), lineNumber: lineNumber++ });
-  }
-  return lines;
+  )
+    .split("\0")
+    .filter(Boolean);
+  if (names.length === 0) return [];
+  // One name per line is how the texts are asked for, so a name that holds a line end cannot be asked for.
+  if (names.some((name) => name.includes("\n"))) throw new Error("a changed file has a line end in its name");
+  const asked = names.flatMap((name) => [`${from}:${name}`, `${releaseCommit}:${name}`]);
+  const answer = git(["cat-file", "--batch"], {
+    ...options,
+    encoding: "buffer",
+    input: Buffer.from(`${asked.join("\n")}\n`),
+  });
+  let offset = 0;
+  const texts = asked.map((object) => {
+    const end = answer.indexOf("\n", offset);
+    const header = end < 0 ? "" : answer.toString("utf8", offset, end);
+    offset = end + 1;
+    if (header === `${object} missing`) return null;
+    const size = Number(/^[0-9a-f]+ blob (\d+)$/.exec(header)?.[1]);
+    offset += size + 1;
+    if (!Number.isInteger(size) || offset > answer.length) throw new Error(`git did not return ${object}`);
+    return answer.toString("utf8", offset - size - 1, offset - 1);
+  });
+  if (offset !== answer.length) throw new Error("git did not return only the texts it was asked for");
+  return names.map((filePath, index) => ({
+    filePath,
+    baseText: texts[2 * index],
+    releaseText: texts[2 * index + 1],
+  }));
 }
+
 export function parseProductionRecoveryModeArgs(argv, env = process.env) {
   return {
     outPath: readOption(argv, "--out") ?? readEnv("PRODUCTION_RECOVERY_MODE_OUT", env),
@@ -298,10 +322,9 @@ export function classifyProductionRecoveryMode(options, dependencies = {}) {
 
 // Without the release's own text there is no proof that it leaves stored data alone, so it gets a fork.
 function releaseStoredDataMatches({ baseCommit, releaseCommit }, dependencies) {
-  const read = dependencies.readAddedLines ?? readAddedLines;
+  const read = dependencies.readChangedFiles ?? readChangedFiles;
   const source = {
     releaseCommit,
-    readFile: dependencies.readFile ?? readCommitFile,
     findFilesNaming: dependencies.findFilesNaming ?? findCommitFilesNaming,
   };
   try {
