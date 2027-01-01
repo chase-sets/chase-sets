@@ -2,6 +2,7 @@ import { definePolicy } from "@chase-sets/platform-policy/define-policy";
 import type { JsonValue, JsonObject } from "@chase-sets/primitives/json";
 import { compareMoney } from "../../../support/runtime-support/common";
 import { fundingRule } from "../domain/domain";
+import type { WalletFundingMethod } from "../domain/account-limits";
 
 export type WalletFundingLimits = Readonly<{
   minimumAmount: string;
@@ -9,7 +10,7 @@ export type WalletFundingLimits = Readonly<{
   rollingThirtyDayMaximumAmount: string;
   rollingWindowDays: 30;
   allowedCurrencies: readonly "usd"[];
-  allowedMethods: readonly "card"[];
+  allowedMethods: readonly WalletFundingMethod[];
 }>;
 export const defaultWalletFundingLimits: WalletFundingLimits = {
   minimumAmount: "5.00",
@@ -52,8 +53,9 @@ export function decodeWalletFundingLimits(value: JsonValue): WalletFundingLimits
   );
   fundingRule(
     Array.isArray(value.allowedMethods) &&
-      value.allowedMethods.length <= 1 &&
-      value.allowedMethods.every((v) => v === "card"),
+      value.allowedMethods.length <= 2 &&
+      new Set(value.allowedMethods).size === value.allowedMethods.length &&
+      value.allowedMethods.every((v) => v === "card" || v === "bank-account"),
     "funding_limits_invalid",
   );
   return {
@@ -62,14 +64,14 @@ export function decodeWalletFundingLimits(value: JsonValue): WalletFundingLimits
     rollingThirtyDayMaximumAmount,
     rollingWindowDays: value.rollingWindowDays,
     allowedCurrencies: value.allowedCurrencies.length ? ["usd"] : [],
-    allowedMethods: value.allowedMethods.length ? ["card"] : [],
+    allowedMethods: [...value.allowedMethods],
   };
 }
 export const walletFundingLimitsPolicy = definePolicy({
   policyKey: "payments.wallet-funding-limits",
   contextName: "payments",
   schemaSummary:
-    "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: card[]",
+    "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: unique card and/or bank-account, or []",
   defaultValue: defaultWalletFundingLimits,
   decodeValue: decodeWalletFundingLimits,
 });

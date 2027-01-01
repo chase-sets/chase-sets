@@ -117,8 +117,11 @@ pub enum Event {
         contexts: Vec<&'static str>,
     },
     /// Every context has been looked at since this was last told, so what was told before
-    /// holds, but for the contexts that go unread.
-    Looked,
+    /// holds, but for the contexts that go unread. `waited`: the longest that a group with
+    /// something to do has gone without a turn.
+    Looked {
+        waited: Duration,
+    },
 }
 
 pub enum RunReply {
@@ -273,6 +276,9 @@ struct Track {
     early: bool,
     /// Since when it has been queued.
     since: Option<Instant>,
+    /// Since when it has had something to do without a turn of its own, and where its
+    /// checkpoints were then, if that was known.
+    wants: Option<(Instant, Option<i64>)>,
     /// Its place, and when it was given it, by `Schedule::clock`.
     arrived: (u64, u64),
     /// When its last turn began, by the same clock.
@@ -509,6 +515,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         let mut track = self.tracks[i].borrow_mut();
         let poll_ms = u64::try_from(self.poll.as_millis()).unwrap_or(u64::MAX);
         let wait = track.pace.after(ended, poll_ms, random);
+        if !matches!(ended, Ended::Contended { .. }) {
+            track.wants = None;
+        }
         track.due = Some(Instant::now() + Duration::from_millis(wait));
         track.queued = false;
         if matches!(ended, Ended::Moved) {
@@ -781,7 +790,32 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         awaited.any(|((source, now), (_, was))| was.is_some() && now > *was && now > own(source))
     }
 
+    /// The group has something to do. How long it has is counted from when it began to, or from
+    /// when another worker last moved its checkpoints.
+    fn wants(&self, i: usize, track: &mut Track) {
+        let members = 0..self.groups[i].group.members.len();
+        let at: Option<i64> = members.map(|member| self.position(i, member)).sum();
+        let same = |was: Option<i64>| at.is_none() || at == was;
+        if !track.wants.is_some_and(|(_, was)| same(was)) {
+            track.wants = Some((Instant::now(), at));
+        }
+    }
+
+    /// The longest that a group with something to do has gone without a turn. One that failed
+    /// or waits for another projection is not among them until it is queued again, nor is one
+    /// whose database does not answer or refuses the host: each of those is told by itself.
+    fn waited(&self) -> Duration {
+        let waits = (0..self.groups.len()).filter_map(|i| {
+            let (since, _) = self.tracks[i].borrow().wants?;
+            let may =
+                self.unread(&self.groups[i].group).is_none() && self.host.refuses(i).is_none();
+            may.then(|| since.elapsed())
+        });
+        waits.max().unwrap_or_default()
+    }
+
     fn enqueue(&self, i: usize, track: &mut Track) {
+        self.wants(i, track);
         track.queued = true;
         track.since = Some(Instant::now());
         let place = self.host.due(i);
@@ -809,7 +843,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             while looks().zip(&told).any(|(now, told)| now == *told) {
                 sleep(LOOK_INTERVAL).await;
             }
-            self.host.report(Event::Looked);
+            self.host.report(Event::Looked {
+                waited: self.waited(),
+            });
             told = looks().collect();
             sleep(LOOKED_INTERVAL).await;
         }
@@ -1012,6 +1048,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         if track.queued {
             track.work = track.work.max(self.ahead(i).into());
             let waits = self.ignoring.borrow().contains(&i);
+            if !waits {
+                self.wants(i, track);
+            }
             if !waits || self.unscanned(group) || self.to_move(i, track).is_some() {
                 return;
             }
@@ -1039,6 +1078,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 return;
             };
             if self.rests(i, track, stored, &heads) {
+                track.wants = None;
                 if !self.behind(group) && std::mem::take(&mut track.failing) {
                     // Another worker's pass has brought the group forward.
                     track.pace = Pace::default();
@@ -1052,6 +1092,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.work = self.ahead(i).into();
             if self.to_move(i, track).is_some() {
                 track.queued = true;
+                track.wants = None;
                 self.ignoring.borrow_mut().push_back(i);
                 self.ignored.notify_one();
                 return;

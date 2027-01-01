@@ -222,10 +222,6 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
         name: "completes representative commerce seeds, projections, fan-outs and post-state",
         identity: "461226b7d876abba",
       },
-      {
-        name: "completes admin-QA fixtures and retains their seeded identity post-state",
-        identity: "9e7b99abfd2756ab",
-      },
     ],
   },
   "bootstrap-scenario.db.test.ts": {

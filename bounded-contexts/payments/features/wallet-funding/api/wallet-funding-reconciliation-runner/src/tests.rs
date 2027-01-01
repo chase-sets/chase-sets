@@ -1,8 +1,11 @@
 use super::{refund::*, *};
 use chase_sets_payments_wallet_funding_runner::{
-    QUOTED, REFUND_ATTENTION_RECORDED, REFUND_FAILED, REFUNDED,
+    BANK_FAILURES, QUOTED, REFUND_ATTENTION_RECORDED, REFUND_FAILED, REFUNDED,
 };
-use chase_sets_stripe::refunds::{Listed, Refund, Refusal, Rejection, Status};
+use chase_sets_stripe::{
+    payments::Kind,
+    refunds::{Listed, Refund, Refusal, Rejection, Status},
+};
 
 const QUOTED_AT: &str = "2026-12-23T12:00:00.000Z";
 /// A day after it was quoted, to the millisecond.
@@ -254,6 +257,8 @@ fn answer(seen: Option<Seen>) -> Answer<'static> {
         amount: Some(2603),
         currency: Some("USD"),
         returned: false,
+        is_processing: false,
+        failure: None,
     }
 }
 
@@ -364,6 +369,202 @@ fn what_became_of_a_payment_is_recorded_once_and_a_capture_whatever_came_before(
             funding.status()
         );
     }
+}
+
+/// The same, paid from a bank account.
+fn debited(history: impl IntoIterator<Item = Fact>) -> Funding {
+    let mut quote = quoted();
+    quote.payload["paymentMethodCategory"] = json!("bank-account");
+    let history: Vec<_> = [quote].into_iter().chain(history).collect();
+    Funding::read(&history).unwrap()
+}
+
+/// A payment as Stripe has it.
+fn standing(outcome: Outcome, status: &str) -> Payment {
+    Payment {
+        kind: Kind::Intent,
+        reference: "pi_1".into(),
+        outcome,
+        status: status.into(),
+        payment_id: None,
+        amount: Some(2603),
+        currency: Some("usd".into()),
+        failure_code: None,
+        failure_message: None,
+        redirect_url: None,
+        client_secret: None,
+        declined: false,
+        liability: None,
+        returned: None,
+    }
+}
+
+#[test]
+fn a_debit_that_failed_can_still_be_cancelled() {
+    let fact = |more| about("pi_1", AT, more);
+    let failed = |reason: &str| Some((FAILED, fact(json!({ "reason": reason }))));
+    let plain = |kind| Some((kind, fact(json!({}))));
+    let before = || vec![claimed(), created()];
+    let then = |kind| before().into_iter().chain([told(kind)]).collect::<Vec<_>>();
+    for (history, seen, event, frees) in [
+        (before(), Seen::Failed, failed("debit-refused"), false),
+        (
+            then(AUTHORIZED),
+            Seen::Failed,
+            failed("debit-refused"),
+            false,
+        ),
+        (then(FAILED), Seen::Failed, None, false),
+        (then(FAILED), Seen::Authorized, None, false),
+        (then(FAILED), Seen::Cancelled, plain(CANCELLED), true),
+        (then(FAILED), Seen::Expired, plain(CANCELLED), true),
+        (before(), Seen::Expired, plain(CANCELLED), true),
+        (then(CANCELLED), Seen::Failed, None, false),
+        (then(FAILED), Seen::Captured, plain(CAPTURED), false),
+        (then(CAPTURED), Seen::Failed, None, false),
+    ] {
+        let mut funding = debited(history);
+        assert_eq!(funding.observe(&answer(Some(seen)), AT), Ok(None));
+        let flags = (funding.freed, funding.restored);
+        assert_eq!(flags, (frees, false), "{seen:?}");
+        assert_eq!(decided(&mut funding), Vec::from_iter(event), "{seen:?}");
+    }
+    for (code, reason) in [
+        (Some("insufficient_funds"), "insufficient-funds"),
+        (Some("account_closed"), "account-unavailable"),
+        (Some("bank_account_unusable"), "account-unavailable"),
+        (Some("no_account"), "account-unavailable"),
+        (Some("something else"), "debit-refused"),
+        (None, "debit-refused"),
+    ] {
+        let mut funding = debited(before());
+        funding.saw(Seen::Failed, code, AT).unwrap();
+        assert_eq!(funding.state()["bankFailure"], reason);
+        assert_eq!(decided(&mut funding), Vec::from_iter(failed(reason)));
+        // A card is told nothing of it.
+        let mut card = read(before());
+        card.saw(Seen::Failed, code, AT).unwrap();
+        assert_eq!(
+            decided(&mut card),
+            Vec::from_iter(failed("provider_failed"))
+        );
+    }
+}
+
+#[test]
+fn a_debit_the_bank_works_on_counts_and_is_left_alone() {
+    let working = Answer {
+        is_processing: true,
+        ..answer(None)
+    };
+    let authorized = || vec![(AUTHORIZED, about("pi_1", AT, json!({})))];
+    for (history, events, restored) in [
+        (vec![claimed(), created()], authorized(), false),
+        (vec![claimed(), created(), told(AUTHORIZED)], vec![], false),
+        // It was tried again after it failed.
+        (vec![claimed(), created(), told(FAILED)], authorized(), true),
+        (vec![claimed(), created(), told(CANCELLED)], vec![], false),
+        (vec![claimed(), created(), told(CAPTURED)], vec![], false),
+    ] {
+        let mut funding = debited(history);
+        assert_eq!(funding.observe(&working, AT), Ok(None));
+        assert_eq!((funding.freed, funding.restored), (false, restored));
+        assert_eq!(decided(&mut funding), events);
+    }
+    let mut card = read([claimed(), created()]);
+    assert_eq!(card.observe(&working, AT), Ok(None));
+    assert_eq!(decided(&mut card), []);
+
+    let (card, debit) = (read([claimed()]), debited([claimed()]));
+    for (outcome, status, late, of_card, of_debit) in [
+        (Outcome::Pending, "processing", true, true, false),
+        (
+            Outcome::Pending,
+            "requires_payment_method",
+            true,
+            true,
+            true,
+        ),
+        (
+            Outcome::Pending,
+            "requires_payment_method",
+            false,
+            false,
+            false,
+        ),
+        (Outcome::Failed, "requires_payment_method", true, true, true),
+        (
+            Outcome::Failed,
+            "requires_payment_method",
+            false,
+            false,
+            true,
+        ),
+        (Outcome::Authorized, "requires_capture", true, false, false),
+        (Outcome::Captured, "succeeded", true, false, false),
+        (Outcome::Cancelled, "canceled", true, false, false),
+        (Outcome::Unknown, "", true, false, false),
+    ] {
+        let payment = standing(outcome, status);
+        let is = (
+            card.is_to_cancel(&payment, late),
+            debit.is_to_cancel(&payment, late),
+        );
+        assert_eq!(is, (of_card, of_debit), "{status} {late}");
+    }
+}
+
+#[test]
+fn a_debit_reported_after_it_was_given_up_counts_again() {
+    for (mut funding, restored) in [
+        (debited([claimed(), told(FAILED)]), true),
+        (debited([claimed()]), false),
+        (read([claimed(), told(FAILED)]), false),
+    ] {
+        funding.named("pi_1").unwrap();
+        assert_eq!(funding.restored, restored);
+        // What came late does not say that it goes on.
+        funding.decided.clear();
+        funding.saw(Seen::Authorized, None, AT).unwrap();
+        assert_eq!(funding.decided.is_empty(), funding.has_failed());
+    }
+}
+
+#[test]
+fn a_bank_takes_no_new_refund_after_180_days() {
+    let last = "2027-06-21T11:59:59.999Z";
+    let over = "2027-06-21T12:00:00.000Z";
+    let asked = asked::NewRefund {
+        account: "acc_1",
+        funding: "wfp_1",
+        refund: "wfr_2",
+        cents: 500,
+    };
+    let paid = || [claimed(), created(), told(CAPTURED)];
+    let expired = Err(asked::Wrong::Rule("funding_bank_refund_expired"));
+    assert_eq!(debited(paid()).request_refund(&asked, over), expired);
+    assert_eq!(read(paid()).request_refund(&asked, over), Ok(()));
+    let mut funding = debited(paid());
+    assert_eq!(funding.request_refund(&asked, last), Ok(()));
+    // One that was asked for in time is still the same one.
+    assert_eq!(funding.request_refund(&asked, over), Ok(()));
+    assert_eq!(decided(&mut funding).len(), 1);
+}
+
+#[test]
+fn a_quote_stands_for_its_method() {
+    let card = || object(quoted().payload);
+    let with = |method: &str| {
+        let mut quote = card();
+        quote.insert("paymentMethodCategory".into(), method.into());
+        quote
+    };
+    let conflict = Err(asked::Wrong::Rule("funding_identity_conflict"));
+    assert_eq!(read([]).offer(card()), Ok(()));
+    assert_eq!(read([]).offer(with("card")), Ok(()));
+    assert_eq!(read([]).offer(with("bank-account")), conflict);
+    assert_eq!(debited([]).offer(card()), conflict);
+    assert_eq!(debited([]).offer(with("bank-account")), Ok(()));
 }
 
 #[test]
@@ -939,7 +1140,8 @@ fn the_facts_and_words_are_the_incumbent_s() {
     ] {
         assert!(domain.contains(&format!("type: \"{kind}\"")), "{kind}");
     }
-    for reason in ["provider_failed", "stale_pending", "never_created"] {
+    let reasons = ["provider_failed", "stale_pending", "never_created"];
+    for reason in reasons.into_iter().chain(BANK_FAILURES) {
         assert!(domain.contains(&format!("\"{reason}\"")), "{reason}");
     }
     let operation = include_str!("../../../domain/refund-operation.ts");
@@ -991,6 +1193,7 @@ mod sql {
         assert!(runtime.contains(&format!("\"{RECONCILED}\"")));
         let queries = include_str!("../../../read-model/queries.ts");
         assert!(queries.contains(&format!("\"{RELEASE}\"")));
+        assert!(queries.contains(&format!("\"{RESTORE}\"")));
         let queries = queries.replace("\r\n", "\n");
         assert!(queries.contains(&format!("`{DUE}`")));
         // The driver sends a text as a text.

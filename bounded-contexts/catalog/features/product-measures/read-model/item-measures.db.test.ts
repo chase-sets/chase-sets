@@ -1,4 +1,11 @@
-import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import {
+  composeModuleSchemaSql,
+  createProjectionAwarePool,
+  rebuildProjectionGroup,
+  resolveModuleProjectionGroups,
+  resolveModuleSubscriptions,
+  syncProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -13,6 +20,8 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { syntheticPublication } from "@chase-sets/event-core-postgres/measure-publication-test-support";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { module as catalogModule } from "../../../index";
 import { createProductMeasureRuntime } from "../api/runtime";
@@ -156,6 +165,51 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     await write("ci_bare", []);
     await write("ci_unknown", []);
     expect((await itemRows()).map((row) => row.catalog_item_id)).toEqual(["ci_forms", "ci_plain"]);
+  });
+
+  it("gets missing item rows back when the group is rebuilt, also from a publication stored in parts", async () => {
+    await addItems("ci_one", "ci_parts");
+    const eventStore = createPostgresEventStore({ pool });
+    const append = (item: string, eventType: string, payload: unknown) =>
+      eventStore.appendToStream({
+        streamId: `catalog.product-measures-${item}`,
+        expectedVersion: "any",
+        context: {
+          tenantId: "tnt_product_measures" as never,
+          audit: { performedByUserId: "usr_product_measures" as never, forAccountId: "acc_product_measures" as never },
+        },
+        events: [{ eventType, payload: payload as JsonObject }],
+      });
+    const forms = ["raw", "sleeved", "graded"].map((form) => product("ci_parts", { form }));
+    const { parts, completion } = await syntheticPublication(forms as never, 1, "ci_parts", 2);
+    expect(parts).toHaveLength(2);
+    for (const { type, data } of [...parts, completion]) await append("ci_parts", type, data);
+    await append("ci_one", resolvedType, { catalogItemId: "ci_one", products: [product("ci_one", {})] });
+
+    const entry = {
+      contextName: "catalog",
+      mountRole: "active" as const,
+      module: catalogModule,
+      services: catalogModule.createServices(createProjectionAwarePool(pool), {}),
+      pool,
+    };
+    const group = resolveModuleProjectionGroups([entry], resolveModuleSubscriptions([entry])).find(
+      (candidate) => candidate.projectionName === "catalog-product-measures-projection",
+    )!;
+    await syncProjectionGroup(group);
+    const written = await itemRows();
+    expect(written.map((row) => [row.catalog_item_id, Object.keys(row.products).length])).toEqual([
+      ["ci_one", 1],
+      ["ci_parts", 3],
+    ]);
+
+    // A database restored to a time before the item rows were written has a checkpoint past every publication.
+    await pool.query("DELETE FROM catalog_item_product_measures");
+    await syncProjectionGroup(group);
+    expect(await itemRows()).toEqual([]);
+
+    await rebuildProjectionGroup(group);
+    expect(await itemRows()).toEqual(written);
   });
 
   it("keeps the last entry of a product that a publication names twice", async () => {
