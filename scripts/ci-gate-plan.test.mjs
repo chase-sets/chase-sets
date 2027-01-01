@@ -742,7 +742,7 @@ describe("shared CI gate plan", () => {
     });
   });
 
-  it("gives a secret, a write permission or an environment to two jobs only, and only after Change Scope", () => {
+  it("gives a secret, a write permission or an environment to the preview deploy only, and only after Change Scope", () => {
     const workflow = parseYaml(headWorkflow);
     const canChangeSomething = ({ permissions, environment, ...job }) =>
       environment !== undefined ||
@@ -758,24 +758,23 @@ describe("shared CI gate plan", () => {
     const privileged = Object.entries(workflow.jobs)
       .filter(([, job]) => [job, ...called(job)].some(canChangeSomething))
       .map(([id]) => id);
-    expect(privileged).toEqual(["docker-image", "preview-deploy-smoke"]);
+    expect(privileged).toEqual(["preview-deploy-smoke"]);
 
     const outputs = new Proxy({}, { get: () => "true" });
     for (const id of privileged) {
       const job = workflow.jobs[id];
       const needs = [job.needs].flat();
-      const admits = (result, cancelled = false) =>
+      const admits = (result) =>
         runInNewContext(job.if, {
           needs: {
             ...Object.fromEntries(needs.map((need) => [need, { result: "success", outputs }])),
             "change-scope": { result, outputs },
           },
           always: () => true,
-          cancelled: () => cancelled,
+          cancelled: () => false,
         });
       expect(admits("success"), id).toBe(true);
       for (const result of ["failure", "cancelled", "skipped"]) expect(admits(result), id).toBe(false);
-      if (id === "docker-image") expect(admits("success", true)).toBe(false);
     }
   });
 

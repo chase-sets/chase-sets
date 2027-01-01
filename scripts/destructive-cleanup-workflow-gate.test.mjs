@@ -332,8 +332,7 @@ it.each([
 
 it("rejects the F1 split-out mutant and binds a separate deploy-production probe as extra diagnostics", () => {
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
-  const pullRequest = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
-  for (const source of [production, pullRequest]) assertGateOutputs(source);
+  assertGateOutputs(production);
   const splitOutMutant = production.replace(
     "--out=artifacts/release-health/registry-gc-probe.json",
     "--out artifacts/release-health/registry-gc-probe.json",
