@@ -1,6 +1,6 @@
 //! `POST /payouts`: `requestPayout` of `payouts/api/payout-request-lifecycle.ts`. Whether the seller may be paid out is
-//! looked at first. Then the payout is stored, the wallet is charged, and only then is Stripe asked: for a transfer to
-//! the seller's account, and for a payout from there to their bank.
+//! looked at first. Then the payout is stored together with what it takes from the wallet, and only then is Stripe
+//! asked: for a transfer to the seller's account, and for a payout from there to their bank.
 //!
 //! Each step is on record before the next one begins, so a check of the workers can finish what stops in between. No
 //! connection to the database waits for Stripe.
@@ -20,10 +20,11 @@ use crate::{
     wallet,
 };
 use chase_sets_api_mounts::{Answer, Failed, money};
-use chase_sets_event_store::{DbError, Param, Session, StoreError, Type, column, create_id, now};
+use chase_sets_event_store::{DbError, Param, Session, Type, column, create_id, now};
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::{
-    POSTED, Posting, Prepaid, Wallet, signed_cents, stream,
+    payout::{Debit, Unpaid},
+    signed_cents, stream,
 };
 use chase_sets_settlement_payout_check_runner::{
     Cause, Event, Failure, Payout, Status, UNSENT, USD, payout_stream,
@@ -47,7 +48,6 @@ const APART: Duration = Duration::from_millis(25);
 const RENEWAL: Duration = Duration::from_secs(90);
 
 const STALE: &str = "Payout setup status must be refreshed before requesting a payout.";
-const LOW: &str = "Available balance is too low for this ledger entry.";
 
 /// `findPayoutRequestIdempotency`
 const KNOWN: &str = "SELECT payout_id, requested_amount::text FROM settlement_payout_request_idempotency \
@@ -152,9 +152,9 @@ fn covered(funds: &Funds, amount: i64) -> Result<(), Stop> {
     } else if funds.on_hold > 0 {
         "Open support requests must be resolved before requesting this payout."
     } else if funds.set_aside > 0 && is_short {
-        "Wallet balance is reserved for an in-flight checkout and is not yet payable."
+        Unpaid::Reserved.told()
     } else if is_short {
-        "Available balance is too low for this payout."
+        Unpaid::Low.told()
     } else {
         return Ok(());
     };
@@ -188,32 +188,6 @@ fn unready(
     })
 }
 
-/// Why a wallet was not charged.
-#[derive(Debug)]
-enum Uncharged {
-    /// It has too little.
-    Low,
-    /// Nobody can read it, so nothing can have been charged.
-    Unreadable,
-    Other(Trouble),
-}
-
-impl Uncharged {
-    fn why(&self) -> &'static str {
-        match self {
-            Self::Low => LOW,
-            Self::Unreadable => "The wallet could not be read.",
-            Self::Other(_) => "The wallet could not be charged.",
-        }
-    }
-}
-
-impl<T: Into<Trouble>> From<T> for Uncharged {
-    fn from(trouble: T) -> Self {
-        Self::Other(trouble.into())
-    }
-}
-
 impl From<Trouble> for Stop {
     fn from(trouble: Trouble) -> Self {
         match trouble {
@@ -234,21 +208,6 @@ struct Request<'a> {
     amount: i64,
     fees: &'a Value,
     at: &'a str,
-}
-
-/// A payout that is stored, and what it costs its wallet beside what is sent.
-struct Stored {
-    own: Own,
-    fee: i64,
-}
-
-impl Stored {
-    /// One that was stored before.
-    fn of(own: Own) -> Result<Self, DbError> {
-        let page = own.shown.clone().page();
-        let fee = money::stored(page["fee_amount"].as_str().unwrap_or_default())?;
-        Ok(Self { own, fee })
-    }
 }
 
 /// What the event store says of an event it does not take.
@@ -285,51 +244,25 @@ fn unsent<'a>(failure: &Failure<'a>, at: &'a str, attempt: Option<&'a str>) -> F
     }
 }
 
-/// One thing a payout takes from its wallet.
-struct Debit {
-    entry: String,
-    kind: &'static str,
-    cents: i64,
-    words: String,
-}
-
-impl Debit {
-    /// The events of a wallet that is charged, and whether it has too little to be. One nobody has opened is opened
-    /// first, and that stays.
-    fn of(
-        &self,
-        wallet: &mut Wallet,
-        payout: &Payout,
-        at: &str,
-    ) -> Result<(Vec<Event>, bool), Uncharged> {
-        let untaken = |_| Trouble::of("the wallet does not take the entry");
-        let at = Value::from(at);
-        let mut events = wallet.open(&payout.account, Some(&at)).map_err(untaken)?;
-        wallet.record(&events).map_err(untaken)?;
-        if wallet.available() < self.cents {
-            return Ok((events, true));
-        }
-        let posting = Posting {
-            account: payout.account.clone(),
-            entry: self.entry.clone(),
-            kind: self.kind,
-            credit: false,
-            cents: self.cents,
-            pending: false,
-            order: None,
-            payment: None,
-            description: self.words.clone(),
-            overdraw: false,
-            prepaid: Prepaid::Untouched,
-            at: Some(&at),
-        };
-        let mut posted = wallet.post(&posting).map_err(untaken)?;
-        for (_, data) in posted.iter_mut().filter(|(kind, _)| *kind == POSTED) {
-            data["payoutId"] = payout.id.clone().into();
-        }
-        events.extend(posted);
-        Ok((events, false))
+/// What a payout takes from its wallet: what is sent, and then the fee where there is one.
+fn debits(id: &str, note: Option<&str>, sent: i64, fee: i64) -> Vec<Debit> {
+    let reference = display_reference(id);
+    let words = note.map_or_else(|| format!("Payout {reference}"), str::to_owned);
+    let mut debits = vec![Debit {
+        entry: format!("led_payout_{id}"),
+        kind: "payout",
+        cents: sent,
+        description: words,
+    }];
+    if fee > 0 {
+        debits.push(Debit {
+            entry: format!("led_payout_fee_{id}"),
+            kind: "fee",
+            cents: fee,
+            description: format!("Payout fee for {reference}"),
+        });
     }
+    debits
 }
 
 /// A seller who asks for a payout.
@@ -416,8 +349,7 @@ impl Requester<'_> {
         let stored = self.store(&request).await?;
         Signal::PayoutRequested.record(Some(account), None);
         let connected = readiness.get("provider_reference").as_str();
-        self.pay(stored, &request, connected.unwrap_or_default())
-            .await
+        self.pay(stored, connected.unwrap_or_default()).await
     }
 
     /// The payout a key asked for before, and how much that was.
@@ -508,45 +440,50 @@ impl Requester<'_> {
         Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?))
     }
 
-    /// Stores the payout, with the month that counts it. A key is given back while nothing can have been stored
-    /// for it.
-    async fn store(&self, request: &Request<'_>) -> Result<Stored, Stop> {
+    /// Stores the payout, with the month that counts it and what it takes from the wallet. A key is given back while
+    /// nothing can have been stored for it.
+    async fn store(&self, request: &Request<'_>) -> Result<Own, Stop> {
         let mut tried = 1;
         loop {
             let mut db = self.books.db.session().await?;
-            let (stored, writes) = match self.plan(&mut db, request).await {
-                Ok(planned) => planned,
-                Err(why) => {
-                    drop(db);
-                    if let Some(key) = &request.asked.key {
-                        self.free(key, request.id).await?;
+            let why = match self.plan(&mut db, request).await {
+                Ok((own, writes)) => {
+                    if writes.is_empty() {
+                        return Ok(own);
                     }
-                    return Err(why);
+                    storable(&writes)?;
+                    match self.books.commit(&mut db, writes).await {
+                        Ok(()) => return Ok(own),
+                        Err(Trouble::Overtaken) if tried < TRIES => {
+                            tried += 1;
+                            continue;
+                        }
+                        Err(Trouble::Overtaken) => Trouble::Overtaken.into(),
+                        Err(why) => return Err(why.into()),
+                    }
                 }
+                Err(why) => why,
             };
-            if writes.is_empty() {
-                return Ok(stored);
+            drop(db);
+            if let Some(key) = &request.asked.key {
+                self.free(key, request.id).await?;
             }
-            storable(&writes)?;
-            match self.books.commit(&mut db, writes).await {
-                Ok(()) => return Ok(stored),
-                Err(Trouble::Overtaken) if tried < TRIES => tried += 1,
-                Err(why) => return Err(why.into()),
-            }
+            return Err(why);
         }
     }
 
     /// `commitPayoutRequest`: the payout and what is stored for it. That is nothing where it was stored before and
-    /// nobody heard. The first of a month costs more, and only one can be the first.
+    /// nobody heard. The first of a month costs more, and only one can be the first. The wallet's own events say
+    /// whether it has enough that no hold reserves, whatever its pages said.
     async fn plan(
         &self,
         db: &mut Session,
         request: &Request<'_>,
-    ) -> Result<(Stored, Vec<Write>), Stop> {
+    ) -> Result<(Own, Vec<Write>), Stop> {
         let (id, account) = (request.id, self.seller.account);
         db.begin().await?;
         if let Some(own) = own(db, id).await? {
-            return Ok((Stored::of(own)?, Vec::new()));
+            return Ok((own, Vec::new()));
         }
         let counted = Counted::read(db, account, request.at).await?;
         let (is_first, events) = counted
@@ -562,6 +499,12 @@ impl Requester<'_> {
             .asked
             .event(id, account, request.amount, fee, request.at);
         let own = Own::new(requested.clone())?;
+        let (wallet, version) = wallet::folded(db, account).await.map_err(Failed::from)?;
+        let note = request.asked.note.as_deref();
+        let debits = debits(id, note, request.amount - fee, fee);
+        let taken = wallet.pay_out(id, &debits, &request.at.into());
+        let taken = taken.map_err(|_| Failed("the wallet does not take a payout".into()))?;
+        let taken = taken.map_err(|unpaid| refused(unpaid.told()))?;
         let month = Write {
             stream: counted.stream,
             version: counted.version,
@@ -572,7 +515,12 @@ impl Requester<'_> {
             version: 0,
             events: vec![requested],
         };
-        Ok((Stored { own, fee }, vec![month, payout]))
+        let wallet = Write {
+            stream: stream(account),
+            version,
+            events: taken,
+        };
+        Ok((own, vec![month, payout, wallet]))
     }
 
     /// Gives a key back whose payout was never stored.
@@ -593,28 +541,9 @@ impl Requester<'_> {
         Ok(())
     }
 
-    /// Charges the wallet for a payout that is stored, and has Stripe send it. The payout as it is then.
-    async fn pay(
-        &self,
-        stored: Stored,
-        request: &Request<'_>,
-        connected: &str,
-    ) -> Result<Snapshot, Stop> {
-        let Stored { own, fee } = stored;
+    /// Has Stripe send a payout that is stored and paid for. The payout as it is then.
+    async fn pay(&self, own: Own, connected: &str) -> Result<Snapshot, Stop> {
         let payout = &own.payout;
-        if let Err(uncharged) = self.charge(payout, fee, request).await {
-            let failure = Failure {
-                message: Some(uncharged.why()),
-                ..UNSENT
-            };
-            let at = now();
-            let fall = unsent(&failure, &at, None);
-            // An unreadable wallet has nothing to give back that anybody can tell.
-            return Ok(match uncharged {
-                Uncharged::Unreadable => self.books.fail(&payout.id, &fall).await?.shown,
-                _ => self.books.close(payout, &fall).await?,
-            });
-        }
         let attempt = create_id("att");
         if !self.books.holds(sql::HOLD, &payout.id, &attempt).await? {
             // A check of the workers has it, and finishes it.
@@ -624,67 +553,6 @@ impl Requester<'_> {
         // A hold that is not ended runs out by itself.
         let _ = self.books.holds(sql::RELEASE, &payout.id, &attempt).await;
         Ok(sent?)
-    }
-
-    /// Takes what a payout costs from the wallet: what is sent, and then the fee.
-    async fn charge(
-        &self,
-        payout: &Payout,
-        fee: i64,
-        request: &Request<'_>,
-    ) -> Result<(), Uncharged> {
-        let reference = display_reference(&payout.id);
-        let note = request.asked.note.clone();
-        let sent = Debit {
-            entry: format!("led_payout_{}", payout.id),
-            kind: "payout",
-            cents: payout.cents,
-            words: note.unwrap_or_else(|| format!("Payout {reference}")),
-        };
-        self.debit(payout, &sent, request.at).await?;
-        if fee > 0 {
-            let fee = Debit {
-                entry: format!("led_payout_fee_{}", payout.id),
-                kind: "fee",
-                cents: fee,
-                words: format!("Payout fee for {reference}"),
-            };
-            self.debit(payout, &fee, request.at).await?;
-        }
-        Ok(())
-    }
-
-    /// `postEntry` of a debit, made anew where somebody else wrote to the wallet first.
-    async fn debit(&self, payout: &Payout, debit: &Debit, at: &str) -> Result<(), Uncharged> {
-        for _ in 1..TRIES {
-            match self.debit_once(payout, debit, at).await {
-                Err(Uncharged::Other(Trouble::Overtaken)) => {}
-                told => return told,
-            }
-        }
-        self.debit_once(payout, debit, at).await
-    }
-
-    async fn debit_once(&self, payout: &Payout, debit: &Debit, at: &str) -> Result<(), Uncharged> {
-        let mut db = self.books.db.session().await?;
-        db.begin().await?;
-        let (mut wallet, version) =
-            wallet::folded(&mut db, &payout.account)
-                .await
-                .map_err(|error| match error {
-                    StoreError::History => Uncharged::Unreadable,
-                    error => error.into(),
-                })?;
-        let (events, is_low) = debit.of(&mut wallet, payout, at)?;
-        if !events.is_empty() {
-            let write = Write {
-                stream: stream(&payout.account),
-                version,
-                events,
-            };
-            self.books.commit(&mut db, vec![write]).await?;
-        }
-        if is_low { Err(Uncharged::Low) } else { Ok(()) }
     }
 
     /// Has Stripe send a payout that this request holds, as far as it goes. What is not known to have been made,
@@ -870,12 +738,6 @@ mod tests {
         message.unwrap().to_owned()
     }
 
-    fn payout(at: &str) -> Payout {
-        let asked = Asked::read(&json!({ "amount": "10.00" }), None).unwrap();
-        let event = asked.event("pyo_1", "acc_1", 1_000, 28, at);
-        Own::new(event).unwrap().payout
-    }
-
     #[test]
     fn a_body_is_read_as_in_javascript() {
         let asked = Asked::read(
@@ -925,48 +787,24 @@ mod tests {
     }
 
     #[test]
-    fn a_wallet_is_charged_once_it_has_enough() {
-        let at = "2027-01-02T03:04:05.006Z";
-        let payout = payout(at);
-        let debit = |cents| Debit {
-            entry: "led_payout_pyo_1".into(),
-            kind: "payout",
-            cents,
-            words: " ".into(),
+    fn a_payout_takes_what_is_sent_and_then_its_fee() {
+        let id = "pyo_01JZZZZZZZZZZZZZZZZZZZZZZZ";
+        let told = |note, fee| {
+            let debits = debits(id, note, 972, fee);
+            let told = debits.into_iter();
+            let told = told.map(|it| (it.entry, it.kind, it.cents, it.description));
+            told.collect::<Vec<_>>()
         };
-        let mut wallet = Wallet::default();
-        let (opened, is_low) = debit(972).of(&mut wallet, &payout, at).unwrap();
-        assert!(is_low);
-        let kinds: Vec<_> = opened.iter().map(|(kind, _)| *kind).collect();
-        assert_eq!(kinds, ["settlement.wallet.opened"]);
-
-        let sale = Posting {
-            account: "acc_1".into(),
-            entry: "led_sale".into(),
-            kind: "sale",
-            credit: true,
-            cents: 972,
-            pending: false,
-            order: None,
-            payment: None,
-            description: "Sale".into(),
-            overdraw: false,
-            prepaid: Prepaid::Untouched,
-            at: Some(&at.into()),
-        };
-        let earned = wallet.post(&sale).unwrap();
-        wallet.record(&earned).unwrap();
-        assert!(debit(973).of(&mut wallet, &payout, at).unwrap().1);
-        let (events, is_low) = debit(972).of(&mut wallet, &payout, at).unwrap();
-        assert!(!is_low);
-        let [(kind, data)] = &*events else {
-            panic!("{events:?}");
-        };
-        assert_eq!(*kind, POSTED);
-        assert_eq!(
-            data.to_string(),
-            r#"{"accountId":"acc_1","ledgerEntryId":"led_payout_pyo_1","kind":"payout","direction":"debit","amount":"9.72","currencyCode":"usd","fundsStatus":"available","orderId":null,"paymentId":null,"payoutId":"pyo_1","description":null,"postedAt":"2027-01-02T03:04:05.006Z"}"#
+        let reference = display_reference(id);
+        let sent = |words: &str| (format!("led_payout_{id}"), "payout", 972, words.to_owned());
+        let fee = (
+            format!("led_payout_fee_{id}"),
+            "fee",
+            28,
+            format!("Payout fee for {reference}"),
         );
+        assert_eq!(told(None, 28), [sent(&format!("Payout {reference}")), fee]);
+        assert_eq!(told(Some(" For rent "), 0), [sent(" For rent ")]);
     }
 
     #[test]

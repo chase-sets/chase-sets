@@ -259,15 +259,15 @@ Of a payout:
    request changes that.
 3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken just before the
    payout is stored. Whoever sends it again is told of that payout as it is now, and nothing else happens; with
-   another amount it is 400. It is free again when it turns out before the payout is stored that it cannot be. When
-   storing it fails, the key is kept, because nobody knows whether it was: until the payout is there, the same key is
+   another amount it is 400. It is free again when nothing can have been stored for it: the payout is refused, or
+   others were first each time. When storing it fails in another way, the key is kept, because nobody knows whether it was: until the payout is there, the same key is
    answered 400 after half a second. Without a key every request is a payout.
-4. The payout and the month that counts it are stored together, at the versions that were read, up to five times.
-   Which payout is the first of a month, and what it costs, is decided there.
-5. The wallet is charged with what is sent and then with the fee, each at the version that was read and each under a
-   name made of the payout's, so neither can be taken twice. The wallet's own events decide whether it has enough,
-   whatever its page says. When it cannot be charged, the payout fails and what was taken is given back, and Stripe
-   is not asked.
+4. The month that counts the payout, the payout, and what it takes from the wallet are stored together, at the
+   versions that were read, up to five times. Which payout is the first of a month, and what it costs, is decided
+   there.
+5. What is sent and the fee are two entries of the wallet, each under a name made of the payout's. They take only
+   what no active hold reserves, and the wallet's own events say how much that is, whatever its pages say. When it
+   is not enough for both, the request is 400, nothing is stored, and Stripe is not asked.
 6. Then the request takes the hold on the payout that the workers' check takes as well, for two minutes at a time.
    Before each request to Stripe it puts on record what it asks for, and renews the hold. Without the hold it asks
    for nothing, and tells of the payout as far as it knows it. The check settles it.
