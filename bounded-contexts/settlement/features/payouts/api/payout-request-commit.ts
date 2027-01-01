@@ -1,4 +1,9 @@
-import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
+import {
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+  type PostgresEventStore,
+} from "@chase-sets/event-core-postgres";
 import type { AppendToStreamsResult } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import { releaseUncommittedPayoutRequestIdempotency } from "../read-model/queries";
@@ -50,7 +55,7 @@ export function createPayoutRequestCommit(
     append: (key, inputs) =>
       withPgTransaction(
         deps.pool,
-        async (client) => {
+        async (client: PgQueryable) => {
           const held = await client.query(LOCK_KEY_SQL, [key.accountId, key.idempotencyKey, key.payoutId]);
           if (held.rows.length === 0) throw new PayoutRequestKeyLostError();
           return deps.eventStore.appendToStreamsInTransaction(client, inputs);
@@ -60,7 +65,7 @@ export function createPayoutRequestCommit(
     freeAbandoned: (key) =>
       withPgTransaction(
         deps.pool,
-        async (client) => {
+        async (client: PgQueryable) => {
           const held = await client.query(LOCK_ABANDONED_KEY_SQL, [key.accountId, key.idempotencyKey, key.payoutId]);
           if (held.rows.length === 0) return false;
           // A statement of its own, so that it sees what the request stored while this one waited for the row.
