@@ -1276,11 +1276,14 @@ describe("seller capture credit real event store", () => {
       await funds.sell(saleA);
       await funds.dispute(saleA, "warning_needs_response");
       await funds.dispute(saleA, "needs_response");
+      expect(await funds.balances()).toEqual(taken);
+      // The refund is paid from the sale's own pending money, so only the dispute's debit is left.
       await funds.refund(saleA, "ord_a", "55.00");
+      expect(await funds.balances()).toEqual({ pending: "0.00", available: "-50.00" });
       for (const status of ["under_review", "lost"])
         await funds.dispute(saleA, status, undefined, { fundsWithdrawn: false });
       expect(await funds.disputeEntries(saleA)).toEqual(["debit 50.00", "credit 50.00"]);
-      expect(await funds.balances()).toEqual({ pending: "50.00", available: "-50.00" });
+      expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
     });
 
     it.each([
