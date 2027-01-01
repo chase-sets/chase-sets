@@ -2588,6 +2588,18 @@ pub struct Wallet {
     /// already holds and less money owed. Settlement works it out; the pages never add balances up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spendable_balance_amount: Option<String>,
+    /// Added money that is the account's but cannot be spent yet. It is not in the spendable balance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prepaid_waiting: Vec<WaitingFunds>,
+}
+
+/// What of one card payment still waits, and when it can be spent; no time when nobody could tell.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct WaitingFunds {
+    pub funding_id: String,
+    pub amount: String,
+    #[serde(default)]
+    pub available_at: Option<String>,
 }
 
 impl Wallet {
@@ -9600,15 +9612,38 @@ const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Whether the account can add money to its prepaid balance now, and how much
 /// (`WalletFundingAvailability`). An answer without `available` is no.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FundingAvailability {
     pub available: bool,
     /// Why not, as Payments' code.
     pub reason: Option<String>,
     pub minimum_amount: String,
-    /// The most one payment can add now, the account's own limit included.
+    /// The most one payment can add now, the account's own limits included.
     pub maximum_amount: String,
+    /// The most added money the account may hold, and how much more fits under it. The answer also has
+    /// them when a limit is why it is no.
+    pub maximum_balance_amount: Option<String>,
+    pub balance_remaining_amount: Option<String>,
+    /// The lower limits of an account that is still new.
+    pub new_account: Option<NewAccountLimits>,
+    pub spend_wait_hours: SpendWaitHours,
+}
+
+/// `until` is missing when Identity has no record of when the account was created.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewAccountLimits {
+    pub until: Option<String>,
+    pub maximum_amount: String,
+    pub rolling_thirty_day_maximum_amount: String,
+}
+
+/// How long money added now waits before it can be spent, by how it is paid in.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpendWaitHours {
+    pub card: u32,
 }
 
 /// Payments' quote for adding an amount by card, and the id its payment is started under.

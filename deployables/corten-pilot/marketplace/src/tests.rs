@@ -29041,7 +29041,9 @@ const ADD_FUNDS: &str = "/account/desk/money/add";
 /// `funder` and `label_clerk` may add $5.00 to $250.00; `funder_off`'s setting is off, production is not
 /// approved for `funder_unapproved`, no Payments Terms are in effect for `funder_early`, `funder_terms` has
 /// not accepted them, `funder_standing` is not in good standing, `funder_limit` has reached its
-/// limit, and `funder_down`'s cannot be told. Prepaid Balance is off for everyone else.
+/// limit, `funder_full` holds as much as it may, and `funder_down`'s cannot be told. `funder_new`'s
+/// account is new: $100.00 at a time, and what it adds waits 72 hours. Prepaid Balance is off for
+/// everyone else.
 ///
 /// The fee is $1.00 for any amount, and its fingerprint names the amount. Starting a payment at
 /// another quote is refused as stale, $13.00 for the limit, and $14.00's answer is lost. A payment's
@@ -29076,16 +29078,34 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
         "funder_terms" => Some("funding_payments_terms_required"),
         "funder_standing" => Some("funding_account_not_in_good_standing"),
         "funder_limit" => Some("funding_rolling_limit_exceeded"),
+        "funder_full" => Some("funding_balance_limit_exceeded"),
         "funder_down" => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
         _ if session == "label_clerk" || session.starts_with("funder") => None,
         _ => Some("funding_prepaid_balance_off"),
     };
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
-        ("GET", "/availability") => Json(json!({
-            "available": off.is_none(), "reason": off, "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "250.00",
-        }))
-        .into_response(),
+        ("GET", "/availability") => {
+            let mut answer = json!({
+                "available": off.is_none(), "reason": off, "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "250.00",
+            });
+            let limits = match session {
+                "funder_new" => json!({
+                    "maximumAmount": "100.00", "maximumBalanceAmount": "2000.00", "balanceRemainingAmount": "1940.00",
+                    "newAccount": {
+                        "until": "2027-01-20T12:00:00.000Z", "maximumAmount": "100.00", "rollingThirtyDayMaximumAmount": "200.00",
+                    },
+                    "spendWaitHours": { "card": 72 },
+                }),
+                "funder_full" => json!({
+                    "maximumBalanceAmount": "2000.00", "balanceRemainingAmount": "3.00", "newAccount": null,
+                    "spendWaitHours": { "card": 0 },
+                }),
+                _ => json!({}),
+            };
+            answer.as_object_mut().unwrap().extend(limits.as_object().unwrap().clone());
+            Json(answer).into_response()
+        }
         ("POST", "") => {
             if let Some(code) = off {
                 return Some(refused(StatusCode::BAD_REQUEST, code));
@@ -29443,6 +29463,15 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
             if session == "busy_banker" {
                 wallet["prepaid_balance_amount"] = json!("40.00");
                 wallet["spendable_balance_amount"] = json!("66.83");
+            }
+            // `funder_new` added $60.00, and none of it can be spent yet.
+            if session == "funder_new" {
+                wallet["prepaid_balance_amount"] = json!("60.00");
+                wallet["prepaid_waiting_amount"] = json!("60.00");
+                wallet["prepaid_waiting"] = json!([
+                    { "funding_id": "wfp_added", "amount": "50.00", "available_at": "2026-12-27T10:00:00.000Z" },
+                    { "funding_id": "wfp_untold", "amount": "10.00", "available_at": null },
+                ]);
             }
             Json(wallet).into_response()
         }
@@ -30115,6 +30144,11 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
         ("funder_terms", "Your account hasn’t accepted the current Payments Terms, so it can’t add funds yet.", true),
         ("funder_standing", "Your account can’t add funds right now. Contact support and we’ll help.", true),
         ("funder_limit", "You’ve added as much as you can for now. Try again later.", false),
+        (
+            "funder_full",
+            "You already hold as much added money as you can. Spend some of it or withdraw it to your card first.",
+            false,
+        ),
         ("funder_down", "We couldn’t check whether you can add funds. Try again in a few minutes.", false),
     ] {
         let (status, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=50.00"), Some(session))).await;
@@ -30369,6 +30403,58 @@ async fn an_old_form_sent_again_never_says_a_started_payment_was_not_charged() {
         assert_eq!(status, StatusCode::SEE_OTHER, "{session} {id} {form}: {}", text(&html));
         assert_eq!(headers[header::LOCATION], format!("{ADD_FUNDS}/{id}?checkout=chk_1"), "{session} {id} {form}");
     }
+}
+
+#[tokio::test]
+async fn a_new_account_is_told_its_limits_and_when_it_can_spend_what_it_added() {
+    let pilot = Pilot::new().await;
+    let new = "Your account is new. Until Jan 20, 2027, you can add up to $100.00 at a time and $200.00 in any 30 days.";
+    let limits = format!(
+        "You can hold up to $2,000.00 in added money. There’s room for $1,940.00 more. {new} \
+         You can spend new money 3 days after your card is charged."
+    );
+    let (status, _, html) = pilot.send(get(MONEY, Some("funder_new"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(main_of(&html));
+    assert!(shown.contains(&limits), "{shown}");
+    assert!(shown.contains("$50.00 you added can be spent from Dec 27, 2026"), "{shown}");
+    assert!(shown.contains("$10.00 you added can’t be spent yet."), "{shown}");
+
+    // Only amounts Payments would take are offered, and the page says the same limits at every step.
+    let (_, _, html) = pilot.send(get(ADD_FUNDS, Some("funder_new"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("$25.00 $50.00 $100.00") && !shown.contains("$250.00"), "{shown}");
+    assert!(shown.contains("From $5.00 to $100.00.") && shown.contains(&limits), "{shown}");
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=100.01"), Some("funder_new"))).await;
+    assert!(text(&html).contains("Enter $100.00 or less."), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=50.00"), Some("funder_new"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("Continue to card payment") && shown.contains("3 days after your card is charged"), "{shown}");
+
+    // What it adds cannot pay for a checkout or labels now, so neither sends it here, and an address
+    // that does says so.
+    let (_, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("funder_new"))).await;
+    assert!(!html.contains(ADD_FUNDS), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?need=4.72&checkout=chk_1"), Some("funder_new"))).await;
+    assert!(
+        text(&html).contains("from your balance. Money you add now can’t pay for it, because you can’t spend it right away."),
+        "{html}"
+    );
+
+    // Paid, in the balance, and not called usable before it is.
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_added"), Some("funder_new"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("You can use it for purchases and shipping labels from Dec 27, 2026"), "{shown}");
+    assert!(!shown.contains("shipping labels now"), "{shown}");
+
+    // An account at its cap sees why on the Money page, without a link that would refuse it.
+    let (_, _, html) = pilot.send(get(MONEY, Some("funder_full"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("You can hold up to $2,000.00 in added money. There’s room for $3.00 more."), "{shown}");
+    assert!(!html.contains(ADD_FUNDS) && !shown.contains("after your card is charged"), "{shown}");
+    // An answer from before the limits is read as it was.
+    let (_, _, html) = pilot.send(get(ADD_FUNDS, Some("funder"))).await;
+    assert!(!html.contains("data-funding-limits") && !text(&html).contains("You can hold up to"), "{html}");
 }
 
 #[tokio::test]
@@ -44000,7 +44086,7 @@ async fn labels_the_balance_is_short_for_go_to_add_funds_and_back_to_the_same_re
     assert!(!clerk.contains(r#"value="funds""#), "{clerk}");
     let (status, _, page) = pilot.send(post(uri, "label_clerk", &format!("step=funds&{chosen}"), false)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    for session in ["funder_off", "funder_down"] {
+    for session in ["funder_off", "funder_down", "funder_new"] {
         for body in [format!("step=review&{chosen}"), confirm.clone()] {
             let (_, _, page) = pilot.send(post(uri, session, &body, false)).await;
             let shown = text(main_of(&page));
