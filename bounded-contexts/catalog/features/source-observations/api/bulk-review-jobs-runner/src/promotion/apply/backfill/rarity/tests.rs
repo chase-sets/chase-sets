@@ -81,7 +81,7 @@ fn a_promoted_card_gets_the_rarity_of_its_english_print() {
     let (stream, _) = made(&world);
     let last = world.streams[&stream].last().unwrap();
     assert_eq!(last.payload, json!({ "fieldId": FIELD, "value": SETTLED }));
-    let why = last.corrects.as_ref().unwrap();
+    let why = last.corrects().unwrap();
     assert_eq!(
         why.metadata(),
         json!({
@@ -129,7 +129,7 @@ fn its_own_rarity_counts_for_more() {
     }
     let (stream, _) = made(&world);
     let last = world.streams[&stream].last().unwrap();
-    assert_eq!(last.corrects, Some(Correction::of("c1")));
+    assert_eq!(last.corrects(), Some(&Correction::of("c1")));
 }
 
 #[test]
@@ -212,11 +212,10 @@ fn an_item_that_moves_meanwhile_ends_the_try() {
     let note = Entry {
         kind: FIELD_SET.into(),
         payload: json!({ "fieldId": "note", "value": "x" }),
-        corrects: None,
+        by: None,
         at: None,
     };
-    // Its target is looked for again, and what is written after that is not.
-    world.others = vec![Some((stream.clone(), note)), None];
+    world.others = vec![Some((stream.clone(), note))];
     let told = run_with(&mut world, "job_2", &unmade(), 9).unwrap_err();
     assert_eq!(told.words, MOVED);
     assert_eq!(rarity(&world), None);

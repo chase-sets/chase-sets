@@ -18,6 +18,7 @@ const READINESS: &str =
     include_str!("../../../governance/catalog-integration-control-plane-readiness.ts");
 const QUERIES: &str = include_str!("../../../../read-model/queries.ts");
 const ITEMS: &str = include_str!("../../../../../catalog-items/domain/domain.ts");
+const WORDS: &str = include_str!("../../../../ui/localization/locales/en/api-detail-mapping.ts");
 const SHOWN: &str = include_str!("../../../../../catalog-items/read-model/display-identity.ts");
 
 /// A whole file, by its name.
@@ -602,6 +603,12 @@ fn the_rules_are_the_incumbent_text() {
             "function normalizeDisplayIdentityResolvedData(",
             "\n}\n",
             0x3637_48e4_2dc6_b455,
+        ),
+        (
+            WORDS,
+            "  \"catalog.features.sourceObservations.api.promotion.itemChanged\":",
+            "\",\n",
+            0x9253_c835_bdfe_ce2b,
         ),
         (
             SHOWN,
