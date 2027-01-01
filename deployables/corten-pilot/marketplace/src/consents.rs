@@ -50,6 +50,15 @@ pub fn review(back: &str) -> String {
     url::Consents { place: Place { back: Some(back.to_owned()), ..Place::default() } }.href()
 }
 
+/// A withheld balance and a missing payout setup can predate policy activation.
+/// Neither alone means there is anything a person can agree to.
+pub async fn needs_review(caller: &crate::api::Caller<'_>, key: &str) -> bool {
+    match tokio::time::timeout(std::time::Duration::from_secs(2), caller.agreements()).await {
+        Ok(Ok(items)) => items.iter().any(|item| item.policy_key == key && !item.accepted),
+        _ => false,
+    }
+}
+
 /// Withdraw's fields: the write (`intent`, marketplace's), the attempt it was drawn with, and the
 /// consent.
 #[derive(Clone, Debug, Default, Fields)]

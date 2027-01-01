@@ -1946,6 +1946,25 @@ describe("wallet-funding-route-answers", () => {
     };
   }
 
+  it("directs the agent reading availability and the person adding money to the same agreement page", async () => {
+    const h = harness({
+      walletFundingEligibilityResolver: {
+        resolve: async () => ({
+          goodStanding: true,
+          accountCreatedAt: "2020-01-01T00:00:00.000Z",
+          paymentsTerms: "unaccepted",
+        }),
+      },
+    });
+    const reason = "funding_payments_terms_required";
+    const message = expect.stringContaining("/account/consents");
+    expect(await (await app(h, true).get("/availability")).json()).toMatchObject({ available: false, reason, message });
+    const refused = await app(h).post("", input);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { code: reason, message } });
+    expect(h.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+
   it("refuses an agent every write before any provider work, and lets it read", async () => {
     const h = harness();
     expect((await app(h).post("", confirmed)).status).toBe(201);

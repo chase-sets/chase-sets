@@ -344,7 +344,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 if funding.reason.as_deref() == Some("funding_payments_terms_required") {
                     <p>
                         {p.add_funds_terms()} " "
-                        <a href={crate::consents::review("funds")}>{p.account_pages_agreements_link()}</a>
+                        <a class={outline()} href={crate::consents::review("funds")}>{p.account_pages_agreements_link()}</a>
                     </p>
                 }
                 <super::add_funds_page::FundingLimits p={p} clock={clock} standing={funding} />

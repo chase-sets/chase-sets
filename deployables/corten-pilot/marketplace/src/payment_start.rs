@@ -143,6 +143,7 @@ pub struct StartScreen {
     /// Why the orders can start no payment now, and the page of the one they have when it is known.
     pub held: Option<(Held, Option<String>)>,
     pub pending: bool,
+    pub review_terms: bool,
     pub after_write: Option<String>,
 }
 
@@ -287,10 +288,21 @@ pub(crate) async fn page(
     };
     let chosen = StartForm { order_ids: ids.join(","), payment_method_category: "card".to_owned(), ..StartForm::default() };
     let after_write = receipt.as_ref().map(Receipt::param);
-    let mut screen =
-        StartScreen { order_ids: ids, orders, wallet, quote, totals, chosen, error: None, held: None, pending, after_write };
+    let mut screen = StartScreen {
+        order_ids: ids,
+        orders,
+        wallet,
+        quote,
+        totals,
+        chosen,
+        error: None,
+        held: None,
+        pending,
+        review_terms: false,
+        after_write,
+    };
     screen.chosen.balance_credit_mode = if screen.wallet_usable() { "max" } else { "none" }.to_owned();
-    draw(&req, &viewer, &screen, StatusCode::OK)
+    draw(&req, &viewer, &config, &headers, screen, StatusCode::OK).await
 }
 
 /// Payments' quote for the page (by card, with the most of the wallet), read after the write
@@ -419,6 +431,7 @@ pub(crate) async fn start(
         error: refusal,
         held,
         pending: false,
+        review_terms: false,
         after_write,
     };
     again(&req, &viewer, &config, &headers, receipt.as_ref(), screen).await
@@ -468,6 +481,7 @@ async fn accept_terms(
         error: Some(t.terms_accept_failed().to_owned()),
         held: None,
         pending: false,
+        review_terms: false,
         after_write: receipt.map(Receipt::param),
     };
     again(req, viewer, config, headers, receipt, screen).await
@@ -487,10 +501,22 @@ async fn again(
         Ok((quote, pending)) => (screen.quote, screen.pending) = (quote, pending),
         Err(read) => return read_answer(req, viewer, read),
     }
-    draw(req, viewer, &screen, StatusCode::UNPROCESSABLE_ENTITY)
+    draw(req, viewer, config, headers, screen, StatusCode::UNPROCESSABLE_ENTITY).await
 }
 
-fn draw(req: &Req, viewer: &Viewer, screen: &StartScreen, status: StatusCode) -> HtmlResult {
+async fn draw(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    mut screen: StartScreen,
+    status: StatusCode,
+) -> HtmlResult {
+    if !screen.pending && screen.terms_reason().is_some() {
+        let caller = config.platform.caller(headers, config.proto, None);
+        screen.review_terms = crate::consents::needs_review(&caller, "terms-of-service").await;
+    }
+    let screen = &screen;
     let (t, p): (PaymentStartMsg, Pilot) = (req.t(), req.t());
     let head = html! { <meta name="robots" content="noindex"> };
     req.page_with_status(

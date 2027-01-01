@@ -88,6 +88,7 @@ fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a st
     let f = ConsentInput::FIELDS;
     let (name, href) = policy(t, p, &item.policy_key);
     let confirm = p.account_pages_agreements_confirm(&name).to_string();
+    let read = p.account_pages_agreements_open(&name).to_string();
     let about = match Policy::of(&item.policy_key) {
         Some(Policy::Terms) => p.account_pages_agreements_terms(),
         Some(Policy::Privacy) => p.account_pages_agreements_privacy(),
@@ -96,13 +97,13 @@ fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a st
         None => p.account_pages_agreements_unknown(),
     };
     html! {
-        <RecordCard name={&name} retired={false} badges={&item.version}>
+        <RecordCard name={name} retired={false} badges={&item.version}>
             <p>{about}</p>
             if item.other_account {
                 <p>{p.account_pages_agreements_other_account()}</p>
             }
             if let Some(href) = &href {
-                <p><a class={outline()} href={href}>{p.account_pages_agreements_open(&name)}</a></p>
+                <p><a class={outline()} href={href}>{read}</a></p>
                 if item.can_accept {
                     <form method="post" action={url::Consents::default()}>
                         <input type="hidden" name={f.intent} value="agree">
