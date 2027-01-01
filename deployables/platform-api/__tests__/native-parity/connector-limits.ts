@@ -396,8 +396,6 @@ export async function races(bench: Bench) {
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relayed = { relayed: true };
-  const report = { method: "POST", path: `${oauth}/connections/none/report`, body: {} };
-  await compare.same("report", 403, report, relayed);
   const client = await registered(bench);
   await compare.same(
     "a browser that only looks",

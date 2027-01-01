@@ -169,7 +169,7 @@ const other = {
   channel_tracking_writeback_operations: ["ctw", "tcgplayer-tracking-writeback"],
 } as const;
 /** The extension has taken something else than listings. */
-async function takesOther({ databases }: Bench, table: keyof typeof other, connection: number, pairing: Both) {
+export async function takesOther({ databases }: Bench, table: keyof typeof other, connection: number, pairing: Both) {
   works += 1;
   const own = `f${String(works).padStart(39, "0")}`;
   const [word, kind, name, prefix] = other[table];

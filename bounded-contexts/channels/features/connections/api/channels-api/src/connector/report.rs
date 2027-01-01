@@ -476,3 +476,298 @@ impl Connector {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of_listing(outcome: Value) -> Value {
+        json!({
+            "operationId": "op_1",
+            "attemptId": "at_1",
+            "claimGeneration": 1,
+            "desiredStateSequence": 3,
+            "outcome": outcome,
+        })
+    }
+
+    fn of_export(outcome: Value) -> Value {
+        json!({
+            "operationKind": EXPORT,
+            "operationId": "op_2",
+            "attemptId": "at_2",
+            "claimGeneration": 1,
+            "exportId": export_id(),
+            "payloadDigest": "a".repeat(64),
+            "outcome": outcome,
+        })
+    }
+
+    fn export_id() -> String {
+        format!("cxpl_{}", "0f".repeat(20))
+    }
+
+    fn whole_export(at: &str, rows: Value) -> Value {
+        json!({
+            "kind": "live-export-complete",
+            "exportId": export_id(),
+            "fileSha256": "b".repeat(64),
+            "capturedAt": at,
+            "parsedRowCount": rows,
+            "externalReference": "file 1",
+        })
+    }
+
+    fn of_order(kind: &str, outcome: Value) -> Value {
+        json!({
+            "operationKind": kind,
+            "operationId": "op_3",
+            "attemptId": "at_3",
+            "claimGeneration": 2,
+            "recordId": "rec_1",
+            "payloadDigest": "any word",
+            "outcome": outcome,
+        })
+    }
+
+    fn with(mut value: Value, name: &str, is: Value) -> Value {
+        value[name] = is;
+        value
+    }
+
+    fn without(mut value: Value, name: &str) -> Value {
+        value.as_object_mut().unwrap().remove(name).unwrap();
+        value
+    }
+
+    fn read(value: &Value) -> Result<Report, Unfit> {
+        sent(value.to_string().as_bytes())
+    }
+
+    fn reported(outcomes: &[Value]) -> Result<Report, Unfit> {
+        read(&json!({ "reservationId": "cor_1", "outcomes": outcomes }))
+    }
+
+    /// Why an outcome is not read.
+    fn unfit(outcome: Value) -> Unfit {
+        let said = outcome.to_string();
+        reported(&[outcome]).expect_err(&said)
+    }
+
+    #[test]
+    fn a_report_is_read_by_kind() {
+        let listing = of_listing(json!({ "kind": "rejected", "code": "conflict" }));
+        let export = of_export(whole_export("2027-01-01T10:00:00Z", json!(12)));
+        let shipped = of_order(TRACKED, json!({ "kind": "applied", "message": "sent" }));
+        let untracked = of_order(
+            UNTRACKED,
+            json!({ "kind": "not-attempted", "reason": "not-ready" }),
+        );
+        let all = [listing, export, shipped, untracked];
+        let report = reported(&all).unwrap();
+        assert_eq!(report.reservation, "cor_1");
+        assert_eq!(report.outcomes, json!(all));
+        let [listing] = &report.listings[..] else {
+            panic!("one listing")
+        };
+        assert_eq!(listing.end, End::Rejected("conflict".into()));
+        assert_eq!(
+            (&*listing.fence.attempt, listing.fence.sequence),
+            ("at_1", 3)
+        );
+        let [export] = &report.exports[..] else {
+            panic!("one export")
+        };
+        assert_eq!(export.complete, Some(12));
+        let [shipped, untracked] = &report.write_backs[..] else {
+            panic!("two orders")
+        };
+        assert_eq!((&*shipped.record, shipped.generation), ("rec_1", 2));
+        assert_eq!(untracked.outcome["reason"], "not-ready");
+        assert!(reported(&[]).is_ok());
+    }
+
+    #[test]
+    fn a_number_is_kept_as_it_is_read_again() {
+        let body = r#"{"reservationId":"cor_1","outcomes":[{"operationId":"op_1","attemptId":"at_1",
+            "claimGeneration":1.0,"desiredStateSequence":3e0,"outcome":{"kind":"outcome-unknown"}}]}"#;
+        let report = sent(body.as_bytes()).unwrap();
+        let outcome = of_listing(json!({ "kind": "outcome-unknown" }));
+        assert_eq!(report.outcomes, json!([outcome]));
+    }
+
+    #[test]
+    fn what_is_about_a_run_or_an_order_pull_is_left() {
+        let report = json!({ "reservationId": "cor_1", "outcomes": [] });
+        for name in OF_RUNS {
+            let report = with(report.clone(), name, Value::Null);
+            assert_eq!(read(&report), Err(Unfit::Left), "{name}");
+        }
+        let canary = with(report, "reservationId", json!("cor_canary_1"));
+        assert_eq!(read(&canary), Err(Unfit::Left));
+        assert_eq!(unfit(json!({ "operationKind": PULL })), Unfit::Left);
+        for body in ["", "{", "\u{feff}{}"] {
+            assert_eq!(sent(body.as_bytes()), Err(Unfit::Left), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_report_has_just_its_members() {
+        let report = json!({ "reservationId": "cor_1", "outcomes": [] });
+        for report in [
+            json!([]),
+            json!(null),
+            with(report.clone(), "more", json!(1)),
+            without(report.clone(), "reservationId"),
+            without(report.clone(), "outcomes"),
+            with(report.clone(), "outcomes", json!({})),
+            with(report.clone(), "reservationId", json!("")),
+            with(report.clone(), "reservationId", json!("r".repeat(513))),
+            with(report, "reservationId", json!("cor\0")),
+        ] {
+            assert_eq!(read(&report), Err(Unfit::Refused), "{report}");
+        }
+    }
+
+    #[test]
+    fn a_listing_says_how_its_change_ended() {
+        let applied = |result: Value| json!({ "kind": "applied", "result": result });
+        let success = json!({ "kind": "succeeded", "externalListingId": "1" });
+        for outcome in [
+            applied(success.clone()),
+            applied(with(success.clone(), "externalOfferId", json!("2"))),
+            json!({ "kind": "outcome-unknown" }),
+            json!({ "kind": "abandoned", "reason": "staged-liveSnapshot" }),
+            json!({ "kind": "abandoned", "reason": "superseded-basis" }),
+        ] {
+            assert!(reported(&[of_listing(outcome)]).is_ok());
+        }
+        for outcome in [
+            json!(null),
+            json!({ "kind": "sold" }),
+            applied(json!({ "kind": "rejected", "code": "conflict" })),
+            applied(json!({ "kind": "succeeded" })),
+            applied(with(success.clone(), "externalListingId", json!(""))),
+            applied(with(success.clone(), "providerRevision", json!(1))),
+            applied(with(success, "code", json!("conflict"))),
+            json!({ "kind": "rejected", "code": "sold" }),
+            json!({ "kind": "rejected", "code": ["conflict"] }),
+            json!({ "kind": "rejected", "code": "conflict", "reason": "released" }),
+            json!({ "kind": "outcome-unknown", "reason": "released" }),
+            json!({ "kind": "abandoned", "reason": "staged-other" }),
+            json!({ "kind": "abandoned" }),
+        ] {
+            assert_eq!(unfit(of_listing(outcome)), Unfit::Refused);
+        }
+        let listing = of_listing(json!({ "kind": "outcome-unknown" }));
+        for listing in [
+            without(listing.clone(), "attemptId"),
+            with(listing.clone(), "operationKind", json!("publish")),
+            with(listing.clone(), "claimGeneration", json!(0)),
+            with(listing.clone(), "claimGeneration", json!("1")),
+            with(
+                listing.clone(),
+                "desiredStateSequence",
+                json!(9_007_199_254_740_992_i64),
+            ),
+            with(listing, "operationId", json!("op\0")),
+        ] {
+            assert_eq!(unfit(listing), Unfit::Refused);
+        }
+    }
+
+    #[test]
+    fn an_export_says_how_it_ended() {
+        let unknown = json!({ "kind": "live-export-unknown", "exportId": export_id(), "reason": "session-lost" });
+        for outcome in [
+            unknown.clone(),
+            json!({ "kind": "abandoned", "reason": "released" }),
+        ] {
+            let report = reported(&[of_export(outcome)]).unwrap();
+            assert_eq!(report.exports[0].complete, None);
+        }
+        let other = json!(format!("cxpl_{}", "1".repeat(40)));
+        let at = "2027-01-01T10:00:00Z";
+        for outcome in [
+            with(unknown.clone(), "exportId", other.clone()),
+            with(unknown, "reason", json!("released")),
+            json!({ "kind": "abandoned", "reason": "superseded-basis" }),
+            with(whole_export(at, json!(1)), "exportId", other.clone()),
+            with(
+                whole_export(at, json!(1)),
+                "fileSha256",
+                json!("B".repeat(64)),
+            ),
+            with(whole_export(at, json!(1)), "externalReference", json!(" ")),
+            whole_export(at, json!(-1)),
+            whole_export(at, json!(1_000_001)),
+            whole_export(at, json!(1.5)),
+            whole_export("yesterday", json!(1)),
+            whole_export("2027-01-01T10:00:00", json!(1)),
+        ] {
+            assert_eq!(unfit(of_export(outcome)), Unfit::Refused);
+        }
+        let export = of_export(json!({ "kind": "abandoned", "reason": "released" }));
+        for export in [
+            with(export.clone(), "exportId", json!("cxpl_1")),
+            with(export.clone(), "payloadDigest", json!("a")),
+            with(export, "operationId", json!(" ")),
+        ] {
+            assert_eq!(unfit(export), Unfit::Refused);
+        }
+    }
+
+    #[test]
+    fn a_time_that_not_every_year_has_is_left() {
+        for at in [
+            "2027-02-28T23:59:59.123456+23:59",
+            "2028-12-31T00:00:00-05:00",
+        ] {
+            let outcome = whole_export(at, json!(0));
+            assert!(reported(&[of_export(outcome)]).is_ok(), "{at}");
+        }
+        for at in [
+            "2028-02-29T10:00:00Z",
+            "2027-04-31T10:00:00Z",
+            "2027-13-01T10:00:00Z",
+            "2027-01-00T10:00:00Z",
+            "2027-01-01T24:00:00Z",
+            "2027-01-01T10:00:60Z",
+            "2027-01-01T10:00:00+24:00",
+        ] {
+            let outcome = whole_export(at, json!(0));
+            assert_eq!(unfit(of_export(outcome)), Unfit::Left, "{at}");
+        }
+    }
+
+    #[test]
+    fn an_order_says_how_marking_it_shipped_ended() {
+        for (kind, member, words) in MARKED {
+            for word in words {
+                for of in [TRACKED, UNTRACKED] {
+                    let outcome = json!({ "kind": kind, member: word });
+                    assert!(reported(&[of_order(of, outcome)]).is_ok(), "{kind} {word}");
+                }
+            }
+            let word = words[0];
+            let odd = json!({ "kind": kind, member: [word] });
+            assert_eq!(unfit(of_order(TRACKED, odd)), Unfit::Left);
+            for outcome in [
+                json!({ "kind": kind }),
+                json!({ "kind": kind, member: "other" }),
+                json!({ "kind": kind, member: 1 }),
+                json!({ "kind": kind, member: word, "more": 1 }),
+            ] {
+                assert_eq!(unfit(of_order(TRACKED, outcome)), Unfit::Refused);
+            }
+        }
+        let order = of_order(TRACKED, json!({ "kind": "applied", "message": "sent" }));
+        for order in [
+            without(order.clone(), "recordId"),
+            with(order.clone(), "payloadDigest", json!("")),
+            with(order, "outcome", json!("applied")),
+        ] {
+            assert_eq!(unfit(order), Unfit::Refused);
+        }
+    }
+}
