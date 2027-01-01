@@ -130,12 +130,17 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
     }),
     settleOutside: vi.fn<PrepaidRefundAuthority["settleOutside"]>(async () => ({ outcome: "not-settled" })),
   };
-  const query: PgQueryFunction = async <Row>(sql: string) => {
+  const started = new Map<unknown, unknown>();
+  const query: PgQueryFunction = async <Row>(sql: string, values: readonly unknown[] = []) => {
+    if (sql.startsWith("INSERT INTO payments_wallet_funding_creation_reservations")) started.set(values[0], values[2]);
+    if (sql.includes("SET released = true")) started.delete(values[0]);
     const rows = sql.includes("COALESCE(sum")
       ? [{ amount: "0.00" }]
-      : sql.includes("ORDER BY reconciled_at") || sql.includes("ORDER BY COALESCE(c.returned_money_check_at")
-        ? [{ funding_id: fundingId }]
-        : [];
+      : sql.startsWith("SELECT funding_id, requested_amount")
+        ? [...started].map(([funding_id, amount]) => ({ funding_id, amount }))
+        : sql.includes("ORDER BY reconciled_at") || sql.includes("ORDER BY COALESCE(c.returned_money_check_at")
+          ? [{ funding_id: fundingId }]
+          : [];
     return { rows: rows as Row[] };
   };
   const pool: PgTransactionalPool = { query, connect: async () => ({ query, release: () => {} }) };
