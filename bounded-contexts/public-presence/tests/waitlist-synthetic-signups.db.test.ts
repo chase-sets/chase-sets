@@ -18,6 +18,7 @@ import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-i
 import { createAdminWaitlistRoutes, type PublicPresenceApiEnv } from "../api";
 import { createWaitlistRuntime } from "../features/waitlist/api/runtime";
 import { stableWaitlistSignupId } from "../features/waitlist/domain/common";
+import { waitlistEmailPolicy } from "../features/waitlist/domain/email-policy";
 import { isSyntheticWaitlistEmail } from "../features/waitlist/domain/synthetic-signup";
 import { BETA_WAVE_LAUNCH_POLICY_VALUE } from "../features/waitlist/domain/wave-policy";
 import { getWaitlistSignupCount, listWaveAdmissionCandidates } from "../features/waitlist/read-model/queries";
@@ -74,8 +75,16 @@ describeDb("release check signups on the waitlist", () => {
       eventStore,
       checkpointStore: {} as never,
       db: pool(),
+      publicOrigin: "https://public.example.test",
+      inTransaction: () => Promise.reject(new Error("no choice is made here")),
       policies: {
-        resolvePolicy: async () => ({ value: BETA_WAVE_LAUNCH_POLICY_VALUE, documentId: null }),
+        resolvePolicy: async ({ policyKey }: { policyKey: string }) => ({
+          value:
+            policyKey === waitlistEmailPolicy.policyKey
+              ? { postalAddress: "1 Example Street" }
+              : BETA_WAVE_LAUNCH_POLICY_VALUE,
+          documentId: null,
+        }),
       } as unknown as PolicyRuntime,
       now: () => new Date(Date.UTC(2026, 8, 1, 0, minute++)),
     });

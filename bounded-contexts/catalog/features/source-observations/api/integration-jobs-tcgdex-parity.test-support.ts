@@ -212,6 +212,31 @@ const mirrored = [
   { ...unrated("135", 173), id: "none", variants: marks() },
   { ...unrated("014", 173), id: "priced", pricing: sold(640, "normal") },
 ];
+/** A print with this stamp, beside the ordinary one. */
+const stamped = (stamp: string, more: JsonObject = {}) => version("normal", null, { stamp: [stamp], ...more });
+const editions = [
+  { variants_detailed: [stamped("1st edition"), version("normal", null, { subtype: "unlimited" })] },
+  { variants_detailed: [version("normal", null), stamped("1st Edition")] },
+  {
+    variants: marks("normal", "firstEdition"),
+    variants_detailed: [
+      version("normal", 650, { stamp: ["1st-edition"] }, 950),
+      version("normal", 650, { subtype: "unlimited" }, 950),
+    ],
+  },
+  { variants_detailed: [version("normal", 651, { stamp: ["1st edition"] }, 951), version("normal", 651, {}, 951)] },
+  // Both prints are listed twice.
+  {
+    variants_detailed: [
+      ...[version("normal", null), version("normal", null)],
+      ...[stamped("1st edition"), stamped("1st edition")],
+    ],
+  },
+  { variants_detailed: [version("normal", null)] },
+  { variants_detailed: [version("normal", null), stamped("1st-edition-error")] },
+  { variants_detailed: [version("normal", null), stamped("1st edition", { size: "jumbo" })] },
+  { variants_detailed: [stamped("1st-edition")] },
+].map((given) => ({ variants: marks("normal"), rarity: "Common", ...given }));
 const marked: readonly (readonly [set: string, language: string, cards: readonly JsonObject[]])[] = [
   ["dp1", "en", sinnoh],
   ["dp1", "fr", sinnoh],
@@ -222,6 +247,7 @@ const marked: readonly (readonly [set: string, language: string, cards: readonly
   ["SV-P", "ja", secret.slice(0, 2)],
   ["S12a", "ja", holos],
   ["SM12a", "ja", mirrored],
+  ["E1", "ja", editions],
 ];
 
 const numbered = (set: string) => (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
@@ -508,6 +534,8 @@ export async function setsOfTcgdex(bench: Bench) {
           AND lower(payload->>'languageCode')='${language}' ORDER BY stream_id COLLATE "C"`,
     );
     note(`v2-${set}-${language}-facts`, facts.map((row) => row.facts).join(", "));
+    // The prints that TCGdex gives no mark of are known the next time.
+    if (set === "E1") await abroad(`v2-${set}-again`, { language }, set);
   }
   await gone();
 

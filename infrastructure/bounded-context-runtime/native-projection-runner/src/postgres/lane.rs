@@ -347,6 +347,8 @@ impl From<Error> for Halt {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ended {
     acted: bool,
+    /// None for a job that only waits for its units now.
+    state: Option<UnitState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,6 +365,42 @@ impl UnitState {
             Self::Completed => "completed",
             Self::Skipped => "skipped",
             Self::Failed => "failed",
+        }
+    }
+}
+
+/// What became of a claimed job or unit, or of an open job without one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Completed,
+    Skipped,
+    Failed,
+    /// Somebody else works on it, now or later.
+    Released,
+    /// Its units had all ended, and now it has too.
+    Reconciled,
+    /// Ended as failed with no claim, as it never got its units.
+    Abandoned,
+}
+
+impl Outcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Skipped => "skipped",
+            Self::Failed | Self::Abandoned => "failed",
+            Self::Released => "released",
+            Self::Reconciled => "reconciled",
+        }
+    }
+}
+
+impl From<UnitState> for Outcome {
+    fn from(state: UnitState) -> Self {
+        match state {
+            UnitState::Completed => Self::Completed,
+            UnitState::Skipped => Self::Skipped,
+            UnitState::Failed => Self::Failed,
         }
     }
 }
@@ -466,6 +504,11 @@ pub trait Lane {
     fn unit_stopped(&self, _job: &Record) -> &'static str {
         Self::FAILED
     }
+    /// Told of each claim's job or unit, and of each job that `reconcile` ended, once that is
+    /// stored, for what the host counts (`signals`). A claim that was lost is told as released.
+    /// One that the lane keeps for its next pass is not told, nor one whose pass ended with it,
+    /// nor a job failed unclaimed because its attempts were used up.
+    fn told(&self, _job: &Record, _outcome: Outcome) {}
     /// What becomes of a job of `Jobs::reconciled` whose units have all ended, or that
     /// has none. It runs in the transaction that then ends the job and holds its row.
     /// `Error::Handler` and `Error::State` leave the job as it is, named as failed,
@@ -597,7 +640,7 @@ impl Plan {
         &self,
         lane: &impl Lane,
         handler: &mut Handler<'_>,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<Option<Record>, Error> {
         let Some((job, unit)) = self.resume(handler).await? else {
             return Ok(None);
         };
@@ -609,7 +652,7 @@ impl Plan {
             next: &mut None,
         };
         match held.leave(lane, &Step::HandOff).await {
-            Ok(()) => Ok(Some(job.id)),
+            Ok(()) => Ok(Some(job)),
             Err(Halt::Error(error)) => Err(error),
             Err(_) => Err(Error::State),
         }
@@ -756,44 +799,45 @@ impl Plan {
     }
 
     /// Ends a job as its lane says, unless it has ended or been given a unit since it
-    /// was listed. Whether it did.
+    /// was listed. None when it did not.
     async fn reconcile(
         &self,
         lane: &impl Lane,
         handler: &mut Handler<'_>,
         job: &Record,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<Outcome>, Error> {
         let (sql, id) = (self.units()?, Text(&job.id));
         if first(handler, &sql.lock_open_parent, &[id])
             .await?
             .is_none()
             || count(first(handler, &sql.open_units, &[id]).await?)? != 0
         {
-            return Ok(false);
+            return Ok(None);
         }
-        let (source, prefix, row) = match lane.reconcile(handler, job).await? {
-            Reconciled::Left => return Ok(false),
+        let (source, prefix, row, outcome) = match lane.reconcile(handler, job).await? {
+            Reconciled::Left => return Ok(None),
             Reconciled::Completed { progress, result } => {
                 let progress = js::stringify(&progress);
                 let result = result.as_ref().map(js::stringify);
                 let told = [id, Text(&progress), Maybe(result.as_deref()), Flag(true)];
                 let row = first(handler, &sql.conclude_parent, &told).await?;
-                (DURABLE_JOB_WORK_UNITS_SOURCE, "job_", row)
+                let outcome = Outcome::Reconciled;
+                (DURABLE_JOB_WORK_UNITS_SOURCE, "job_", row, outcome)
             }
             Reconciled::Failed { progress, message } => {
                 let progress = js::stringify(&progress);
                 let open = Kinds(&["queued", "running"]);
                 let told = [id, Text(&progress), Text(&message), open];
                 let row = first(handler, &self.sql.cancel, &told).await?;
-                (DURABLE_JOB_STORE_SOURCE, "", row)
+                (DURABLE_JOB_STORE_SOURCE, "", row, Outcome::Abandoned)
             }
         };
         let Some(row) = row else {
-            return Ok(false);
+            return Ok(None);
         };
         let job = Record::read(&row, prefix)?;
         self.publish(handler, source, &job).await?;
-        Ok(true)
+        Ok(Some(outcome))
     }
 
     /// Appends what a job's readers are told of it now and wakes those who wait.
@@ -906,7 +950,10 @@ impl<'a> Held<'a, '_> {
         let (id, owner) = (&self.job.id, &self.plan.owner);
         let done = [Text(id), Text(owner), Text(&progress), Text(&result)];
         self.write(&self.plan.sql.complete, &done).await?;
-        Ok(Ended { acted: true })
+        Ok(Ended {
+            acted: true,
+            state: Some(UnitState::Completed),
+        })
     }
 
     /// Fails a job with a message its asker reads.
@@ -915,7 +962,10 @@ impl<'a> Held<'a, '_> {
         let (id, owner) = (&self.job.id, &self.plan.owner);
         let failed = [Text(id), Text(owner), Text(&progress), Text(message)];
         self.write(&self.plan.sql.fail, &failed).await?;
-        Ok(Ended { acted: true })
+        Ok(Ended {
+            acted: true,
+            state: Some(UnitState::Failed),
+        })
     }
 
     /// Cuts a job into units of `kind`. A unit it already has stays as it is.
@@ -954,7 +1004,10 @@ impl<'a> Held<'a, '_> {
         let (id, result) = (Text(&self.job.id), Maybe(result.as_deref()));
         let told = [id, Text(&progress), result, Flag(completed)];
         self.tell(sql, &told).await?;
-        Ok(Ended { acted: true })
+        Ok(Ended {
+            acted: true,
+            state: completed.then_some(UnitState::Completed),
+        })
     }
 
     /// Puts a job that was cut into units back in the queue, its attempt counted:
@@ -972,7 +1025,10 @@ impl<'a> Held<'a, '_> {
             Int(cap),
         ];
         self.write(&self.plan.sql.release, &given).await?;
-        Ok(Ended { acted: true })
+        Ok(Ended {
+            acted: true,
+            state: None,
+        })
     }
 
     /// The statements on the units of a job that is claimed whole.
@@ -1025,6 +1081,7 @@ impl<'a> Held<'a, '_> {
         }
         Ok(Ended {
             acted: end.state != UnitState::Skipped,
+            state: Some(end.state),
         })
     }
 
@@ -1136,6 +1193,16 @@ enum Step {
     Release,
     /// In these words, or in the lane's own.
     Fail(Option<String>),
+}
+
+impl Step {
+    fn outcome(&self) -> Option<Outcome> {
+        match self {
+            Self::Park => None,
+            Self::HandOff | Self::Release => Some(Outcome::Released),
+            Self::Fail(_) => Some(Outcome::Failed),
+        }
+    }
 }
 
 /// What became of a claim.
@@ -1314,24 +1381,34 @@ impl<'s> Claim<'_, 's> {
             Some(_) => lane.unit(self).await,
             None => lane.run(self).await,
         };
-        match worked {
-            Ok(Ended { acted }) => Ok(Fate::Ended { acted }),
-            Err(halt) => self.halted(lane, halt).await,
+        let (fate, outcome) = match worked {
+            Ok(Ended { acted, state }) => (Fate::Ended { acted }, state.map(Outcome::from)),
+            Err(halt) => self.halted(lane, halt).await?,
+        };
+        if let Some(outcome) = outcome {
+            lane.told(&self.job, outcome);
         }
+        Ok(fate)
     }
 
-    async fn halted<L: Lane>(&mut self, lane: &L, halt: Halt) -> Result<Fate, Error> {
+    async fn halted<L: Lane>(
+        &mut self,
+        lane: &L,
+        halt: Halt,
+    ) -> Result<(Fate, Option<Outcome>), Error> {
+        // The incumbent releases a claim it has lost, and counts it so.
+        const LOST: (Fate, Option<Outcome>) = (Fate::Lost, Some(Outcome::Released));
         let unit = self.unit.as_ref();
         let spent = unit.is_some_and(|unit| unit.attempt >= UNIT_ATTEMPTS);
         let Some((step, fate)) = after(halt, stopping(), spent)? else {
-            return Ok(Fate::Lost);
+            return Ok(LOST);
         };
         let left = self
             .on(async |held: &mut Held<'_, '_>| held.leave(lane, &step).await)
             .await;
         match left {
-            Ok(()) => Ok(fate),
-            Err(Halt::Lost) => Ok(Fate::Lost),
+            Ok(()) => Ok((fate, step.outcome())),
+            Err(Halt::Lost) => Ok(LOST),
             Err(Halt::Error(error)) => Err(error),
             Err(Halt::Pause | Halt::Fail(_)) => Err(Error::State),
         }
@@ -1467,7 +1544,8 @@ async fn hand_back<L: Lane>(lane: &L, plan: &Plan, target: Endpoint<'_>) -> Resu
     let mut tally = Tally::default();
     let give = async |handler: &mut Handler<'_>| plan.give_back(lane, handler).await;
     while let Some(job) = transactions.run(&give).await? {
-        tally.claimed(&job, Fate::Kept);
+        lane.told(&job, Outcome::Released);
+        tally.claimed(&job.id, Fate::Kept);
     }
     Ok(tally.done())
 }
@@ -1500,7 +1578,10 @@ async fn pass<L: Lane>(lane: &L, plan: &Plan, steps: &mut Steps<'_>) -> Result<D
                 let ended = steps
                     .run_settling(plan.target, plan.terminals, true, end)
                     .await;
-                tally.reconciled(&job.id, ended)?;
+                if let Ok(Some(outcome)) = ended {
+                    lane.told(job, outcome);
+                }
+                tally.reconciled(&job.id, ended.map(|outcome| outcome.is_some()))?;
             }
             break;
         };
