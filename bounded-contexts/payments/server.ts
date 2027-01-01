@@ -35,6 +35,8 @@ export {
   createOrderPaymentDeadlineWorkerPorts,
   createPaymentsWalletFundingReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
+/** How long the refunds wait that the payment processor has still to make, for the worker's metric. */
+export { readWaitingRefundAges } from "./features/payments/read-model/waiting-refunds";
 /** Fraud signals for staff, for Platform Operations' `listPaymentFraudSignals` host port. */
 export { listPaymentFraudSignals } from "./features/payments/read-model/fraud-signals";
 export { createPaymentsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";
