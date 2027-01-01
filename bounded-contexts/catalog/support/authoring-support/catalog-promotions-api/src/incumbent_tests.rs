@@ -2,9 +2,10 @@
 //! TypeScript with this crate before the new value goes in. The rules themselves are pinned by the
 //! runner that has them, in `src/promotion/text.rs`.
 
-use crate::{admission::STALE, detach::tests::refusals, reapply::NONE};
+use crate::{admission::STALE, agents::tests::codes, detach::tests::refusals, reapply::NONE};
 
 const ROUTES: &str = include_str!("../../../../features/catalog-items/api/route.ts");
+const ITEM_AGENTS: &str = include_str!("../../../../features/catalog-items/api/mcp.ts");
 const RUNTIME: &str = include_str!("../../../../features/catalog-items/api/runtime.ts");
 macro_rules! observations {
     ($path:literal) => {
@@ -12,6 +13,8 @@ macro_rules! observations {
     };
 }
 const OBSERVED: &str = observations!("api/route.ts");
+const EXCLUSION: &str = observations!("api/promotion/promotion-target-exclusion.ts");
+const IDENTITY: &str = observations!("api/promotion/promotion-target-identity.ts");
 const PREVIEWS: &str = observations!("api/route-modules/promotion-review-routes.ts");
 const JOBS: &str = observations!("api/route-modules/bulk-review-job-routes.ts");
 const SENT: &str = observations!("api/route-modules/route-helpers.ts");
@@ -56,6 +59,18 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.post(\"/:id/detach-promotion-target-references\",",
             "\n  });\n",
             0x59a5_9c37_63e6_d4e0,
+        ),
+        (
+            ITEM_AGENTS,
+            "      \"catalog.detach-promotion-target-reference\": ",
+            "\n      // Publication hints",
+            0x6884_aaa3_9c1e_aa9b,
+        ),
+        (
+            ITEM_AGENTS,
+            "const promotionTargetReference = ",
+            "\nconst publish = ",
+            0xa530_3728_b2bc_bcb0,
         ),
         (
             RUNTIME,
@@ -420,4 +435,9 @@ fn a_caller_reads_the_same_words() {
     for words in refusals() {
         assert!(ROUTES.contains(&format!("\"{words}\"")), "{words}");
     }
+    for code in codes() {
+        let thrown = format!("new Error(\"{code}\")");
+        assert!(EXCLUSION.contains(&thrown), "{code}");
+    }
+    assert!(IDENTITY.contains("const keyText = z.string().min(1).max(2048);"));
 }

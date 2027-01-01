@@ -38,6 +38,11 @@ const SESSION: &str = include_str!(
 const SCOPES: &str = observations!("read-model/queries.ts");
 const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
 const VERSIONS: &str = observations!("api/providers/provider-integration-profile-store.ts");
+const TCGDEX_CLIENT: &str = observations!("api/providers/tcgdex-client.ts");
+const SET_FACTS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/proposal-set-facts.ts");
+const DISCOVERY_TOOLS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/mcp.ts");
 /// What plans a batch of syncs and stores it.
 macro_rules! batches {
     ($path:literal) => {
@@ -549,6 +554,60 @@ fn the_typescript_is_the_one_this_follows() {
             "function aggregateNullableEstimates(",
             "",
             0x2f3c_ba0c_3caf_f396,
+        ),
+        (
+            SET_FACTS,
+            "export type ProposalSetFacts =",
+            "",
+            0x5116_1b28_4d5f_9c24,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "const SET_FACTS_TIMEOUT_MS =",
+            "\nexport async function fetchTcgdexSetObservationPayloads(",
+            0xd4ec_9d31_fa0f_a4f3,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function expansionAbbreviation(",
+            "\n}\n",
+            0xf02b_d78c_ce37_7e38,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function requireTcgdexConnector(",
+            "\n}\n",
+            0x65a3_e4ae_5c83_7aa2,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function tcgdexUrl(",
+            "\n}\n",
+            0xb3bc_eed6_f9df_fb7b,
+        ),
+        (
+            RUNTIME,
+            "    readTcgdexSetFacts: async (",
+            "\n    queryIntegrationOptions:",
+            0xfa59_362a_458a_d36e,
+        ),
+        (
+            RUNTIME,
+            "function assertTcgdexOptionListAllowed(",
+            "\n}\n",
+            0x5e3b_c42d_ea79_84e1,
+        ),
+        (
+            TELLS,
+            "  async function requireCatalogImportProfileVersion(",
+            "\n  }\n",
+            0x8cd5_529e_6416_40b9,
+        ),
+        (
+            DISCOVERY_TOOLS,
+            "  const createScopes: McpToolHandler =",
+            "\n  };\n",
+            0x82b9_9b70_b619_788c,
         ),
     ];
     let moved = pins.into_iter().filter_map(|(source, from, to, pinned)| {
