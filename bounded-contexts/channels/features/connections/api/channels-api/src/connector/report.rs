@@ -58,6 +58,8 @@ const TO: [&str; 7] = [
     "staged-applied",
 ];
 const LONGEST: usize = 512;
+/// A time with more digits than this is JavaScript's to judge.
+const LONGEST_TIME: usize = 64;
 /// `manualSyncIngestContract.configuredBounds.rows`
 const MOST_ROWS: i64 = 1_000_000;
 
@@ -421,6 +423,9 @@ fn complete(outcome: &Value, of: &str) -> Result<i64, Unfit> {
     let rows = outcome.get("parsedRowCount").and_then(whole);
     let rows = rows.filter(|rows| (0..=MOST_ROWS).contains(rows)).fits()?;
     let at = outcome.get("capturedAt").and_then(Value::as_str).fits()?;
+    if at.len() > LONGEST_TIME {
+        return Err(Unfit::Left);
+    }
     let ([_, month, day, hour, minute, second], _, zone) = rfc3339(at).fits()?;
     // The days that every year has. What JavaScript makes of any other time, it says.
     let last = match month {
