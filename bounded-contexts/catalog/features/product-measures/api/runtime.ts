@@ -447,9 +447,8 @@ async function replaceResolvedProductMeasures(
   // The same products as the item's one row, after the rows above so that whatever they refuse is refused first.
   // The measures a product shares with others are stored once; a product named twice keeps its last entry. The
   // row replaces the item's row, after waiting for one that another transaction has not committed, and carries
-  // the time of this write. The fill of the item rows replaces a row only from product rows later than the row,
-  // so never from what it read before this publication. For the same reason a publication without products
-  // empties the item's row and does not remove it; it writes no row for an item that has none.
+  // the time of this write. A publication without products empties the item's row, and writes none for an item
+  // that has none.
   await db.query(
     `WITH emptied AS (
        UPDATE catalog_item_product_measures

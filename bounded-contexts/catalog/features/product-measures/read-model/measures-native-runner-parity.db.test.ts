@@ -32,7 +32,7 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as catalogModule } from "../../../index";
 import { publishProductMeasures, readProductMeasureHistory } from "../api/publication";
-import { compareItemProductMeasuresSql } from "./item-measures-fill";
+import { compareItemProductMeasuresSql } from "./item-measures-compare.test-support";
 
 const name = "catalog_measures_runner_parity";
 const identity = "catalog-product-measures-projection";
@@ -431,19 +431,19 @@ it.skipIf(!config)(
 
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
-        // A small publication (one resolved fact), a large one an earlier release
-        // stored in parts with a completion, the next of that item in one fact
-        // larger than a part could be, a republication of the first item that
-        // drops a product, a part whose completion never arrives (it stays
+        // A small publication (one resolved fact), a large one in one fact larger
+        // than a part could be, the next of that item as an earlier release
+        // stored it, in parts with a completion, so that the rebuilds below end on
+        // those, a republication of the first item that drops a product, a part whose completion never arrives (it stays
         // staged), and facts outside the prefix and of another type.
         await publish("ci_1", [product("ci_1", "o1"), product("ci_1", "o2")]);
         // Long option ids make the publication larger than 64 KiB.
         const option = (i: number) => "o" + String(i).padStart(3, "0") + "-" + "x".repeat(300);
         const many = (unitWeightOunces: number) =>
           Array.from({ length: 195 }, (_, i) => product("ci_2", option(i), { unitWeightOunces }));
+        await publish("ci_2", many(0.08));
         const { parts, completion } = await syntheticPublication(many(0.06) as never, 1, "ci_2", 65);
         for (const { type, data } of [...parts, completion]) await appendTo(stream("ci_2"), type, data as JsonObject);
-        await publish("ci_2", many(0.08));
         await publish("ci_1", [product("ci_1", "o2", { unitWeightOunces: 0.07 })]);
         await appendTo(stream("ci_4"), partRecorded, {
           catalogItemId: "ci_4",
@@ -472,7 +472,7 @@ it.skipIf(!config)(
           ["ci_2", true, true],
         ]);
         const large = a.items.find((r) => r.catalog_item_id === "ci_2")!;
-        expect(JSON.parse(large.measures as string)).toMatchObject([{ unitWeightOunces: 0.08 }]);
+        expect(JSON.parse(large.measures as string)).toMatchObject([{ unitWeightOunces: 0.06 }]);
         expect(Object.keys(JSON.parse(large.products as string))).toHaveLength(195);
         for (const db of [native, inc])
           expect((await db.query(compareItemProductMeasuresSql)).rows).toEqual([
@@ -756,8 +756,7 @@ it.skipIf(!config)(
 
 const RECEIPTS = [
   "empty=applied 0 0",
-  // A resolved fact, three parts and a completion, the next in one fact, a republication, an
-  // unfinished part; one fact outside the prefix and one of another type are
+  // Two resolved facts, three parts and a completion, a republication, an unfinished part; one fact outside the prefix and one of another type are
   // passed over.
   "a=applied 10 8",
   "b-incumbent=1",

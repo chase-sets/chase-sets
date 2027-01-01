@@ -8,6 +8,7 @@ use chase_sets_marketplace_listing_runner::{
 };
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
 
 /// Every member of a photo, in the order it is told.
 pub const MEMBERS: [&str; 12] = [
@@ -65,6 +66,24 @@ pub fn hydrated(stored: &Value) -> Result<Value, Stop> {
         photo.insert(name.into(), value);
     }
     Ok(Value::Object(photo))
+}
+
+/// `readStoredListingPhotos`: the photos of a stored row, or none where there is no list. What is no
+/// photo, or has no pictures of its own, is left out, and so is a picture that is no object.
+pub fn stored(list: &Value) -> Vec<Value> {
+    let list = list.as_array().into_iter().flatten();
+    let list = list.filter(|entry| {
+        entry["photoId"].is_string()
+            && entry["assetSet"]["sourceHash"].is_string()
+            && entry["assetSet"]["variants"].is_array()
+    });
+    let mut photos: Vec<_> = list.filter_map(|photo| hydrated(photo).ok()).collect();
+    for photo in &mut photos {
+        if let Some(pictures) = photo["assetSet"]["variants"].as_array_mut() {
+            pictures.retain(Value::is_object);
+        }
+    }
+    photos
 }
 
 /// `listingPhotoAssetRevision`
@@ -141,13 +160,15 @@ pub fn merged(photos: &[Value], photo: Value) -> Vec<Value> {
         Some(held) => *held = photo,
         None => merged.push(photo),
     }
-    let place = |photo: &Value| photo["sortOrder"].as_f64().unwrap_or_default();
-    let id = |photo: &Value| photo["photoId"].as_str().unwrap_or_default().to_owned();
-    merged.sort_by(|left, right| {
-        let places = place(left).total_cmp(&place(right));
-        places.then_with(|| id(left).cmp(&id(right)))
-    });
+    merged.sort_by(placed);
     merged
+}
+
+/// Which of two photos comes first: by its place, and then by its id.
+pub(crate) fn placed(left: &Value, right: &Value) -> Ordering {
+    let place = |photo: &Value| photo["sortOrder"].as_f64().unwrap_or_default();
+    let places = place(left).total_cmp(&place(right));
+    places.then_with(|| left["photoId"].as_str().cmp(&right["photoId"].as_str()))
 }
 
 /// One picture that was made of a photo.
