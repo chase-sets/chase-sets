@@ -11,7 +11,7 @@ use http::Method;
 use serde_json::Value;
 use std::sync::Arc;
 
-const DETACH: &str = "/api/catalog/items/{id}/detach-promotion-target-references";
+pub(crate) const DETACH: &str = "/api/catalog/items/{id}/detach-promotion-target-references";
 const PREVIEW: &str = "/api/catalog/source-observations/bulk-promote/preview";
 /// What leaves a promotion to the workers. The host answers it only where `is_open` says so.
 pub const ADMITTED: &str = "/api/catalog/source-observations/bulk-promote/jobs";

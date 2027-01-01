@@ -1,13 +1,14 @@
 //! `POST /items/{id}/detach-promotion-target-references`: an operator takes keys from an item, so
-//! that another one can have them. `features/catalog-items/api/route.ts`.
+//! that another one can have them. `features/catalog-items/api/route.ts`. Agents ask for the same by a tool.
 
-use crate::store::Catalog;
+use crate::store::{Catalog, Fault};
 use chase_sets_api_mounts::Body;
 use chase_sets_catalog_api::{
     Refused,
     requests::{Stop, any, id},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
+    Refusal,
     detach::{Kept, detach},
     keys::Key,
 };
@@ -20,8 +21,43 @@ const NO_KEY: &str =
     "A reference needs a level of item or product, a provider key and an external key.";
 
 pub struct Asked {
-    item: String,
-    keys: Vec<Key>,
+    pub item: String,
+    pub keys: Vec<Key>,
+}
+
+/// Why nothing was taken.
+#[derive(Debug)]
+pub enum Undone {
+    Kept(Kept),
+    /// What is stored allows no decision.
+    Unread(Refusal),
+    Stopped(Stop),
+}
+
+impl From<Fault> for Undone {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::Refused(refusal) => Self::Unread(refusal),
+            fault => Self::Stopped(fault.into()),
+        }
+    }
+}
+
+impl From<Stop> for Undone {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// What the route tells.
+impl From<Undone> for Stop {
+    fn from(undone: Undone) -> Self {
+        match undone {
+            Undone::Kept(kept) => told(kept).into(),
+            Undone::Unread(refusal) => Fault::Refused(refusal).into(),
+            Undone::Stopped(stop) => stop,
+        }
+    }
 }
 
 impl Asked {
@@ -66,11 +102,11 @@ pub async fn carry_out(
     db: &Pool,
     context: &Context,
     Asked { item, keys }: &Asked,
-) -> Result<(Value, Vec<Stored>), Stop> {
+) -> Result<(Value, Vec<Stored>), Undone> {
     let mut catalog = Catalog::open(db).await?;
     let operation = catalog.operation().await?;
     let taken = detach(&mut catalog, item, keys, &operation).await?;
-    let taken = taken.map_err(told)?;
+    let taken = taken.map_err(Undone::Kept)?;
     let stored = match taken.writes.as_slice() {
         [] => Vec::new(),
         writes => catalog.write(context, writes).await?,
