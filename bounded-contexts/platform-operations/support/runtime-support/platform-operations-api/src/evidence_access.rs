@@ -2,7 +2,6 @@
 //! `evidence-access-policy.ts` and `evidence-access-audit.ts` of `support-requests`.
 
 use crate::{
-    NAME,
     participants::is_id,
     saying::{MOST, Maker, event},
     steps,
@@ -197,8 +196,7 @@ pub async fn record(
         events: &[event(ATTEMPTED, attempt)],
     };
     let stored = append(&mut session, appending).await;
-    maker.commits.record(NAME, &stored.map_err(|_| UNKNOWN)?);
-    Ok(())
+    stored.map(drop).map_err(|_| UNKNOWN.into())
 }
 
 /// `parseEvidenceAccessAttempt` of what is recorded. None for a caller nobody could be recorded as.

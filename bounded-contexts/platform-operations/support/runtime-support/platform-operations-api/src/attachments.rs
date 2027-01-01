@@ -13,7 +13,7 @@ use crate::{
     steps::{EVIDENCE, OPENED},
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Bytes, Call, File, Granted, Hosted,
+    Answer, Body, Bytes, Call, Caller, Commits, File, Granted, Hosted,
     form::{Entry, Form},
     text_of,
 };
@@ -249,14 +249,14 @@ pub async fn show(
         return Err(NO_CASE.into());
     }
     let caller = call.caller.as_ref().ok_or(NOBODY)?;
-    let bucket = files.bucket.as_ref().ok_or(Stop::Elsewhere)?;
     changes_only_databases();
+    let bucket = files.bucket.as_ref().ok_or(Stop::Elsewhere)?;
     let who = Who {
         caller,
         membership,
         granted,
     };
-    let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+    let maker = quiet(caller);
     let action = Action::Download;
     let (decision, events) = access::decided(db, action, who, id).await?;
     if decision.refused().is_none() {
@@ -305,8 +305,6 @@ pub async fn upload(
         params,
         headers,
         body,
-        trace,
-        commits,
         ..
     } = call;
     let id = params.get("id");
@@ -314,14 +312,14 @@ pub async fn upload(
         return Err(NO_CASE.into());
     }
     let caller = caller.as_ref().ok_or(NOBODY)?;
-    let (pictures, bucket) = files.taking().await?;
     changes_only_databases();
+    let (pictures, bucket) = files.taking().await?;
     let who = Who {
         caller,
         membership,
         granted,
     };
-    let maker = Maker::new(caller, trace, commits);
+    let maker = quiet(caller);
     let action = Action::Upload;
     let (decision, _) = access::decided(db, action, who, id).await?;
     let taken = match decision.refused() {
@@ -341,6 +339,11 @@ pub async fn upload(
         StatusCode::CREATED,
         storing.store(&drawn).await?,
     ))
+}
+
+/// What is stored of photos names no trace, and no answer tells of it.
+pub fn quiet(caller: &Caller) -> Maker {
+    Maker::new(caller, None, Commits::default())
 }
 
 pub fn owner(maker: &Maker, case: &str, operation: &str) -> Owner {

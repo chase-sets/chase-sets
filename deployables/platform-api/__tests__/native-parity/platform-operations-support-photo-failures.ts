@@ -108,8 +108,8 @@ export async function untaken(bench: Bench) {
     const again = what === "first photos" ? 0 : 1;
     for (const [name, answer, events, later, more] of [
       ["the bucket refuses", false, 5, 503, again],
-      // Nobody puts it again before somebody looked.
-      ["that do not get to the bucket", "never", 3, 503, again],
+      // First photos are not put again while nobody knows what became of them.
+      ["that do not get to the bucket", "never", 3, again ? 201 : 503, again ? 7 : 0],
       ["the bucket takes and says nothing of", "lost", 3, again ? 201 : 503, again ? 5 : 0],
     ] as const) {
       const [, ask] = await make(bench, two);
@@ -176,7 +176,7 @@ export async function broken(bench: Bench) {
         }
         // The other side did all of it.
         apart.push(await caseOf(bench, one));
-        const isStuck = kind === admitted;
+        const isStuck = first === bound && kind === admitted;
         for (const door of doors) await compare.alone(`${name}, ${door}`, "native", ask, door, isStuck ? 503 : 201);
         await align(bench);
       }

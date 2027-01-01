@@ -205,7 +205,7 @@ export async function grants(bench: Bench) {
     capability_key: anyCase,
     assignment_id: id("acap", 1),
     version: 3,
-    status: "active",
+    status: "granted",
   };
   const given = async (change?: Line) => {
     for (const side of sides) {
@@ -296,7 +296,7 @@ export async function kept(bench: Bench) {
       ["for somebody else", one, photos[0]!.attachmentId, "recovery"],
       ["for staff", one, photos[0]!.attachmentId, operator],
       ["of another case", other, photos[0]!.attachmentId, "owner"],
-      ["with another name", one, photos[0]!.attachmentId.toLowerCase(), "owner"],
+      ["with another name", one, photos[0]!.attachmentId.toUpperCase(), "owner"],
       ["with the name of its upload", one, name, "owner"],
       ["with all that it is named by", one, encodeURIComponent(photos[0]!.reference), "owner"],
       ["with a path", one, `..%2F${photos[0]!.attachmentId}`, "owner"],
@@ -326,7 +326,7 @@ export async function kept(bench: Bench) {
 }
 
 const fixtures = new URL(
-  "../../../../bounded-contexts/platform-operations/features/support-requests/api/__fixtures__/",
+  "../../../../bounded-contexts/platform-operations/features/support-requests/api/__fixtures__/evidence/",
   import.meta.url,
 );
 /** What is wrong with a form, whichever of the two routes it comes to. `isDrawn` is of what only a drawing tells. */

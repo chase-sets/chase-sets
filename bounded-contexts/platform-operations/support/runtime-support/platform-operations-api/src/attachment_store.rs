@@ -5,7 +5,6 @@
 //! is found and deleted later.
 
 use crate::{
-    NAME,
     attachments::{FAILED, NOT_NOW, OTHER_UPLOAD, Told},
     saying::{MOST, Maker, event},
 };
@@ -84,8 +83,7 @@ impl Storing<'_> {
             };
             let mut session = self.db.session().await.map_err(|_| FAILED)?;
             match append(&mut session, appending).await {
-                Ok(stored) => {
-                    self.maker.commits.record(NAME, &stored);
+                Ok(_) => {
                     loaded.operation = next;
                     loaded.version += 1;
                     return Ok(());

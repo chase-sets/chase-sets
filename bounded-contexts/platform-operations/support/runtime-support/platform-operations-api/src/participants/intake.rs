@@ -4,10 +4,9 @@
 
 use super::{Halt, NO_ATTEMPT, Refusal, is_word, opening};
 use crate::{
-    NAME,
     attachment_store::Storing,
     attachments::{
-        self, FAILED, Files, NOT_NOW, Sent, Stop, Told, deferred, drawn, named_upload, owner,
+        self, FAILED, Files, NOT_NOW, Sent, Stop, Told, deferred, drawn, named_upload, owner, quiet,
     },
     evidence_access::NO_CASE,
     flows,
@@ -60,10 +59,10 @@ fn asked(form: &Form<'_>) -> Result<opening::Wish, Halt> {
 /// Takes the photos of somebody who is about to open a case.
 pub async fn take(db: &Pool, files: &Files, call: Call) -> Result<Answer, Stop> {
     let caller = call.signed_in().map_err(|_| FAILED)?;
-    let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+    changes_only_databases();
+    let maker = quiet(caller);
     let attempt = call.params.get("attemptId").to_owned();
     let (pictures, bucket) = files.taking().await?;
-    changes_only_databases();
     let operation = named_upload(&call.headers)?;
     let sent = Sent::read(&call.headers, call.body).await?;
     let form = sent.form()?;
@@ -134,8 +133,7 @@ async fn bind(
             events: &[event(BOUND, json!({ "binding": binding }))],
         };
         match append(&mut session, appending).await {
-            Ok(stored) => maker.commits.record(NAME, &stored),
-            Err(StoreError::Conflict) => {}
+            Ok(_) | Err(StoreError::Conflict) => {}
             Err(_) => return Err(FAILED),
         }
     }

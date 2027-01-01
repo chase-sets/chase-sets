@@ -143,6 +143,8 @@ Three kinds of streams are written besides those of the cases:
    its crate decides which comes next.
 3. `support.participant-intake-{id}-{upload}`: what an upload for a case that is not opened yet was for.
 
+As in the TypeScript, these events name no trace, and no answer about photos names them in its commit headers.
+
 ## What it refuses and what it keeps
 
 1. A page of reports, alerts, feedback or support requests has 1 to 250 rows, 50 unless asked. One of
