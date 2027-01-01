@@ -89,6 +89,7 @@ mod support_holds;
 mod wallet;
 mod webhook;
 
+pub use policies::GOVERNED as POLICIES;
 pub use routes::{ASKING_STRIPE, CONTEXT, SESSIONS, WEBHOOK};
 
 use chase_sets_api_mounts::{Answer, Failed};

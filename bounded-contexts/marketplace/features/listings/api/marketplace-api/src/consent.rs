@@ -5,12 +5,13 @@ use crate::{NAME, changes::sent};
 use chase_sets_api_mounts::{Acting, Answer, Body, Caller, Failed};
 use chase_sets_event_store::{Pool, now};
 use chase_sets_policy_documents::{
-    Definition, Maker, SOURCE,
+    Definition, Maker, SOURCE, Stop,
     consent::{self, Asked, Authority, Unforced},
+    governed::Governed,
 };
 use chase_sets_projection_runner::time::{self, Parsed};
 use http::StatusCode;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// `OFFER_PAYMENT_CONSENT_POLICY_KEY`
 pub const KEY: &str = "marketplace.offer-payment-consent";
@@ -31,6 +32,24 @@ pub const POLICY: Definition = Definition {
     schema: "{ approvedConsentVersion: null or an offer-automatic-charge-v<N> version }",
     source: SOURCE,
 };
+
+/// As an operator sets it at the policy console, which puts no version in force.
+pub const GOVERNED: Governed = Governed {
+    key: KEY,
+    source: SOURCE,
+    decode: |value| {
+        let fields = value.as_object().filter(|fields| fields.len() == 1);
+        let version = fields.and_then(|fields| fields.get("approvedConsentVersion"));
+        let is_one =
+            |version: &&Value| version.is_null() || version.as_str().is_some_and(is_version);
+        let version = version
+            .filter(is_one)
+            .ok_or_else(|| Stop::refused(NO_CONSENT))?;
+        Ok(json!({ "approvedConsentVersion": version }))
+    },
+};
+const NO_CONSENT: &str =
+    "Expected an Offer payment consent policy with one approvedConsentVersion field.";
 
 /// The version a buyer can agree to, by what the authority says.
 pub fn published(authority: &Authority) -> Option<&'static str> {
@@ -166,7 +185,6 @@ fn approved(value: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn whole() -> Value {
         json!({ "documentId": "pol_1.a-b", "version": PUBLISHED, "contentFingerprint": FINGERPRINT })
@@ -220,6 +238,30 @@ mod tests {
             assert_eq!(why(&body, None), Some("invalid_activation_input"), "{body}");
         }
         assert_eq!(why(&Value::Null, None), Some("invalid_activation_input"));
+    }
+
+    #[test]
+    fn the_console_takes_any_version_or_none() {
+        let judged = GOVERNED.decode;
+        for version in [
+            Value::Null,
+            PUBLISHED.into(),
+            "offer-automatic-charge-v27".into(),
+        ] {
+            let value = json!({ "approvedConsentVersion": version });
+            assert_eq!(judged(&value), Ok(value));
+        }
+        for other in [
+            json!({}),
+            json!([]),
+            Value::Null,
+            json!({ "approvedConsentVersion": "v1" }),
+            json!({ "approvedConsentVersion": 1 }),
+            json!({ "approvedConsentVersion": null, "note": 1 }),
+            json!({ "version": null }),
+        ] {
+            assert_eq!(judged(&other), Err(Stop::refused(NO_CONSENT)), "{other}");
+        }
     }
 
     #[test]

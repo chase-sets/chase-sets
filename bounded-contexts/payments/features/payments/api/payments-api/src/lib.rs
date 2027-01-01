@@ -29,6 +29,7 @@ mod setups;
 mod waiting;
 mod webhook;
 
+pub use availability::GOVERNED as POLICIES;
 pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, SETUPS, WEBHOOK};
 
 use chase_sets_api_mounts::{Failed, rows};

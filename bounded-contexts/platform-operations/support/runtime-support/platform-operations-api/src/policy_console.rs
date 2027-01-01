@@ -1,15 +1,20 @@
-//! What the policy console tells of every policy that is registered with it, whichever context owns it:
-//! `features/policy-console/api/policy-console-route.ts` with `platform-policy/queries.ts`. A value is told as it
-//! is stored, so none of the policies' own rules is needed here. It has a name of its own in the host, because
-//! it reads the databases of ten contexts.
+//! What the policy console tells of every policy that is registered with it, whichever context owns it, and how it
+//! sets one: `features/policy-console/api/policy-console-route.ts` with `platform-policy/queries.ts`. A value is told
+//! as it is stored, so none of the policies' own rules is needed for that. To set one takes them, and each context
+//! hands over its own. The console has a name of its own in the host, because it works on the databases of ten
+//! contexts.
 
 use crate::{NAME as PLATFORM_OPERATIONS, routes::PROJECTIONS};
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Mount, Refusals, Rule, Waits,
+    Access, Answer, Answering, Answers, Call, Failed, Hosted, Mount, Refusals, Rule, Waits, coerce,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, now};
-use chase_sets_policy_documents::reads::history;
+use chase_sets_policy_documents::{
+    Definition, Maker,
+    governed::{self, Governed},
+    reads::history,
+};
 use http::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 use std::{
@@ -23,6 +28,7 @@ pub const NAME: &str = "policy-console";
 const ALL: &str = "/api/platform/policy-console";
 const ONE: &str = "/api/platform/policy-console/{policyKey}";
 const DOCUMENT: &str = "/api/platform/policy-console/{policyKey}/documents/{documentId}";
+const REVISIONS: &str = "/api/platform/policy-console/{policyKey}/revisions";
 
 pub(crate) const NO_POLICY: &str = "Policy not found.";
 pub(crate) const NO_DOCUMENT: &str = "Policy document not found.";
@@ -50,21 +56,25 @@ const ONE_DOCUMENT: &str = "SELECT document_id, policy_key, context_name, schema
         effective_from, effective_until, created_at, updated_at \
     FROM platform_policy_documents WHERE document_id = $1";
 
-const fn read(path: &'static str) -> Rule {
+const fn rule(method: Method, path: &'static str, permission: &'static str, waits: Waits) -> Rule {
     Rule {
-        method: Method::GET,
+        method,
         path,
-        access: Access::Permission("platform-policy.view"),
+        access: Access::Permission(permission),
         refusals: Refusals {
             signed_out: Some("Authentication required."),
             forbidden: Some("Forbidden."),
         },
-        waits: Waits::All,
+        waits,
     }
 }
 
+const fn read(path: &'static str) -> Rule {
+    rule(Method::GET, path, "platform-policy.view", Waits::All)
+}
+
 /// The contexts whose policies are told, in the order they are.
-pub(crate) const OWNERS: &[&str] = &[
+pub const OWNERS: &[&str] = &[
     PLATFORM_OPERATIONS,
     "payments",
     "identity",
@@ -77,32 +87,45 @@ pub(crate) const OWNERS: &[&str] = &[
     "ordering",
 ];
 
-pub static CONTEXT: Context = Context {
-    mount: &Mount {
-        name: NAME,
-        rules: &[read(ALL), read(ONE), read(DOCUMENT)],
-        relayed: &[],
-        projections: PROJECTIONS,
-    },
-    reads: OWNERS,
-    settings: &[],
-    answers: |hosted| {
-        let owners = OWNERS.iter().map(|name| (*name, hosted.database(name)));
-        Arc::new(Console(owners.collect()))
-    },
+pub static MOUNT: Mount = Mount {
+    name: NAME,
+    rules: &[
+        read(ALL),
+        read(ONE),
+        read(DOCUMENT),
+        rule(
+            Method::POST,
+            REVISIONS,
+            "platform-policy.manage",
+            Waits::None,
+        ),
+    ],
+    relayed: &[],
+    projections: PROJECTIONS,
 };
 
+/// The handlers, with the policies of every context whose values can be judged here. This crate knows the rules of
+/// its own ones alone, so the host names them all.
+pub fn answers(hosted: &Hosted, governed: &[&'static [Governed]]) -> Arc<dyn Answers> {
+    let owners = OWNERS.iter().map(|name| (*name, hosted.database(name)));
+    let governed = governed.iter().flat_map(|one| one.iter());
+    Arc::new(Console {
+        databases: owners.collect(),
+        governed: governed.map(|policy| (policy.key, policy)).collect(),
+    })
+}
+
 /// A policy as its context declares it.
-pub(crate) struct Policy {
+pub struct Policy {
     pub key: &'static str,
     pub context: &'static str,
     schema: &'static str,
     /// What holds while no document does.
-    launch: &'static Value,
+    pub launch: &'static Value,
 }
 
 /// `policies.json`, which the TypeScript's own definitions are written to.
-pub(crate) static POLICIES: LazyLock<Vec<Policy>> = LazyLock::new(|| {
+pub static POLICIES: LazyLock<Vec<Policy>> = LazyLock::new(|| {
     let list = include_str!("policies.json");
     let list: Value = serde_json::from_str(list).expect("the policies are JSON");
     let list: &'static Value = Box::leak(Box::new(list));
@@ -123,7 +146,11 @@ fn policy(key: &str) -> Option<&'static Policy> {
     POLICIES.iter().find(|policy| policy.key == key)
 }
 
-struct Console(HashMap<&'static str, Pool>);
+struct Console {
+    databases: HashMap<&'static str, Pool>,
+    /// By the key of each.
+    governed: HashMap<&'static str, &'static Governed>,
+}
 
 impl Answers for Console {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
@@ -136,6 +163,7 @@ impl Answers for Console {
             };
             match rule.path {
                 ONE => self.one(policy).await,
+                REVISIONS => self.revise(policy, call).await,
                 _ => self.document(policy, call.params.get("documentId")).await,
             }
         })
@@ -154,7 +182,7 @@ fn take(row: &mut Row, column: &str) -> Value {
 
 impl Console {
     fn database(&self, context: &str) -> Result<&Pool, Failed> {
-        let database = self.0.get(context);
+        let database = self.databases.get(context);
         database.ok_or_else(|| Failed("a policy has no database".into()))
     }
 
@@ -219,6 +247,46 @@ impl Console {
         };
         document.insert("history".into(), history(db, id).await?.into());
         Ok(Answer::ok(document.into()))
+    }
+
+    /// Sets a policy now or from later on. The TypeScript API sets one whose values cannot be judged here, and
+    /// answers what this host cannot read or no database can store.
+    async fn revise(&self, policy: &Policy, call: Call) -> Result<Answer, Failed> {
+        let Some(governed) = self.governed.get(policy.key) else {
+            return Ok(Answer::relayed());
+        };
+        let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let bytes = match call.body.read().await {
+            Ok(bytes) => bytes,
+            Err(refusal) => return Ok(refusal),
+        };
+        let body = coerce::parse(&bytes).filter(|body| !body.is_null() && !has_nul(body));
+        let Some(body) = body else {
+            return Ok(Answer::relayed());
+        };
+        let definition = Definition {
+            context: policy.context,
+            key: policy.key,
+            schema: policy.schema,
+            source: governed.source,
+        };
+        let db = self.database(policy.context)?;
+        match governed::set(db, definition, governed.decode, &body, &maker).await {
+            Ok(told) => Ok(Answer::new(StatusCode::CREATED, told)),
+            Err(stop) => stop.answer(),
+        }
+    }
+}
+
+/// Whether a text or a name in it has the one character that PostgreSQL stores nowhere.
+fn has_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(has_nul),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, value)| name.contains('\0') || has_nul(value)),
+        _ => false,
     }
 }
 
@@ -303,6 +371,18 @@ mod tests {
         let told = overview(policy, Vec::new(), now);
         assert_eq!(told["current"]["source"], "fallback");
         assert_eq!(&told["current"]["value"], policy.launch);
+    }
+
+    #[test]
+    fn what_no_database_stores_is_found_wherever_it_is() {
+        for (text, has) in [
+            (r#"{"value":{"a":["b",{"c":"d"}]},"e":1}"#, false),
+            (r#"{"value":{"a":["b",{"c":"d\u0000"}]}}"#, true),
+            (r#"{"value":{"a\u0000":1}}"#, true),
+            (r#""\\u0000""#, false),
+        ] {
+            assert_eq!(has_nul(&serde_json::from_str(text).unwrap()), has, "{text}");
+        }
     }
 
     #[test]

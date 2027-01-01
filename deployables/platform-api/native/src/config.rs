@@ -929,7 +929,7 @@ mod tests {
 
     #[test]
     fn the_policy_console_needs_the_database_of_every_context_with_policies() {
-        let owners = chase_sets_platform_operations_api::policy_console::CONTEXT.reads;
+        let owners = crate::policy_console::CONTEXT.reads;
         let config = |without: Option<&str>| {
             let asked = |setting: &str| {
                 let own = |context: &&str| database_setting(context) == setting;

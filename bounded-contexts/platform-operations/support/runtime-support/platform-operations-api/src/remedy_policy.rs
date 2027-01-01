@@ -4,7 +4,7 @@
 use crate::saying::{Stop, UNREADABLE};
 use chase_sets_api_mounts::{coerce, rows};
 use chase_sets_event_store::Pool;
-use chase_sets_policy_documents::reads;
+use chase_sets_policy_documents::{Stop as Told, body::NO_TEXT, reads};
 use chase_sets_projection_runner::js;
 use chase_sets_support_request_page_runner::deadlines::{cents, signed_cents};
 use serde_json::{Map, Value, json};
@@ -277,6 +277,49 @@ pub fn decode(value: &Value, version: String) -> Result<Policy, Stop> {
     })
 }
 
+/// A value as the TypeScript writes it down once it has read it, for the policy console.
+pub fn judged(stored: &Value) -> Result<Value, Told> {
+    let policy = decode(stored, String::new()).map_err(|stop| match stop {
+        Stop::Refused(UNREADABLE) => Told::refused(NO_TEXT),
+        Stop::Refused(words) => Told::refused(words),
+        Stop::Told(words) => Told::Refused(words),
+        // `decode` stops for nothing else.
+        _ => Told::Failed(rows::unread()),
+    })?;
+    let of_each = |one: &dyn Fn(Authority) -> Value| {
+        let each = Authority::ALL.map(|authority| (authority.name().to_owned(), one(authority)));
+        Value::Object(each.into_iter().collect())
+    };
+    let most = &stored["maximumAmountByCapability"];
+    Ok(json!({
+        "eligibleReasonCodes": policy.reasons,
+        "maximumAmountByCapability": of_each(&|one| written(&most[one.name()])),
+        "maximumPercentageByCapability": of_each(&|one| policy.percent[one as usize].into()),
+        "splitFundingAllowed": policy.may_split,
+        "returnRequiredAtOrAboveAmount": written(&stored["returnRequiredAtOrAboveAmount"]),
+        "allowableRefundTriggers": policy.triggers,
+        "dualControlAtOrAboveAmount": written(&stored["dualControlAtOrAboveAmount"]),
+        "splitFundingRequiresDualControl": policy.split_needs_two,
+        "reservationExpiryHours": policy.hours,
+        "returnExceptionReasonCodes": policy.exceptions,
+        "escalationReasonCodes": policy.escalations,
+    }))
+}
+
+/// `Number(amount).toFixed(2)` of an amount that `bound` has read.
+fn written(amount: &Value) -> Value {
+    let text = coerce::text(Some(amount)).unwrap_or_default();
+    let number: f64 = js::trim(&text).parse().unwrap_or(f64::NAN);
+    // Above that JavaScript writes the number as it does everywhere else.
+    if number < 1e21 {
+        js::to_fixed_2(number).into()
+    } else if number.is_finite() {
+        js::stringify(&json!(number)).into()
+    } else {
+        "Infinity".into()
+    }
+}
+
 /// `resolvePlatformRemedyPolicy`: what holds at a time.
 pub async fn in_force(db: &Pool, at: &str) -> Result<Policy, Stop> {
     let Some(document) = reads::document_at(db, KEY, at).await? else {
@@ -379,6 +422,35 @@ mod tests {
         // Nothing can be compared with an amount above all there are.
         let refused = policy.allows(Authority::Approve, "1", "1");
         assert_eq!(refused, Err(Stop::Refused(NO_SIGNED_AMOUNT)));
+    }
+
+    #[test]
+    fn a_policy_is_written_down_as_javascript_has_read_it() {
+        assert_eq!(judged(&launch()), Ok(launch()));
+        let mut stored = launch();
+        stored["note"] = json!(1);
+        stored["eligibleReasonCodes"] = json!([" a ", 7, "a"]);
+        stored["maximumAmountByCapability"] =
+            json!({ "approveElevated": 1e3, "approve": " 7.5 ", "propose": "99999999999" });
+        stored["maximumPercentageByCapability"]["approve"] = json!("12.5");
+        stored["returnRequiredAtOrAboveAmount"] = json!("1000000000000000000000");
+        stored["reservationExpiryHours"] = json!("0x10");
+        stored["splitFundingAllowed"] = json!(1);
+        let written = js::stringify(&judged(&stored).unwrap());
+        for part in [
+            r#"{"eligibleReasonCodes":["a","7"],"maximumAmountByCapability":{"propose":"99999999999.00","approve":"7.50","approveElevated":"1000.00"},"#,
+            r#""maximumPercentageByCapability":{"propose":100,"approve":12.5,"approveElevated":100},"splitFundingAllowed":false,"#,
+            r#""returnRequiredAtOrAboveAmount":"1e+21","#,
+            r#""reservationExpiryHours":16,"#,
+        ] {
+            assert!(written.contains(part), "{part}");
+        }
+        assert!(!written.contains("note"));
+        stored["escalationReasonCodes"] = json!([{ "toString": 1 }]);
+        assert_eq!(judged(&stored), Err(Told::refused(NO_TEXT)));
+        stored["escalationReasonCodes"] = json!([]);
+        let least = "Escalation reason codes must contain at least one value.";
+        assert_eq!(judged(&stored), Err(Told::refused(least)));
     }
 
     #[test]

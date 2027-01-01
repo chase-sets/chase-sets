@@ -1784,6 +1784,7 @@ dependencies = [
  "chase-sets-payments-api",
  "chase-sets-platform-control-api",
  "chase-sets-platform-operations-api",
+ "chase-sets-policy-documents",
  "chase-sets-pricing-api",
  "chase-sets-projection-runner",
  "chase-sets-public-presence-api",

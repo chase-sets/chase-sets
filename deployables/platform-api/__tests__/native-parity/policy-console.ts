@@ -6,33 +6,34 @@ import type { Answer } from "./compare";
 import { sides, type Side } from "./databases";
 import { after, applied } from "./freshness";
 import { expected, unread } from "./payments-reads";
-import { launchHours, noted } from "./platform-operations-fixtures";
+import { noted } from "./platform-operations-fixtures";
 import { owners } from "./policy-console-subject";
 import { ago, day } from "./times";
 
-type Row = Readonly<Record<string, unknown>>;
-type Policy = Readonly<{ policyKey: string; contextName: PlatformApiContextName; defaultValue: unknown }>;
+export type Row = Readonly<Record<string, unknown>>;
+export type Policy = Readonly<{ policyKey: string; contextName: PlatformApiContextName; defaultValue: unknown }>;
 type Listed = Readonly<{ items: readonly Row[] }>;
-type Overview = Readonly<{ current: Row; upcoming: readonly Row[] }>;
+export type Overview = Readonly<{ current: Row; upcoming: readonly Row[] }>;
 
-const operator: CallerName = "platform admin";
+export const operator: CallerName = "platform admin";
 const own = "platform-operations";
 const contexts = [own, ...owners] as const;
-const all = "/policy-console";
+export const all = "/policy-console";
 const [documents, history] = ["platform_policy_documents", "platform_policy_document_history"] as const;
-const one = (key: string) => `${all}/${key}`;
-const documentOf = (key: string, documentId: string) => `${one(key)}/documents/${documentId}`;
+export const one = (key: string) => `${all}/${key}`;
+export const documentOf = (key: string, documentId: string) => `${one(key)}/documents/${documentId}`;
 
 const list =
   "../../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api/src/policies.json";
-const known = async () => JSON.parse(await readFile(new URL(list, import.meta.url), "utf8")) as readonly Policy[];
+export const known = async () =>
+  JSON.parse(await readFile(new URL(list, import.meta.url), "utf8")) as readonly Policy[];
 
 const run = async ({ databases }: Bench, context: PlatformApiContextName, sql: string) => {
   for (const side of sides) await databases.on(side, context).query(sql);
 };
 
 /** Nobody has set any policy. */
-async function forget(bench: Bench) {
+export async function forget(bench: Bench) {
   for (const context of contexts)
     for (const table of [history, documents]) await run(bench, context, `DELETE FROM ${table}`);
 }
@@ -178,7 +179,6 @@ export async function stored(bench: Bench) {
     ["no such policy", one("parity.none")],
     ["a policy by another case", one(last.policyKey.toUpperCase())],
     ["a policy with a space", one(`%20${last.policyKey}`)],
-    ["a policy nobody can name", one("a%00")],
     ["a policy that is not in the console", one(`${own}.parity`)],
     ["a document of no such policy", documentOf("parity.none", `current:${last.policyKey}`)],
     ["a document of another policy", documentOf(last.policyKey, `current:${first.policyKey}`)],
@@ -187,25 +187,23 @@ export async function stored(bench: Bench) {
     ["a document of a policy that is not in the console", documentOf(last.policyKey, "strange")],
   ] as const)
     await compare.same(name, 404, at(path, operator));
+  // The native host leaves a path with a zero to the TypeScript API.
+  await compare.same("a policy nobody can name", 404, at(one("a%00"), operator), { relayed: true });
   await unread(bench, "a document nobody can name", at(documentOf(last.policyKey, "a%00"), operator), 500);
 }
 
-/** What the TypeScript API sets, by a route the native host relays to it. */
+/** What the TypeScript API sets, whose rules the native host does not have. */
 export async function revised(bench: Bench) {
   const { compare, at } = bench;
   await forget(bench);
   const policies = await known();
-  const [deadlines, bounds] = ["platform-operations.support-deadlines", "settlement.payout-bounds"] as const;
-  for (const [key, value] of [
-    [deadlines, launchHours],
-    [bounds, policies.find(({ policyKey }) => policyKey === bounds)!.defaultValue],
-  ] as const) {
-    const { contextName } = policies.find(({ policyKey }) => policyKey === key)!;
+  for (const key of ["pricing.price-signal", "discovery.query-vocabulary"]) {
+    const { contextName, defaultValue: value } = policies.find(({ policyKey }) => policyKey === key)!;
     const set = async (when: string, body: Row, revisions: number, upcoming: number) => {
       const title = `${key} ${when}`;
       const ask = at(`${one(key)}/revisions`, operator, { method: "POST", body: { value, ...body } });
-      const made = await compare.same(title, 201, ask);
-      await (contextName === own ? bench.sync() : bench.sync(contextName));
+      const made = await compare.same(title, 201, ask, { relayed: true });
+      await bench.sync(contextName);
       const { native } = await compare.same(`${title}, as it is told`, 200, at(one(key), operator));
       expected(bench, title, native, () => native.json<Overview>().upcoming.length, upcoming);
       const path = (side: Side) => documentOf(key, String(made[side].json<Row>().id));

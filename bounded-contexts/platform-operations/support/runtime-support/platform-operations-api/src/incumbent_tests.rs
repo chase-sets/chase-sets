@@ -1483,7 +1483,7 @@ fn every_read_is_here_or_left_on_purpose() {
     }
     assert_eq!(mounted, PARTS.map(|(_, _, name, _)| name));
     offered.sort_unstable();
-    let console = policy_console::CONTEXT.mount.rules;
+    let console = policy_console::MOUNT.rules;
     let rules = CONTEXT.mount.rules.iter().chain(console);
     let here = rules.filter(|rule| rule.method == Method::GET);
     let here = here.map(|rule| rule.path);
