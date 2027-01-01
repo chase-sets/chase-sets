@@ -369,7 +369,7 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
     },
   );
 
-  it("resolves the shipped corpus to an empty ordered set without reading any authority stream", async () => {
+  it("resolves the published texts to no requirements before activation without writing authority events", async () => {
     await insertCurrentState({
       subjectType: "user",
       subjectId: "usr_holder",

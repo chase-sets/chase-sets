@@ -105,9 +105,7 @@ describe("Consent publication state", () => {
   it("compiles exactly seven policies and makes only the four consent policies eligible", () => {
     const records = readPublicationRecords(sources);
 
-    expect(records.map(({ policyKey, consentActivatable }) => [policyKey, consentActivatable])).toEqual(
-      [...expected],
-    );
+    expect(records.map(({ policyKey, consentActivatable }) => [policyKey, consentActivatable])).toEqual([...expected]);
     expect(collectPublicationStateViolations(records)).toEqual([]);
   });
 
@@ -137,7 +135,12 @@ describe("Consent publication state", () => {
     ).toEqual(["synthetic-eighth-policy: unexpected publication record"]);
     expect(
       violationsWith((draft) =>
-        replaceIn(draft, "agent-connector-terms-publication.ts", "consentActivatable: false", "consentActivatable: true"),
+        replaceIn(
+          draft,
+          "agent-connector-terms-publication.ts",
+          "consentActivatable: false",
+          "consentActivatable: true",
+        ),
       ),
     ).toEqual(["agent-connector-terms: consentActivatable must be the literal false"]);
     expect(

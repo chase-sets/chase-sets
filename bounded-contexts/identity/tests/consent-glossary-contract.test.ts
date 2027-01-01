@@ -88,13 +88,13 @@ describe("Consent glossary contract", () => {
     expect(bundle).not.toMatch(/is owned by a separate slice and is not part of this capability/);
   });
 
-  it("keeps the race-elimination sweep and the registration affirmation surface unshipped", () => {
+  it("distinguishes the shipped registration form from the unshipped race-elimination sweep", () => {
     expect(authority).toContain(
       "The elimination sweep for consent-activation races is owned elsewhere and does not exist yet.",
     );
-    expect(bundle).toContain(
-      "The registration surface does not yet render an affirmation of a non-empty requirement set",
-    );
+    expect(bundle).toContain("The registration page shows the ordered requirements");
+    expect(bundle).toContain("Registration records the person's agreement to those versions atomically");
+    expect(bundle).toContain("Before activation the published texts yield no requirements");
   });
 
   it("names exactly the write call sites whose append carries an activation guard", () => {

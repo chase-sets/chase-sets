@@ -403,7 +403,12 @@ describeDb("Consent Recording Authorization against real PostgreSQL", () => {
   );
 
   it("publication-ineligible runtime admission observes zero authority reads, store reads and appends", async () => {
-    vi.mocked(bundle.resolveConsentPolicyMemberWithProvenance).mockRestore();
+    vi.mocked(bundle.resolveConsentPolicyMemberWithProvenance).mockImplementation((reader, key) =>
+      bundle.resolveConsentPolicyMemberWithProvenanceAgainstPublication(reader, key, {
+        ...bundle.identityConsentPolicyPublications[key],
+        consentActivatable: false,
+      }),
+    );
     await expect(
       runtime.recordTermsConsent(
         recordInput("cns_db_ineligible", authorizeConsentForActor(authorizedContext), {
