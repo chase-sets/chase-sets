@@ -24,8 +24,7 @@ database. The file has to come from the same commit as the program that reads it
 4. Each time it applies the schema that may be repeated, then each migration that the ledger
    `bounded_context_schema_migrations` lacks, statement by statement, and then its ledger row.
 5. A session that a killed bootstrap left at work in a database is waited for, as is a locked table. The TypeScript
-   bootstrap waits for the same sessions, and holds the same lock while it works, so either may come after the other.
-   Not in the control plane's database: TypeScript takes no lock there.
+   bootstrap does not wait for it by name. It meets that session's locks, and tries again when it can't have one in time.
 6. An index that a concurrent build left invalid is dropped and built again. A migration is recorded only when its index is
    valid.
 7. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300

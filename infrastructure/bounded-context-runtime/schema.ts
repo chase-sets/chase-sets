@@ -64,10 +64,6 @@ GROUP BY activity.pid, activity.usename, activity.state, activity.wait_event_typ
 ORDER BY activity.xact_start NULLS LAST
 LIMIT 5`;
 const DISCARD_SCHEMA_BOOTSTRAP_CLIENT = true;
-// PostgreSQL finishes a statement whose bootstrap was killed, and its session keeps this lock until then. Its key is
-// not the bootstrap's own, because one of these databases also holds that one. native-schema-bootstrap takes it too.
-const WAIT_FOR_UNFINISHED_WORK_SQL =
-  "SELECT pg_advisory_lock(hashtextextended('chase_sets_schema_bootstrap_work:' || current_database(), 0))";
 
 export type SchemaBootstrapOptions = Readonly<{
   advisoryLockMode?: "acquire" | "held-by-caller";
@@ -537,8 +533,6 @@ async function applyContextSchemaOnce(
     }
     await client.query(`SET lock_timeout TO '${schemaBootstrapLockTimeoutSetting(options)}'`);
     lockTimeoutSet = true;
-    // The caller has a session of its own, so this one ends with the work and may hold a lock until then.
-    if (!shouldAcquireLock) await client.query(WAIT_FOR_UNFINISHED_WORK_SQL);
     await client.query(createSchemaMigrationsTableSql());
     await client.query(schemaSql);
     for (const migration of [...contextSchemaMigrations, ...moduleSchemaMigrations]) {
@@ -562,7 +556,7 @@ async function applyContextSchemaOnce(
       });
     }
     // Session advisory locks make concurrent index bootstrap possible; discard the client so no session state returns to app traffic.
-    client.release(operationError ?? cleanupError ?? DISCARD_SCHEMA_BOOTSTRAP_CLIENT);
+    client.release(operationError ?? cleanupError ?? (lockAcquired ? DISCARD_SCHEMA_BOOTSTRAP_CLIENT : undefined));
   }
 
   if (operationError) {
