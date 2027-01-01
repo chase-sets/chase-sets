@@ -14,10 +14,10 @@ mod search;
 mod supply;
 mod triage;
 
+pub(crate) use claims::{Came, Source, abandoned};
 #[cfg(test)]
 pub use {
     asked::UNREADABLE,
-    claims::{Came, Source, abandoned},
     confirm::{STALE, TOO_LARGE},
 };
 pub use {confirm::confirm, preview::Sources};

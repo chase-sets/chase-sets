@@ -131,7 +131,8 @@ listings, and made no orders. The buyer's next confirm gives those back first. T
 does not come back, by the same code, once the claim is half an hour old. Each seller's place, limit and unit goes back
 behind the lock of the claim, so a confirm that was only slow writes nothing more, and a second worker finds nothing.
 
-It works through 100 claims a pass, in 20 seconds at most, and the next pass goes on after the last of them. A claim
+It works through 100 claims a pass and begins none after 20 seconds, and the next pass goes on after the last of them.
+Where a confirm holds a claim's lock it waits, until the pass ends after a minute. A claim
 that cannot be given back is named with `not-stored`, `overtaken` or `claim-unreadable`, and the others get their
 turn. Three things differ from the TypeScript's job: it says which claims failed and not only how many, it ends a pass
 after 20 seconds, and it has one connection to Ordering besides the one its lease is checked on.
