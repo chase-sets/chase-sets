@@ -1897,6 +1897,8 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "opentelemetry",
+ "percent-encoding",
+ "reqwest 0.12.28",
  "ring",
  "rustix",
  "serde",

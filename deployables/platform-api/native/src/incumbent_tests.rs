@@ -15,6 +15,9 @@ const AGENT_ANSWERS: &str =
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
 const OBJECTS: &str = include_str!("../../../../infrastructure/object-storage/index.ts");
 const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
+const PREVIEW: &str = include_str!("../../src/preview-postgres.ts");
+const QUIESCE: &str =
+    include_str!("../../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs");
 const WAKES: &str =
     include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
 
@@ -51,6 +54,27 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (PREVIEW.replace('\r', ""), 0xa082_da8b_8348_b01c),
+        (
+            part(QUIESCE, "export function parseQuiesceOptions(", "\n}\n"),
+            0x49ef_8bf9_348a_464d,
+        ),
+        (
+            part(
+                QUIESCE,
+                "export async function runQuiescedBootstrap(",
+                "\n}\n",
+            ),
+            0x39b8_8312_da70_5096,
+        ),
+        (
+            part(QUIESCE, "export function createKubernetesClient(", "\n}\n"),
+            0x9938_9f5f_638b_b511,
+        ),
+        (
+            part(QUIESCE, "export function spawnShellCommand(", "\n}\n"),
+            0xdac5_df3c_aacb_28f7,
+        ),
         // `agent_grant_revocation.rs`
         (
             part(REVOCATION, "function statusFailure(", "\n}\n"),
