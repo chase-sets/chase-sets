@@ -193,6 +193,9 @@ pub fn refused(error: &ApiError) -> bool {
 
 /// The cookie that keeps `submission` for `way` (a provider, or `magic-link`).
 pub fn keep(way: &str, submission: &Value) -> Option<SetCookie> {
+    if submission["affirmed"] != true {
+        return None;
+    }
     let kept = segment(&json!({ "for": way, "submission": submission }).to_string());
     SetCookie::try_new(COOKIE, &kept).ok().map(|cookie| cookie.max_age(COOKIE_SECONDS))
 }
@@ -273,6 +276,12 @@ mod tests {
         let nothing = resolution(&[]);
         assert_eq!(Answer::of(&nothing.to_string(), ""), Answer::Given(json!({ "resolution": nothing, "affirmed": false })));
         assert_eq!(Answer::Absent.with(json!({ "email": "a" })), json!({ "email": "a" }));
+    }
+
+    #[test]
+    fn no_cookie_without_an_agreement() {
+        let answer = Answer::of(&resolution(&[]).to_string(), "");
+        assert!(keep("magic-link", answer.given().unwrap()).is_none());
     }
 
     #[test]
