@@ -23,7 +23,9 @@ const RECORD_RUNNER_STATUS: &str = "INSERT INTO platform_runner_statuses (
            updated_at = EXCLUDED.updated_at
          WHERE platform_runner_statuses.fencing_token IS NULL
             OR EXCLUDED.fencing_token IS NULL
-            OR EXCLUDED.fencing_token >= platform_runner_statuses.fencing_token";
+            OR EXCLUDED.fencing_token >= platform_runner_statuses.fencing_token
+            OR (EXCLUDED.runner_kind = 'job'
+                AND platform_runner_statuses.updated_at < now() - interval '2 minutes')";
 
 pub const DEFAULT_RUNNER_STATUS_HEARTBEAT_MS: u64 = 60_000;
 
