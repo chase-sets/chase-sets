@@ -38,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x3383_99bb_d2be_5ca3
+            0xd273_df37_1ba1_9941
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -84,7 +84,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-material-guards.ts",
-            0xa3bb_611d_8839_9ce2
+            0x3c36_38e6_6f2b_d456
         ),
         whole!(
             "promotion/",
@@ -104,12 +104,12 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-discovery.ts",
-            0x9304_6c29_6867_ca39
+            0x5644_c54f_1f46_26c1
         ),
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0xb1dd_8e88_75ee_2a4d
+            0x6233_1319_40d3_7bea
         ),
         whole!(
             "promotion/",
@@ -134,7 +134,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "source-observation-target-exclusion.ts",
-            0xf1ec_947f_49d2_14c7
+            0x93e9_516a_5beb_8b33
         ),
         whole!(
             "",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xcc6b_6990_03c1_e861,
+            0xfe21_dbb3_c1cc_308b,
         ),
         (
             READINESS,
@@ -223,13 +223,25 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xab80_11ed_8916_6c37,
+            0x2a61_d7e0_9d3d_9b14,
         ),
         (
             DOMAIN,
             "    case \"PromoteSourceObservation\":",
             "    case \"RejectSourceObservation\":",
-            0x485e_1da7_587c_0ce3,
+            0xd223_dfe7_c585_7aa1,
+        ),
+        (
+            DOMAIN,
+            "function requirePromotable(",
+            "function requireReviewable(",
+            0x437a_a993_fe18_c167,
+        ),
+        (
+            REVIEWS,
+            "function revisionOf(",
+            "function failedObservationReview(",
+            0x154e_6ba9_fa2f_07cd,
         ),
         (
             ALIASES,

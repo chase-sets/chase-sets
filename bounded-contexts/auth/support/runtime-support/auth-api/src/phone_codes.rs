@@ -63,6 +63,9 @@ const VERIFY: &str = "WITH active_phone_code AS ( \
             ELSE token.delivery_code END \
     FROM active_phone_code AS active WHERE token.token_id = active.token_id \
     RETURNING token.user_id, active.code_matches";
+/// `restorePhoneCodeToken`. How often it was tried wrong still counts.
+const AGAIN: &str = "UPDATE identity_phone_code_tokens SET consumed_at = NULL \
+    WHERE token_id = $1 AND invalidated_at IS NULL AND expires_at > now()";
 
 pub struct PhoneCodes {
     tries: Attempts,
@@ -85,6 +88,7 @@ impl PhoneCodes {
     ) -> Result<Answer, Ended> {
         let db = changes.db;
         let token = member(body, "tokenId")?;
+        let token = js::trim(&token);
         let phone = requests::phone(&member(body, "phone")?);
         let code = digits(&member(body, "code")?);
         if phone.is_empty() {
@@ -99,7 +103,7 @@ impl PhoneCodes {
         }
         let hash = secrets::hashed(&format!("{phone}:{code}"));
         let verify = [
-            Bind::Text(js::trim(&token)),
+            Bind::Text(token),
             Bind::Text(&phone),
             Bind::Text(&hash),
             Bind::Whole(MOST_WRONG),
@@ -115,6 +119,8 @@ impl PhoneCodes {
             account: body["accountId"].as_str(),
             name: body["displayName"].as_str(),
             refused: REFUSED,
+            brought: body.get("registrationConsent"),
+            again: (AGAIN, token),
         };
         let user = used["user_id"].as_str();
         reached::sign_in(changes, lifetimes, with, user, shown).await

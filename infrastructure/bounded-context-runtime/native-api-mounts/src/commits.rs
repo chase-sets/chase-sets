@@ -69,6 +69,21 @@ impl Commits {
         of.map(|commit| commit.position).max()
     }
 
+    /// The same as an answer tells it in its body, for a context that asked another to store something:
+    /// `createPostWriteTokenPayloadFromSources`. None where nothing was stored.
+    pub fn told(&self) -> Option<Value> {
+        let commits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let highest = commits.iter().map(|commit| commit.position).max()?;
+        let sources = sources(&commits);
+        let ids: Vec<&str> = sources.values().flat_map(|(_, ids)| ids.clone()).collect();
+        Some(json!({
+            "mode": "eventual",
+            "commitPosition": highest.to_string(),
+            "commitEventIds": ids,
+            "commitPositions": listed(&sources),
+        }))
+    }
+
     /// The answer's headers. None for a request that stored nothing. They go on an error answer
     /// too, since what it committed first has happened.
     pub fn headers(&self) -> Vec<(&'static str, String)> {
@@ -76,15 +91,11 @@ impl Commits {
         let Some(highest) = commits.iter().map(|commit| commit.position).max() else {
             return Vec::new();
         };
-        let mut sources: BTreeMap<&str, (i64, Vec<&str>)> = BTreeMap::new();
+        let sources = sources(&commits);
         let mut ids: Vec<&str> = Vec::new();
         for commit in commits.iter() {
-            let (position, events) = sources.entry(commit.context).or_default();
-            *position = commit.position.max(*position);
-            for list in [events, &mut ids] {
-                if !list.contains(&commit.event.as_str()) {
-                    list.push(&commit.event);
-                }
+            if !ids.contains(&commit.event.as_str()) {
+                ids.push(&commit.event);
             }
         }
         let mut headers = vec![
@@ -116,21 +127,37 @@ impl Answer {
     }
 }
 
+/// Of each context the last position, and the events in the order they were stored.
+type Sources<'a> = BTreeMap<&'a str, (i64, Vec<&'a str>)>;
+
+fn sources(commits: &[Commit]) -> Sources<'_> {
+    let mut sources = Sources::new();
+    for commit in commits {
+        let (position, events) = sources.entry(commit.context).or_default();
+        *position = commit.position.max(*position);
+        if !events.contains(&commit.event.as_str()) {
+            events.push(&commit.event);
+        }
+    }
+    sources
+}
+
+fn listed(sources: &Sources<'_>) -> Value {
+    let told = |(context, (position, events)): (&&str, &(i64, Vec<&str>))| {
+        json!({
+            "sourceContextName": context,
+            "maxGlobalPosition": position.to_string(),
+            "eventIds": events,
+        })
+    };
+    sources.iter().map(told).collect()
+}
+
 /// `encodeCommitReceipt`: while it is too long, the sources with the most events leave their ids
 /// out and are waited for by position alone.
-fn receipt(mut sources: BTreeMap<&str, (i64, Vec<&str>)>) -> String {
+fn receipt(mut sources: Sources<'_>) -> String {
     loop {
-        let listed: Vec<Value> = sources
-            .iter()
-            .map(|(context, (position, events))| {
-                json!({
-                    "sourceContextName": context,
-                    "maxGlobalPosition": position.to_string(),
-                    "eventIds": events,
-                })
-            })
-            .collect();
-        let encoded = coerce::encode_uri_component(&js::stringify(&Value::Array(listed)));
+        let encoded = coerce::encode_uri_component(&js::stringify(&listed(&sources)));
         let most = sources
             .values()
             .map(|(_, events)| events.len())
@@ -172,6 +199,28 @@ mod tests {
     #[test]
     fn a_request_that_stored_nothing_says_nothing() {
         assert!(Commits::default().headers().is_empty());
+        assert_eq!(Commits::default().told(), None);
+    }
+
+    #[test]
+    fn what_another_context_stored_is_told_whole() {
+        let commits = Commits::default();
+        commits.record("lists", &[stored(8, "evt_2".into())]);
+        commits.record(
+            "carts",
+            &[stored(9, "evt_3".into()), stored(7, "evt_1".into())],
+        );
+        commits.record("lists", &[stored(8, "evt_2".into())]);
+        let receipt = json!({
+            "mode": "eventual",
+            "commitPosition": "9",
+            "commitEventIds": ["evt_3", "evt_1", "evt_2"],
+            "commitPositions": [
+                { "sourceContextName": "carts", "maxGlobalPosition": "9", "eventIds": ["evt_3", "evt_1"] },
+                { "sourceContextName": "lists", "maxGlobalPosition": "8", "eventIds": ["evt_2"] },
+            ],
+        });
+        assert_eq!(commits.told(), Some(receipt));
     }
 
     #[test]

@@ -58,7 +58,7 @@ const intake = (...types: readonly string[]) => ({
 });
 
 /** Returns by what is special about each. */
-const parcels = {
+export const parcels = {
   full: 1,
   first: 2,
   corrected: 20,

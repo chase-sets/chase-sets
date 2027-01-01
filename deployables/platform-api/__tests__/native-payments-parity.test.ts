@@ -11,6 +11,7 @@ describeParity(
   async () => (await import("./native-parity/payments-subject")).payments,
   {
     "one payment": async () => (await reads()).details,
+    "one payment, read by an agent": async () => (await reads()).byAgents,
     "what happened to a payment": async () => (await reads()).timelines,
     "how far a checkout's payment has come": async () => (await reads()).starts,
     "orders to pay": async () => (await reads()).orderInputs,

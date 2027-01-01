@@ -265,7 +265,11 @@ const foreignTestInputPatterns = new Map([
   ["bounded-contexts/payments", [/^scripts\/provider-object-disposition\//]],
   [
     "deployables/platform-api",
-    [/^deployables\/platform-worker\/src\/(?:context-registry|test-support\/provider-gateways)\.ts$/],
+    [
+      /^deployables\/platform-worker\/src\/(?:context-registry|test-support\/provider-gateways)\.ts$/,
+      /^bounded-contexts\/identity\/features\/accounts\/api\/identity-api\/src\/preference_changes\.rs$/,
+      /^bounded-contexts\/inventory\/tests\/worker-graph\.contract\.json$/,
+    ],
   ],
   [
     "deployables/platform-worker",

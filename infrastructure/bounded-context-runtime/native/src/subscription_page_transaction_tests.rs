@@ -69,6 +69,12 @@ struct Target {
     outputs: Option<Vec<i64>>,
     /// The next failures of a handler, in order: each once, at its event.
     fails: VecDeque<(i64, &'static str)>,
+    /// Where a write that was left to go out with others fails: at this event's handler, or
+    /// at the first mark that an event is applied. And whether it has.
+    late_write: Option<Option<i64>>,
+    parts: bool,
+    /// How many of the claims to be taken back are not found.
+    unclaim_misses: u64,
     /// How many more times the lease is found held. None: always.
     lease: Option<usize>,
 }
@@ -78,6 +84,11 @@ impl Target {
             Some((_, error)) => Err(error),
             None => Ok(()),
         }
+    }
+    fn late_write_fails(&mut self, at: Option<i64>) -> bool {
+        let fails = self.late_write.take_if(|late| *late == at).is_some();
+        self.parts |= fails;
+        fails
     }
     fn log(&mut self, msg: impl Into<String>) {
         self.log.push(msg.into());
@@ -141,6 +152,9 @@ impl SubscriptionApplicationTransaction<Row> for Target {
                 completion,
                 ..
             } => {
+                if self.late_write_fails(None) {
+                    return Err("late write");
+                }
                 self.log(format!("{} {event_id}", completion.status()));
                 if completion.status() == "applied" {
                     self.tx.as_mut().unwrap().applied.insert(event_id.into());
@@ -214,6 +228,18 @@ impl SubscriptionBatchTarget<Row> for Target {
             .map(|s| s.to_string())
             .collect())
     }
+    async fn unclaim(
+        &mut self,
+        statement: &'static str,
+        _: &str,
+        events: &[&str],
+        fencing_token: i64,
+    ) -> Result<u64, Self::Error> {
+        assert_eq!((statement, fencing_token), (UNCLAIM, 1));
+        assert!(self.tx.is_some());
+        self.log(format!("unclaim {}", events.join(" ")));
+        Ok(events.len() as u64 - self.unclaim_misses)
+    }
     async fn defer(
         &mut self,
         statement: &'static str,
@@ -236,6 +262,9 @@ impl SubscriptionBatchTarget<Row> for Target {
     fn owes_next(&self) -> bool {
         self.owes
     }
+    fn must_part(&mut self) -> bool {
+        std::mem::take(&mut self.parts)
+    }
     async fn apply_in_page(
         &mut self,
         row: &Row,
@@ -253,6 +282,9 @@ impl SubscriptionBatchTarget<Row> for Target {
             ));
         }
         self.log(format!("page {}", row.id));
+        if self.late_write_fails(Some(row.position)) {
+            return Err("bad");
+        }
         self.fails(row)?;
         if row.position == 2
             && let Some(e) = self.page_error
@@ -423,11 +455,11 @@ fn defers_or_claims_and_applies_in_order_and_completes_before_a_separate_cursor(
             "begin",
             "blocked?",
             "claim 1",
+            "claim 3",
+            "claim 5",
             "page 1",
             "defer 2",
-            "claim 3",
             "lock 3",
-            "claim 5",
             "page 5",
             "applied 1",
             "applied 5",
@@ -455,8 +487,8 @@ fn transient_page_error_rolls_back_every_effect_before_fresh_individual_transact
             "begin",
             "blocked?",
             "claim 1",
-            "page 1",
             "claim 2",
+            "page 1",
             "page 2",
             "rollback",
             "begin",
@@ -494,8 +526,10 @@ fn permanent_error_is_not_reexecuted_and_quarantines_before_later_stream_facts()
             "begin",
             "blocked?",
             "claim 1",
-            "page 1",
             "claim 2",
+            "claim 3",
+            "claim 4",
+            "page 1",
             "page 2",
             "rollback",
             "begin",
@@ -525,6 +559,37 @@ fn permanent_error_is_not_reexecuted_and_quarantines_before_later_stream_facts()
         (db.store.writes, db.store.deferred, result.processed),
         (vec![1, 4], vec![3], 4)
     );
+}
+
+#[test]
+fn a_write_that_fails_later_than_its_event_is_that_events_own_failure() {
+    // What the handler makes of it says nothing about the event it was found at.
+    for late_write in [Some(3), None] {
+        let mut db = Target {
+            late_write: Some(late_write),
+            individual_error: Some("bad"),
+            ..Target::default()
+        };
+        let result = ready(run(&mut db, 0, rows(1, &["a", "b", "c", "b"]), 4)).unwrap();
+        let again = db.log.iter().position(|line| line == "rollback").unwrap();
+        let alone =
+            |line: &&String| line.starts_with("individual") || line.starts_with("quarantine");
+        let alone: Vec<_> = db.log[again..].iter().filter(alone).collect();
+        assert_eq!(
+            alone,
+            [
+                "individual 1",
+                "individual 2",
+                "quarantine 2",
+                "individual 3"
+            ],
+            "{late_write:?}"
+        );
+        assert_eq!(
+            (db.store.writes, db.store.deferred, result.processed),
+            (vec![1, 3], vec![4], 4)
+        );
+    }
 }
 
 #[test]
@@ -606,8 +671,11 @@ fn a_page_out_of_time_keeps_what_it_did_and_leaves_the_rest_untouched() {
             "begin",
             "blocked?",
             "claim 1",
+            "claim 4",
+            "claim 5",
             "page 1",
             "defer 2",
+            "unclaim 4 5",
             "applied 1",
             "commit",
             "checkpoint 3"
@@ -623,6 +691,34 @@ fn a_page_out_of_time_keeps_what_it_did_and_leaves_the_rest_untouched() {
     assert_eq!((r.processed, r.last_global_position), (2, 90));
     assert_eq!(db.store.writes, [1, 4, 5]);
     assert_eq!(db.store.deferred, [2]);
+    // Only what this page inserted is taken back, and all of it or nothing is stored.
+    for misses in [0, 1] {
+        let mut db = Target {
+            page_starts: Some(0),
+            unclaim_misses: misses,
+            ..Target::default()
+        };
+        db.store.applied.insert("2".into());
+        let r = ready(run(&mut db, 0, rows(1, &["ok", "ok", "ok"]), 90));
+        assert!(db.log.iter().any(|s| s == "unclaim 3"));
+        assert_eq!(r.is_ok(), misses == 0);
+        assert_eq!(db.store.writes, [1][misses as usize..]);
+    }
+}
+
+#[test]
+fn a_page_out_of_time_takes_back_no_claim_of_a_blocked_or_an_applied_event() {
+    let mut db = Target {
+        page_starts: Some(0),
+        ..Target::default()
+    };
+    db.blocked.insert("blocked".into());
+    db.store.applied.insert("4".into());
+    let page = rows(1, &["ok", "ok", "blocked", "ok", "ok"]);
+    let r = ready(run(&mut db, 0, page, 90)).unwrap();
+    assert!(db.log.iter().any(|s| s == "unclaim 2 5"), "{:?}", db.log);
+    assert_eq!((r.processed, r.last_global_position), (1, 1));
+    assert_eq!(db.store.writes, [1]);
 }
 
 #[test]
@@ -700,9 +796,12 @@ fn an_event_leaves_its_work_only_to_its_streams_next_which_the_page_then_starts(
             "begin",
             "blocked?",
             "claim 1",
-            "leave 1",
             "claim 3",
+            "claim 4",
+            "claim 5",
+            "leave 1",
             "page 3",
+            "unclaim 4 5",
             "applied 1",
             "applied 3",
             "commit",

@@ -13,7 +13,6 @@ const POLICY: &str =
     include_str!("../../../../../infrastructure/platform-runtime/realtime-topic-policy.ts");
 const OUTBOX: &str =
     include_str!("../../../../../infrastructure/platform-runtime/realtime-outbox-store.ts");
-const HTTP: &str = include_str!("../../../../../infrastructure/platform-runtime/http.ts");
 
 const CATALOG: &str =
     include_str!("../../../../../bounded-contexts/catalog/support/realtime-support/topics.ts");
@@ -171,30 +170,18 @@ fn the_typescript_is_the_one_this_follows() {
             part(OUTBOX, "function parseRealtimeProjectionPatchJson(", END),
             0x2670_1a5e_3051_7318,
         ),
-        // Whom a stream without a session is counted for.
+        // What is told of them all.
         (
-            part(HTTP, "function firstForwardedValue(", END),
-            0x413f_0458_7dc3_d2a0,
+            part(
+                ROUTES,
+                "export async function createRealtimeStatusSnapshot(",
+                END,
+            ),
+            0x012a_053c_10b4_409b,
         ),
         (
-            part(HTTP, "function forwardedValues(", END),
-            0xe5d0_3d3f_7017_aec0,
-        ),
-        (
-            part(HTTP, "function trustedForwardedClientAddress(", END),
-            0x5c45_9c42_1ff1_1516,
-        ),
-        (
-            part(HTTP, "function isPrivateNetworkAddress(", END),
-            0xbfbb_07b3_afbd_48d5,
-        ),
-        (
-            part(HTTP, "export function trustForwardedHeaders(", END),
-            0x741f_ba9b_a638_2da4,
-        ),
-        (
-            part(HTTP, "export function resolveClientAddress(", END),
-            0x85e2_15dc_1b39_df04,
+            part(APP, "    app.get(\"/internal/realtime/status\"", "\n    );"),
+            0xdd9d_3f6f_c6f5_6c14,
         ),
         // The topics of each context.
         (
@@ -280,6 +267,20 @@ fn the_typescript_is_the_one_this_follows() {
     ]);
 }
 
+/// The pins above hold the rest of these lists.
+#[test]
+fn the_topics_of_each_context_are_its_own() {
+    for (keeper, source) in
+        super::topics::KEEPERS
+            .iter()
+            .zip([CATALOG, DISCOVERY, MARKETPLACE, ATTENTION, PRICING])
+    {
+        for topic in keeper.exact.iter().chain(keeper.prefixes) {
+            assert!(source.contains(&format!("\"{topic}\"")), "{topic}");
+        }
+    }
+}
+
 #[test]
 fn no_other_context_keeps_patches() {
     let contexts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bounded-contexts");
@@ -293,5 +294,8 @@ fn no_other_context_keeps_patches() {
         .map(|entry| entry.file_name().into_string().unwrap())
         .collect();
     owners.sort();
-    assert_eq!(owners, super::topics::stores());
+    assert_eq!(
+        owners,
+        super::topics::KEEPERS.each_ref().map(|keeper| keeper.name)
+    );
 }

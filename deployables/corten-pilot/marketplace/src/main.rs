@@ -76,6 +76,7 @@ mod public_read_cache;
 mod recommendations;
 mod recovery;
 mod register;
+mod registration_consent;
 mod repricing;
 mod repricing_body;
 mod repricing_policy;

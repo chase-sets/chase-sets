@@ -9,6 +9,7 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   nativeApiContexts,
+  nativeApiPreviewContexts,
   nativeApiPreviewHost,
   nativeApiProductionContexts,
   nativeApiProductionExcept,
@@ -158,7 +159,7 @@ describe("the platform API's native host in its pod", () => {
 
   it.each([
     ["staging", buildPlatformHelmStagingValues, nativeApiContexts, "managed-postgres"],
-    ["preview", buildPlatformHelmPreviewValues, nativeApiContexts, "preview-postgres"],
+    ["preview", buildPlatformHelmPreviewValues, nativeApiPreviewContexts, "preview-postgres"],
   ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, contexts, authority) => {
     const values = build();
     const hosts = [
@@ -200,7 +201,7 @@ describe("the platform API's native host in its pod", () => {
     const own = [
       ...["HOST", "PORT", "PLATFORM_API_UPSTREAM", "PLATFORM_API_NATIVE_CONTEXTS", "HOSTS"],
       ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
-      // Staging keeps the fewer connections that production does.
+      // Staging keeps fewer connections than the TypeScript API, as production does.
       ...(environment === "staging" ? ["DATABASE_POOL_MAX"] : []),
       "REALTIME_STREAM_LIMITER",
     ];
@@ -220,7 +221,14 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
-    const changed = ["channels", "collections", "marketplace", "notifications"];
+    const changed = [
+      "channels",
+      "collections",
+      "commercial-terms",
+      "customer-feedback",
+      "marketplace",
+      "notifications",
+    ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
@@ -231,6 +239,13 @@ describe("the platform API's native host in its pod", () => {
     const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
+  });
+
+  it("signs people in and registers them in previews only", () => {
+    const { auth, ...others } = nativeApiPreviewContexts;
+    expect(auth).toBeDefined();
+    expect(others).toEqual(nativeApiContexts);
+    expect(nativeApiProductionContexts).not.toHaveProperty("auth");
   });
 
   it("answers its contexts in production with the TypeScript API's own settings and no others", () => {
@@ -253,9 +268,14 @@ describe("the platform API's native host in its pod", () => {
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
-      PLATFORM_API_NATIVE_CONTEXTS: { value: "collections,notifications,ordering,payments,settlement" },
+      PLATFORM_API_NATIVE_CONTEXTS: {
+        value: "checkout,collections,notifications,ordering,payments,platform-operations,settlement",
+      },
       PLATFORM_API_NATIVE_EXCEPT: {
-        value: "collections:writes,notifications:writes,ordering:writes,payments:writes,settlement:writes",
+        value: [
+          ...["checkout:writes", "collections:writes", "notifications:writes", "ordering:writes", "payments:writes"],
+          ...["platform-operations:writes", "settlement:writes"],
+        ].join(","),
       },
       DATABASE_POOL_MAX: { value: "3" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
@@ -277,7 +297,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
-    ["preview", nativeApiContexts, nativeApiPreviewHost],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost],
   ])("has the memory that what it answers takes in %s", (_environment, answered, { nativeHost }) => {
     // Auth compares one password at a time, which takes 32 MiB beside everything else the host has room for.
     const least = "auth" in answered ? 160 : 128;
@@ -288,7 +308,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
-    ["preview", nativeApiContexts, nativeApiPreviewHost],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
     for (const [context, reads] of Object.entries(answered)) {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
@@ -315,7 +335,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
-    ["preview", nativeApiContexts, nativeApiPreviewHost],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost],
   ])(
     "is given the database of every context whose changes its reads wait for in %s",
     (_environment, answered, host) => {
@@ -342,7 +362,10 @@ describe("the platform API's native host in its pod", () => {
     // Nobody has told us how many clients production's PgBouncer takes. Raise this only with a reason for it, and
     // with docs/architecture/push-wake-connection-budget.md.
     expect(databases.length * Number(env.DATABASE_POOL_MAX) * 2).toBeLessThanOrEqual(96);
-    expect(nativeApiStagingHost.nativeHost.env.DATABASE_POOL_MAX).toBe(env.DATABASE_POOL_MAX);
+    // Staging never has more of them than production, or it would not show that production has enough.
+    const staging = Number(nativeApiStagingHost.nativeHost.env.DATABASE_POOL_MAX);
+    expect(staging).toBeGreaterThan(0);
+    expect(staging).toBeLessThanOrEqual(Number(env.DATABASE_POOL_MAX));
   });
 
   const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];
@@ -350,7 +373,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts],
     ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, ofOrders],
-    ["preview", nativeApiContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
+    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
   ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build, some) => {
     const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
     const usesGallery = (context) =>

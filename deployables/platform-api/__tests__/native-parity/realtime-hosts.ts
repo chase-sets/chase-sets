@@ -1,5 +1,6 @@
 import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
+import { sides } from "./databases";
 import { must, nobodyIsLeft } from "./job-streams";
 import {
   accountPath,
@@ -120,6 +121,33 @@ export async function signedOut(bench: Bench) {
   await nobodyIsLeft(bench);
 }
 
+/** What whoever runs the platform is told of the streams of a host. */
+export async function toldOf(bench: Bench) {
+  const { compare } = bench;
+  const ask = { path: "/internal/realtime/status" };
+  const open = await watch(bench.ports().native.front, bench.at(publicPath("public:market"), "nobody"));
+  type Status = Readonly<{ activeConnectionCount: number; stores: readonly Readonly<{ contextName: string }>[] }>;
+  const answers = await compare.ask(ask);
+  const [typescript, native] = sides.map((side) => {
+    const { activeConnectionCount, stores } = answers[side].json<Status>();
+    const named = [...stores].sort((a, b) => a.contextName.localeCompare(b.contextName));
+    return { activeConnectionCount, stores: named };
+  });
+  compare.note(
+    "the stores",
+    compare.twins.difference(JSON.stringify(typescript!.stores), JSON.stringify(native!.stores)),
+  );
+  must(bench, "how many stores", native!.stores.length === 5, `${native!.stores.length}`);
+  must(bench, "an open stream", native!.activeConnectionCount === 1, `${native!.activeConnectionCount}`);
+  open.leave();
+  await nobodyIsLeft(bench);
+  const isOver = async () => {
+    const { text } = await compare.alone("no stream", "native", ask, "front", 200);
+    return (JSON.parse(text) as Status).activeConnectionCount === 0;
+  };
+  must(bench, "a stream that is over", await until(isOver));
+}
+
 /** What this host cannot tell whole, it leaves to the TypeScript API whole. */
 export async function relayed(bench: Bench) {
   const topic = "item:relayed";
@@ -143,14 +171,36 @@ export async function relayed(bench: Bench) {
   must(bench, "a stream beside it", await until(() => one.text().includes('"lst_1"')));
   [one, both, catalog, staff].forEach(({ leave }) => leave());
   await nobodyIsLeft(bench);
+  // Without the platform's own database the host does not start where a context needs it, as Marketplace does.
   for (const [setting, value] of [
     ["REALTIME_CURSOR_SIGNING_SECRET", "parity-secret"],
     ["PLATFORM_CONTROL_DATABASE_URL", ""],
   ] as const) {
-    await bench.restart({ [setting]: value });
+    // Marketplace's routes need that database, so the host answers for one context only.
+    await bench.restart({ PLATFORM_API_NATIVE_CONTEXTS: "realtime,discovery", [setting]: value });
     const stream = await open(`with ${setting}`, false, publicPath("listing:relayed"));
     stream.leave();
     await nobodyIsLeft(bench);
   }
   await bench.restart();
+}
+
+/** What the TypeScript API counts of its streams is counted here too, without whose they were. */
+export async function signals(bench: Bench) {
+  const { hosts } = bench;
+  const names = [
+    "connections_total",
+    "active_connections",
+    "stream_duration_ms",
+    "authorization_rejected_total",
+    "batch_messages",
+    "messages_total",
+    "payload_bytes",
+    "sync_required_total",
+    "topic_lag",
+  ].map((name) => `chase_sets_realtime_${name}`);
+  await until(() => names.every((name) => hosts.exported().includes(name)));
+  for (const name of names) must(bench, name, hosts.exported().includes(name));
+  for (const type of ["authorization.rejected", "connection.opened", "connection.closed", "sync.required"])
+    must(bench, type, hosts.logs().includes(`realtime.${type}`));
 }

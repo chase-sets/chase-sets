@@ -26,6 +26,9 @@ const paymentsPaymentStatusOutputSchema = objectSchema(
         status: stringProperty("Current payment status."),
         processor_status: stringProperty("Processor status mirrored into Payments."),
         refunded_amount: stringProperty("Total refunded amount."),
+        payment_page_url: stringProperty(
+          "Chase Sets page where the signed-in buyer completes the payment. Present while the payment waits for confirmation.",
+        ),
       },
     },
     moneyTimeline: {
@@ -199,7 +202,10 @@ export const paymentsService = {
           ["accountId", "paymentId"],
         ),
         "payment",
-        ["Use before refund, support, or order readiness actions."],
+        [
+          "Use before refund, support, or order readiness actions.",
+          "While the payment waits for confirmation, give the buyer payment_page_url. No payment provider address or client secret is returned.",
+        ],
       ),
       availability: "available",
       outputSchema: paymentsPaymentStatusOutputSchema,

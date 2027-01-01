@@ -81,6 +81,30 @@ desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README
 files have rows that only their seller can put right, and needs `SELECT` on `inventory_import_batches`,
 `inventory_import_batch_rows` and `inventory_import_connector_shadows`.
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers these tools and addresses with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool, or address under `chase-sets://inventory/{accountId}/` | Route under `/api/inventory`                       |
+| ------------------------------------------------------------ | -------------------------------------------------- |
+| `inventory.list-items`                                       | `/items`, `/storage-locations`                     |
+| `items/{inventoryItemId}`                                    | `/items/{id}`                                      |
+| `inventory.list-import-sources`                              | `/import-batches/sources`                          |
+| `inventory.get-import-batch`, `import-batches/{batchId}`     | `/import-batches/{id}`, with the first of its rows |
+| `inventory.list-intake-cards`                                | `/stock-intake/cards`                              |
+| `inventory.preview-stock-cost`                               | `POST /stock-intake/cost-preview`                  |
+| `inventory.get-mutation-attempt`                             | `/mutation-attempts/{id}`                          |
+| `inventory.list-recovered-items`                             | `/recovered-items`                                 |
+| `inventory.get-recovered-item-metrics`                       | `/recovered-items/metrics`                         |
+
+1. An agent may narrow the list of items to a card, a product, a place and to what is `available`, `held` or
+   `out-of-stock`. A place is named by its id or by its name, archived ones too. A name that several places have is
+   refused, with the id of each.
+2. The preview of what a delivery cost stores nothing. What is wrong with one card is told with its place in the list.
+3. The result of a change is told or is unavailable, and which of the reasons it was is not said.
+
 ## Who may do what
 
 1. A read needs `inventory.view`, and a change `inventory.manage`. What came back to the facility needs
@@ -479,6 +503,7 @@ For its changes it also needs:
 
 `deployables/platform-api/__tests__/native-inventory-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+compares the status, headers and body of each answer. `native-agent-inventory-parity.test.ts` does so for what
+agents read, and compares what is kept of each call. It is run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

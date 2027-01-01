@@ -6,6 +6,7 @@
 //! host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod account;
+pub mod agents;
 mod attempts;
 mod authored_text;
 mod authoring;
@@ -64,6 +65,10 @@ mod unlisted;
 mod unlisted_changes;
 
 pub use routes::CONTEXT;
+
+/// The policies whose values the policy console can judge here.
+pub static POLICIES: &[chase_sets_policy_documents::governed::Governed] =
+    &[gate::GOVERNED, consent::GOVERNED];
 
 use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce, rows};
 use http::StatusCode;

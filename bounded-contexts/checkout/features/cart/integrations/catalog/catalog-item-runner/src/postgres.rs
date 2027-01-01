@@ -94,7 +94,7 @@ impl Projection for CatalogMirror {
         for op in ops {
             match op {
                 Op::Write(sql, binds) => {
-                    execute(handler, sql, &binds).await?;
+                    write(handler, sql, &binds).await?;
                 }
                 Op::RefreshItem(item) => refresh_item(handler, item).await?,
                 Op::RefreshBlueprint(blueprint) => refresh_blueprint(handler, &blueprint).await?,
@@ -125,15 +125,15 @@ fn text_binds<'a>(
     Ok(values.iter().map(|v| TextBind(v.as_deref())).collect())
 }
 
-async fn execute(
+async fn write(
     handler: &Handler<'_>,
     sql: &'static str,
     values: &[Option<String>],
-) -> Result<u64, Error> {
+) -> Result<(), Error> {
     let stmt = handler.prepare(sql).await?;
     let binds = text_binds(stmt.params(), values)?;
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-    handler.execute(&stmt, &refs).await
+    handler.write(&stmt, &refs).await
 }
 
 async fn query(
@@ -194,7 +194,7 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
         }
         _ => None,
     };
-    execute(
+    write(
         handler,
         SQL.item_schema,
         &[item, schema.as_ref().map(js::stringify), Some(updated_at)],
@@ -206,7 +206,7 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
 /// `refreshCatalogMirrorItemsByBlueprint`.
 async fn refresh_blueprint(handler: &Handler<'_>, blueprint: &str) -> Result<(), Error> {
     let schema = version_schema(handler, blueprint).await?;
-    execute(
+    write(
         handler,
         SQL.blueprint_schema,
         &[
