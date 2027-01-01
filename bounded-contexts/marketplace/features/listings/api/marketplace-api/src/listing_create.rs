@@ -640,7 +640,8 @@ impl New<'_> {
             },
         ];
         let stored = closing(self.db, self.id, &appends).await;
-        // Of a database that failed nobody knows whether the listing names them now.
+        // Of a database that failed nobody knows whether the listing names them now, so they stay. They also do
+        // where it certainly does not, once the item as the page showed it was stored.
         let may_name = match &stored {
             Ok(_) => true,
             Err(Stop::Failed(_)) => !room::left_nothing(),

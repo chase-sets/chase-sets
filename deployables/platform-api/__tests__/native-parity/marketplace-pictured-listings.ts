@@ -24,6 +24,7 @@ import { align, attempt, doors, refused, says, storing } from "./marketplace-rev
 import * as strikes from "./marketplace-strikes";
 import { ownWords, words, type Row } from "./marketplace-words";
 import { draw, form, multipart, type File, type Part } from "./picture-forms";
+import { slowly } from "./slow-commits";
 
 const [no, evidence, noField, noCurrency, noItem, noId, unnamed, taken] = [
   "listing_command_rejected",
@@ -273,6 +274,19 @@ export const picturesHeldUp = async (bench: Bench) => {
   const ask = await withPhoto();
   await keeping(bench, "photos behind another listing", 2 * files, () => createHeldUp(bench, ask));
 };
+
+/** A COMMIT without an answer in time. The listing is there and names its photo, so the files of it stay. */
+export async function picturesUnanswered(bench: Bench) {
+  await begin(bench);
+  const ask = (await withPhoto())(bench, of(await stocked(bench, 9)));
+  const name = "a listing with a photo and without an answer";
+  await slowly(bench, "marketplace", "marketplace.listing.created", async () => {
+    await keeping(bench, name, files, () => bench.compare.same(name, 500, ask));
+  });
+  await align(bench);
+  await keeping(bench, `${name}, again`, 0, () => makes(bench, `${name}, again`, ask, "front", 0));
+  await bench.sync();
+}
 
 /** What the native host leaves to the TypeScript API behind it, before anything is stored. */
 export async function picturesLeft(bench: Bench) {

@@ -15,6 +15,7 @@ describeParity(
     "requests that rest on a listing": async () => (await forms()).picturesDecidedOn,
     "listings that broke off": async () => (await forms()).picturesBroken,
     "listings behind another": async () => (await forms()).picturesHeldUp,
+    "listings without an answer": async () => (await forms()).picturesUnanswered,
     "listings the TypeScript API takes": async () => (await forms()).picturesLeft,
     "everything stored": async () => (await forms()).picturesStored,
     "many at once": async () => (await forms()).pictureRaces,

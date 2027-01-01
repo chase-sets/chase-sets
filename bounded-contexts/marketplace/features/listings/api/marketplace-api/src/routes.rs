@@ -659,7 +659,7 @@ impl Answers for Routes {
         rule.path == PHOTO_JPEG
     }
 
-    /// Pictures are made one after the other.
+    /// Pictures are made one after the other. A new listing can come with some.
     fn is_slow(&self, rule: &Rule) -> bool {
         let is_new = rule.path == LISTINGS && rule.method == Method::POST;
         is_new || matches!(rule.path, PHOTOS | PHOTO_REPLACED | PHOTO_JPEG)

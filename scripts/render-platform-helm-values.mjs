@@ -809,7 +809,8 @@ export const manualSyncRoutes = [
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
-  // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
+  // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit. A new
+  // listing that comes with photos goes to the TypeScript API as long as the host is told of no picture maker.
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
