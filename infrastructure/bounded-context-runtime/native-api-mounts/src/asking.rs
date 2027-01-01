@@ -171,7 +171,8 @@ fn query(asked: &[(&str, &str)]) -> String {
 fn told(answer: Answer, commits: Commits) -> Result<Told, Failed> {
     let unread = |why: &str| Failed(format!("another route answered {why}"));
     let body = match answer.instead {
-        Instead::Nothing => answer.body,
+        // A caller is sent the same refusal either way.
+        Instead::Nothing | Instead::Unconfirmed => answer.body,
         Instead::Written(text) => {
             serde_json::from_str(&text).map_err(|_| unread("what is no JSON"))?
         }
@@ -400,6 +401,15 @@ mod tests {
         let hosted = hosted();
         let [one, other] = [hosted.answers(&LISTS), hosted.clone().answers(&LISTS)];
         assert!(Arc::ptr_eq(&one, &other));
+    }
+
+    #[test]
+    fn a_refusal_that_may_be_stored_reaches_who_asked_as_any_other() {
+        let refused = || Answer::error(StatusCode::CONFLICT, "conflict", "No answer in time.");
+        let [plain, unconfirmed] = [refused(), refused().unconfirmed()]
+            .map(|answer| told(answer, Commits::default()).unwrap());
+        assert_eq!(unconfirmed.status, StatusCode::CONFLICT);
+        assert_eq!(unconfirmed.body, plain.body);
     }
 
     #[test]
