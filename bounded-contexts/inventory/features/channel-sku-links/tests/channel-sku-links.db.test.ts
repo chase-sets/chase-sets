@@ -486,8 +486,10 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect(await stock({ "7001001": 0, "7001002": 0, "7001003": 4 })).toEqual({ opened: 0 });
       const after = await stored();
       // Its turn is all that changed: its evidence, revision and claim are the same.
-      const moved = { ...before[2]!, next_attempt_at: after[2]!.next_attempt_at };
-      expect(after).toEqual([before[0], before[1], moved, before[3]]);
+      const isMoved = (row: (typeof before)[number]) => row.account_id === "acc_seller" && row.sku_id === "7001003";
+      const turn = after.find(isMoved)!.next_attempt_at;
+      expect(turn).not.toEqual(before.find(isMoved)!.next_attempt_at);
+      expect(after).toEqual(before.map((row) => (isMoved(row) ? { ...row, next_attempt_at: turn } : row)));
       expect(await readInTurn()).toEqual(["7001003", "7001001", "7001002"]);
     });
 
