@@ -168,7 +168,7 @@ describe("staging aggregate direct backend envelope", () => {
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host passes.
       drains: { advisory: 29, bootstrap: 29 },
-      productionDrains: { bootstrap: 13 },
+      productionDrains: { bootstrap: 15 },
       trigger: 315,
       limit: 394,
       workerMaxConcurrentStarts: 2,
@@ -385,11 +385,11 @@ describe("staging aggregate direct backend envelope", () => {
       rolling: 12,
       bootstrap: 6,
     });
-    // Each further listener per process adds two to production's rollout: three stay under its trigger, four pass it.
+    // Each further listener per process adds two to production's rollout: two stay under its trigger, three pass it.
     expect(
-      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 5 }).productionPhases.rolling,
+      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 4 }).productionPhases.rolling,
     ).toBe(74);
-    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 6 })).toThrow(
+    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 5 })).toThrow(
       "Production direct backend envelope exceeds",
     );
     for (const key of ["apiWorkSignalPoolMax", "productionApiWorkSignalPoolMax"]) {
@@ -412,9 +412,9 @@ describe("staging aggregate direct backend envelope", () => {
     ).toEqual({ steady: 2, rolling: 4, representative: 2, advisory: 2, bootstrap: 2 });
     // Production would count a scaler as soon as it rendered one.
     expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 }).productionPhases).toEqual({
-      steady: 58,
-      rolling: 72,
-      bootstrap: 80,
+      steady: 60,
+      rolling: 74,
+      bootstrap: 82,
     });
     for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
       for (const value of [NaN, undefined, -1]) {
