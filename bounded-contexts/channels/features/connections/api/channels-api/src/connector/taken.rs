@@ -17,22 +17,20 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_channels_desired_state_runner::awaiting::parse;
 use chase_sets_channels_observation_retry_runner::observation::sha256;
+use chase_sets_channels_outbound_operations_runner::postgres::{
+    held::{self, Cutover},
+    time,
+    writers::ConnectionHealth,
+};
 use chase_sets_channels_outbound_operations_runner::{
     bound::{RAISE_HELD, RECHECK},
     holds::{Source, reads_admitted},
     live_export,
-    postgres::{
-        held::{self, Cutover},
-        time,
-        writers::ConnectionHealth,
-    },
     write_back::{self, WriteBack},
 };
 use chase_sets_event_store::{Client, Session, now};
-use chase_sets_projection_runner::{
-    js,
-    postgres::{Error, Handler},
-};
+use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 

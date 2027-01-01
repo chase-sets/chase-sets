@@ -788,7 +788,8 @@ mod tests {
     }
 
     fn of_run(end: Value) -> Result<Report, Unfit> {
-        let listing = of_listing(json!({ "kind": "applied" }));
+        let result = json!({ "kind": "succeeded", "externalListingId": "1" });
+        let listing = of_listing(json!({ "kind": "applied", "result": result }));
         read(&json!({ "reservationId": "cor_1", "outcomes": [listing], "runSettlement": end }))
     }
 

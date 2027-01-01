@@ -542,7 +542,7 @@ impl Turn<'_> {
         let mut kinds = claim.kinds().to_vec();
         // An order that is given out while an earlier pairing may still send could end as perhaps sent, without having
         // been begun.
-        if self.reads && kinds.iter().any(|kind| is_shipping(kind)) {
+        if self.reads && kinds.iter().any(&is_shipping) {
             let now = now();
             let asked = [of.connection, of.pairing, &now];
             if self.connector.is_there(EARLIER, &asked).await? {
