@@ -2,13 +2,12 @@
 //! recovery and the operator's blocked-stream retry. No bootstrap, wake,
 //! readiness or serving change. Each stored Product Measure fact goes through
 //! the shared Product Measure Publication staging under this subscription's
-//! checkpoint key, and a resolved or completed publication becomes the writes
+//! checkpoint key, and a resolved or completed publication becomes the write
 //! of the incumbent's `replaceResolvedProductMeasures`, with the values
-//! node-postgres would bind: the item's product rows, then its one item row.
+//! node-postgres would bind: the item's one row.
 //! See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::Value;
-use std::collections::HashSet;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -49,50 +48,9 @@ pub const REPLAY: Replay = Replay {
     interrupted: "catalog product measures transaction interrupted",
 };
 
-/// `replaceResolvedProductMeasures`'s first statement.
-pub const DELETE_SQL: &str =
-    "DELETE FROM catalog_resolved_product_measures WHERE catalog_item_id = $1";
-/// `replaceResolvedProductMeasures`'s statement for each product.
-pub const UPSERT_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
-         product_id,
-         catalog_item_id,
-         selected_options,
-         measure_snapshot,
-         missing_reason,
-         updated_at
-       ) VALUES ($1, $2, $3, $4, NULL, now())
-       ON CONFLICT (product_id) DO UPDATE SET
-         catalog_item_id = EXCLUDED.catalog_item_id,
-         selected_options = EXCLUDED.selected_options,
-         measure_snapshot = EXCLUDED.measure_snapshot,
-         missing_reason = EXCLUDED.missing_reason,
-         updated_at = EXCLUDED.updated_at"#;
-
-/// `UPSERT_SQL` for several products at once, in their order: each parameter lists one
-/// of its values for every product. It must name no product twice (see `batches`).
-pub const BATCH_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
-         product_id,
-         catalog_item_id,
-         selected_options,
-         measure_snapshot,
-         missing_reason,
-         updated_at
-       ) SELECT product.id, product.item, product.options::jsonb, product.measure::jsonb, NULL, now()
-       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[])
-         WITH ORDINALITY AS product(id, item, options, measure, place)
-       ORDER BY product.place
-       ON CONFLICT (product_id) DO UPDATE SET
-         catalog_item_id = EXCLUDED.catalog_item_id,
-         selected_options = EXCLUDED.selected_options,
-         measure_snapshot = EXCLUDED.measure_snapshot,
-         missing_reason = EXCLUDED.missing_reason,
-         updated_at = EXCLUDED.updated_at"#;
-/// The most products one statement writes. A card has about 85.
-const BATCH: usize = 500;
-
-/// `replaceResolvedProductMeasures`'s last statement: the item's one row, built from the
-/// products it has just written, over whatever row the item has. A list without products
-/// empties the item's row and writes none for an item that has no row.
+/// `replaceResolvedProductMeasures`'s statement: the item's one row, over whatever row the
+/// item has. A list without products empties the item's row and writes none for an item
+/// that has no row.
 pub const ITEM_INSERT_SQL: &str = r#"WITH emptied AS (
        UPDATE catalog_item_product_measures
        SET measures = '[]'::jsonb, products = '{}'::jsonb, updated_at = clock_timestamp()
@@ -123,33 +81,18 @@ pub const ITEM_INSERT_SQL: &str = r#"WITH emptied AS (
        measures = EXCLUDED.measures,
        products = EXCLUDED.products,
        updated_at = EXCLUDED.updated_at"#;
-/// How many statements end a replacement for the item's one row.
-pub const ITEM_STATEMENTS: usize = 1;
-
-/// The upserts of a replacement as the runs that one statement can write. A list that
-/// names a product twice is written one by one, because the later row replaces the
-/// earlier, and PostgreSQL refuses to change a row twice in one statement.
-pub fn batches(upserts: &[Statement]) -> std::slice::Chunks<'_, Statement> {
-    let mut named = HashSet::new();
-    let once = upserts
-        .iter()
-        .filter_map(|upsert| upsert.values.first()?.as_deref())
-        .all(|product| named.insert(product));
-    upserts.chunks(if once { BATCH } else { 1 })
-}
-
-/// The statement and its binds: `None` is SQL NULL, otherwise the text
-/// node-postgres sends for the incumbent's value.
+/// The binds of `ITEM_INSERT_SQL`: the item, `None` for SQL NULL, and its products as
+/// `JSON.stringify` writes them.
 #[derive(Debug, PartialEq)]
-pub struct Statement {
-    pub sql: &'static str,
-    pub values: Vec<Option<String>>,
+pub struct Replacement {
+    pub item: Option<String>,
+    pub products: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
     /// The incumbent's handler throws before its transaction commits: products
-    /// that are not iterable, a null product, or a Product Measure
+    /// that are no list, one without `selectedOptions`, or a Product Measure
     /// Publication the shared staging refuses. Its strict-per-stream policy
     /// quarantines the stream, and so does this port.
     Poison(&'static str),
@@ -193,58 +136,22 @@ pub fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>,
     })
 }
 
-/// `JSON.stringify` bound as a jsonb parameter: `undefined` (a missing
-/// member) binds NULL, any other value its JSON text. The column parses it,
-/// so key order does not matter.
-fn json(value: Option<&Value>) -> Option<String> {
-    value.map(js::stringify)
-}
-
 /// The incumbent's `replaceResolvedProductMeasures(db, catalogItemId,
-/// products)`: delete the item's rows, upsert each product in order, then
-/// write the item's one row from the same products (the last
-/// `ITEM_STATEMENTS` statement), as `JSON.stringify` of the list it iterated.
+/// products)`, whose one statement writes the item's row from the whole list.
 ///
-/// The whole handler rolls back when any step throws, so a throw decides the
-/// outcome before any bind this port refuses: products that `for...of`
-/// cannot iterate (anything but an array or a string) and a null product
-/// (whose `productId` read throws) quarantine the stream first. A string
-/// iterates its code points, each a primitive with no members.
-pub fn replacement(item: Option<&Value>, products: Option<&Value>) -> Result<Vec<Statement>, Stop> {
-    let products: Vec<Value> = match products {
-        Some(Value::Array(list)) => list.clone(),
-        Some(Value::String(text)) => text.chars().map(|c| Value::String(c.into())).collect(),
-        _ => return Err(Stop::Poison("products are not iterable")),
+/// A throw decides the outcome before the item this port may refuse to bind.
+/// The incumbent throws for what it cannot iterate and for a product whose
+/// `selectedOptions` is undefined, which that of a null or primitive product
+/// is too. An empty string it iterates, and PostgreSQL then refuses it.
+pub fn replacement(item: Option<&Value>, products: Option<&Value>) -> Result<Replacement, Stop> {
+    let Some(products @ Value::Array(list)) = products else {
+        return Err(Stop::Poison("products are no list"));
     };
-    if products.iter().any(Value::is_null) {
-        return Err(Stop::Poison("a product is null"));
+    if list.iter().any(|one| one.get("selectedOptions").is_none()) {
+        return Err(Stop::Poison("a product has no selected options"));
     }
-    let item = bind(item, "catalogItemId")?;
-    let mut statements = vec![Statement {
-        sql: DELETE_SQL,
-        values: vec![item.clone()],
-    }];
-    for product in &products {
-        let (product_id, selected_options) = match product {
-            Value::Object(member) => (
-                bind(member.get("productId"), "productId")?,
-                json(member.get("selectedOptions")),
-            ),
-            _ => (None, None),
-        };
-        statements.push(Statement {
-            sql: UPSERT_SQL,
-            values: vec![
-                product_id,
-                item.clone(),
-                selected_options,
-                Some(js::stringify(product)),
-            ],
-        });
-    }
-    statements.push(Statement {
-        sql: ITEM_INSERT_SQL,
-        values: vec![item, Some(js::stringify(&Value::Array(products)))],
-    });
-    Ok(statements)
+    Ok(Replacement {
+        item: bind(item, "catalogItemId")?,
+        products: js::stringify(products),
+    })
 }

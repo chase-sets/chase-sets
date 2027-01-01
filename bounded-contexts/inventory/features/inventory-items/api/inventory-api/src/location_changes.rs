@@ -219,7 +219,7 @@ fn result(id: &str, version: i64) -> Value {
     json!({ "storageLocationId": id, "version": version })
 }
 
-fn stream(id: &str) -> String {
+pub fn stream(id: &str) -> String {
     format!("inventory.storage-location-{id}")
 }
 
