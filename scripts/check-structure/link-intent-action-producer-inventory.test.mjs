@@ -211,7 +211,7 @@ afterAll(() => {
 it("link-intent-action-producer-inventory", () => {
   expect(rows.length).toBeGreaterThan(30);
   expect(rows.find((row) => row.function === "mapWaitlistAdmissionToTransactionalEmail").fields).toContainEqual(
-    expect.objectContaining({ field: "registrationPath" }),
+    expect.objectContaining({ field: "unsubscribeLink" }),
   );
   expect(verifyActionProducers(rows)).toEqual([]);
   expect(verifyActionProducers(rows.slice(1))).not.toEqual([]);

@@ -2,8 +2,10 @@ import { extractIdFromStreamId } from "@chase-sets/event-core";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { defineTransactionalEmail, type NotificationOutbox } from "@chase-sets/outbound-messaging";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
-import { stableWaitlistSignupId } from "../../domain/common";
+import { normalizeEmail, stableWaitlistSignupId } from "../../domain/common";
+import { readWaitlistMail } from "../../read-model/email-choices";
 import {
+  type CommercialEmailFooter,
   mapFoundersWindowOpenedToAdmissionEmail,
   mapWaitlistAdmissionToTransactionalEmail,
   mapWaitlistSignupRecordedToNurtureEmails,
@@ -40,33 +42,62 @@ type WaitlistAdmissionProfileRow = Readonly<{
   inventory_size: string | null;
 }>;
 
+type WaitlistEmailRecipient = CommercialEmailFooter & Readonly<{ email: string }>;
+
+/** Who a commercial email goes to, or null where none may go. */
+async function emailRecipient(
+  db: PgQueryable,
+  email: string,
+  event: Readonly<{ id: string; type: string }>,
+): Promise<WaitlistEmailRecipient | null> {
+  const mail = await readWaitlistMail(db, normalizeEmail(email));
+  if (!("withheld" in mail)) {
+    return { email, ...mail };
+  }
+  if (mail.withheld === "no-postal-address") {
+    console.warn("A waitlist email was not queued: the policy public-presence.waitlist-emails has no postal address.", {
+      eventId: event.id,
+      eventType: event.type,
+    });
+  }
+  return null;
+}
+
 export function buildWaitlistTransactionalEmailProjectionHandlers(
   db: PgQueryable,
   outbox: NotificationOutbox,
   projectionName = PUBLIC_PRESENCE_WAITLIST_TRANSACTIONAL_EMAIL_PROJECTION,
 ) {
   return {
-    ...defineTransactionalEmail<WaitlistSignupRecordedEmailData, string, "public-presence.waitlist-signup.recorded">({
+    ...defineTransactionalEmail<
+      WaitlistSignupRecordedEmailData,
+      WaitlistEmailRecipient,
+      "public-presence.waitlist-signup.recorded"
+    >({
       outbox,
       projectionName,
       on: "public-presence.waitlist-signup.recorded",
-      recipient: (data) => data.email || null,
+      recipient: (data, { event }) => (data.email ? emailRecipient(db, data.email, event) : null),
       template: (data, { recipient, event, correlationId }) =>
         mapWaitlistSignupRecordedToNurtureEmails({
-          email: recipient,
+          ...recipient,
           signupId: data.signupId,
           recordedAt: data.recordedAt ?? event.timing.occurredAt,
           correlationId,
         }),
     }),
-    ...defineTransactionalEmail<WaitlistSignupAdmittedEmailData, string, "public-presence.waitlist-signup.admitted">({
+    ...defineTransactionalEmail<
+      WaitlistSignupAdmittedEmailData,
+      WaitlistEmailRecipient,
+      "public-presence.waitlist-signup.admitted"
+    >({
       outbox,
       projectionName,
       on: "public-presence.waitlist-signup.admitted",
-      recipient: (data) => data.email || null,
+      recipient: (data, { event }) => (data.email ? emailRecipient(db, data.email, event) : null),
       template: (data, { recipient, event, correlationId }) => ({
         message: mapWaitlistAdmissionToTransactionalEmail({
-          email: recipient,
+          ...recipient,
           signupId: data.signupId,
           waveNumber: Number(data.waveNumber),
           correlationId,
@@ -76,7 +107,7 @@ export function buildWaitlistTransactionalEmailProjectionHandlers(
     }),
     ...defineTransactionalEmail<
       FoundersWindowOpenedEmailData,
-      { email: string; signupId: string; accountId: AccountId; profile: WaitlistAdmissionProfileRow },
+      WaitlistEmailRecipient & { signupId: string; accountId: AccountId; profile: WaitlistAdmissionProfileRow },
       "identity.account.founders-window-opened"
     >({
       outbox,
@@ -99,16 +130,21 @@ export function buildWaitlistTransactionalEmailProjectionHandlers(
           return null;
         }
 
-        return {
-          email: data.recipientEmail,
-          signupId,
-          accountId: extractIdFromStreamId(event.streamId, IDENTITY_ACCOUNT_STREAM_PREFIX) as AccountId,
-          profile,
-        };
+        const recipient = await emailRecipient(db, data.recipientEmail, event);
+        return (
+          recipient && {
+            ...recipient,
+            signupId,
+            accountId: extractIdFromStreamId(event.streamId, IDENTITY_ACCOUNT_STREAM_PREFIX) as AccountId,
+            profile,
+          }
+        );
       },
       template: (data, { recipient, correlationId }) => ({
         message: mapFoundersWindowOpenedToAdmissionEmail({
           email: recipient.email,
+          linkKey: recipient.linkKey,
+          postalAddress: recipient.postalAddress,
           signupId: recipient.signupId,
           accountId: recipient.accountId,
           betaAccessStartedAt: data.betaAccessStartedAt,

@@ -91,6 +91,18 @@ DigitalOcean DNS hosts `chasesets.com`; do not enable Route 53 automatic publish
 - Do not start with dedicated IPs. Revisit only after steady, clean volume justifies separate IP reputation management.
 - Do not use SES Tenant Management until Chase Sets sends on behalf of distinct seller brands or business units.
 
+## Waitlist News And Invitations
+
+The waitlist's welcome, founders fee, open offers and beta opening emails, its wave invitation and the email when founder pricing starts are commercial. Each carries an unsubscribe link, the same link in its `List-Unsubscribe` headers, and our postal address. An email that only confirms what someone just did needs none of these.
+
+1. The postal address is the `public-presence.waitlist-emails` policy, with the value `{ "postalAddress": "<our address in one line>" }`. Set it in the platform policy console. It is empty until then. Never enter an address we do not receive mail at.
+2. While it is empty, none of these emails is queued or sent, the worker logs "A waitlist email was not queued", and a wave cannot be admitted. Nobody is sent later what was not queued meanwhile. Order, payment and security emails are not affected.
+3. An email a release from before this rule queued has no link. It is refused when it is due, tried again and then marked `failed`.
+4. The link leads to `/unsubscribe` on the public site. Opening it changes nothing; its button, or the mail program's own, stops these emails at once and marks those still waiting `failed` with "not sent: the address stopped waitlist emails". The same page can ask for them again.
+5. The links and choices are in `public_presence_waitlist_email_choices`. Keep that table in every restore. Without it sent links stop working and addresses that unsubscribed are emailed again.
+
+Before the first send with a new address or mail provider setting, check in a received message that the DKIM signature covers `List-Unsubscribe` and `List-Unsubscribe-Post`. Mail programs offer their own button only then.
+
 ## Verification
 
 Before enabling SES in a shared environment:

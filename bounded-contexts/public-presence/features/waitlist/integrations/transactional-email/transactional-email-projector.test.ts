@@ -11,11 +11,64 @@ async function projectWaitlistEventToTransactionalEmail(
   await handlers[(event as { type: string }).type]?.(event);
 }
 
+const KEY = "ab".repeat(32);
+
+/** Answers the reads before an email: our postal address, the address's choice, and the invited signup. */
+function mailDb({
+  postalAddress = "1 Example Street, Testville" as string | null,
+  stopped = false,
+  signup = undefined as Record<string, unknown> | undefined,
+} = {}) {
+  return {
+    query: vi.fn(async (sql: string) => {
+      if (sql.includes("platform_policy_documents")) return { rows: [{ postal_address: postalAddress }] };
+      if (sql.includes("email_choices")) return { rows: [{ link_key: KEY, stopped }] };
+      return { rows: signup ? [signup] : [] };
+    }),
+  };
+}
+
 describe("waitlist transactional email projector", () => {
+  it.each([
+    ["the address stopped them", { stopped: true }, 0],
+    ["no postal address is set", { postalAddress: null }, 1],
+  ])("queues no news and no invitation when %s", async (_, answers, warnings) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const signup = { role: "buy", games: [], has_store_link: false, inventory_size: null };
+    try {
+      for (const event of [
+        { type: "public-presence.waitlist-signup.recorded", data: { signupId: "wls_test", email: "c@example.com" } },
+        {
+          type: "public-presence.waitlist-signup.admitted",
+          data: { signupId: "wls_test", email: "c@example.com", waveNumber: 1 },
+        },
+        {
+          type: "identity.account.founders-window-opened",
+          streamId: "identity.account-acc_1",
+          data: {
+            betaAccessStartedAt: "2026-07-31T00:00:00.000Z",
+            foundersWindowEndsAt: "2026-09-29T00:00:00.000Z",
+            recipientEmail: "c@example.com",
+          },
+        },
+      ]) {
+        warn.mockClear();
+        const outbox = { enqueueNotification: vi.fn(async () => undefined) };
+        const db = mailDb({ ...answers, signup });
+        await projectWaitlistEventToTransactionalEmail(db as never, outbox, transportEvent(event) as never);
+        expect(outbox.enqueueNotification).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledTimes(warnings);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("c@example.com");
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("enqueues four replay-stable scheduled deliveries for a recorded signup", async () => {
     const enqueued: EnqueueNotificationInput[] = [];
     const outbox = { enqueueNotification: vi.fn(async (input: EnqueueNotificationInput) => void enqueued.push(input)) };
-    const db = { query: vi.fn() };
+    const db = mailDb();
     const event = transportEvent({
       id: "evt_1",
       type: "public-presence.waitlist-signup.recorded",
@@ -46,11 +99,7 @@ describe("waitlist transactional email projector", () => {
 
   it("enqueues admission from the founders-window grant with the recipient account and missing-fields ask", async () => {
     const outbox = { enqueueNotification: vi.fn(async () => undefined) };
-    const db = {
-      query: vi.fn(async () => ({
-        rows: [{ role: "sell", games: [], has_store_link: false, inventory_size: null }],
-      })),
-    };
+    const db = mailDb({ signup: { role: "sell", games: [], has_store_link: false, inventory_size: null } });
 
     await projectWaitlistEventToTransactionalEmail(
       db as never,
@@ -68,7 +117,7 @@ describe("waitlist transactional email projector", () => {
       }) as never,
     );
 
-    expect(db.query).toHaveBeenCalledOnce();
+    expect(db.query).toHaveBeenCalledTimes(3);
     expect(outbox.enqueueNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         availableAt: "2026-07-31T12:00:00.000Z",
@@ -121,7 +170,7 @@ describe("waitlist transactional email projector", () => {
   it("issues one idempotent beta invitation from the admission event", async () => {
     let enqueued: EnqueueNotificationInput | null = null;
     const outbox = { enqueueNotification: vi.fn(async (input: EnqueueNotificationInput) => void (enqueued = input)) };
-    const db = { query: vi.fn() };
+    const db = mailDb();
     await projectWaitlistEventToTransactionalEmail(
       db as never,
       outbox,
@@ -134,7 +183,6 @@ describe("waitlist transactional email projector", () => {
         data: { signupId: "wls_test", email: "collector@example.com", waveNumber: 1, invitationId: "wvi_1_test" },
       }) as never,
     );
-    expect(db.query).not.toHaveBeenCalled();
     expect(enqueued).toEqual(
       expect.objectContaining({
         message: expect.objectContaining({ idempotencyKey: "public-presence:beta-invitation:wls_test" }),

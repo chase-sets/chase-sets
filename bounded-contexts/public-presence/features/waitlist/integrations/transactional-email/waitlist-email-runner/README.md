@@ -37,6 +37,13 @@ delivery id is the message's idempotency key:
 A falsy email writes nothing. The signup emails' recipient is otherwise the
 stored value as it is.
 
+Each of these emails is news or an invitation, so it carries a link that stops
+them and our postal address. The runner reads the address from the policy
+`public-presence.waitlist-emails`, and logs a warning and writes nothing while
+none is set. It then reads the recipient's row in
+`public_presence_waitlist_email_choices`, or adds it with a new link key, and
+writes nothing for an address that stopped these emails.
+
 A replayed or repeated fact upserts the same rows: a sent email keeps its
 message, channel payload and schedule; others take the replayed message, the
 earlier schedule and the larger attempt limit. `context.json` declares the group
@@ -61,23 +68,24 @@ where the signup is gone, as the incumbent does.
 
 A handler that throws quarantines the stream on both sides: a recorded signup
 date that is empty or not a date, a window date that is absent, empty or not a
-date, and a `recipientEmail` that is not a string or not an email address.
+date, and an `email` or `recipientEmail` that is not a string or not an email
+address.
 
 Each of these stalls the group without writing an email, so it needs a handback
 to pass; the incumbent applies the fact. A stall leaves one `transient` ledger
 row for it:
 
 - A payload that is not an object. The incumbent's page read refuses it too.
-- A signup id that is an object or array, or an email that holds an object.
+- A signup id that is an object or array.
 - A date in a form the port does not evaluate, such as `1 Dec 2026` or a date
   without a time, or a
   `recordedAt` or window date that is a number, boolean, object or array. A null
   window date also stalls.
 - A wave stored as a string that is not a plain decimal integer, such as `0x10`,
   or as an object or array.
-- A `recipientEmail` with a non-ASCII letter that lowercases to another, such as
-  `É`. Rust and Node can carry different Unicode case tables, and the signup id
-  is a hash of the lowercase address.
+- An `email` or `recipientEmail` with a non-ASCII letter that lowercases to
+  another, such as `É`. Rust and Node can carry different Unicode case tables,
+  and the signup id and the unsubscribe link go by the lowercase address.
 
 Public Presence's and Identity's commands record none of these; Identity stores
 the address already in lowercase. The census before wiring should look for them.
@@ -89,10 +97,10 @@ again and needs the same handback.
 `waitlist-email-native-runner-parity.db.test.ts` runs the example binary against
 the incumbent's group runner on separate schemas of one disposable database. It
 compares every outbox column except the generated id (the two clock times are
-checked for agreement), both checkpoints, the ledger and quarantine through:
+checked for agreement, and a link key for the address it belongs to), both checkpoints, the ledger and quarantine through:
 
-- schedules from stored, absent and offset times, escaping, recipients that are
-  not strings, each wave form, a repeated signup and filtered facts
+- schedules from stored, absent and offset times, escaping, a padded address, one
+  that stopped these emails, each wave form, a repeated signup and filtered facts
 - each founders profile, a padded address and an account without a signup
 - handback in both directions
 - a lost marker and an operator rebuild over a sent email, altered emails and
@@ -103,5 +111,7 @@ checked for agreement), both checkpoints, the ledger and quarantine through:
 
 The cutover needs the census above, and the runbook's readiness fingerprint and
 handback rehearsal like any other group. The native target role needs SELECT,
-INSERT and UPDATE on `notification_outbox`, USAGE on its id sequence and SELECT
-on `public_presence_waitlist_signups`, as the parity test grants.
+INSERT and UPDATE on `notification_outbox` and
+`public_presence_waitlist_email_choices`, USAGE on the outbox's id sequence, and
+SELECT on `public_presence_waitlist_signups` and `platform_policy_documents`, as
+the parity test grants.

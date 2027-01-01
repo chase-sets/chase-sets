@@ -557,6 +557,12 @@
     },
     {
       "deployable": "public-web",
+      "family": "unsubscribe",
+      "owningContext": "public-presence",
+      "purpose": "Stop or resume waitlist news and invitations from an email's link (public-presence)."
+    },
+    {
+      "deployable": "public-web",
       "family": "welcome",
       "owningContext": "public-presence",
       "purpose": "Welcome surface (public-presence)."

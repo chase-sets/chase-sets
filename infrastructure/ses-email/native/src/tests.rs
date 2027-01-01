@@ -79,6 +79,7 @@ fn email(to: &[String]) -> Email<'_> {
         criticality: "mandatory",
         idempotency_key: "ntf_1",
         correlation_id: "corr_1",
+        unsubscribe_url: None,
     }
 }
 
@@ -342,6 +343,27 @@ fn only_settings_that_can_be_sent_are_taken() {
     }
 }
 
+#[tokio::test]
+async fn an_email_that_can_be_stopped_says_so_to_the_mail_program() {
+    let to = addresses(&["a@example.test"]);
+    let news = Email {
+        unsubscribe_url: Some("https://example.test/unsubscribe?key=ab"),
+        ..email(&to)
+    };
+    let (_, asked) = sent(&news, &[reply("200 OK", "", ACCEPTED)]).await;
+    let headers = asked[0].1["Content"]["Simple"]["Headers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(headers.len(), 7);
+    assert_eq!(
+        headers[5..],
+        [
+            json!({ "Name": "List-Unsubscribe", "Value": "<https://example.test/unsubscribe?key=ab>" }),
+            json!({ "Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click" }),
+        ]
+    );
+}
+
 #[test]
 fn the_incumbent_still_builds_the_same_email() {
     let gateway = include_str!("../../index.ts");
@@ -351,6 +373,8 @@ fn the_incumbent_still_builds_the_same_email() {
         "{ Name: \"X-ChaseSets-Template-Version\", Value: String(message.templateVersion) },",
         "{ Name: \"X-ChaseSets-Idempotency-Key\", Value: message.idempotencyKey },",
         "{ Name: \"X-ChaseSets-Correlation-Id\", Value: message.correlationId },",
+        "{ Name: \"List-Unsubscribe\", Value: `<${rendered.unsubscribeUrl}>` },",
+        "{ Name: \"List-Unsubscribe-Post\", Value: \"List-Unsubscribe=One-Click\" },",
         "{ Name: \"message_type\", Value: message.messageType },",
         "{ Name: \"template_id\", Value: message.templateId },",
         "{ Name: \"criticality\", Value: message.criticality },",

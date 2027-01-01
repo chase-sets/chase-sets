@@ -120,11 +120,14 @@ export const shown = messageRows.length - 3;
 export const all = messageRows.length;
 
 export const policy = "public-presence.beta-waves";
+/** What the emails of a wave need before anybody is let in. */
+export const emailPolicy = "public-presence.waitlist-emails";
 export const documents = {
   usual: id("pol", 1),
   before: id("pol", 2),
   next: id("pol", 3),
   other: id("pol", 4),
+  emails: id("pol", 5),
 } as const;
 const wave = (waveNumber: unknown, opensAt: unknown, inviteCount: unknown, rolloutExposurePercent: unknown) => ({
   waveNumber,
@@ -174,6 +177,7 @@ const documentRows: readonly Row[] = [
   document(documents.before, [], { effective_from: ago(11 * day) }),
   document(documents.next, [], { effective_from: ago(-day) }),
   document(documents.other, [], { effective_from: ago(day), policy_key: "public-presence.parity" }),
+  document(documents.emails, { postalAddress: "1 Example Street\nTestville" }, { policy_key: emailPolicy }),
 ];
 
 export async function seedPublicPresence(urls: ContextUrls): Promise<Fixture> {

@@ -491,6 +491,13 @@ export function createSesTransactionalEmailGateway(options: SesEmailGatewayOptio
               { Name: "X-ChaseSets-Template-Version", Value: String(message.templateVersion) },
               { Name: "X-ChaseSets-Idempotency-Key", Value: message.idempotencyKey },
               { Name: "X-ChaseSets-Correlation-Id", Value: message.correlationId },
+              // One-click unsubscribe (RFC 8058).
+              ...(rendered.unsubscribeUrl
+                ? [
+                    { Name: "List-Unsubscribe", Value: `<${rendered.unsubscribeUrl}>` },
+                    { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+                  ]
+                : []),
             ],
           },
         },

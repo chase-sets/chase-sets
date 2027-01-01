@@ -62,6 +62,17 @@ CREATE INDEX IF NOT EXISTS public_presence_waitlist_signups_role_idx
 CREATE INDEX IF NOT EXISTS public_presence_waitlist_signups_utm_source_idx
   ON public_presence_waitlist_signups (utm_source, updated_at DESC);
 
+-- One row per address a commercial waitlist email was queued for: the key of its
+-- unsubscribe link, and whether it stopped these emails. Not a projection: no
+-- event holds the key, so losing a row breaks the links already sent.
+CREATE TABLE IF NOT EXISTS public_presence_waitlist_email_choices (
+  email text PRIMARY KEY,
+  link_key text NOT NULL UNIQUE,
+  stopped_at timestamptz NULL,
+  choice_version bigint NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL
+);
+
 -- No index on referred_by_signup_id yet: prelaunch waitlist volume is small
 -- enough that the admin ranking query and referral-summary count scan the
 -- table directly. Add CREATE INDEX CONCURRENTLY through the schemaMigrations

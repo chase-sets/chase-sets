@@ -16,6 +16,28 @@ pub struct Email {
     pub idempotency_key: String,
 }
 
+/// `CommercialEmailFooter`: the way to stop these emails, and our postal address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Footer {
+    pub link_key: String,
+    pub postal_address: String,
+}
+
+impl Footer {
+    /// The template data every email ends with.
+    fn fields(&self) -> [(&'static str, String); 2] {
+        [
+            ("unsubscribeLink", unsubscribe_link(&self.link_key)),
+            ("postalAddress", self.postal_address.clone()),
+        ]
+    }
+}
+
+/// `waitlistUnsubscribeLink`.
+pub fn unsubscribe_link(link_key: &str) -> String {
+    format!("{PUBLIC_ORIGIN}/unsubscribe?key={link_key}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Welcome,
@@ -46,7 +68,7 @@ pub const NURTURE: [(Step, i64); 4] = [
 ];
 
 /// `mapWaitlistNurtureEmail`. `signup` is the signup id's template text.
-pub fn nurture(step: Step, signup: &str) -> Email {
+pub fn nurture(step: Step, signup: &str, footer: &Footer) -> Email {
     let name = step.name();
     let referral = ("referralLink", referral_link(signup, name));
     let welcome = |content| {
@@ -56,7 +78,7 @@ pub fn nurture(step: Step, signup: &str) -> Email {
             content,
         )
     };
-    let (subject, template_id, template_data) = match step {
+    let (subject, template_id, mut template_data) = match step {
         Step::Welcome => (
             "Welcome to Chase Sets early access",
             "waitlist_nurture_welcome",
@@ -139,6 +161,7 @@ pub fn nurture(step: Step, signup: &str) -> Email {
             ],
         ),
     };
+    template_data.extend(footer.fields());
     Email {
         message_type: format!("public-presence.waitlist-nurture.{name}"),
         category: Some(crate::CRITICALITY),
@@ -150,7 +173,8 @@ pub fn nurture(step: Step, signup: &str) -> Email {
 }
 
 /// `mapWaitlistAdmissionToTransactionalEmail`, which sets no category.
-pub fn invitation(wave: &str, signup: &str) -> Email {
+pub fn invitation(wave: &str, signup: &str, footer: &Footer) -> Email {
+    let [unsubscribe, address] = footer.fields();
     Email {
         message_type: "public-presence.waitlist-signup.admitted".to_owned(),
         category: None,
@@ -162,7 +186,9 @@ pub fn invitation(wave: &str, signup: &str) -> Email {
                 "intro",
                 "Create your Chase Sets account with this email to enter the beta.".to_owned(),
             ),
-            ("registrationPath", "/register".to_owned()),
+            ("detailsLink", format!("{MARKETPLACE_ORIGIN}/register")),
+            unsubscribe,
+            address,
         ],
         idempotency_key: format!("public-presence:beta-invitation:{signup}"),
     }
@@ -176,7 +202,9 @@ pub fn founders(
     starts: &str,
     ends: &str,
     missing: &[&str],
+    footer: &Footer,
 ) -> Email {
+    let [unsubscribe, address] = footer.fields();
     let ask = if missing.is_empty() {
         "Your wave-placement profile is complete. Start with the first-listing walkthrough when you are ready.".to_owned()
     } else {
@@ -225,6 +253,8 @@ pub fn founders(
                 ),
             ),
             ("referralLink", referral_link(signup, ADMITTED_STEP)),
+            unsubscribe,
+            address,
         ],
         idempotency_key: format!(
             "public-presence:waitlist-nurture:{signup}:{ADMITTED_STEP}:{started_at}"

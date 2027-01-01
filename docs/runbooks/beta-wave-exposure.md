@@ -8,6 +8,7 @@ Public Presence controls **who** enters beta. Argo Rollouts controls the deploym
 2. For waves 2 and 3, record checkout failure rate below 2%, near-real-time projections with no sustained backlog, and support load within solo-operator capacity. A date alone never clears these gates.
 3. Confirm the policy's `inviteCount` and `rolloutExposurePercent` for the wave. The launch policy pairs 100/10%, 250/25%, and 500/50%; revisions must keep the exposure on an analyzed Argo weight.
 4. Confirm that every API and worker pod leaves out the signups made by our own release checks, as described below. Do this before every wave, because a rollback can bring an older release back.
+5. Confirm that the `public-presence.waitlist-emails` policy holds our postal address (see `docs/runbooks/email-operations.md`). Without it the command is refused, because no invitation could be sent. People who stopped waitlist emails are admitted too, but get no invitation email.
 
 ### Confirm every pod leaves out our own signups
 

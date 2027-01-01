@@ -8,6 +8,7 @@ mod admission;
 mod analytics;
 mod campaign;
 mod cohort;
+mod emails;
 #[cfg(test)]
 mod incumbent_tests;
 mod joining;

@@ -7,7 +7,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::time::{self, Parsed};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 const POLICY: &str = "public-presence.beta-waves";
 
@@ -184,11 +184,19 @@ fn decode(value: &Value) -> Result<Policy, Refusal> {
     })
 }
 
+/// The document of a policy that is in force at a moment: its `document_id` and `value`.
+pub async fn document(
+    db: &Pool,
+    policy: &str,
+    now: &str,
+) -> Result<Option<Map<String, Value>>, Failed> {
+    let binds = [Bind::Text(policy), Bind::Text(now)];
+    Ok(rows::all(db, IN_FORCE, &binds).await?.into_iter().next())
+}
+
 /// The policy that holds at a moment, or why the document in force is none.
 pub async fn in_force(db: &Pool, now: &str) -> Result<Result<Policy, Refusal>, Failed> {
-    let binds = [Bind::Text(POLICY), Bind::Text(now)];
-    let documents = rows::all(db, IN_FORCE, &binds).await?;
-    let Some(document) = documents.first() else {
+    let Some(document) = document(db, POLICY, now).await? else {
         return Ok(Ok(at_launch()));
     };
     let policy = decode(document.get("value").ok_or_else(rows::unread)?);

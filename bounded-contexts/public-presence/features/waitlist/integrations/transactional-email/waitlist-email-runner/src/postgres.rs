@@ -1,7 +1,7 @@
 use crate::{
-    ACCOUNT_STREAM_PREFIXES, ACCOUNTS, ACCOUNTS_ORDER, PROFILE_SQL, Profile,
-    SIGNUP_STREAM_PREFIXES, SIGNUPS, SIGNUPS_ORDER, Statement, Stop, founders_email, invitee,
-    signup_emails,
+    ACCOUNT_STREAM_PREFIXES, ACCOUNTS, ACCOUNTS_ORDER, EMAIL_POLICY, LINK_KEY_SQL,
+    POSTAL_ADDRESS_SQL, PROFILE_SQL, Profile, SIGNUP_STREAM_PREFIXES, SIGNUPS, SIGNUPS_ORDER,
+    Statement, Stop, emails::Footer, founders_email, invitee, recipient, signup_emails,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -103,9 +103,13 @@ pub const PARAMS: [Type; 15] = [
     Type::TIMESTAMPTZ,
 ];
 
-/// The profile read's parameter and columns.
-pub const PROFILE_PARAMS: [Type; 1] = [Type::TEXT];
+/// The profile read's columns.
 pub const PROFILE_COLUMNS: [Type; 4] = [Type::TEXT, Type::JSONB, Type::BOOL, Type::TEXT];
+
+/// The parameter of each read, and the columns of the postal address and of the link key.
+pub const READ_PARAMS: [Type; 1] = [Type::TEXT];
+pub const POSTAL_ADDRESS_COLUMNS: [Type; 1] = [Type::TEXT];
+pub const LINK_KEY_COLUMNS: [Type; 2] = [Type::TEXT, Type::BOOL];
 
 /// One planned value sent in text format, as node-postgres sends every bind,
 /// so PostgreSQL parses the position, the attempts and the times exactly as
@@ -154,7 +158,13 @@ impl Projection for Signups {
     const STREAM_PREFIXES: &'static [&'static str] = SIGNUP_STREAM_PREFIXES;
     const RESET: Option<Reset> = RESET;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        for statement in signup_emails(row, &now()).map_err(stopped)? {
+        let Some(recipient) = recipient(row).map_err(stopped)? else {
+            return Ok(());
+        };
+        let Some(footer) = read_mail(handler, &recipient.address, row).await? else {
+            return Ok(());
+        };
+        for statement in signup_emails(row, &recipient, &footer, &now()).map_err(stopped)? {
             enqueue(handler, &statement).await?;
         }
         Ok(())
@@ -174,26 +184,65 @@ impl Projection for Accounts {
         let Some(profile) = read_profile(handler, &invitee.signup_id).await? else {
             return Ok(());
         };
-        let statement = founders_email(row, &invitee, &profile, &now()).map_err(stopped)?;
+        let Some(footer) = read_mail(handler, &invitee.address, row).await? else {
+            return Ok(());
+        };
+        let statement =
+            founders_email(row, &invitee, &profile, &footer, &now()).map_err(stopped)?;
         enqueue(handler, &statement).await
     }
+}
+
+/// What an email to `address` ends with (`readWaitlistMail`), or none where no
+/// commercial email may go: we have no postal address, which is logged, or the
+/// address stopped these emails.
+async fn read_mail(
+    handler: &mut Handler<'_>,
+    address: &str,
+    row: &Fact,
+) -> Result<Option<Footer>, Error> {
+    let refused = |_| Error::Database;
+    let found = one(handler, POSTAL_ADDRESS_SQL, EMAIL_POLICY, &POSTAL_ADDRESS_COLUMNS).await?;
+    let postal_address: Option<String> = match found {
+        Some(policy) => policy.try_get(0).map_err(refused)?,
+        None => None,
+    };
+    let Some(postal_address) = postal_address else {
+        tracing::warn!(
+            event_id = %row.id,
+            event_type = %row.kind,
+            "A waitlist email was not queued: the policy {EMAIL_POLICY} has no postal address."
+        );
+        return Ok(None);
+    };
+    let choice = one(handler, LINK_KEY_SQL, address, &LINK_KEY_COLUMNS)
+        .await?
+        .ok_or(Error::State)?;
+    let stopped: bool = choice.try_get(1).map_err(refused)?;
+    Ok((!stopped).then_some(Footer {
+        link_key: choice.try_get(0).map_err(refused)?,
+        postal_address,
+    }))
+}
+
+/// The first row of a statement with one text parameter, unless the server infers other types.
+async fn one(
+    handler: &mut Handler<'_>,
+    sql: &'static str,
+    bind: &str,
+    columns: &[Type],
+) -> Result<Option<tokio_postgres::Row>, Error> {
+    let stmt = handler.prepare(sql).await?;
+    if stmt.params() != READ_PARAMS || !stmt.columns().iter().map(|c| c.type_()).eq(columns) {
+        return Err(Error::State);
+    }
+    Ok(handler.query(&stmt, &[&TextBind(bind)]).await?.pop())
 }
 
 /// The invited signup as the incumbent reads it inside the handler's
 /// transaction, or none.
 async fn read_profile(handler: &mut Handler<'_>, signup: &str) -> Result<Option<Profile>, Error> {
-    let stmt = handler.prepare(PROFILE_SQL).await?;
-    if stmt.params() != PROFILE_PARAMS
-        || !stmt
-            .columns()
-            .iter()
-            .map(|c| c.type_())
-            .eq(PROFILE_COLUMNS.iter())
-    {
-        return Err(Error::State);
-    }
-    let rows = handler.query(&stmt, &[&TextBind(signup)]).await?;
-    let Some(row) = rows.first() else {
+    let Some(row) = one(handler, PROFILE_SQL, signup, &PROFILE_COLUMNS).await? else {
         return Ok(None);
     };
     let refused = |_| Error::Database;
@@ -232,7 +281,7 @@ mod tests {
             Ok(IsNull::No)
         ));
         assert_eq!(&out[..], b"2026-12-01T00:00:00.000Z");
-        for ty in PARAMS.iter().chain(&PROFILE_PARAMS) {
+        for ty in PARAMS.iter().chain(&READ_PARAMS) {
             assert!(TextBind::accepts(ty));
         }
         for ty in [Type::JSONB, Type::NUMERIC, Type::BOOL, Type::TEXT_ARRAY] {

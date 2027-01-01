@@ -744,6 +744,11 @@ it.skipIf(!config)(
           preferencesLink: "https://example.test/preferences",
           referralLink: "https://example.test/r",
         };
+        // Waitlist news is refused without these.
+        const footer = {
+          unsubscribeLink: "https://example.test/unsubscribe?key=ab",
+          postalAddress: "1 Example Street",
+        };
         for (const template of [
           "auth_magic_link",
           "auth_invitation_acceptance_link",
@@ -759,12 +764,18 @@ it.skipIf(!config)(
           "shipment_delivered",
           "any_other",
         ]) {
-          await post("c-full-" + template, [email()], { templateId: template, templateData: words });
-          await post("c-bare-" + template, [email()], { templateId: template });
+          await post("c-full-" + template, [email()], {
+            templateId: template,
+            templateData: { ...words, ...footer },
+          });
+          await post("c-bare-" + template, [email()], {
+            templateId: template,
+            ...(template.startsWith("waitlist_nurture_") ? { templateData: footer } : {}),
+          });
         }
         await post("c-welcome", [email()], {
           templateId: "waitlist_nurture_later",
-          templateData: { welcomeLink: "https://example.test/welcome" },
+          templateData: { welcomeLink: "https://example.test/welcome", ...footer },
         });
         await both("c-templates");
         // A worker without an email provider takes each email and sends none.

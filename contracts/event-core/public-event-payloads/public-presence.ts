@@ -91,12 +91,23 @@ export type WaitlistReferralLinkProvisionedPayload = Readonly<{
   issuedAt: string;
 }>;
 
+/** Whose choice it is stands only in the stream's name, as the digest of the address. */
+export type WaitlistEmailsStoppedPayload = Readonly<{
+  stoppedAt: string;
+}>;
+
+export type WaitlistEmailsResumedPayload = Readonly<{
+  resumedAt: string;
+}>;
+
 export type PublicPresenceEventPayloads = Readonly<{
   "public-presence.waitlist-signup.recorded": WaitlistSignupRecordedPayload;
   "public-presence.waitlist-signup.updated": WaitlistSignupUpdatedPayload;
   "public-presence.waitlist-signup.cohort-quality-provided": WaitlistCohortQualityProvidedPayload;
   "public-presence.waitlist-signup.admitted": WaitlistSignupAdmittedPayload;
   "public-presence.waitlist-address.reserved": WaitlistAddressReservedPayload;
+  "public-presence.waitlist-emails.stopped": WaitlistEmailsStoppedPayload;
+  "public-presence.waitlist-emails.resumed": WaitlistEmailsResumedPayload;
   "public-presence.waitlist-referral-code.reserved": WaitlistReferralCodeReservedPayload;
   "public-presence.waitlist-referral-code.issued": WaitlistReferralCodeIssuedPayload;
   "public-presence.waitlist-referral-link.provisioned": WaitlistReferralLinkProvisionedPayload;

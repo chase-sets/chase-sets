@@ -13,11 +13,21 @@ export const WAITLIST_NURTURE_SEQUENCE = [
 
 export type WaitlistNurtureStep = (typeof WAITLIST_NURTURE_SEQUENCE)[number]["step"] | "wave-admitted";
 
-export type WaitlistNurtureEmailIntentInput = Readonly<{
-  email: string;
-  signupId: string;
-  correlationId: string;
+/**
+ * News and invitations may only go out with a way to stop them and our postal address. Every email this file
+ * makes is one: none only confirms what somebody just did.
+ */
+export type CommercialEmailFooter = Readonly<{
+  linkKey: string;
+  postalAddress: string;
 }>;
+
+export type WaitlistNurtureEmailIntentInput = CommercialEmailFooter &
+  Readonly<{
+    email: string;
+    signupId: string;
+    correlationId: string;
+  }>;
 
 export type WaitlistNurtureSequenceIntentInput = WaitlistNurtureEmailIntentInput &
   Readonly<{
@@ -31,6 +41,11 @@ export type WaitlistAdmissionEmailIntentInput = WaitlistNurtureEmailIntentInput 
     foundersWindowEndsAt: string;
     missingCohortFields: readonly string[];
   }>;
+
+/** Where an address stops these emails. The link names a key, never the address. */
+export function waitlistUnsubscribeLink(linkKey: string) {
+  return `${PUBLIC_ORIGIN}/unsubscribe?key=${linkKey}`;
+}
 
 export function waitlistNurtureAvailableAt(recordedAt: string, ageDays: number) {
   const value = new Date(recordedAt);
@@ -53,6 +68,7 @@ export function mapWaitlistNurtureEmail(
   input: WaitlistNurtureEmailIntentInput,
 ): NotificationMessage {
   const referralLink = trackedReferralLink(input.signupId, step);
+  const unsubscribeLink = waitlistUnsubscribeLink(input.linkKey);
   const welcomeLink = trackedPublicUrl(`/welcome?signup=${encodeURIComponent(input.signupId)}`, step, "welcome");
   const common = {
     messageType: `public-presence.waitlist-nurture.${step}` as const,
@@ -84,6 +100,8 @@ export function mapWaitlistNurtureEmail(
           "discord_invite",
         ),
         referralLink,
+        unsubscribeLink,
+        postalAddress: input.postalAddress,
       },
     });
   }
@@ -101,6 +119,8 @@ export function mapWaitlistNurtureEmail(
           "The Founders offer is a draft under review and is not a current discount. The fee you see before you confirm a listing is the fee that locks.",
         detailsLink: trackedPublicUrl("/sales-fees", step, "sales_fees"),
         referralLink,
+        unsubscribeLink,
+        postalAddress: input.postalAddress,
       },
     });
   }
@@ -116,6 +136,8 @@ export function mapWaitlistNurtureEmail(
           "An accepted open offer becomes a marketplace order with checkout fee and shipping shown before payment. The 30-second demo is still in production, so the current preview explains the shipped workflow without pretending the clip is live.",
         detailsLink: trackedPublicUrl("/#open-offers", step, "open_offers_preview"),
         referralLink,
+        unsubscribeLink,
+        postalAddress: input.postalAddress,
       },
     });
   }
@@ -132,6 +154,8 @@ export function mapWaitlistNurtureEmail(
         "Choose the games you sell; note a realistic inventory-size range; keep a TCGplayer or eBay store link handy; prepare clear front-and-back photos and grading certification details where applicable.",
       detailsLink: welcomeLink,
       referralLink,
+      unsubscribeLink,
+      postalAddress: input.postalAddress,
     },
   });
 }
@@ -163,6 +187,8 @@ export function mapFoundersWindowOpenedToAdmissionEmail(input: WaitlistAdmission
           : trackedMarketplaceUrl("/account/sell-list", step, "first_listing_walkthrough"),
       preferencesLink: trackedMarketplaceUrl("/?notifications=settings", step, "email_preferences"),
       referralLink: trackedReferralLink(input.signupId, step),
+      unsubscribeLink: waitlistUnsubscribeLink(input.linkKey),
+      postalAddress: input.postalAddress,
     },
     idempotencyKey: `public-presence:waitlist-nurture:${input.signupId}:${step}:${input.betaAccessStartedAt}`,
     correlationId: input.correlationId,
@@ -200,12 +226,9 @@ function formatDate(value: string) {
   );
 }
 
-export function mapWaitlistAdmissionToTransactionalEmail(input: {
-  email: string;
-  signupId: string;
-  waveNumber: number;
-  correlationId: string;
-}): NotificationMessage {
+export function mapWaitlistAdmissionToTransactionalEmail(
+  input: WaitlistNurtureEmailIntentInput & Readonly<{ waveNumber: number }>,
+): NotificationMessage {
   return createTransactionalEmailNotificationMessage({
     messageType: "public-presence.waitlist-signup.admitted",
     criticality: "operational",
@@ -217,7 +240,9 @@ export function mapWaitlistAdmissionToTransactionalEmail(input: {
     templateData: {
       headline: `You are invited to beta wave ${input.waveNumber}.`,
       intro: "Create your Chase Sets account with this email to enter the beta.",
-      registrationPath: "/register",
+      detailsLink: `${MARKETPLACE_ORIGIN}/register`,
+      unsubscribeLink: waitlistUnsubscribeLink(input.linkKey),
+      postalAddress: input.postalAddress,
     },
     idempotencyKey: `public-presence:beta-invitation:${input.signupId}`,
     correlationId: input.correlationId,

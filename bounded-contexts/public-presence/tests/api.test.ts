@@ -90,6 +90,7 @@ function createServices(overrides: Partial<WaitlistServices> = {}) {
       rolloutExposurePercent: 10,
       policyDocumentId: "pol_wave",
     })),
+    setWaitlistEmails: vi.fn(async () => undefined),
     projectors: [],
   } satisfies WaitlistServices;
 
@@ -617,6 +618,27 @@ describe("public presence API", () => {
       await expect(response.json()).resolves.toMatchObject({ error: { message: "A reason to show." } });
     }
     quiet.mockRestore();
+  });
+
+  it("answers an unsubscribe request the same way whoever's key it is", async () => {
+    const setWaitlistEmails = vi.fn(async () => undefined);
+    const app = publicAppFor(createServices({ setWaitlistEmails }));
+    const post = (body: string) =>
+      app.request("/waitlist/emails", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+
+    for (const key of ["ab".repeat(32), "nobody's"]) {
+      for (const wanted of [false, true]) {
+        const response = await post(JSON.stringify({ key, wanted }));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ status: wanted ? "on" : "off" });
+        expect(setWaitlistEmails).toHaveBeenLastCalledWith({ linkKey: key, wanted }, expect.anything());
+      }
+    }
+    setWaitlistEmails.mockClear();
+    for (const body of ["", "[]", "{}", '{"key":1,"wanted":false}', '{"key":"a","wanted":"no"}']) {
+      expect((await post(body)).status).toBe(400);
+    }
+    expect(setWaitlistEmails).not.toHaveBeenCalled();
   });
 
   it("rejects a cohort-quality save for a malformed signup id", async () => {

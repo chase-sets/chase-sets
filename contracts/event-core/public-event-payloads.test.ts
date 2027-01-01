@@ -79,6 +79,8 @@ import type {
   SupportRequestResolvedPayload,
   WaitlistSignupRecordedPayload,
   WaitlistAddressReservedPayload,
+  WaitlistEmailsResumedPayload,
+  WaitlistEmailsStoppedPayload,
   WaitlistReferralCodeIssuedPayload,
   WaitlistReferralCodeReservedPayload,
   WaitlistReferralLinkProvisionedPayload,
@@ -1240,6 +1242,14 @@ const publicPresenceReferralTypeIdentity = {
   addressReserved: true satisfies IsExactly<
     ChaseSetsEventPayloads["public-presence.waitlist-address.reserved"],
     WaitlistAddressReservedPayload
+  >,
+  emailsStopped: true satisfies IsExactly<
+    ChaseSetsEventPayloads["public-presence.waitlist-emails.stopped"],
+    WaitlistEmailsStoppedPayload
+  >,
+  emailsResumed: true satisfies IsExactly<
+    ChaseSetsEventPayloads["public-presence.waitlist-emails.resumed"],
+    WaitlistEmailsResumedPayload
   >,
   reserved: true satisfies IsExactly<
     ChaseSetsEventPayloads["public-presence.waitlist-referral-code.reserved"],

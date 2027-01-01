@@ -165,6 +165,8 @@ export type RenderedTransactionalEmail = Readonly<{
   subject: string;
   htmlBody: string;
   textBody: string;
+  /** Where a mail program can stop this kind of email for its reader with one POST. Only commercial email has it. */
+  unsubscribeUrl?: string;
 }>;
 
 export interface TransactionalEmailTemplateRenderer {

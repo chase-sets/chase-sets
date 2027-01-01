@@ -380,14 +380,21 @@ fn every_template_writes_the_incumbent_s_lines() {
             json!({
                 "intro": " ", "founders": "F", "detailsLink": null, "welcomeLink": "https://x.test/w",
                 "foundersTermsLink": "https://x.test/t", "discordInviteLink": "https://x.test/d",
-                "referralLink": "https://x.test/r",
+                "referralLink": "https://x.test/r", "unsubscribeLink": "https://x.test/u", "postalAddress": "P",
             }),
-            "Your Chase Sets early access update is ready.|F|Open the next step:|https://x.test/w|Read the founders offer terms:|https://x.test/t|Open your founders circle Discord invite:|https://x.test/d|Your referral link:|https://x.test/r||You received this early-access email because you joined the Chase Sets waitlist.",
+            "Your Chase Sets early access update is ready.|F|Open the next step:|https://x.test/w|Read the founders offer terms:|https://x.test/t|Open your founders circle Discord invite:|https://x.test/d|Your referral link:|https://x.test/r||You received this early-access email because you joined the Chase Sets waitlist.|Stop news and invitations from the waitlist:|https://x.test/u|P",
         ),
         (
             "waitlist_nurture_wave_admitted",
-            json!({ "headline": "H", "detailsLink": "", "welcomeLink": "w", "preferencesLink": "https://x.test/p" }),
-            "H||Manage early-access email preferences:|https://x.test/p",
+            json!({
+                "headline": "H", "detailsLink": "", "welcomeLink": "w", "preferencesLink": "https://x.test/p", "unsubscribeLink": "https://x.test/u", "postalAddress": "P",
+            }),
+            "H||Manage early-access email preferences:|https://x.test/p|Stop news and invitations from the waitlist:|https://x.test/u|P",
+        ),
+        (
+            "waitlist_beta_invitation",
+            json!({ "headline": "H", "intro": "I", "detailsLink": "https://x.test/r", "unsubscribeLink": "https://x.test/u", "postalAddress": "P" }),
+            "H|I|Open the next step:|https://x.test/r||You received this early-access email because you joined the Chase Sets waitlist.|Stop news and invitations from the waitlist:|https://x.test/u|P",
         ),
         (
             "order_payment_deadline_cancelled",
@@ -403,6 +410,31 @@ fn every_template_writes_the_incumbent_s_lines() {
             "{template}"
         );
     }
+}
+
+/// A mail program is told of the link of an email that has to have one, and such an
+/// email is refused without it or without our postal address.
+#[test]
+fn news_is_not_rendered_without_its_link_and_our_postal_address() {
+    for template in ["waitlist_nurture_later", "waitlist_beta_invitation"] {
+        let url = |link: Value, address: Value| {
+            let data = json!({ "unsubscribeLink": link, "postalAddress": address });
+            rendered(template, "S", data).map(|email| email.unsubscribe_url.unwrap())
+        };
+        let link = json!("https://x.test/u");
+        assert_eq!(
+            url(link.clone(), json!("P")).as_deref(),
+            Some("https://x.test/u")
+        );
+        for missing in [json!(""), json!(null)] {
+            assert_eq!(url(missing.clone(), json!("P")), None);
+            assert_eq!(url(link.clone(), missing), None);
+        }
+        assert_eq!(rendered(template, "S", json!({})), None);
+    }
+    let data = json!({ "unsubscribeLink": "https://x.test/u", "postalAddress": "P" });
+    let other = rendered("waitlist_signup_confirmation", "S", data).unwrap();
+    assert_eq!(other.unsubscribe_url, None);
 }
 
 #[test]
@@ -585,8 +617,8 @@ fn the_incumbent_s_code_is_unchanged() {
         (
             "the templates",
             renderer.as_str(),
-            9693,
-            0xbdc0_b18b_433f_2d64,
+            10829,
+            0xb464_ae68_9f22_d108,
         ),
         ("the report", report.as_str(), 4025, 0x8c50_ab60_5d90_41b7),
         (

@@ -13,6 +13,7 @@ mod policy;
 mod presence;
 mod site;
 mod text;
+mod unsubscribe;
 mod views;
 mod welcome;
 

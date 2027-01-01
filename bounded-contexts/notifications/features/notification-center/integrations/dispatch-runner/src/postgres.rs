@@ -485,6 +485,7 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
                         criticality: message.criticality(),
                         idempotency_key: id,
                         correlation_id: message.correlation(),
+                        unsubscribe_url: body.unsubscribe_url.as_deref(),
                     })
                     .await
                     .map_err(|error| Fault::Failed(error.to_string()))?;

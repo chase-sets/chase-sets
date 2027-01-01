@@ -149,12 +149,23 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await identitySource.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO waitlist_email_identity_reader",
   );
-  // A pass upserts emails into the outbox and reads the invited signup;
-  // recovery truncates nothing. The reset clears both subscriptions' ledger,
+  // Both sides have our postal address, and one address that stopped these emails.
+  for (const target of [native, inc]) {
+    await target.query(
+      `INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,value,status,effective_from,effective_until,created_at,updated_at)
+        VALUES ('pol_emails','public-presence.waitlist-emails','public-presence','{ postalAddress }','{"postalAddress":"1 Example Street, Testville"}','active','2026-01-01',NULL,now(),now())`,
+    );
+    await target.query(
+      `INSERT INTO public_presence_waitlist_email_choices (email,link_key,stopped_at,choice_version,created_at)
+        VALUES ('stopped@x.test',repeat('0',64),now(),1,now())`,
+    );
+  }
+  // A pass upserts emails into the outbox, gives an address its link key, and
+  // reads the postal address and the invited signup; recovery truncates nothing. The reset clears both subscriptions' ledger,
   // checkpoint and marker.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON notification_outbox TO waitlist_email_target_writer;
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON notification_outbox,public_presence_waitlist_email_choices TO waitlist_email_target_writer;
         GRANT USAGE ON notification_outbox_outbox_id_seq TO waitlist_email_target_writer;
-        GRANT SELECT ON public_presence_waitlist_signups TO waitlist_email_target_writer;
+        GRANT SELECT ON public_presence_waitlist_signups,platform_policy_documents TO waitlist_email_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO waitlist_email_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO waitlist_email_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO waitlist_email_target_writer`);
@@ -216,8 +227,18 @@ async function checkpoints(db: PgQueryable) {
 }
 // Every outbox column, by delivery. The outbox stamps created_at and updated_at
 // from its own clock, so those are checked for agreement. The schedule comes
-// from the facts, except where a null start leaves it to the clock.
+// from the facts, except where a null start leaves it to the clock. Each side
+// makes its own link keys, so a link is compared by the address its key belongs to.
 async function rows(db: PgQueryable) {
+  const addresses = new Map(
+    (
+      await db.query<{ link_key: string; email: string }>(
+        "SELECT link_key,email FROM public_presence_waitlist_email_choices",
+      )
+    ).rows.map((choice) => [choice.link_key, choice.email]),
+  );
+  const named = (json: unknown) =>
+    String(json).replaceAll(/(?<=unsubscribe\?key=)[0-9a-f]{64}/gu, (key) => addresses.get(key) ?? key);
   return (
     await db.query(
       `SELECT delivery_id,idempotency_key,channel,message_type,criticality,correlation_id,message_json,channel_json,source_event_id,
@@ -227,7 +248,11 @@ async function rows(db: PgQueryable) {
         (created_at<=updated_at AND created_at > now() - interval '10 minutes') AS stamped
         FROM notification_outbox ORDER BY delivery_id`,
     )
-  ).rows;
+  ).rows.map((row) => ({
+    ...row,
+    message_json: named(row.message_json),
+    channel_json: named(row.channel_json),
+  }));
 }
 async function ledger(db: PgQueryable) {
   return (
@@ -448,15 +473,15 @@ it.skipIf(!config)(
         // Signups: four scheduled emails from the recorded time, the fact's
         // own time where none is stored, an offset time whose schedule crosses
         // a year, a signup id and email that need escaping, and ids that are
-        // not strings. A falsy email writes nothing; any other value is the
-        // recipient as it is stored.
+        // not strings. A falsy email and an address that stopped these emails
+        // write nothing; any other is the recipient as it is stored.
         await recorded("a1", { signupId: "wls_a1", email: "Seller@Example.test", recordedAt: at }, "trc_1");
         await recorded("a2", { signupId: 'wls "é"&1/#?', email: '"q"\\é@x.test' });
         await recorded("a3", { signupId: 7, email: "a3@x.test", recordedAt: "2026-12-20T23:30:00.5-05:00" }, "trc é");
         await recorded("a4", { email: "a4@x.test", recordedAt: null });
         for (const [i, falsy] of ["", null, false, 0, undefined].entries())
           await recorded("f" + i, { signupId: "wls_f" + i, ...(falsy === undefined ? {} : { email: falsy }) });
-        for (const [i, value] of [5, true, ["a@x.test", 1.5, null]].entries())
+        for (const [i, value] of [" V0@X.test\n", "Stopped@x.test", "é1@x.test"].entries())
           await recorded("v" + i, { signupId: "wls_v" + i, email: value, recordedAt: at });
         // An admitted signup's wave is rendered as Number() reads it.
         for (const [i, waveNumber] of [2, " 007 ", "", null, true, 1.5, undefined].entries())
@@ -755,7 +780,7 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0:0:0 0:0:0",
         "a=applied 23:21:0 1011:9:0",
-        "a-deliveries=41",
+        "a-deliveries=37",
         "a-waves=Your Chase Sets beta wave 2 invite|Your Chase Sets beta wave 7 invite|Your Chase Sets beta wave 0 invite|Your Chase Sets beta wave 0 invite|Your Chase Sets beta wave 1 invite|Your Chase Sets beta wave 1.5 invite|Your Chase Sets beta wave NaN invite",
         "a-buy=Your wave-placement profile is complete. Start with the first-listing walkthrough when you are ready.",
         "a-sell=One quick ask before you start: add the games you sell, your inventory-size range, and an optional TCGplayer or eBay store link so we can finish your wave-placement profile.",

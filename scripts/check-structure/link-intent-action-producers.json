@@ -836,7 +836,7 @@
     "classification": "web-only-campaign",
     "reason": "Public Presence-owned waitlist, referral and UTM campaign links remain web-only.",
     "messageTypes": ["\"public-presence.waitlist-nurture.wave-admitted\""],
-    "sourceDigest": "06be84d008137d99deb95f075e1611ee1c13ab557b7e9d30c9e03c3adb93f132",
+    "sourceDigest": "f5c368cc957e15e940705bc341433978c29a6378050253ac26e79ab977659597",
     "fields": [
       {
         "field": "detailsLink",
@@ -849,6 +849,10 @@
       {
         "field": "referralLink",
         "expression": "trackedReferralLink(input.signupId, step)"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "waitlistUnsubscribeLink(input.linkKey)"
       }
     ]
   },
@@ -857,11 +861,15 @@
     "classification": "web-only-campaign",
     "reason": "Public Presence-owned waitlist, referral and UTM campaign links remain web-only.",
     "messageTypes": ["\"public-presence.waitlist-signup.admitted\""],
-    "sourceDigest": "2433c253f09ff0146ffe9ef0c5ca53d03f68fd6d2055a1b18b0b1ad292836a9e",
+    "sourceDigest": "91908cf914642dd8738ff8d3419dcc199df054e98aaf22183259e5ca783c0e97",
     "fields": [
       {
-        "field": "registrationPath",
-        "expression": "\"/register\""
+        "field": "detailsLink",
+        "expression": "`${MARKETPLACE_ORIGIN}/register`"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "waitlistUnsubscribeLink(input.linkKey)"
       }
     ]
   },
@@ -870,7 +878,7 @@
     "classification": "web-only-campaign",
     "reason": "Public Presence-owned waitlist, referral and UTM campaign links remain web-only.",
     "messageTypes": ["`public-presence.waitlist-nurture.${step}` as const"],
-    "sourceDigest": "ba235efeac9bada760506280c0734e0bba597ca23cac45c20b1b641a4f1e361e",
+    "sourceDigest": "d68a2d27743c675a055030ef93b6055aa6e77d0b80b06b2d61db166f30fcb1a7",
     "fields": [
       {
         "field": "foundersTermsLink",
@@ -885,12 +893,20 @@
         "expression": "referralLink"
       },
       {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
+      },
+      {
         "field": "detailsLink",
         "expression": "trackedPublicUrl(\"/sales-fees\", step, \"sales_fees\")"
       },
       {
         "field": "referralLink",
         "expression": "referralLink"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
       },
       {
         "field": "detailsLink",
@@ -901,12 +917,20 @@
         "expression": "referralLink"
       },
       {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
+      },
+      {
         "field": "detailsLink",
         "expression": "welcomeLink"
       },
       {
         "field": "referralLink",
         "expression": "referralLink"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
       }
     ]
   },
