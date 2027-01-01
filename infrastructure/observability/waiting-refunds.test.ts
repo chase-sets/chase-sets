@@ -7,6 +7,7 @@ import { parse, stringify } from "yaml";
 import { metrics } from "@opentelemetry/api";
 import {
   AggregationTemporality,
+  DataPointType,
   InMemoryMetricExporter,
   MeterProvider,
   PeriodicExportingMetricReader,
@@ -43,7 +44,7 @@ describe("the age of waiting refunds", () => {
         .flatMap((resource) => resource.scopeMetrics)
         .flatMap((scope) => scope.metrics)
         .filter((metric) => metric.descriptor.name === METRIC)
-        .flatMap((metric) => metric.dataPoints);
+        .flatMap((metric) => (metric.dataPointType === DataPointType.GAUGE ? metric.dataPoints : []));
       for (const point of points) expect(point.attributes.environment).toBe("production");
       return Object.fromEntries(points.map((point) => [point.attributes.stage as Stage, point.value]));
     };
