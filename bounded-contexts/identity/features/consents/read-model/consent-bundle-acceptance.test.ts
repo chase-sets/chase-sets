@@ -69,19 +69,28 @@ function fakeDb(rows: readonly Record<string, unknown>[]) {
   } as unknown as PgQueryable;
 }
 
-describe("the published Terms of Service version", () => {
-  const { version } = identityConsentPolicyPublications["terms-of-service"];
-
-  it("is newer than every recorded v1 consent, which never counts for it", () => {
-    expect(version).toBe("v2");
-    const required = resolvedRegistration([requirement("terms-of-service", version)]);
-    const satisfied = (policyVersion: string) =>
-      evaluateConsentBundleAcceptance(required, "usr_1", [
-        row({ policy_key: "terms-of-service", policy_version: policyVersion }),
-      ]).satisfied;
-    expect(satisfied("v1")).toBe(false);
-    expect(satisfied(version)).toBe(true);
-  });
+describe("the current version of each policy text", () => {
+  it.each([
+    ["terms-of-service", "v3", ["v1", "v2"]],
+    ["privacy-policy", "v2", ["v1"]],
+    ["seller-agreement", "v2", ["v1"]],
+    ["payments-terms", "v3", ["v1", "v2"]],
+  ] as const)(
+    "%s %s is newer than every earlier text, and consent to those never counts for it",
+    (key, current, old) => {
+      expect(identityConsentPolicyPublications[key]).toMatchObject({
+        version: current,
+        publicationStatus: "approved-not-in-effect",
+        effectiveAt: null,
+        consentActivatable: false,
+      });
+      const outcome = { kind: "required", policyKey: key, requirement: requirement(key, current) } as const;
+      const satisfied = (policyVersion: string) =>
+        evaluateConsentPolicyAcceptance(key, outcome, row({ policy_key: key, policy_version: policyVersion })).accepted;
+      for (const version of old) expect(satisfied(version), version).toBe(false);
+      expect(satisfied(current)).toBe(true);
+    },
+  );
 });
 
 describe("consent bundle acceptance is aggregate state, not presence", () => {

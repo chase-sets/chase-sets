@@ -242,8 +242,8 @@ impl Funding {
         }
     }
 
-    /// Records what Stripe says of its payment (`observeProvider`). A capture that does
-    /// not count is not recorded, and why it does not is returned.
+    /// Records what Stripe says of its payment (`observeProvider`). A capture or a
+    /// cancellation that does not count is not recorded, and why it does not is returned.
     pub fn observe(
         &mut self,
         answer: &Answer<'_>,
@@ -253,18 +253,11 @@ impl Funding {
         let Some(seen) = answer.seen else {
             return Ok(None);
         };
-        if seen == Seen::Captured {
-            if answer.returned {
-                return Ok(Some("funding-provider-money-returned"));
-            }
-            let due = self.quoted("grossAmount").and_then(minor_units);
-            let currency = self.quoted("currencyCode").zip(answer.currency);
-            if due.is_none()
-                || answer.amount != due
-                || !currency.is_some_and(|(due, paid)| due.eq_ignore_ascii_case(paid))
-            {
-                return Ok(Some("funding-provider-amount-mismatch"));
-            }
+        if seen == Seen::Captured && answer.returned {
+            return Ok(Some("funding-provider-money-returned"));
+        }
+        if self.is_for_other_money(seen, answer.amount, answer.currency) {
+            return Ok(Some("funding-provider-amount-mismatch"));
         }
         self.saw(seen, at)?;
         Ok(None)
@@ -279,6 +272,27 @@ impl Funding {
             Seen::Failed => self.fail("provider_failed", at),
             Seen::Expired => self.fail("stale_pending", at),
         }
+    }
+
+    /// Whether Stripe captured or cancelled it for other money than was quoted. A capture has to name its amount. A
+    /// cancellation that names none is no different.
+    pub fn is_for_other_money(
+        &self,
+        seen: Seen,
+        amount: Option<i64>,
+        currency: Option<&str>,
+    ) -> bool {
+        let is_compared = match seen {
+            Seen::Captured => true,
+            Seen::Cancelled | Seen::Expired => amount.is_some_and(|cents| cents > 0),
+            Seen::Authorized | Seen::Failed => false,
+        };
+        let due = self.quoted("grossAmount").and_then(minor_units);
+        let currency = self.quoted("currencyCode").zip(currency);
+        let is_quoted = due.is_some()
+            && amount == due
+            && currency.is_some_and(|(due, paid)| due.eq_ignore_ascii_case(paid));
+        is_compared && !is_quoted
     }
 
     /// `fact(state, at)`.

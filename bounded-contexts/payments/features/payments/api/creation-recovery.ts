@@ -17,7 +17,7 @@ import {
   type PaymentProcessorGateway,
   type ProcessorPaymentReconciliationResult,
 } from "@chase-sets/payment-processing";
-import { compareMoney, isCapturedInFull } from "../../../support/runtime-support/common";
+import { compareMoney, isCapturedInFull, isForAnotherAmount } from "../../../support/runtime-support/common";
 import {
   decidePayment,
   evolvePayment,
@@ -98,6 +98,14 @@ function correlatedOutcome(state: PaymentState, evidence: CreationEvidence) {
     default:
       return null;
   }
+}
+
+/** An answer about other money than this payment asked for settles nothing, whether it says paid or cancelled. */
+function isAboutOtherMoney(creation: NonNullable<PaymentState["creation"]>, evidence: CreationEvidence) {
+  const asked = { amount: creation.processorAmount, currencyCode: creation.currencyCode };
+  return evidence.outcome === "captured"
+    ? !isCapturedInFull(evidence, asked)
+    : evidence.outcome === "cancelled" && isForAnotherAmount(evidence, asked);
 }
 
 /** The processor's answer to this payment's own request: it made the payment and the card was declined. */
@@ -409,6 +417,7 @@ export function createPaymentCreationRecovery(
         return Promise.resolve(null);
       if (state.status !== "provider-pending")
         return Promise.resolve(state.providerAttachedAt && correlatedOutcome(state, evidence) ? state : null);
+      if (!state.creation || isAboutOtherMoney(state.creation, evidence)) return Promise.resolve(null);
       return attachPaymentCreation(tx, state, evidence, new Date().toISOString(), context);
     });
   }
@@ -430,6 +439,8 @@ export function createPaymentCreationRecovery(
       processorStatus: "balance-credit-captured",
       outcome: "captured",
       internalPaymentId: state.paymentId,
+      amount: state.processorAmount,
+      currencyCode: state.currencyCode,
     };
   }
 
@@ -558,12 +569,7 @@ export function createPaymentCreationRecovery(
     if (evidence && (await attach(work, evidence, context))) return settleWallet(work, context);
     try {
       const found = await findCreated(state, creation);
-      const expected = { amount: creation.processorAmount, currencyCode: creation.currencyCode };
-      if (
-        found &&
-        (found.outcome !== "captured" || (!found.returnedMoney && isCapturedInFull(found, expected))) &&
-        (await attach(work, found, context))
-      )
+      if (found && !(found.outcome === "captured" && found.returnedMoney) && (await attach(work, found, context)))
         return settleWallet(work, context);
       // Null only when the processor holds none. A lookup of sessions also says null when it is not sure.
       if (found === null && refused && creation.branch === "saved" && (await reject(work, "invalid-request", context)))

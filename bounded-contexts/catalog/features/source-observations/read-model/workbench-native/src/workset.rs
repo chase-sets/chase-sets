@@ -67,7 +67,9 @@ pub(crate) fn told(from: &From<'_>) -> Workset {
     let candidates = candidates
         .iter()
         .filter(|candidate| candidate.is_relevant(from));
-    let units: Vec<Value> = candidates.map(|candidate| candidate.told(from)).collect();
+    let mut units: Vec<Value> = candidates.map(|candidate| candidate.told(from)).collect();
+    let found = units.len();
+    units.retain(is_usable);
     let is_blocked = |unit: &Value| text(unit, "state") == Some("blocked");
     let blocked = units.iter().filter(|unit| is_blocked(unit)).count();
     let sum = |name: &str| -> i64 {
@@ -81,7 +83,9 @@ pub(crate) fn told(from: &From<'_>) -> Workset {
         .map(|unit| support::whole(unit, "activeJobCount"))
         .sum();
     let is_degraded = |unit: &Value| text(unit, "optionQueryState") == Some("degraded");
-    let status = if units.is_empty() {
+    let status = if units.len() < found {
+        "degraded"
+    } else if units.is_empty() {
         "not-configured"
     } else if !is_concrete {
         "scope-required"
@@ -118,6 +122,15 @@ pub(crate) fn told(from: &From<'_>) -> Workset {
         units,
         told,
     }
+}
+
+/// `usableUnitRows`: a unit without a name or a link to its page is left out, and the others stay.
+fn is_usable(unit: &Value) -> bool {
+    let link = plain(unit, "currentWorkbenchHref");
+    !plain(unit, "providerKey").is_empty()
+        && !plain(unit, "displayName").is_empty()
+        && !context::names_retired(link)
+        && !link.to_ascii_lowercase().contains("api/")
 }
 
 /// `sourceScopeCandidates`: by the versions in force, the units an operator is told of, and the

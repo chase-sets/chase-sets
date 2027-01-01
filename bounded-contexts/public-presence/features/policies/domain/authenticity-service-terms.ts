@@ -238,11 +238,11 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
       id: "liability-limits",
       title: "Liability limits",
       draftText:
-        "Chase Sets' liability for the Authenticity Check service is limited to the scope of this document and is subject to the disclaimers and liability limitation stated in the Terms of Service, which already names the Authenticity Check as the sole exception to Chase Sets' general no-warranty-over-Listings posture, limited to the scope stated in these Authenticity Service Terms. This document does not state a separate numeric liability cap for the Authenticity Check service; any separate cap remains subject to qualified counsel review.",
+        "Chase Sets' liability for the Authenticity Check service is limited to the scope of this document and is subject to the disclaimers and liability limitation stated in the Terms of Service. Section 3, Our role, of the Terms says that Chase Sets does not inspect or authenticate items, unless a person uses an authentication service that Chase Sets offers under its own terms. The Authenticity Check is such a service, limited to the scope stated in these Authenticity Service Terms. This document does not state a separate numeric liability cap for the Authenticity Check service; any separate cap remains subject to qualified counsel review.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
-          "State that Authenticity Check liability limitation is scoped consistently with the Terms of Service's authenticity-check carve-out, without inventing a separate numeric cap.",
+          "State that Authenticity Check liability limitation is scoped consistently with the Terms of Service's exception for an authentication service offered under its own terms, without inventing a separate numeric cap.",
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
@@ -253,7 +253,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
         assumptions: [
           {
             assertion:
-              "The Terms of Service already names the Authenticity Check as the sole exception to its general no-warranty-over-Listings posture, scoped to the Authenticity Service Terms.",
+              "The Terms of Service says that Chase Sets does not inspect or authenticate items unless a person uses an authentication service offered under its own terms. It does not name the Authenticity Check or call the exception the only one.",
             evidenceRef:
               "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
           },
