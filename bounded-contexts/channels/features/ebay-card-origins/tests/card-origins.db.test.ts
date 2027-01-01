@@ -420,7 +420,9 @@ describe("a card that was added from an eBay listing", () => {
     await publish();
     // What these facts say so soon may be older than the pause.
     expect(await s.onSale()).toEqual([card, managed]);
-    await s.db.query("UPDATE channels_ebay_card_origins SET held_at=held_at-interval '2 hours' WHERE held_at IS NOT NULL");
+    await s.db.query(
+      "UPDATE channels_ebay_card_origins SET held_at=held_at-interval '2 hours' WHERE held_at IS NOT NULL",
+    );
     expect(await s.onSale()).toEqual([managed]);
     expect(new Set(s.engage.mock.calls.map(([{ runId }]) => runId)).size).toBe(2);
     await s.confirm(card);

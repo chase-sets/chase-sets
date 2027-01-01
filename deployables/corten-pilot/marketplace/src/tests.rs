@@ -37117,12 +37117,13 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":PONYTA,"quantity":1,"priceUsd":"45.00","certificate":"14800123","items":1,"match":"unknown","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Muk 13/62 CGC 9","quantity":1,"priceUsd":null,"certificate":"5550001","items":1,"match":"unmatched","matches":0,"blocker":"missing-sku","adoptKey":null},
                 {"title":"Mew 8/64 PSA 8","quantity":1,"priceUsd":"80.00","certificate":"777","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null},
+                {"title":"Gengar 5/62 PSA 9","quantity":1,"priceUsd":"90.00","certificate":"999","items":1,"match":"matched","matches":1,"blocker":"format","adoptKey":null},
                 {"title":"Abra 43/102 PSA 7","quantity":0,"priceUsd":"8.00","certificate":"888","items":1,"match":"unmatched","matches":0,"blocker":"quantity","adoptKey":null},
                 {"title":"Pidgey 57/102 raw","quantity":1,"priceUsd":"2.00","certificate":null,"items":1,"match":"unmatched","matches":0,"blocker":"unmatched","adoptKey":null}
             ]}),
             _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
-                {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":1,"certificate":"70000044","blocker":"format","adoptKey":null},
+                {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
                 {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
                 {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
                 {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
@@ -39784,7 +39785,7 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
         assert_eq!(text(&html).contains("business policies with immediate payment"), id == "ebay_legacy", "{id}: {html}");
         // Only for a card in stock whose listing can never move.
         let end_first = text(&html).matches("To sell it here, end that listing on eBay first").count();
-        assert_eq!(end_first, usize::from(id == "ebay_legacy"), "{id}: {html}");
+        assert_eq!(end_first, usize::from(id == "ebay_slabs"), "{id}: {html}");
     }
     // Only a check that found listings without a label asks for more.
     let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
