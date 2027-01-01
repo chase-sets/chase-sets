@@ -197,7 +197,7 @@
 //   meta title and description as meta.*).
 // - public/policies.json: the policy corpus as its pages draw it (features/policies/domain's
 //   publicPolicyRegistry): each document's metadata, whether it is published (see policies()), its
-//   opening, and each section's numbered title, counsel badge, blocks (numbered clauses, lists and
+//   opening, and each section's numbered title, counsel badge, body (numbered clauses, lists and
 //   tables, with their strong text and links) and claim disclosures.
 // - public/help.json: the help center's articles as public-web compiles them (features/help/domain's
 //   generated helpArticles: each article's place, title, description, review date, headings, blocks and
@@ -891,7 +891,7 @@ async function policies() {
         id: section.id,
         title: numbered ? `${index + 1}. ${section.title}` : section.title,
         counsel_required: section.reviewStatus === "counsel-required",
-        blocks: numbered ? numberedPolicyBlocks(section.draftText, index).map(block) : paragraph(section.draftText),
+        body: numbered ? numberedPolicyBlocks(section.draftText, index).map(block) : paragraph(section.draftText),
         disclosures: (section.claimDisclosures ?? []).map((disclosure) =>
           resolveUnresolvedPublicDisclosureText(disclosure.claimId),
         ),

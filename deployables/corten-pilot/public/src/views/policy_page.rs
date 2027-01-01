@@ -138,7 +138,7 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
                                 {words.counsel_required}
                             </span>
                         }
-                        <Blocks blocks={&section.blocks} />
+                        <Blocks blocks={&section.body} />
                         for disclosure in &section.disclosures {
                             <p class={Text}>{disclosure}</p>
                         }

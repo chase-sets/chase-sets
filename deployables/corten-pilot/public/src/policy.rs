@@ -42,7 +42,7 @@ pub struct Section {
     pub title: String,
     pub counsel_required: bool,
     /// The operative text.
-    pub blocks: Vec<Block>,
+    pub body: Vec<Block>,
     /// What the canonical claims registry says about an unresolved claim the section touches.
     pub disclosures: Vec<String>,
 }

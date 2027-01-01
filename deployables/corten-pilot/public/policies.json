@@ -54,7 +54,7 @@
         "id": "agreement-and-incorporated-policies",
         "title": "1. About these Terms",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "1.1",
@@ -164,7 +164,7 @@
         "id": "eligibility-and-accounts",
         "title": "2. Who can use Chase Sets",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "2.1",
@@ -265,7 +265,7 @@
         "id": "marketplace-role",
         "title": "3. Our role",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "3.1",
@@ -329,7 +329,7 @@
         "id": "listings-offers-and-contract-formation",
         "title": "4. Listings, offers and orders",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "4.1",
@@ -421,7 +421,7 @@
         "id": "selling",
         "title": "5. Selling",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "5.1",
@@ -542,7 +542,7 @@
         "id": "prices-fees-and-taxes",
         "title": "6. Prices, fees and taxes",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "6.1",
@@ -671,7 +671,7 @@
         "id": "payments-and-limited-payments-agent",
         "title": "7. Payments, and our role as the seller's payment agent",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "7.1",
@@ -763,7 +763,7 @@
         "id": "shipping-and-delivery",
         "title": "8. Shipping and delivery",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "8.1",
@@ -827,7 +827,7 @@
         "id": "order-problems-returns-and-refunds",
         "title": "9. Order problems, returns and refunds",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "9.1",
@@ -905,7 +905,7 @@
         "id": "wallet-and-payouts",
         "title": "10. Your wallet and payouts",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "10.1",
@@ -1121,7 +1121,7 @@
         "id": "electronic-agents-and-automated-access",
         "title": "11. Software agents",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "11.1",
@@ -1185,7 +1185,7 @@
         "id": "conduct-rules",
         "title": "12. Rules for using Chase Sets",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "12.1",
@@ -1256,7 +1256,7 @@
         "id": "user-content-and-reviews",
         "title": "13. Your content and reviews",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "13.1",
@@ -1320,7 +1320,7 @@
         "id": "service-and-brands",
         "title": "14. Our service and other people's brands",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "14.1",
@@ -1356,7 +1356,7 @@
         "id": "copyright-and-infringement",
         "title": "15. Copyright and other infringement complaints",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "15.1",
@@ -1415,7 +1415,7 @@
         "id": "suspension-closure-and-holds",
         "title": "16. Limits, suspension and closure by us",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "16.1",
@@ -1523,7 +1523,7 @@
         "id": "closing-your-account",
         "title": "17. Closing your account yourself",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "17.1",
@@ -1541,7 +1541,7 @@
         "id": "service-changes-and-third-parties",
         "title": "18. Changes to the service and services from others",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "18.1",
@@ -1577,7 +1577,7 @@
         "id": "disclaimers",
         "title": "19. What we do not promise",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "19.1",
@@ -1609,7 +1609,7 @@
         "id": "liability-limits",
         "title": "20. Limits on what we can owe you",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "20.1",
@@ -1651,7 +1651,7 @@
         "id": "claims-caused-by-your-actions",
         "title": "21. If your actions lead to a claim against us",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "21.1",
@@ -1669,7 +1669,7 @@
         "id": "user-vs-user-dispute-release",
         "title": "22. Disputes between users",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "22.1",
@@ -1687,7 +1687,7 @@
         "id": "dispute-resolution-with-platform",
         "title": "23. Disputes with us: arbitration",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "23.1",
@@ -1855,7 +1855,7 @@
         "id": "governing-law-and-forum",
         "title": "24. Governing law and courts",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "24.1",
@@ -1873,7 +1873,7 @@
         "id": "changes-notice-and-acceptance",
         "title": "25. Changes to these Terms",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "25.1",
@@ -1923,7 +1923,7 @@
         "id": "notices-and-electronic-communications",
         "title": "26. Notices",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "26.1",
@@ -1973,7 +1973,7 @@
         "id": "general-terms",
         "title": "27. General terms",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "27.1",
@@ -2079,7 +2079,7 @@
         "id": "california-residents",
         "title": "28. California residents",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "28.1",
@@ -2106,7 +2106,7 @@
         "id": "contact",
         "title": "29. Contact us",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "29.1",
@@ -2193,7 +2193,7 @@
         "id": "data-categories-and-sources",
         "title": "1. What we collect",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "table",
             "head": [
@@ -2444,7 +2444,7 @@
         "id": "purposes-of-use",
         "title": "2. How we use it",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "2.1",
@@ -2531,7 +2531,7 @@
         "id": "connected-marketplaces",
         "title": "3. Accounts you connect from other marketplaces",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "3.1",
@@ -2605,7 +2605,7 @@
         "id": "recipients-and-disclosures",
         "title": "4. Who receives it",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "4.1",
@@ -2791,7 +2791,7 @@
         "id": "gpc-and-sale-share",
         "title": "5. Selling, sharing and advertising",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "5.1",
@@ -2823,7 +2823,7 @@
         "id": "cookies-and-analytics",
         "title": "6. Cookies and browser storage",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "6.1",
@@ -2960,7 +2960,7 @@
         "id": "retention",
         "title": "7. How long we keep it",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "7.1",
@@ -3081,7 +3081,7 @@
         "id": "privacy-rights-and-requests",
         "title": "8. Your choices and rights",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "8.1",
@@ -3230,7 +3230,7 @@
         "id": "automated-decisionmaking-technology",
         "title": "9. Automated checks",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "9.1",
@@ -3296,7 +3296,7 @@
         "id": "children",
         "title": "10. Children",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "10.1",
@@ -3314,7 +3314,7 @@
         "id": "security",
         "title": "11. Security",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "11.1",
@@ -3332,7 +3332,7 @@
         "id": "state-supplements",
         "title": "12. State information",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "12.1",
@@ -3368,7 +3368,7 @@
         "id": "changes-to-this-policy",
         "title": "13. Changes to this policy",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "13.1",
@@ -3386,7 +3386,7 @@
         "id": "contact",
         "title": "14. Contact",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "14.1",
@@ -3435,7 +3435,7 @@
         "id": "seller-eligibility-and-verification",
         "title": "1. Your seller account",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "1.1",
@@ -3518,7 +3518,7 @@
         "id": "payment-agent",
         "title": "2. Your payment agent",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "2.1",
@@ -3536,7 +3536,7 @@
         "id": "listing-obligations",
         "title": "3. Your listings",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "3.1",
@@ -3609,7 +3609,7 @@
         "id": "fulfillment-obligations",
         "title": "4. Filling orders",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "4.1",
@@ -3687,7 +3687,7 @@
         "id": "fees-and-deductions",
         "title": "5. Fees and money",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "5.1",
@@ -3774,7 +3774,7 @@
         "id": "taxes",
         "title": "6. Taxes",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "6.1",
@@ -3810,7 +3810,7 @@
         "id": "buyer-data-use-restrictions",
         "title": "7. Buyers' information",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "7.1",
@@ -3828,7 +3828,7 @@
         "id": "off-platform-circumvention",
         "title": "8. Fair dealing",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "list",
             "items": [
@@ -3859,7 +3859,7 @@
         "id": "enforcement-and-termination",
         "title": "9. Stopping",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "9.1",
@@ -3877,7 +3877,7 @@
         "id": "dispute-resolution",
         "title": "10. Disputes",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "10.1",
@@ -3926,7 +3926,7 @@
         "id": "charge-timing-and-statement-descriptor",
         "title": "1. Paying for an order",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "1.1",
@@ -4004,7 +4004,7 @@
         "id": "processor-pass-through-and-collection-agent-role",
         "title": "2. How a seller's money moves",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "2.1",
@@ -4054,7 +4054,7 @@
         "id": "payout-timing-and-clearance",
         "title": "3. When a seller can be paid",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "3.1",
@@ -4150,7 +4150,7 @@
         "id": "holds-freezes-and-offsets",
         "title": "4. Holds",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "4.1",
@@ -4186,7 +4186,7 @@
         "id": "chargebacks-and-disputes",
         "title": "5. Payment disputes and chargebacks",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "5.1",
@@ -4204,7 +4204,7 @@
         "id": "kyc-and-verification",
         "title": "6. Identity checks",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "6.1",
@@ -4222,7 +4222,7 @@
         "id": "wallet-balance",
         "title": "7. Your wallet",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "7.1",
@@ -4296,7 +4296,7 @@
         "id": "tax-form-delivery",
         "title": "8. Tax forms",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "8.1",
@@ -4314,7 +4314,7 @@
         "id": "errors-and-unauthorized-transactions",
         "title": "9. Mistakes and payments you did not authorize",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "9.1",
@@ -4341,7 +4341,7 @@
         "id": "termination-and-residual-obligations",
         "title": "10. When you stop using payments",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "10.1",
@@ -4390,7 +4390,7 @@
         "id": "account-attribution-and-principal-liability",
         "title": "1. Connecting an agent",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "1.1",
@@ -4468,7 +4468,7 @@
         "id": "permitted-purposes-and-rate-limits",
         "title": "2. Rules for builders",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "2.1",
@@ -4533,7 +4533,7 @@
         "id": "market-data-use",
         "title": "3. Using our data",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "3.1",
@@ -4584,7 +4584,7 @@
         "id": "changes-and-versioning",
         "title": "4. Changes and availability",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "4.1",
@@ -4602,7 +4602,7 @@
         "id": "suspension-and-revocation",
         "title": "5. Stopping access",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "5.1",
@@ -4620,7 +4620,7 @@
         "id": "disclaimers-and-liability",
         "title": "6. Responsibility",
         "counsel_required": false,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "number": "6.1",
@@ -4660,7 +4660,7 @@
         "id": "service-nature",
         "title": "Nature of the Authenticity Check service",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4677,7 +4677,7 @@
         "id": "opt-in-and-fee",
         "title": "Buyer opt-in and fee",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4694,7 +4694,7 @@
         "id": "custody-and-care",
         "title": "Custody and care of your item",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4711,7 +4711,7 @@
         "id": "verification-outcomes",
         "title": "Verification outcomes",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4728,7 +4728,7 @@
         "id": "counterfeit-handling",
         "title": "Confirmed-counterfeit handling",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4745,7 +4745,7 @@
         "id": "funds-and-reviews",
         "title": "Funds maturation and review eligibility",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4762,7 +4762,7 @@
         "id": "condition-notes-and-disputes",
         "title": "Condition notes and disputes",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4779,7 +4779,7 @@
         "id": "liability-limits",
         "title": "Liability limits",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4796,7 +4796,7 @@
         "id": "service-termination",
         "title": "Service availability and termination",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4835,7 +4835,7 @@
         "id": "eligibility-and-cap",
         "title": "Eligibility and the founder cap",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4852,7 +4852,7 @@
         "id": "offer-window-and-fee-lock",
         "title": "The offer window and listing fee locks",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4869,7 +4869,7 @@
         "id": "what-the-badge-means",
         "title": "What the founder badge means",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4886,7 +4886,7 @@
         "id": "changes-and-termination",
         "title": "Changes and termination — counsel review scope",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4903,7 +4903,7 @@
         "id": "no-cash-value",
         "title": "Cash-value characterization — counsel review scope",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
@@ -4920,7 +4920,7 @@
         "id": "relationship-to-tos",
         "title": "Relationship to other terms",
         "counsel_required": true,
-        "blocks": [
+        "body": [
           {
             "type": "paragraph",
             "content": [
