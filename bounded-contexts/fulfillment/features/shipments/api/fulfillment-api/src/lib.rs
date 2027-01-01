@@ -9,6 +9,7 @@ mod changes;
 mod channel_labels;
 mod command_center;
 mod evidence;
+pub mod for_attention;
 pub mod for_checkout;
 #[cfg(test)]
 mod incumbent_tests;

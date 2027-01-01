@@ -66,21 +66,21 @@ pub enum Access {
     Permission(&'static str),
     /// A signed-in caller whose current permissions include at least one of these.
     AnyOf(&'static [&'static str]),
+    /// A signed-in caller whose current permissions include every one of these.
+    AllOf(&'static [&'static str]),
 }
 
 impl Access {
     /// Whether it lets this caller through.
     pub fn is_for(&self, caller: Option<&Caller>) -> bool {
-        let needed = match self {
-            Self::Open | Self::Optional => return true,
-            Self::SignedIn => &[],
-            Self::Permission(permission) => std::slice::from_ref(permission),
-            Self::AnyOf(permissions) => *permissions,
+        let may = |caller: &Caller| match self {
+            Self::Open | Self::Optional | Self::SignedIn => true,
+            Self::Permission(permission) => caller.may(permission),
+            Self::AnyOf(permissions) => permissions.iter().any(|one| caller.may(one)),
+            Self::AllOf(permissions) => permissions.iter().all(|one| caller.may(one)),
         };
-        caller.is_some_and(|caller| {
-            let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
-            !caller.account_id.is_empty() && may
-        })
+        matches!(self, Self::Open | Self::Optional)
+            || caller.is_some_and(|caller| !caller.account_id.is_empty() && may(caller))
     }
 }
 
@@ -841,6 +841,28 @@ mod tests {
         assert_eq!(status(&["accounts.view"]), Some(StatusCode::FORBIDDEN));
         let nobody = either.refuse(None).map(|answer| answer.status);
         assert_eq!(nobody, Some(StatusCode::UNAUTHORIZED));
+    }
+
+    #[test]
+    fn a_route_may_ask_for_every_permission_it_names() {
+        let both = Rule {
+            access: Access::AllOf(&["orders.view", "accounts.view"]),
+            ..RULE
+        };
+        let status = |permissions: &[&'static str]| {
+            both.refuse(Some(&caller("acc_1", permissions)))
+                .map(|answer| answer.status)
+        };
+        assert_eq!(status(&["accounts.view", "a", "orders.view"]), None);
+        assert_eq!(status(&["orders.view"]), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status(&[]), Some(StatusCode::FORBIDDEN));
+        let nobody = both.refuse(None).map(|answer| answer.status);
+        assert_eq!(nobody, Some(StatusCode::UNAUTHORIZED));
+        assert!(
+            !both
+                .access
+                .is_for(Some(&caller("", &["orders.view", "accounts.view"])))
+        );
     }
 
     #[test]
