@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseConfirmRequest, scopeSyncBatchRoutes } from "./route";
 import { createScopeSyncCountRuntime } from "./count-runtime";
-import { ScopeSyncBatchStalePreviewError } from "../domain/batch";
+import { ScopeSyncBatchOverlapError, ScopeSyncBatchStalePreviewError } from "../domain/batch";
 import { heldSetExportContract } from "../domain/held-set-export";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { CountAcquisitionRefused, CountPeriodCapRefused } from "../domain/count-acquisition";
@@ -682,6 +682,29 @@ describe("Scope Sync Batch routes", () => {
     });
   });
 
+  it("names the batch that already imports a set when it refuses a confirm, resume or retry", async () => {
+    const refuse = vi.fn().mockRejectedValue(new ScopeSyncBatchOverlapError("batch-1"));
+    const routes = app({ confirm: refuse, resume: refuse, retryUnit: refuse });
+    for (const response of [
+      await routes.request("/confirm", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ selection: { mode: "ids", scopeRecordIds: ["scope-1"] }, planFingerprint: "plan" }),
+      }),
+      await routes.request("/batch-2/resume", { method: "POST" }),
+      await routes.request("/batch-2/units/scope-1/retry", { method: "POST" }),
+    ]) {
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "scope_sync_batch_overlap",
+          message:
+            "Scope Sync Batch batch-1 is still importing one of these sets from Scrydex. Wait until it has finished, or cancel it first.",
+          batchId: "batch-1",
+        },
+      });
+    }
+  });
   it("exposes cancel, resume, and failed-unit retry snapshots", async () => {
     const cancel = vi.fn().mockResolvedValue({ batchId: "batch-1", status: "cancelled" });
     const resume = vi.fn().mockResolvedValue({ batchId: "batch-1", status: "queued" });
