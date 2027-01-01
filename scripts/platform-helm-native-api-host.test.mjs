@@ -93,7 +93,6 @@ const crates = {
   "policy-console": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
   pricing: "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
   "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
-  "seller-desk": "bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 /** The file of a mount, where it is not the `routes.rs` of its crate. */
@@ -104,7 +103,6 @@ const waited = {
   "operator-session": "catalog",
   "platform-control": "platform-operations",
   "policy-console": "platform-operations",
-  "seller-desk": "marketplace",
 };
 const waitsAs = (context) => waited[context] ?? context;
 /**
@@ -260,7 +258,6 @@ describe("the platform API's native host in its pod", () => {
       "policy-console",
       "pricing",
       "public-presence",
-      "seller-desk",
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);

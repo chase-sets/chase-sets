@@ -7,8 +7,9 @@ What waits for a seller, as one list, for the
 The route is one of Marketplace's. It has a crate and a mount of its own because it asks the crates of
 Fulfillment, Channels, Inventory, Pricing and Settlement too, and some of those need Marketplace's own crate.
 
-The TypeScript route stays, and answers until `PLATFORM_API_NATIVE_CONTEXTS` names `seller-desk`, as
-staging and previews do. It can be named with or without `marketplace`.
+The TypeScript route stays, and answers until `PLATFORM_API_NATIVE_CONTEXTS` names `seller-desk`, which no
+environment does: a host without the settings of the carrier's account hands every request on. It can be named with or
+without `marketplace`.
 
 ## What is told
 

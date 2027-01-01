@@ -727,11 +727,6 @@ export const nativeApiContexts = {
   ],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
-  // What a seller has to look at next, from every context that knows some of it.
-  "seller-desk": [
-    ...["marketplace", "catalog", "channels", "fulfillment"],
-    ...["inventory", "ordering", "pricing", "settlement"],
-  ],
   settlement: ["identity", "payments", "marketplace", "inventory"],
 };
 // Of these, the mounts of the host that are no contexts, with the database they have besides those above.
@@ -740,7 +735,6 @@ export const nativeApiMounts = {
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
-  "seller-desk": [],
 };
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).

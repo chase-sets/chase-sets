@@ -10,6 +10,8 @@ const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/val
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
 const PRODUCTION: &str =
     include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
+/// What the chart gives every environment that says nothing else.
+const CHART: &str = include_str!("../../../../infrastructure/helm/platform/values.yaml");
 
 /// The changes staging makes natively. Another one goes here, or stays with the TypeScript API there: by its own
 /// name or by its context's in `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs`.
@@ -643,6 +645,26 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
+/// What decides whether the Catalog's promotions run, and with it who answers them.
+fn is_control(name: &str) -> bool {
+    name.starts_with("CATALOG_INTEGRATION_")
+}
+
+/// A setting as the environment or the chart writes it for the TypeScript API and the worker, which is the same.
+fn charted(values: &str, name: &str) -> Option<String> {
+    let given = || {
+        let entry = format!("- name: \"{name}\"\n        value: \"");
+        let mut said = CHART
+            .split(&entry)
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next());
+        let value = said.next()?;
+        assert!(said.all(|other| other == value), "{name} differs");
+        Some(value.to_owned())
+    };
+    setting(values, name).or_else(given)
+}
+
 /// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
 fn configured(values: &str) -> Config {
     let var = |name: &str| match name {
@@ -652,11 +674,12 @@ fn configured(values: &str) -> Config {
         // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        _ if is_control(name) => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
-        let is_one = known.any(|setting| setting.name == name);
+        let is_one = known.any(|setting| setting.name == name) && !is_control(name);
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()

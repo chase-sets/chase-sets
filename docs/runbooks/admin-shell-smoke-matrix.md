@@ -151,7 +151,6 @@ After the probes, `pnpm run smoke:platform` makes these reads with the same admi
 | SMOKE-READ-POLICY-CONSOLE-POLICIES | `/api/platform/policy-console` | 200 |
 | SMOKE-READ-CATALOG-PROMOTIONS-CONTROLS | `/api/catalog/source-observations/integration-control-plane/rollout-evidence` | 200 |
 | SMOKE-READ-OPERATOR-SESSION | `/api/catalog/operator-session` | 200 |
-| SMOKE-READ-SELLER-DESK-QUEUE-REFUSED | `/api/marketplace/account/seller-attention-queue` | 403 |
 
 ## Topology Modes
 

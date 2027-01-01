@@ -220,8 +220,8 @@ describe("admin shell smoke matrix", () => {
         .map((file) => readFileSync(join(routes.get(context), file), "utf8"))
         .join("\n")
         .replace(/\s+/gu, " ");
-      // Marketplace's rules name the permission of a read in `permitted`, and Commercial Terms' in a constant. The
-      // seller desk lists several, and a route of an operator's session asks for its own.
+      // Marketplace's rules name the permission of a read in `permitted`, and Commercial Terms' in a constant. A
+      // route of an operator's session asks for its own.
       const access =
         needs === null
           ? ["Access::SignedIn"]
@@ -232,8 +232,7 @@ describe("admin shell smoke matrix", () => {
               `Method::GET, path, "${needs}"`,
               `Method::GET, EVIDENCE, "${needs}"`,
               `if is_read { "${needs}" }`,
-              ` "fulfillment.view", "payouts.view", `,
-            ].filter((rule) => rule.includes(`"${needs}"`));
+            ];
       return !crate.includes(`: &str = "${path.split("?")[0]}";`) || !access.some((rule) => crate.includes(rule));
     });
     expect(elsewhere).toEqual([]);
