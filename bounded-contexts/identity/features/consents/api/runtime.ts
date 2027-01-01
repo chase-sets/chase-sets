@@ -162,7 +162,11 @@ export function createConsentRuntime(deps: IdentityRuntimeDeps): ConsentServices
     });
   };
 
-  const record = async (input: SubjectInput, policyKey: IdentityConsentPolicyKey, proof?: AgreementProof) => {
+  const recordConsentAgreement = async (
+    input: SubjectInput,
+    policyKey: IdentityConsentPolicyKey,
+    proof?: AgreementProof,
+  ) => {
     const request = Object.freeze({ ...input, context: snapshotEventStoreContext(input.context) });
     assertAgreementAuthorization(request, policyKey);
     const member: unknown = await resolveConsentPolicyMemberWithProvenance(request.activationAuthority, policyKey);
@@ -222,7 +226,7 @@ export function createConsentRuntime(deps: IdentityRuntimeDeps): ConsentServices
 
   return {
     commandHandler,
-    recordTermsConsent: (input) => record(input, TERMS_OF_SERVICE_CONSENT_POLICY_KEY),
+    recordTermsConsent: (input) => recordConsentAgreement(input, TERMS_OF_SERVICE_CONSENT_POLICY_KEY),
     recordAgreement: (input) => {
       const { actor, policyKey, version, contentFingerprint } = input;
       if (
@@ -236,7 +240,7 @@ export function createConsentRuntime(deps: IdentityRuntimeDeps): ConsentServices
           "A person authorized for this account must agree on Your agreements.",
         );
       }
-      return record({ ...input, subjectType: agreementScope(policyKey) }, policyKey, {
+      return recordConsentAgreement({ ...input, subjectType: agreementScope(policyKey) }, policyKey, {
         policyKey,
         version,
         contentFingerprint,
