@@ -174,7 +174,7 @@ export async function moved(bench: Bench) {
 }
 
 /** Whether whoever moves is a member of this account, on both sides. */
-async function belongs({ databases }: Bench, account: string, is: boolean) {
+export async function belongs({ databases }: Bench, account: string, is: boolean) {
   const sql = "UPDATE auth_identity_user_memberships SET status = $1 WHERE user_id = $2 AND account_id = $3";
   for (const side of sides)
     await databases.on(side, "auth").query(sql, [is ? "active" : "revoked", id("usr", mover), account]);
@@ -233,7 +233,7 @@ const epochsOf = ({ databases }: Bench) =>
   });
 
 /** Marketplace was given a grant that rests on this sign-in. */
-async function relied(bench: Bench, one: string) {
+export async function relied(bench: Bench, one: string) {
   for (const epochs of epochsOf(bench)) {
     const source = await epochs.source();
     await source.registerConsumer(`session/${one}`, store("marketplace"));
@@ -241,7 +241,7 @@ async function relied(bench: Bench, one: string) {
 }
 
 /** Whether the grants that rest on a sign-in are closed, on both sides. */
-async function closed(bench: Bench, name: string, one: string, wanted: "OPEN" | "PENDING" | "BLOCKED") {
+export async function closed(bench: Bench, name: string, one: string, wanted: "OPEN" | "PENDING" | "BLOCKED") {
   for (const epochs of epochsOf(bench)) {
     const { status } = await (await epochs.source()).status(`session/${one}`);
     bench.compare.note(name, status === wanted ? null : `are ${status}`);
@@ -249,7 +249,7 @@ async function closed(bench: Bench, name: string, one: string, wanted: "OPEN" | 
 }
 
 /** The worker's job closes what the end of a sign-in could not. */
-async function recovered(bench: Bench, name: string, one: string) {
+export async function recovered(bench: Bench, name: string, one: string) {
   for (const epochs of epochsOf(bench)) {
     const done = await epochs.closeEndedSession(`session/${one}`);
     bench.compare.note(name, done ? null : "stay open");
@@ -258,7 +258,7 @@ async function recovered(bench: Bench, name: string, one: string) {
 }
 
 /** Marketplace is without one of its tables while `during` runs. */
-async function without({ databases }: Bench, table: string, during: () => Promise<unknown>) {
+export async function without({ databases }: Bench, table: string, during: () => Promise<unknown>) {
   const rename = async (from: string, name: string) => {
     for (const side of sides) await databases.on(side, "marketplace").query(`ALTER TABLE ${from} RENAME TO ${name}`);
   };

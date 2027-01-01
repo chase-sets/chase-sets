@@ -147,6 +147,26 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 
 A sign-in is looked up for each request, so what one host ended lets nobody in at the other.
 
+## What agents read and change
+
+At `/mcp`, `agents.rs` answers these tools with what the routes do. The
+[host](../../../../../deployables/platform-api/native/README.md#what-agents-find) lets in operators of the platform and
+nobody else, answers a tool only while its route is native, and keeps the keys of the two changes.
+
+| Tool                          | Route under `/api/auth`              |
+| ----------------------------- | ------------------------------------ |
+| `auth.list-sessions`          | `/sessions`                          |
+| `auth.get-session`            | `/sessions/{id}`                     |
+| `auth.revoke-session`         | `POST /sessions/{id}/revoke`         |
+| `auth.switch-session-account` | `POST /sessions/{id}/switch-account` |
+
+1. Whose sign-ins are told and changed is as at the routes: everybody's for an administrator with a session, and for
+   an agent those of the user it acts for.
+2. The account of a move is looked at before the sign-in is, and has to begin with `acc_`.
+3. What cannot be done is refused in words of the tools' own. A change that came second is refused too. The
+   refusal is the answer to its key, so asking again takes a new one.
+4. Ending a sign-in waits for nobody, as at its route. Ending one that was ended is answered the same.
+
 ## Signing in
 
 1. An address nobody has, somebody without a password and a wrong password get the same answer, 401, and a

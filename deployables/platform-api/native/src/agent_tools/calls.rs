@@ -23,17 +23,20 @@ use chase_sets_event_store::{Pool, Trace, room};
 use chase_sets_identity_api::OPERATOR_UNKNOWN;
 use chase_sets_projection_runner::js::stringify;
 use corten::http::Method;
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::HashMap, sync::Arc};
 
 /// What the contexts offer.
 pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
+    &chase_sets_auth_api::agents::TOOLS,
     &chase_sets_catalog_api::agents::TOOLS,
     &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_catalog_api::agents::many::TOOLS,
     &chase_sets_catalog_api::agents::upkeep::TOOLS,
     &chase_sets_channels_api::agents::TOOLS,
+    &chase_sets_checkout_api::agents::SESSION_TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_fulfillment_api::agent_changes::TOOLS,
     &chase_sets_fulfillment_api::agent_shipments::TOOLS,
@@ -91,6 +94,10 @@ impl Here {
                 .collect(),
             streams: streams.cloned(),
         }
+    }
+
+    pub fn streams(&self) -> Option<Streams> {
+        self.streams.clone()
     }
 
     fn answers(&self, tool: &Tool) -> bool {
@@ -190,7 +197,7 @@ impl Calls {
             identity: hosted.database(crate::config::IDENTITY),
             natives,
             audit: Audit::new(streams.clone()),
-            kept: Kept(streams.clone()),
+            kept: Kept(streams.database().clone()),
             places: Places {
                 streams,
                 most: most.expect("the host does not start with others"),
@@ -311,20 +318,27 @@ impl Calls {
             .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
         let answers_once = call.tool.answers_once;
         if let Some(key) = &key {
-            match self.kept.reserve(key).await? {
-                Found::Free => {}
-                Found::Answered(told) if answers_once && kept::succeeded(&told) => {
-                    call.is_repeat = true;
-                }
-                Found::Answered(told) => {
-                    keep(Outcome::Allowed, Some(AGAIN.into()), None);
-                    return Ok(Some(told));
-                }
+            let refused = match self.kept.reserve(key).await? {
+                Found::Free => None,
+                Found::Answered(answer) => match result_in(&answer) {
+                    Some(result) if answers_once && kept::succeeded(&result) => {
+                        call.is_repeat = true;
+                        None
+                    }
+                    Some(result) => {
+                        keep(Outcome::Allowed, Some(AGAIN.into()), None);
+                        return Ok(Some(Told::Result(result)));
+                    }
+                    None => Some(kept::UNKNOWN),
+                },
                 Found::InProgress => return Ok(Some(Told::refusal(kept::IN_PROGRESS))),
-                Found::Refused(why) => {
-                    keep(Outcome::Denied, Some(why.into()), None);
-                    return Ok(Some(Told::refusal(why)));
-                }
+                Found::Conflict => Some(kept::OTHER_ARGUMENTS),
+                Found::Unknown => Some(kept::UNKNOWN),
+                Found::TooOld => Some(kept::TOO_OLD),
+            };
+            if let Some(why) = refused {
+                keep(Outcome::Denied, Some(why.into()), None);
+                return Ok(Some(Told::refusal(why)));
             }
         }
         // What a repetition comes to changes nothing about its key.
@@ -338,6 +352,7 @@ impl Calls {
             actor: calling.asker.map(|asker| asker.caller.user_id.as_str()),
             grant: (calling.asker).and_then(|asker| asker.acting.grant_id.as_deref()),
             address: calling.address,
+            ..Principal::default()
         };
         let taken = match self.places.take(offer.kind, principal).await {
             Ok(taken) => taken,
@@ -355,7 +370,8 @@ impl Calls {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
                 let is_good_once = answers_once && ended.outcome == Outcome::Allowed;
                 let told = if is_good_once { &*kept::NOT_KEPT } else { told };
-                self.kept.complete(&offer.name, key, told).await;
+                let answer = format!(r#"{{"jsonrpc":"2.0","id":null,"result":{told}}}"#);
+                self.kept.complete(&offer.name, key, &answer).await;
             }
             keep(ended.outcome, ended.reason.clone(), None);
         }
@@ -425,25 +441,9 @@ impl Calls {
                 ..
             }) => {
                 let html = html.as_deref().unwrap_or_default();
-                let addresses = Addresses::new(calling.origin, &self.pictures);
-                let origins = if *is_cards {
-                    addresses.origins()
-                } else {
-                    vec![]
-                };
-                let text = if *is_cards {
-                    with_origins(html, &origins)
-                } else {
-                    html.to_owned()
-                };
-                let mut content = content(WIDGET, text);
-                let csp = json!({ "connectDomains": [], "resourceDomains": origins });
-                let meta = json!({
-                    "ui": { "csp": csp, "prefersBorder": true },
-                    "openai/widgetDescription": description,
-                });
-                content.insert("_meta".into(), meta);
-                ended(Ok(content.into()), contents, failure, None).await
+                let addresses = is_cards.then(|| Addresses::new(calling.origin, &self.pictures));
+                let page = page(uri, html, description, addresses);
+                ended(Ok(page), contents, failure, None).await
             }
             None => {
                 let call = self.for_context(offer, named, caller, calling);
@@ -485,6 +485,17 @@ impl Calls {
     async fn run(&self, offer: &Offer, call: ToolCall) -> Result<Value, Stopped> {
         logged(offer, self.native(offer).runs.clone().run(call).await)
     }
+}
+
+/// What a call came to, in the answer that was kept of it.
+fn result_in(answer: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Answer<'a> {
+        #[serde(borrow)]
+        result: &'a RawValue,
+    }
+    let answer: Answer<'_> = serde_json::from_str(answer).ok()?;
+    Some(answer.result.get().to_owned())
 }
 
 fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
@@ -622,7 +633,26 @@ async fn ended(
     }))
 }
 
-/// `mcpWidgetResourceContent`: the widget with the origins its links and pictures may have.
+/// `mcpWidgetResourceContent`. `addresses` are those of the shop, for a widget that links to items.
+pub fn page(uri: &str, html: &str, description: &str, addresses: Option<Addresses>) -> Value {
+    let origins = addresses.map(Addresses::origins);
+    let text = match &origins {
+        Some(origins) => with_origins(html, origins),
+        None => html.to_owned(),
+    };
+    let csp = json!({ "connectDomains": [], "resourceDomains": origins.unwrap_or_default() });
+    json!({
+        "uri": uri,
+        "mimeType": WIDGET,
+        "text": text,
+        "_meta": {
+            "ui": { "csp": csp, "prefersBorder": true },
+            "openai/widgetDescription": description,
+        },
+    })
+}
+
+/// The widget with the origins its links and pictures may have.
 fn with_origins(html: &str, origins: &[String]) -> String {
     let origins = coerce::encode_uri_component(&stringify(&json!(origins)));
     let named = ORIGINS
@@ -861,7 +891,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 23] = [
+        const COMPARED: [&str; 25] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
@@ -869,6 +899,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
+            include_str!("../../../__tests__/native-parity/agent-checkout-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-economics.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment-changes.ts"),
@@ -884,6 +915,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
             include_str!("../../../__tests__/native-parity/agent-seller-attention.ts"),
             include_str!("../../../__tests__/native-parity/agent-shipment-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
@@ -945,6 +977,20 @@ mod tests {
                     "{} asks for less than its route, or for no less",
                     tool.name
                 );
+                let makes_too = runs.makes_too(tool);
+                for (method, path) in
+                    makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
+                {
+                    let mut rules = context.mount.rules.iter();
+                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
+                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!asked.is_read, "{} changes something", tool.name);
+                    assert!(
+                        is_as_strict(made),
+                        "{} asks for less than {path}",
+                        tool.name
+                    );
+                }
                 for path in tool.reads_too {
                     let mut rules = context.mount.rules.iter();
                     let read = rules.find(|it| it.method == Method::GET && it.path == *path);

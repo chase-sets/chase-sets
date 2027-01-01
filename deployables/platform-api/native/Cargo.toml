@@ -50,6 +50,7 @@ http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
+ring = "0.17"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }

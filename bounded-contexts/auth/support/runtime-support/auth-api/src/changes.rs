@@ -103,6 +103,8 @@ pub enum Ended {
     SignedOut,
     /// Not somebody who may use the page they signed in for: `AdminWorkspaceEligibilityError`.
     NotEligible,
+    /// Nothing says that the sign-in began. No writer of Auth leaves one like that.
+    NotBegun,
     Failed(Failed),
 }
 
@@ -137,6 +139,7 @@ impl Ended {
                 SIGNED_OUT,
             ),
             Self::NotEligible => return Ok(choosing::denied()),
+            Self::NotBegun => return Err(Failed("a sign-in that never began".into())),
             Self::Failed(failed) => return Err(failed),
         };
         Ok(Answer::error(status, code, message))
@@ -238,7 +241,7 @@ impl State {
     /// `decideSession`. None when it is as asked already.
     fn decide(&self, command: Command<'_>) -> Result<Option<NewEvent>, Ended> {
         if !self.is_started {
-            return Err(Failed("a sign-in that never began".into()).into());
+            return Err(Ended::NotBegun);
         }
         if command == Command::Revoke && self.status == "revoked" {
             return Ok(None);
@@ -765,7 +768,7 @@ mod tests {
         assert!(State::of(&[stored("auth.session.moved", json!({}))]).is_err());
         let none = State::of(&[]).unwrap();
         for command in [Command::Revoke, Command::Switch(&Value::Null)] {
-            assert!(matches!(none.decide(command), Err(Ended::Failed(_))));
+            assert!(matches!(none.decide(command), Err(Ended::NotBegun)));
         }
     }
 
@@ -805,6 +808,7 @@ mod tests {
             assert_eq!(told.body["error"]["code"], code);
         }
         for ended in [
+            Ended::NotBegun,
             Ended::from(DbError::Lost),
             StoreError::History.into(),
             Failure::Db(DbError::Lost).into(),

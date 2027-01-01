@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, attempts, changes, choosing, claiming,
-    companies, guests, invitations, links, passkey_making, passkey_removal, passkey_sign_in,
-    passkeys, password_change, passwords, phone_codes, providers, reached, registering, requests,
-    routes, sessions, social, starting, strength,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, agents, attempts, changes, choosing,
+    claiming, companies, guests, invitations, links, passkey_making, passkey_removal,
+    passkey_sign_in, passkeys, password_change, passwords, phone_codes, providers, reached,
+    registering, requests, routes, sessions, social, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../api.ts");
 const SESSION_ROUTES: &str = include_str!("../../../../features/sessions/api/route.ts");
+const SESSION_AGENTS: &str = include_str!("../../../../features/sessions/api/mcp.ts");
 const SESSION_DOMAIN: &str = include_str!("../../../../features/sessions/domain/domain.ts");
 const SESSION_EPOCHS: &str = include_str!("../../../../features/sessions/api/owner-epochs.ts");
 const SESSION_RUNTIME: &str = include_str!("../../../../features/sessions/api/runtime.ts");
@@ -298,6 +299,12 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function revokeSession(",
             "\n}\n",
             0x6104_790f_7b52_631b,
+        ),
+        (
+            SESSION_AGENTS,
+            "type SessionRecord =",
+            "\n    resourceHandlers: {},",
+            0x68da_6a15_a2c5_d45a,
         ),
         (
             SESSION_DOMAIN,
@@ -2565,6 +2572,21 @@ fn a_caller_reads_the_same_words() {
     assert_eq!(LIMITS.matches(attempts::TOO_MANY).count(), 1);
     let guard = format!("createPermissionGuard(\"{}\")", routes::NEEDED);
     assert_eq!(SESSION_API.matches(&guard).count(), 1);
+}
+
+#[test]
+fn an_agent_reads_the_same_words() {
+    for (source, words) in [
+        (SESSION_AGENTS, sessions::NOT_FOUND),
+        (SESSION_AGENTS, agents::ACCOUNT_UNAVAILABLE),
+        (SESSION_DOMAIN, agents::NOT_ACTIVE),
+        (SESSION_DOMAIN, agents::ACCOUNT_REQUIRED),
+        (SESSION_DOMAIN, agents::ACCOUNT_UNAVAILABLE),
+        (SESSION_DOMAIN, agents::ACCOUNT_CURRENT),
+        (SESSION_DOMAIN, agents::NOT_BEGUN),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
 }
 
 /// The host lets nobody without a session or a grant to a path of Auth that `anonymousRoutes` does

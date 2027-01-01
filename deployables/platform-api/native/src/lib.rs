@@ -121,8 +121,7 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
         .api(|api| native::routes::api(api).errors(errors::shape))
         .api(|api| native::well_known::api(api).errors(errors::shape))
         .api(|api| native::agents::api(api).errors(errors::shape))
-        .api(|api| native::agent_access::api(api).errors(errors::shape))
-        .api(|api| native::agent_shop::api(api).errors(errors::shape))
+        .api(|api| native::shopping::api(api).errors(errors::shape))
         .api(|api| {
             let slow = native::slow::api(api).errors(errors::shape);
             slow.deadline(native::SLOWLY)
