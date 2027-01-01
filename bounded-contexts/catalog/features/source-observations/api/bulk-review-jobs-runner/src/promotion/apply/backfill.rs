@@ -35,7 +35,7 @@ const UNPICTURED: &str =
     "Catalog Merge Candidate application is already complete; its picture could not be prepared.";
 /// `correctableFactKeys`: the facts a record may state better than when it was approved.
 const CORRECTABLE: [&str; 4] = [NAME, "rarity", "productForm", "releaseYear"];
-/// Corrected only while the Item goes by a name nobody can read: see `Naming`.
+/// Corrected only while the Item goes by a name nobody can read or that TCGdex had before: see `Naming`.
 const NAME: &str = "name";
 
 /// What an Item lacks, and the hold on it.
@@ -71,25 +71,32 @@ impl Change {
     }
 }
 
-/// `goesByUnreadableName`: when an Item may get another name.
+/// When an Item may get another name.
 #[derive(Debug, Clone, Default)]
 struct Naming {
     /// The field that holds the name, if that may be corrected at all.
     field: Option<String>,
     /// The printed names that the provider's adapter has set aside, as an Item would hold them.
     aside: Vec<Value>,
+    /// Whether TCGdex has a record of the card, and whether its name is another than the approved one.
+    tcgdex: Option<bool>,
 }
 
 impl Naming {
-    fn of(correctable: &[(&str, String)], authors: &[Author]) -> Self {
+    fn of(correctable: &[(&str, String)], authors: &[Author], members: &[&Member]) -> Self {
         let field = correctable.iter().find(|(name, _)| *name == NAME);
         let aside = authors.iter().filter_map(|author| {
             let card = author.revision.payload.get("card")?;
             Some(localized(js::trim(text(card, "unreadable_printed_name")?)))
         });
+        let of_tcgdex = members
+            .iter()
+            .filter(|of| same(&of.current.provider, "tcgdex"));
+        let is_other = |of: &&Member| of.approved.facts()["name"] != of.current.facts()["name"];
         Self {
             field: field.map(|(_, field)| field.clone()),
             aside: aside.collect(),
+            tcgdex: of_tcgdex.map(is_other).reduce(|one, other| one || other),
         }
     }
 
@@ -97,14 +104,20 @@ impl Naming {
         self.field.as_ref() == Some(&change.field)
     }
 
-    /// Whether the title and the name are both still exactly one that was set aside. Anyone's own
-    /// words in either place differ from it, and then both stay.
-    fn allows(&self, item: &Item, change: &Change) -> bool {
-        let is_still = |aside: &Value| {
-            let held = item.field(&change.field);
-            alike(&item.told["title"], aside) && held.is_some_and(|held| alike(held, aside))
+    /// Whether the title and the name are both still what a record said: one that was set aside
+    /// (`goesByUnreadableName`), or the same one while TCGdex's is another (`goesByFormerTcgdexName`).
+    /// Anyone's own words in either place differ from it, and then both stay. A name that was
+    /// corrected before can also go back to the approved one.
+    fn allows(&self, past: &Past<'_>, item: &Item, history: &[Entry], change: &Change) -> bool {
+        if !self.is_of(change) {
+            return true;
+        }
+        let held = item.field(&change.field);
+        let Some(held) = held.filter(|held| alike(held, &item.told["title"])) else {
+            return false;
         };
-        !self.is_of(change) || self.aside.iter().any(is_still)
+        let is_former = |is_other| is_other || past.wrote_last(history, &change.field);
+        self.aside.iter().any(|aside| alike(held, aside)) || self.tcgdex.is_some_and(is_former)
     }
 }
 
@@ -253,7 +266,8 @@ async fn look<S: Store>(
         }
         None => Vec::new(),
     };
-    let describing = describing(&members, &refinished);
+    let described = described(&members, &refinished);
+    let describing: Vec<_> = described.iter().map(|of| &of.current).collect();
     let differs = |of: &&source::Revision| past.differs(of.facts(), &correctable, &item);
     let current =
         if !refinished.is_empty() || variant_field.is_some() || describing.iter().any(differs) {
@@ -261,14 +275,15 @@ async fn look<S: Store>(
         } else {
             Vec::new()
         };
-    let naming = Naming::of(&correctable, &current);
+    let naming = Naming::of(&correctable, &current, &described);
     let finish =
         finish_field.and_then(|field| finish::Finish::of(field, &refinished, &current, &members));
     let mut stated = past.corrected(&correctable, &current);
     stated.extend(finish.as_ref().map(|finish| finish.change.clone()));
     let mut corrections = Vec::new();
     for change in stated {
-        if past.accepts(&item, &history, &change)? && naming.allows(&item, &change) {
+        if past.accepts(&item, &history, &change)? && naming.allows(&past, &item, &history, &change)
+        {
             corrections.push(change);
         }
     }
@@ -454,7 +469,9 @@ async fn added<S: Store>(
     let (mut name, mut finished) = (None, None);
     let mut changes = Vec::new();
     for change in &corrections {
-        if !past.accepts(&target, &baseline, change)? || !naming.allows(&target, change) {
+        if !past.accepts(&target, &baseline, change)?
+            || !naming.allows(&past, &target, &baseline, change)
+        {
             continue;
         }
         if naming.is_of(change) {
@@ -624,7 +641,7 @@ fn lacks_field(item: &Item, history: &[Entry], field: &str) -> bool {
 
 /// What the records say now that still are of the product they were approved for, or of the same
 /// card in the finish it is known to have now.
-fn describing<'a>(members: &'a [Member], refinished: &[&str]) -> Vec<&'a source::Revision> {
+fn described<'a>(members: &'a [Member], refinished: &[&str]) -> Vec<&'a Member> {
     let same = members.iter().filter(
         |Member {
              approved, current, ..
@@ -633,7 +650,7 @@ fn describing<'a>(members: &'a [Member], refinished: &[&str]) -> Vec<&'a source:
                 || facts::same_product(approved.facts(), current.facts())
         },
     );
-    same.map(|member| &member.current).collect()
+    same.collect()
 }
 
 /// `resolveCurrentAuthors`: none where what the records say now cannot be promoted.
@@ -692,10 +709,10 @@ impl Past<'_> {
 
     /// `correctableFields`: each with its field.
     fn correctable(&self) -> Vec<(&'static str, String)> {
-        // Only Scryfall's adapter sets a printed name aside.
-        let mut members = list(self.snapshot, "membership").iter();
-        let can_rename =
-            members.any(|of| text(of, "providerKey").is_some_and(|key| same(key, "scryfall")));
+        // Scryfall's adapter sets a printed name aside, and names of TCGdex are corrected.
+        let members = list(self.snapshot, "membership").iter();
+        let mut providers = members.filter_map(|of| text(of, "providerKey"));
+        let can_rename = providers.any(|key| same(key, "scryfall") || same(key, "tcgdex"));
         let mut all = Vec::new();
         for name in CORRECTABLE {
             if name == NAME && !can_rename {
@@ -718,12 +735,15 @@ impl Past<'_> {
         all
     }
 
+    fn is_told_by_tcgdex(&self) -> bool {
+        let mut members = list(self.snapshot, "membership").iter();
+        members.any(|of| text(of, "providerKey").is_some_and(|key| same(key, "tcgdex")))
+    }
+
     /// `correctableFinishFieldId`: the field that holds a TCGdex card's finish, unless a reviewer
     /// settled it.
     fn finish(&self) -> Option<String> {
-        let mut members = list(self.snapshot, "membership").iter();
-        let is_told =
-            members.any(|of| text(of, "providerKey").is_some_and(|key| same(key, "tcgdex")));
+        let is_told = self.is_told_by_tcgdex();
         let path = Value::from(finish::PATH);
         // There are none in the plan of a linked Item.
         let mut fields = self.fields().iter().filter(|_| is_told);

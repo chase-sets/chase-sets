@@ -1,4 +1,5 @@
 use super::*;
+use chase_sets_projection_runner::event_store::{PAYLOAD_LIMIT, payload_limit};
 
 fn fact(version: i64, kind: &str, payload: Value) -> Fact {
     Fact {
@@ -183,7 +184,7 @@ fn the_rules_are_the_incumbent_text() {
             publication,
             "const publicationPayloadBudgetBytes",
             "",
-            0x4539_6f12_3534_813a,
+            0x9b21_8b07_c7b4_bfe7,
         ),
         (
             queries,
@@ -564,57 +565,55 @@ fn a_publication_that_says_the_same_is_not_repeated() {
     assert_eq!(publish("i", &history, vec![]).unwrap().len(), 1);
 }
 
+/// The publication as earlier releases stored a large one.
+fn in_parts(products: &[Value]) -> Vec<Fact> {
+    let mut events: Vec<_> = products
+        .chunks(100)
+        .enumerate()
+        .map(|(index, products)| Decision {
+            kind: PART_RECORDED,
+            payload: json!({ "catalogItemId": "i", "partIndex": index, "products": products }),
+        })
+        .collect();
+    events.push(Decision {
+        kind: COMPLETED,
+        payload: json!({
+            "catalogItemId": "i", "partCount": events.len(), "productCount": products.len(),
+            "productsDigest": measures::digest(products),
+        }),
+    });
+    stored(&events, 0)
+}
+
 #[test]
-fn a_large_publication_is_recorded_in_parts_and_read_back() {
+fn a_large_publication_is_one_event_and_one_stored_in_parts_is_read_back() {
     let products: Vec<Value> = (0..300).map(|id| measure(id, 200)).collect();
     let events = publish("i", &[], products.clone()).unwrap();
-    let (completion, parts) = events.split_last().unwrap();
-    assert!(parts.len() > 1);
-    assert_eq!(completion.kind, COMPLETED);
-    assert_eq!(completion.payload["partCount"], parts.len());
-    assert_eq!(completion.payload["productCount"], 300);
-    for (index, part) in parts.iter().enumerate() {
-        assert_eq!(
-            (part.kind, &part.payload["partIndex"]),
-            (PART_RECORDED, &json!(index))
-        );
-        assert!(bytes(&part.payload) <= BUDGET);
-        // The next Product would not have fitted.
-        if index + 1 < parts.len() {
-            assert!(bytes(&part.payload) + bytes(&products[0]) + 1 > BUDGET);
-        }
-    }
-    let history = stored(&events, 0);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, RESOLVED);
+    assert!(js::stringify(&events[0].payload).len() > PAYLOAD_LIMIT);
+    let history = in_parts(&products);
     let again = |history: &[Fact]| publish("i", history, products.clone()).unwrap().len();
     assert_eq!(again(&history), 0);
     // An unfinished publication, one with a part missing, one with another
     // event among its parts and one that does not digest are published again.
     let last = history.len() - 1;
-    assert_eq!(again(&history[..last]), events.len());
-    assert_eq!(again(&history[1..]), events.len());
+    assert_eq!(again(&history[..last]), 1);
+    assert_eq!(again(&history[1..]), 1);
     let mut broken = copy(&history);
     broken[0].kind = "catalog.catalog-item.other".into();
-    assert_eq!(again(&broken), events.len());
+    assert_eq!(again(&broken), 1);
     let mut broken = copy(&history);
     broken[last].payload["productsDigest"] = json!("0".repeat(64));
-    assert_eq!(again(&broken), events.len());
+    assert_eq!(again(&broken), 1);
 }
 
 #[test]
 fn a_publication_no_event_can_hold_is_refused() {
-    assert_eq!(
-        publish("i", &[], vec![measure(1, BUDGET)]),
-        Err(Stop::TooLarge(Some(
-            measure(1, 0)["productId"].as_str().unwrap().to_owned()
-        )))
-    );
-    // Exactly the budget is one event; one byte more is parts.
-    let spare = BUDGET - bytes(&json!({ "catalogItemId": "i", "products": [measure(1, 0)] }));
-    assert_eq!(publish("i", &[], vec![measure(1, spare)]).unwrap().len(), 1);
-    assert_eq!(
-        publish("i", &[], vec![measure(1, spare + 1)]),
-        Err(Stop::TooLarge(Some(
-            measure(1, 0)["productId"].as_str().unwrap().to_owned()
-        )))
-    );
+    let whole = json!({ "catalogItemId": "i", "products": [measure(1, 0)] });
+    let spare = BUDGET - js::stringify(&whole).len();
+    let of = |note| publish("i", &[], vec![measure(1, note)]);
+    assert_eq!(of(spare).unwrap().len(), 1);
+    assert_eq!(of(spare + 1), Err(Stop::TooLarge));
+    assert!(BUDGET < payload_limit(RESOLVED));
 }

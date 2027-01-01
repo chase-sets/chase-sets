@@ -154,7 +154,7 @@ export function createEbayListingStock(deps: {
     if (command && command.context.audit.forAccountId !== target.accountId)
       throw new EbaySetupError("invalid-selection");
     const before = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
-      const { scope, census, setup } = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+      const { scope, census, setup } = await readEbayMatchState(target, db, envelope.rowId);
       const seen = await readListedSlabs(db, scope.bindingId);
       const storageLocationIds = setup.locationPairs.map(({ storageLocationId }) => storageLocationId);
       const listed = seen && new Set(seen.map(({ certificate }) => ebayCertificate(certificate)));
@@ -324,7 +324,7 @@ export function createEbayListingStock(deps: {
     try {
       if (late || attempts > maximumAttempts) throw new EbaySetupError("incomplete");
       const before = await deps.ebayConnection.withSellerSetupCredential(claim, async (db, envelope, material) => {
-        const { scope, census } = await readEbayMatchState(claim, db, envelope.rowId, envelope.tokenGeneration);
+        const { scope, census } = await readEbayMatchState(claim, db, envelope.rowId);
         if (!census) throw new EbaySetupError("read-only");
         const reserved = reservation ?? (await reserve(db, scope.bindingId));
         if (!reservation) await startStockReading(db, claim, reserved);

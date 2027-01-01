@@ -3,6 +3,7 @@ import type { OrderId } from "@chase-sets/primitives/typed-ids";
 import { OrderingDomainError, type OrderSourceType } from "../domain/common";
 import { releasePurchaseLimitClaimsForFailedSource } from "./purchase-limits";
 import { releaseListingQuantityClaims } from "./listing-quantity-claims";
+import type { OrderedCheckoutLine } from "./ordered-lines";
 
 export type OrderSourceClaim = Readonly<{
   sourceType: OrderSourceType;
@@ -10,6 +11,8 @@ export type OrderSourceClaim = Readonly<{
   buyerAccountId: string;
   orderIds: readonly OrderId[];
   status: "pending" | "created" | "compensating";
+  /** The checkout's lines its orders hold; null where nobody recorded them. */
+  orderedLines: readonly OrderedCheckoutLine[] | null;
 }>;
 
 type OwnedOrderSourceClaim = Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId" | "orderIds">;
@@ -19,8 +22,10 @@ export const orderCreationInProgressMessage = "Checkout order creation is alread
 /**
  * After a claim commits, an ordinary creation only runs short database
  * transactions: the API waits at most 5 seconds for a connection and Postgres
- * ends a transaction left idle for 15 seconds. A claim this old that nobody has
- * locked belongs to a process that stopped. If that judgement is ever wrong,
+ * ends a transaction left idle for 15 seconds. Checking the purchase limits
+ * and each seller's turn make the claim recent again, however many listings and
+ * sellers there are. A claim this old that nobody has locked belongs to a
+ * process that stopped. If that judgement is ever wrong,
  * `lockPendingOrderSourceClaim` still stops the slow process from writing.
  */
 export const interruptedOrderCreationAfterSeconds = 60;
@@ -31,6 +36,7 @@ type OrderSourceClaimRow = Readonly<{
   buyer_account_id: string;
   order_ids: unknown;
   status: OrderSourceClaim["status"];
+  ordered_lines: unknown;
 }>;
 
 function mapOrderSourceClaim(row: OrderSourceClaimRow): OrderSourceClaim {
@@ -47,6 +53,7 @@ function mapOrderSourceClaim(row: OrderSourceClaimRow): OrderSourceClaim {
     buyerAccountId: row.buyer_account_id,
     orderIds: row.order_ids as OrderId[],
     status: row.status,
+    orderedLines: Array.isArray(row.ordered_lines) ? row.ordered_lines : null,
   };
 }
 
@@ -56,7 +63,7 @@ export async function getOrderSourceClaim(
   sourceReferenceId: string,
 ): Promise<OrderSourceClaim | null> {
   const result = await db.query<OrderSourceClaimRow>(
-    `SELECT source_type, source_reference_id, buyer_account_id, order_ids, status
+    `SELECT source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines
      FROM ordering_order_source_claims
      WHERE source_type = $1
        AND source_reference_id = $2`,
@@ -86,7 +93,7 @@ export async function claimOrderSource(
        updated_at
      ) VALUES ($1, $2, $3, $4::jsonb, 'pending', now(), now())
      ON CONFLICT (source_type, source_reference_id) DO NOTHING
-     RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status`,
+     RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines`,
     [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
   );
   const insertedRow = inserted.rows[0];
@@ -121,32 +128,53 @@ export async function lockPendingOrderSourceClaim(client: PgQueryable, claim: Ow
   if (owned.rows.length === 0) throw new OrderingDomainError(orderCreationInProgressMessage);
 }
 
+/** Says that the attempt is getting on. Call it behind `lockPendingOrderSourceClaim`. */
+export async function renewOrderSourceClaim(client: PgQueryable, claim: OwnedOrderSourceClaim) {
+  await client.query(
+    `UPDATE ordering_order_source_claims
+     SET updated_at = clock_timestamp()
+     WHERE source_type = $1 AND source_reference_id = $2`,
+    [claim.sourceType, claim.sourceReferenceId],
+  );
+}
+
+/** Completes the claim, or finds it completed by the same orders. Either way the answer is what is stored now. */
 export async function completeOrderSourceClaim(
   client: PgQueryable,
   claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId">,
   orderIds: readonly OrderId[],
-) {
-  const result = await client.query(
+  orderedLines: readonly OrderedCheckoutLine[] | null,
+): Promise<OrderSourceClaim> {
+  const result = await client.query<OrderSourceClaimRow>(
     `UPDATE ordering_order_source_claims
      SET order_ids = $4::jsonb,
          status = 'created',
+         ordered_lines = $5::jsonb,
          updated_at = now()
      WHERE source_type = $1
        AND source_reference_id = $2
        AND buyer_account_id = $3
-       AND status = 'pending'`,
-    [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(orderIds)],
+       AND status = 'pending'
+     RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines`,
+    [
+      claim.sourceType,
+      claim.sourceReferenceId,
+      claim.buyerAccountId,
+      JSON.stringify(orderIds),
+      orderedLines && JSON.stringify(orderedLines),
+    ],
   );
-  if (result.rowCount === 0) {
-    const existing = await getOrderSourceClaim(client, claim.sourceType, claim.sourceReferenceId);
-    if (
-      existing?.status !== "created" ||
-      existing.buyerAccountId !== claim.buyerAccountId ||
-      JSON.stringify(existing.orderIds) !== JSON.stringify(orderIds)
-    ) {
-      throw new Error("Order source claim could not be completed.");
-    }
+  const completed = result.rows[0];
+  if (completed) return mapOrderSourceClaim(completed);
+  const existing = await getOrderSourceClaim(client, claim.sourceType, claim.sourceReferenceId);
+  if (
+    existing?.status !== "created" ||
+    existing.buyerAccountId !== claim.buyerAccountId ||
+    JSON.stringify(existing.orderIds) !== JSON.stringify(orderIds)
+  ) {
+    throw new Error("Order source claim could not be completed.");
   }
+  return existing;
 }
 
 async function deleteCompensatedOrderSourceClaim(client: PgQueryable, claim: OwnedOrderSourceClaim) {

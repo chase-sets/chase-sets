@@ -4,9 +4,9 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod. In previews and staging it answers the contexts `nativeApiContexts` names in
-`scripts/render-platform-helm-values.mjs`: in previews with every change they have natively, in staging
-without those of `nativeApiStagingExcept`. In production it answers the reads of
+pod. In staging it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`, without what `nativeApiStagingExcept` names. In previews it
+answers those of `nativeApiPreviewContexts`, with every change they have natively. In production it answers the reads of
 `nativeApiProductionContexts` and relays everything else, every write included.
 
 ## What a request passes
@@ -135,7 +135,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    keeps its place, because nothing limits the whole time of an answer.
 10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 
-The sizes are constants for the memory the chart gives the host. Change both together.
+The sizes are constants for the memory the chart gives the host. A host with more memory is told so with
+`PLATFORM_API_NATIVE_ANSWERS_MIB`: how much answers may hold in all, in MiB. 64 is the default and the least. The three parts and
+the most a read may hold grow with it in the proportions above (16, 32, 16 and 24 of 64); what a small request holds, what is left to
+others, and the room of files and streams stay as they are. The container has to have at least as much again. Sizes that a
+route states itself don't change with it, such as the 8 MiB from which Inventory leaves a file to the TypeScript API.
 
 ## How a route moves
 
@@ -161,7 +165,8 @@ Per context:
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
 3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in previews and staging first: add it to
-   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
+   `nativeApiContexts` with the contexts it reads, or to `nativeApiPreviewContexts` for previews alone,
+   then render the values. A setting only this context
    needs also goes in `nativeApiContextSettings` there. What staging is to leave to
    the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
    or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
@@ -192,9 +197,10 @@ a context taken out takes its exceptions with it.
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
-   `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's, and
+   `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
+   `policy-console`, which reads those of the ten contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, are no contexts either, nor is
+   Payments, and `channel-connector`, which has those of Channels and Auth, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
@@ -260,6 +266,8 @@ a context taken out takes its exceptions with it.
 14. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
     settings of the same names, for `agent-authorizations`. Its
     [README](../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api/README.md) lists them.
+    `channel-connector`, which pairs a seller's extension, reads the three of `UCP_OAUTH_*_TTL_MS` too:
+    [README](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#pairing-the-sellers-extension).
 15. The settings of the mount `notification-webhooks`, one of them a secret:
    [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
    It uses the database of `notifications`. Its log and error texts hold only the names of settings.
@@ -269,7 +277,15 @@ a context taken out takes its exceptions with it.
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `CHASE_SETS_CHECKOUT_CLOSED`, which is
    required, `DEPLOYMENT_ENVIRONMENT` and `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`. All are the TypeScript API's settings
    of the same names.
-17. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+17. `local-files` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself for stacks on one machine, without a
+   database of its own (`src/local_files.rs`). It answers `GET /catalog-assets/*` and
+   `GET /marketplace-listing-photos/*` from the folders that `CATALOG_ASSET_LOCAL_ROOT` and
+   `MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT` name, where `CATALOG_ASSET_STORAGE_KIND` and
+   `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` are `filesystem` or not set. All are the TypeScript API's settings of
+   the same names, with its defaults. Where `DEPLOYMENT_ENVIRONMENT` is `production` it serves no folder. A path with an
+   escape, or with a part that begins with a point, is left to the TypeScript API. Nothing here writes such files yet: the
+   native routes that take pictures need a bucket.
+18. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -284,7 +300,9 @@ stream holds two. When told to stop it closes its port, and requests already acc
 
 `/native-host/live` and `/native-host/ready` are about this process only, and answer a caller that uses
 the pod's address. `/health` and `/api/health` with all below them are the TypeScript API's and are
-relayed.
+relayed, unless the mount `platform-health` is enabled. That is for a host without the TypeScript API behind it:
+it then says itself how it is, and is ready only once its databases have answered
+([How the API is](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#how-the-api-is)).
 
 ## What agents find
 
@@ -349,7 +367,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
-   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used.
+   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used. That a
+   provider failed is kept and told again like any other answer.
    An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
    runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
@@ -360,7 +379,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    sent on, and one that found no connection is answered 503. A change is sent on only while nothing of it was sent
    to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
    of it. A host that is told to stop goes on counting and storing
-   until its last request has ended.
+   until its last request has ended. Of a provider that fails the caller is told only that it did
+   (`Stopped::Provider`), and the log has none of the provider's own words.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
@@ -534,7 +554,14 @@ to the other with the cursor it has. These differ:
 4. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
 5. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
 6. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
-   intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
+   intervals, the number of full batches and of topics.
+7. Its metrics are written, but for the three of its wakes and of the reads its streams share. Of its log lines,
+   those of each batch and of topics that were put in order are not, and none names the caller's account.
+
+`/internal/realtime/status` says how many such streams this process holds, and of each context that keeps patches its
+topics and the number of its last patch, or null when that can't be read. It asks for no session, and the ingress lets
+nobody through to it. The TypeScript API's settings, which its own answer lists too, are left out. Who holds the
+streams tells of them: where one of them stays with the TypeScript API, so does this.
 
 ## What a caller sees
 
@@ -552,6 +579,10 @@ For the routes this host owns:
    end of the file, which no client takes for the whole. A host that is told to stop gives it what is left
    of its 30 seconds. The TypeScript API makes a whole file first and then sends it.
 5. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+6. An agent is not told what is for its buyer's own browser only: a client secret of the payment provider, and where the
+   provider goes on with a payment. `native.rs` has it taken out of every JSON answer to a caller with a grant, and of
+   every one under `/mcp` and `/ucp`, whoever asks there. The fields stay, with `null`. The rules are in
+   [`agent_answers.rs`](../../../infrastructure/bounded-context-runtime/native-api-mounts/src/agent_answers.rs).
 
 For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
 answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have

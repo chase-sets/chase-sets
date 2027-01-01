@@ -131,7 +131,11 @@ import {
   readPromotionTargetSourcePayload,
   type PromotionTargetDiscovery,
 } from "./promotion-target-discovery";
-import type { PromotionTargetAuthority, PromotionTargetSession } from "./promotion-target-exclusion";
+import type {
+  PromotionTargetAuthority,
+  PromotionTargetPlan,
+  PromotionTargetSession,
+} from "./promotion-target-exclusion";
 import {
   promotionTargetKeyIdentity,
   sourceObservationTargetId,
@@ -242,10 +246,14 @@ type ResolvedMember = ItemAuthor &
  *   replace a printed name nobody can read, or point it at its scope's Set, without replaying promotion.
  * - every promoting or later unit also fills a Japanese Pokemon card's missing rarity and gives it the English
  *   name its record settles, once. See `completeJapaneseCard`.
- * - planned, not applied: resume the bound plan under the original target.
+ * - planned, not applied: an earlier release stored the plan on its own; resume it under the original target.
  * - no item-producing member: skip as reference-only before any write.
- * - ready: preflight, approve at the checked version, then bind the plan.
- * - approved without a plan: this unit plans and becomes the initiator.
+ * - ready: preflight, then approve, bind the plan, write the Item and complete in one append.
+ * - approved without a plan: the same without the approval; this unit becomes the initiator.
+ *
+ * That one append keeps a candidate promotable. A stored plan names the exact Item history it was made for, so if
+ * another writer changed the Item before the plan was carried out, the plan could never complete and the candidate
+ * admits no second one. Now a changed stream stores nothing, and the next attempt plans on the Item as it is then.
  */
 export async function applyCatalogMergeCandidatePromotion(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -304,31 +312,50 @@ export async function applyCatalogMergeCandidatePromotion(
     approvalVersion,
     loaded.resolvedConflicts,
   );
-  let version = loaded.version;
   const now = new Date().toISOString();
-  if (state.status === "ready") {
-    await ports.applyCandidateCommandAtVersion({
-      candidateId: unit.candidateId,
-      command: {
-        type: "PromoteCatalogMergeCandidate",
-        reason: unit.approvalReason,
-        actor: catalogMergeCandidateReviewActor(unit.context),
-        promotedAt: now,
-      },
-      expectedVersion: version,
-      context: unit.context,
-    });
-    version += 1;
-  }
-  await ports.applyCandidateCommandAtVersion({
-    candidateId: unit.candidateId,
-    command: { type: "PlanCatalogMergeCandidatePromotion", plan: prepared.plan, plannedAt: now },
-    expectedVersion: version,
+  const applied = promotionApplicationOf(prepared.plan);
+  const commands: readonly CatalogMergeCandidateCommand[] = [
+    ...(state.status === "ready"
+      ? [
+          {
+            type: "PromoteCatalogMergeCandidate" as const,
+            reason: unit.approvalReason,
+            actor: catalogMergeCandidateReviewActor(unit.context),
+            promotedAt: now,
+          },
+        ]
+      : []),
+    { type: "PlanCatalogMergeCandidatePromotion", plan: prepared.plan, plannedAt: now },
+    { type: "RecordCatalogMergeCandidatePromotionApplied", application: applied, appliedAt: now },
+  ];
+  let candidate = state;
+  const events = commands.flatMap((command) => {
+    const decided = decideCatalogMergeCandidate(candidate, command);
+    candidate = decided.reduce(evolveCatalogMergeCandidate, candidate);
+    return decided;
+  });
+  await prepared.session.applyPlan(promotionTargetPlan(prepared.plan), unit.context, {
+    streamId: catalogMergeCandidateStreamId(unit.candidateId),
+    expectedVersion: loaded.version,
+    events: events.map(createPassthroughDomainEventCodec<CatalogMergeCandidateEvent>().encode),
     context: unit.context,
   });
-  const promoted = await executeBoundPlan(ports, unit, state.snapshot, prepared.plan, prepared.session, version + 1);
   await completeJapaneseCard(ports, unit, loaded.resolvedConflicts, state.snapshot, prepared.plan);
-  return promoted;
+  return promotedOutcome(unit.candidateId, state.snapshot, applied, prepared.plan.assetPlan);
+}
+
+function promotionApplicationOf(plan: CatalogMergeCandidatePromotionPlan): CatalogMergeCandidatePromotionApplication {
+  const { approvalVersion, catalogItemId, mode, planFingerprint, jobId, unitId } = plan;
+  return { approvalVersion, catalogItemId, appliedMode: mode, planFingerprint, jobId, unitId };
+}
+
+function promotionTargetPlan(plan: CatalogMergeCandidatePromotionPlan): PromotionTargetPlan {
+  return {
+    catalogItemId: plan.catalogItemId,
+    mode: plan.mode,
+    commands: planCommands(plan),
+    planFingerprint: portPlanFingerprint(plan.planFingerprint),
+  };
 }
 
 /**
@@ -831,6 +858,7 @@ async function prepareApplicationPlan(
       mapping: primary.mapping,
       normalized: member.normalized,
       scopeRecordId: snapshot.identity.scopeRecordId,
+      chosenReferenceRecordId: reference.targetReferenceRecordId,
     });
   }
 
@@ -995,24 +1023,12 @@ async function executeBoundPlan(
   if (session.targetId !== plan.catalogItemId) throw refused("bound-elsewhere", session.targetId);
   await executeCatalogItemPromotionCommands({
     targetSession: session,
-    plan: {
-      catalogItemId: plan.catalogItemId,
-      mode: plan.mode,
-      commands: planCommands(plan),
-      planFingerprint: portPlanFingerprint(plan.planFingerprint),
-    },
+    plan: promotionTargetPlan(plan),
     context: unit.context,
   });
   // Completion is proven from the authoritative stream, never from the command loop returning.
   await requireBoundTargetHistory(ports.deps.eventStore, plan, "complete");
-  const application: CatalogMergeCandidatePromotionApplication = {
-    approvalVersion: plan.approvalVersion,
-    catalogItemId: plan.catalogItemId,
-    appliedMode: plan.mode,
-    planFingerprint: plan.planFingerprint,
-    jobId: plan.jobId,
-    unitId: plan.unitId,
-  };
+  const application = promotionApplicationOf(plan);
   try {
     await ports.applyCandidateCommandAtVersion({
       candidateId: unit.candidateId,
@@ -1190,7 +1206,9 @@ async function backfillAppliedCandidateItem(
   const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
   const acceptsFact = (state: CatalogItemState, stored: readonly StoredEvent[], correction: FieldCorrection) =>
     acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
-    (correction.fieldId !== nameFieldId || goesByUnreadableName(state, nameFieldId, currentAuthors));
+    (correction.fieldId !== nameFieldId ||
+      goesByUnreadableName(state, nameFieldId, currentAuthors) ||
+      goesByFormerTcgdexName(state, nameFieldId, describing, isCorrectedBy(stored, nameFieldId, unit.candidateId)));
   const refinishedAuthors = currentAuthors.filter(
     ({ revision, normalized }) =>
       refinished.some(({ current }) => current.id === revision.id) &&
@@ -1335,8 +1353,9 @@ async function backfillAppliedCandidateItem(
 }
 
 /**
- * TCGdex gives no rarity for many Japanese art rares. Give the Item the one the English print of the same
- * artwork has, after its bound plan is complete, so the plan stays only what the approved evidence says.
+ * TCGdex gave no rarity for many Japanese cards. Give the Item the one its record states since, or else the one
+ * the English print of the same artwork has, after its bound plan is complete, so the plan stays only what the
+ * approved evidence says.
  *
  * Only a rarity nobody has set or cleared is filled. The card's own rarity always wins, and replaces a
  * filled one once TCGdex adds it. The event names the English observation it came from.
@@ -1351,7 +1370,7 @@ async function fillMissingRarity(
   const field = missingRarityField(snapshot, plan, resolvedConflicts);
   if (!field) return false;
   try {
-    return await writeMissingRarity(ports, unit, snapshot, plan, field);
+    return await writeMissingRarity(ports, unit, resolvedConflicts, snapshot, plan, field);
   } catch (error) {
     // The promotion itself is complete; a target this may not write now keeps its missing field.
     if (isCandidateAssetReplayRefusal(error)) return false;
@@ -1359,7 +1378,7 @@ async function fillMissingRarity(
   }
 }
 
-/** The rarity Field of a card English prints can fill, or null when the plan or a reviewer settled its rarity. */
+/** The rarity Field of a Japanese TCGdex card, or null when the plan or a reviewer settled its rarity. */
 function missingRarityField(
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
@@ -1370,7 +1389,7 @@ function missingRarityField(
     plan.mode === "link-existing" ||
     !Array.isArray(plan.catalogMapping.fields) ||
     !sameLanguage("ja", snapshot.identity.languageCode) ||
-    !snapshot.membership.some(isFilledFromEnglish) ||
+    !snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "tcgdex")) ||
     approvedFact(snapshot.proposedCatalogItemFacts, "rarity") !== null ||
     isReviewed(fieldPath, snapshot, resolvedConflicts)
   )
@@ -1389,6 +1408,7 @@ const englishPrintMetadataKey = "rarityFromEnglishObservationId";
 async function writeMissingRarity(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
   field: CorrectableField,
@@ -1400,9 +1420,17 @@ async function writeMissingRarity(
   if (!acceptsRarity(item, history, field.fieldId, unit.candidateId, "own")) return false;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  // A record that states the card's rarity since can also state another finish of the same card.
+  const finishFieldId = correctableFinishFieldId(snapshot, plan, resolvedConflicts);
+  const refinished = finishFieldId
+    ? await refinishedMembers(ports, unit, snapshot, members, isCorrectedBy(history, finishFieldId, unit.candidateId))
+    : [];
   const authors = await resolveCurrentAuthors(
     ports,
-    members.filter(({ approved, current }) => identifiesSameProduct(approved.normalized, current.normalized)),
+    members.filter(
+      (member) =>
+        refinished.includes(member) || identifiesSameProduct(member.approved.normalized, member.current.normalized),
+    ),
   );
   if (authors.length === 0) return false;
   const statesRarity = authors.some((author) => statedFact("rarity", author, snapshot) !== null);
@@ -1493,7 +1521,8 @@ function holdsValue(item: CatalogItemState, fieldId: string, value: JsonValue): 
 
 /**
  * Facts a provider can correct after promotion without changing which product the Item is. Its name is
- * among them only while the Item goes by one nobody can read. See `goesByUnreadableName`.
+ * among them only while the Item goes by one nobody can read, or by the one TCGdex's record had before.
+ * See `goesByUnreadableName` and `goesByFormerTcgdexName`.
  */
 const correctableFactKeys = ["name", "rarity", "productForm", "releaseYear"] as const;
 type CorrectableField = Readonly<{ factKey: (typeof correctableFactKeys)[number]; fieldId: string }>;
@@ -1511,8 +1540,10 @@ function correctableFields(
   // Promotion leaves a linked Item's own facts alone, so this does too.
   if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return [];
   const mapped = plan.catalogMapping.fields.map(toJsonObject);
-  // Only Scryfall's adapter sets a printed name aside, so no other candidate has its name looked at.
-  const factKeys = snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "scryfall"))
+  // Scryfall's adapter sets a printed name aside and TCGdex's names are corrected; no other name is looked at.
+  const factKeys = snapshot.membership.some(
+    ({ providerKey }) => sameKey(providerKey, "scryfall") || sameKey(providerKey, "tcgdex"),
+  )
     ? correctableFactKeys
     : correctableFactKeys.filter((factKey) => factKey !== "name");
   return factKeys.flatMap((factKey) => {
@@ -1741,6 +1772,29 @@ function goesByUnreadableName(item: CatalogItemState, nameFieldId: string, curre
     const written = localizedFieldValue(setAside);
     return isDeepStrictEqual(item.title, written) && isDeepStrictEqual(held, written);
   });
+}
+
+/**
+ * Whether TCGdex's record of the card has another name than the approved one, and the Item's title is
+ * still its card name. Anyone's own title differs from it, and then both stay. A name corrected before
+ * can also go back to the approved one.
+ */
+function goesByFormerTcgdexName(
+  item: CatalogItemState,
+  nameFieldId: string,
+  members: readonly MemberRevisions[],
+  correctedBefore: boolean,
+) {
+  const held = item.fieldValues.find((entry) => entry.fieldId === nameFieldId)?.value;
+  return (
+    held !== undefined &&
+    isDeepStrictEqual(item.title, held) &&
+    members.some(
+      ({ approved, current }) =>
+        sameKey(current.providerKey, "tcgdex") &&
+        (correctedBefore || approved.normalized?.name !== current.normalized?.name),
+    )
+  );
 }
 
 /**

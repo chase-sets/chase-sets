@@ -1,0 +1,382 @@
+import { setTimeout as pause } from "node:timers/promises";
+import type { PlatformApiContextName } from "../../src/config";
+import { atOnce, everyCaller, type Bench } from "./bench";
+import type { Answer } from "./compare";
+import { sides, type Side } from "./databases";
+import { expected } from "./payments-reads";
+import { all, documentOf, forget, known, one, operator, type Overview, type Policy, type Row } from "./policy-console";
+import { kept } from "./policy-console-subject";
+import { deaths, writesIn } from "./writes";
+
+type Door = "front" | "back";
+type Made = Readonly<{ id: string; version: number; scheduled: boolean }>;
+
+const more = { more: 'Tr\u00e8s \u{1f409} \\ "quietly"' };
+/** By its key each policy the native host sets, and what else it can be than at launch, in words of its own. */
+const others: Readonly<Record<string, (launch: Row) => Row>> = {
+  "platform-operations.rate-limits": (launch) => ({ ...launch, incidentMultiplier: " 1.5 ", ...more }),
+  "platform-operations.support-deadlines": (launch) => ({
+    ...launch,
+    "product-not-received": { sellerResponseHours: "72", supportReviewHours: [336], ...more },
+  }),
+  "platform-operations.platform-remedies": (launch) => ({
+    ...launch,
+    ...more,
+    eligibleReasonCodes: [" one ", 7, "one"],
+    maximumAmountByCapability: { approveElevated: 1e3, approve: " 7.5 ", propose: "99999999999" },
+    maximumPercentageByCapability: { propose: "0x10", approve: 12.5, approveElevated: [100] },
+    reservationExpiryHours: "24",
+    splitFundingAllowed: 1,
+  }),
+  "payments.wallet-funding-limits": (launch) => ({ ...launch, minimumAmount: "6.00" }),
+  "payments.card-authentication": (launch) => ({ ...launch, highPaymentAmount: "99999999.99" }),
+  "settlement.clearance-window": () => ({
+    baseClearanceDays: "3",
+    extendedClearanceDays: [8],
+    highValueThresholdAmount: " 99.5 ",
+    ...more,
+  }),
+  "settlement.payout-bounds": () => ({ minimumAmount: 7, maximumAmount: "0500.5", ...more }),
+  "settlement.payout-fee": (launch) => ({ ...launch, label: " Fee ", percentageBps: 30 }),
+  "settlement.wallet-adjustment-limits": (launch) => ({
+    ...launch,
+    ...more,
+    haltNewActions: null,
+    perAdjustmentMaxAmount: " 10.5 ",
+    windowHours: "12",
+  }),
+  "settlement.wallet-adjustment-controls": (launch) => ({
+    ...launch,
+    ...more,
+    highValueCreditThresholdAmount: 5,
+    recentAuthMaxAgeMinutes: "0x10",
+  }),
+  "settlement.account-linkage-flags": (launch) => ({
+    ...launch,
+    ...more,
+    minimumClusterSize: " 0x10 ",
+    sharedAddressEnabled: false,
+  }),
+  "commercial-terms.marketplace-sales-fee-schedule": (launch) => ({
+    ...launch,
+    ...more,
+    label: " Terms ",
+    marketplaceSalesFeePercentageBps: "600",
+    marketplaceSalesFeeFixedAmount: 0.2,
+  }),
+  "commercial-terms.checkout-processing-fee": (launch) => ({ ...launch, ...more, enabledJurisdictions: [" us", "US"] }),
+  "commercial-terms.authenticity-fee": (launch) => ({ ...launch, ...more, optInThresholdAmount: 100 }),
+  "marketplace.listing-gate": (launch) => ({
+    ...launch,
+    ...more,
+    maxActiveAnonymousListingDrafts: "25",
+    maxListingEvidenceCount: null,
+  }),
+  "discovery.query-vocabulary": () => ({ expansions: { zard: " Shiny  Charizard ", bb: "booster box" } }),
+  "marketplace.offer-payment-consent": () => ({ approvedConsentVersion: "offer-automatic-charge-v1" }),
+};
+const keys = Object.keys(others);
+/** The policies set here, and the contexts that have them. */
+const governed = async () => {
+  const policies = (await known()).filter(({ policyKey }) => keys.includes(policyKey));
+  const contexts = [...new Set(policies.map(({ contextName }) => contextName))];
+  return { policies, contexts };
+};
+const launched = ({ defaultValue }: Policy) => defaultValue as Row;
+
+const post = ({ at }: Bench, key: string, body: unknown) =>
+  at(`${one(key)}/revisions`, operator, { method: "POST", body });
+
+/** Every page has what was stored, and the TypeScript API looks at it again, which it does once a second. */
+async function seen(bench: Bench, contexts: readonly PlatformApiContextName[]) {
+  for (const context of contexts) await bench.sync(context, kept);
+  await pause(1_100);
+}
+
+const unheard = "Policy effective-from must be an ISO timestamp.";
+const changed = "This policy was changed a moment ago. Look at it again, then repeat your change.";
+const unreadable = "The value in effect cannot be read. Replace it now before you schedule a later one.";
+
+function says({ compare }: Bench, name: string, answer: Answer, message: string) {
+  const { error } = answer.json<{ error?: Row }>();
+  compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
+}
+
+/** What a part of a value can be instead, which some policies take and others do not. */
+const oddities: readonly unknown[] = [
+  undefined,
+  null,
+  true,
+  "",
+  " 7 ",
+  "0x10",
+  "1e2",
+  "-1",
+  "x",
+  -1,
+  0,
+  1,
+  7.25,
+  1e21,
+  99_999_999_999,
+  [],
+  [7],
+  [1, 2],
+  ["a", "a", " "],
+  {},
+  { toString: 1, valueOf: 1 },
+];
+
+/** A value with one of its parts, or a part of that, replaced by each of the oddities. */
+function* bent(value: unknown, deep = 2): Generator<unknown> {
+  if (typeof value !== "object" || value === null || deep === 0) return;
+  for (const [name, part] of Object.entries(value)) {
+    const instead = (one: unknown) => {
+      if (!Array.isArray(value)) return { ...value, [name]: one };
+      return value.map((was: unknown, n) => (`${n}` === name ? one : was));
+    };
+    for (const oddity of oddities) yield instead(oddity);
+    for (const one of bent(part, deep - 1)) yield instead(one);
+  }
+}
+
+/** Every value a policy refuses is refused with the same words, and nothing is stored of one it takes either. */
+export async function refusals(bench: Bench) {
+  const { compare } = bench;
+  await forget(bench);
+  await pause(1_100);
+  const { policies, contexts } = await governed();
+  const count = () => Promise.all(contexts.map((context) => writesIn(context).stored(bench)));
+  const before = (await count()).join();
+  for (const policy of policies) {
+    const { policyKey: key } = policy;
+    const launch = launched(policy);
+    // It is the time that is refused where the value is not.
+    const never = { effectiveFrom: "soon" };
+    const taken = new Set<string>();
+    for (const [n, value] of [...oddities, launch, others[key]!(launch), ...bent(launch)].entries()) {
+      const { native } = await compare.same(`${key}: value ${n}`, 400, post(bench, key, { value, ...never }));
+      if (native.status === 400) taken.add(String(native.json<{ error: Row }>().error.message));
+    }
+    compare.note(`${key}: what is said`, taken.has(unheard) && taken.size > 1 ? null : [...taken].join(" | "));
+    const full = { value: launch };
+    for (const [part, message] of [
+      [{ effectiveFrom: "" }, unheard],
+      [{ effectiveUntil: "later" }, "Policy effective-until must be an ISO timestamp."],
+      [
+        { effectiveFrom: "2040-01-01T00:00:00Z", effectiveUntil: "2040-01-01T01:00:00+01:00" },
+        "Policy effective-until must be after effective-from.",
+      ],
+    ] as const) {
+      const name = `${key} with ${JSON.stringify(part)}`;
+      const { native } = await compare.same(name, 400, post(bench, key, { ...full, ...part }));
+      says(bench, name, native, message);
+    }
+    for (const body of ["[]", '"x"', "7", "{}"]) await compare.same(`${key} of ${body}`, 400, post(bench, key, body));
+    // The TypeScript API is asked for what this host cannot read or no database stores.
+    for (const [body, status] of [
+      ["", 500],
+      ["{", 500],
+      ["null", 500],
+      [`{"value":1e999,"effectiveFrom":"soon"}`, 400],
+      [JSON.stringify({ ...full, effectiveFrom: "a\u0000" }), 400],
+    ] as const)
+      await compare.same(`${key} of ${JSON.stringify(body)}`, status, post(bench, key, body), { relayed: true });
+  }
+  await compare.same("no such policy is set", 404, post(bench, "parity.none", "{"));
+  compare.note("what was refused", (await count()).join() === before ? null : "was stored");
+  // One whose values no rule here can judge.
+  const other = (await known()).find(({ policyKey }) => !keys.includes(policyKey))!;
+  const ask = post(bench, other.policyKey, { value: [], effectiveFrom: "soon" });
+  await compare.same("a policy the other host has to judge", 400, ask, { relayed: true });
+}
+
+/** Each policy is set, changed, scheduled and ended, in turn by either host. */
+export async function setting(bench: Bench) {
+  const { compare, at, databases } = bench;
+  await forget(bench);
+  const { policies, contexts } = await governed();
+  await seen(bench, contexts);
+  type Right = Readonly<{ status: number; door?: Door; made?: Omit<Made, "id">; told?: (key: string) => RegExp }>;
+  const step = async (when: string, bodyOf: (policy: Policy) => Row, { status, door, made, told }: Right) => {
+    const answers = new Map<string, Readonly<Record<Side, Answer>>>();
+    for (const policy of policies) {
+      const { policyKey: key } = policy;
+      const name = `${key} ${when}`;
+      const answer = await compare.same(name, status, post(bench, key, bodyOf(policy)), door && { door });
+      answers.set(key, answer);
+      const own = () => answer.native.json<Made & { error?: Row }>();
+      if (made) expected(bench, name, answer.native, () => [own().version, own().scheduled], Object.values(made));
+      if (told) compare.note(name, told(key).test(String(own().error?.message)) ? null : answer.native.text);
+    }
+    await seen(bench, contexts);
+    for (const { policyKey: key } of policies) {
+      const name = `${key} ${when}`;
+      await compare.same(`${name}, as it is told`, 200, at(one(key), operator));
+      if (status !== 201) continue;
+      const path = (side: Side) => documentOf(key, answers.get(key)![side].json<Made>().id);
+      await compare.same(`${name}, whole`, 200, (side) => at(path(side), operator));
+    }
+    await compare.same(`the policies when each ${when}`, 200, at(all, operator));
+  };
+  const launch = (policy: Policy) => ({ value: launched(policy) });
+  const other = (policy: Policy) => ({ value: others[policy.policyKey]!(launched(policy)) });
+  const covered = (key: string) =>
+    new RegExp(`^Active policy document pol_\\w+ already covers policy '${key}' for that effective window\\.$`, "u");
+  const words = (right: string) => () => new RegExp(`^${right}$`, "u");
+
+  await step("is set", (policy) => ({ ...launch(policy), effectiveFrom: "2026-01-01T00:00:00Z" }), {
+    status: 201,
+    made: { version: 1, scheduled: false },
+  });
+  const from = "2026-02-01T00:00:00+02:00";
+  await step("is changed by the other host", (policy) => ({ ...other(policy), effectiveFrom: from }), {
+    status: 201,
+    door: "back",
+    made: { version: 2, scheduled: false },
+  });
+  // What is in force is written down anew, as it is read, when it gets an end.
+  const year = { effectiveFrom: "2031-01-01T00:00:00Z", effectiveUntil: "2032-01-01T00:00:00Z" };
+  await step("is to change", (policy) => ({ ...launch(policy), ...year }), {
+    status: 201,
+    made: { version: 1, scheduled: true },
+  });
+  const within = { effectiveFrom: "2031-06-01T00:00:00Z", effectiveUntil: " " };
+  await step("is to change at the same time", (policy) => ({ ...other(policy), ...within }), {
+    status: 400,
+    told: covered,
+  });
+  await step("is to change to one out of force", (policy) => ({ ...other(policy), ...within, status: "inactive" }), {
+    status: 201,
+    made: { version: 1, scheduled: true },
+  });
+  const sooner = { effectiveFrom: "2030-01-01T00:00:00Z", effectiveUntil: "2030-06-01T00:00:00Z" };
+  await step("is to change sooner", (policy) => ({ ...launch(policy), ...sooner }), {
+    status: 201,
+    door: "back",
+    made: { version: 1, scheduled: true },
+  });
+  await step("is changed into the next", (policy) => ({ ...launch(policy), effectiveFrom: from }), {
+    status: 400,
+    told: covered,
+  });
+
+  // One that no longer reads as such a policy can be replaced, and nothing can be put after it before that.
+  for (const context of contexts)
+    for (const side of sides)
+      await databases.on(side, context).query(
+        `UPDATE platform_policy_documents SET value = '[]'
+          WHERE policy_key = ANY($1) AND effective_from < now() AND status = 'active'`,
+        [keys],
+      );
+  await pause(1_100);
+  for (const door of ["front", "back"] as const)
+    await step(`is to change from one nobody can read, ${door}`, (policy) => ({ ...launch(policy), ...within }), {
+      status: 400,
+      door,
+      told: words(unreadable),
+    });
+  const until = { effectiveFrom: from, effectiveUntil: "2029-01-01T00:00:00Z" };
+  await step("is changed from one nobody can read", (policy) => ({ ...other(policy), ...until }), {
+    status: 201,
+    made: { version: 5, scheduled: false },
+  });
+  // A page that is behind is not written over.
+  for (const policy of policies) {
+    const { policyKey: key, contextName } = policy;
+    await compare.same(`${key} is changed twice, first`, 201, post(bench, key, { ...launch(policy), ...until }));
+    for (const door of ["front", "back"] as const) {
+      const name = `${key} is to change while its page is behind, ${door}`;
+      const last = { ...launch(policy), effectiveFrom: "2033-01-01T00:00:00Z" };
+      const { native } = await compare.same(name, 400, post(bench, key, last), { door });
+      says(bench, name, native, changed);
+    }
+    // What is refused after it was begun takes a position there, and here it may not.
+    await writesIn(contextName).align(bench);
+  }
+  await seen(bench, contexts);
+  await step("is out of force", (policy) => ({ ...launch(policy), status: "inactive", effectiveFrom: from }), {
+    status: 201,
+    made: { version: 7, scheduled: false },
+  });
+  for (const { policyKey: key } of policies) {
+    const { native } = await compare.same(`${key} at the end`, 200, at(one(key), operator));
+    const told = () => [native.json<Overview>().current.source, native.json<Overview>().upcoming.length];
+    expected(bench, `${key} at the end`, native, told, ["fallback", 2]);
+  }
+}
+
+/** Both sides have the same documents, with the same histories, and the same events. */
+export async function alike({ compare, databases }: Bench) {
+  const { contexts } = await governed();
+  for (const context of contexts)
+    for (const [table, order] of [
+      ["platform_policy_documents", "document_id"],
+      ["platform_policy_document_history", "history_id"],
+      ["event_store_events", "global_position"],
+      ["event_store_streams", "stream_id"],
+    ] as const) {
+      const on = (side: Side) => databases.on(side, context);
+      const sql = `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${order}`;
+      const rows = await compare.rows(`${context} ${table}`, on, sql);
+      compare.note(`${context} ${table} at all`, rows > 0 ? null : "none");
+    }
+}
+
+/** The host dies before or while a policy is set, and many set one at once. */
+export async function troubled(bench: Bench) {
+  const { compare, at } = bench;
+  const { policies, contexts } = await governed();
+  await seen(bench, contexts);
+  let year = 2_040;
+  for (const context of ["settlement", "platform-operations"] as const) {
+    const { dies, leaves, crowd, align, gaps } = writesIn(context);
+    const policy = policies.find(({ contextName }) => contextName === context)!;
+    const { policyKey: key } = policy;
+    const next = () => {
+      year += 1;
+      return {
+        value: launched(policy),
+        effectiveFrom: `${year}-01-01T00:00:00Z`,
+        effectiveUntil: `${year + 1}-01-01T00:00:00Z`,
+      };
+    };
+    const made = deaths("platform-policy.document.created");
+    for (const death of made) {
+      const body = next();
+      await dies(bench, death, post(bench, key, body), 400, 201);
+      if (death[2]) {
+        const { native } = await compare.same(`${key} set again at once`, 400, post(bench, key, body));
+        says(bench, `${key} set again at once`, native, changed);
+      } else await compare.same(`${key} set again`, 201, post(bench, key, body));
+      await align(bench);
+      await seen(bench, [context]);
+      await compare.same(`${key} set once more`, 400, post(bench, key, body));
+    }
+    await leaves(bench, made[0][1], post(bench, key, next()), 1, 201);
+    await align(bench);
+    await seen(bench, [context]);
+    const wanted = next();
+    const many = Array.from({ length: 12 }, () => post(bench, key, wanted));
+    const told = await crowd(bench, `${key} set by many`, [201, 400], many, (done) => done);
+    const done = told.filter(({ status }) => status === 201).length;
+    compare.note(`${key} set by many`, done === 1 ? null : `${done} are stored`);
+    // All of them asked of one side's rows.
+    await compare.alone(`${key} set on the other side`, "typescript", post(bench, key, wanted), "front", 201);
+    await align(bench);
+    await seen(bench, [context]);
+    await gaps(bench);
+  }
+  const reads = policies.map(({ policyKey }) => at(one(policyKey), operator));
+  await atOnce(bench, "the policies after it", [200], reads);
+}
+
+/** Only who manages policies sets one. */
+export async function setters(bench: Bench) {
+  const [policy] = (await governed()).policies;
+  const body = { value: launched(policy!), effectiveFrom: "soon" };
+  await everyCaller(bench, "platform-policy.manage", [
+    ["POST", `${one(policy!.policyKey)}/revisions`, 400, { body }],
+    ["POST", `${one("parity.none")}/revisions`, 404, { body }],
+  ]);
+}

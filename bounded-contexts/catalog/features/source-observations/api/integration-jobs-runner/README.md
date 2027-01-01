@@ -96,6 +96,13 @@ cards without a number take a turn all of its 40 seconds fails for that and does
 `src/tcgdex/variants.rs` puts right what TCGdex is known to say wrongly of a card's printings. A card it
 knows no version of has the finish TCGplayer sells it in, else the one its name, number and rarity
 tell or that is listed there by number, else the variant "Unclassified Variant - Unknown Finish".
+In some Asian sets its mark for an ordinary card is not relied on where no price confirms it: the card
+is a foil in the Japanese sets listed there, and has the unknown finish elsewhere. The printed count
+that tells which cards these are comes from the card, or from its set where the card leaves it out.
+The holos of seven Japanese sets, listed there by number, become foils in the same case and keep the
+reverse foils they have.
+Seven English cards listed there by set and number get another name or rarity. The observation and its
+hash have the corrected name, and the payload keeps what TCGdex sent.
 
 ### When TCGdex cannot answer
 
@@ -131,10 +138,13 @@ A card marked in reverse foil has no plain reverse foil if all the reverse foils
 jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.
 
-The word `None` is no rarity. A card gets `No rarity mark` if its `localId` is a plain number from 1 to
-the `cardCount.official` in its own record, and no rarity otherwise. A count written as text is none. The
-ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either, and a promo is `Promo` whatever
-TCGdex says.
+Japanese cards of sixteen sets that TCGdex has no rarity for, or says `None` of, get the printed one
+that is listed by number in `src/tcgdex/variants.rs`. A rarity TCGdex states stands.
+
+The word `None` is no rarity. Any other card gets `No rarity mark` if its `localId` is a plain number
+from 1 to the `cardCount.official` in its own record, and no rarity otherwise. A count written as text
+is none. The ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either where that list is
+not for their language, and a promo is `Promo` whatever TCGdex says.
 
 ## Reapply
 

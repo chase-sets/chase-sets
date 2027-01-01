@@ -550,7 +550,7 @@ export function createConnectorFeedRuntime(
     return { ...exchanged.tokens, connection_id: authority.connectionId };
   }
   async function revoke(token: string, identify: Identify = ignoreIdentity) {
-    const grant = await oauth().resolveToken(token);
+    const grant = await oauth().resolveTokenToRevoke(token);
     if (!grant) throw new ConnectorPairingError("invalid-credential");
     await transact({ accountId: grant.accountId, connectionId: grant.connectionId }, async (db) => {
       const pairing = await latest(db, grant.connectionId);

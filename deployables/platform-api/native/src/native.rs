@@ -16,8 +16,9 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{self, Full, Held, Kept, Room, SIZES, holds, takes_files, takes_in},
+    room::{self, Full, Held, Kept, Room, holds, takes_files, takes_in},
 };
+use chase_sets_platform_control_api::health;
 use corten::{
     Answer, AnyAnswer, Params, Signal,
     answer::{AnyInputs, Format, NotAFeed},
@@ -127,9 +128,18 @@ impl Native {
             patience: config.patience,
             freshness: Freshness::for_service(),
             streams,
-            room: Room::new(SIZES, config.databases.limits.wait),
+            room: Room::new(config.room, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
+    }
+
+    /// What Kubernetes is told. A host with the TypeScript API behind it is ready as soon as it serves, since that
+    /// one is asked for itself.
+    pub async fn is_ready(&self) -> bool {
+        match self.0.contexts.get(health::NAME) {
+            Some(health) => health::is_ready(Arc::clone(health)).await,
+            None => true,
+        }
     }
 
     /// What the contexts do before the first request. The host does not start where one of them fails or takes long.
@@ -225,6 +235,8 @@ impl Native {
             }
         };
         let (caller, acting) = actor.map(known).unzip();
+        let is_agents = is_for_agents(rule.path)
+            || (acting.as_ref()).is_some_and(|acting| acting.grant_id.is_some());
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
@@ -375,7 +387,7 @@ impl Native {
                 }
                 match answer.take_file() {
                     Some(file) => files::response(answer, file, held, shared.room.clone()),
-                    None => errors::response_of(answer, |text| kept(text, held)),
+                    None => errors::response_of(answer, is_agents, |text| kept(text, held)),
                 }
             }
             Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => busy(),
@@ -425,6 +437,12 @@ fn pools(config: &Config) -> HashMap<&'static str, Pool> {
             (*context, pool)
         })
         .collect()
+}
+
+/// Whether only agents ask here, whoever signed them in: `createAgentAnswerMiddleware`.
+fn is_for_agents(path: &str) -> bool {
+    let first = path.split('/').nth(1);
+    first.is_some_and(|first| ["mcp", "ucp"].contains(&first))
 }
 
 /// Says nothing but [`HandedOver`].
@@ -573,6 +591,14 @@ async fn answer_agent_shopping(
     matched(signal, request).await
 }
 
+async fn answer_extension(
+    _: Params<extension::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
 /// One that may take longer: the relay asks for it below a prefix of its own, which has another deadline.
 async fn answer_slowly(
     _: Params<slow::Rest<'_>>,
@@ -598,8 +624,8 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp`: Corten's are
-/// types, one for each address, while these are data a context's crate lists and configuration turns
+/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp` and `/channel-connector`: Corten's
+/// are types, one for each address, while these are data a context's crate lists and configuration turns
 /// on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
@@ -673,12 +699,33 @@ pub mod agent_shop {
     }
 }
 
+#[corten::routes(api = ExtensionRoot)]
+pub mod extension {
+    #[route("/channel-connector")]
+    pub struct ExtensionRoot;
+
+    #[route("/channel-connector/{*rest}", any = answer_extension)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{CONTEXTS, UPSTREAM};
     use chase_sets_event_store::Session;
     use std::{collections::BTreeMap, time::Duration};
+
+    #[test]
+    fn all_of_mcp_and_ucp_is_for_agents() {
+        for path in ["/mcp", "/mcp/registry", "/ucp/v1/checkout-sessions/{id}"] {
+            assert!(is_for_agents(path), "{path}");
+        }
+        for path in ["/api/mcp", "/mcps", "/.well-known/ucp", "/"] {
+            assert!(!is_for_agents(path), "{path}");
+        }
+    }
 
     #[test]
     fn a_context_announces_its_own_commits_whoever_shares_its_database() {

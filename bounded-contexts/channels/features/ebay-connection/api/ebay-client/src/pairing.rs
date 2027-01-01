@@ -20,11 +20,11 @@ pub(crate) const PAIRING: &str =
 
 /// What the incumbent's `close` does to a pairing, in its order but for the second, which
 /// Auth has committed before.
-pub(crate) const START_LIVENESS: &str = "INSERT INTO channel_connector_liveness_authority
+pub const START_LIVENESS: &str = "INSERT INTO channel_connector_liveness_authority
       (connection_id,authority_generation,live_pairing_id,heartbeat_revision) VALUES ($1,1,$2,0)
      ON CONFLICT (connection_id) DO NOTHING RETURNING connection_id";
-pub(crate) const LIVENESS: &str = "SELECT authority_generation FROM channel_connector_liveness_authority WHERE connection_id=$1 FOR UPDATE";
-pub(crate) const END_LIVENESS: &str =
+pub const LIVENESS: &str = "SELECT authority_generation FROM channel_connector_liveness_authority WHERE connection_id=$1 FOR UPDATE";
+pub const END_LIVENESS: &str =
     "UPDATE channel_connector_liveness_authority SET authority_generation=authority_generation+1,
       live_pairing_id=$2, last_seen_at=NULL, served_poll_window_seconds=NULL,
       served_policy_identity=NULL, heartbeat_due_at=NULL
@@ -32,11 +32,11 @@ pub(crate) const END_LIVENESS: &str =
 pub(crate) const END_GRANT: &str = "UPDATE auth_connector_grants SET revoked_at = $5::text::timestamptz, revision = revision + 1,
         code_hash = NULL, access_hash = NULL, refresh_hash = NULL
         WHERE connection_id = $1 AND account_id = $2 AND pairing_id = $3 AND user_id = $4 AND revoked_at IS NULL";
-pub(crate) const CLOSE_PAIRING: &str = "UPDATE channel_connector_pairings SET state = 'closed', closed_at = $1::text::timestamptz,
+pub const CLOSE_PAIRING: &str = "UPDATE channel_connector_pairings SET state = 'closed', closed_at = $1::text::timestamptz,
       code_hash = NULL, revision = revision + 1 WHERE pairing_id = $2 AND revision = $3 AND state = $4 RETURNING pairing_id";
 /// Whose a Connection's first event is: a pairing's events are written as theirs.
-pub(crate) const OPENING: &str = "SELECT tenant_id,for_account_id FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
-pub(crate) const PAIRING_CLOSED: &str = "channels.connector-pairing.closed";
+pub const OPENING: &str = "SELECT tenant_id,for_account_id FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
+pub const PAIRING_CLOSED: &str = "channels.connector-pairing.closed";
 
 /// A connector's pairing with a Connection.
 #[derive(PartialEq, Eq)]

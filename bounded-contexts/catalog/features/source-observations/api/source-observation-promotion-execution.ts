@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
@@ -6,6 +7,7 @@ import { type JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemId, BlueprintId, CategoryId, FieldId, ReferenceRecordId } from "../../../ids";
 import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
+import { t } from "../ui/localization/translator";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { PromotionTargetPlan, PromotionTargetSession } from "./promotion/promotion-target-exclusion";
 import { guardPromotionMaterial } from "./promotion/promotion-material-guards";
@@ -36,6 +38,7 @@ import {
   namesOnlyUnknownPictures,
   normalizeLorcanaImageAsset,
   normalizePromotionImageAsset,
+  type FindExistingPicture,
   normalizeProductAssetSet,
   productAssetShape,
   remakeProductAssetVariants,
@@ -126,8 +129,13 @@ export async function createCatalogDraftFromObservation(input: {
       profile: input.providerProfile,
       mapping: input.catalogMapping,
       normalized: input.normalized,
+      chosenReferenceRecordId: targetReferenceRecordId,
     });
-  const picture = pictureToPlan(input, "create", await preparePromotionPicture(input));
+  const picture = pictureToPlan(
+    input,
+    "create",
+    await preparePromotionPicture({ ...input, ...knownPictures(input.targetSession, "create") }),
+  );
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -217,12 +225,17 @@ export async function refreshCatalogItemFromObservation(input: {
       profile: input.providerProfile,
       mapping: input.catalogMapping,
       normalized: input.normalized,
+      chosenReferenceRecordId: targetReferenceRecordId,
     });
   const { targetSession } = input;
   const picture: ReturnType<typeof pictureToPlan> =
     targetSession && showsOperatorPicture(targetSession.targetId, targetSession.evidence)
       ? { productAssetSet: null, picturePlan: "kept" }
-      : pictureToPlan(input, "refresh", await preparePromotionPicture(input));
+      : pictureToPlan(
+          input,
+          "refresh",
+          await preparePromotionPicture({ ...input, ...knownPictures(targetSession, "refresh") }),
+        );
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -478,11 +491,16 @@ async function executeCatalogItemPromotionCommandPlan(input: {
   }
 
   if (!input.targetSession) throw new Error("promotion-target-exclusion-required");
-  await executeCatalogItemPromotionCommands({
-    targetSession: input.targetSession,
-    plan: input.plan.plan,
-    context: input.context,
-  });
+  try {
+    await input.targetSession.applyPlan(input.plan.plan, input.context);
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "concurrency_conflict") throw error;
+    throw createEventStoreError(
+      "concurrency_conflict",
+      t("catalog.features.sourceObservations.api.promotion.itemChanged"),
+      { cause: error },
+    );
+  }
 
   if (input.plan.plan.productContents) {
     if (!input.productContents) {
@@ -501,13 +519,12 @@ async function executeCatalogItemPromotionCommandPlan(input: {
 }
 
 /**
- * Every promotion writer's item-command boundary. The bound session folds the
- * complete target stream and its recorded executions, so a resumed plan in any
- * mode runs only the commands its exact suffix has not committed. Those commit
- * together under one check of every guarded stream, so an interruption leaves
- * all of them or none. Earlier releases committed each command on its own; a
- * plan they left half-applied resumes the same way. Unrelated or partial
- * suffixes refuse inside `preparePlan`.
+ * Resumes a candidate's plan that an earlier release stored before it wrote the
+ * Item. The bound session folds the complete target stream and its recorded
+ * executions, so only the commands its exact suffix has not committed run. Those
+ * commit together under one check of every guarded stream, so an interruption
+ * leaves all of them or none. Unrelated or partial suffixes refuse inside
+ * `preparePlan`. A new plan is bound and applied at once by `applyPlan`.
  */
 export async function executeCatalogItemPromotionCommands(input: {
   targetSession: PromotionTargetSession;
@@ -660,6 +677,18 @@ function boundPicture(
   return null;
 }
 
+/** The Item's pictures as its stream has them, because its row can be behind, and those of its unfinished plan. */
+function knownPictures(
+  session: PromotionTargetSession | undefined,
+  mode: "create" | "refresh",
+): Pick<Parameters<typeof storePromotionProductAssetSet>[0], "currentProductAssetSets" | "findPlanned"> {
+  if (!session) return {};
+  return {
+    currentProductAssetSets: session.evidence.items.get(session.targetId)?.productAssetSets,
+    findPlanned: (sourceHash) => boundPicture(session, mode, (picture) => picture.sourceHash === sourceHash),
+  };
+}
+
 /** An Item's own picture with its sizes made again from its stored source. No provider is asked. */
 export async function remakePromotedPicture(input: {
   deps: CatalogRuntimeDeps;
@@ -725,8 +754,15 @@ async function storePromotionProductAssetSet(input: {
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   currentProductAssetSets?: readonly ProductAssetSet[];
+  findPlanned?: (sourceHash: string) => ProductAssetSet | null;
 }): Promise<ProductAssetSet | null> {
   const shape = productAssetShape(input.normalized.kind);
+  const findExisting: FindExistingPicture = async (sourceHash) =>
+    (input.currentProductAssetSets
+      ? input.currentProductAssetSets.find((set) => set.sourceHash === sourceHash)
+      : await findStoredProductAssetSetBySourceHash(input.deps.db, input.catalogItemId, sourceHash)) ??
+    input.findPlanned?.(sourceHash) ??
+    null;
   if (input.productAssetSource) {
     const existing = await findStoredProductAssetSetBySourceHash(
       input.deps.db,
@@ -778,6 +814,7 @@ async function storePromotionProductAssetSet(input: {
       storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
       fetcher: globalThis.fetch,
       assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
+      findExisting,
     });
   }
 
@@ -792,10 +829,7 @@ async function storePromotionProductAssetSet(input: {
     storageBaseKey,
     fetcher: globalThis.fetch,
     assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
-    findExisting: (sourceHash) =>
-      input.currentProductAssetSets
-        ? (input.currentProductAssetSets.find((set) => set.sourceHash === sourceHash) ?? null)
-        : findStoredProductAssetSetBySourceHash(input.deps.db, input.catalogItemId, sourceHash),
+    findExisting,
   });
 }
 

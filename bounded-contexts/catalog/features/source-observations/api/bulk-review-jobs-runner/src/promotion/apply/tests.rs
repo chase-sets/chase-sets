@@ -320,11 +320,87 @@ fn a_stream_that_moves_is_looked_at_again_or_ends_the_try() {
     world.others = vec![note(RECORD); 3];
     let words = "promotion-target-rediscovery-exhausted";
     assert_eq!(run(&mut world).reason.as_deref(), Some(words));
-    // After that: this try ends, and the next one does all of it.
+    // After that: this try ends with nothing of its plan, and the next one does all of it.
     let mut world = sealed();
-    world.others = vec![note(RECORD), None, None];
+    world.others = vec![note(RECORD), None];
     let told = run_with(&mut world, "job_1", &Err("none".into()), 9).unwrap_err();
     assert_eq!(told.words, MOVED);
+    assert_eq!(world.kinds(CANDIDATE), ["created"]);
+    assert!(is_untouched(&world));
+    assert_eq!(run(&mut world).status, "promoted");
+}
+
+fn is_untouched(world: &World) -> bool {
+    let mut streams = world.streams.iter();
+    streams.all(|(stream, history)| !stream.starts_with(item::STREAM) || history.is_empty())
+}
+
+/// The plan of a candidate, before any of it is stored.
+fn plan_of(world: &mut World, unit: Unit<'_>) -> Rest {
+    for _ in 0..9 {
+        match done(begin(world, unit)).unwrap() {
+            Step::Again => {}
+            Step::Next(rest) => return *rest,
+            step => panic!("{step:?}"),
+        }
+    }
+    panic!("it is never planned");
+}
+
+#[test]
+fn a_plan_is_stored_with_all_it_does() {
+    let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
+    let unit = unit(&rollout, "job_1");
+    let mut world = sealed();
+    let rest = plan_of(&mut world, unit);
+    let writes = world.writes;
+    let open = world.clone();
+
+    let Step::End(told) = done(go_on(&mut world, unit, rest.clone(), None)).unwrap() else {
+        panic!("one step is the whole plan");
+    };
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    assert_eq!(world.writes, writes + 1);
+    let (stream, _) = item(&world);
+    let at = |stream: &str, from: usize| {
+        let history = &world.streams[stream][from..];
+        let at: Vec<i64> = history.iter().filter_map(|entry| entry.at).collect();
+        (at[0], at[at.len() - 1])
+    };
+    let (made, kept) = (at(&stream, 0), at(CANDIDATE, 1));
+    assert!(made.1 < kept.0, "{made:?} {kept:?}");
+    let keys = |stream: &&String| stream.starts_with(crate::promotion::keys::STREAM);
+    for key in world.streams.keys().filter(keys) {
+        assert!(kept.1 < at(key, 1).0, "{key}");
+    }
+
+    // A profile that is withdrawn meanwhile ends the unit, which keeps nothing.
+    let mut world = open;
+    world.versions[0].is_active = false;
+    world.versions[0].lifecycle = "deprecated".into();
+    let before = world.streams.clone();
+    let Step::End(told) = done(go_on(&mut world, unit, rest, None)).unwrap() else {
+        panic!("it is refused");
+    };
+    let code = "promotion-application-profile-revoked";
+    assert_eq!(told.status, "failed");
+    assert_eq!(told.value["failureDiagnosticCode"], code);
+    assert_eq!((world.streams, world.writes), (before, writes));
+}
+
+#[test]
+fn another_set_at_the_second_look_ends_the_try() {
+    let mut world = sealed();
+    run(&mut world);
+    let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
+    let recorded = source::fold("o1", &world.streams[RECORD]).unwrap();
+    let recorded = [recorded.latest()];
+    let authors = authors_of(&mut world, unit(&rollout, "job_1"), &recorded);
+    let authors = done(authors).unwrap();
+    let mut look = |chosen| done(rests_on(&mut world, &authors[0], "", chosen));
+    assert!(!look("ref_set").unwrap().is_empty());
+    assert!(look("").is_ok());
+    assert_eq!(look("ref_other").unwrap_err().words, MOVED);
 }
 
 #[test]
@@ -584,18 +660,23 @@ fn told_by(world: &mut World, provider: &str) {
 
 /// The Item that has such a name.
 fn misnamed(provider: &str) -> (World, String) {
+    named(provider, UNREADABLE)
+}
+
+/// The Item that was made of a record with this name.
+fn named(provider: &str, name: &str) -> (World, String) {
     let mut world = world_of("magic-card-print");
     told_by(&mut world, provider);
-    let card = json!({ "printed_name": UNREADABLE });
-    say(&mut world, "recorded", UNREADABLE, "Rare", card);
+    let card = json!({ "printed_name": name });
+    say(&mut world, "recorded", name, "Rare", card);
     world.streams.get_mut(RECORD).unwrap().remove(0);
     let created = &mut world.streams.get_mut(CANDIDATE).unwrap()[0].payload["snapshot"];
-    created["proposedCatalogItemFacts"]["name"] = UNREADABLE.into();
-    created["membership"][0]["sourceRecordHash"] = format!("{UNREADABLE} Rare").into();
+    created["proposedCatalogItemFacts"]["name"] = name.into();
+    created["membership"][0]["sourceRecordHash"] = format!("{name} Rare").into();
     let told = run(&mut world);
     assert_eq!(told.status, "promoted", "{}", told.value);
     let (stream, item) = item(&world);
-    assert_eq!(item.told["title"], plan::localized(UNREADABLE));
+    assert_eq!(item.told["title"], plan::localized(name));
     (world, stream)
 }
 
@@ -734,6 +815,89 @@ fn a_name_stays_unless_it_is_still_the_one_that_was_set_aside() {
     created["fieldProvenance"] =
         json!([{ "fieldPath": "catalogItem.name", "confidence": "manual" }]);
     set_aside(&mut world, "Rare");
+    assert_eq!(added(&mut world, &stream), []);
+}
+
+/// The name an Item goes by: its title and its card name are the same one.
+fn goes_by(world: &World) -> String {
+    let (_, item) = item(world);
+    assert_eq!(item.field("id-name"), Some(&item.told["title"]));
+    item.told["title"]["values"]["en"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_name_tcgdex_corrects_is_corrected_and_can_go_back() {
+    let (mut world, stream) = named("tcgdex", "Empoleon");
+    let names = [
+        "Empoleon LV.X",
+        "Empoleon LV. X",
+        "Empoleon",
+        "Empoleon LV.X",
+    ];
+    for name in names {
+        say(&mut world, "changed", name, "Rare", Value::Null);
+        let written = added(&mut world, &stream);
+        let [revised, field, shown] = written.as_slice() else {
+            panic!("{name}: {written:?}");
+        };
+        let title = plan::localized(name);
+        assert_eq!(revised.kind, "catalog.catalog-item.metadata-revised");
+        assert_eq!(revised.payload["title"], title);
+        assert_eq!(
+            field.payload,
+            json!({ "fieldId": "id-name", "value": title })
+        );
+        assert_eq!(shown.payload["title"], name);
+        assert!({ written.iter() }.all(|entry| entry.corrects == Some(Correction::of("c1"))));
+        assert_eq!(goes_by(&world), name);
+        assert_eq!(added(&mut world, &stream), [], "{name}");
+    }
+}
+
+#[test]
+fn a_name_that_is_not_tcgdexs_former_one_stays() {
+    let own = plan::localized("Empoleon Level X");
+    let edits: [(&str, Value); 2] = [
+        (
+            "catalog.catalog-item.metadata-revised",
+            json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
+        ),
+        (
+            item::FIELD_SET,
+            json!({ "fieldId": "id-name", "value": own }),
+        ),
+    ];
+    for (kind, payload) in edits {
+        // Before a correction, and after one.
+        for (corrected, next) in [(false, "Empoleon LV.X"), (true, "Empoleon")] {
+            let (mut world, stream) = named("tcgdex", "Empoleon");
+            if corrected {
+                say(&mut world, "changed", "Empoleon LV.X", "Rare", Value::Null);
+                assert_eq!(added(&mut world, &stream).len(), 3);
+            }
+            world.add(&stream, kind, payload.clone());
+            say(&mut world, "changed", next, "Rare", Value::Null);
+            assert_eq!(added(&mut world, &stream), [], "{kind} {corrected}");
+        }
+    }
+    // Whoever reviewed the candidate chose the name.
+    let (mut world, stream) = named("tcgdex", "Empoleon");
+    let created = &mut world.streams.get_mut(CANDIDATE).unwrap()[0].payload["snapshot"];
+    created["fieldProvenance"] =
+        json!([{ "fieldPath": "catalogItem.name", "confidence": "manual" }]);
+    say(&mut world, "changed", "Empoleon LV.X", "Rare", Value::Null);
+    assert_eq!(added(&mut world, &stream), []);
+    // No other provider's name is looked at, and no name of another card.
+    let (mut world, stream) = named("scrydex", "Empoleon");
+    say(&mut world, "changed", "Empoleon LV.X", "Rare", Value::Null);
+    assert_eq!(added(&mut world, &stream), []);
+    let (mut world, stream) = named("tcgdex", "Empoleon");
+    say(&mut world, "changed", "Infernape LV.X", "Rare", Value::Null);
+    let said = world.streams.get_mut(RECORD).unwrap().last_mut().unwrap();
+    said.payload["normalized"]["cardNumber"] = "8".into();
     assert_eq!(added(&mut world, &stream), []);
 }
 

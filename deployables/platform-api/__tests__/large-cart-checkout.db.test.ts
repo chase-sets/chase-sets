@@ -45,6 +45,18 @@ const product = (n: number) => `${card(n)}::near-mint`;
 const listing = (n: number) => id("lst", 10_000 + n);
 const item = (n: number) => id("inv", 10_000 + n);
 const seller = (n: number) => id("acc", 10_000 + n);
+/**
+ * Where the sellers ship from. A quote's dates move at 16:00 there and the buyer then has to look again, so
+ * this is a place where that is not about to happen: Seattle is two hours behind Austin.
+ */
+function shipsFrom(): Row {
+  const [hours, minutes] = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Chicago", timeStyle: "short" })
+    .format(new Date())
+    .split(":")
+    .map(Number);
+  const untilCutoff = 16 * 60 - (hours! * 60 + minutes!);
+  return untilCutoff >= 0 && untilCutoff <= 15 ? { ...origin, city: "Seattle", state: "WA" } : origin;
+}
 /** As long as the names of real cards are. */
 const names = {
   title: "Blastoise ex, Stellar Crown Special Illustration Rare",
@@ -104,7 +116,9 @@ describeDb("a cart of as many cards as an order takes", () => {
       });
     }
     const stock = createPostgresEventStore({ pool: pools.inventory });
-    for (let n = 0; n < CARDS; n += 1) await seedCard(n, seller(n % sellers), id("loc", 10_000 + (n % sellers)), stock);
+    const address = shipsFrom();
+    for (let n = 0; n < CARDS; n += 1)
+      await seedCard(n, seller(n % sellers), id("loc", 10_000 + (n % sellers)), address, stock);
     return callers.stranger;
   }
 
@@ -112,6 +126,7 @@ describeDb("a cart of as many cards as an order takes", () => {
     n: number,
     by: string,
     shelf: string,
+    address: Row,
     stock: ReturnType<typeof createPostgresEventStore>,
   ): Promise<void> {
     const known = { seller_account_id: by, catalog_catalog_item_id: card(n), product_id: product(n) };
@@ -140,7 +155,7 @@ describeDb("a cart of as many cards as an order takes", () => {
       selected_options: selectedOptions,
       product_summary: "Near Mint, Holofoil, English",
       ship_from_code: "AUS",
-      ship_from_address: origin,
+      ship_from_address: address,
       marketplace_sales_fee_unit_amount: "0.10",
       seller_net_unit_amount: "1.90",
       terms_schedule_id: "sch_1",

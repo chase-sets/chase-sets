@@ -371,9 +371,9 @@ async function seedTables(db: PgTransactionalPool) {
     [
       "ordering_order_source_claims",
       [
-        made(checkouts.made, ids(1, 2)),
-        made(checkouts.boughtNow, ids(3), { source_type: "buy-now" }),
-        made(checkouts.ofAnother, ids(4), { buyer_account_id: accounts.recovery }),
+        made(checkouts.made, ids(1, 2), { ordered_lines: [{ lineKey: "cli_1", quantity: 2 }] }),
+        made(checkouts.boughtNow, ids(3), { source_type: "buy-now", ordered_lines: [] }),
+        made(checkouts.ofAnother, ids(4), { buyer_account_id: accounts.recovery, ordered_lines: { lineKey: "cli_1" } }),
         made(checkouts.pending, ids(ownOne, ownTwo), { status: "pending" }),
         made(checkouts.pendingInPart, ids(ownOne, 999), { status: "pending" }),
         made(checkouts.pendingForAnother, ids(ofElse), { status: "pending" }),
