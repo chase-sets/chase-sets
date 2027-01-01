@@ -4,7 +4,7 @@
 //! What to take out of the carts is recorded with the orders. So whoever asks again goes on where the last one
 //! stopped, and nothing is taken out twice.
 
-use super::{Confirming, Halt, listed, stock};
+use super::{Confirming, Halt, listed, step, stock};
 use crate::{
     Row, attempts, cart,
     cart_attempt::{self, Buyer},
@@ -187,7 +187,8 @@ impl Confirming<'_> {
             .filter(|cart| !claimed.iter().any(|claimed| claimed == *cart))
         {
             for line in &lines {
-                self.take_out(cart, line).await?;
+                // Each reads the cart anew, and a cart can have 250 lines.
+                step(self.take_out(cart, line)).await?;
             }
         }
         let decide = |state: &State| completed(state, &now());
