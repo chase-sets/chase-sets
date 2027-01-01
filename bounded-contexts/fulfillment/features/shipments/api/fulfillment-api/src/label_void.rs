@@ -288,7 +288,7 @@ impl Labels<'_> {
                 context: &context,
                 ..*self
             };
-            let credited = payer.pays(|wallet, at| Ok((request.credit(wallet, at)?, ())));
+            let credited = payer.gives_back(|wallet, at| request.credit(wallet, at));
             credited.await?;
         }
         let mut session = self.db.session().await?;

@@ -53,9 +53,15 @@ const hostBindings = {
       "createSettlementCheckoutBalanceCreditResolver",
       "createSettlementChannelLabelFunding",
       "createSettlementPrepaidBalanceSwitch",
+      "createSettlementPrepaidHoldingsReader",
       "createMountedSettlementPayoutReviewHoldPort",
     ],
-    identity: ["createIdentityTermsAcceptanceResolver", "createIdentityWalletFundingEligibilityResolver"],
+    identity: [
+      "createIdentityTermsAcceptanceResolver",
+      "createIdentityWalletFundingEligibilityResolver",
+      "createIdentityAccountCreatedAtReader",
+    ],
+    payments: ["createPaymentsPrepaidSpendWait"],
   },
   "Checkout processing, authenticity and rate-limit policies": {
     "commercial-terms": ["createCheckoutProcessingFeePolicyResolver", "createAuthenticityFeePolicyResolver"],

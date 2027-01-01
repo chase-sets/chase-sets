@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { discoverLegacyListings, migrateEbayListings, type EbayPost } from "../api/legacy-discovery";
+import { discoverLegacyListings, requestEbayMove, type EbayPost } from "../api/legacy-discovery";
 import { discoverEbayOffers } from "../api/listing-discovery";
 import { readSetupLists, selectedLocationUrl, type SetupRead } from "../api/setup-listing";
 import { readEbayOrders } from "../../ebay-orders/api/provider";
@@ -39,7 +39,7 @@ describe("a real eBay account's token goes only to eBay Production", () => {
     await expect(discoverLegacyListings(post, real, signal())).rejects.toThrow();
     expect(post.mock.calls.map(([url]) => url)).toEqual(["https://graphqlapi.ebay.com/graphql"]);
     post.mockClear();
-    await migrateEbayListings(post, real, ["1"], signal());
+    await requestEbayMove(post, real, ["1"], signal());
     expect(post.mock.calls.map(([url]) => url)).toEqual([
       "https://api.ebay.com/sell/inventory/v1/bulk_migrate_listing",
     ]);

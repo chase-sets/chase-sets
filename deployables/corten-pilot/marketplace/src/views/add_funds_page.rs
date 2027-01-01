@@ -20,8 +20,10 @@ use platform::{
 
 use super::payment_page::{Entry, PaymentEntry, PaymentWatch};
 use crate::{
-    add_funds::{AddFundsScreen, FundingScreen, FundsInput, Limits, Place, Return, Review, Stage, Step, dollars},
+    add_funds::{AddFundsScreen, FundingScreen, FundsInput, Limits, Place, Return, Review, Stage, Step, Usable, dollars},
+    api::FundingAvailability,
     app::url,
+    clock::Clock,
     payment::Defaults,
     postage::PostageInput,
     text::{PaymentMsg, Pilot, pilot},
@@ -72,9 +74,42 @@ fn Back<'a>(p: Pilot, back: &'a Return, lead: bool) -> impl Render {
     }
 }
 
+/// How long money added now waits before it can be spent, or nothing when it does not.
+fn wait(p: Pilot, standing: &FundingAvailability) -> Option<String> {
+    match standing.spend_wait_hours.card {
+        0 => None,
+        hours if hours % 24 == 0 => Some(p.add_funds_wait_days(hours / 24).to_string()),
+        hours => Some(p.add_funds_wait_hours(hours).to_string()),
+    }
+}
+
+/// The limits Payments states for the account: how much added money it may hold and what still fits,
+/// a new account's lower limits, and the wait. An answer without them draws nothing.
+#[component(css = super::money_page::MoneyPage)]
+pub fn FundingLimits<'a>(p: Pilot, clock: Clock, standing: &'a FundingAvailability) -> impl Render {
+    let hold =
+        standing.maximum_balance_amount.as_deref().zip(standing.balance_remaining_amount.as_deref()).map(|(cap, room)| {
+            p.add_funds_hold(pilot::AddFundsHold { cap: &dollars(p, cap), room: &dollars(p, room) }).to_string()
+        });
+    let new = standing.new_account.as_ref().map(|new| {
+        let each = dollars(p, &new.maximum_amount);
+        let month = dollars(p, &new.rolling_thirty_day_maximum_amount);
+        match new.until.as_deref().and_then(|until| clock.known_day(until)) {
+            Some(day) => p.add_funds_new_until(pilot::AddFundsNewUntil { day: &day, each: &each, month: &month }).to_string(),
+            None => p.add_funds_new(pilot::AddFundsNew { each: &each, month: &month }).to_string(),
+        }
+    });
+    let sentences: Vec<String> = [hold, new, wait(p, standing)].into_iter().flatten().collect();
+    html! {
+        if !sentences.is_empty() {
+            <p class={(Muted, Under)} data-funding-limits>{sentences.join(" ")}</p>
+        }
+    }
+}
+
 /// The amount page.
 #[component(css = super::money_page::MoneyPage)]
-pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
+pub fn AddFundsPage<'a>(p: Pilot, clock: Clock, screen: &'a AddFundsScreen) -> impl Render {
     let place = &screen.place;
     let need = place.need.as_deref().filter(|_| !matches!(screen.step, Step::Closed { .. })).map(|need| {
         let need = dollars(p, need);
@@ -85,6 +120,8 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
         }
     });
     let back = place.back();
+    // New money that waits does not help with what the seller came for.
+    let late = screen.standing.as_ref().is_some_and(|standing| standing.spend_wait_hours.card > 0);
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
@@ -104,7 +141,15 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
         </header>
         <div class={Narrow}>
             if let Some(need) = &need {
-                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{need}</p></Alert>
+                <Alert
+                    variant={if late { AlertVariant::Warning } else { AlertVariant::Info }}
+                    emphasis={AlertEmphasis::Soft}
+                >
+                    <p>
+                        {need}
+                        if late { " " {p.add_funds_need_late()} }
+                    </p>
+                </Alert>
             }
             match &screen.step {
                 Step::Amount { limits, typed, .. } => {
@@ -130,6 +175,9 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
                         }
                     </div>
                 }
+            }
+            if let Some(standing) = &screen.standing {
+                <FundingLimits p={p} clock={clock} standing={standing} />
             }
         </div>
     }
@@ -226,20 +274,26 @@ fn Agree<'a>(p: Pilot, place: &'a Place, review: &'a Review) -> impl Render {
 
 /// A payment's page: its content, which the status part redraws.
 #[component(css = super::payment_page::PaymentPage)]
-pub fn FundingPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a FundingScreen) -> impl Render {
-    html! { <FundingContent t={t} p={p} screen={screen} /> }
+pub fn FundingPage<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a FundingScreen) -> impl Render {
+    html! { <FundingContent t={t} p={p} clock={clock} screen={screen} /> }
 }
 
 /// Where the payment stands, its amounts, Stripe's fields while it can be paid, and what to do next.
 /// The watch is beside the content, not in it: a patch reads again only what it asks at its top level.
 #[component(css = super::payment_page::PaymentPage)]
-pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a FundingScreen) -> impl Patch {
+pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a FundingScreen) -> impl Patch {
     let funding = screen.funding.as_ref();
     let shown = |pick: fn(&crate::api::Funding) -> &String| funding.map(|funding| dollars(p, pick(funding))).unwrap_or_default();
     let (amount, total) = (shown(|f| &f.requested_amount), shown(|f| &f.gross_amount));
     let refunded = funding.map(|f| f.refunded_amount.as_str()).filter(|a| cents(a).is_some_and(|c| c > 0));
     // Money sent back to the card, or held by a dispute, is not there to use.
     let whole = funding.is_some_and(|f| f.status.as_deref() == Some("captured"));
+    let use_it = || match &screen.usable {
+        Usable::Now => Some(p.add_funds_added().to_owned()),
+        Usable::From(Some(at)) => Some(p.add_funds_added_from(&clock.moment(at)).to_string()),
+        Usable::From(None) => Some(p.add_funds_added_waits().to_owned()),
+        Usable::Unknown => None,
+    };
     let (title, says) = match screen.stage {
         Stage::Pay | Stage::Declined => (
             p.add_funds_pay_title().to_owned(),
@@ -247,7 +301,7 @@ pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a FundingScreen) ->
         ),
         Stage::Processing => (p.add_funds_processing_title().to_owned(), Some(p.add_funds_processing().to_owned())),
         Stage::Adding => (p.add_funds_adding_title().to_owned(), Some(p.add_funds_adding(&amount).to_string())),
-        Stage::Added => (p.add_funds_added_title(&amount).to_string(), whole.then(|| p.add_funds_added().to_owned())),
+        Stage::Added => (p.add_funds_added_title(&amount).to_string(), whole.then(use_it).flatten()),
         Stage::Closed => (p.add_funds_closed_title().to_owned(), Some(p.add_funds_closed().to_owned())),
         Stage::Stopped => (p.add_funds_stopped_title().to_owned(), Some(p.add_funds_stopped().to_owned())),
         Stage::Unknown => (p.add_funds_unknown_title().to_owned(), Some(p.add_funds_unknown().to_owned())),

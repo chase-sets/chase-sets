@@ -3,6 +3,8 @@ export type {
   WalletFundingServices,
   WalletFundingEligibilityResolver,
 } from "./features/wallet-funding/api/runtime";
+export type { PrepaidHolding, PrepaidHoldingsReader } from "./features/wallet-funding/api/prepaid-holdings";
+export { createPaymentsPrepaidSpendWait } from "./features/wallet-funding/api/spend-wait";
 export { createPaymentProcessorGateway } from "./support/runtime-support/provider-binding";
 export { cardAuthenticationPolicy } from "./features/payments/domain/card-authentication-policy";
 export type {
