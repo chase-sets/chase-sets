@@ -71,6 +71,11 @@
           "pages": ["public:/", "public:/welcome"]
         },
         {
+          "id": "public-stop-emails",
+          "task": "You asked for early access and now get emails about it that you don't want. Open the unsubscribe link in the latest one, stop them, then change your mind and get them again.",
+          "pages": ["public:/unsubscribe"]
+        },
+        {
           "id": "public-legal",
           "task": "On the company website, find the privacy policy and how to contact the company.",
           "pages": [
