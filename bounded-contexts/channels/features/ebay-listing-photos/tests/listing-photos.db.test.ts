@@ -220,6 +220,45 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
     expect(s.drafts.get(draftOf(2))!.photos).toEqual([]);
   });
 
+  it("uses the one open listing of the card's item when Marketplace made no draft", async () => {
+    const s = await shop(2);
+    await s.db.query("TRUNCATE channels_listing_publication_facts");
+    const list = (listingId: string, card: number, { account = owner, status = "draft" } = {}) =>
+      s.db.query(
+        `INSERT INTO channels_listing_publication_facts (listing_id,account_id,inventory_item_id,catalog_item_id,
+           quantity_cap,selected_options,selected_option_key,listing_status,updated_at,listing_stream_version)
+         VALUES ($1,$2,$3,'ci_1',1,'[]','',$4,now(),1) ON CONFLICT (listing_id) DO UPDATE SET listing_status=$4`,
+        [listingId, account, "inv_" + card, status],
+      );
+    s.drafts.delete(draftOf(1));
+    s.drafts.set("lst_own", { open: true, room: 24, photos: [] });
+    await s.bring(1);
+    await s.run();
+    expect(await s.card(1)).toMatchObject({ draftId: draftOf(1), draft: null, status: "waiting" });
+    expect(s.asked).toEqual([]);
+
+    // The seller creates the listing themselves, so the next try finds it. Others with the item do not count.
+    await list("lst_own", 1);
+    await list("lst_removed", 1, { status: "withdrawn" });
+    await list("lst_theirs", 1, { account: "acc_other" });
+    await list("lst_2_own", 2, { status: "withdrawn" });
+    expect(await s.card(1)).toMatchObject({ draftId: "lst_own", draft: { open: true } });
+    expect(await s.card(2)).toMatchObject({ draftId: draftOf(2) });
+    await s.later();
+    await s.run();
+    expect(await s.card(1)).toMatchObject({ draftId: "lst_own", status: "done", missed: [] });
+    const { photos } = s.drafts.get("lst_own")!;
+    expect(photos.map(({ body }) => body)).toEqual([address(1, 1), address(1, 2)]);
+    const [front, back] = photos.map(({ photoId }) => photoId);
+    expect(await s.ask({ intent: "confirm", cards: [{ listingId: number(1), front, back }] })).toMatchObject({
+      unsaved: [],
+    });
+
+    // With two, neither is meant more than the other.
+    await list("lst_second", 1, { status: "paused" });
+    expect(await s.card(1)).toMatchObject({ draftId: draftOf(1) });
+  });
+
   describe("for a slab added on its own, which the list of slabs never added", () => {
     const slab = "6037232123";
     type Change = { account?: string; status?: string; slab?: object | null };

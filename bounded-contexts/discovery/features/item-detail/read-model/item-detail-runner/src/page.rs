@@ -226,7 +226,7 @@ pub(crate) async fn refresh(
         }
         if categories.len() != raw.len() {
             let deduped = Value::from(categories.clone());
-            db.run(
+            db.write(
                 sql::DEDUPE_CATEGORIES,
                 &[json(Some(&deduped)), text(&item.id)],
             )
@@ -345,7 +345,7 @@ pub(crate) async fn refresh(
             node(Some(&schema)).map_err(|_| Error::State)?,
             text(&item.updated_at),
         ];
-        db.run(sql::PAGE, &binds).await?;
+        db.write(sql::PAGE, &binds).await?;
     }
     Ok(())
 }

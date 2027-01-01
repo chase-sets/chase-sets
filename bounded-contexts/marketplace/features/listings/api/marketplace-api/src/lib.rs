@@ -66,6 +66,10 @@ mod unlisted_changes;
 
 pub use routes::CONTEXT;
 
+/// The policies whose values the policy console can judge here.
+pub static POLICIES: &[chase_sets_policy_documents::governed::Governed] =
+    &[gate::GOVERNED, consent::GOVERNED];
+
 use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce, rows};
 use http::StatusCode;
 use serde_json::{Map, Value, json};

@@ -1,0 +1,174 @@
+apiVersion: 1
+
+# The worker reads how long refunds wait once a minute, outside the job that asks Stripe for them, so the age also
+# rises while that job stands still. `unread` is how long the worker has not been able to read it. The first two
+# rules say nothing where the series is missing, and the rules per environment below say that it is: 3600 stands for
+# an environment that sent none in the past hour, as in the missing worker rules.
+groups:
+  - orgId: 1
+    name: payments-alerts
+    folder: Chase Sets
+    interval: 1m
+    rules:
+      - uid: payments-refund-not-sent
+        title: Production refund not sent to Stripe for over 15 minutes
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              expr: max by (environment, stage) (chase_sets_payments_refund_waiting_seconds{environment="production",stage="reserved"})
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [900]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 5m
+        noDataState: OK
+        execErrState: Alerting
+        annotations:
+          summary: A refund in production is still to be sent to Stripe
+          description: The longest-waiting refund was reserved or resumed over 15 minutes ago and no request to Stripe for it is on record, so the buyer is waiting for money. See Checkout Support Operations, Refund Waiting On The Payment Processor.
+        labels:
+          severity: critical
+          context: payments-settlement
+          runbook: checkout-support-operations
+      - uid: payments-refund-not-sent-staging
+        title: Staging refund not sent to Stripe for over 15 minutes
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              expr: max by (environment, stage) (chase_sets_payments_refund_waiting_seconds{environment="staging",stage="reserved"})
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [900]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 5m
+        noDataState: OK
+        execErrState: Alerting
+        annotations:
+          summary: A refund in staging is still to be sent to Stripe
+          description: The longest-waiting refund was reserved or resumed over 15 minutes ago and no request to Stripe for it is on record, so the buyer is waiting for money. See Checkout Support Operations, Refund Waiting On The Payment Processor.
+        labels:
+          severity: warning
+          context: payments-settlement
+          runbook: checkout-support-operations
+      - uid: payments-refund-waiting-unread
+        title: Production says nothing of waiting refunds for over 15 minutes
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            model:
+              expr: max(chase_sets_payments_refund_waiting_seconds{environment="production",stage="unread"}) or (time() - max(max_over_time(timestamp(chase_sets_payments_refund_waiting_seconds{environment="production",stage="unread"})[1h:1m]))) or vector(3600)
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [900]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 5m
+        noDataState: Alerting
+        execErrState: Alerting
+        annotations:
+          summary: Nobody can say which refunds wait in production
+          description: For over 15 minutes the worker has not been able to read how long refunds wait, or its metric has not arrived, so the alert on a refund that was not sent can't fire. See Checkout Support Operations, Refund Waiting On The Payment Processor.
+        labels:
+          severity: warning
+          environment: production
+          context: payments-settlement
+          runbook: checkout-support-operations
+      - uid: payments-refund-waiting-unread-staging
+        title: Staging says nothing of waiting refunds for over 15 minutes
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            model:
+              expr: max(chase_sets_payments_refund_waiting_seconds{environment="staging",stage="unread"}) or (time() - max(max_over_time(timestamp(chase_sets_payments_refund_waiting_seconds{environment="staging",stage="unread"})[1h:1m]))) or vector(3600)
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [900]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 5m
+        noDataState: Alerting
+        execErrState: Alerting
+        annotations:
+          summary: Nobody can say which refunds wait in staging
+          description: For over 15 minutes the worker has not been able to read how long refunds wait, or its metric has not arrived, so the alert on a refund that was not sent can't fire. See Checkout Support Operations, Refund Waiting On The Payment Processor.
+        labels:
+          severity: warning
+          environment: staging
+          context: payments-settlement
+          runbook: checkout-support-operations

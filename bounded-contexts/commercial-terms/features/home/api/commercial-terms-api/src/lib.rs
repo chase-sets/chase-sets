@@ -15,6 +15,7 @@ mod routes;
 mod schedules;
 mod terms;
 
+pub use fee_changes::GOVERNED as POLICIES;
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{

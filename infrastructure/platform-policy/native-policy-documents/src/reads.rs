@@ -47,7 +47,8 @@ pub trait Policy: Copy + Send {
     fn decode(self, stored: Value) -> Result<Value, Wrong>;
 }
 
-async fn history(db: &Pool, id: &str) -> Result<Vec<Row>, Failed> {
+/// Every revision of a document.
+pub async fn history(db: &Pool, id: &str) -> Result<Vec<Row>, Failed> {
     rows::all(db, HISTORY, &[Bind::Text(id)]).await
 }
 
