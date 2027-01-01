@@ -58,18 +58,19 @@ export type LegacyBlocker =
   // No exact Catalog product with these options is in the seller's inventory.
   | "unmatched"
   // The inventory has the product but not this copy in the listed quantity, condition and grade.
-  | "stock";
+  | "stock"
+  // eBay was just asked to move it and doesn't show it as moved yet.
+  | "move-open";
 
-// Moves at most this many listings per confirmation (five per eBay request).
-export const maximumAdoptions = 25;
-export const adoptionBatch = 5;
+// A confirmation moves at most this many listings. They go to eBay five at a time in the background.
+export const maximumAdoptions = 50;
 
 // eBay moves only fixed-price listings whose every item has a SKU. Chase Sets
 // links one offer to one physical item, so it moves single-item US listings
 // it could then manage: a lot or a multi-variation listing stays on eBay.
 export function legacyBlocker(
   listing: EbayLegacyListing,
-): Exclude<LegacyBlocker, "duplicate" | "listed-twice" | "unmatched" | "stock"> | null {
+): Exclude<LegacyBlocker, "duplicate" | "listed-twice" | "unmatched" | "stock" | "move-open"> | null {
   if (listing.format !== "FIXED_PRICE") return "format";
   if (listing.marketplace !== "EBAY_US") return "marketplace";
   if (listing.onHold) return "on-hold";
