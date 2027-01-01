@@ -14,7 +14,9 @@ use crate::{
     passes::Passes,
     relay::{Relay, Source, Sources},
     schedule::Scheduler,
-    telemetry, wait_stop,
+    telemetry,
+    turns::Turns,
+    wait_stop,
     worker::{Start, Worker},
 };
 use chase_sets_platform_runtime::WorkerLeaseRow;
@@ -22,7 +24,12 @@ use chase_sets_projection_runner::postgres::append;
 use chase_sets_projection_schedule::{
     Cause, Failure,
     operations::Limits,
-    postgres::{Address, Databases, operations::Operations, upkeep::Upkeep, wakes},
+    postgres::{
+        Address, Databases,
+        operations::Operations,
+        upkeep::Upkeep,
+        wakes::{self, Commit},
+    },
     schedule::{Scheduled, Store},
 };
 use chase_sets_worker_front::{
@@ -253,7 +260,16 @@ impl Program {
                 false => Err(()),
             }
         };
-        let hear_groups = |line: &str| self.hear_group(line);
+        let members = groups.iter().flat_map(|(_, of)| &of.group.members);
+        let turns = Turns::new(members.collect(), telemetry::event_to_turn);
+        let hear_groups = |line: &str| {
+            turns.hear(line, since_epoch());
+            self.hear_group(line);
+        };
+        let look = |source: &str, commits: &[Commit]| {
+            scheduler.look(source);
+            turns.told(source, commits, since_epoch());
+        };
         let hear_jobs = |line: &str| hear_job(line, config);
         let jobs = self.jobs(scheduler.jobs.names());
         let tables = contexts.iter().map(|(context, address)| {
@@ -292,7 +308,7 @@ impl Program {
                 ),
                 care::upkeep(&care, stop.subscribe(), &tables, compact, forget),
                 refunds,
-                relay.serve(stop.subscribe(), |source| scheduler.look(source)),
+                relay.serve(stop.subscribe(), look),
             );
             groups_ended.and(jobs_ended)
         };
@@ -371,7 +387,7 @@ impl Program {
 }
 
 impl Sources for Databases<'_> {
-    async fn listen(&self, url: &str, heard: &dyn Fn()) -> Failure {
+    async fn listen(&self, url: &str, heard: &dyn Fn(&[Commit])) -> Failure {
         wakes::listen(url, heard).await
     }
 

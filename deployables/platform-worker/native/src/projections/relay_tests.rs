@@ -78,11 +78,11 @@ impl WorkerLeaseStore for Fake {
 }
 
 impl Sources for Fake {
-    async fn listen(&self, url: &str, heard: &dyn Fn()) -> Failure {
+    async fn listen(&self, url: &str, heard: &dyn Fn(&[Commit])) -> Failure {
         assert_eq!(url, "listener");
         self.note("listens");
         if let Some(lasts) = self.lasts {
-            heard();
+            heard(&[]);
             sleep(Duration::from_secs(lasts)).await;
         }
         Cause::Connect.into()
@@ -130,7 +130,7 @@ async fn relays(fake: &Fake, seconds: u64) {
         sleep(Duration::from_secs(seconds)).await;
         stop.send_replace(true);
     };
-    let look = |source: &str| fake.note(format!("looks at {source}"));
+    let look = |source: &str, _: &[Commit]| fake.note(format!("looks at {source}"));
     tokio::join!(relay.serve(stop.subscribe(), look), stops);
 }
 

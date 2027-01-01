@@ -5,7 +5,12 @@ use super::{Control, STEP_LIMIT, cause, failure};
 use crate::{Cause, Failure};
 use chase_sets_managed_postgres::{PeerLoss, connect_hearing};
 use chase_sets_platform_runtime::WorkerLeaseRow;
-use std::{sync::Arc, time::Duration};
+use serde_json::Value;
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::{sync::Notify, time::timeout};
 use tokio_postgres::types::Type;
 
@@ -39,13 +44,51 @@ const KEEP: &str = "WITH active_lease AS (
 )
 SELECT 1 FROM active_lease";
 
+/// How many commits are kept until they are told.
+const MOST: usize = 1_000;
+
+/// What a commit's notification says. Good for measuring, since nothing else may depend on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    /// The position of its first event.
+    pub first: u64,
+    pub event_types: Vec<String>,
+    /// When it was made, in milliseconds since the epoch.
+    pub at: u64,
+}
+
+impl Commit {
+    fn read(said: &str) -> Option<Self> {
+        let said: Value = serde_json::from_str(said).ok()?;
+        let (commit, at) = (&said["payload"], said["emittedAt"].as_str()?);
+        let at = OffsetDateTime::parse(at, &Rfc3339).ok()?;
+        let types = commit["eventTypes"].as_array()?.iter();
+        Some(Self {
+            first: commit["firstGlobalPosition"].as_str()?.parse().ok()?,
+            event_types: types
+                .filter_map(|name| Some(name.as_str()?.into()))
+                .collect(),
+            at: u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()?,
+        })
+    }
+}
+
 /// Listens for the commits of a database, past its pooler, and calls `heard` for them: once at the
 /// beginning, for what came before, and once for those that come close together. Ends when it cannot
 /// listen or its connection is lost.
-pub async fn listen(url: &str, heard: impl Fn()) -> Failure {
-    let news = Arc::new(Notify::new());
+pub async fn listen(url: &str, heard: impl Fn(&[Commit])) -> Failure {
+    let news = Arc::new((Notify::new(), Mutex::new(Vec::new())));
     let rings = Arc::clone(&news);
-    let opening = connect_hearing(url, PEER_LOSS, move || rings.notify_one());
+    let hears = move |said: &str| {
+        if let Some(commit) = Commit::read(said) {
+            let mut commits = rings.1.lock().unwrap_or_else(PoisonError::into_inner);
+            if commits.len() < MOST {
+                commits.push(commit);
+            }
+        }
+        rings.0.notify_one();
+    };
+    let opening = connect_hearing(url, PEER_LOSS, hears);
     let (db, driver) = match timeout(STEP_LIMIT, opening).await {
         Ok(Ok(opened)) => opened,
         Ok(Err(error)) => return cause(&error).into(),
@@ -58,8 +101,10 @@ pub async fn listen(url: &str, heard: impl Fn()) -> Failure {
             Err(_) => return Cause::Deadline.into(),
         }
         loop {
-            heard();
-            news.notified().await;
+            let commits =
+                std::mem::take(&mut *news.1.lock().unwrap_or_else(PoisonError::into_inner));
+            heard(&commits);
+            news.0.notified().await;
         }
     };
     tokio::select! {
@@ -102,5 +147,22 @@ mod tests {
         let channel = LISTEN.strip_prefix("LISTEN ").expect("a channel");
         let named = format!("DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL = \"{channel}\"");
         assert!(store.contains(&named));
+    }
+
+    #[test]
+    fn it_reads_what_an_event_store_says_of_a_commit() {
+        let said = r#"{"schemaVersion":1,"payloadVersion":1,"kind":"event-store.committed",
+            "source":"event-core-postgres","emittedAt":"2026-01-01T00:00:01.250Z","payload":{
+            "sourceContextName":"catalog","streamCategory":"item","firstGlobalPosition":"41",
+            "lastGlobalPosition":"42","eventCount":2,"eventTypes":["catalog.item.created"]}}"#;
+        let commit = Commit {
+            first: 41,
+            event_types: vec!["catalog.item.created".into()],
+            at: 1_767_225_601_250,
+        };
+        assert_eq!(Commit::read(said), Some(commit));
+        for said in ["", "{}", "[]", &said.replace("\"41\"", "\"x\"")] {
+            assert_eq!(Commit::read(said), None);
+        }
     }
 }

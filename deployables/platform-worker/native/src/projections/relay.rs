@@ -11,7 +11,7 @@ use chase_sets_platform_runtime::{
     WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseStore, WorkerLeaseWork,
     run_worker_lease_session,
 };
-use chase_sets_projection_schedule::Failure;
+use chase_sets_projection_schedule::{Failure, postgres::wakes::Commit};
 use serde_json::{Map, json};
 use std::{
     cell::Cell,
@@ -32,8 +32,9 @@ const LONGEST_RETRY: Duration = Duration::from_secs(60);
 
 /// What the relay does with the databases.
 pub trait Sources {
-    /// Calls `heard` whenever something may have been committed, until it can listen no more.
-    fn listen(&self, url: &str, heard: &dyn Fn()) -> impl Future<Output = Failure>;
+    /// Calls `heard` whenever something may have been committed, until it can listen no more, with what
+    /// was said of those commits.
+    fn listen(&self, url: &str, heard: &dyn Fn(&[Commit])) -> impl Future<Output = Failure>;
     /// Where the source ends, if every append has settled now.
     fn end(&self, source: &str) -> impl Future<Output = Result<Option<i64>, Failure>>;
     fn keep(
@@ -64,8 +65,9 @@ pub struct Relay<'a, L, D> {
 }
 
 impl<L: WorkerLeaseStore<Error = Failure>, D: Sources> Relay<'_, L, D> {
-    /// Ends after `stopping`. `look` is told each source in which something may be new.
-    pub async fn serve(&self, stopping: watch::Receiver<bool>, look: impl Fn(&str)) {
+    /// Ends after `stopping`. `look` is told each source in which something may be new, and what was
+    /// said of it.
+    pub async fn serve(&self, stopping: watch::Receiver<bool>, look: impl Fn(&str, &[Commit])) {
         if self.sources.is_empty() {
             return;
         }
@@ -123,7 +125,7 @@ impl<L: WorkerLeaseStore<Error = Failure>, D: Sources> Relay<'_, L, D> {
     }
 
     /// Goes on for as long as it is asked.
-    async fn listen(&self, look: &impl Fn(&str)) {
+    async fn listen(&self, look: &impl Fn(&str, &[Commit])) {
         let sources = self.sources.iter();
         let listening = sources.filter_map(|source| {
             let url = source.listener?;
@@ -132,9 +134,9 @@ impl<L: WorkerLeaseStore<Error = Failure>, D: Sources> Relay<'_, L, D> {
                     let mut failures = 0;
                     loop {
                         let has_listened = Cell::new(false);
-                        let heard = || {
+                        let heard = |commits: &[Commit]| {
                             has_listened.set(true);
-                            look(source.name);
+                            look(source.name, commits);
                         };
                         let failure = self.databases.listen(url, &heard).await;
                         telemetry::unheard(source.name, failure.cause);

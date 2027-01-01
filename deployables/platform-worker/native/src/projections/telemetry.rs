@@ -239,6 +239,14 @@ pub fn unheard(source: &str, cause: Cause) {
     );
 }
 
+/// How long an event took to the end of its group's turn. The TypeScript worker has the same for a
+/// schedule that it tells of events.
+pub fn event_to_turn(took: Duration) {
+    static TOOK: OnceLock<chase_sets_observability::Histogram<f64>> = OnceLock::new();
+    let name = "chase_sets_projection_event_to_turn_ms";
+    chase_sets_observability::duration(&TOOK, name, took, &[("wake", "told")]);
+}
+
 pub fn unkept_cursor(source: &str, cause: Cause) {
     tracing::warn!(
         r#type = "projection-wake-relay.cursor.not_kept",

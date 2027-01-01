@@ -235,12 +235,12 @@ pub async fn connect_noticing(
     open(input, Some(loss)).await
 }
 
-/// [`connect_noticing`], whose driver also calls `heard` for each notification on a channel that the
-/// caller listens on. What a notification says is not handed on: it is not verified.
+/// [`connect_noticing`], whose driver also calls `heard` with what each notification says on a channel
+/// that the caller listens on. Nobody has verified that.
 pub async fn connect_hearing(
     input: &str,
     loss: PeerLoss,
-    heard: impl Fn() + Send + 'static,
+    heard: impl Fn(&str) + Send + 'static,
 ) -> Result<
     (
         ManagedClient,
@@ -252,7 +252,7 @@ pub async fn connect_hearing(
     Ok((ManagedClient(client), async move {
         loop {
             match poll_fn(|cx| driver.poll_message(cx)).await {
-                Some(Ok(AsyncMessage::Notification(_))) => heard(),
+                Some(Ok(AsyncMessage::Notification(said))) => heard(said.payload()),
                 Some(Ok(_)) => {}
                 Some(Err(_)) => return Err(ConnectionError::ConnectionFailed),
                 None => return Ok(()),

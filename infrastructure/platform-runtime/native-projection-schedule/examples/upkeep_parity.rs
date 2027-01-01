@@ -41,7 +41,7 @@ async fn main() {
             schema: role,
         };
         if asked["listen"] == true {
-            let failure = wakes::listen(address.url, || tell(&json!({ "heard": true }))).await;
+            let failure = wakes::listen(address.url, |_| tell(&json!({ "heard": true }))).await;
             tell(&json!({ "ended": failure.cause.word() }));
             continue;
         }

@@ -97,6 +97,8 @@ mod relay;
 mod schedule;
 #[path = "../projections/telemetry.rs"]
 mod telemetry;
+#[path = "../projections/turns.rs"]
+mod turns;
 #[path = "../projections/worker.rs"]
 mod worker;
 use chase_sets_platform_worker::{jobs, shared};
