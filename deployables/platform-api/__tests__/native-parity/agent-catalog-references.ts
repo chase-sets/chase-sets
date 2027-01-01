@@ -72,6 +72,7 @@ export async function misfits(bench: Bench) {
     "no list": kept,
     "a list that is none": { ...kept, references: card("a") },
     "51 references": { ...kept, references: Array(51).fill(card("a")) },
+    "51 references without a key": { ...kept, references: Array(51).fill(card("")) },
   }))
     await take(bench, name, given, "refused");
   for (const [name, one] of Object.entries({

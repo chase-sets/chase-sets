@@ -93,27 +93,26 @@ fn asked(call: &ToolCall) -> Result<Asked, Stopped> {
     })
 }
 
-/// What the tool's own schema has against the list: each empty text, and then its length.
+/// What the tool's own schema has against the list: that it is too long, or else each empty text.
 fn unfit(sent: &Value) -> Vec<Value> {
     let list = sent.as_array().map_or(&[][..], Vec::as_slice);
-    let empty = |(at, one): (usize, &Value)| {
-        let names = ["providerKey", "externalKey"].into_iter();
-        let names = names.filter(|name| one[*name].as_str() == Some(""));
-        let issues = names.map(|name| short(json!(["references", at, name])));
-        issues.collect::<Vec<_>>()
-    };
-    let mut issues: Vec<Value> = list.iter().enumerate().flat_map(empty).collect();
     if list.len() > MOST_AT_ONCE {
-        issues.push(json!({
+        return vec![json!({
             "origin": "array",
             "code": "too_big",
             "maximum": MOST_AT_ONCE,
             "inclusive": true,
             "path": ["references"],
             "message": format!("Too big: expected array to have <={MOST_AT_ONCE} items"),
-        }));
+        })];
     }
-    issues
+    let empty = |(at, one): (usize, &Value)| {
+        let names = ["providerKey", "externalKey"].into_iter();
+        let names = names.filter(|name| one[*name].as_str() == Some(""));
+        let issues = names.map(|name| short(json!(["references", at, name])));
+        issues.collect::<Vec<_>>()
+    };
+    list.iter().enumerate().flat_map(empty).collect()
 }
 
 fn short(path: Value) -> Value {
@@ -306,12 +305,15 @@ pub mod tests {
         );
         keys[1] = reference("", "");
         keys[2] = reference("p", &"a".repeat(MOST + 1));
+        // Of a list that is too long nothing else is said.
+        let long = json!({ "references": keys });
+        assert_eq!(issues(long), [r#"too_big ["references"]"#]);
+        keys.pop();
         let all = json!({ "references": keys, "confirmed": false });
         let expected = [
             r#"invalid_value ["confirmed"]"#,
             r#"too_small ["references",1,"providerKey"]"#,
             r#"too_small ["references",1,"externalKey"]"#,
-            r#"too_big ["references"]"#,
         ];
         assert_eq!(issues(all), expected);
         keys.truncate(1);
