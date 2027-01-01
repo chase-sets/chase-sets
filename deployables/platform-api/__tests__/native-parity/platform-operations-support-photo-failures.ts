@@ -1,7 +1,6 @@
 import type { Bench } from "./bench";
 import { id } from "./callers";
 
-
 import { draw, type Part } from "./picture-forms";
 import { align, crowd, dies, gaps, leaves } from "./platform-operations-feedback";
 import { order } from "./platform-operations-support-opening";
@@ -145,10 +144,9 @@ export async function untaken(bench: Bench) {
 async function caseOf({ databases }: Bench, one: string) {
   const { rows } = await databases
     .on("native", context)
-    .query<{ found: string }>(
-      "SELECT substring(stream_id FROM 'sup_[0-9A-Za-z]+') AS found FROM event_store_events WHERE stream_id LIKE $1",
-      [`%${one}%`],
-    );
+    .query<{
+      found: string;
+    }>("SELECT substring(stream_id FROM 'sup_[0-9A-Za-z]+') AS found FROM event_store_events WHERE stream_id LIKE $1", [`%${one}%`]);
   return rows[0]!.found;
 }
 
@@ -235,11 +233,15 @@ export async function everything(bench: Bench) {
   const files = pictures.made().filter(({ key }) => !apart.some((one) => key.includes(one)));
   const before = asideKey("");
   const isAside = (key: string) => key.startsWith(before);
-  const [aside, own] = [files.filter(({ key }) => isAside(key)), files.filter(({ key }) => !isAside(key))].map(
-    (some) => some.map(({ key, about }) => `${key.replace(before, "")} | ${about}`).sort(),
+  const [aside, own] = [files.filter(({ key }) => isAside(key)), files.filter(({ key }) => !isAside(key))].map((some) =>
+    some.map(({ key, about }) => `${key.replace(before, "")} | ${about}`).sort(),
   );
-  compare.note("the files", own!.length > 40 && own!.length === aside!.length ? null : `${aside!.length} are ${own!.length}`);
-  for (const [n, file] of aside!.entries()) compare.note(`file ${n}`, file === own![n] ? null : `${file} is ${own![n]}`);
+  compare.note(
+    "the files",
+    own!.length > 40 && own!.length === aside!.length ? null : `${aside!.length} are ${own!.length}`,
+  );
+  for (const [n, file] of aside!.entries())
+    compare.note(`file ${n}`, file === own![n] ? null : `${file} is ${own![n]}`);
   const logs = hosts.logs();
   compare.note("the logs", logs.includes("HTTP request completed.") ? null : "tell of no request");
   for (const secret of [...fixture.secrets, fileName, "Holloway"])

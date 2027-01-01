@@ -151,9 +151,8 @@ export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] 
 let drawing: ReturnType<typeof openPlatformSupportEvidenceCanonicalizer> | undefined;
 /** Draws evidence as in production. It is opened once somebody sends a picture, which takes a while. */
 const canonicalizer = {
-  canonicalize: async (
-    input: Parameters<Awaited<NonNullable<typeof drawing>>["canonicalize"]>[0],
-  ) => (await (drawing ??= openPlatformSupportEvidenceCanonicalizer(true))).canonicalize(input),
+  canonicalize: async (input: Parameters<Awaited<NonNullable<typeof drawing>>["canonicalize"]>[0]) =>
+    (await (drawing ??= openPlatformSupportEvidenceCanonicalizer(true))).canonicalize(input),
 };
 
 /**

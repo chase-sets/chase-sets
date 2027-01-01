@@ -313,9 +313,9 @@ export async function kept(bench: Bench) {
 
     const { rows } = await bench.databases
       .on("native", context)
-      .query<{ version: string }>("SELECT max(stream_version)::text AS version FROM event_store_events WHERE stream_id = $1", [
-        streamOf(one),
-      ]);
+      .query<{
+        version: string;
+      }>("SELECT max(stream_version)::text AS version FROM event_store_events WHERE stream_id = $1", [streamOf(one)]);
     await tell(bench, one, [closed()], Number(rows[0]!.version));
     await sees(bench, of("a photo of a case that is over"), one, photos.slice(0, 1), "stranger");
     const late = add(bench, one, [photo(await draw("small"))]);
@@ -435,9 +435,7 @@ export async function intakeRefusals(bench: Bench) {
   ] as const)
     for (const [name, status, code, parts, of] of some) {
       const title = `first photos ${name}`;
-      await storing(bench, title, events, () =>
-        refused(bench, title, status, code, take(bench, wish(), parts, of)),
-      );
+      await storing(bench, title, events, () => refused(bench, title, status, code, take(bench, wish(), parts, of)));
     }
   const [noAttempt, noPhotos] = ["invalid-participant-attempt", "attachment_reference_unknown"];
   const [noText, notValid] = ["invalid-participant-text", "validation_failed"];
@@ -488,7 +486,12 @@ export async function beforeCase(bench: Bench) {
     const there = doors[1 - n]!;
     const of = (name: string) => `${name}, ${here}`;
     const [orderId, name] = [await order(bench), upload()];
-    const wish: Wish = { key: attempt(), orderId, flowType: "product-damaged", ...(n && { lines: ["line_b", "line_a"] }) };
+    const wish: Wish = {
+      key: attempt(),
+      orderId,
+      flowType: "product-damaged",
+      ...(n && { lines: ["line_b", "line_a"] }),
+    };
     const parts = [photo(await draw("turned", { name: fileName })), photo(await draw("small"))];
     const ask = take(bench, wish, parts, { name });
     const { native } = await storing(bench, of("first photos"), steps(2), () =>
