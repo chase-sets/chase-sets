@@ -831,8 +831,9 @@ export const nativeApiStagingExcept = [
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
   "POST /api/inventory/checkout-reservations/batch",
-  "payments:writes",
-  "settlement:writes",
+  // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
+  "POST /api/settlement/payouts",
+  "POST /api/settlement/payouts/preview",
 ];
 
 // Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
