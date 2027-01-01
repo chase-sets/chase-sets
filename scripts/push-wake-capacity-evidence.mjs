@@ -382,6 +382,9 @@ export function buildPushWakeCapacityEvidence(input) {
     allowance: stagingAllowance,
   });
 
+  // apiPoolDemand and workerPoolDemand, here and for DOKS staging below, are the maximum of one query pool summed
+  // over the processes counted. A process keeps such a pool for each database URL (context-pools.ts), so they are
+  // a ceiling of clients per database at the pooler, not a total, and no budget here adds them up.
   const productionApiPoolDemand =
     input.defaults.apiDatabasePoolMax * input.defaults.apiComponentCount * input.defaults.productionApiInstances;
   const productionWorkerPoolDemand =
