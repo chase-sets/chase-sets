@@ -12,6 +12,7 @@ import {
   type DiscoverySearchRetrievalOptions,
 } from "../../features/search/api/runtime";
 import { readCardSets } from "../../features/search/read-model/card-sets";
+import { answerUnfilteredCountsFromStore } from "../../features/search/read-model/search-facet-store";
 
 export type DiscoveryItemsServices = Readonly<{
   market: DiscoveryMarketServices;
@@ -26,7 +27,15 @@ export function createDiscoveryItemRuntime(
   searchRetrieval: DiscoverySearchRetrievalOptions,
 ): DiscoveryItemsServices {
   const market = createDiscoveryMarketRuntime(deps);
-  const search = createDiscoveryItemSearchRuntime(deps, searchRetrieval);
+  const search = createDiscoveryItemSearchRuntime(deps, {
+    ...searchRetrieval,
+    // The counts of a search nobody filtered outlive the process: see search-facet-store.ts.
+    facetCache:
+      searchRetrieval.facetCache &&
+      answerUnfilteredCountsFromStore(searchRetrieval.facetCache, deps.db, {
+        onFailure: (error) => searchRetrieval.recordSearchRetrievalFailure?.({ error }),
+      }),
+  });
   const detail = createDiscoveryItemDetailRuntime(deps, {
     semanticSimilarItemsEnabled: Boolean(searchRetrieval.provider),
   });

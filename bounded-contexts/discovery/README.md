@@ -131,6 +131,35 @@ and `20261226_discovery_search_facet_token_statistics`, and run the schema boots
 the serving table and then analyzes it. With only the first row deleted the indexes come back without statistics, until
 `ANALYZE discovery_search_items` runs.
 
+## Search Filter Counts
+
+The filter and category counts of a search are shared between the requests of one API process for a minute, and an
+older count is still answered for ten minutes while one request's replacement is counted
+(`features/search/read-model/search-facet-cache.ts`). The items, the total and the page of an answer are always read
+anew.
+
+A search with no words, no filter and no price order counts every active item, which takes longer than a page waits
+for its answer on a full catalog. Its counts are therefore also kept in the one-row table
+`discovery_search_unfiltered_counts` (`features/search/read-model/search-facet-store.ts`). When a process would make
+such a request wait for a count, after a start or when its own count is over ten minutes old, it answers from the row
+if that count began under 24 hours ago, and counts once behind the answer. So the first answer after a start can show
+counts up to a day old; the next count replaces them in the process. After every count of that search the process
+writes the row, unless the stored count began less than a minute before this one or after it. Filtered searches never
+read or write the row.
+
+The row is keyed by `UNFILTERED_COUNTING_RULE`. A test pins the statements that count an unfiltered search: a change
+to them, or to the shape of the counts, takes a new rule name, so counts from the old statements are not read. Rows of
+earlier rules stay and are ignored. The native search route counts in its own process and does not read the row.
+
+Nothing replays the row and no projection owns it. The table is unlogged, so a restored or failed-over database starts
+without it, and a Search Index rebuild leaves it alone: the next count replaces it within a minute, as it replaces the
+counts each process holds. Without a readable row a search counts before it answers, as it did before the table
+existed. To drop stored counts at once, `DELETE FROM discovery_search_unfiltered_counts`.
+
+Reading or writing the row never fails a search. A failed read, a failed write, and a count that failed behind an
+answer from the row are each logged as `Discovery search retrieval failed.`, with the error class and SQLSTATE
+category. That record without a failed search request points here.
+
 ## Search Index Rebuild
 
 Projection Operations invokes the Search Index rebuild through Discovery's projection-group reset adapter. Discovery
