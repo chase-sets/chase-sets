@@ -30756,7 +30756,7 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     for sent in 3..=4 {
         let (status, _, html) = pilot.send(post(MONEY, "banker", &unconfirmed, false)).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
-        assert!(text(&html).contains("Go back and check before you send it again."), "{html}");
+        assert!(text(&html).contains("Check your payouts before you ask for another, or contact support."), "{html}");
         assert!(!html.contains(r#"name="attempt""#) && !html.contains("That didn’t work"), "{html}");
         let writes: Vec<_> = money_writes(&pilot).into_iter().filter(|(p, ..)| p == "/api/settlement/payouts").collect();
         assert_eq!(writes.len(), sent);

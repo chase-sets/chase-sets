@@ -3073,6 +3073,7 @@
     "checking_note": "Reload this page in a moment to see what changed.",
     "failed_action": "That didn’t work",
     "failed_note": "Nothing changed. Try again in a moment.",
+    "unconfirmed": "We couldn’t confirm your payout request, but it may have gone through. A new payout can take a few minutes to show. Check your payouts before you ask for another, or contact support.",
     "no_request": "Your role on this account doesn’t include requesting payouts.",
     "no_check": "Your role on this account doesn’t include checking payouts.",
     "request": {
