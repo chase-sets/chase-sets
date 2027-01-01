@@ -25,6 +25,7 @@ import {
   type Fact,
   type Quote,
 } from "./payments-funding";
+import { byBank, debited, debitOf, isCounted, refusedBy, underWay } from "./payments-funding-bank";
 import { arrives, operationOf, refundAt } from "./payments-funding-refunds";
 import { add, delivery, on, paymentsHears, then, type Row } from "./payments-webhook";
 import { stripeOf } from "./settlement-stripe";
@@ -90,12 +91,13 @@ async function hears(
 }
 
 /** It counts against its account's limit from when it was asked for. */
-const reserves = (bench: Bench, n: number) =>
+const reserves = (bench: Bench, n: number, change: Row = {}) =>
   add(bench, "payments_wallet_funding_creation_reservations", {
     funding_id: fundingOf(n),
     account_id: accounts.owner,
     requested_amount: "20.00",
     created_at: then,
+    ...change,
   });
 /** Its page, by which it is found under its name at Stripe. */
 const page = (bench: Bench, n: number) =>
@@ -200,6 +202,81 @@ export async function course(bench: Bench) {
     if (hasPage) await page(bench, n);
     const report = told(n, quote, "succeeded", change);
     await hears(bench, `money ${what}`, report, outcome, says(n, quote));
+  }
+}
+
+/** Every report of a debit. One that failed is closed at Stripe once that is on record. */
+export async function debits(bench: Bench) {
+  await ready(bench);
+  const quote = await debitOf(bench);
+  let n = 7_600;
+  const byHand = { payment_method_category: "bank-account" };
+  const standings: Readonly<Record<string, (n: number) => readonly Fact[]>> = {
+    "that was asked for": (n) => [quoted(n, quote, byBank), claimed()],
+    "that waits": (n) => debited(n, quote),
+    "that is under way": (n) => [...debited(n, quote), underWay()],
+    "that was paid": (n) => [...debited(n, quote), paid()],
+    "that was refused": (n) => [...debited(n, quote), refusedBy("insufficient-funds")],
+    "that was cancelled": (n) => [...debited(n, quote), refusedBy("debit-refused"), cancelled()],
+    "that was given up": (n) => [quoted(n, quote, byBank), claimed(), refusedBy("never_created")],
+  };
+  /** Stripe has it as the report says, and cancels it when it is asked to. */
+  const has =
+    (n: number, status: Status, change: Row, ends: Reply = { body: atStripe(n, quote, "canceled") }) =>
+    (path: string): Reply =>
+      path.endsWith("/cancel") ? ends : says(n, quote, { intent: { ...atStripe(n, quote, status, change) } })(path);
+  const why = (code: string) => ({
+    last_payment_error: { code, message: "2 Market St", type: "invalid_request_error" },
+  });
+  for (const [standing, events] of Object.entries(standings))
+    for (const status of Object.keys(reports) as Status[]) {
+      n += 1;
+      await records(bench, n, events(n));
+      await reserves(bench, n, { ...byHand, released: standing === "that was given up" });
+      const change = status === "requires_payment_method" ? why("insufficient_funds") : {};
+      const name = `a debit ${standing}, ${status}`;
+      const report = told(n, quote, status, change);
+      await hears(bench, name, report, "taken", has(n, status, change));
+      await hears(bench, `${name}, again`, report, "inbox-conflict", has(n, status, change));
+      await hears(bench, `${name}, told anew`, told(n, quote, status, change), "taken", has(n, status, change));
+    }
+
+  const unpaid = "requires_payment_method";
+  const broke = why("insufficient_funds");
+  for (const [what, code] of [
+    ["a closed account", "account_closed"],
+    ["an account that cannot be used", "bank_account_unusable"],
+    ["no account", "no_account"],
+    ["anything else", "debit_not_authorized"],
+  ] as const) {
+    n += 1;
+    await records(bench, n, debited(n, quote));
+    await reserves(bench, n, byHand);
+    await hears(
+      bench,
+      `a debit that failed for ${what}`,
+      told(n, quote, unpaid, why(code)),
+      "taken",
+      has(n, unpaid, why(code)),
+    );
+  }
+  // Until Stripe has cancelled it, it may still be paid.
+  for (const [what, ends, counted, now = unpaid, then] of [
+    ["a failure of Stripe's", { status: 500 }, true],
+    ["a refusal", { status: 400, body: { error: { type: "invalid_request_error", message: "2 Market St" } } }, true],
+    ["no answer", { ends: "unsaid" }, true],
+    ["one that is tried again", { status: 500 }, true, unpaid, "processing"],
+    ["one that is under way by then", { status: 500 }, true, "processing"],
+    ["one that is paid by then", { status: 500 }, true, "succeeded"],
+    ["one that is canceled by then", { status: 500 }, false, "canceled"],
+  ] as const satisfies readonly (readonly [string, Reply, boolean, Status?, Status?])[]) {
+    n += 1;
+    await records(bench, n, debited(n, quote));
+    await reserves(bench, n, byHand);
+    const name = `a debit that failed, and ${what}`;
+    const answer = then ? { body: atStripe(n, quote, then) } : ends;
+    await hears(bench, name, told(n, quote, unpaid, broke), "taken", has(n, now, now === unpaid ? broke : {}, answer));
+    await isCounted(bench, name, n, counted);
   }
 }
 
