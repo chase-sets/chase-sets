@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { proposeProviderScopeMapping } from "../../provider-scope-mapping/api/route";
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingProjectionHandlers } from "../../provider-scope-mapping/read-model/projection";
+import { linkTcgplayerCardProducts } from "../../source-observations/api/extension-tcgplayer-card-products";
 import { operatorSessionPublicRoutes } from "../api/route";
 import { operatorOrigins } from "../domain/extension/protocol";
 import { sealedPartHeader } from "../domain/extension/sealed-products/answer-contract";
@@ -226,5 +227,123 @@ describeDb("a set's TCGplayer card request", () => {
 
     expect(await ask(cards(zoro, alt))).toMatchObject({ recorded: 0, unchanged: 2, exclusions: [] });
     expect(await linked()).toEqual(links);
+  });
+
+  it("gives every finish of a Pokemon card its key and leaves a card that has one as it is", async () => {
+    const pool = db();
+    const { services, store } = await composeSealedProducts(pool);
+    for (const [itemId, name, number, variantKey] of [
+      ["itm_fearow", "Fearow \u03b4", "18", "standard"],
+      ["itm_fearow_reverse", "Fearow \u03b4", "18", "reverse-holo"],
+      ["itm_mew", "Mew", "7", "holofoil"],
+      ["itm_ralts", "Ralts", "60", "standard"],
+      ["itm_gulpin", "Gulpin", "46", "reverse-holo"],
+      ["itm_natu", "Natu", "22", "standard"],
+      ["itm_natu_reverse", "Natu", "22", "reverse-holo"],
+      ["itm_xatu", "Xatu", "23", "standard"],
+    ] as const) {
+      await services.items.commandHandler({
+        streamId: `catalog.item-${itemId}`,
+        command: {
+          type: "CreateCatalogItem",
+          itemId: itemId as never,
+          title: { defaultLocale: "en", values: { en: name } } as never,
+        },
+        context: testContext,
+      });
+      await pool.query("INSERT INTO catalog_items (catalog_item_id, title, status) VALUES ($1, $2, 'active')", [
+        itemId,
+        name,
+      ]);
+      await pool.query(
+        `INSERT INTO catalog_merge_candidates (candidate_id, scope_record_id, identity_fingerprint, status,
+          identity_json, proposed_catalog_item_facts_json, promotion_intent, applied_catalog_item_id)
+         VALUES ($1, 'scope-pokemon', $1, 'promoted', $2, $3, 'create-catalog-item', $4)`,
+        [
+          `cand_${itemId}`,
+          JSON.stringify({ productForm: "single", languageCode: "en", collectorNumber: number, variantKey }),
+          JSON.stringify({ name }),
+          itemId,
+        ],
+      );
+    }
+    // Linked on its stream, which the read model has not reached yet.
+    await services.items.commandHandler({
+      streamId: "catalog.item-itm_ralts",
+      command: { type: "LinkExternalCatalogItemReference", providerKey: "tcgplayer", externalKey: "product:9" },
+      context: testContext,
+    });
+    // So are these two, on an Item of no set here. One of them was taken back.
+    for (const command of [
+      {
+        type: "CreateCatalogItem" as const,
+        itemId: "itm_outside" as never,
+        title: { defaultLocale: "en", values: { en: "Natu" } } as never,
+      },
+      { type: "LinkExternalCatalogItemReference" as const, providerKey: "tcgplayer", externalKey: "product:5" },
+      { type: "LinkExternalCatalogItemReference" as const, providerKey: "tcgplayer", externalKey: "product:6" },
+      { type: "UnlinkExternalCatalogItemReference" as const, providerKey: "tcgplayer", externalKey: "product:6" },
+    ])
+      await services.items.commandHandler({ streamId: "catalog.item-itm_outside", command, context: testContext });
+    // The ordinary finish of this card still waits for its review.
+    await pool.query(
+      `INSERT INTO catalog_merge_candidates (candidate_id, scope_record_id, identity_fingerprint, status,
+        identity_json, proposed_catalog_item_facts_json, promotion_intent)
+       VALUES ('cand_gulpin', 'scope-pokemon', 'cand_gulpin', 'ready', $1, '{"name":"Gulpin"}', 'create-catalog-item')`,
+      [JSON.stringify({ productForm: "single", languageCode: "en", collectorNumber: "46", variantKey: "standard" })],
+    );
+    await pool.query(
+      "INSERT INTO catalog_items (catalog_item_id, title, status) VALUES ('itm_elsewhere', 'Mew', 'active')",
+    );
+    // Another printing's shared key already names this product, on an Item outside the scope.
+    await pool.query(
+      `INSERT INTO catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:2:reverse-holofoil', 'itm_elsewhere')`,
+    );
+    const answer = await linkTcgplayerCardProducts({
+      post: {
+        contractVersion: 1,
+        kind: "card-products",
+        observedAt,
+        productLineId: 3,
+        setId: 1,
+        setName: "EX Dragon Frontiers",
+        products: [
+          { productId: 1, productName: "Fearow (Delta Species)", number: "018/101" },
+          { productId: 2, productName: "Mew", number: "007/101" },
+          { productId: 3, productName: "Ralts", number: "060/101" },
+          { productId: 4, productName: "Gulpin", number: "046/101" },
+          { productId: 5, productName: "Natu", number: "022/101" },
+          { productId: 6, productName: "Xatu", number: "023/101" },
+        ],
+      },
+      unitKey: "tcgplayer:pokemon:single-card:source-observation-import",
+      scopeRecordId: "scope-pokemon",
+      context: testContext,
+      db: pool,
+      eventStore: store,
+    });
+    expect(answer).toMatchObject({
+      recorded: 4,
+      unchanged: 0,
+      exclusions: [
+        { productId: 2, code: "marketplace-product-on-another-item" },
+        { productId: 5, code: "marketplace-product-on-another-item" },
+        { productId: 3, code: "catalog-item-refused" },
+      ],
+    });
+    const { rows } = await pool.query(
+      `SELECT stream_id, payload->>'externalKey' AS key FROM event_store_events
+        WHERE event_type = 'catalog.catalog-item.external-catalog-item-reference-linked' ORDER BY global_position`,
+    );
+    expect(rows).toEqual([
+      { stream_id: "catalog.item-itm_ralts", key: "product:9" },
+      { stream_id: "catalog.item-itm_outside", key: "product:5" },
+      { stream_id: "catalog.item-itm_outside", key: "product:6" },
+      { stream_id: "catalog.item-itm_fearow", key: "product:1" },
+      { stream_id: "catalog.item-itm_fearow_reverse", key: "product:1:reverse-holofoil" },
+      { stream_id: "catalog.item-itm_gulpin", key: "product:4:reverse-holofoil" },
+      { stream_id: "catalog.item-itm_xatu", key: "product:6" },
+    ]);
   });
 });

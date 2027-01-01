@@ -79,7 +79,7 @@ fn the_rules_are_the_incumbent_text() {
             CARDS,
             "const cardProductGames",
             "\n);\n",
-            0x30c6_3440_d7b1_594c,
+            0x0b54_7011_3a97_b193,
         ),
         (
             TCGPLAYER,
