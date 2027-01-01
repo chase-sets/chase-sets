@@ -7,6 +7,7 @@ import {
   type PublicPolicyVersion,
 } from "@chase-sets/public-docs/policy-corpus";
 import { canonicalClaimIds, type CanonicalClaimId } from "./canonical-claims";
+import { policyMarkupErrors } from "./policy-markup";
 
 export { publicPolicyHrefsByKey, publicPolicyKeys, publicPolicyPublicationStatuses };
 export type { PublicPolicyKey, PublicPolicyPublicationStatus, PublicPolicyVersion };
@@ -100,7 +101,14 @@ export type PublicPolicyArtifact<
 > = Readonly<{
   metadata: PublicPolicyPublicationMetadata<Key>;
   title: string;
+  /** Operative too in a `numbered-clauses` document: its opening words, before section 1. */
   description: string;
+  /**
+   * The description and every `draftText` are written in policy-markup.ts's markup, and readers see the sections and
+   * clauses numbered by their place. The text's cross-references ("section 10") depend on those numbers, so the order
+   * of the sections is part of the text. Without it a section is one plain paragraph.
+   */
+  textFormat?: "numbered-clauses";
   sections: readonly PublicPolicySection<SubjectId>[];
 }>;
 
@@ -119,7 +127,7 @@ export type PublicPolicyPublicationReadiness = Readonly<{
   errors: readonly string[];
 }>;
 
-const artifactFields = ["metadata", "title", "description", "sections"] as const;
+const artifactFields = ["metadata", "title", "description", "textFormat", "sections"] as const;
 const metadataFields = [
   "policyKey",
   "version",
@@ -177,6 +185,13 @@ export function validatePublicPolicyArtifactStructure(artifact: PublicPolicyArti
   if (typeof raw.description !== "string" || raw.description.trim().length === 0) {
     errors.push(`${label} artifact requires a non-empty description.`);
   }
+  if (raw.textFormat !== undefined && raw.textFormat !== "numbered-clauses") {
+    errors.push(`${label} artifact text format must be 'numbered-clauses' when present.`);
+  }
+  const numbered = raw.textFormat === "numbered-clauses";
+  if (numbered && typeof raw.description === "string") {
+    errors.push(...policyMarkupErrors(raw.description).map((error) => `${label} description ${error}.`));
+  }
 
   if (metadata === undefined) {
     errors.push(`${label} artifact metadata must be an object.`);
@@ -221,8 +236,11 @@ export function validatePublicPolicyArtifactStructure(artifact: PublicPolicyArti
   } else {
     const seenIds = new Set<string>();
     const approved = metadata !== undefined && metadata.publicationStatus !== "counsel-review-required";
+    if (approved && typeof raw.description === "string" && operativePlaceholderPattern.test(raw.description)) {
+      errors.push(`${label} description contains an operative placeholder.`);
+    }
     for (const section of raw.sections as readonly unknown[]) {
-      validateSection(errors, label, section, seenIds, approved);
+      validateSection(errors, label, section, seenIds, approved, numbered);
     }
   }
 
@@ -241,7 +259,14 @@ export function validatePublicPolicyArtifactStructure(artifact: PublicPolicyArti
   return errors;
 }
 
-function validateSection(errors: string[], label: string, section: unknown, seenIds: Set<string>, approved: boolean) {
+function validateSection(
+  errors: string[],
+  label: string,
+  section: unknown,
+  seenIds: Set<string>,
+  approved: boolean,
+  numbered: boolean,
+) {
   if (!isPlainObject(section)) {
     errors.push(`${label} artifact sections must be objects.`);
     return;
@@ -263,8 +288,11 @@ function validateSection(errors: string[], label: string, section: unknown, seen
   }
   if (typeof raw.draftText !== "string") {
     errors.push(`${sectionLabel} draft text must be a string.`);
-  } else if (approved && operativePlaceholderPattern.test(raw.draftText)) {
-    errors.push(`${sectionLabel} contains an operative placeholder.`);
+  } else {
+    if (approved && operativePlaceholderPattern.test(raw.draftText)) {
+      errors.push(`${sectionLabel} contains an operative placeholder.`);
+    }
+    if (numbered) errors.push(...policyMarkupErrors(raw.draftText).map((error) => `${sectionLabel} ${error}.`));
   }
   if (
     typeof raw.reviewStatus !== "string" ||
