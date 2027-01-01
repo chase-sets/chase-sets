@@ -174,10 +174,12 @@ describe("which matches accept themselves", () => {
 
   it("accepts a shared code when the provider's own id names our set", async () => {
     const original = { ...observation("Base", "BS"), externalId: "bs1" };
-    expect(await statusOf([["Base Set", "bs1"]], [original, observation("Base Set Shadowless", "BS")])).toContainEqual([
-      "Base",
-      "auto-accepted",
-    ]);
+    expect(
+      await statusOf(
+        [["Base Set", "bs1"]],
+        [original, { ...observation("Base Set Shadowless", "BS"), changed: false }],
+      ),
+    ).toContainEqual(["Base", "auto-accepted"]);
   });
 
   it("only proposes a set whose name lacks a word of ours", async () => {
