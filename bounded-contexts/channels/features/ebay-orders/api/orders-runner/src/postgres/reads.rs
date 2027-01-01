@@ -1,6 +1,6 @@
 //! Reading what each seller sold on eBay and telling Inventory of it
 //! (`read-model/store.ts`).
-use super::{CLAIMED, OPENED, Pass, RECORDED, column, date, maybe_time, open, time};
+use super::{CLAIMED, OPENED, Pass, RECORDED, added, column, date, maybe_time, open, time};
 use crate::{
     orders::{
         self, INVENTORY_REFUSED, Kind, Line, Link, POLL, Plan, Progress, State, Stored, Trouble,
@@ -315,31 +315,34 @@ async fn fail(
     .await
 }
 
-/// Applies what eBay reported. Only lines that sold managed stock are kept, with what their
-/// whole order came to (`saveEbayOrders`).
+/// Applies what eBay reported. Only lines that sold managed stock, or a card that was added from
+/// its listing, are kept, with what their whole order came to (`saveEbayOrders`).
 async fn save(handler: &Handler<'_>, job: &Job, orders: &[Read]) -> Result<(), Stop> {
     hold(handler, job).await?;
-    let managed = links(handler, &job.connection).await?;
-    let observed = orders.iter().flat_map(|read| &read.lines);
-    // A line listed twice keeps its first place and what was said last.
+    // A line listed twice, as by both its order's dates, keeps its first place and what was said
+    // last.
     let mut places = HashMap::new();
-    let mut lines: Vec<&Line> = Vec::new();
-    for line in observed.filter(|line| managed.contains_key(&line.listing)) {
+    let mut lines: Vec<Line> = Vec::new();
+    for line in orders.iter().flat_map(|read| &read.lines) {
         let place = *places
             .entry((&line.order, &line.item))
             .or_insert(lines.len());
         match lines.get_mut(place) {
-            Some(known) => *known = line,
-            None => lines.push(line),
+            Some(known) => *known = line.clone(),
+            None => lines.push(line.clone()),
         }
     }
+    added::name(handler, job, &mut lines).await?;
+    let counted = added::counted(handler, job, &lines).await?;
+    let managed = links(handler, &job.connection, &counted).await?;
+    lines.retain(|line| managed.contains_key(&line.listing));
     if lines.is_empty() {
         return Ok(());
     }
     let kept: HashSet<&str> = lines.iter().map(|line| line.order.as_str()).collect();
     let stored = stored(handler, &job.connection, &kept).await?;
     let mut changed = Vec::new();
-    for line in lines {
+    for line in &lines {
         let known = stored.get(&(line.order.clone(), line.item.clone()));
         let given_up = known.is_some_and(|(_, given_up)| *given_up);
         let known = known.map(|(known, _)| known);
@@ -390,20 +393,31 @@ async fn save(handler: &Handler<'_>, job: &Job, orders: &[Read]) -> Result<(), S
     Ok(())
 }
 
-/// The seller's managed listings, each with its variations.
+/// The seller's listings with stock here, each with its variations. Once a listing is managed, a
+/// line without a SKU goes by what the seller confirmed then, so the link of an added card comes
+/// last. Its sales count since it was added where `counted` says when that was.
 async fn links(
     handler: &Handler<'_>,
     connection: &str,
+    counted: &HashMap<String, i64>,
 ) -> Result<HashMap<String, Vec<Link>>, Error> {
     let mut managed: HashMap<_, Vec<_>> = HashMap::new();
     for row in &handler.rows(LINKS, &[&connection]).await? {
-        let link = Link {
+        let mut link = Link {
             listing: column(row, 0)?,
             variation: column(row, 1)?,
             counted_from: time(row, 2)?,
             sales_from: time(row, 3)?,
         };
-        managed.entry(link.listing.clone()).or_default().push(link);
+        let others = managed.entry(link.listing.clone()).or_default();
+        if link.variation == added::ADDED {
+            if let Some(since) = counted.get(&link.listing) {
+                link.sales_from = *since;
+            }
+            others.push(link);
+        } else {
+            others.insert(0, link);
+        }
     }
     Ok(managed)
 }

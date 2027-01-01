@@ -88,7 +88,8 @@ Marketplace's. The parity spec grants exactly these:
   incumbent throws the first one, and its pass is not.
 - An error is a fixed code.
 - An export that Inventory refuses to check is named with `check-refused`. Its marker keeps
-  the reason, as it does with the incumbent.
+  the reason, as it does with the incumbent. A large one whose rows are not all staged yet is
+  named with `check-unfinished`, and the next pass goes on with it.
 - A change that is sent again is refused when the listing's last event has a member its
   contract does not name.
 - A host with a commit wake context is told of the listing events of the second and third

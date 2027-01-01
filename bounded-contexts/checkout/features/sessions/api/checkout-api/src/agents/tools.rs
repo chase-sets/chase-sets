@@ -175,7 +175,7 @@ impl AgentCart {
     }
 }
 
-fn told(words: &str) -> Stopped {
+pub(super) fn told(words: &str) -> Stopped {
     Stopped::Told(words.to_owned())
 }
 
@@ -326,6 +326,7 @@ mod tests {
             is_operators: false,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }

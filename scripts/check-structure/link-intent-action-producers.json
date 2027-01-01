@@ -836,11 +836,11 @@
     "classification": "web-only-campaign",
     "reason": "Public Presence-owned waitlist, referral and UTM campaign links remain web-only.",
     "messageTypes": ["\"public-presence.waitlist-nurture.wave-admitted\""],
-    "sourceDigest": "06be84d008137d99deb95f075e1611ee1c13ab557b7e9d30c9e03c3adb93f132",
+    "sourceDigest": "7308d2a346804470161be45508ef0c8855aad5f48c30d0ff96f9255181dec331",
     "fields": [
       {
         "field": "detailsLink",
-        "expression": "input.missingCohortFields.length > 0\n          ? trackedPublicUrl(`/welcome?signup=${encodeURIComponent(input.signupId)}`, step, \"complete_wave_profile\")\n          : trackedMarketplaceUrl(\"/account/sell-list\", step, \"first_listing_walkthrough\")"
+        "expression": "input.missingCohortFields.length > 0\n          ? trackedPublicUrls(input.publicOrigin)(\n              `/welcome?signup=${encodeURIComponent(input.signupId)}`,\n              step,\n              \"complete_wave_profile\",\n            )\n          : trackedMarketplaceUrl(\"/account/sell-list\", step, \"first_listing_walkthrough\")"
       },
       {
         "field": "preferencesLink",
@@ -848,7 +848,11 @@
       },
       {
         "field": "referralLink",
-        "expression": "trackedReferralLink(input.signupId, step)"
+        "expression": "trackedReferralLink(input.publicOrigin, input.signupId, step)"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "waitlistUnsubscribeLink(input)"
       }
     ]
   },
@@ -857,11 +861,15 @@
     "classification": "web-only-campaign",
     "reason": "Public Presence-owned waitlist, referral and UTM campaign links remain web-only.",
     "messageTypes": ["\"public-presence.waitlist-signup.admitted\""],
-    "sourceDigest": "2433c253f09ff0146ffe9ef0c5ca53d03f68fd6d2055a1b18b0b1ad292836a9e",
+    "sourceDigest": "a6474d87c75c3b84af36e643decca26a3aedc98a75ce3a6cf33e01772b587338",
     "fields": [
       {
-        "field": "registrationPath",
-        "expression": "\"/register\""
+        "field": "detailsLink",
+        "expression": "`${MARKETPLACE_ORIGIN}/register`"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "waitlistUnsubscribeLink(input)"
       }
     ]
   },
@@ -870,7 +878,7 @@
     "classification": "web-only-campaign",
     "reason": "Public Presence-owned waitlist, referral and UTM campaign links remain web-only.",
     "messageTypes": ["`public-presence.waitlist-nurture.${step}` as const"],
-    "sourceDigest": "ba235efeac9bada760506280c0734e0bba597ca23cac45c20b1b641a4f1e361e",
+    "sourceDigest": "f4c46b67457003ce33aa77fbca07a7e1736782a4f36107de5d23c30f4a493e9f",
     "fields": [
       {
         "field": "foundersTermsLink",
@@ -885,12 +893,20 @@
         "expression": "referralLink"
       },
       {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
+      },
+      {
         "field": "detailsLink",
         "expression": "trackedPublicUrl(\"/sales-fees\", step, \"sales_fees\")"
       },
       {
         "field": "referralLink",
         "expression": "referralLink"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
       },
       {
         "field": "detailsLink",
@@ -901,12 +917,20 @@
         "expression": "referralLink"
       },
       {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
+      },
+      {
         "field": "detailsLink",
         "expression": "welcomeLink"
       },
       {
         "field": "referralLink",
         "expression": "referralLink"
+      },
+      {
+        "field": "unsubscribeLink",
+        "expression": "unsubscribeLink"
       }
     ]
   },

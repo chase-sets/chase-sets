@@ -294,6 +294,30 @@ describe("Discovery category host configuration", () => {
     ).toThrow("refused");
   });
 
+  it("gives the host the public site's origin only with the group that links to it", () => {
+    const waitlist = { ...urls, "public-presence": url("cs_production_public", "chase_sets_production_public") };
+    const env = (groups: Readonly<Record<string, string>>, inherited: Readonly<Record<string, string>>) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(
+          Object.keys(groups).length > 0
+            ? { ...waitlist, identity: url("cs_production_identity", "chase_sets_production_identity") }
+            : urls,
+          false,
+          Object.keys(groups) as never,
+        ),
+        inherited,
+        undefined,
+        undefined,
+        undefined,
+        groups,
+      ).CHASE_SETS_PUBLIC_ORIGIN;
+    const origin = { CHASE_SETS_PUBLIC_ORIGIN: "https://staging.chasesets.com" };
+    expect(env({ "waitlist-email": "/tmp/x/mail.sock" }, origin)).toBe("https://staging.chasesets.com");
+    expect(env({ "waitlist-email": "/tmp/x/mail.sock" }, {})).toBeUndefined();
+    expect(env({}, origin)).toBeUndefined();
+  });
+
   it("binds the picker dispatcher to the picker group the Discovery manifest declares", async () => {
     const manifest = JSON.parse(
       readFileSync(new URL("../../../bounded-contexts/discovery/context.json", import.meta.url), "utf8"),

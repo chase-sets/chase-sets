@@ -9,6 +9,7 @@ mod acceptance;
 mod accepting;
 mod admission;
 mod agent_grants;
+pub mod agents;
 mod attempts;
 mod changes;
 mod choosing;

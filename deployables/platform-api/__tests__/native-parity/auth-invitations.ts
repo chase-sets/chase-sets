@@ -40,11 +40,11 @@ type How = Readonly<{
   /** What became of it there. */
   then?: readonly Said[];
 }>;
-type Invitation = Readonly<{ invitationId: string; token: string }>;
+export type Invitation = Readonly<{ invitationId: string; token: string }>;
 
 let invitations = 300;
 /** An invitation both contexts know of, and what lets its owner accept it. */
-async function invite({ databases }: Bench, { row, begun, then = [] }: How = {}): Promise<Invitation> {
+export async function invite({ databases }: Bench, { row, begun, then = [] }: How = {}): Promise<Invitation> {
   const n = (invitations += 1);
   const invitationId = id("ivt", n);
   const token = `invite_${randomBytes(18).toString("hex")}`;
@@ -75,7 +75,7 @@ async function invite({ databases }: Bench, { row, begun, then = [] }: How = {})
   return { invitationId, token };
 }
 
-const looking = (bench: Bench, body: unknown, by?: CallerName) => post(bench, look, body, by);
+export const looking = (bench: Bench, body: unknown, by?: CallerName) => post(bench, look, body, by);
 const asking = (
   bench: Bench,
   { invitationId }: Pick<Invitation, "invitationId">,
@@ -195,7 +195,7 @@ const intent = "projection_name = 'auth-invitation-acceptance-link-notification-
 const issuing = "identity.invitation.acceptance-token-issued";
 
 /** What was sent for an invitation, one after the other, on one side. */
-async function sent({ databases }: Bench, side: Side, { invitationId }: Pick<Invitation, "invitationId">) {
+export async function sent({ databases }: Bench, side: Side, { invitationId }: Pick<Invitation, "invitationId">) {
   const { rows } = await databases.on(side, "auth").query<{ link: string }>(
     `SELECT message_json::jsonb->'templateData'->>'invitationLink' AS link FROM notification_outbox
       WHERE ${intent} AND message_json::text LIKE '%' || $1 || '%' ORDER BY outbox_id`,
