@@ -675,6 +675,8 @@ pnpm run smoke:platform -- https://chasesets.com https://admin.chasesets.com
 
 If public marketplace is enabled, set `SMOKE_REQUIRE_MARKETPLACE=true`, set the topology to `public-marketplace`, include `https://marketplace.chasesets.com`, and run the approved money-path smoke. Verify projection readiness against the restored event-store head; rebuild only derived read models using [Projection Operations](./projection-operations.md). Never replay provider side effects, outboxes, idempotency ledgers, or other non-derived state.
 
+After a restore to a time before 2027-01-01 08:30 UTC, also follow [Item Shipping Measures](#item-shipping-measures) before you reopen.
+
 For a drill, roll forward to the originally captured Helm revision with the same command and repeat every probe; this creates a new Helm revision that restores the original release content. For a real incident, remain on the recovered revision until a reviewed revert or fix-forward passes Platform Deploy. Restore the pre-incident lock values only after the incident owner accepts the recovered database/compute evidence and one of these two states is read from production:
 
 1. The `production` marker names the served commit: the tag in `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` equals `git rev-parse refs/remotes/origin/production`. The emergency Helm rollback in section 4 produces this state, because its target is the marker commit.
@@ -683,6 +685,27 @@ For a drill, roll forward to the originally captured Helm revision with the same
 Do not unlock in any other state. A served release whose verification did not finish, or a served commit that is neither the marker nor an eligible release ahead of it, is repaired under the lock first, by making Helm match the marker.
 
 Delete local Secret snapshots and kubeconfig files when evidence capture is complete. Retain only support-safe histories, image digests, workflow URLs, probe results, recovery timestamps, cluster IDs/names, and JSON records.
+
+#### Item Shipping Measures
+
+Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC. A database restored to an earlier time can lack some of these rows. Postage finds no measures for those items, but projection readiness still passes, because the restored checkpoint is already past the events that hold the measures. No release adds the rows by itself.
+
+Once the workloads run on the restored database, count the items that lack their row. This reads only the Catalog database:
+
+```sql
+SELECT count(*)
+FROM (SELECT DISTINCT catalog_item_id FROM catalog_resolved_product_measures) AS measured
+WHERE NOT EXISTS (
+  SELECT FROM catalog_item_product_measures AS item
+  WHERE item.catalog_item_id = measured.catalog_item_id
+);
+```
+
+1. If the count is 0, nothing is missing.
+2. If it is higher, rebuild the projection group `catalog-product-measures-projection` of context `catalog`, and no other. Request it in Projection Operations, or with `POST /api/platform/projections/groups/catalog/catalog-product-measures-projection/rebuild`. Wait until the operation has succeeded, then count again and expect 0. The rebuild keeps the rows that are there and writes every item's row from its stored events. It cannot finish while one of the group's streams is blocked, so resolve that stream first.
+3. If `catalog_item_product_measures` does not exist, the recovery time is before the release that added it. A Helm rollback runs no bootstrap and does not create it. The Platform Deploy of the recovery pull request in section 3 does; count again after it.
+
+Every item that had measures in production on 2027-01-01 also had them in its events, so the rebuild is enough there. On staging, if the count is still above 0 after the rebuild, run the scenario seed again: it resolves the measures of its items anew.
 
 ### Rehearsed Evidence (#4054)
 
