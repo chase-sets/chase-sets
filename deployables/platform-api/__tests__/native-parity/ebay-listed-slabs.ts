@@ -321,7 +321,8 @@ export async function listingPhotos(bench: Bench) {
   const isWhole = first?.total === cardsAdded + 2 && first.cards.length === 25;
   compare.note("the first page", isWhole ? null : `has ${first?.cards.length} of ${first?.total}`);
   const drawn = first?.cards.flatMap(({ draft }) => draft?.photos ?? []).filter(({ url }) => url).length ?? 0;
-  compare.note("the first page", drawn >= 15 ? null : `shows ${drawn} photos`);
+  // The smallest size of five of the seventeen has no address.
+  compare.note("the first page", drawn === 12 ? null : `shows ${drawn} photos`);
   await compare.same("the same at the other host", 200, asks(), { door: "back" });
   for (const [query, status] of [
     ["?page=1", 200],
