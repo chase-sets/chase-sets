@@ -269,4 +269,13 @@ export const catalogCatalogItemSchemaMigrations: readonly BcSchemaMigration[] = 
   ADD COLUMN IF NOT EXISTS last_completed_at timestamptz NULL`,
     ],
   },
+  {
+    migrationId: "20270101_catalog_items_field_values_idx",
+    description: "Find Catalog Items by the value of a field without reading every item.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS catalog_items_field_values_idx
+  ON catalog_items USING gin (field_values jsonb_path_ops)`,
+    ],
+  },
 ];
