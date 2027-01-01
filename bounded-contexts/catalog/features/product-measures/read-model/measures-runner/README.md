@@ -101,4 +101,5 @@ past the stall. Before wiring, census the stored Product Measure facts for
 the stalling shapes above: one such fact stalls the group until a handback.
 
 No group gates on this checkpoint. Catalog's product picker and the seed
-read `catalog_resolved_product_measures` directly.
+read `catalog_item_product_measures` directly, as the package plan of an order
+and of a label do.

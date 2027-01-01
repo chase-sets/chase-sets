@@ -503,6 +503,9 @@ stored it.
    nevertheless is stored in the same transaction.
 11. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
    version there is, and one with another facility or another custody is refused. Without an id it gets a new one.
+   A new one is refused where another already has its custody identifier, at whichever facility, and is told the
+   id of the first that has it. Both hosts take the same lock for an identifier in the transaction that stores
+   the parcel, and ask the stored events, since the pages can be behind.
 
 ## Settings
 
@@ -532,8 +535,8 @@ two, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence `event_store
 ## Database access
 
 The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL_CHANNELS`,
-`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`,
-besides what every context needs. Its login needs `SELECT` in the databases of the others on:
+`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY`, `DATABASE_URL_ORDERING`, `DATABASE_URL_PAYMENTS` and
+`DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs `SELECT` in the databases of the others on:
 
 1. Ordering: `ordering_postage_policy_pages`.
 2. Identity: `event_store_events`.
@@ -541,13 +544,16 @@ besides what every context needs. Its login needs `SELECT` in the databases of t
    `channels_ebay_order_lines`. For where an order ships also `channel_connections`,
    `channel_fulfillment_observations` and `channel_connector_inbound_payloads`, which holds buyers' addresses.
 4. Inventory: `inventory_channel_sku_links` and `inventory_storage_locations`.
-5. Catalog: `catalog_items`, `catalog_resolved_product_measures`, `catalog_dimensions`,
+5. Catalog: `catalog_items`, `catalog_item_product_measures`, `catalog_dimensions`,
    `catalog_dimension_options`, `catalog_external_product_references`,
    `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
    `catalog_reference_record_aliases`.
 6. Settlement: `event_store_events` and `event_store_streams`, for what the seller's wallet has. To hold the price of a label, charge it or return it, it needs
    `INSERT` on both, `UPDATE` on the second, and `USAGE` on the sequence
    `event_store_events_global_position_seq`.
+7. Payments: `platform_policy_documents` and `payments_wallet_funding_creation_reservations`. With Identity's events
+   they say when money the seller added by card can be spent. What has to wait is not offered for a label, and none
+   of it is while either does not answer.
 
 In Fulfillment's it needs `SELECT` on:
 

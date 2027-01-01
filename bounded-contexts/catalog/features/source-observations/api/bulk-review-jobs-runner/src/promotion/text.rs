@@ -18,6 +18,7 @@ const READINESS: &str =
     include_str!("../../../governance/catalog-integration-control-plane-readiness.ts");
 const QUERIES: &str = include_str!("../../../../read-model/queries.ts");
 const ITEMS: &str = include_str!("../../../../../catalog-items/domain/domain.ts");
+const WORDS: &str = include_str!("../../../../ui/localization/locales/en/api-detail-mapping.ts");
 const SHOWN: &str = include_str!("../../../../../catalog-items/read-model/display-identity.ts");
 
 /// A whole file, by its name.
@@ -38,7 +39,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xd273_df37_1ba1_9941
+            0x27a9_0b96_f61b_51e5
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -152,7 +153,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x3fad_73e4_dffe_af40
+            0x44c5_6533_401a_3ec2
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -223,7 +224,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0x2a61_d7e0_9d3d_9b14,
+            0xd5e3_6c6e_2d94_a716,
         ),
         (
             DOMAIN,
@@ -602,6 +603,12 @@ fn the_rules_are_the_incumbent_text() {
             "function normalizeDisplayIdentityResolvedData(",
             "\n}\n",
             0x3637_48e4_2dc6_b455,
+        ),
+        (
+            WORDS,
+            "  \"catalog.features.sourceObservations.api.promotion.itemChanged\":",
+            "\",\n",
+            0x9253_c835_bdfe_ce2b,
         ),
         (
             SHOWN,

@@ -17,6 +17,7 @@ use url::Url;
 
 const SIGNED_OUT: &str = "UCP order reads require a linked marketplace account.";
 const FORBIDDEN: &str = "The linked marketplace account cannot view orders.";
+const UNNAMED: &str = "Order id is required.";
 const NOT_FOUND: &str = "Order not found for the linked marketplace account.";
 
 /// What an agent is told of an address, with the name it has in ours. The street comes after the first.
@@ -67,10 +68,10 @@ impl AgentOrders {
         }
     }
 
-    /// `get_order`. `own` is the origin the caller used.
+    /// `get_order`. `id` is None for a tool that is asked for none. `own` is the origin the caller used.
     pub async fn order(
         &self,
-        id: &str,
+        id: Option<&str>,
         caller: Option<&Caller>,
         own: &str,
     ) -> Result<Value, Failed> {
@@ -80,6 +81,10 @@ impl AgentOrders {
         if !caller.permissions.contains(&"orders.view") {
             return Ok(error(Message::error("authorization_forbidden", FORBIDDEN)));
         }
+        let Some(id) = id else {
+            let unnamed = Message::error("validation_failed", UNNAMED).at("$.id");
+            return Ok(error(unnamed));
+        };
         let own = Url::parse(own).map_err(|_| unread())?;
         for side in [Side::Buyer, Side::Seller] {
             let found = orders::with_lines(&self.db, side, id, &caller.account_id).await?;

@@ -649,11 +649,4 @@ export async function neighbours(bench: Bench) {
     ["/workbench-surfaces/evidence", 401],
   ] as const)
     await compare.same(`relayed: ${path}`, status, at(`/source-observations${path}`, "nobody"), { relayed: true });
-  const post = { method: "POST", body: {} };
-  await compare.same(
-    "relayed: a promotion of what is not there",
-    401,
-    at("/source-observations/nothing/promote", "nobody", post),
-    { relayed: true },
-  );
 }

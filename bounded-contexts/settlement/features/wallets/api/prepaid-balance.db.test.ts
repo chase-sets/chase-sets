@@ -26,6 +26,7 @@ import { buildWalletProjectionHandlers } from "../read-model/projection";
 import { listOpenPrepaidItems } from "../read-model/queries";
 import { createSettlementPrepaidRefundAuthority } from "./prepaid-refund-authority";
 import { createWalletRoutes } from "./route";
+import { noPrepaidSpendWait } from "../tests/prepaid-spend-wait.test-data";
 
 // Exercised against a real Postgres sandbox (TEST_DATABASE_URL), never mocked: the wallet stream's
 // compare-and-set append and the read model's SQL are the things under test.
@@ -64,7 +65,7 @@ describeDb("Prepaid Balance on real Postgres", () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
 
-  const wallets = () => createSettlementServices(pool).wallets;
+  const wallets = () => createSettlementServices(pool, { prepaidSpendWait: noPrepaidSpendWait }).wallets;
 
   const fund = (fundingId: string, requestedAmount: string, accountId = SELLER) =>
     wallets().creditPrepaidFunding(
@@ -1349,7 +1350,7 @@ describeDb("Prepaid Balance on real Postgres", () => {
       expect(await queryLiabilitySnapshot(pool, "usd")).toEqual(liability);
       const wallet = await wallets().getWallet(SELLER);
       expect(wallet.prepaid_balance_amount).toBe("30.00");
-      expect(await wallets().getSpendableBalanceAmount(wallet)).toBe("35.00");
+      expect((await wallets().getWalletSpendable(wallet)).spendableAmount).toBe("35.00");
 
       // A purchase still spends them first, and the read model follows.
       const held = await wallets().placeSpendHold(
@@ -1522,7 +1523,7 @@ describeDb("Prepaid Balance on real Postgres", () => {
       const wallet = await wallets().getWallet(SELLER);
       expect(wallet.prepaid_balance_amount).toBe("0.00");
       expect(Object.keys(wallet).filter((name) => name.includes("prepaid"))).toEqual(["prepaid_balance_amount"]);
-      expect(await wallets().getSpendableBalanceAmount(wallet)).toBe(wallet.available_balance_amount);
+      expect((await wallets().getWalletSpendable(wallet)).spendableAmount).toBe(wallet.available_balance_amount);
       expect((await queryLiabilitySnapshot(pool, "usd")).walletLiabilityAmount).toBe("35.50");
 
       // The one place the three facts are: the table that keeps them until it is turned on.

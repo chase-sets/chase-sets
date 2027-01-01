@@ -62,7 +62,7 @@ describeDb("settlement money maturity query persistence boundary", () => {
       audit: { performedByUserId: "usr_synthetic" as never, forAccountId: accountId },
     };
     const { wallets } = settlementModule.createServices(pool, {});
-    const resolver = createSettlementCheckoutBalanceCreditResolver(pool, undefined);
+    const resolver = createSettlementCheckoutBalanceCreditResolver(pool, undefined, undefined);
     await wallets.postEntry(
       {
         accountId,

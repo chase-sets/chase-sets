@@ -113,10 +113,22 @@ const databasePoolMaxByComponent = {
   "platform-api": "6",
   // Must cover every worker runner group summed by the worker's startup
   // capacity assertion: 1 projection + 1 operations + 1 job + 1 inventory-import
-  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. One more is spare, so
-  // that the job group can take a second slot.
+  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. Production's other
+  // job slots need more (doksProductionWorkerEnvOverrides).
   "platform-worker": "10",
   "platform-bootstrap": "4",
+};
+
+/**
+ * Three job lanes at a time: two that promote cards, and one for an import or another job beside them. With one, a
+ * promotion waited for a whole pass of an import, of seconds to minutes, after each card. Each lane keeps its own lease
+ * and claims, so no lane runs twice and no card is applied twice.
+ */
+const workerJobRunnerSlots = {
+  WORKER_JOB_MAX_CONCURRENT_RUNNERS: "3",
+  SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "2",
+  SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS: "2",
+  SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB: "2",
 };
 
 // An append tells the relay, which wakes the groups that handle it, for the source contexts the wake registry has
@@ -126,19 +138,20 @@ const stagingWakeNotifications = { PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABL
 
 export const doksStagingWorkerEnvOverrides = {
   ...stagingWakeNotifications,
-  // DOKS staging keeps operation/job runners at the compact Helm baseline but
+  ...workerJobRunnerSlots,
+  // DOKS staging keeps operation runners at the compact Helm baseline but
   // widens the projection runner group to 4: a ~1.8M-event backlog
   // across ~28 independent projection groups was draining serially through the
   // single default slot, so the 2 large discovery cascade groups monopolised it
   // pass-after-pass and 26 small groups (auth, identity, checkout, ordering,
   // settlement, ...) made zero progress. Groups are independent (own lease +
   // checkpoint), so concurrent runners are safe by design. Runner budget:
-  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 outbound +
-  // 1 dispatch + 1 scheduled + 3 wake = 13, and one spare as in the baseline.
+  // 4 projection + 1 operations + 3 job + 1 inventory-import + 1 outbound +
+  // 1 dispatch + 1 scheduled + 3 wake = 15.
   // DOKS staging query traffic uses managed transaction pools, so these
   // client-side connections do not add cluster backends; direct relay, waiter, and bootstrap connections remain separately
   // budgeted (see docs/architecture/push-wake-connection-budget.md).
-  DATABASE_POOL_MAX: "14",
+  DATABASE_POOL_MAX: "15",
   WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4",
   WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3",
   WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2",
@@ -681,6 +694,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // host does not start.
 export const nativeApiContexts = {
   catalog: ["marketplace"],
+  // What a promotion from a provider's record decides, and putting a profile version in force.
+  "catalog-promotions": ["catalog"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [
     "ordering",
@@ -696,7 +711,7 @@ export const nativeApiContexts = {
   "commercial-terms": [],
   "customer-feedback": [],
   discovery: [],
-  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "settlement"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
@@ -704,6 +719,8 @@ export const nativeApiContexts = {
     ...["pricing", "ordering", "fulfillment", "inventory"],
     ...["settlement", "marketplace", "customer-feedback", "payments"],
   ],
+  // The grant an operator pairs the browser extension with.
+  "operator-session": ["catalog"],
   ordering: [
     ...["marketplace", "checkout", "commercial-terms", "inventory"],
     ...["fulfillment", "catalog", "payments", "settlement"],
@@ -716,10 +733,37 @@ export const nativeApiContexts = {
     ...["ordering", "payments", "platform-operations", "pricing", "public-presence", "settlement"],
   ],
   "platform-operations": ["identity", "settlement"],
+  // The policies of every context that has some, as operators read and set them.
+  "policy-console": [
+    ...["platform-operations", "payments", "identity", "settlement", "commercial-terms"],
+    ...["marketplace", "pricing", "public-presence", "discovery", "ordering"],
+  ],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
   settlement: ["identity", "payments", "marketplace", "inventory"],
 };
+// Of these, the mounts of the host that are no contexts, with the database they have besides those above.
+export const nativeApiMounts = {
+  "catalog-promotions": [],
+  "operator-session": [],
+  "platform-control": ["control"],
+  "policy-console": [],
+};
+
+// Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
+export const nativeApiReadByChanges = {
+  checkout: ["pricing"],
+};
+
+/** What a host reads that answers these contexts. A single excepted route leaves the others their databases. */
+export function nativeApiReads(contexts, except = []) {
+  const reads = Object.entries(contexts).flatMap(([context, all]) => {
+    const unread = except.includes(`${context}:writes`) ? (nativeApiReadByChanges[context] ?? []) : [];
+    return [...(nativeApiMounts[context] ?? [context]), ...all.filter((name) => !unread.includes(name))];
+  });
+  // Sessions, permissions and rate limits, whichever context answers.
+  return new Set(["auth", "identity", "platform-operations", ...reads]);
+}
 
 // Those a preview's host answers. Signing in and registering are tried there before staging names them.
 export const nativeApiPreviewContexts = {
@@ -750,6 +794,8 @@ export const nativeApiStagingExcept = [
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
+  // What several photos of a listing show, said at once. Tried in previews first.
+  "POST /api/marketplace/account/listings/{id}/photos/views",
   ...manualSyncRoutes,
   // From which places a new connection sells. Tried in previews first.
   "POST /api/channels/connections/{id}/activate",
@@ -801,6 +847,23 @@ const nativeApiContextSettings = {
     "PLATFORM_INTERNAL_AUTH_SECRET",
   ],
   catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
+  // What may run. The host tells one that it is not given as one that nobody set.
+  "catalog-promotions": [
+    "CATALOG_INTEGRATION_ACTIVATION_MODE",
+    "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+    "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+    "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED",
+    "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
+    "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
+    "CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES",
+    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+    "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
+  ],
   // What an order would cost is worked out by Ordering's code, and Marketplace counts by address the offers a
   // confirmed Sell List accepts.
   checkout: [
@@ -826,13 +889,15 @@ const nativeApiContextSettings = {
   // Only its mount `notification-webhooks`, which nothing names yet, reads it.
   notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
+  // Which site a grant is asked from.
+  "operator-session": ["CHASE_SETS_TRUST_FORWARDED_HEADERS"],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
-/** The setting that says where a context's database is, or the platform's own, which `platform-control` has too. */
+/** The setting that says where a context's database is, or the platform's own. */
 const nativeApiDatabase = (context) =>
-  ["control", "platform-control"].includes(context)
+  context === "control"
     ? "PLATFORM_CONTROL_DATABASE_URL"
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
@@ -848,9 +913,7 @@ const nativeApiStagingConnections = 2;
 const nativeApiProductionConnections = 3;
 
 /** The TypeScript API's settings the native host needs too, by name. */
-function nativeApiSettings(contexts, more, connections) {
-  // Sessions, permissions and rate limits, whichever context answers.
-  const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
+function nativeApiSettings(contexts, databases, more, connections) {
   const own = new Set([
     ...Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []),
     ...more,
@@ -901,8 +964,8 @@ function nativeApiResources(contexts) {
 }
 
 /** The same host where it answers contexts itself. */
-function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
-  const componentEnv = nativeApiSettings(contexts, more, connections);
+export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
+  const databases = nativeApiReads(contexts, except);
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -913,9 +976,9 @@ function nativeApiHostOf(contexts, { except = [], more = [], connections } = {})
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
         // Streams stay with the TypeScript API until they are turned on by themselves.
-        ...(componentEnv.includes("PLATFORM_CONTROL_DATABASE_URL") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        ...(databases.has("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
-      componentEnv,
+      componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
   };
 }
@@ -1355,6 +1418,9 @@ const productionAppComponentLimits = {
   "platform-worker": { cpu: "1500m", memory: "1536Mi" },
 };
 
+/** 1 projection + 1 operations + 3 job + 1 inventory-import + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 11. */
+export const doksProductionWorkerEnvOverrides = { ...workerJobRunnerSlots, DATABASE_POOL_MAX: "11" };
+
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
@@ -1384,6 +1450,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
   const productionWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
     env: components["platform-worker"].env,
+    envOverrides: doksProductionWorkerEnvOverrides,
   };
 
   return {

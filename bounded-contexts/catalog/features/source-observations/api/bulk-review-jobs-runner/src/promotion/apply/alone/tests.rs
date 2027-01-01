@@ -1,6 +1,6 @@
 use super::*;
 use crate::promotion::{
-    Entry,
+    By, Entry,
     apply::tests::{facts, item as made_of, picture, world_of},
     item::{self, Item},
     profile::Pinned,
@@ -390,8 +390,14 @@ fn a_card_whose_picture_cannot_be_had_is_not_promoted() {
         "reason": "fetch failed", "diagnosticCode": "asset-processing-failed",
     });
     assert_eq!(told_of.value, value);
-    let (stream, _) = made_of(&failed);
-    assert!(failed.kinds(&stream).is_empty());
+    // Nothing says that its keys lead to an Item either.
+    let mut streams = failed.streams.iter();
+    let is_of = |stream: &str| {
+        [item::STREAM, keys::STREAM]
+            .iter()
+            .any(|of| stream.starts_with(of))
+    };
+    assert!(streams.all(|(stream, history)| !is_of(stream) || history.is_empty()));
 
     let mut world = pictured();
     let told = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
@@ -448,6 +454,40 @@ fn an_item_keeps_its_picture_when_the_next_one_is_refused() {
     named["imageUrls"] = json!([ELSEWHERE]);
     assert_eq!(again(&mut world).status, "reapplied");
     assert_eq!(shown(&world), before);
+}
+
+/// The pictures that the one it asks for is compared with.
+fn compared(world: &mut World, task: &Task) -> Value {
+    let made = Ok(Some(picture("b")));
+    let mut steps = 1..9;
+    let held = steps.find_map(|steps| match run_task(world, task, &[], &made, steps) {
+        Ok(Step::Picture(order, _)) => match *order {
+            Order::Fetch { held, .. } => Some(held),
+            Order::Recut { .. } => None,
+        },
+        _ => None,
+    });
+    // Each key of a card names the plan that was begun.
+    let mut held = held.expect("a picture is asked for");
+    held.dedup();
+    held.into()
+}
+
+#[test]
+fn a_picture_is_known_by_its_item_and_by_a_plan_that_was_begun() {
+    let mut whole = world();
+    whole.streams.get_mut(RECORD).unwrap()[0].payload["normalized"] = facts(CARD);
+    told(run_with(&mut whole, &[], &Ok(Some(picture("a"))), 9));
+    let (stream, _) = made_of(&whole);
+    let mut begun = whole.clone();
+    // The plan of an Item that is whole adds nothing to what the Item has.
+    assert_eq!(compared(&mut whole, &REAPPLY), json!([picture("a")]));
+
+    begun.streams.get_mut(RECORD).unwrap().truncate(1);
+    begun.streams.get_mut(&stream).unwrap().truncate(3);
+    let (_, item) = made_of(&begun);
+    assert_eq!(super::list(&item.told, "productAssetSets").len(), 0);
+    assert_eq!(compared(&mut begun, &PROMOTE), json!([picture("a")]));
 }
 
 #[test]
@@ -719,7 +759,7 @@ fn a_stream_that_moves_ends_the_try_and_the_next_one_does_it() {
         let entry = Entry {
             kind: "catalog.source-observation.deferred".into(),
             payload: json!({ "reviewStatus": "observed" }),
-            corrects: None,
+            by: None,
             at: None,
         };
         Some((RECORD.to_owned(), entry))
@@ -729,6 +769,66 @@ fn a_stream_that_moves_ends_the_try_and_the_next_one_does_it() {
     let ended = run_with(&mut world, &[], &Err("none".into()), 9);
     assert_eq!(ended.unwrap_err().words, MOVED);
     assert_eq!(run(&mut world).status, "promoted");
+    // While its Item is stored, which ends it with nothing written.
+    let mut world = self::world();
+    world.others = vec![note()];
+    assert_eq!(refusal(&mut world), CHANGED_MEANWHILE);
+    let mut streams = world.streams.iter();
+    let own = [item::STREAM, keys::STREAM];
+    assert!(streams.all(|(stream, history)| {
+        history.is_empty() || !own.iter().any(|of| stream.starts_with(of))
+    }));
+    assert_eq!(run(&mut world).status, "promoted");
+}
+
+#[test]
+fn a_revision_an_import_replaced_writes_no_item() {
+    let mut world = world();
+    let before = done(world.observation("o1")).unwrap();
+    let mut since = world.streams[RECORD][0].payload.clone();
+    since["sourceRecordHash"] = "h2".into();
+    recorded(&mut world, since);
+    world.outdated = vec![before; 9];
+    let streams = world.streams.clone();
+    assert_eq!(refusal(&mut world), source::CHANGED_SINCE);
+    assert_eq!(
+        world.streams.keys().collect::<Vec<_>>(),
+        streams.keys().collect::<Vec<_>>()
+    );
+    world.outdated.clear();
+    assert_eq!(run(&mut world).status, "promoted");
+}
+
+#[test]
+fn an_update_writes_what_changes_or_what_somebody_else_said_last() {
+    let mut world = world();
+    run(&mut world);
+    let (stream, _) = made_of(&world);
+    let own = || Some(By::Observation("o1".into()));
+    assert!(world.streams[&stream].iter().all(|entry| entry.by == own()));
+    let bound = |world: &World| -> usize {
+        let streams = world.streams.iter();
+        let of_keys = streams.filter(|(of, _)| of.starts_with(keys::STREAM));
+        of_keys.map(|(_, history)| history.len()).sum()
+    };
+    let (before, keys) = (world.streams[&stream].len(), bound(&world));
+    assert_eq!(reapplied(&mut world, &Choice::Now).status, "reapplied");
+    assert_eq!(
+        (world.streams[&stream].len(), bound(&world)),
+        (before, keys)
+    );
+
+    // Somebody says the same of the rarity, and the observation says it again for itself.
+    let same = json!({ "fieldId": "id-rarity", "value": "Rare" });
+    world.add(&stream, item::FIELD_SET, same.clone());
+    for _ in 0..2 {
+        reapplied(&mut world, &Choice::Now);
+        let history = &world.streams[&stream];
+        assert_eq!(history.len(), before + 2);
+        let last = history.last().unwrap();
+        assert_eq!((&last.payload, &last.by), (&same, &own()));
+    }
+    assert_eq!(bound(&world), keys);
 }
 
 #[test]

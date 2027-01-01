@@ -163,7 +163,7 @@ impl Store for Crowd<'_> {
 impl Host for Crowd<'_> {
     async fn run(&self, i: usize) -> RunReply {
         let (reader, places) = (&self.readers[i], self.admission.places());
-        places.share(reader.name, self.shares[i].as_ref());
+        places.asks(reader.name, self.shares[i].as_ref());
         match self.admission.pass(reader.name, self.pass(reader)).await {
             Admitted::Ran(ran) => RunReply::Ran(ran),
             _ => RunReply::Contended,

@@ -2,7 +2,7 @@
 
 The four routes that make, show and end the grant an operator pairs the browser extension with, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and answer
-until `PLATFORM_API_NATIVE_CONTEXTS` names `operator-session`. No environment does. Both write the same rows under
+until `PLATFORM_API_NATIVE_CONTEXTS` names `operator-session`, as staging and previews do. Both write the same rows under
 the same lock, so requests may be split between them.
 
 | Route | Who | What |
@@ -40,7 +40,9 @@ pages it reads in the operator's own browser, and sends it to the routes that st
    `custody-unavailable`, and so is one whose statement or commit failed. After a failed commit nobody knows
    whether it was stored. A grant that was made then is known to nobody, and the next one replaces it.
 7. In each process, 120 requests a minute, 4 at once, and 6 a minute with one grant. More are 429 `rate-limited`
-   with `Retry-After`.
+   with `Retry-After`. A request without a grant, or with one that nobody has or that was ended, is refused
+   before that and takes none of the 120 or the 4. One left alone for too long is refused only under the lock, because whoever has the lock may
+   be renewing it.
 8. A change has no body. Anything in it is 400 `invalid-request`, and one that does not end in 5 seconds is 408.
 9. `HEAD` is the read without its body. The TypeScript API wants for it what a change wants.
 10. A read does not wait for projections, also when the request names a change. None of them writes these rows.

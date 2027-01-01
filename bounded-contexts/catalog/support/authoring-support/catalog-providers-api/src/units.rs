@@ -24,26 +24,29 @@ const SCRYDEX: &str = "scrydex";
 /// What Scrydex says of the account goes where this stands, and what it says after a check that went
 /// well stands behind it.
 const CHECKED: &str = "scrydex-account-usage-checked";
+/// What it says of a key that is there.
+const CONFIGURED: &str = "scrydex-credentials-configured";
 
 struct Known {
     units: Vec<Value>,
-    /// A key that Scrydex does not know, and one it does not let in.
+    /// A key that Scrydex does not know, one it does not let in, and none at all.
     refused: Vec<Value>,
+    /// What its transport says without a key.
+    without_a_key: Value,
 }
 
 static KNOWN: LazyLock<Known> = LazyLock::new(|| {
     let lines = include_str!("readiness/units.ndjson").lines();
     let lines = lines.map(|line| serde_json::from_str(line).expect("a test writes them"));
     let mut units: Vec<Value> = lines.collect();
-    let refused = units
-        .pop()
-        .and_then(|mut last| match last["refused"].take() {
-            Value::Array(refused) => Some(refused),
-            _ => None,
-        });
+    let mut last = units.pop().expect("the last line tells of keys");
+    let Value::Array(refused) = last["refused"].take() else {
+        panic!("the last line tells of refused keys");
+    };
     Known {
         units,
-        refused: refused.expect("the last line tells of refused keys"),
+        refused,
+        without_a_key: last["withoutAKey"].take(),
     }
 });
 
@@ -311,6 +314,7 @@ fn of_scrydex(known: &Value, usage: &Usage) -> Value {
         match one["code"].as_str() {
             Some(CHECKED) => diagnostics.extend(usage.diagnostics()),
             Some("scrydex-account-usage-stale-window") => {}
+            Some(CONFIGURED) if usage.has_no_key() => diagnostics.push(KNOWN.without_a_key.clone()),
             _ => diagnostics.push(one.clone()),
         }
     }
@@ -363,4 +367,4 @@ pub fn as_node_writes(value: &mut Value) {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

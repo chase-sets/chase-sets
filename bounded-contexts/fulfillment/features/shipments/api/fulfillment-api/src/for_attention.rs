@@ -75,6 +75,7 @@ impl Work {
         let labels = Labels {
             db: &self.db,
             settlement: &self.settlement,
+            waits: None,
             context: &context,
             commits: &Commits::default(),
             mode,

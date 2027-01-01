@@ -3,13 +3,8 @@ import { Hono } from "hono";
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
 import { redactCatalogIntegrationProviderData } from "../governance/catalog-integration-data-governance";
 import type { SourceObservationReadServices, SourceObservationReviewServices } from "../runtime";
-import {
-  CatalogIntegrationRolloutControlError,
-  rolloutControlErrorResponse,
-} from "../governance/catalog-integration-rollout-controls";
 import { requireCatalogIntegrationControlPlanePermission } from "../admin/admin-control-plane-rbac";
 import { knownPictureUrl } from "../providers/picture-hosts";
-import { parsePromoteAsDraft } from "./route-helpers";
 import { sourceObservationEvidenceFor } from "../admin/source-observation-evidence-read";
 import type { CatalogPrimaryWorkbenchSourceObservationEvidenceRouteData } from "../admin/primary-workbench-admin-contracts";
 import type { SourceObservationListItem } from "../../ui/contracts";
@@ -112,32 +107,6 @@ export function sourceObservationReadReviewRoutes(services: SourceObservationRea
         labels,
       }),
     } satisfies CatalogPrimaryWorkbenchSourceObservationEvidenceRouteData);
-  });
-
-  app.post("/:id/promote", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "source-observation-review");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    // The single-row promotion carries the same explicit, fail-closed draft
-    // choice as the bulk path: only a literal boolean true counts.
-    const body = (await c.req.json().catch(() => ({}))) as { promoteAsDraft?: unknown };
-    let result;
-    try {
-      result = await services.promoteObservation({
-        observationId: c.req.param("id"),
-        context: c.get("context"),
-        promoteAsDraft: parsePromoteAsDraft(body.promoteAsDraft),
-      });
-    } catch (error) {
-      if (error instanceof CatalogIntegrationRolloutControlError) {
-        return c.json(rolloutControlErrorResponse(error), 403);
-      }
-      throw error;
-    }
-
-    return c.json(result);
   });
 
   app.post("/:id/reject", async (c) => {

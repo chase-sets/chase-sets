@@ -109,14 +109,20 @@ export async function readChannelItemSets(
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "code" });
 
+// Both reads below take a Product from its item's one row of measures, which lists the item's products with their
+// selected options. A product the row does not list is not a Product of the item, so an emptied row reads as none.
+
 /** Labels from the Product itself. Blank text means the item has no such detail, as with sealed products. */
 async function readByProduct(db: PgQueryable, products: readonly PickProduct[]) {
   const { rows } = await db.query<PickVariantRow & { language: string }>(
     `SELECT requested.*,item.image_urls->>0 AS "imageUrl",coalesce(choice.label,'') AS condition,
        coalesce(btrim(variant.value),'') AS printing,item.language_code AS language,NULL::text AS "evidenceVersion"
      FROM jsonb_to_recordset($1::jsonb) AS requested("providerKey" text, sku text, "catalogItemId" text, "productId" text)
-     JOIN catalog_resolved_product_measures product ON product.product_id=requested."productId"
-       AND product.catalog_item_id=requested."catalogItemId"
+     JOIN catalog_item_product_measures kept ON kept.catalog_item_id=requested."catalogItemId"
+       AND kept.products->requested."productId" IS NOT NULL
+     CROSS JOIN LATERAL (
+       SELECT kept.catalog_item_id,kept.products->requested."productId"->1 AS selected_options
+     ) product
      JOIN catalog_items item ON item.catalog_item_id=product.catalog_item_id
      LEFT JOIN LATERAL (
        SELECT string_agg(opt.label,' ' ORDER BY selection.position) AS label
@@ -145,9 +151,11 @@ async function readBySku(db: PgQueryable, products: readonly PickProduct[]) {
      FROM jsonb_to_recordset($1::jsonb) AS requested("providerKey" text, sku text, "catalogItemId" text, "productId" text)
      JOIN catalog_external_product_references ref ON ref.provider_key=requested."providerKey"
        AND ref.external_key='sku:' || requested.sku AND ref.catalog_item_id=requested."catalogItemId"
-     JOIN catalog_resolved_product_measures product ON product.product_id=requested."productId"
-       AND product.catalog_item_id=ref.catalog_item_id
-       AND product.selected_options @> ref.selected_options AND ref.selected_options @> product.selected_options
+     JOIN catalog_item_product_measures kept ON kept.catalog_item_id=ref.catalog_item_id
+       AND kept.products->requested."productId" IS NOT NULL
+     JOIN LATERAL (
+       SELECT kept.catalog_item_id,kept.products->requested."productId"->1 AS selected_options
+     ) product ON product.selected_options @> ref.selected_options AND ref.selected_options @> product.selected_options
      JOIN catalog_items item ON item.catalog_item_id=product.catalog_item_id
      CROSS JOIN LATERAL jsonb_array_elements(product.selected_options) AS selection
      JOIN catalog_dimensions dim ON dim.dimension_id=selection->>'dimensionId'

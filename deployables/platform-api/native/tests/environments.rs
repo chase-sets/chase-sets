@@ -10,6 +10,8 @@ const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/val
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
 const PRODUCTION: &str =
     include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
+/// What the chart gives every environment that says nothing else.
+const CHART: &str = include_str!("../../../../infrastructure/helm/platform/values.yaml");
 
 /// The changes staging makes natively. Another one goes here, or stays with the TypeScript API there: by its own
 /// name or by its context's in `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs`.
@@ -25,6 +27,7 @@ const CHANGES: &[&str] = &[
     "DELETE /api/catalog/items/{id}/fields/{fieldId}",
     "DELETE /api/catalog/items/{id}/gtins/{gtin}",
     "DELETE /api/catalog/items/{id}/image-fallback",
+    "DELETE /api/catalog/operator-session",
     "DELETE /api/catalog/product-contents/containers/{id}",
     "DELETE /api/identity/accounts/{id}/badges/{badgeKey}",
     "DELETE /api/identity/users/{id}/auth-methods/{authMethod}",
@@ -32,6 +35,7 @@ const CHANGES: &[&str] = &[
     "DELETE /api/marketplace/account/listings/{id}/photos/{photoId}",
     "DELETE /api/marketplace/account/order-capacity",
     "DELETE /api/public-presence/admin/promo-bar-messages/{messageId}",
+    "DELETE /api/public/catalog/operator-session/grant",
     "PATCH /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
     "PATCH /api/inventory/storage-locations/{id}",
     "PATCH /api/marketplace/account/offers/submitted/{id}/price",
@@ -89,7 +93,9 @@ const CHANGES: &[&str] = &[
     "POST /api/catalog/items/{id}/archive",
     "POST /api/catalog/items/{id}/blueprint",
     "POST /api/catalog/items/{id}/categories/{categoryId}",
+    "POST /api/catalog/items/{id}/detach-promotion-target-references",
     "POST /api/catalog/items/{id}/publish",
+    "POST /api/catalog/operator-session/grant",
     "POST /api/catalog/product-measure-profiles",
     "POST /api/catalog/product-measure-profiles/preview",
     "POST /api/catalog/product-measure-profiles/{id}/archive",
@@ -120,6 +126,8 @@ const CHANGES: &[&str] = &[
     "POST /api/catalog/source-observations/admin/merge-candidates/{candidateId}/split",
     "POST /api/catalog/source-observations/admin/merge-candidates/{candidateId}/update",
     "POST /api/catalog/source-observations/bulk-defer/jobs",
+    "POST /api/catalog/source-observations/bulk-promote/jobs",
+    "POST /api/catalog/source-observations/bulk-promote/preview",
     "POST /api/catalog/source-observations/bulk-reject",
     "POST /api/catalog/source-observations/bulk-reject/jobs",
     "POST /api/catalog/source-observations/catalog-sync-scope/state",
@@ -128,10 +136,12 @@ const CHANGES: &[&str] = &[
     "POST /api/catalog/source-observations/integration-jobs/{jobId}/retry",
     "POST /api/catalog/source-observations/merge-candidate-bulk-jobs",
     "POST /api/catalog/source-observations/merge-candidate-bulk-jobs/{jobId}/cancel",
+    "POST /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/activate",
     "POST /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/clone",
     "POST /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/deprecate",
     "POST /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/retire",
     "POST /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/rollback",
+    "POST /api/catalog/source-observations/reapply",
     "POST /api/catalog/source-observations/reapply/impact",
     "POST /api/catalog/source-observations/reapply/preview",
     "POST /api/catalog/source-observations/{id}/reject",
@@ -289,6 +299,7 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/account/purchases/checkout",
     "POST /api/marketplace/account/purchases/checkout/preview",
     "POST /api/marketplace/account/purchases/{id}/cancel",
+    "POST /api/marketplace/account/purchases/{id}/cleanup-authority",
     "POST /api/marketplace/account/recommendations/apply",
     "POST /api/marketplace/account/recommendations/dismiss",
     "POST /api/marketplace/account/recommendations/refresh",
@@ -415,6 +426,7 @@ const CHANGES: &[&str] = &[
     "POST /api/notifications/center/read-all",
     "POST /api/notifications/center/{deliveryId}/read",
     "POST /api/notifications/preferences/{key}",
+    "POST /api/platform/policy-console/{policyKey}/revisions",
     "POST /api/platform/projections/groups/{contextName}/rebuild",
     "POST /api/platform/projections/groups/{contextName}/{projectionName}/rebuild",
     "POST /api/platform/projections/operations/{operationId}/cancel",
@@ -463,7 +475,7 @@ const CHANGES: &[&str] = &[
     "PUT /api/commercial-terms/checkout-processing-fee/{id}",
     "PUT /api/commercial-terms/schedules/{id}",
     "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
-    "PUT /api/identity/accounts/{path}",
+    "PUT /api/identity/accounts/{id}",
     "PUT /api/identity/memberships/{id}/role",
     "PUT /api/identity/preferences",
     "PUT /api/identity/users/{id}",
@@ -665,6 +677,26 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
+/// What decides whether the Catalog's promotions run, and with it who answers them.
+fn is_control(name: &str) -> bool {
+    name.starts_with("CATALOG_INTEGRATION_")
+}
+
+/// A setting as the environment or the chart writes it for the TypeScript API and the worker, which is the same.
+fn charted(values: &str, name: &str) -> Option<String> {
+    let given = || {
+        let entry = format!("- name: \"{name}\"\n        value: \"");
+        let mut said = CHART
+            .split(&entry)
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next());
+        let value = said.next()?;
+        assert!(said.all(|other| other == value), "{name} differs");
+        Some(value.to_owned())
+    };
+    setting(values, name).or_else(given)
+}
+
 /// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
 fn configured(values: &str) -> Config {
     let var = |name: &str| match name {
@@ -674,11 +706,12 @@ fn configured(values: &str) -> Config {
         // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        _ if is_control(name) => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
-        let is_one = known.any(|setting| setting.name == name);
+        let is_one = known.any(|setting| setting.name == name) && !is_control(name);
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
