@@ -22,6 +22,7 @@ use chase_sets_projection_runner::{
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, time::Duration};
 
+pub mod counts;
 mod paid;
 pub mod planned;
 mod requests;

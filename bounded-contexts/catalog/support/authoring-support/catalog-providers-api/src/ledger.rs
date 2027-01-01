@@ -9,9 +9,10 @@ use catalog_control_plane_readiness::{
 use catalog_scope_sync_count_quote::{
     COUNT_LEDGER_APPEND_SQL, COUNT_LEDGER_LOCK_SQL, CountAccountSlot, CountLedgerAppend,
     CountLedgerEventStamp, CountLedgerLock, CountLedgerOperationError, CountLedgerTransaction,
-    CountLedgerWriteError, USAGE_AUTHORITY_SQL, USAGE_AUTHORITY_UPSERT_SQL, USAGE_HISTORY_SQL,
-    UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow, UsageAuthorityWrite,
-    UsageHistoryQuery, UsageHistoryRow, UsageLedgerTransaction,
+    CountLedgerWriteError, NewCountQuote, USAGE_AUTHORITY_SQL, USAGE_AUTHORITY_UPSERT_SQL,
+    USAGE_HISTORY_SQL, UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow,
+    UsageAuthorityWrite, UsageHistoryQuery, UsageHistoryRow, UsageLedgerTransaction,
+    write_count_quote,
 };
 use chase_sets_api_mounts::Failed;
 use chase_sets_catalog_api::dates;
@@ -36,16 +37,38 @@ pub async fn keep(
     let kept = retain_scrydex_usage_observation(slot, check, || Books::open(db)).await;
     kept.map_err(|error| match error {
         ScrydexUsageLedgerError::Refused => Failed("a check of Scrydex may not be kept".into()),
-        ScrydexUsageLedgerError::Open(error)
-        | ScrydexUsageLedgerError::Ledger(
-            CountLedgerWriteError::Commit(error)
-            | CountLedgerWriteError::Rollback { error, .. }
-            | CountLedgerWriteError::Operation(CountLedgerOperationError::Storage(error)),
-        ) => error.into(),
-        ScrydexUsageLedgerError::Ledger(CountLedgerWriteError::Operation(_)) => {
+        ScrydexUsageLedgerError::Open(error) => error.into(),
+        ScrydexUsageLedgerError::Ledger(error) => unkept(error),
+    })
+}
+
+fn unkept(error: CountLedgerWriteError<DbError>) -> Failed {
+    match error {
+        CountLedgerWriteError::Commit(error)
+        | CountLedgerWriteError::Rollback { error, .. }
+        | CountLedgerWriteError::Operation(CountLedgerOperationError::Storage(error)) => {
+            error.into()
+        }
+        CountLedgerWriteError::Operation(_) => {
             Failed("what is kept of Scrydex's account could not be read".into())
         }
-    })
+    }
+}
+
+/// Keeps a quote of counts. An error may leave it kept, where the answer to the commit was lost.
+pub async fn quoted(
+    db: &Pool,
+    slot: &CountAccountSlot,
+    quote: NewCountQuote<'_>,
+) -> Result<(), Failed> {
+    let kept = write_count_quote(Books::open(db).await?, slot, quote).await;
+    kept.map_err(unkept)
+}
+
+/// A new name for what is kept.
+pub async fn new_id(session: &mut Session) -> Result<String, DbError> {
+    let rows = session.query("SELECT gen_random_uuid()::text", &[]).await?;
+    column(rows.first().ok_or(DbError::Column)?, 0)
 }
 
 /// One open transaction.
@@ -59,12 +82,8 @@ impl Books {
     async fn open(db: &Pool) -> Result<Self, DbError> {
         let mut session = db.session().await?;
         session.begin().await?;
-        let rows = session.query("SELECT gen_random_uuid()::text", &[]).await?;
-        let event_id = column(rows.first().ok_or(DbError::Column)?, 0)?;
-        Ok(Self {
-            session,
-            event_id: Some(event_id),
-        })
+        let event_id = Some(new_id(&mut session).await?);
+        Ok(Self { session, event_id })
     }
 }
 

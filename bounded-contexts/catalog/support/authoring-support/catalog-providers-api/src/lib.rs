@@ -4,6 +4,7 @@
 mod batch;
 mod batches;
 mod confirm;
+mod counts;
 mod daily;
 #[cfg(test)]
 mod incumbent_tests;

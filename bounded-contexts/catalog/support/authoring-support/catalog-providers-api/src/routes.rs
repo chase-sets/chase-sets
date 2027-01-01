@@ -1,7 +1,7 @@
 //! The routes themselves: who may call each, and the handler behind it.
 
 use crate::{
-    CATALOG, NAME, batches, confirm, ledger, overview, queue,
+    CATALOG, NAME, batches, confirm, counts, ledger, overview, queue,
     scrydex::Scrydex,
     units,
     usage::Account,
@@ -10,6 +10,7 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Refusals,
     Relayed, Rule, Setting, Waits,
+    sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_catalog_api::{
     PROJECTIONS, SEND_WINDOW, dates,
@@ -25,13 +26,15 @@ use std::sync::Arc;
 const READINESS: &str = "/api/catalog/source-observations/integration-control-plane/readiness";
 const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
 const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
+const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
+const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 const KEY: &str = "SCRYDEX_API_KEY";
 const TEAM: &str = "SCRYDEX_TEAM_ID";
 /// A plain HTTP address on this machine that is asked instead of Scrydex, for a test.
 const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
-const OWN: [&str; 4] = [KEY, TEAM, STAND_IN, SEND_WINDOW];
+const OWN: [&str; 5] = [KEY, TEAM, STAND_IN, SEND_WINDOW, TRUSTS_PROXY.name];
 
 /// Each may be missing, which has a meaning of its own.
 const SETTINGS: [Setting; EVIDENCE_SETTINGS.len() + OWN.len()] = {
@@ -88,6 +91,8 @@ pub static CONTEXT: Context = Context {
             of_an_operator(SOURCE_OPTIONS, Waits::All),
             rule(Method::POST, PREVIEW, "catalog.manage", Waits::None),
             rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
+            rule(Method::POST, QUOTE, "catalog.manage", Waits::None),
+            of_an_operator(QUOTED, Waits::All),
         ],
         relayed: &[
             // The Catalog's other context answers it.
@@ -112,6 +117,7 @@ pub struct Asking {
     /// When the settings were read.
     since: String,
     pub account: Arc<Account>,
+    sites: Sites,
 }
 
 impl Asking {
@@ -135,6 +141,7 @@ impl Asking {
             account: Arc::new(Account::new(scrydex, slot, catalog.clone())),
             catalog,
             environment,
+            sites: Sites::of(hosted),
         })
     }
 
@@ -144,6 +151,36 @@ impl Asking {
         units::check(&versions)?;
         let usage = self.account.usage().await?;
         units::told(&versions, &self.controls, &usage, (&self.since, &now()?))
+    }
+
+    /// What is asked of the counts of sets, by an administrator of the platform and from its own pages.
+    async fn counts(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        if !counts::is_admitted(&rule.method, &call, acting.as_ref(), self.sites) {
+            return Ok(counts::unkept(counts::forbidden()));
+        }
+        let caller = call.signed_in()?.clone();
+        let answer = if rule.path == QUOTED {
+            counts::quoted(self, &caller, call.params.get("quoteId"), &call.query).await
+        } else {
+            match any(call.body).await {
+                Ok(sent) => counts::quote(self, &caller, &sent.unwrap_or_default()).await,
+                Err(stop) => Err(stop),
+            }
+        };
+        told(answer).map(counts::unkept)
+    }
+}
+
+/// The answer to a request, whatever it came to.
+fn told(answer: Result<Answer, Stop>) -> Result<Answer, Failed> {
+    match answer {
+        Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
+        Err(Stop::Failed(failed)) => Err(failed),
     }
 }
 
@@ -173,6 +210,9 @@ impl Answers for Routes {
                 }
                 return Ok(Answer::relayed());
             };
+            if [QUOTE, QUOTED].contains(&rule.path) {
+                return asking.counts(rule, call, acting).await;
+            }
             match (rule.path, &call.caller) {
                 (READINESS, _) => asking.readiness().await.map(Answer::ok),
                 (OVERVIEW, Some(caller)) => overview::told(asking, caller, &call.query).await,
@@ -195,10 +235,7 @@ impl Answers for Routes {
                         }
                         Err(stop) => Err(stop),
                     };
-                    match answer {
-                        Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
-                        Err(Stop::Failed(failed)) => Err(failed),
-                    }
+                    told(answer)
                 }
                 _ => Err(Failed("no handler for this route".into())),
             }
