@@ -13,7 +13,7 @@ mod batch_changes;
 mod batch_prepare;
 mod batches;
 mod changes;
-mod collation;
+pub mod collation;
 mod commands;
 mod consent;
 mod documents;

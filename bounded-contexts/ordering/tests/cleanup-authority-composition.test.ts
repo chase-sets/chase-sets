@@ -93,7 +93,7 @@ describe("cleanup-authority-inventory-host-capability", () => {
   it("censuses both generic marketplace seed hosts and requires an explicit not-mounted capability", () => {
     const genericSeedHosts = [
       "deployables/marketplace-seed-testing/index.ts",
-      "deployables/marketplace-seed-testing/tests/representative-catalog.test.ts",
+      "deployables/marketplace-seed-testing/tests/representative-catalog.db.test.ts",
     ] as const;
 
     for (const relativePath of genericSeedHosts) {
