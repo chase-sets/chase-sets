@@ -32,6 +32,7 @@ import { stockEvents } from "./inventory-receipts";
 import { arrive, cardId, streamOf, unlogged as ofCards } from "./inventory-recovered";
 import { contextOf, event, stock, stockUp } from "./inventory-stock";
 import { card, cards, item, product, raw, type Row } from "./inventory-words";
+import { slowly } from "./slow-commits";
 import { context as by } from "./user-history";
 
 type Headers = Readonly<Record<string, string>>;
@@ -948,6 +949,35 @@ export async function heldUp(bench: Bench) {
   expected(bench, "more of it, again", await same(bench.compare, "more of it, again", 200, more), null);
   await held.align(bench, context);
   await kept(bench, "who was not first", 6, 2);
+}
+
+/** A change whose COMMIT takes longer than a host waits for it. It is stored, and nobody is told that it was refused. */
+export async function unanswered(bench: Bench) {
+  await arrive(bench);
+  const { compare, databases } = bench;
+  const tell = async (name: string, ask: Ask, words: string | null, door: Door = "front") =>
+    expected(bench, name, await same(compare, name, 200, ask, { door }), words);
+
+  const found = asks(bench, identify, about(identify, 10));
+  await slowly(bench, context, "inventory.recovered-item.identified.v1", () =>
+    tell("a card without an answer", found, `${internal} ${unknown}`),
+  );
+  const moved = asks(bench, adjust, of(stock.receipted, 1));
+  await slowly(bench, context, "inventory.item.adjusted", () => tell("a change without an answer", moved, internal));
+  const after = await count(bench);
+  for (const wanted of [inProgress, unknown]) {
+    for (const door of doors) await tell(`a card without an answer, again, ${door}`, found, wanted, door);
+    for (const side of sides)
+      await databases
+        .control()
+        .query(`UPDATE ${keysOf(side)} SET updated_at = updated_at - interval '2 minutes' WHERE status = 'pending'`);
+  }
+  // Inventory itself knows what it made under this key.
+  for (const door of doors) await tell(`a change without an answer, again, ${door}`, moved, null, door);
+  is(bench, "the events of both, again", await count(bench), after);
+  await held.align(bench, context);
+  // Who meets a call that is under way is turned away before anything is kept.
+  await kept(bench, "what had no answer", 6, 1);
 }
 
 /** Both sides have stored the same, in every column. */

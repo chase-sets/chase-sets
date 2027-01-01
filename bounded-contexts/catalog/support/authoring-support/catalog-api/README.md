@@ -215,8 +215,8 @@ Thirteen more in `agents/upkeep.rs` change what a shipped item measures and what
 refresh and let it go on, propose and review which set of a provider is which, and stop or repeat work on many sets or
 merge candidates. A mapping is refused by its code, as its route names it.
 
-Five tools stay with the TypeScript API: what takes a promotion's keys from an item, and what asks a provider or plans its
-work, which are a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
+The tool that takes references from an item belongs to [the routes of promotions](../catalog-promotions-api/README.md).
+Four stay with the TypeScript API, which ask a provider or plan its work: a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
 
 ## Database access
 

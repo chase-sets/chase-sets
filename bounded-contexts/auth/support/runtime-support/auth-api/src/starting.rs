@@ -334,7 +334,7 @@ impl Changes<'_> {
             };
             let version = history.len() as i64;
             match self.begin(id, (&guard, version), started).await {
-                Err(Ended::Conflict(_)) if tries < TRIES => tries += 1,
+                Err(Ended::Conflict(_) | Ended::Unconfirmed(_)) if tries < TRIES => tries += 1,
                 done => return done,
             }
         }

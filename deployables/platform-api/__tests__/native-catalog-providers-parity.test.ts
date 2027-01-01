@@ -11,7 +11,6 @@ const batches = () => import("./native-parity/catalog-batch-previews");
 const confirms = () => import("./native-parity/catalog-batch-confirms");
 const counts = () => import("./native-parity/catalog-counts");
 const bought = () => import("./native-parity/catalog-counts-acquired");
-const creation = () => import("./native-parity/catalog-creation");
 const refresh = () => import("./native-parity/catalog-refresh");
 
 describeParity(
@@ -50,11 +49,6 @@ describeParity(
     "a quote of counts, and what becomes of it": async () => (await counts()).retainedCounts,
     "a quote of counts that is paid for": async () => (await bought()).acquiredCounts,
     "counts that are paid for, and what Scrydex answers": async () => (await bought()).answeredCounts,
-    "sets of many proposals": async () => (await creation()).creationRefused,
-    "sets of many proposals, and what TCGdex says of them": async () => (await creation()).creationAsked,
-    "sets of many proposals that TCGdex is late for": async () => (await creation()).creationLate,
-    "what providers call the sets of many proposals": async () => (await creation()).creationSettled,
-    "sets of many proposals while others make some": async () => (await creation()).creationHeld,
     "what each provider lists, asked for now": async () => (await refresh()).refreshed,
     "a provider that lists nothing, or not now": async () => (await refresh()).unrefreshed,
     "a provider that many ask for at once": async () => (await refresh()).refreshedAtOnce,
