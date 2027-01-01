@@ -134,7 +134,8 @@ fn a_failed_pass_is_progress_only_when_the_subscription_that_holds_the_group_mov
 
 #[test]
 fn a_pass_over_independent_sources_is_progress_only_when_none_of_them_is_stuck() {
-    let looks: [(&str, &str, [At; 2], Option<usize>, bool); 12] = [
+    type Look = (&'static str, &'static str, [At; 2], Option<usize>, bool);
+    let looks: [Look; 12] = [
         (
             "first look, one behind",
             "completed",
