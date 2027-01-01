@@ -92,7 +92,14 @@ describe("wallet-funding-capture-once", () => {
         ...gateway,
       },
       prepaidBalanceSwitch: { acceptsFunding: () => true },
-      walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
+      prepaidHoldings: { read: async () => [] },
+      walletFundingEligibilityResolver: {
+        resolve: async () => ({
+          goodStanding: true,
+          accountCreatedAt: "2020-01-01T00:00:00.000Z",
+          paymentsTerms: "not-active",
+        }),
+      },
       checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(
         quotedCheckoutProcessingFeePolicyValue,
       ),

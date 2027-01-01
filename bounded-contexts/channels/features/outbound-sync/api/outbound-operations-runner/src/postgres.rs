@@ -18,6 +18,7 @@ pub mod pass;
 #[cfg(feature = "native-postgres")]
 pub mod publication;
 pub mod recovery;
+pub mod reports;
 pub mod reserve;
 pub mod settles;
 pub mod time;

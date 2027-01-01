@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { compareMoneyAmounts } from "@chase-sets/primitives/money";
 import type { SettlementServices } from "./support/runtime-support/services";
+import { waitingBalanceFields } from "./features/wallets/api/prepaid-spend-wait";
 import { createWalletRoutes } from "./features/wallets/api/route";
 import { createWalletAdjustmentRoutes } from "./features/wallets/api/wallet-adjustment-route";
 import { createStagingProofCreditRoutes } from "./features/wallets/api/staging-proof-credit-runtime";
@@ -52,7 +53,7 @@ export function buildSettlementApi(services: SettlementServices) {
     // purchase could actually take something: holds, refunds being paid out, lost disputes and money
     // owed all come off first for a wallet that holds added funds.
     const prepaidBalanceAmount = wallet.prepaid_balance_amount ?? "0.00";
-    const spendableBalanceAmount = await services.wallets.getSpendableBalanceAmount(wallet);
+    const { spendableAmount: spendableBalanceAmount, waiting } = await services.wallets.getWalletSpendable(wallet);
     const canUseBalanceCredit = compareMoneyAmounts(spendableBalanceAmount, "0.00") > 0;
     const setupReady = payoutReadiness.status === "ready";
     const availability = buildPayoutAvailability({
@@ -75,6 +76,7 @@ export function buildSettlementApi(services: SettlementServices) {
         prepaid_balance_amount: prepaidBalanceAmount,
         spendable_balance_amount: spendableBalanceAmount,
         can_use_balance_credit: canUseBalanceCredit,
+        ...waitingBalanceFields(waiting),
       },
       payout_setup: {
         status: payoutReadiness.status,

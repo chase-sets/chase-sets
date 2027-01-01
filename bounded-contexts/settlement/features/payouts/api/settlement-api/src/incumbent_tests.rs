@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
+const SPEND_WAIT: &str = include_str!("../../../../wallets/api/prepaid-spend-wait.ts");
 const FUNDINGS: &str = include_str!("../../../../wallets/api/prepaid-funding-candidates.ts");
 const ATTENTION: &str = include_str!("../../../../wallets/api/prepaid-attention.ts");
 const PREPAID_SETTING: &str = include_str!("../../../../wallets/api/prepaid-balance-setting.ts");
@@ -182,7 +183,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "app.get(\"/account-status\"",
             "\n  app.route(",
-            0x5eb1_5e74_8c25_a9e2,
+            0x14c9_8597_fdf2_edd0,
         ),
         (
             WALLET_ROUTES,
@@ -194,7 +195,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_ROUTES,
             "app.get(\"/wallet\",",
             "\n  });\n",
-            0x70ec_1ad5_a0ec_940a,
+            0xc641_6e19_17d7_ca13,
         ),
         (
             WALLET_ROUTES,
@@ -204,9 +205,21 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             WALLET_RUNTIME,
-            "async getSpendableBalanceAmount(wallet) {",
+            "  async function getSpendableBalance(",
+            "\n  }\n",
+            0x7593_adf3_b9b7_dfb6,
+        ),
+        (
+            WALLET_RUNTIME,
+            "async getWalletSpendable(wallet) {",
             "\n    },\n",
-            0xfd7d_dc3e_4975_e948,
+            0xbd71_0251_61ac_be0c,
+        ),
+        (
+            SPEND_WAIT,
+            "export function waitingBalanceFields(",
+            "\n}\n",
+            0x1b89_fd93_f8f7_300c,
         ),
         (
             HOLD_ROUTES,
@@ -789,7 +802,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_RUNTIME,
             "    async postEntry(params, context) {",
             "\n    },\n",
-            0xab60_1c53_6bde_235d,
+            0xb460_678e_a20c_37e0,
         ),
         (
             PAYOUT_PRIMITIVES,
@@ -1395,7 +1408,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             WALLET_RUNTIME,
             "    async setAsideKeptFundingFact(eventId, operator, context) {",
-            "\n    async getSpendableBalanceAmount(",
+            "\n    getSpendableBalance,\n",
             0x07a3_f68e_6b05_3a37,
         ),
         (

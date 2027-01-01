@@ -12,7 +12,8 @@ This crate selects nothing. The worker's native host runs the job when
 
 `links.rs` and `resolution.rs` are also what the
 [native API](../../../inventory-items/api/inventory-api/README.md) works out a seller's
-answer with, so there is one copy of the rules and of the statements.
+answer with, so there is one copy of the rules and of the statements. `postgres/record.rs` is how the same API keeps
+what a seller's extension read of a SKU: the job does not use it, and works with what it stored.
 
 ## Differences from the incumbent
 

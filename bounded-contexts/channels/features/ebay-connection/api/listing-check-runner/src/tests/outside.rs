@@ -88,6 +88,7 @@ fn check<'a>(
         stock,
         previous,
         census,
+        open: Vec::new(),
     }
 }
 
@@ -337,6 +338,28 @@ fn only_what_the_seller_chose_from_what_they_saw_moves() {
     assert_eq!(rows(&reading.scan())[0].adopt_key, None);
 }
 
+/// eBay may still move it, so that comes before every other reason why it stays.
+#[test]
+fn a_listing_that_may_just_have_moved_is_held_and_not_offered_again() {
+    let listings = [
+        plain("ok"),
+        listing("auction", |it| it.format = Some("AUCTION".into())),
+        plain("other"),
+    ];
+    let census = Census::Complete(listings.into());
+    let stock = [of("mine", "epid-ok"), of("theirs", "epid-other")];
+    let before = check(&[], &stock, &census, None).scan();
+    let mut next = check(&[], &stock, &census, None);
+    next.open = vec!["ok".into(), "auction".into(), "gone".into()];
+    let found = next.scan();
+    let open = Some("move-open");
+    assert_eq!(blockers(&before), [None, Some("format"), None]);
+    assert_eq!(blockers(&found), [open, open, None]);
+    // Nothing else about it changes, and the scan does not say it either.
+    assert_eq!(found.scan, before.scan);
+    assert_eq!(found.scan.held_items, ["mine", "theirs"]);
+}
+
 #[test]
 fn a_moved_listing_links_despite_the_location_ebay_made_for_it() {
     let stock = [of("item", "567")];
@@ -466,7 +489,8 @@ fn nothing_moves_when_the_list_was_not_read() {
 
 #[test]
 fn what_is_outside_counts_in_the_incumbents_text() {
-    let scope = r#"{"connectionId":"conn","bindingId":"seller","generation":1,"setupGeneration":2,"writable":true}"#;
+    let scope =
+        r#"{"connectionId":"conn","bindingId":"seller","setupGeneration":2,"writable":true}"#;
     let sku = sha256("sku-ok");
     let listed = format!(
         r#"{{"listingId":"ok","title":"Seller Hub ok","format":"FIXED_PRICE","marketplace":"EBAY_US","onHold":false,"lotSize":null,"items":[{{"variation":"{sku}","product":"epid-ok","quantity":1,"priceUsd":"10.00","condition":null,"certificate":null,"graded":"none"}}]}}"#
