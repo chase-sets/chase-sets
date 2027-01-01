@@ -34,7 +34,9 @@ pub(crate) struct Told {
 pub(crate) struct Application {
     pub id: String,
     pub secret: Zeroizing<String>,
-    /// Its eBay, or what stands for it.
+    /// Which eBay it is of, in the words of the rows that are kept of it.
+    pub environment: &'static str,
+    /// That eBay, or what stands for it.
     pub base: String,
 }
 
@@ -85,14 +87,15 @@ impl Settings {
                     return Err((CLIENT_SECRET, "is no secret of eBay's"));
                 }
                 // Another eBay than the one that sends the notices would know none of their keys.
-                let base = match environment {
+                let (environment, base) = match environment {
                     None => return Err((ENVIRONMENT, "is needed beside the application")),
-                    Some(_) if is("production") => "https://api.ebay.com",
-                    Some(_) => "https://api.sandbox.ebay.com",
+                    Some(_) if is("production") => ("production", "https://api.ebay.com"),
+                    Some(_) => ("sandbox", "https://api.sandbox.ebay.com"),
                 };
                 Some(Application {
                     id: id.to_owned(),
                     secret: Zeroizing::new(secret.to_owned()),
+                    environment,
                     base: stand_in.unwrap_or_else(|| base.to_owned()),
                 })
             }
@@ -216,17 +219,18 @@ mod tests {
 
     #[test]
     fn each_deployment_asks_its_own_ebay() {
-        for (environment, base) in [
-            ("production", "https://api.ebay.com"),
-            ("staging", "https://api.sandbox.ebay.com"),
-            ("dev", "https://api.sandbox.ebay.com"),
+        for (environment, base, named) in [
+            ("production", "https://api.ebay.com", "production"),
+            ("staging", "https://api.sandbox.ebay.com", "sandbox"),
+            ("dev", "https://api.sandbox.ebay.com", "sandbox"),
         ] {
             let set = [
                 (CLIENT_ID, "a"),
                 (CLIENT_SECRET, "b"),
                 (ENVIRONMENT, environment),
             ];
-            assert_eq!(read(&set).ok().unwrap().application.unwrap().base, base);
+            let application = read(&set).ok().unwrap().application.unwrap();
+            assert_eq!((&*application.base, application.environment), (base, named));
         }
     }
 

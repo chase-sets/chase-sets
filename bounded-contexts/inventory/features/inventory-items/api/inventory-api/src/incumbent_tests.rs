@@ -1925,13 +1925,13 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_ROUTES,
             "function checkoutReservationHoldId(",
             "export function inventoryHoldRoutes(",
-            0xd7a5_3044_7315_cd06,
+            0x1b7b_0e67_d017_ef7f,
         ),
         (
             HOLD_ROUTES,
             "export function inventoryCheckoutReservationRoutes(",
             "",
-            0x6442_8e98_feba_79af,
+            0x8a48_5ece_ebfd_12c2,
         ),
         (
             HOLD_QUERIES,
