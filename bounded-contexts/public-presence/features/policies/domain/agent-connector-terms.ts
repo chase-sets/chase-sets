@@ -1,26 +1,21 @@
 import type { PublicPolicyArtifact } from "./policy-artifact";
 
 export const requiredAgentConnectorTermsSubjectIds = [
-  "scope-and-definitions",
   "account-attribution-and-principal-liability",
-  "authentication-and-authorized-surfaces",
   "permitted-purposes-and-rate-limits",
   "market-data-use",
-  "agent-transactions",
+  "changes-and-versioning",
   "suspension-and-revocation",
   "disclaimers-and-liability",
-  "changes-and-versioning",
 ] as const;
 
 export type AgentConnectorTermsSubjectId = (typeof requiredAgentConnectorTermsSubjectIds)[number];
 
-const agentResponsibilityClaimId = "authorized-agent-principal-responsibility-and-liability-boundary" as const;
-const agentAccessAndAccountSanctionClaimId = "agent-access-and-agent-caused-account-sanction-boundary" as const;
-
 /**
- * Original pre-counsel draft. Product behavior is limited to the cited current
- * sources; every legal allocation and restriction remains an explicit counsel
- * question, and the artifact cannot take effect while its counsel gate is shut.
+ * The owner-approved text from Todd's rewritten legal package, word for word.
+ *
+ * `owner-approved` is Todd's go-ahead before general availability. No lawyer has reviewed the text, and each section's
+ * open questions list what counsel still has to confirm and what the product does not do yet.
  */
 export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
   "agent-connector-terms",
@@ -28,36 +23,51 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
 > = {
   metadata: {
     policyKey: "agent-connector-terms",
-    version: "v1",
+    version: "v2",
     locale: "en",
     href: "/agent-terms",
-    publicationStatus: "counsel-review-required",
+    // docs/runbooks/legal-corpus-publication.md says when this changes to `published` with a date.
+    publicationStatus: "approved-not-in-effect",
     effectiveAt: null,
     counselApprovalReference: null,
-    rolloutJurisdictionsOrProductLimits: [],
+    ownerApprovalReference: "todd-ruling-4388-6115402920",
+    rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
     launchRequired: true,
   },
-  title: "Agent connector terms",
-  description:
-    "These draft terms describe the current Chase Sets connector surfaces and collect the legal questions qualified counsel must resolve before the artifact can be approved, published, effective, or consent-activatable.",
+  title: "Chase Sets Agent Connector Terms",
+  description: `These terms cover software agents and other programs that use Chase Sets through the interfaces we publish. They add to the [Terms of Service](https://chasesets.com/terms) ("the Terms"). They apply to you if you connect an agent to your account, or if you build or run a program that uses our interfaces. If they differ from the Terms about agents, these apply. Sections 19 to 24 of the Terms always apply.`,
+  textFormat: "numbered-clauses",
   sections: [
     {
-      id: "scope-and-definitions",
-      title: "Scope and connector definitions",
-      draftText:
-        "These Agent Connector Terms address automated access through the documented Chase Sets connector surfaces. The native `/mcp` bridge is a separate first-party and operator automation surface where Chase Sets controls the agent host and binds requests to a platform session or operator principal. External agent commerce uses the distinct `/.well-known/ucp` discovery profile and `/ucp/mcp` transport. The Developer Portal documents and links these surfaces; it is not an executable connector and does not imply that every API, tool, or resource is available.",
-      reviewStatus: "counsel-required",
+      id: "account-attribution-and-principal-liability",
+      title: "Connecting an agent",
+      draftText: `**You choose the access.** We show what an agent asks for before you connect it. Connect only agents you trust. You can remove access in your account at any time.
+
+**What counts as yours.** What an agent does within the access you gave it, until you remove that access, counts as done by you. This includes offers, listings, prices and accepted sales. It does not include what an agent does outside that access or because our system failed, and it does not take away your rights about unauthorized payments.
+
+**Payments.** An agent cannot pay for an order or add money to your wallet. You review and confirm those yourself on Chase Sets. If you give it permission, an agent can buy postage from your wallet or ask for a payout to your own bank account.
+
+**Spending limits.** You can save spending limits for the day when agents can pay for orders. They do not limit offers, postage or payouts today. Check what your agent has done.
+
+**The agent's maker.** Other companies make most agents. We do not control them, and their terms and privacy policies apply to what they do with information you let them see.`,
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
-          "Define the connector surfaces without transferring native MCP authority to external UCP or treating documentation as executable behavior.",
-        decisionRefs: [5696, 7223],
+          "Say whose act an agent's act is, what an agent cannot do alone, and what the saved limits do not cover.",
+        decisionRefs: [6817, 7223, 5696, 4388],
         productTruthRefs: [
+          "infrastructure/platform-runtime/mcp-contracts.ts:168-194,264-299",
+          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:22-24,50-60,75-77",
+          "bounded-contexts/identity/GLOSSARY.md:168-218",
+          "docs/architecture/ucp-agent-commerce.md:17-21,48-75,83-89",
+          "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
+          "infrastructure/platform-runtime/agent-guardrails.ts:208-319",
           "docs/architecture/ucp-agent-commerce.md:5-21,59-63",
           "docs/api/agent-connectors.md:3-10",
           "infrastructure/platform-runtime/mcp-contracts.ts:102-119,139-149",
         ],
         openQuestions: [
-          "How should qualified counsel define the parties, covered automation, and document precedence without implying that every API, tool, or resource is available?",
+          "The owner approved this text before general availability (#4388). No lawyer has reviewed it: how far an account holder answers for an authorized agent, and how a mistake is shared with the agent's maker, need counsel's confirmation.",
           "Channels ships a Connector (bounded-contexts/channels/GLOSSARY.md:21-32): a client authorized for one Channel Connection through a separate Auth-issued grant, neither an agent nor a seller actor, bound to that Channel Connection by a Connector Pairing after a seller consumes a one-use pairing code. These draft terms do not describe Connectors or Connector Pairing; whether these terms, another policy, or neither should govern Connector access, without treating a Connector as an agent, is a counsel question.",
         ],
         assumptions: [
@@ -67,193 +77,121 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
             evidenceRef: "bounded-contexts/public-presence/GLOSSARY.md:27-38",
           },
         ],
-        canonicalClaims: [],
+        canonicalClaims: [
+          { claimId: "authorized-agent-principal-responsibility-and-liability-boundary", productTruthRefs: [] },
+        ],
       },
-      claimDisclosures: [],
     },
     {
-      id: "account-attribution-and-principal-liability",
-      title: "Account attribution and principal questions",
-      draftText:
-        "Connector activity presented with an authorized credential is evaluated in, and attributable to, the authenticated actor and Account context resolved for that credential. Each call is checked against granted OAuth scopes and permissions, including an Account-scoped actor where the tool requires one. The authorization flow binds the grant to the Account selected by the human authorizing the connector.",
-      reviewStatus: "counsel-required",
+      id: "permitted-purposes-and-rate-limits",
+      title: "Rules for builders",
+      draftText: `If you build or run a program that uses our interfaces, you agree to:
+
+- use only our published interfaces, with credentials issued to you or authorized by the user, and keep those credentials safe;
+- ask only for the access you need, and use a user's information only to do what that user asked;
+- say truthfully who you are and what your program does;
+- stay within our limits, and not work around a limit, block or confirmation step;
+- delete a user's information when they ask or remove your access, unless the law requires you to keep it;
+- tell us at legal@chasesets.com right away about a security problem that affects Chase Sets or its users; and
+- follow the law, including privacy law.`,
+      reviewStatus: "owner-approved",
       reviewManifest: {
-        scopeNote:
-          "State the shipped Account and permission attribution boundary while leaving the extent of principal responsibility and liability unresolved.",
-        decisionRefs: [6817, 7223],
+        scopeNote: "List the duties of someone who builds or runs a program that uses the interfaces.",
+        decisionRefs: [7223, 4388],
         productTruthRefs: [
-          "infrastructure/platform-runtime/mcp-contracts.ts:168-194,264-299",
-          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:22-24,50-60,75-77",
-          "bounded-contexts/identity/GLOSSARY.md:168-218",
-        ],
-        openQuestions: [
-          "To what extent, if any, should an Account holder be responsible or liable for actions taken by an authorized agent? Qualified counsel must settle the allocation before publication.",
-        ],
-        assumptions: [],
-        canonicalClaims: [{ claimId: agentResponsibilityClaimId, productTruthRefs: [] }],
-      },
-      claimDisclosures: [{ claimId: agentResponsibilityClaimId }],
-    },
-    {
-      id: "authentication-and-authorized-surfaces",
-      title: "Authentication and authorized surfaces",
-      draftText:
-        "Connector clients use only the documented authentication and authorization surfaces for the connector they call. External UCP clients discover OAuth endpoints from the well-known metadata, use Authorization Code with PKCE, and request the scopes needed for their workflow; the runtime refuses tool calls that exceed the granted permission boundary. Developer Portal documentation does not expand those authorized surfaces or the capabilities currently available.",
-      reviewStatus: "counsel-required",
-      reviewManifest: {
-        scopeNote:
-          "Describe only documented authentication and authorization surfaces, without guaranteeing access beyond implemented scopes and capabilities.",
-        decisionRefs: [7223],
-        productTruthRefs: [
+          "bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts:5-22,143-171",
+          "infrastructure/platform-runtime/agent-guardrails.ts:181-205",
           "docs/api/agent-connectors.md:18",
           "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:24-60",
           "infrastructure/platform-runtime/mcp-contracts.ts:158-192",
         ],
         openQuestions: [
-          "What credential-protection duties and consequences for attempting unauthorized access should qualified counsel state, and how should those terms avoid guaranteeing a broader surface than the implementation provides?",
+          "No code detects every attempt to avoid a limit. The text states duties and does not claim that breaking them is technically prevented.",
+          "Counsel should confirm the security-report and deletion duties for builders who have accepted nothing but these terms.",
         ],
         assumptions: [],
-        canonicalClaims: [],
       },
-      claimDisclosures: [],
-    },
-    {
-      id: "permitted-purposes-and-rate-limits",
-      title: "Permitted purposes and rate limits",
-      draftText:
-        "Connector requests are subject to the current per-surface Rate-Limit Policy and shipped agent guardrails. The policy can apply named-surface request-volume overrides, and the agent-grant guardrail can refuse writes that arrive too quickly. Numeric limits remain live policy and runtime values rather than fixed promises in these terms.",
-      reviewStatus: "counsel-required",
-      reviewManifest: {
-        scopeNote:
-          "Describe the current policy and rate-limit guardrail kinds without copying mutable numeric defaults or claiming universal technical prevention.",
-        decisionRefs: [7223],
-        productTruthRefs: [
-          "bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts:5-22,143-171",
-          "infrastructure/platform-runtime/agent-guardrails.ts:181-205",
-        ],
-        openQuestions: [
-          "Which connector purposes should be permitted, and what restrictions and remedies should qualified counsel state for scraping, rate-limit bypass, or other attempts to evade documented access controls?",
-          "No shipped source cited here proves a detector or universal prevention mechanism; should the final terms describe obligations without making that technical claim?",
-        ],
-        assumptions: [],
-        canonicalClaims: [],
-      },
-      claimDisclosures: [],
     },
     {
       id: "market-data-use",
-      title: "Connector and market data use",
-      draftText:
-        "Connector responses expose the catalog and marketplace data returned by tools advertised as available on the current surface. Public discovery tools provide documented read-only marketplace discovery, while the native MCP surface lists only callable capabilities. These product boundaries do not establish terms for downstream retention, redistribution, model training, competitive use, or other reuse.",
-      reviewStatus: "counsel-required",
+      title: "Using our data",
+      draftText: `You may show our catalog, price and listing data to the user who asked for it and keep it for as long as that task needs. Without our written permission, you may not:
+
+- sell it, or republish a substantial part of it;
+- build a competing catalog or price database from it; or
+- train an artificial intelligence model on it.
+
+This does not limit what the law allows you to do with facts or with your own information.`,
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
-          "Bound the current data proposition to returned documented tool data and leave downstream-use restrictions to counsel.",
-        decisionRefs: [7223],
+          "Limit republishing, competing databases and model training while leaving lawful use of facts alone.",
+        decisionRefs: [7223, 4388],
         productTruthRefs: [
           "infrastructure/platform-runtime/mcp-contracts.ts:102-119,139-149",
           "docs/architecture/ucp-agent-commerce.md:29-31,35-46,61-63",
           "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:58-73",
         ],
         openQuestions: [
-          "What restrictions, if any, should qualified counsel place on retention, redistribution, model training, competitive use, or other downstream handling of connector and market data?",
-          "No cited implementation proves technical prevention of those downstream uses; the final terms must not assert such prevention without new product-truth evidence.",
+          "No code prevents these uses after the data is handed over. Counsel should confirm that the limits are enforceable as contract terms.",
         ],
         assumptions: [],
-        canonicalClaims: [],
       },
-      claimDisclosures: [],
     },
     {
-      id: "agent-transactions",
-      title: "Agent-assisted transactions",
-      draftText:
-        "Agent-assisted transactions use the guardrails implemented for the invoked surface. Native tools can require an authenticated actor, permissions, Account scope, exact confirmation, and write idempotency; agent-grant spend checks can apply rail, human-presence, per-order, daily, and monthly boundaries from the resolved mandate. UCP checkout is always a trusted UI handoff: the buyer reviews and pays on the Chase Sets checkout page, and an agent never completes the payment.",
-      reviewStatus: "counsel-required",
+      id: "changes-and-versioning",
+      title: "Changes and availability",
+      draftText: `Our interfaces can change, and not every tool is always available. We try to give notice before we remove a published interface that people use, but urgent changes may come without it.`,
+      reviewStatus: "owner-approved",
       reviewManifest: {
-        scopeNote:
-          "State the exact current confirmation, idempotency, mandate, spend, and handoff guardrails without promising end-to-end completion.",
-        decisionRefs: [7223],
+        scopeNote: "Allow interfaces to change and promise an attempt at notice.",
+        decisionRefs: [5696, 7223, 4388],
         productTruthRefs: [
-          "docs/architecture/ucp-agent-commerce.md:17-21,48-75,83-89",
-          "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
-          "infrastructure/platform-runtime/agent-guardrails.ts:208-319",
+          "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts#publication-metadata",
+          "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts#publication-readiness",
         ],
-        openQuestions: [
-          "What legal effect and attribution should an agent-assisted transaction have, and how should mistakes be allocated among the Account holder, agent provider, counterparties, and Chase Sets?",
-          "How should qualified counsel describe transaction limitations without promising end-to-end, error-free, or universally headless completion beyond the executed runtime?",
-        ],
+        openQuestions: ["No notice list for builders exists; the operator must decide how notice is given."],
         assumptions: [],
-        canonicalClaims: [],
       },
-      claimDisclosures: [],
     },
     {
       id: "suspension-and-revocation",
-      title: "Authorization revocation and access questions",
-      draftText:
-        "The Account consent-management surface lists and revokes Linked Platform Authorizations, and a linked Account can revoke platform consent. Separately, current runtime guardrails refuse operations only when their shipped authorization, confirmation, rate-limit, mandate, or spend checks return a refusal. Those product behaviors do not establish a contractual ground, notice, process, consequence, or Account sanction based on agent conduct.",
-      reviewStatus: "counsel-required",
+      title: "Stopping access",
+      draftText: `We may limit or stop an agent or a program if it breaks these terms, puts people or our service at risk, or if the law requires it. We tell the account holder. We tell the builder if we have contact details. We take action against an account because of an agent only for the reasons and in the way that section 16 of the Terms describes.`,
+      reviewStatus: "owner-approved",
       reviewManifest: {
-        scopeNote:
-          "Separate shipped consent revocation and runtime refusal checks from the unresolved authority to suspend agent access or sanction an Account because of agent conduct.",
-        decisionRefs: [6817, 7223],
+        scopeNote: "Say when access may be limited or stopped, who is told, and what that means for the account.",
+        decisionRefs: [6817, 7223, 4388],
         productTruthRefs: [
           "docs/architecture/ucp-agent-commerce.md:11-15,83-87",
           "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
           "infrastructure/platform-runtime/agent-guardrails.ts:181-319",
         ],
         openQuestions: [
-          "On what grounds, through what process and notice, and with what consequences may agent access be suspended or revoked, and may the underlying Account separately be restricted, suspended, or closed because of agent conduct? Qualified counsel must settle that boundary.",
+          "The owner approved this text before general availability (#4388). No lawyer has reviewed it: the grounds, notice and effect on the account need counsel's confirmation.",
+          "An account holder can remove an agent's access. Chase Sets has no operator action that stops one agent or program and no notice that says it did.",
         ],
         assumptions: [],
-        canonicalClaims: [{ claimId: agentAccessAndAccountSanctionClaimId, productTruthRefs: [] }],
+        canonicalClaims: [{ claimId: "agent-access-and-agent-caused-account-sanction-boundary", productTruthRefs: [] }],
       },
-      claimDisclosures: [{ claimId: agentAccessAndAccountSanctionClaimId }],
     },
     {
       id: "disclaimers-and-liability",
-      title: "Disclaimers and liability questions",
-      draftText:
-        "The connector surfaces are components of the bounded Chase Sets services described by the applicable public policies and Developer Portal documentation. Any warranties, disclaimers, exclusions, remedy limits, or liability cap for connector use require qualified counsel review; this draft states no numeric cap and does not label a legal allocation as current product behavior.",
-      reviewStatus: "counsel-required",
+      title: "Responsibility",
+      draftText: `If you build or run a program, you are responsible for it. If someone brings a claim against us because your program broke these terms or the law, you reimburse our reasonable losses and legal costs, except to the extent that we caused the problem. For people who only connect an agent to their own account, section 21 of the Terms applies instead.`,
+      reviewStatus: "owner-approved",
       reviewManifest: {
-        scopeNote:
-          "Cross-reference the bounded service while leaving every warranty, disclaimer, exclusion, remedy, and liability allocation to qualified counsel.",
-        decisionRefs: [5696, 7223],
+        scopeNote: "Make builders answer for their own programs and leave account holders to the Terms.",
+        decisionRefs: [5696, 7223, 4388],
         productTruthRefs: [
           "docs/architecture/ucp-agent-commerce.md:1-15",
           "bounded-contexts/public-presence/GLOSSARY.md:27-38,40-55",
         ],
         openQuestions: [
-          "What warranties, disclaimers, exclusions, remedy limits, and liability cap are enforceable for connector use, and how should they interact with the other applicable public policies?",
+          "Counsel must confirm the builder's duty to reimburse and how it fits section 20 of the Terms.",
         ],
         assumptions: [],
-        canonicalClaims: [],
       },
-      claimDisclosures: [],
-    },
-    {
-      id: "changes-and-versioning",
-      title: "Changes and versioning",
-      draftText:
-        "This artifact is version `v1` and remains `counsel-review-required`, with no effective date or counsel approval reference. The canonical policy machinery therefore keeps it non-activatable. Any notice, acceptance, transition, survival, or re-acceptance rule for a later version requires qualified counsel review and is not claimed as current wiring.",
-      reviewStatus: "counsel-required",
-      reviewManifest: {
-        scopeNote:
-          "Record the current v1 counsel-gated artifact state without inventing notice, acceptance, or re-acceptance wiring.",
-        decisionRefs: [5696, 7223],
-        productTruthRefs: [
-          "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts:30-40",
-          "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:390-468",
-        ],
-        openQuestions: [
-          "What notice, acceptance, transition, survival, and re-acceptance terms should apply to later versions, and what product wiring would be required before those terms could describe current behavior?",
-        ],
-        assumptions: [],
-        canonicalClaims: [],
-      },
-      claimDisclosures: [],
     },
   ],
 };

@@ -651,7 +651,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 40. What became of a change is `committed`, with what it changed and its version, `not-observed`, `conflict` for another
     request under the same name, or `ambiguous` where its history cannot be read, a database that fails among it. A
     listing's, an offer's, a policy's or a setting's name that is of another request is told as `not-observed`. A
-    kind, a name, a target or a hash that is none is 400 `invalid_attempt`. A change that is `committed` is told with
+    kind, a name, a target or a hash that is none is 400 `invalid_attempt`. A listing that was asked for at an id of
+    its caller's is found if the question names that id as `listingId`. A change that is `committed` is told with
     the headers of its commit, as its own answer had them. Where the history under the name of an accepted offer
     cannot be read, it is `ambiguous` for whoever asks.
 41. Photos that are added, and one that takes the place of another, are made and kept first and named by the listing

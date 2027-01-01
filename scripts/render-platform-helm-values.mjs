@@ -565,7 +565,7 @@ export const doksProductionNativeJobs = [
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
 // email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
 // their Live exports, the hourly sweep of rows that no context keeps, and
-// five that finish what a request, a reader or a provider's message left open.
+// four that finish what a request or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -588,7 +588,6 @@ export const doksStagingNativeJobs = [
   "job:inventory.import-batch-jobs.lane-1",
   "channels-live-export-snapshots",
   "retention-sweeps",
-  "channels-tcgplayer-orders",
   "inventory.checkout-hold-expiry",
   "catalog.product-measure-sweep",
   "auth.session-closure-recovery",
