@@ -561,8 +561,8 @@ fn the_incumbent_s_code_is_unchanged() {
                 "export function createNotificationOutboxDispatcher(",
                 end,
             ),
-            6855,
-            0x65f8_274c_d2cc_e174,
+            6834,
+            0x7c53_ddd9_cc65_69b9,
         ),
         (
             "the feed",
@@ -637,14 +637,14 @@ fn the_incumbent_s_code_is_unchanged() {
         (
             "the last word on a waitlist email",
             waitlist.as_str(),
-            2599,
-            0xfd24_bbdc_3555_a3bb,
+            2624,
+            0x34d9_840c_3e00_b3b2,
         ),
         (
             "what it reads",
             slice(&choices, "export async function readWaitlistSend(", end),
-            1497,
-            0x609e_e5ba_ed17_adfe,
+            1660,
+            0xe74b_67bb_0a2d_3cdd,
         ),
     ] {
         assert_eq!(
@@ -708,11 +708,85 @@ mod sql {
         for reason in [NO_LINK, STOPPED, NO_POSTAL_ADDRESS] {
             assert!(waitlist.contains(&format!("\"{reason}\"")), "{reason}");
         }
+        assert!(waitlist.contains(&format!("\"{UNADDRESSED}\"")));
         assert!(
             include_str!(
                 "../../../../../../public-presence/features/waitlist/domain/email-policy.ts"
             )
             .contains(&format!("policyKey: \"{WAITLIST_POLICY}\","))
+        );
+    }
+
+    /// Keeps the text of what is logged.
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl tracing::Subscriber for Log {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut line = event.metadata().level().to_string();
+            event.record(
+                &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    line += &format!(" {field}={value:?}");
+                },
+            );
+            self.0.lock().unwrap().push(line);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// The incumbent's `createWaitlistSendCheck`, case by case.
+    #[test]
+    fn the_last_word_on_a_waitlist_email_counts_while_its_claim_holds() {
+        let at = chrono::DateTime::UNIX_EPOCH;
+        let soon = at + chrono::TimeDelta::microseconds(1);
+        let answer = |known, stopped, until, address: Option<&str>| {
+            Some(Answer {
+                known,
+                stopped,
+                until,
+                address: address.map(str::to_owned),
+            })
+        };
+        let log = Log::default();
+        let said = tracing::subscriber::with_default(log.clone(), || {
+            [
+                answer(true, false, soon, Some("2 New Street")),
+                answer(false, false, soon, None),
+                answer(true, true, soon, None),
+                answer(true, false, soon, None),
+                // It came as the claim ran out, whatever it says.
+                answer(true, false, at, Some("2 New Street")),
+                answer(true, true, at, None),
+                None,
+            ]
+            .map(|answer| word("delivery_1", answer, at))
+        });
+        assert_eq!(
+            said,
+            [
+                Word::Goes("2 New Street".into()),
+                Word::Ends(NO_LINK),
+                Word::Ends(STOPPED),
+                Word::Ends(NO_POSTAL_ADDRESS),
+                Word::Lost,
+                Word::Lost,
+                Word::Lost,
+            ]
+        );
+        assert_eq!(
+            *log.0.lock().unwrap(),
+            [format!(
+                "WARN message={UNADDRESSED} delivery_id=\"delivery_1\""
+            )]
         );
     }
 

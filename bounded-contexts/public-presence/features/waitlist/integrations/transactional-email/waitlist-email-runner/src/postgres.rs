@@ -215,7 +215,7 @@ impl Projection for Accounts {
             return Ok(());
         };
         let Some(profile) = read_profile(handler, &invitee.signup_id).await? else {
-            return Ok(());
+            return withhold(handler, &row.id, NO_SIGNUP).await;
         };
         let Some(footer) = read_mail(handler, &self.0, &invitee.address, row).await? else {
             return Ok(());

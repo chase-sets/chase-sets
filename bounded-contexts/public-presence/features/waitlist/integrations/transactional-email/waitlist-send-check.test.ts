@@ -2,7 +2,9 @@ import type { ClaimedNotificationDelivery } from "@chase-sets/outbound-messaging
 import { describe, expect, it, vi } from "vitest";
 import { createWaitlistSendCheck } from "./waitlist-send-check";
 
-const claim = { claimOwnerId: "worker_1", now: "2027-01-02T00:00:00.000Z" };
+const AT = "2027-01-02T00:00:00.000Z";
+const claim = { claimOwnerId: "worker_1", now: () => new Date(AT) };
+const claimed_until = "2027-01-02T00:00:00.001Z";
 const OLD = "1 Old Street";
 
 function delivery(templateId: string): ClaimedNotificationDelivery {
@@ -23,9 +25,9 @@ function delivery(templateId: string): ClaimedNotificationDelivery {
     status: "sending",
     attemptCount: 2,
     maxAttempts: 5,
-    createdAt: claim.now,
-    updatedAt: claim.now,
-    nextAttemptAt: claim.now,
+    createdAt: AT,
+    updatedAt: AT,
+    nextAttemptAt: AT,
     lastError: null,
   };
 }
@@ -38,28 +40,30 @@ const check = (rows: readonly unknown[], templateId = "waitlist_beta_invitation"
 
 describe("the last word on a waitlist email", () => {
   it("asks for the claim it was given and sends with the postal address of now", async () => {
-    const { query, asked } = check([{ known: true, stopped: false, postal_address: "2 New Street" }]);
+    const { query, asked } = check([{ known: true, stopped: false, claimed_until, postal_address: "2 New Street" }]);
     const sent = delivery("waitlist_beta_invitation");
     const templateData = { headline: "Hi", postalAddress: "2 New Street" };
     await expect(asked).resolves.toEqual({
       send: { ...sent, message: { ...sent.message, templateData }, channel: { ...sent.channel, templateData } },
     });
     expect(query).toHaveBeenCalledOnce();
-    expect(query.mock.calls[0]![1]).toEqual([
-      "delivery_1",
-      "worker_1",
-      2,
-      claim.now,
-      "public-presence.waitlist-emails",
-    ]);
+    expect(query.mock.calls[0]![1]).toEqual(["delivery_1", "worker_1", 2, "public-presence.waitlist-emails"]);
   });
 
   it.each([
-    ["no address has its link", { known: false, stopped: false, postal_address: OLD }, "waitlist-emails-no-link"],
-    ["its address stopped", { known: true, stopped: true, postal_address: OLD }, "waitlist-emails-stopped"],
+    [
+      "no address has its link",
+      { known: false, stopped: false, claimed_until, postal_address: OLD },
+      "waitlist-emails-no-link",
+    ],
+    [
+      "its address stopped",
+      { known: true, stopped: true, claimed_until, postal_address: OLD },
+      "waitlist-emails-stopped",
+    ],
     [
       "no postal address is set",
-      { known: true, stopped: false, postal_address: null },
+      { known: true, stopped: false, claimed_until, postal_address: null },
       "waitlist-emails-no-postal-address",
     ],
   ])("ends an email when %s", async (_, row, suppressedBy) => {
@@ -72,6 +76,15 @@ describe("the last word on a waitlist email", () => {
 
   it("leaves an email whose claim is gone", async () => {
     await expect(check([]).asked).resolves.toEqual({ claimLost: true });
+  });
+
+  it.each([
+    ["may go", { stopped: false, postal_address: OLD }],
+    ["was stopped", { stopped: true, postal_address: null }],
+  ])("leaves an email that %s when the answer arrives as its claim runs out", async (_, row) => {
+    await expect(check([{ known: true, claimed_until: new Date(AT), ...row }]).asked).resolves.toEqual({
+      claimLost: true,
+    });
   });
 
   it("asks nothing about any other message", async () => {

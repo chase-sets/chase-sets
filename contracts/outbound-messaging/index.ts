@@ -300,7 +300,8 @@ export type NotificationSendDecision =
 export interface NotificationSendCheck {
   checkNotificationSend(
     delivery: ClaimedNotificationDelivery,
-    claim: Readonly<{ claimOwnerId: string; now: string }>,
+    /** `now` is the clock the claim was renewed by, to be read once the answer is there. */
+    claim: Readonly<{ claimOwnerId: string; now: () => Date }>,
   ): Promise<NotificationSendDecision>;
 }
 

@@ -9,7 +9,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { module as publicPresenceModule } from "../index";
@@ -198,17 +198,38 @@ describeDb("stopping waitlist emails", () => {
       claimTtlMs: 60_000,
       now: now(),
     });
-    const check = (by = claimOwnerId, at = now()) =>
-      createWaitlistSendCheck(pool()).checkNotificationSend(delivery!, { claimOwnerId: by, now: at });
+    const check = (by = claimOwnerId, clock = () => new Date(), db: PgQueryable = pool()) =>
+      createWaitlistSendCheck(db).checkNotificationSend(delivery!, { claimOwnerId: by, now: clock });
     await setAddress("2 New Street");
     const found = await check();
     expect("send" in found && found.send.channel).toMatchObject({ templateData: { postalAddress: "2 New Street" } });
     expect("send" in found && found.send.message.templateData).toMatchObject({ postalAddress: "2 New Street" });
 
     await expect(check("worker_2")).resolves.toEqual({ claimLost: true });
-    await expect(check(claimOwnerId, new Date(Date.now() + 120_000).toISOString())).resolves.toEqual({
-      claimLost: true,
-    });
+    // The answer came after the claim ran out.
+    await expect(check(claimOwnerId, () => new Date(Date.now() + 120_000))).resolves.toEqual({ claimLost: true });
+
+    // The policy and then the claim end after the check's transaction began, by the database's clock.
+    const client = await pool().connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT now()");
+      await pool().query("UPDATE platform_policy_documents SET effective_until = clock_timestamp()");
+      await expect(check(claimOwnerId, undefined, client)).resolves.toEqual({
+        suppressedBy: "waitlist-emails-no-postal-address",
+      });
+      await pool().query("UPDATE platform_policy_documents SET effective_until = NULL");
+      await expect(check(claimOwnerId, undefined, client)).resolves.toHaveProperty("send");
+      await pool().query("UPDATE notification_outbox SET claimed_until = clock_timestamp()");
+      await expect(check(claimOwnerId, () => new Date(0), client)).resolves.toEqual({ claimLost: true });
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    await pool().query(
+      "UPDATE notification_outbox SET claimed_until = now() + interval '1 minute' WHERE delivery_id = $1",
+      [delivery!.deliveryId],
+    );
     await setAddress(" ");
     await expect(check()).resolves.toEqual({ suppressedBy: "waitlist-emails-no-postal-address" });
     await pool().query("UPDATE public_presence_waitlist_email_choices SET stopped_at = now()");

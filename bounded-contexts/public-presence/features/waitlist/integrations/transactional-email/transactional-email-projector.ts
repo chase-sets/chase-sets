@@ -3,7 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { defineTransactionalEmail, type NotificationOutbox } from "@chase-sets/outbound-messaging";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { normalizeEmail, stableWaitlistSignupId } from "../../domain/common";
-import { readWaitlistMail } from "../../read-model/email-choices";
+import { readWaitlistMail, withholdWaitlistMail } from "../../read-model/email-choices";
 import {
   type CommercialEmailFooter,
   mapFoundersWindowOpenedToAdmissionEmail,
@@ -129,6 +129,8 @@ export function buildWaitlistTransactionalEmailProjectionHandlers(
         );
         const profile = result.rows[0];
         if (!profile) {
+          // The address's choice was not read, so a replay that finds a signup must not send this either.
+          await withholdWaitlistMail(db, event.id, "no-signup");
           return null;
         }
 

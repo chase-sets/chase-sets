@@ -8,13 +8,15 @@ const ORIGIN: &str = "https://public.example.test";
 const NOW: &str = "2026-12-21T12:00:00.000Z";
 /// Byte length and FNV-1a of each pinned incumbent source, in the order the
 /// statement test lists them.
-const PINS: [(usize, u64); 10] = [
+const PINS: [(usize, u64); 11] = [
     // projector
-    (6053, 0xafe0_708d_b120_265f),
+    (6247, 0x9fc7_e022_1152_26d5),
     // intents
     (11734, 0x7b9b_f35d_b19f_a667),
+    // withholdWaitlistMail
+    (383, 0x46ce_ce28_5610_3b7f),
     // readWaitlistMail
-    (2061, 0x47d4_3541_4739_a22d),
+    (1876, 0x67ff_6bbd_2b96_6348),
     // normalizeEmail
     (202, 0x6758_77e2_3101_a0f3),
     // stableWaitlistSignupId
@@ -245,7 +247,16 @@ fn the_statements_and_messages_are_the_incumbent_text() {
         .replace("\r\n", "\n");
     let choices = include_str!("../../../../read-model/email-choices.ts").replace("\r\n", "\n");
     let mail = slice(&choices, "export async function readWaitlistMail(", "\n}\n");
-    for sql in [WITHHELD_SQL, WITHHOLD_SQL, POSTAL_ADDRESS_SQL, LINK_KEY_SQL] {
+    let withhold = slice(
+        &choices,
+        "export async function withholdWaitlistMail(",
+        "\n}\n",
+    );
+    assert_eq!(withhold.matches(WITHHOLD_SQL).count(), 1);
+    assert!(projector.contains(&format!(
+        "withholdWaitlistMail(db, event.id, \"{NO_SIGNUP}\")"
+    )));
+    for sql in [WITHHELD_SQL, POSTAL_ADDRESS_SQL, LINK_KEY_SQL] {
         assert_eq!(mail.matches(sql).count(), 1);
     }
     for reason in [NO_POSTAL_ADDRESS, STOPPED] {
@@ -280,6 +291,7 @@ fn the_statements_and_messages_are_the_incumbent_text() {
         [
             (projector.len(), fnv(&projector)),
             (intents.len(), fnv(&intents)),
+            (withhold.len(), fnv(withhold)),
             (mail.len(), fnv(mail)),
             (normalize.len(), fnv(normalize)),
             (signup_id.len(), fnv(signup_id)),

@@ -137,6 +137,7 @@ pub const WITHHOLD_SQL: &str =
 /// The reasons it records.
 pub const NO_POSTAL_ADDRESS: &str = "no-postal-address";
 pub const STOPPED: &str = "stopped";
+pub const NO_SIGNUP: &str = "no-signup";
 
 /// The incumbent's read of our postal address (`readWaitlistMail`), verbatim: no row or a null one where none is set.
 pub const POSTAL_ADDRESS_SQL: &str = "SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '') AS postal_address

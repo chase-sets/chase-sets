@@ -152,15 +152,17 @@ describe("waitlist transactional email projector", () => {
     );
   });
 
-  it("ignores historical grants without a recipient and grants unrelated to a waitlist signup", async () => {
+  it("sends nothing for a grant without a recipient or a signup, nor in a replay that finds the signup", async () => {
     const outbox = { enqueueNotification: vi.fn(async () => undefined) };
-    const db = { query: vi.fn(async () => ({ rows: [] })) };
+    // The address had stopped these emails, which nobody asked.
+    const db = mailDb({ stopped: true });
     const withoutRecipient = transportEvent({
       type: "identity.account.founders-window-opened",
       streamId: "identity.account-acc_old",
       data: { betaAccessStartedAt: "2026-07-01T00:00:00.000Z", foundersWindowEndsAt: "2026-08-30T00:00:00.000Z" },
     });
     const unrelated = transportEvent({
+      id: "evt_unrelated",
       type: "identity.account.founders-window-opened",
       streamId: "identity.account-acc_other",
       data: {
@@ -171,9 +173,13 @@ describe("waitlist transactional email projector", () => {
     });
 
     await projectWaitlistEventToTransactionalEmail(db as never, outbox, withoutRecipient as never);
+    expect(db.query).not.toHaveBeenCalled();
     await projectWaitlistEventToTransactionalEmail(db as never, outbox, unrelated as never);
+    expect([...db.withheld]).toEqual([["evt_unrelated", "no-signup"]]);
 
-    expect(db.query).toHaveBeenCalledOnce();
+    const later = mailDb({ signup: { role: "buy", games: [], has_store_link: false, inventory_size: null } });
+    later.withheld.set("evt_unrelated", "no-signup");
+    await projectWaitlistEventToTransactionalEmail(later as never, outbox, unrelated as never);
     expect(outbox.enqueueNotification).not.toHaveBeenCalled();
   });
 

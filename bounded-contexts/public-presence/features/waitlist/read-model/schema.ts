@@ -74,12 +74,12 @@ CREATE TABLE IF NOT EXISTS public_presence_waitlist_email_choices (
 );
 
 -- The facts whose commercial waitlist email was withheld, because the address had
--- stopped these emails or we had no postal address. Each stays withheld: a replay
--- after the address resumed or ours was set sends nothing for it. Not a
+-- stopped these emails, we had no postal address or the account had no signup. Each
+-- stays withheld: a replay after any of these changed sends nothing for it. Not a
 -- projection either.
 CREATE TABLE IF NOT EXISTS public_presence_waitlist_email_withheld (
   source_event_id text PRIMARY KEY,
-  reason text NOT NULL CHECK (reason IN ('no-postal-address', 'stopped')),
+  reason text NOT NULL CHECK (reason IN ('no-postal-address', 'stopped', 'no-signup')),
   withheld_at timestamptz NOT NULL
 );
 

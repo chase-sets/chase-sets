@@ -350,43 +350,65 @@ it.skipIf(!config)(
       await setAddress(NEW);
       expect(await both()).toMatchObject({ ran: "ran 0 0 0", asked: [], rows: [] });
 
-      // The reader stops after the claim was renewed and before the check is answered.
-      await queue("between");
-      for (const [db, run] of [
-        [native["public-presence"], probe],
-        [inc["public-presence"], () => incumbent(inc, ses.base).runOnce({} as never)],
-      ] as const) {
-        const gate = await db.connect();
-        await gate.query("BEGIN");
-        await gate.query("LOCK TABLE public_presence_waitlist_email_choices IN ACCESS EXCLUSIVE MODE");
-        const running = run();
-        await vi.waitFor(
-          async () => {
-            const waiting = await pools.admin.query(
-              "SELECT 1 FROM pg_locks WHERE NOT granted AND relation=$1::regclass",
-              [
-                `${db === presences[0] ? "native" : "incumbent"}_public_presence.public_presence_waitlist_email_choices`,
-              ],
-            );
-            expect(waiting.rows).toHaveLength(1);
-          },
-          { timeout: 20_000, interval: 50 },
-        );
-        // What a stop commits, in the transaction that holds the check up.
-        await gate.query("UPDATE public_presence_waitlist_email_choices SET stopped_at=now() WHERE link_key=$1", [
-          keyOf("between"),
-        ]);
-        await gate.query(
-          "UPDATE notification_outbox SET status='failed',claim_owner_id=NULL,claimed_until=NULL,last_error='stopped' WHERE delivery_id='between'",
-        );
-        await gate.query("COMMIT");
-        gate.release();
-        const ran = await running;
-        if (typeof ran === "string") expect(ran).toBe("ran 0 0 0");
-        expect(ses.asked()).toEqual([]);
-        expect(await became(db)).toEqual(["between failed 1 - - stopped"]);
+      // While the check waits for the database, after the claim was renewed: the reader stops, the claim runs out,
+      // or the policy with our postal address ends. The answer is of the moment it is given.
+      const held = [
+        {
+          id: "between",
+          // What a stop commits, in the transaction that holds the check up.
+          meanwhile: [
+            `UPDATE public_presence_waitlist_email_choices SET stopped_at=now() WHERE link_key='${keyOf("between")}'`,
+            "UPDATE notification_outbox SET status='failed',claim_owner_id=NULL,claimed_until=NULL,last_error='stopped'",
+          ],
+          ran: "ran 0 0 0",
+          became: "between failed 1 - - stopped",
+        },
+        {
+          id: "overdue",
+          meanwhile: ["UPDATE notification_outbox SET claimed_until=clock_timestamp()"],
+          ran: "ran 0 0 0",
+          became: "overdue sending 1 - - claimed",
+        },
+        {
+          id: "expired",
+          meanwhile: ["UPDATE platform_policy_documents SET effective_until=clock_timestamp()"],
+          ran: "ran 1 1 0",
+          became: "expired sent 1 waitlist-emails-no-postal-address suppressed:expired",
+        },
+      ];
+      for (const { id, meanwhile, ran: expected, became: left } of held) {
+        await queue(id);
+        for (const [db, run] of [
+          [native["public-presence"], probe],
+          [inc["public-presence"], () => incumbent(inc, ses.base).runOnce({} as never)],
+        ] as const) {
+          const gate = await db.connect();
+          await gate.query("BEGIN");
+          await gate.query("LOCK TABLE public_presence_waitlist_email_choices IN ACCESS EXCLUSIVE MODE");
+          const running = run();
+          await vi.waitFor(
+            async () => {
+              const waiting = await pools.admin.query(
+                "SELECT 1 FROM pg_locks WHERE NOT granted AND relation=$1::regclass",
+                [
+                  `${db === presences[0] ? "native" : "incumbent"}_public_presence.public_presence_waitlist_email_choices`,
+                ],
+              );
+              expect(waiting.rows).toHaveLength(1);
+            },
+            { timeout: 20_000, interval: 50 },
+          );
+          for (const sql of meanwhile) await gate.query(sql);
+          await gate.query("COMMIT");
+          gate.release();
+          const ran = await running;
+          if (typeof ran === "string") expect(ran, id).toBe(expected);
+          expect(ses.asked(), id).toEqual([]);
+          expect(await became(db)).toEqual([left]);
+        }
+        await everywhere("DELETE FROM notification_outbox");
+        await everywhere("UPDATE platform_policy_documents SET effective_until=NULL");
       }
-      await everywhere("DELETE FROM notification_outbox");
 
       // The link that stops them works on a delivery queued for another public origin, and ends it.
       await queue("moved", { link: `https://old.example.test/unsubscribe?key=${keyOf("moved")}` });

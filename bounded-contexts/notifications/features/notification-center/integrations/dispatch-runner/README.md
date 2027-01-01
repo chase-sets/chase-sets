@@ -21,8 +21,9 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 Public Presence's outbox holds news and invitations to people on the waitlist, who can stop them at any time. After
 everything else that may hold one back, and right before its request to SES, one statement asks whether the claim
 still stands, what the address of its unsubscribe link chose and what our postal address is now
-(`createWaitlistSendCheck` in Public Presence). An email whose claim is gone is left alone. One whose address
-stopped, that has no working link, or for which no postal address is set is recorded as suppressed, for good.
+(`createWaitlistSendCheck` in Public Presence). It goes by the database's clock as it runs. An email whose claim is
+gone, or ran out before the answer was there, is left alone. One whose address stopped, that has no working link, or
+for which no postal address is set is recorded as suppressed, for good. The last of these is logged.
 Otherwise it goes out with the postal address of that moment, in one request: a failure waits for the outbox's next
 attempt, which asks again. No other message is asked about.
 

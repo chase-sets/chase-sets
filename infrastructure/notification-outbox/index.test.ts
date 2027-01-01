@@ -339,7 +339,7 @@ describe("notification outbox", () => {
       "guard failing",
       "check failing",
     ]);
-    expect(checked[0]).toEqual({ claimOwnerId: "worker_1", now: at });
+    expect(checked[0]).toEqual({ claimOwnerId: "worker_1", now: expect.any(Function) });
     expect(sent).toEqual(["Brought up to date"]);
     // Ended for good, as a provider that never sends it, while a claim that is gone records nothing.
     expect(outbox.sent).toEqual(["current", "ended"]);

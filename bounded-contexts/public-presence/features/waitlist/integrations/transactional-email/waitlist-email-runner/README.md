@@ -32,7 +32,7 @@ delivery id is the message's idempotency key:
   `betaAccessStartedAt`. The runner derives the signup id from
   `recipientEmail`, reads that signup's role, games, store link and inventory
   size, and asks for what a selling signup has not told yet. An account without a
-  stored signup gets no email.
+  stored signup gets no email, nor in a replay that finds one.
 
 A falsy email writes nothing. The signup emails' recipient is otherwise the
 stored value as it is.
@@ -42,9 +42,10 @@ them and our postal address. The runner reads the address from the policy
 `public-presence.waitlist-emails`, and logs a warning and writes nothing while
 none is set. It then reads the recipient's row in
 `public_presence_waitlist_email_choices`, or adds it with a new link key, and
-writes nothing for an address that stopped these emails. Either way it records
-the fact in `public_presence_waitlist_email_withheld`, which it reads first, so
-no later replay sends what was withheld.
+writes nothing for an address that stopped these emails. Either way, and for an
+account without a signup, it records the fact in
+`public_presence_waitlist_email_withheld`. It reads that table before it queues
+one, so no later replay sends what was withheld.
 
 The links lead to the public site that `CHASE_SETS_PUBLIC_ORIGIN` names, or to
 `https://chasesets.com` where it is unset, as on that site. A value that is not

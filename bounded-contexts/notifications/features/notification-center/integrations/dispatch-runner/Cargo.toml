@@ -9,6 +9,7 @@ native-postgres = [
   "chase-sets-projection-runner/native-postgres",
   "dep:chase-sets-ses-email",
   "dep:chrono",
+  "dep:tracing",
 ]
 
 [dependencies]
@@ -19,6 +20,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "now"],
 # which the plain email lists its data in.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 
 [dev-dependencies]
 # The parity example asks a follow-up's case for its leave as the host does.

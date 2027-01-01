@@ -4,12 +4,26 @@ import { waitlistEmailPolicy } from "../domain/email-policy";
 /** The error a delivery keeps that was queued when its address stopped these emails. */
 export const WAITLIST_EMAILS_STOPPED_LAST_ERROR = "not sent: the address stopped waitlist emails";
 
-export type WaitlistMailWithheldReason = "no-postal-address" | "stopped";
+export type WaitlistMailWithheldReason = "no-postal-address" | "stopped" | "no-signup";
 
 /** What every commercial waitlist email carries, or why none may go to this address. */
 export type WaitlistMail =
   | Readonly<{ linkKey: string; postalAddress: string }>
   | Readonly<{ withheld: WaitlistMailWithheldReason; before: boolean }>;
+
+/** Records for good that the email of a fact is never sent. The first reason stays. */
+export async function withholdWaitlistMail(
+  db: PgQueryable,
+  sourceEventId: string,
+  reason: WaitlistMailWithheldReason,
+): Promise<void> {
+  await db.query(
+    `INSERT INTO public_presence_waitlist_email_withheld (source_event_id, reason, withheld_at)
+           VALUES ($1, $2, now())
+           ON CONFLICT (source_event_id) DO NOTHING`,
+    [sourceEventId, reason],
+  );
+}
 
 /**
  * Reads what a commercial email to a normalized address about one fact needs, and gives the address its link key
@@ -29,12 +43,7 @@ export async function readWaitlistMail(
     return { withheld: before.rows[0].reason, before: true };
   }
   const withhold = async (reason: WaitlistMailWithheldReason) => {
-    await db.query(
-      `INSERT INTO public_presence_waitlist_email_withheld (source_event_id, reason, withheld_at)
-           VALUES ($1, $2, now())
-           ON CONFLICT (source_event_id) DO NOTHING`,
-      [sourceEventId, reason],
-    );
+    await withholdWaitlistMail(db, sourceEventId, reason);
     return { withheld: reason, before: false } as const;
   };
   const policy = await db.query<{ postal_address: string | null }>(
@@ -69,33 +78,48 @@ export type WaitlistSend = Readonly<{
   known: boolean;
   stopped: boolean;
   postalAddress: string | null;
+  /** When the claim runs out. An answer that arrives later no longer counts. */
+  claimedUntil: Date;
 }>;
 
 /**
  * The last read before a commercial email goes to its provider: whether the claim still holds, what the address
  * its link belongs to chose, and our postal address as it is now. It is one statement, so the three are true at
- * the same time.
+ * the same time. It goes by the database's clock as it runs: a time taken before, or the start of its transaction,
+ * would hide a claim or a policy that ended while it waited.
  */
 export async function readWaitlistSend(
   db: PgQueryable,
-  claim: Readonly<{ deliveryId: string; claimOwnerId: string; attemptCount: number; now: string }>,
+  claim: Readonly<{ deliveryId: string; claimOwnerId: string; attemptCount: number }>,
 ): Promise<WaitlistSend | null> {
-  const found = await db.query<{ known: boolean; stopped: boolean; postal_address: string | null }>(
-    `SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped,
+  const found = await db.query<{
+    known: boolean;
+    stopped: boolean;
+    claimed_until: Date | string;
+    postal_address: string | null;
+  }>(
+    `SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped, outbox.claimed_until,
              (SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '')
                 FROM platform_policy_documents
-                WHERE policy_key = $5 AND status = 'active' AND effective_from <= now()
-                  AND (effective_until IS NULL OR now() < effective_until)
+                WHERE policy_key = $4 AND status = 'active' AND effective_from <= clock_timestamp()
+                  AND (effective_until IS NULL OR clock_timestamp() < effective_until)
                 ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS postal_address
            FROM notification_outbox AS outbox
            LEFT JOIN public_presence_waitlist_email_choices AS choice
              ON choice.link_key = substring(outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' FROM '[?]key=([0-9a-f]{64})$')
            WHERE outbox.delivery_id = $1 AND outbox.claim_owner_id = $2 AND outbox.attempt_count = $3
-             AND outbox.status = 'sending' AND outbox.claimed_until > $4::timestamptz`,
-    [claim.deliveryId, claim.claimOwnerId, claim.attemptCount, claim.now, waitlistEmailPolicy.policyKey],
+             AND outbox.status = 'sending' AND outbox.claimed_until > clock_timestamp()`,
+    [claim.deliveryId, claim.claimOwnerId, claim.attemptCount, waitlistEmailPolicy.policyKey],
   );
   const row = found.rows[0];
-  return row ? { known: row.known, stopped: row.stopped, postalAddress: row.postal_address } : null;
+  return row
+    ? {
+        known: row.known,
+        stopped: row.stopped,
+        postalAddress: row.postal_address,
+        claimedUntil: new Date(row.claimed_until),
+      }
+    : null;
 }
 
 /**

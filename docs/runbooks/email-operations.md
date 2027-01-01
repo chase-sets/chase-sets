@@ -98,7 +98,7 @@ The waitlist's welcome, founders fee, open offers and beta opening emails, its w
 1. The postal address is the `public-presence.waitlist-emails` policy, with the value `{ "postalAddress": "<our address in one line>" }`. Set it in the platform policy console. It is empty until then. Never enter an address we do not receive mail at.
 2. While it is empty, none of these emails is queued or sent, the worker logs "A waitlist email was not queued", and a wave cannot be admitted. Order, payment and security emails are not affected.
 3. The worker reads the address, and whether the person has stopped these emails, again right before it sends one. The email shows the address as it is then. If there is none, the email is ended and the worker logs "A waitlist email was not sent".
-4. Nobody is sent later what was withheld meanwhile, not even after a projection replay, once the address is set or the person asks for these emails again. So clear the address only to stop these emails, not to edit it: save the new address over the old one.
+4. Nobody is sent later what was withheld meanwhile, not even after a projection replay, once the address is set, the person asks for these emails again or an account's signup turns up. So clear the address only to stop these emails, not to edit it: save the new address over the old one.
 5. An ended email keeps its `notification_outbox` row. `provider_name` says why: `waitlist-emails-stopped`, `waitlist-emails-no-postal-address`, or `waitlist-emails-no-link` for one that an older release queued without a link. Such a row has the status `sent`, as every suppressed delivery does, but nothing was sent.
 6. Each of these emails is one request to SES per attempt, and every further attempt comes from the outbox after the checks above. Other emails are still tried up to three times within one attempt.
 7. The link leads to `/unsubscribe` on the public site that `CHASE_SETS_PUBLIC_ORIGIN` names for the worker, or to `https://chasesets.com` when it is not set. Opening it changes nothing; its button, or the mail program's own, stops these emails at once and marks those still waiting `failed` with "not sent: the address stopped waitlist emails". The same page can ask for them again. An email that is already being sent at that moment can still arrive.
@@ -108,25 +108,23 @@ The waitlist's welcome, founders fee, open offers and beta opening emails, its w
 
 Roll out in this order:
 
-1. Leave the postal address empty. That keeps these emails off.
+1. Leave the postal address empty. That holds back only workers with these rules. An older worker that still runs sends these emails until it is replaced.
 2. Deploy, and wait until the schema, every `platform-api` pod, the public site and every `platform-worker` pod, its native runners included, are on a release with these rules. Read the pods as described in [Beta Wave Exposure](./beta-wave-exposure.md); a finished deploy workflow is not enough.
-3. Open `/unsubscribe?key=check` on the public site. It shows the button, and pressing it says that the link does not work. Anything else means the site or the API is not ready.
-4. Set the postal address.
+3. Wait until one more release has succeeded. A failed upgrade goes back to the release before it by itself, and until then that one has an older worker.
+4. Open `/unsubscribe?key=check` on the public site. It shows the button, and pressing it says that the link does not work. Anything else means the site or the API is not ready.
+5. Set the postal address.
 
-Clearing the address stops only workers that know these rules. **An older worker still sends these emails.** It reads neither the address nor anyone's choice, queues them for each new signup, and sends what is waiting, all without a link or an address. So:
+**Never take `platform-worker` back to a release without these rules.** Roll forward, or put these rules into the release you need to go back to. An older worker ignores the postal address, everyone's choice and the record of what was withheld. It emails people who unsubscribed even when the outbox is empty and nobody can join the waitlist: it only has to reach a delayed `identity.account.founders-window-opened` event, or a recent one again in a replay. Its emails have no link and no address.
 
-1. Keep the workers on this release if only another part has to go back.
-2. If the workers must go back, clear the address first. Then let the workers of this release end what is waiting. A signup's last email is due 14 days after it, so this can take as long. This read-only query counts what is left:
+If it cannot be avoided, two things of the older worker must not run: `public-presence-waitlist-transactional-email-projection`, which queues these emails, and `public-presence.notification-dispatcher`, which sends them. There is no switch for either:
 
-   ```sql
-   SELECT count(*) FROM notification_outbox
-   WHERE status IN ('pending', 'sending')
-     AND (message_json::jsonb ->> 'templateId' LIKE 'waitlist\_nurture\_%'
-       OR message_json::jsonb ->> 'templateId' = 'waitlist_beta_invitation');
-   ```
+1. `WORKER_NATIVE_PROJECTION_GROUPS` and `WORKER_NATIVE_JOBS` only choose whether the native host or TypeScript runs them.
+2. `WORKER_WAKE_DISABLED_PROJECTIONS` only stops the early wake. Polling still runs the projection.
+3. `NOTIFICATION_EMAIL_PROVIDER=noop` leaves both running. It keeps every email from being sent, sign-in, order and payment emails too, and marks them all as sent, so they are lost.
 
-3. If the count is not zero, or people can still join the waitlist, an older worker will send to them, including to people who unsubscribed. No setting stops only these emails on an older worker. `NOTIFICATION_EMAIL_PROVIDER=noop` does stop it, but it stops sign-in, order and payment emails too, and marks them as sent. Decide that before the rollback, not after it. Admit no wave meanwhile.
-4. Do not take `platform-api` or the public site back below this release once such an email has been sent. The links already sent must keep working.
+What is left is to have no `platform-worker` pod of the older release at all, which stops all background work. That is an incident decision under [Rollback](./doks-platform-operations.md#rollback), and the older release must not start its workers on the way. Clearing the postal address does not help. Admit no wave until the workers have these rules again. They end what an older worker queued, because it has no link.
+
+Do not take `platform-api` or the public site back below this release either once such an email has been sent. The links already sent must keep working. Keep the workers on this release if only another part has to go back.
 
 `public_presence_waitlist_email_choices` holds the links and choices, and `public_presence_waitlist_email_withheld` holds what was withheld. A projection replay cannot rebuild either. Keep both in every restore, and do not restore them to an earlier time than the last email sent: links made since then stop working, and people who unsubscribed since then are emailed again.
 

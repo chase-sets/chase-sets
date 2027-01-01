@@ -662,8 +662,9 @@ it.skipIf(!config)(
         console.info("g: an operator rebuild replays both subscriptions");
 
         // What was withheld stays so: one address had stopped these emails and
-        // gets them again, and we had no postal address and have one now. A
-        // rebuild replays both facts and writes an email for neither.
+        // gets them again, we had no postal address and have one now, and an
+        // account whose address had stopped them had no signup and has one now.
+        // A rebuild replays these facts and writes an email for none.
         const everywhere = async (sql: string, values: unknown[] = []) => {
           for (const db of [native, inc]) await db.query(sql, values);
         };
@@ -673,6 +674,11 @@ it.skipIf(!config)(
           ...window,
           betaAccessStartedAt: "2026-12-06T00:00:00.000Z",
           recipientEmail: "buy@x.test",
+        });
+        await opened("n4", {
+          ...window,
+          betaAccessStartedAt: "2026-12-07T00:00:00.000Z",
+          recipientEmail: "stopped@x.test",
         });
         note("n", await probe());
         warn.mockClear();
@@ -693,6 +699,7 @@ it.skipIf(!config)(
         await everywhere(
           "UPDATE public_presence_waitlist_email_choices SET stopped_at=NULL WHERE email='stopped@x.test'",
         );
+        await profile("stopped@x.test", "buy");
         note("n-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         await leased(otherControl, "waitlist-email-incumbent", (ctx) =>
           rebuildProjectionGroup(incumbent(inc, sources), ctx),

@@ -509,7 +509,7 @@ export function createNotificationOutboxDispatcher(
               const decision: NotificationSendDecision = options.sendCheck
                 ? await options.sendCheck.checkNotificationSend(delivery, {
                     claimOwnerId: options.claimOwnerId,
-                    now: now().toISOString(),
+                    now,
                   })
                 : { send: delivery };
               // Whoever holds or ended the delivery by now has recorded it, or will.
