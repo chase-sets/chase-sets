@@ -303,9 +303,9 @@ export async function peopled(bench: Bench) {
   await change(bench, "given back", reactivateUser, { userId: one }, active(12));
 
   // Whoever operates the platform keeps a way to sign in.
-  const boss = id("usr", 602);
-  await happened(bench, boss, [born(602)]);
-  await granted(bench, 602, "platform-admin", accounts.platform);
+  const boss = id("usr", 603);
+  await happened(bench, boss, [born(603)]);
+  await granted(bench, 603, "platform-admin", accounts.platform);
   await bench.sync();
   const last = "Nothing was changed: this is the only way left to sign in to this account.";
   await change(bench, "the last way of an operator", letInNoMore, way("magic-link", boss), last);
