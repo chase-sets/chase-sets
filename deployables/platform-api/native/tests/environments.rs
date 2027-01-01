@@ -603,6 +603,7 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/identity/api-keys",
             "/api/identity/api-keys/{id}",
             "/api/identity/consents",
+            "/api/identity/consents/agreements",
             "/api/identity/consents/terms-of-service",
             "/api/identity/current-actor-display",
             "/api/identity/invitations",
