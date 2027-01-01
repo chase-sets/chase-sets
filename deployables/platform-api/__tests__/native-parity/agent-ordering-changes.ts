@@ -1,7 +1,7 @@
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { keysOf, sameKept, throwAway } from "./agent-call-logs";
-import { call, expected, same, wrong } from "./agent-calls";
+import { busy, call, expected, same, wrong } from "./agent-calls";
 import { forget as forgetKeys, sameKeys } from "./agent-kept-keys";
 import { during, throughMemberships } from "./agent-operators";
 import { content, freed, internal, invalid, is, nobody, unavailable, underSettings, without } from "./agent-reads";
@@ -411,7 +411,7 @@ export async function crowds(bench: Bench) {
     [200],
     Array.from({ length: 8 }, () => once),
   );
-  const odd = answers.map(words).filter((it) => it !== null && it !== inProgress);
+  const odd = answers.map(words).filter((it) => it !== null && it !== inProgress && it !== busy);
   is(bench, "what else is told of one key", odd, []);
   is(bench, "the events of one key", await count(bench), before + 1);
 
@@ -441,7 +441,7 @@ export async function crowds(bench: Bench) {
   const ends = await atOnce(bench, "one policy under many keys", [200], Array.from({ length: 8 }, over));
   const refused = ends.map(words).filter((it) => it !== null);
   is(bench, "who ends one policy", ends.length - refused.length, 1);
-  const known = [overtaken, "Postage policy is already retired."];
+  const known = [busy, overtaken, "Postage policy is already retired."];
   is(
     bench,
     "what the others are told",

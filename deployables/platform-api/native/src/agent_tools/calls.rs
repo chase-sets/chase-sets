@@ -904,10 +904,19 @@ mod tests {
             "marketplace.get-seller-attention-queue",
         ];
         /// What a change looks up for itself, for whoever may make it, by a route for those who may only look.
-        const LOOKS_UP: [(&str, &str); 1] = [(
-            "inventory.create-import-batch",
-            "/api/inventory/storage-locations",
-        )];
+        const SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
+        const LOOKS_UP: [(&str, &str); 7] = [
+            (
+                "inventory.create-import-batch",
+                "/api/inventory/storage-locations",
+            ),
+            ("fulfillment.advance-shipment", SOLD),
+            ("fulfillment.cancel-shipment", SOLD),
+            ("fulfillment.dispatch-shipment", SOLD),
+            ("fulfillment.purchase-label", SOLD),
+            ("fulfillment.raise-shipment-exception", SOLD),
+            ("fulfillment.void-label", SOLD),
+        ];
         let no_pages = std::path::Path::new("nowhere");
         let catalog = Catalog::new(no_pages, Some(&|_| true));
         let mut names = Vec::new();

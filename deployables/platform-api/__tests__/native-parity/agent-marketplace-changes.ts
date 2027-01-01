@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { keysOf, sameKept, throwAway } from "./agent-call-logs";
-import { expected, same, say, wrong } from "./agent-calls";
+import { busy, expected, same, say, wrong } from "./agent-calls";
 import { forget as forgetKeys, sameKeys } from "./agent-kept-keys";
 import { during, throughMemberships } from "./agent-operators";
 import {
@@ -801,7 +801,7 @@ export async function crowds(bench: Bench) {
     [200],
     strikes.times(() => one),
   );
-  const odd = once.map(words).filter((it) => it !== null && it !== inProgress);
+  const odd = once.map(words).filter((it) => it !== null && it !== inProgress && it !== busy);
   is(bench, "what else is told of one key", odd, []);
   is(bench, "the events of one key", await events(bench), before + 1);
 

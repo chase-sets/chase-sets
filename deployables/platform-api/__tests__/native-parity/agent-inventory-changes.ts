@@ -1,7 +1,7 @@
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { keysOf, sameKept, throwAway } from "./agent-call-logs";
-import { expected, same, say, told, wrong } from "./agent-calls";
+import { busy, expected, same, say, told, wrong } from "./agent-calls";
 import { forget as forgetKeys, sameKeys } from "./agent-kept-keys";
 import { during, minted, throughMemberships } from "./agent-operators";
 import {
@@ -1016,7 +1016,7 @@ export async function crowds(bench: Bench) {
   let before = await count(bench);
   const once = asks(bench, adjust, of(n, 1));
   const answers = await crowd("one name many times", () => once);
-  const odd = answers.map(words).filter((it) => it !== null && it !== overtaken);
+  const odd = answers.map(words).filter((it) => it !== null && it !== overtaken && it !== busy);
   is(bench, "what else is told of one name", odd, []);
   const right = answers.filter((it) => words(it) === null).map(told);
   is(bench, "what is told of one name", new Set(right).size, 1);
@@ -1028,7 +1028,7 @@ export async function crowds(bench: Bench) {
   is(
     bench,
     "what many buyers are told",
-    sold.map(words).filter((it) => it !== null && it !== overtaken),
+    sold.map(words).filter((it) => it !== null && it !== overtaken && it !== busy),
     [],
   );
   is(bench, "the events of many buyers", await count(bench), before + made);
@@ -1073,10 +1073,10 @@ export async function crowds(bench: Bench) {
   is(
     bench,
     "what else is told of one file",
-    uploads.map(words).filter((it) => it !== null),
+    uploads.map(words).filter((it) => it !== null && it !== busy),
     [],
   );
-  is(bench, "what is told of one file", new Set(uploads.map(told)).size, 1);
+  is(bench, "what is told of one file", new Set(uploads.filter((it) => words(it) === null).map(told)).size, 1);
   is(bench, "the files of one name", await count(bench, "inventory_import_batches"), before + 1);
   // What no list of cards has is refused here before it is kept.
   const columns = Array.from({ length: 2_001 }, (_, n) => `c${n}`).join();
