@@ -559,7 +559,7 @@ export const settlementService = {
         "settlement",
         "request-payout",
         "Request Payout",
-        "Request an account payout from available balance.",
+        "Request an account payout from available balance. If the outcome is unknown, look at the account's payouts with settlement.list-payouts before requesting another, because the payout may exist.",
         "payouts.request",
         objectSchema(
           {

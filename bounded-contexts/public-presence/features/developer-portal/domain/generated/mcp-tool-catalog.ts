@@ -8789,7 +8789,8 @@ export const mcpToolCatalog = [
   {
     name: "settlement.request-payout",
     title: "Request Payout",
-    description: "Request an account payout from available balance.",
+    description:
+      "Request an account payout from available balance. If the outcome is unknown, look at the account's payouts with settlement.list-payouts before requesting another, because the payout may exist.",
     availability: "available",
     serviceId: "settlement",
     risk: "sensitive",
