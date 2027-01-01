@@ -3901,7 +3901,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 55);
+    assert_eq!(count, 56);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
