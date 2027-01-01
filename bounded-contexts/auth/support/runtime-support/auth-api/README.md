@@ -167,6 +167,20 @@ nobody else, answers a tool only while its route is native, and keeps the keys o
    refusal is the answer to its key, so asking again takes a new one.
 4. Ending a sign-in waits for nobody, as at its route. Ending one that was ended is answered the same.
 
+`agents/inviting.rs` answers two more, where the routes of Identity are native too: `identity.create-and-send-invitation`
+and `identity.resend-and-send-invitation`. Identity stores the invitation, and then the link is sent as
+`POST /invitations/acceptance-link/request` sends it, to the page of the invitation at the site the agent asked.
+
+1. The limits of that route count here as well, for the invitation and for the address the agent asks from.
+2. Where the link is not sent, for whatever reason, the invitation stays and the caller is told "The invitation was
+   saved, but its acceptance email could not be sent." That is the answer to its key. To have the link sent,
+   somebody finds the invitation and sends it again under another key.
+3. Auth waits up to two and a half seconds until it has read of the invitation. One it has not read of by then is
+   stored, and its link is not sent.
+4. A host that ends between the two leaves an invitation without a link. What came of its key is unknown, and the key
+   invites nobody a second time.
+5. The log says that a link was not sent, and not to whom.
+
 ## Signing in
 
 1. An address nobody has, somebody without a password and a wrong password get the same answer, 401, and a

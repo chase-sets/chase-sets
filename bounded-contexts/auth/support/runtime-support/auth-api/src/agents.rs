@@ -1,6 +1,8 @@
 //! What agents call of the sign-ins at `/mcp`: `features/sessions/api/mcp.ts`. Each tool does what a route does, for who
 //! operates the platform. The host lets in nobody else, and keeps the keys of the changes.
 
+pub mod inviting;
+
 use crate::{
     NAME,
     changes::{self, Changes, Command, Ended, MARKETPLACE, Refused},
@@ -193,6 +195,7 @@ mod tests {
             is_operators: true,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }

@@ -16,6 +16,10 @@ use std::collections::BTreeSet;
 const API: &str = include_str!("../../../../api.ts");
 const SESSION_ROUTES: &str = include_str!("../../../../features/sessions/api/route.ts");
 const SESSION_AGENTS: &str = include_str!("../../../../features/sessions/api/mcp.ts");
+const INVITING: &str = include_str!("../../../../../identity/features/invitations/api/mcp.ts");
+const ASKING_FOR_LINK: &str = include_str!(
+    "../../../../../identity/features/invitations/integrations/request-invitation-acceptance-link.ts"
+);
 const SESSION_DOMAIN: &str = include_str!("../../../../features/sessions/domain/domain.ts");
 const SESSION_EPOCHS: &str = include_str!("../../../../features/sessions/api/owner-epochs.ts");
 const SESSION_RUNTIME: &str = include_str!("../../../../features/sessions/api/runtime.ts");
@@ -305,6 +309,24 @@ fn the_typescript_is_the_one_this_follows() {
             "type SessionRecord =",
             "\n    resourceHandlers: {},",
             0x68da_6a15_a2c5_d45a,
+        ),
+        (
+            INVITING,
+            "  const createAndSendInvitation:",
+            "\n  const loadInvitation =",
+            0x83dd_42ce_2546_cbe6,
+        ),
+        (
+            INVITING,
+            "  const resendAndSendInvitation:",
+            "\n  const getInvitation:",
+            0xf0a0_afe7_6a76_c73c,
+        ),
+        (
+            ASKING_FOR_LINK,
+            "export async function requestInvitationAcceptanceLink(",
+            "",
+            0x12d5_9c0d_7a27_ab73,
         ),
         (
             SESSION_DOMAIN,
@@ -2584,6 +2606,7 @@ fn an_agent_reads_the_same_words() {
         (SESSION_DOMAIN, agents::ACCOUNT_UNAVAILABLE),
         (SESSION_DOMAIN, agents::ACCOUNT_CURRENT),
         (SESSION_DOMAIN, agents::NOT_BEGUN),
+        (ASKING_FOR_LINK, agents::inviting::NOT_SENT),
     ] {
         assert!(source.contains(&format!("\"{words}\"")), "{words}");
     }

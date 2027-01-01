@@ -11,7 +11,7 @@ use crate::{
     choosing, claiming, companies, current,
     destinations::Site,
     guests::{self, Guests, Token},
-    invitations::{self, Invitations},
+    invitations::{self, After, Invitations},
     links::Links,
     member,
     passkey_making::{self, Adding, Sent},
@@ -726,7 +726,7 @@ impl Routes {
         }
         let asked = (&*self.page(&call)?, &*call.address());
         let by = (&self.requests.admission, self.password.lifetimes);
-        let of = (&call.headers, trace);
+        let of = (After::Named(&call.headers), trace);
         let link = self
             .invitations
             .link((&self.db, &identity), by, of, &body, asked);

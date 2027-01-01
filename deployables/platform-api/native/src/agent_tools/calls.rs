@@ -31,6 +31,7 @@ use std::{collections::HashMap, sync::Arc};
 pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
     &chase_sets_auth_api::agents::TOOLS,
+    &chase_sets_auth_api::agents::inviting::TOOLS,
     &chase_sets_catalog_api::agents::TOOLS,
     &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_catalog_api::agents::many::TOOLS,
@@ -103,6 +104,13 @@ impl Here {
     fn answers(&self, tool: &Tool) -> bool {
         let mut reads = tool.reads_too.iter().map(|path| (Method::GET, *path));
         self.routes.contains(&tool.same_as) && reads.all(|route| self.routes.contains(&route))
+    }
+
+    /// The same with all that it changes, once there is something that runs it.
+    fn runs(&self, tool: &Tool, runs: &dyn Runs) -> bool {
+        let makes_too = runs.makes_too(tool);
+        let has = |routes: &[(Method, &str)]| routes.iter().all(|it| self.routes.contains(it));
+        self.answers(tool) && makes_too.is_some_and(has)
     }
 }
 
@@ -182,10 +190,7 @@ impl Calls {
                 continue;
             }
             let runs = (of.runs)(hosted);
-            let answered = answered.filter(|tool| {
-                let routes = runs.makes_too(tool);
-                routes.is_some_and(|routes| routes.iter().all(|route| here.routes.contains(route)))
-            });
+            let answered = answered.filter(|tool| here.runs(tool, &*runs));
             natives.extend(answered.map(|tool| {
                 let runs = runs.clone();
                 (tool.name, Native { tool, runs })
@@ -478,6 +483,7 @@ impl Calls {
             is_operators: offer.boundary.scope == Scope::Operator,
             is_repeat: false,
             origin: calling.origin.to_owned(),
+            address: calling.address.map(str::to_owned),
             trace: calling.trace,
         }
     }
@@ -884,6 +890,54 @@ mod tests {
         Hosted::new(databases, settings, limits)
     }
 
+    /// The route that a tool of a context names. A change may be one of another context.
+    fn the_rule(own: &Context, method: &Method, path: &str) -> &'static Rule {
+        let rules = move |of: &'static Context| {
+            let rules = of.mount.rules.iter();
+            rules.filter(move |it| (&it.method, it.path) == (method, path))
+        };
+        let (own, others): (Vec<_>, Vec<_>) = crate::CONTEXTS
+            .iter()
+            .copied()
+            .partition(|of| of.mount.name == own.mount.name);
+        let mut found: Vec<_> = own.into_iter().flat_map(rules).collect();
+        if found.is_empty() && method != Method::GET {
+            found = others.into_iter().flat_map(rules).collect();
+        }
+        assert_eq!(found.len(), 1, "{method} {path} is not one route");
+        found[0]
+    }
+
+    /// With the route of either context left to the TypeScript API, so is the whole tool.
+    #[tokio::test]
+    async fn a_tool_of_two_contexts_needs_the_routes_of_both() {
+        let inviting = &chase_sets_auth_api::agents::inviting::TOOLS;
+        let context = crate::CONTEXTS
+            .iter()
+            .find(|it| it.mount.name == inviting.context);
+        let runs = (inviting.runs)(&nowhere(context.unwrap()));
+        for tool in inviting.tools {
+            let all: Vec<_> = [tool.same_as.clone()]
+                .into_iter()
+                .chain(runs.makes_too(tool).unwrap().iter().cloned())
+                .collect();
+            let has = |routes: Vec<_>| {
+                let here = Here {
+                    routes,
+                    streams: None,
+                };
+                here.runs(tool, &*runs)
+            };
+            assert!(has(all.clone()), "{}", tool.name);
+            assert_eq!(all.len(), 2);
+            for left in 0..all.len() {
+                let mut some = all.clone();
+                some.remove(left);
+                assert!(!has(some), "{}", tool.name);
+            }
+        }
+    }
+
     /// What is offered does what a route here does. A read stores nothing. A change has a key under which its
     /// context or the host makes it once, and what its caller agreed to.
     ///
@@ -891,7 +945,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 25] = [
+        const COMPARED: [&str; 26] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
@@ -908,6 +962,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
             include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
             include_str!("../../../__tests__/native-parity/agent-inventory-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-invitations.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
@@ -951,9 +1006,7 @@ mod tests {
             let runs = (of.runs)(&hosted);
             for tool in of.tools {
                 let (method, path) = &tool.same_as;
-                let mut rules = context.mount.rules.iter();
-                let rule = rules.find(|rule| (&rule.method, &rule.path) == (method, path));
-                let rule = rule.unwrap_or_else(|| panic!("{} is no route", tool.name));
+                let rule = the_rule(context, method, path);
                 // Nobody gets by a tool what the route would refuse them.
                 let offer = catalog.offers().find(|offer| offer.name == tool.name);
                 let offer = offer.unwrap_or_else(|| panic!("{} is not let in", tool.name));
@@ -977,20 +1030,6 @@ mod tests {
                     "{} asks for less than its route, or for no less",
                     tool.name
                 );
-                let makes_too = runs.makes_too(tool);
-                for (method, path) in
-                    makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
-                {
-                    let mut rules = context.mount.rules.iter();
-                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
-                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
-                    assert!(!asked.is_read, "{} changes something", tool.name);
-                    assert!(
-                        is_as_strict(made),
-                        "{} asks for less than {path}",
-                        tool.name
-                    );
-                }
                 for path in tool.reads_too {
                     let mut rules = context.mount.rules.iter();
                     let read = rules.find(|it| it.method == Method::GET && it.path == *path);
@@ -1007,9 +1046,7 @@ mod tests {
                 for (method, path) in
                     makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
                 {
-                    let mut rules = context.mount.rules.iter();
-                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
-                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
+                    let made = the_rule(context, method, path);
                     assert!(!asked.is_read, "{} changes something", tool.name);
                     assert!(
                         is_as_strict(made),
