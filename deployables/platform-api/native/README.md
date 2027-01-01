@@ -591,7 +591,7 @@ Of the Catalog, the TypeScript bootstrap alone fills in the measures of items th
 
 ## Running a command while no worker does
 
-`chase-sets-platform-api workers-stopped -- <command>` is the third that is no host. It does for the Job that prepares a
+`chase-sets-platform-api workers-stopped -- <command>` is no host. It does for the Job that prepares a
 release what [`bootstrap-quiesce.mjs`](../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs) does in the mode
 `helm-hook`, with the same settings. The chart still runs the script.
 
@@ -627,7 +627,7 @@ come back can take longer where Kubernetes is slow to answer.
 
 ## What a release does first
 
-`chase-sets-platform-api release-start` is the fourth. It works in the platform's own database, at
+`chase-sets-platform-api release-start` is no host. It works in the platform's own database, at
 `PLATFORM_CONTROL_DATABASE_URL`, once the [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md)
 is there, and ends, with 1 when a step fails. Nothing runs it yet.
 
@@ -642,7 +642,7 @@ is there, and ends, with 1 when a step fails. Nothing runs it yet.
 
 ## The databases of a preview
 
-`chase-sets-platform-api preview-databases` is the fifth. For each `DATABASE_URL_`, `PLATFORM_CONTROL_DATABASE_URL` and
+`chase-sets-platform-api preview-databases` is no host. For each `DATABASE_URL_`, `PLATFORM_CONTROL_DATABASE_URL` and
 `PLATFORM_WORK_SIGNAL_DATABASE_URL` it makes the login and the database named there, in the PostgreSQL at
 `PLATFORM_PREVIEW_POSTGRES_ADMIN_URL`, and gives Discovery's the extensions that its login may not install. Where they are
 there already, the login gets the password of the setting and its database. It waits two minutes for that PostgreSQL to
