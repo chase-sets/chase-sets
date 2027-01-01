@@ -2,7 +2,7 @@
 
 The four routes that make, show and end the grant an operator pairs the browser extension with, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and answer
-until `PLATFORM_API_NATIVE_CONTEXTS` names `operator-session`. No environment does. Both write the same rows under
+until `PLATFORM_API_NATIVE_CONTEXTS` names `operator-session`, as staging and previews do. Both write the same rows under
 the same lock, so requests may be split between them.
 
 | Route | Who | What |

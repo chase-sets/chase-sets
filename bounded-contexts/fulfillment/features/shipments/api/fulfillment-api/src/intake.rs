@@ -14,7 +14,8 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Pool, StoreError, append_all, create_id, now,
+    Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, append_all,
+    create_id, now,
 };
 use chase_sets_projection_runner::{
     js,
@@ -65,6 +66,8 @@ pub const POLICY: &str = "return-intake-v1";
 #[derive(Debug, PartialEq)]
 pub(crate) enum Stop {
     Told(&'static str),
+    /// The same, in words that name something.
+    Named(String),
     Overtaken,
     /// Only the TypeScript API can tell. Nothing was stored.
     Relayed,
@@ -94,6 +97,7 @@ impl Stop {
     pub fn answer(self, code: &str, status: StatusCode) -> Result<Answer, Failed> {
         match self {
             Self::Told(words) => Ok(Answer::error(status, code, words)),
+            Self::Named(words) => Ok(Answer::error(status, code, &words)),
             Self::Overtaken => Ok(Answer::error(
                 StatusCode::CONFLICT,
                 "stale_intake",
@@ -404,19 +408,34 @@ pub(crate) async fn append(
     expected: i64,
     events: &[NewEvent],
 ) -> Result<i64, Stop> {
+    let stored = add(&mut db.session().await?, context, stream, expected, events).await?;
+    told(commits, &stored)
+}
+
+/// What [`append`] stores, in the transaction of the session if it has one.
+pub(crate) async fn add(
+    session: &mut Session,
+    context: &Context,
+    stream: &str,
+    expected: i64,
+    events: &[NewEvent],
+) -> Result<Vec<Stored>, Stop> {
     let append = Append {
         stream,
         expected: Expected::Version(expected),
         context,
         events,
     };
-    let stored = append_all(&mut db.session().await?, &[append]).await;
-    let stored = match stored {
-        Ok(stored) => stored.concat(),
-        Err(StoreError::Conflict) => return Err(Stop::Overtaken),
-        Err(why) => return Err(why.into()),
-    };
-    commits.record(NAME, &stored);
+    match append_all(session, &[append]).await {
+        Ok(stored) => Ok(stored.concat()),
+        Err(StoreError::Conflict) => Err(Stop::Overtaken),
+        Err(why) => Err(why.into()),
+    }
+}
+
+/// Tells of what was committed, and which version its stream has then.
+pub(crate) fn told(commits: &Commits, stored: &[Stored]) -> Result<i64, Stop> {
+    commits.record(NAME, stored);
     let last = stored.last().ok_or_else(unread)?;
     Ok(last.version)
 }

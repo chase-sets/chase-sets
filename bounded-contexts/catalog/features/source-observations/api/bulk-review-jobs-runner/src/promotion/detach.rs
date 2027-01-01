@@ -284,7 +284,7 @@ mod tests {
                     ],
                 },
             }),
-            corrects: None,
+            by: None,
             at: None,
         };
         let stream = "catalog.source-observation-obs_1".to_owned();
@@ -307,10 +307,7 @@ mod tests {
         bind(&mut elsewhere, &card(), "cat_9", None);
         assert_eq!(refused(&mut elsewhere, "cat_1"), Kept::Elsewhere);
         let mut begun = store();
-        let batch = vec![Written {
-            kind: "x".into(),
-            payload: json!({}),
-        }];
+        let batch = vec![Written::new("x", json!({}))];
         let execution = Execution::new(&"a".repeat(64), 2, vec![batch]);
         bind(&mut begun, &card(), "cat_1", Some(&execution));
         assert_eq!(refused(&mut begun, "cat_1"), Kept::Unfinished);
@@ -318,7 +315,7 @@ mod tests {
         let end = Entry {
             kind: "catalog.catalog-item.archived".into(),
             payload: json!({}),
-            corrects: None,
+            by: None,
             at: None,
         };
         let history = ended.streams.get_mut("catalog.item-cat_1").unwrap();

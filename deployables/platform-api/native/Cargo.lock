@@ -797,6 +797,7 @@ dependencies = [
 name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-easypost",
@@ -1855,6 +1856,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "opentelemetry",
+ "ring",
  "rustix",
  "serde",
  "serde_json",
@@ -1872,6 +1874,7 @@ name = "chase-sets-platform-control-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-catalog-providers-api",
  "chase-sets-event-store",
  "chase-sets-platform-operations-api",
  "chase-sets-projection-runner",
@@ -1948,6 +1951,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
+ "chase-sets-policy-documents",
  "chase-sets-pricing-economics-override-runner",
  "chase-sets-pricing-economics-resolver",
  "chase-sets-pricing-js-math",
