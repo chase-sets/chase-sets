@@ -3960,6 +3960,9 @@ function runQueuedScrydexLorcanaCardPage(setId: string, cards: readonly object[]
 }
 
 describe("source observation runtime: resolved-unit import rollout enforcement", () => {
+  // These imports start as a batch's do, whose credit limits allow them.
+  const assertMayStart = async () => undefined;
+
   it("denies import preview and start for a stopped resolved unit while a sibling Scrydex unit proceeds", async () => {
     const stoppedUnitKey = await resolvedScrydexUnitKey(SCRYDEX_ONE_PIECE_PROFILE_KEY);
     const policy = createCatalogIntegrationRolloutControlPolicy({ disabledImportUnits: [stoppedUnitKey] });
@@ -4007,7 +4010,12 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
       expectUnitRolloutDenial(startError, "imports-disabled", stoppedUnitKey);
       expect(startHarness.insertedJobs).toEqual([]);
       await expect(
-        startServices.enqueueIntegrationJob({ action: "import", scope: SCRYDEX_LORCANA_SCOPE, context }),
+        startServices.enqueueIntegrationJob({
+          action: "import",
+          scope: SCRYDEX_LORCANA_SCOPE,
+          context,
+          assertMayStart,
+        }),
       ).resolves.toMatchObject({ status: "queued" });
       expect(startHarness.insertedJobs).toHaveLength(1);
     } finally {
@@ -4026,7 +4034,7 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
       {} as ReferenceDataServices,
       sharedScrydexProfileVersions(),
       createCatalogIntegrationRolloutControlPolicy(),
-    ).enqueueIntegrationJob({ action: "import", scope: SCRYDEX_ONE_PIECE_SCOPE, context });
+    ).enqueueIntegrationJob({ action: "import", scope: SCRYDEX_ONE_PIECE_SCOPE, context, assertMayStart });
     const enqueuedPayload = enqueueHarness.insertedJobs[0]?.payload as {
       scope: Record<string, unknown>;
       profileSnapshot: Record<string, unknown>;
@@ -4110,6 +4118,9 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
 });
 
 describe("source observation runtime: resolved-unit import rollout enforcement", () => {
+  // These imports start as a batch's do, whose credit limits allow them.
+  const assertMayStart = async () => undefined;
+
   it("denies starting a current-active reapply for the resolved stopped unit and defers original-source reapply to per-unit execution", async () => {
     const tcgdexUnitKey = catalogProviderProfileVersionIngestionUnitKey(currentTcgdexProfileVersion());
     const policy = createCatalogIntegrationRolloutControlPolicy({ disabledReapplyUnits: [tcgdexUnitKey] });
