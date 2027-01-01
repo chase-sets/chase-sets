@@ -8,7 +8,7 @@ use crate::{
     shared::{GROUPS, MULTI_GROUPS},
     worker::{Refused, Worker},
 };
-use chase_sets_projection_schedule::{Cause, postgres::Address};
+use chase_sets_projection_schedule::Cause;
 use chase_sets_worker_settings::{Profile, Settings};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 use tokio::time::timeout;
