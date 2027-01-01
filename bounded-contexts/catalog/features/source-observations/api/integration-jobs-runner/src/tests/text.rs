@@ -199,7 +199,7 @@ fn the_rules_are_the_incumbent_text() {
             SEALED,
             "",
             "the sets of sealed products",
-            0xccc8_52ba_28bd_7932,
+            0x1cda_3b1f_c8fc_83ec,
         ),
         (
             RELEASED,
@@ -660,9 +660,9 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0xeed4_21c5_dde1_4667,
+            0x10a7_998c_7dfa_027d,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x6111_9d3f_abee_b6ad),
+        (TCGDEX_VARIANTS, "", "the variants", 0x535f_583d_d766_580e),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,

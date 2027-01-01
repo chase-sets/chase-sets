@@ -10,6 +10,7 @@ export type MarketplaceListingDomainErrorCode =
   | "out-of-stock"
   | "quantity-exceeds-stock"
   | "quantity-sold"
+  | "listed-elsewhere"
   | "command-rejected";
 
 /** The place an Inventory item is kept has no complete address to ship from. */

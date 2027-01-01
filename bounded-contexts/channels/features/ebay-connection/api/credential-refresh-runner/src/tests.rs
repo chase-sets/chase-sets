@@ -140,6 +140,7 @@ mod job {
             (flat(SCHEDULED), &refresh),
             (flat(RECORD).replace("$5::text::jsonb", "$5"), &refresh),
             (first, &schedule),
+            (flat(RETIRE), &schedule),
             (due(DUE), &schedule),
             (due(STILL_DUE), &schedule),
         ] {
@@ -148,6 +149,14 @@ mod job {
         assert_eq!(due(DUE), due(STILL_DUE));
         for (rule, incumbent) in [
             (format!("const seedPage = {PAGE};").as_str(), &refresh),
+            (
+                "const admitted = await scheduleCredentialRefresh(db, envelope, tokens, context, deps.now()); if (!admitted) await observe( db, { connection_id: envelope.connectionId, account_id: envelope.accountId, token_generation: String(envelope.tokenGeneration), schedule_generation: \"1\", attempt: 1,",
+                &refresh,
+            ),
+            (
+                "if (!sameGeneration) await retireCredentialRefresh(db, envelope.connectionId);",
+                &schedule,
+            ),
             (
                 "// eBay was not asked, so this says nothing about the seller's grant. The claim keeps its attempt. throw error;",
                 &refresh,

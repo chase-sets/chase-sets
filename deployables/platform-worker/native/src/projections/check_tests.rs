@@ -31,8 +31,9 @@ fn told(held: Vec<Refused>) -> BTreeSet<(String, &'static str)> {
     held.into_iter().map(|of| (of.part, of.reason)).collect()
 }
 
-/// What is named whatever the settings say, until it has a native runner.
-const ALWAYS: [(&str, &str); 3] = [
+/// What is named of a worker with everything on, until it has a native runner.
+const ALWAYS: [(&str, &str); 4] = [
+    ("channels.ebay-card-origins", "typescript-only"),
     ("projection-generation-retention", "typescript-only"),
     ("projection-ledger-compaction", "typescript-only"),
     ("waiting-refunds", "typescript-only"),

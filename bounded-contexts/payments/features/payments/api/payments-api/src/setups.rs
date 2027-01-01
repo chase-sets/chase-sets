@@ -12,6 +12,7 @@ use crate::{
     changes::{Changer, Stop, attempt_of, come, grant, unconfirmed},
     keeping::{self, CONSENT, Saving},
     methods::{self, View},
+    resumed::now_ms,
     webhook::effects,
 };
 use chase_sets_api_mounts::{Acting, Answer, Call, Failed, coerce, sites::Sites};
@@ -29,7 +30,8 @@ macro_rules! setup {
         concat!(
             "\
 SELECT setup_reference_id, account_id, processor_setup_reference, processor_client_secret,
-  processor_redirect_url, processor_status, provider_customer_reference, agent_grant_id, consent_id, consent_text
+  processor_redirect_url, processor_status, provider_customer_reference, agent_grant_id, consent_id, consent_text,
+  floor(extract(epoch FROM created_at) * 1000)::int8
 FROM payments_saved_checkout_setup_sessions
 WHERE ",
             $by,
@@ -61,7 +63,7 @@ INSERT INTO payments_saved_checkout_setup_sessions (
   processor_setup_reference, processor_client_secret, processor_redirect_url, processor_status,
   consent_id, consent_text, created_at, updated_at
 ) VALUES (
-  $1, $2, $3, 'stripe', $4, $5, $6, NULL, $7, $8, $9, $10::text::timestamptz, $10::text::timestamptz
+  $1, $2, $3, 'stripe', $4, $5, $6, $7, $8, $9, $10, $11::text::timestamptz, $11::text::timestamptz
 )
 ON CONFLICT (setup_reference_id) DO UPDATE
 SET processor_setup_reference = EXCLUDED.processor_setup_reference,
@@ -82,22 +84,32 @@ pub const NOT_CONFIRMED: &str = "The payment provider couldn't confirm the card 
 pub struct Desk<'a> {
     pub db: &'a Pool,
     pub stripe: &'a Stripe,
-    pub sites: Sites,
-    pub publishable_key: Option<&'a str>,
+}
+
+/// The page a setup is made on.
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    /// The site it is left for, and the page there.
+    pub site: &'a str,
+    pub page: &'a str,
+    /// Whether it is Stripe's own.
+    pub is_hosted: bool,
 }
 
 /// A setup as it is stored.
-struct Stored {
-    id: String,
+pub struct Stored {
+    pub id: String,
     account: String,
     reference: String,
     client_secret: Option<String>,
-    redirect_url: Option<String>,
-    status: String,
+    pub redirect_url: Option<String>,
+    pub status: String,
     customer: String,
     grant: Option<String>,
     consent: String,
-    consent_text: String,
+    pub consent_text: String,
+    /// In milliseconds, as `now_ms` tells them.
+    pub created_at: i64,
 }
 
 impl Stored {
@@ -113,6 +125,7 @@ impl Stored {
             grant: column(row, 7)?,
             consent: column(row, 8)?,
             consent_text: column(row, 9)?,
+            created_at: column(row, 10)?,
         })
     }
 
@@ -122,13 +135,14 @@ impl Stored {
     }
 
     async fn keep(&self, db: &mut Session) -> Result<(), DbError> {
-        let of: [Param<'_>; 10] = [
+        let of: [Param<'_>; 11] = [
             (&self.id, Type::TEXT),
             (&self.account, Type::TEXT),
             (&self.grant, Type::TEXT),
             (&self.customer, Type::TEXT),
             (&self.reference, Type::TEXT),
             (&self.client_secret, Type::TEXT),
+            (&self.redirect_url, Type::TEXT),
             (&self.status, Type::TEXT),
             (&self.consent, Type::TEXT),
             (&self.consent_text, Type::TEXT),
@@ -175,39 +189,56 @@ pub(crate) async fn customer(db: &Pool, stripe: &Stripe, account: &str) -> Resul
 }
 
 impl Desk<'_> {
-    pub async fn begin(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
+    pub async fn begin(
+        &self,
+        call: Call,
+        acting: Option<&Acting>,
+        sites: Sites,
+        publishable_key: Option<&str>,
+    ) -> Result<Answer, Failed> {
         // Stripe is asked once the attempt is stored, and nobody else answers after that.
         changes_only_databases();
         let changer = Changer::of(self.db, &call)?;
-        let site = self.sites.public(&call);
+        let site = sites.public(&call);
         let body = match changer.read(call.body).await {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
-        Ok(
-            match self.begun(&changer, &site, &body, grant(acting)).await {
-                Ok(setup) => Answer::new(StatusCode::CREATED, setup.shown(self.publishable_key)),
-                Err(stop) => stop.answer(),
-            },
-        )
+        let begun = async {
+            let page = match &body["returnUrlPath"] {
+                Value::Null => PAGE.to_owned(),
+                page => coerce::string(page).ok_or_else(|| unconfirmed("the page has no text"))?,
+            };
+            let shown = Shown {
+                site: &site,
+                page: &page,
+                is_hosted: false,
+            };
+            let id = attempt_of(&body)?;
+            self.begun(&changer, shown, id, grant(acting)).await
+        };
+        Ok(match begun.await {
+            Ok(setup) => Answer::new(StatusCode::CREATED, setup.shown(publishable_key)),
+            Err(stop) => stop.answer(),
+        })
     }
 
     /// The setup its account goes on with.
-    async fn begun(
+    pub async fn begun(
         &self,
         changer: &Changer<'_>,
-        site: &str,
-        body: &Value,
+        shown: Shown<'_>,
+        id: &str,
         grant: Option<&str>,
     ) -> Result<Stored, Stop> {
-        let page = match &body["returnUrlPath"] {
-            Value::Null => PAGE.to_owned(),
-            page => coerce::string(page).ok_or_else(|| unconfirmed("the page has no text"))?,
-        };
-        let id = attempt_of(body)?;
-        let return_url = return_url(site, &page).ok_or(Stop::Refused(BAD_RETURN))?;
+        let return_url = return_url(shown.site, shown.page).ok_or(Stop::Refused(BAD_RETURN))?;
         let return_url = &*return_url;
-        let attempt = changer.attempt(grant, Change::Setup { return_url }, id);
+        let is_hosted = shown.is_hosted;
+        let change = Change::Setup {
+            return_url,
+            is_hosted,
+        };
+        let attempt = changer.attempt(grant, change, id);
         let mut db = self.db.session().await?;
         let mut at = come(&mut db, &attempt).await?;
         if at == Come::Nowhere {
@@ -217,7 +248,9 @@ impl Desk<'_> {
             Come::New(setup) => {
                 // Nobody waits for a connection meanwhile.
                 drop(db);
-                let made = self.made(changer.account(), setup, grant).await?;
+                let page = is_hosted.then(|| left_for(return_url, &setup));
+                let made = self.made(changer.account(), setup, grant, page.as_deref());
+                let made = made.await?;
                 let mut db = self.db.session().await?;
                 made.keep(&mut db).await?;
                 changer.end(&mut db, &attempt, &made.id, true).await?;
@@ -237,7 +270,13 @@ impl Desk<'_> {
     }
 
     /// Has Stripe make the setup, and the account's customer where it has none.
-    async fn made(&self, account: &str, id: String, grant: Option<&str>) -> Result<Stored, Stop> {
+    async fn made(
+        &self,
+        account: &str,
+        id: String,
+        grant: Option<&str>,
+        left_for: Option<&str>,
+    ) -> Result<Stored, Stop> {
         let customer = customer(self.db, self.stripe, account).await?;
         let consent = create_id("consent");
         let new = NewSetup {
@@ -245,6 +284,7 @@ impl Desk<'_> {
             customer: &customer,
             consent: &consent,
             consent_text: CONSENT,
+            left_for,
             idempotency_key: &format!("payments:account:{account}:setup:{id}"),
         };
         let made = self.stripe.begin_setup(&new).await?;
@@ -253,12 +293,13 @@ impl Desk<'_> {
             account: account.to_owned(),
             reference: made.reference,
             client_secret: made.client_secret.map(|secret| secret.0),
-            redirect_url: None,
+            redirect_url: made.url.map(|url| url.0),
             status: made.status,
             customer,
             grant: grant.map(str::to_owned),
             consent,
             consent_text: CONSENT.to_owned(),
+            created_at: now_ms(),
         })
     }
 
@@ -284,7 +325,7 @@ impl Desk<'_> {
         })
     }
 
-    async fn finished(&self, changer: &Changer<'_>, name: &str) -> Result<Option<Value>, Stop> {
+    pub async fn finished(&self, changer: &Changer<'_>, name: &str) -> Result<Option<Value>, Stop> {
         let mut db = self.db.session().await?;
         let account = changer.account();
         let mut setup = Stored::by(&mut db, BY_STRIPES_NAME, name).await?;
@@ -324,6 +365,13 @@ impl Desk<'_> {
         let row = row.and_then(|row| View::Management.shown(row));
         Ok(row.map(Value::Object))
     }
+}
+
+/// Where Stripe's own page is left for, so that whoever is there knows which setup it was.
+fn left_for(return_url: &str, id: &str) -> String {
+    let joint = if return_url.contains('?') { '&' } else { '?' };
+    let id = coerce::encode_uri_component(id);
+    format!("{return_url}{joint}setupReferenceId={id}")
 }
 
 /// `normalizeSavedCheckoutSetupReturnUrl`: where the page is left for, on the site that shows it. None where that is no

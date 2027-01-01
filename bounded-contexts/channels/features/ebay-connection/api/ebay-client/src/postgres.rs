@@ -1,6 +1,9 @@
 //! A seller's binding and its current credential, read as the incumbent's
 //! `current` reads them and rewritten as its `credentials.replace` does.
-use crate::{Custody, Envelope, Keyring, PROVIDER, Sealed, TokenSet};
+use crate::{
+    Custody, Envelope, Environment, Keyring, PROVIDER, Sealed, TokenSet,
+    credential::{FORMAT, KIND, VERSION},
+};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +23,10 @@ const CREDENTIAL: &str = "SELECT provider_key, environment, account_id, connecti
 pub(crate) const REWRITE: &str = "UPDATE channels_connection_credentials
       SET token_generation = $1, envelope_revision = $2, key_id = $3, iv = $4, ciphertext = $5, tag = $6, updated_at = $7
       WHERE row_id = $8 AND token_generation = $9 AND envelope_revision = $10";
+pub(crate) const CREATE: &str = "INSERT INTO channels_connection_credentials
+          (row_id,version,kind,provider_key,environment,account_id,connection_id,payload_format,token_generation,envelope_revision,key_id,created_at,updated_at,iv,ciphertext,tag)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (row_id) DO NOTHING RETURNING row_id";
+const NAME: &str = "SELECT gen_random_uuid()::text";
 
 /// The credential a binding's current Connection uses.
 pub struct Credential {
@@ -198,9 +205,83 @@ pub async fn replace(
     tokens: &TokenSet,
     at: &str,
 ) -> Result<Envelope, Error> {
-    let (after, sealed) = keyring
-        .reseal(envelope, before, tokens, at)
-        .ok_or(Error::State)?;
+    let resealed = keyring.reseal(envelope, before, tokens, at);
+    rewrite(handler, envelope, resealed.ok_or(Error::State)?).await
+}
+
+/// Stores `tokens` that their seller has just given anew, whatever the credential held
+/// (`supersede`). Its binding is locked.
+pub async fn supersede(
+    handler: &Handler<'_>,
+    keyring: &Keyring,
+    envelope: &Envelope,
+    tokens: &TokenSet,
+    at: &str,
+) -> Result<Envelope, Error> {
+    let resealed = keyring.supersede(envelope, tokens, at, true);
+    rewrite(handler, envelope, resealed.ok_or(Error::State)?).await
+}
+
+/// Stores the first tokens of a Connection whose binding is locked and names it (`create`).
+pub async fn create(
+    handler: &Handler<'_>,
+    keyring: &Keyring,
+    (account, connection, environment): (&str, &str, Environment),
+    tokens: &TokenSet,
+    at: &str,
+) -> Result<Envelope, Error> {
+    let envelope = Envelope {
+        row_id: format!("credential-{}", name(handler).await?),
+        provider: PROVIDER.to_owned(),
+        environment: environment.as_str().to_owned(),
+        account: account.to_owned(),
+        connection: connection.to_owned(),
+        generation: 1,
+        revision: 1,
+        key_id: keyring.active.clone(),
+        created_at: at.to_owned(),
+        updated_at: at.to_owned(),
+    };
+    let sealed = keyring.seal_tokens(&envelope, tokens);
+    let sealed = sealed.ok_or(Error::State)?;
+    let created = handler
+        .rows(
+            CREATE,
+            &[
+                &envelope.row_id,
+                &VERSION,
+                &KIND,
+                &envelope.provider,
+                &envelope.environment,
+                &envelope.account,
+                &envelope.connection,
+                &FORMAT,
+                &envelope.generation,
+                &envelope.revision,
+                &envelope.key_id,
+                &envelope.created_at,
+                &envelope.updated_at,
+                &sealed.iv,
+                &sealed.ciphertext,
+                &sealed.tag,
+            ],
+        )
+        .await?;
+    (created.len() == 1).then_some(envelope).ok_or(Error::State)
+}
+
+/// A name nothing else has (`randomUUID`).
+pub async fn name(handler: &Handler<'_>) -> Result<String, Error> {
+    let rows = handler.rows(NAME, &[]).await?;
+    let row = rows.first().ok_or(Error::State)?;
+    row.try_get(0).map_err(|_| Error::State)
+}
+
+async fn rewrite(
+    handler: &Handler<'_>,
+    envelope: &Envelope,
+    (after, sealed): (Envelope, Sealed),
+) -> Result<Envelope, Error> {
     let rewrite = handler.prepare(REWRITE).await?;
     let rewritten = handler
         .execute(

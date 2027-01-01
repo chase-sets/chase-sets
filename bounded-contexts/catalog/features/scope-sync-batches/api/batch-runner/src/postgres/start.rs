@@ -255,8 +255,12 @@ pub(super) async fn is_active(
         return Ok(false);
     };
     let [status, kind, own]: [Option<String>; 3] = [at(row, 0)?, at(row, 1)?, at(row, 2)?];
+    // A page names every set as an expansion, whichever of the two its record is.
+    let is_set = |kind: &str| ["set", "expansion"].contains(&kind);
+    let wanted = said(&reference["kind"]);
+    let is_kind = |kind: String| kind == wanted || is_set(&kind) && is_set(&wanted);
     Ok(status.as_deref() == Some("active")
-        && kind == Some(said(&reference["kind"]))
+        && kind.is_some_and(is_kind)
         && game::domain(&own.unwrap_or_default()) == game::domain(&said(&scope["productDomain"])))
 }
 

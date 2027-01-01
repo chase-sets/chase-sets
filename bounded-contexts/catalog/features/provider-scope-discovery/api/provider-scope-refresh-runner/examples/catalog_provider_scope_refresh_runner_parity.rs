@@ -1,7 +1,7 @@
 //! Marked loopback fixture only. Never return connection fields, answers or diagnostics.
 use chase_sets_catalog_provider_scope_refresh_runner::postgres::*;
-use chase_sets_projection_runner::postgres::append::commit_wakes;
-use serde_json::Value;
+use chase_sets_projection_runner::{postgres::append::commit_wakes, signals};
+use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use url::Url;
 
@@ -102,6 +102,11 @@ async fn probe(data: Value) -> Option<String> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
+    // What the host would count, one to a line.
+    signals::watch(
+        |name, labels| eprintln!("{}", json!([name, labels])),
+        |_, _, _| {},
+    );
     let mut input = Vec::new();
     io::stdin().take(16385).read_to_end(&mut input)?;
     let receipt = if input.len() <= 16384

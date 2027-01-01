@@ -658,6 +658,19 @@ each; the title only suggests it. Inventory then adds one item of one and asks M
 draft listing at eBay's price. The eBay listing stays the source, so adding it again finds the same item.
 Nothing changes on eBay, and matching the listing to the new item is still a separate step.
 
+## eBay Card Origin
+
+An **eBay Card Origin** is the eBay listing that a graded card in inventory was added from. That
+listing can still sell the card, so the card may not go on sale here, and no offer on it can be
+accepted, until Chase Sets manages the listing (there is an eBay Sale Link for the card, other than the one
+that only records its orders) or the
+seller says that the card is still there. When eBay reports an order for it, or a listing check that read every
+listing of the seller no longer finds it for sale, Channels pauses whatever is for sale here of the card, however it
+came on sale, and asks the seller. A check that failed or
+stopped early says nothing. Only an order changes the stock; without one the seller records the sale or keeps the card. A
+disconnect ends the management, so the seller is asked about all of these cards. Those managed until then stay on sale
+meanwhile, and the others are paused.
+
 ## eBay Listing Photos
 
 **eBay Listing Photos** are the photos of a seller's own active eBay listing, brought into the draft

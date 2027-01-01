@@ -2378,7 +2378,7 @@ const BASE: &str = "/api/channels";
 
 /// What tells how a connection to eBay stands, uses a credential, takes part in signing in, or
 /// writes. README.md says which is which.
-const LEFT: [&str; 9] = [
+const LEFT: [&str; 10] = [
     "/api/channels/ebay/connections/{id}",
     "/api/channels/ebay/connections/{id}/listing-labels",
     "/api/channels/ebay/connections/{id}/listing-matches",
@@ -2387,6 +2387,7 @@ const LEFT: [&str; 9] = [
     "/api/channels/ebay/connections/{id}/new-listings",
     "/api/channels/ebay/connections/{id}/setup",
     "/api/channels/ebay/consent",
+    "/api/channels/ebay/missing-cards",
     "/api/channels/staff/ebay-account-deletion/subject-data-count",
 ];
 
