@@ -100,6 +100,10 @@ knows who asks. It follows `support/ucp-support/catalog.ts`.
    run `support/ucp-support/native-currencies.test.ts` with `--update=all`. In CI a difference fails.
 5. A link or a picture is told only where it is at the origin the caller used, over HTTPS, or at one of
    `CATALOG_ASSET_PUBLIC_BASE_URL` and `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`.
+6. `agents/tools.rs` holds what the host's mount
+   [`agent-tools`](../../../../../../deployables/platform-api/native/README.md#what-agents-find) offers of this context at
+   `/mcp`: the search, an item and a feed of products for everybody, and for operators a job of Google Shopping, its
+   rows, and three syncs that only look at what they would send.
 
 ## Who may do what
 

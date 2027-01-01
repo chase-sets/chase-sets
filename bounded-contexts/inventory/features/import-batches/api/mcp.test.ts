@@ -142,6 +142,7 @@ describe("inventory import batch MCP handlers", () => {
         defaultStorageLocationId: "loc_1",
         sourceFilename: "shopify-api-sync",
         idempotencyKey: "d56cccd7-29dd-4815-929a-d79c49a3b51f",
+        confirmed: true,
         parsedRows: [{ rowNumber: 1, values: { "Variant ID": "987", "Variant Inventory Qty": "2" } }],
       },
       request: new Request("https://api.test/mcp"),

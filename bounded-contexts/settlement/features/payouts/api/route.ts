@@ -1,10 +1,10 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
-import { isInternalFailure } from "@chase-sets/platform-runtime/internal-failure";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { SettlementApiEnv } from "../../../api";
 import { providerWebhookErrorFromUnknown } from "@chase-sets/http/provider-errors";
+import { SettlementDomainError } from "../../../support/runtime-support/common";
 import { loggablePayoutFailure } from "./payout-primitives";
 import { toPayoutReconciliationJobStatus, type PayoutServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -73,10 +73,8 @@ function validationErrorMessage(error: unknown) {
 
 /** What to do about a request that may have been stored. Only one with a key can be sent again without paying twice. */
 function unconfirmedPayoutMessage(idempotencyKey: string | null) {
-  const next = idempotencyKey?.trim()
-    ? "If you send this request again, use the same idempotency key."
-    : "Look there before you request another.";
-  return `We couldn't confirm your payout request. It may be in your payouts already. ${next}`;
+  const again = idempotencyKey?.trim() ? " If you send this request again, use the same idempotency key." : "";
+  return `We couldn't confirm your payout request, but it may have gone through. A new payout can take a few minutes to show. Check your payouts before you request another, or contact support.${again}`;
 }
 
 function providerWebhookFailureResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
@@ -420,6 +418,8 @@ export function createPayoutRoutes(services: PayoutServices) {
         }),
       );
     } catch (error) {
+      // A payout that could not be read may be there.
+      if (!(error instanceof SettlementDomainError)) throw error;
       return c.json(
         {
           error: {
@@ -476,8 +476,9 @@ export function createPayoutRoutes(services: PayoutServices) {
         201,
       );
     } catch (error) {
-      // A failure of ours is no refusal. A client that took it for one would ask again under a new key.
-      if (isInternalFailure(error)) {
+      // Only words written for the caller are a refusal. A client that took anything else for one would ask again
+      // under a new key.
+      if (!(error instanceof SettlementDomainError)) {
         console.error("[settlement] a payout request could not be confirmed", loggablePayoutFailure(error));
         const message = unconfirmedPayoutMessage(idempotencyKey);
         return c.json({ error: { code: "payout_request_unconfirmed", message } }, 503);

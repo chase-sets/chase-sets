@@ -31,7 +31,6 @@ import {
 import {
   getPayout,
   findPayoutRequestIdempotency,
-  releaseUncommittedPayoutRequestIdempotency,
   reservePayoutRequestIdempotency,
   getAccountPayoutRiskSummary,
   listSettlementProviderIdempotencyKeys,
@@ -60,6 +59,7 @@ import {
   requirePayoutSnapshot,
   type PayoutPrimitives,
 } from "./payout-primitives";
+import { PayoutRequestKeyLostError } from "./payout-request-commit";
 import type {
   PayoutCommandSnapshot,
   PayoutDestinationFrictionPolicy,
@@ -218,6 +218,20 @@ async function resolvePayoutFeePolicy(
   };
 }
 
+type PayoutRequestLifecycle = Pick<
+  PayoutServices,
+  | "listPayouts"
+  | "getPayoutSummary"
+  | "getPayout"
+  | "getPayoutQuickAmounts"
+  | "getPayoutMoneyTimeline"
+  | "previewPayoutRequest"
+  | "requestPayout"
+  | "markPayoutInTransit"
+  | "completePayout"
+  | "failPayout"
+>;
+
 /**
  * Payout request lifecycle: request preview and commit, wallet net/fee
  * debits, provider transfer and payout submission, operator state commands,
@@ -232,6 +246,7 @@ export function createPayoutRequestLifecycle(
     | "moneyMovementGateway"
     | "policies"
     | "payoutDestinationFrictionPolicy"
+    | "requestCommit"
     | "afterPayoutCommitted"
   >,
   primitives: Pick<
@@ -249,19 +264,7 @@ export function createPayoutRequestLifecycle(
     | "activePayoutBaselineIds"
     | "failPayoutAndReverseWallet"
   >,
-): Pick<
-  PayoutServices,
-  | "listPayouts"
-  | "getPayoutSummary"
-  | "getPayout"
-  | "getPayoutQuickAmounts"
-  | "getPayoutMoneyTimeline"
-  | "previewPayoutRequest"
-  | "requestPayout"
-  | "markPayoutInTransit"
-  | "completePayout"
-  | "failPayout"
-> {
+): PayoutRequestLifecycle {
   const {
     commandHandler,
     repository,
@@ -283,13 +286,31 @@ export function createPayoutRequestLifecycle(
   // is written immediately before the RequestPayout append, so in the rare window
   // where a concurrent duplicate reads the reservation before the winner's event
   // is visible, retry briefly rather than fabricate a snapshot. A payout that is
-  // still not there may yet come, so that is no refusal: the client keeps its key
-  // and its next retry replays.
+  // still not there may yet come, so that is no refusal, whatever the amount: a
+  // client that took it for one would ask again under a new key.
   async function replayReservedPayout(
     payoutId: string,
     requestedAmount: string,
     reservedAmount: string,
   ): Promise<{ payoutId: PayoutId; version: number; payout: PayoutCommandSnapshot }> {
+    const load = async () => {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const loaded = await repository.load(`settlement.payout-${payoutId}`);
+        if (loaded.state.payoutId) {
+          return {
+            payoutId: payoutId as PayoutId,
+            version: loaded.version,
+            payout: requirePayoutSnapshot(loaded.state, loaded.version),
+          };
+        }
+        await pause(25);
+      }
+      throw new PayoutRequestUnconfirmedError();
+    };
+    const stored = await load().catch((error: unknown) => {
+      // Whatever kept the payout from being read, it may be there.
+      throw error instanceof PayoutRequestUnconfirmedError ? error : new PayoutRequestUnconfirmedError(error);
+    });
     let amountsMatch = false;
     try {
       amountsMatch = compareMoney(reservedAmount, requestedAmount) === 0;
@@ -299,18 +320,7 @@ export function createPayoutRequestLifecycle(
     if (!amountsMatch) {
       throw new SettlementDomainError("This idempotency key was already used for a different payout amount.");
     }
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const loaded = await repository.load(`settlement.payout-${payoutId}`);
-      if (loaded.state.payoutId) {
-        return {
-          payoutId: payoutId as PayoutId,
-          version: loaded.version,
-          payout: requirePayoutSnapshot(loaded.state, loaded.version),
-        };
-      }
-      await pause(25);
-    }
-    throw new PayoutRequestUnconfirmedError();
+    return stored;
   }
 
   async function refreshPayoutReadinessWhenStalenessIsOnlyBlocker(
@@ -329,6 +339,11 @@ export function createPayoutRequestLifecycle(
       },
       context,
     );
+  }
+
+  function requireRequestCommit() {
+    if (!deps.requestCommit) throw new Error("A payout request with an idempotency key needs its commit port.");
+    return deps.requestCommit;
   }
 
   /**
@@ -391,10 +406,14 @@ export function createPayoutRequestLifecycle(
       notificationEmail?: string | null;
       requestedAt: string;
       feePolicy: ResolvedPayoutFeePolicy;
+      idempotencyKey: string | null;
     }>,
     context: EventStoreContext,
   ) {
-    const appendToStreams = requireAtomicPayoutAppend();
+    const { accountId, payoutId, idempotencyKey } = params;
+    const appendToStreams: ReturnType<typeof requireAtomicPayoutAppend> = idempotencyKey
+      ? (inputs) => requireRequestCommit().append({ accountId, idempotencyKey, payoutId }, inputs)
+      : requireAtomicPayoutAppend();
     const payoutStreamId = `settlement.payout-${params.payoutId}`;
     const monthStreamId = payoutMonthStreamId(params.accountId, params.requestedAt);
 
@@ -402,7 +421,10 @@ export function createPayoutRequestLifecycle(
       const [payout, month] = await Promise.all([
         repository.load(payoutStreamId),
         payoutMonthRepository.load(monthStreamId),
-      ]);
+      ]).catch((error: unknown) => {
+        // No earlier round stored anything, or this one would not have begun.
+        throw new PayoutRequestRejectedBeforeAppend(error);
+      });
       if (payout.state.payoutId) {
         return {
           payoutId: params.payoutId,
@@ -497,6 +519,7 @@ export function createPayoutRequestLifecycle(
           payout: requirePayoutSnapshot(nextState, payout.version + payoutEvents.length),
         };
       } catch (error) {
+        if (error instanceof PayoutRequestKeyLostError) throw error;
         const conflict = isConcurrencyConflict(error);
         // The store also calls a lost connection a conflict, and then the payout can be stored all the same.
         if (!conflict || isPgCommitOutcomeUnknown(error)) {
@@ -506,22 +529,44 @@ export function createPayoutRequestLifecycle(
           }
         }
         // Nothing is stored, and no append is left that could store it.
-        if (!conflict) {
+        if (!conflict || attempt === 4) {
           throw new PayoutRequestRejectedBeforeAppend(
             new SettlementDomainError(
               "Your payout wasn't requested, and nothing was taken from your balance. Try again.",
             ),
           );
         }
-        if (attempt === 4) {
-          throw new PayoutRequestRejectedBeforeAppend(error);
-        }
       }
     }
     throw new SettlementDomainError("Payout month selection did not converge.");
   }
 
-  return {
+  /**
+   * Answers a payout request. Only a SettlementDomainError is a refusal, and it is given only after looking once
+   * more for a payout the same key made while this request was checked: that payout can be why this one was refused.
+   * Anything else, such as a read the database did not answer, says nothing about whether a payout exists.
+   * A refusal gives the key back, so a duplicate that arrives after it is a new request and may be paid.
+   */
+  const requestPayout: PayoutServices["requestPayout"] = async (params, context) => {
+    try {
+      return await lifecycle.requestPayout(params, context);
+    } catch (error) {
+      if (error instanceof PayoutRequestUnconfirmedError) throw error;
+      const isKeyLost = error instanceof PayoutRequestKeyLostError;
+      if (!isKeyLost && !(error instanceof SettlementDomainError)) throw new PayoutRequestUnconfirmedError(error);
+      const idempotencyKey = normalizePayoutIdempotencyKey(params.idempotencyKey);
+      if (!idempotencyKey) throw error;
+      const existing = await findPayoutRequestIdempotency(deps.db, params.accountId, idempotencyKey).catch(
+        (unread: unknown) => {
+          throw new PayoutRequestUnconfirmedError(unread);
+        },
+      );
+      if (!existing) throw isKeyLost ? new PayoutRequestUnconfirmedError(error) : error;
+      return await replayReservedPayout(existing.payout_id, params.amount, existing.requested_amount);
+    }
+  };
+
+  const lifecycle: PayoutRequestLifecycle = {
     listPayouts: (params) => listPayouts(deps.db, params),
     async getPayoutSummary({ accountId, canRequestPayouts, evaluatedAt = new Date().toISOString() }) {
       const [rows, wallet, readiness, risk] = await Promise.all([
@@ -1000,6 +1045,7 @@ export function createPayoutRequestLifecycle(
             notificationEmail: params.notificationEmail ?? null,
             requestedAt,
             feePolicy: payoutFeePolicy,
+            idempotencyKey,
           },
           context,
         );
@@ -1007,12 +1053,12 @@ export function createPayoutRequestLifecycle(
         if (!(error instanceof PayoutRequestRejectedBeforeAppend)) {
           throw error;
         }
-        if (idempotencyKey) {
-          await releaseUncommittedPayoutRequestIdempotency(deps.db, {
-            accountId: params.accountId,
-            idempotencyKey,
-            payoutId,
-          });
+        if (
+          idempotencyKey &&
+          !(await requireRequestCommit().release({ accountId: params.accountId, idempotencyKey, payoutId }))
+        ) {
+          // Only a request that gave its key back can say that no payout will come of it.
+          throw new PayoutRequestKeyLostError();
         }
         throw error.rejection;
       }
@@ -1359,4 +1405,6 @@ export function createPayoutRequestLifecycle(
     },
     failPayout: failPayoutAndReverseWallet,
   };
+
+  return { ...lifecycle, requestPayout };
 }

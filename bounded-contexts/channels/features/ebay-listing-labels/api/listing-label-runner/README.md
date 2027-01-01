@@ -59,7 +59,7 @@ every page it keeps. Every change of a run asks that this pass still holds it.
 - Confirmed labels are sent by the pass that read the listings again until it is 20 seconds old.
   Otherwise the next pass sends them, by the same reading, and no try counts. A reading older
   than five minutes is made again, so where passes wait long for their turn, a seller can use
-  more of their 12 reads a day than on TypeScript.
+  more of their reads a day than on TypeScript.
 - No upload starts after 45 seconds. The run is then due again after two minutes, as while a
   hold stands. eBay is asked about a file until 65.
 - What belongs to a connection that ended, and results older than 90 days, are forgotten by

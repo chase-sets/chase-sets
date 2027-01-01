@@ -26,6 +26,7 @@ import { SettlementDomainError } from "../../../support/runtime-support/common";
 import type { SettlementPayoutBoundsPolicyValue, SettlementPayoutFeePolicyValue } from "../domain/payout-policy";
 import type { SettlementOperationsRecorder } from "./operations";
 import { payoutReconciliationErrorCode, PayoutRequestUnconfirmedError } from "./payout-primitives";
+import { createPayoutRequestCommit } from "./payout-request-commit";
 
 function createCheckpointStore(): ProjectionCheckpointStore {
   const checkpoints = new Map<string, GlobalPosition>();
@@ -146,6 +147,17 @@ const unwrittenPayoutDebits: WalletServices["planPayoutDebits"] = async ({ accou
   events: [],
 });
 
+/** The commit port of a runtime whose database is one fake. */
+function requestCommitOn(
+  eventStore: EventStore,
+  db: Readonly<{ query: (sql: string, values?: readonly unknown[]) => Promise<unknown> }>,
+) {
+  return createPayoutRequestCommit({
+    pool: { connect: async () => ({ query: db.query, release: () => {} }) } as never,
+    eventStore: { appendToStreamsInTransaction: (_client, inputs) => eventStore.appendToStreams!(inputs) },
+  });
+}
+
 function createPayoutArithmeticRuntime(
   options: Readonly<{
     walletAvailableAmount?: string;
@@ -171,6 +183,9 @@ function createPayoutArithmeticRuntime(
       if (sql.includes("settlement_payout_request_idempotency")) {
         const key = `${String(values?.[0])}:${String(values?.[1])}`;
         const existing = payoutRequestIdempotency.get(key);
+        if (sql.includes("FOR UPDATE")) {
+          return { rows: existing && existing.payout_id === values?.[2] ? [existing] : [] };
+        }
         if (sql.includes("DELETE FROM settlement_payout_request_idempotency")) {
           const payoutId = String(values?.[2]);
           const streamId = String(values?.[3]);
@@ -256,6 +271,7 @@ function createPayoutArithmeticRuntime(
     checkpointStore: createCheckpointStore(),
     db: withProviderAttempts(db) as never,
     wallets: wallets as unknown as WalletServices,
+    requestCommit: requestCommitOn(eventStore, db),
     payoutReadiness: createPayoutReadiness("ready"),
     moneyMovementGateway:
       options.moneyMovementGateway ??
@@ -896,7 +912,8 @@ describe("settlement payout runtime", () => {
         { accountId: "acc_seller" as never, amount: "5.50", idempotencyKey: "synthetic-competing-owner" },
         context,
       ),
-    ).rejects.toThrow("Payout requested amount must exceed the payout fee.");
+      // The key is another request's now, and that one may have made its payout.
+    ).rejects.toBeInstanceOf(PayoutRequestUnconfirmedError);
     expect(runtime.payoutRequestIdempotency.get("acc_seller:synthetic-competing-owner")?.payout_id).toBe(
       "pyo_synthetic_competing_owner",
     );
@@ -942,6 +959,7 @@ describe("settlement payout runtime", () => {
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: withProviderAttempts(db) as never,
+      requestCommit: requestCommitOn(eventStore, db),
       wallets: {
         ...realWallets,
         getWallet: async () => ({
@@ -2588,9 +2606,9 @@ describe("settlement payout runtime", () => {
       moneyMovementGateway: createFakeMoneyMovementGateway(),
     });
 
-    await expect(payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context)).rejects.toThrow(
-      "simulated unreadable wallet",
-    );
+    await expect(
+      payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context),
+    ).rejects.toBeInstanceOf(PayoutRequestUnconfirmedError);
 
     expect(readAllEvents().filter((event) => event.streamId.startsWith("settlement.payout"))).toEqual([]);
     expect(
@@ -3167,6 +3185,29 @@ function createRelocationHarness(
     expireProviderAttempts,
   } = createPayoutProviderOperationDb(options.payoutRows ?? (() => []));
   const requestKeys = new Map<string, { payout_id: string; requested_amount: string; currency_code: string }>();
+  let keyLock = Promise.resolve();
+  /** One connection: it waits for the key's row while another connection has it, and keeps it until it ends. */
+  const connect = async () => {
+    let unlock = () => {};
+    return {
+      query: async (sql: string, values?: readonly unknown[]) => {
+        if (sql.includes("FOR UPDATE")) {
+          const before = keyLock;
+          keyLock = new Promise<void>((resolve) => (unlock = resolve));
+          await before;
+          const kept = requestKeys.get(String(values?.[1]));
+          return { rows: kept && kept.payout_id === values?.[2] ? [{ payout_id: kept.payout_id }] : [] };
+        }
+        if (sql.includes("DELETE FROM settlement_payout_request_idempotency")) {
+          if (readAllEvents().some((event) => event.streamId === values?.[3])) return { rows: [] };
+          requestKeys.delete(String(values?.[1]));
+          return { rows: [{ payout_id: values?.[2] }] };
+        }
+        return { rows: [] };
+      },
+      release: () => unlock(),
+    };
+  };
   const db = {
     query: async (sql: string, values?: readonly unknown[]) => {
       effects.push(`db ${sqlEffect(sql)}`);
@@ -3223,6 +3264,10 @@ function createRelocationHarness(
     moneyMovementGateway: recordGatewayEffects(effects, options.gateway ?? createFakeMoneyMovementGateway()),
     operationsRecorder,
     afterPayoutCommitted: options.afterPayoutCommitted,
+    requestCommit: createPayoutRequestCommit({
+      pool: { connect } as never,
+      eventStore: { appendToStreamsInTransaction: (_client, inputs) => eventStore.appendToStreams!(inputs) },
+    }),
   });
 
   return {
@@ -4178,6 +4223,264 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         await reconcile(harness);
         expect(sends(harness.takeEffects())).toHaveLength(2);
         expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+      });
+    });
+
+    describe("a request that stopped after it took its key", () => {
+      const request = { accountId: "acc_seller" as never, amount: "12.50", idempotencyKey: "one-payout" };
+
+      /** The first request waits before it stores anything, or during its append. It goes on when it is let. */
+      async function stopped(where: "before its append" | "during its append" = "before its append") {
+        let goOn = () => {};
+        const gate = new Promise<void>((resolve) => (goOn = resolve));
+        let arrived = () => {};
+        const waiting = new Promise<void>((resolve) => (arrived = resolve));
+        let calls = 0;
+        const wait = async () => {
+          if (++calls > 1) return;
+          arrived();
+          await gate;
+        };
+        const harness = createRelocationHarness({
+          wrapWallets: (wallets) => ({
+            ...wallets,
+            planPayoutDebits: async (params, eventContext) => {
+              const planned = await wallets.planPayoutDebits(params, eventContext);
+              if (where === "before its append") await wait();
+              return planned;
+            },
+          }),
+          append: async (_inputs, store) => {
+            if (where === "during its append") await wait();
+            return store();
+          },
+        });
+        await seedAvailableWallet(harness.wallets);
+        const first = harness.payouts.requestPayout(request, context).catch((error: unknown) => error);
+        await waiting;
+        return { harness, first, goOn };
+      }
+
+      function paid(harness: ReturnType<typeof createRelocationHarness>) {
+        const ids = harness
+          .readAllEvents()
+          .filter((event) => event.eventType === "settlement.payout.requested")
+          .map((event) => event.streamId.replace("settlement.payout-", ""));
+        expect(ids).toHaveLength(1);
+        expect(walletEffect(harness, ids[0]!)).toEqual(["debit 12.21", "debit 0.29"]);
+        expect(sends(harness.takeEffects())).toHaveLength(2);
+        return ids[0];
+      }
+
+      it("keeps its key when it is repeated, and can still be paid", async () => {
+        const { harness, first, goOn } = await stopped();
+        const keys = new Map(harness.requestKeys);
+
+        for (const amount of ["12.50", "13.00"]) {
+          await expect(harness.payouts.requestPayout({ ...request, amount }, context)).rejects.toBeInstanceOf(
+            PayoutRequestUnconfirmedError,
+          );
+        }
+        expect(harness.requestKeys).toEqual(keys);
+        expect(harness.readAllEvents().filter((event) => event.streamId.startsWith("settlement.payout"))).toEqual([]);
+
+        goOn();
+        const { payoutId } = (await first) as { payoutId: string };
+        await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({ payoutId });
+        expect(paid(harness)).toBe(payoutId);
+      });
+
+      it.each([
+        ["is gone", null],
+        ["names another payout", "pyo_somebody_else"],
+      ])("stores nothing and is not refused when its key %s", async (_name, payoutId) => {
+        const { harness, first, goOn } = await stopped();
+        harness.requestKeys.clear();
+        if (payoutId) {
+          harness.requestKeys.set("one-payout", {
+            payout_id: payoutId,
+            requested_amount: "12.50",
+            currency_code: "usd",
+          });
+        }
+        goOn();
+
+        expect(await first).toBeInstanceOf(PayoutRequestUnconfirmedError);
+        expect(harness.readAllEvents().filter((event) => event.streamId.startsWith("settlement.payout"))).toEqual([]);
+        expect(harness.requestKeys.get("one-payout")?.payout_id ?? null).toBe(payoutId);
+      });
+
+      it("shares its payout with a repeat that arrives during its append", async () => {
+        const { harness, first, goOn } = await stopped("during its append");
+
+        const repeat = harness.payouts.requestPayout(request, context);
+        setTimeout(goOn, 100);
+
+        const { payoutId } = (await first) as { payoutId: string };
+        expect(await repeat).toMatchObject({ payoutId });
+        expect(paid(harness)).toBe(payoutId);
+      });
+
+      it.each(["is gone", "names another payout"])(
+        "is not refused when its key %s before it can give it back",
+        async (now) => {
+          const harness: ReturnType<typeof createRelocationHarness> = createRelocationHarness({
+            wrapWallets: (wallets) => ({
+              ...wallets,
+              planPayoutDebits: async () => {
+                const [kept] = harness.requestKeys.values();
+                harness.requestKeys.clear();
+                if (now !== "is gone")
+                  harness.requestKeys.set("one-payout", { ...kept!, payout_id: "pyo_somebody_else" });
+                throw new SettlementDomainError(PAYOUT_BALANCE_RESERVED_MESSAGE);
+              },
+            }),
+          });
+          await seedAvailableWallet(harness.wallets);
+
+          await expect(harness.payouts.requestPayout(request, context)).rejects.toBeInstanceOf(
+            PayoutRequestUnconfirmedError,
+          );
+          expect(harness.requestKeys.size).toBe(now === "is gone" ? 0 : 1);
+        },
+      );
+    });
+
+    describe("a database that fails while a request is answered", () => {
+      const request = { accountId: "acc_seller" as never, amount: "12.50", idempotencyKey: "one-payout" };
+      // What the event store makes of a connection lost during any read.
+      const lostRead = () =>
+        createEventStoreError("concurrency_conflict", "Retryable Postgres conflict while appending events.");
+
+      function stored(harness: ReturnType<typeof createRelocationHarness>) {
+        return harness.readAllEvents().filter((event) => event.eventType === "settlement.payout.requested");
+      }
+
+      async function expectUnconfirmed(answer: Promise<unknown>) {
+        const error = await answer.catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(PayoutRequestUnconfirmedError);
+        expect(isInternalFailure(error)).toBe(true);
+      }
+
+      it.each(["the payout's events", "the key"])(
+        "does not refuse a repeated request when %s cannot be read, and pays once",
+        async (lost) => {
+          let down = false;
+          const harness = createRelocationHarness({
+            beforeRead: (streamId) => {
+              if (down && lost === "the payout's events" && streamId.startsWith("settlement.payout-pyo")) {
+                throw lostRead();
+              }
+            },
+            beforeQuery: async (sql) => {
+              if (down && lost === "the key" && sql.includes("settlement_payout_request_idempotency")) {
+                throw new Error("synthetic words of a driver");
+              }
+            },
+          });
+          await seedAvailableWallet(harness.wallets);
+          const first = await harness.payouts.requestPayout(request, context);
+
+          down = true;
+          await expectUnconfirmed(harness.payouts.requestPayout(request, context));
+
+          down = false;
+          await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({
+            payoutId: first.payoutId,
+          });
+          expect(stored(harness)).toHaveLength(1);
+          expect(walletEffect(harness, first.payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+          expect(sends(harness.takeEffects())).toHaveLength(2);
+        },
+      );
+
+      it("still refuses a key that was used for another amount", async () => {
+        const harness = createRelocationHarness();
+        await seedAvailableWallet(harness.wallets);
+        await harness.payouts.requestPayout(request, context);
+
+        await expectNamedSettlementRejection(
+          harness.payouts.requestPayout({ ...request, amount: "13.00" }, context),
+          "This idempotency key was already used for a different payout amount.",
+        );
+      });
+
+      it.each(["settlement.payout-month-", "settlement.payout-pyo", "settlement.wallet-"])(
+        "does not refuse a request that could not read %s, and its key can be used again",
+        async (prefix) => {
+          let down = false;
+          const harness = createRelocationHarness({
+            beforeRead: (streamId) => {
+              if (down && streamId.startsWith(prefix)) throw lostRead();
+            },
+          });
+          await seedAvailableWallet(harness.wallets);
+
+          down = true;
+          await expectUnconfirmed(harness.payouts.requestPayout(request, context));
+          expect(stored(harness)).toEqual([]);
+          expect(harness.requestKeys.size).toBe(0);
+
+          down = false;
+          await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({
+            payout: { status: "in-transit" },
+          });
+          expect(stored(harness)).toHaveLength(1);
+        },
+      );
+
+      it.each([
+        ["the balance it took is missing", null],
+        ["the platform's balance cannot be read", new Error("synthetic provider words")],
+      ])("answers with the payout the same key made meanwhile when %s", async (_name, failure) => {
+        const gateway = createFakeMoneyMovementGateway();
+        let other: Promise<unknown> | null = null;
+        let balanceFails = false;
+        const harness: ReturnType<typeof createRelocationHarness> = createRelocationHarness({
+          gateway: {
+            ...gateway,
+            retrievePlatformBalance: async (...args) => {
+              if (balanceFails) throw failure;
+              return gateway.retrievePlatformBalance(...args);
+            },
+          },
+          wrapWallets: (wallets) => ({
+            ...wallets,
+            getWallet: async (accountId) => {
+              const page = await wallets.getWallet(accountId);
+              if (other) return page;
+              other = harness.payouts.requestPayout(request, context);
+              await other;
+              if (failure) {
+                balanceFails = true;
+                return page;
+              }
+              return { ...page, available_balance_amount: "7.50" };
+            },
+          }),
+        });
+        await seedAvailableWallet(harness.wallets);
+
+        const answer = await harness.payouts.requestPayout(request, context);
+
+        expect(await other).toMatchObject({ payoutId: answer.payoutId });
+        expect(stored(harness)).toHaveLength(1);
+        expect(sends(harness.takeEffects())).toHaveLength(2);
+      });
+
+      it("refuses in its own words when other writers win every time", async () => {
+        const harness = createRelocationHarness({
+          append: async () => {
+            throw createEventStoreError("concurrency_conflict", "Expected stream version does not match.");
+          },
+        });
+        await seedAvailableWallet(harness.wallets);
+
+        await expectNamedSettlementRejection(
+          harness.payouts.requestPayout(request, context),
+          "Your payout wasn't requested, and nothing was taken from your balance. Try again.",
+        );
+        expect(harness.requestKeys.size).toBe(0);
       });
     });
 

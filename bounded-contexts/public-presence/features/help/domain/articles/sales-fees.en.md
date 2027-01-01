@@ -61,7 +61,7 @@ Wave 2 takes qualified sellers who gave a store link first, then other qualified
 
 ## Checkout processing fees
 
-Buyers see the applicable checkout fee before payment. The current processing rates are:
+Buyers see the Marketplace Checkout Fee before payment. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent. The current rates are:
 
 - Card: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}}
 - Bank account: {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}}

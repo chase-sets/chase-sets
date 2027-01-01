@@ -4,8 +4,9 @@
 use super::{AgentCatalog, addresses::Addresses, shown};
 use crate::{
     NAME, items,
-    routes::{FEED_ROWS, ITEM, ITEMS, SYNC_JOB},
+    routes::{FEED_ROWS, ITEM, ITEMS, MAINTAIN, REFRESH, SYNC, SYNC_JOB},
     searching,
+    shopping_jobs::Work,
 };
 use chase_sets_api_mounts::{
     Failed,
@@ -23,25 +24,42 @@ const RESOURCE: &str = "chase-sets://discovery/items/{itemSlug}";
 /// Operators' own.
 const JOB: &str = "discovery.get-google-shopping-sync-job";
 const ROWS: &str = "discovery.list-google-shopping-feed-rows";
+const FULL: &str = "discovery.enqueue-google-shopping-dry-run-full-sync";
+const DIAGNOSTICS: &str = "discovery.enqueue-google-shopping-diagnostics-refresh";
+const MAINTENANCE: &str = "discovery.enqueue-google-shopping-dry-run-maintenance-sync";
 
 const NOT_FOUND: &str = "Item not found.";
 
-const fn tool(name: &'static str, path: &'static str) -> Tool {
+const fn tool(name: &'static str, path: &'static str, reads_too: &'static [&'static str]) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, path),
+        answers_once: false,
+        reads_too,
+    }
+}
+
+const fn change(name: &'static str, path: &'static str) -> Tool {
+    Tool {
+        name,
+        same_as: (Method::POST, path),
+        answers_once: false,
+        reads_too: &[],
     }
 }
 
 pub static TOOLS: Tools = Tools {
     context: NAME,
     tools: &[
-        tool(SEARCH, ITEMS),
-        tool(DETAIL, ITEM),
-        tool(FEED, ITEMS),
-        tool(RESOURCE, ITEM),
-        tool(JOB, SYNC_JOB),
-        tool(ROWS, FEED_ROWS),
+        tool(SEARCH, ITEMS, &[]),
+        tool(DETAIL, ITEM, &[]),
+        tool(FEED, ITEMS, &[ITEM]),
+        tool(RESOURCE, ITEM, &[]),
+        tool(JOB, SYNC_JOB, &[]),
+        tool(ROWS, FEED_ROWS, &[]),
+        change(FULL, SYNC),
+        change(DIAGNOSTICS, REFRESH),
+        change(MAINTENANCE, MAINTAIN),
     ],
     runs: |hosted| Arc::new(AgentCatalog::new(hosted)),
 };
@@ -54,6 +72,9 @@ impl Runs for AgentCatalog {
                 FEED => self.feed(&call).await,
                 JOB => self.sync_job(&call).await,
                 ROWS => self.feed_rows(&call).await,
+                FULL => self.sync(&call, Work::Full).await,
+                DIAGNOSTICS => self.sync(&call, Work::Diagnostics).await,
+                MAINTENANCE => self.maintain(&call).await,
                 RESOURCE => {
                     let slug = call.arguments.get("itemSlug").and_then(Value::as_str);
                     let slug = slug.filter(|slug| !slug.is_empty());
@@ -239,6 +260,7 @@ mod tests {
             caller: None,
             acting: None,
             is_operators: false,
+            is_repeat: false,
             origin: "https://shop.example".into(),
             trace: None,
         }

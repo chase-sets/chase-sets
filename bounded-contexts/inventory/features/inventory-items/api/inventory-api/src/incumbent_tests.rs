@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, NOT_WHOLE, acquired, adjustments, allocations, attempts, cards, certificates,
+    CONTEXT, NOT_WHOLE, acquired, adjustments, agents, allocations, attempts, cards, certificates,
     channel_sku_changes, channel_skus, checkouts, collisions, for_attention, holds, import_commits,
     import_creates, import_rows, import_stock, imports, items, jobs, location_changes, mutations,
     offline_sales, receipts, recovered, recovered_changes, reductions, restock, returned, stock,
@@ -19,6 +19,11 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const ITEM_AGENTS: &str = include_str!("../../mcp.ts");
+const INTAKE_AGENTS: &str = include_str!("../../stock-intake-mcp.ts");
+const IMPORT_AGENTS: &str = include_str!("../../../../import-batches/api/mcp.ts");
+const RECOVERED_AGENTS: &str = include_str!("../../../../recovered-items/api/mcp.ts");
+const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
@@ -166,6 +171,72 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CALLED,
+            "export function readMcpStringArgument(",
+            "\nfunction toMcpActor(",
+            0x28e0_ca53_d460_b9bd,
+        ),
+        (
+            QUERIES,
+            "export async function listInventoryItems(",
+            "\n}\n",
+            0xc5c3_0f72_0ba8_c5a8,
+        ),
+        (
+            ITEM_AGENTS,
+            "function readRequiredString(",
+            "\nfunction readQuantityDelta(",
+            0xa8d9_3cd4_50f9_04ca,
+        ),
+        (
+            ITEM_AGENTS,
+            "function readAvailability(",
+            "\nfunction itemUriParts(",
+            0x2dd1_e81e_3660_def8,
+        ),
+        (
+            ITEM_AGENTS,
+            "  const listItems: McpToolHandler",
+            "\n  const adjustItem: McpToolHandler",
+            0x799e_a73b_9982_8300,
+        ),
+        (
+            ITEM_AGENTS,
+            "  const readItemResource: McpResourceHandler",
+            "",
+            0x14fa_2825_6f98_390f,
+        ),
+        (
+            INTAKE_AGENTS,
+            "function requiredText(",
+            "    \"inventory.add-stock\":",
+            0xe544_5a19_8d22_0d99,
+        ),
+        (
+            IMPORT_AGENTS,
+            "  const listImportSources: McpToolHandler",
+            "\n  const createImportBatch: McpToolHandler",
+            0x71e3_2dc7_5829_d167,
+        ),
+        (
+            IMPORT_AGENTS,
+            "  const getImportBatch: McpToolHandler",
+            "\n  const commitImportBatch: McpToolHandler",
+            0xf354_1fd0_d569_730a,
+        ),
+        (
+            IMPORT_AGENTS,
+            "  const readImportBatchResource: McpResourceHandler",
+            "\n  };\n",
+            0x7e87_54de_e281_d153,
+        ),
+        (
+            RECOVERED_AGENTS,
+            "  const list: McpToolHandler",
+            "\n  const execute =",
+            0x213b_206d_43b0_6d60,
+        ),
         (
             INTAKE_QUERIES,
             "export async function readIntakeCatalogItems(",
@@ -2199,6 +2270,22 @@ fn a_read_waits_for_what_the_context_names() {
         assert_eq!(on, owners.collect::<Vec<_>>(), "{path}");
     }
     assert_eq!(named, routes.len());
+}
+
+/// What an agent is told of an address, an attempt and a kind of stock that there is not.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for (source, words) in [
+        (ITEM_AGENTS, agents::NO_ITEM),
+        (ITEM_AGENTS, agents::NO_AVAILABILITY),
+        (ITEM_AGENTS, items::NOT_FOUND),
+        (ITEM_AGENTS, attempts::UNAVAILABLE),
+        (IMPORT_AGENTS, agents::NO_IMPORT),
+        (IMPORT_AGENTS, imports::NOT_FOUND),
+    ] {
+        let thrown = format!("throw new Error(\"{words}\");");
+        assert!(source.contains(&thrown), "{words}");
+    }
 }
 
 #[test]

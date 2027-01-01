@@ -279,7 +279,7 @@ When the overlay is off, Marketplace blocks checkout confirmation and offer acce
 
 ## Marketplace Checkout Fee Confirmation
 
-Payments quotes the buyer-side Marketplace Checkout Fee at payment level after wallet or platform credit and after order totals include shipping and sales tax. `GET /api/marketplace/account/checkout/status` returns the selected `marketplace_checkout_fee`, payment method quotes, and wallet credit amounts before payment.
+Payments quotes the buyer-side Marketplace Checkout Fee at payment level after wallet or platform credit and after order totals include shipping and sales tax. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent. `GET /api/marketplace/account/checkout/status` returns the selected `marketplace_checkout_fee`, payment method quotes, and wallet credit amounts before payment.
 
 Payment creation must submit the confirmed `marketplaceCheckoutFeeQuoteFingerprint`. Stale payment quotes return `409 fee_quote_stale` with the current `marketplace_checkout_fee`; clients should show the returned quote and retry with the new fingerprint.
 
@@ -307,7 +307,7 @@ Payout setup:
 2. `POST /api/settlement/payout-setup/embedded-session`
 3. `POST /api/settlement/payout-setup/refresh`
 4. `POST /api/settlement/payouts/preview`
-5. `POST /api/settlement/payouts`. Send an `Idempotency-Key`: 503 `payout_request_unconfirmed` means that the payout may exist. Send the same key again, or look at the payouts first. Do not ask again under a new key before you have looked.
+5. `POST /api/settlement/payouts`. Send an `Idempotency-Key`: 503 `payout_request_unconfirmed` means that the payout may exist. Send the same key again, or look at the payouts. The list can lag, so a payout that is missing from it may still exist. Do not ask again under a new key until the first outcome is confirmed.
 
 Embedded payout setup and account management:
 

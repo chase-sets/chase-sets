@@ -6,6 +6,7 @@
 //! host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod account;
+pub mod agents;
 mod attempts;
 mod authored_text;
 mod authoring;

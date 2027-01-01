@@ -47,7 +47,14 @@ export function createStockIntakeMcpHandlers(services: StockIntakeServices): Rea
     "inventory.add-stock": async ({ actor, arguments: args }) => {
       const scoped = ensureMcpActorAccount(actor, requiredText(args, "accountId"));
       if (args.dryRun === true) throw new Error("dryRun is not supported when adding stock.");
-      const { accountId: _account, idempotencyKey: _key, confirmationText: _text, dryRun: _dryRun, ...body } = args;
+      const {
+        accountId: _account,
+        idempotencyKey: _key,
+        confirmed: _confirmed,
+        confirmationText: _text,
+        dryRun: _dryRun,
+        ...body
+      } = args;
       validateStockIntakeRequest(body);
       try {
         const result = await services.intakeStock(

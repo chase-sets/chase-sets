@@ -321,6 +321,10 @@ impl Work<'_> {
             // Stripe's own report was here first.
             return Ok(payment.is_attached() && payment.reference() == Some(&*seen.reference));
         }
+        if payment.other_money(seen) {
+            // It stays open, and the reconciliation asks again and then tells an operator.
+            return Ok(false);
+        }
         payment
             .attach(seen, &at)
             .map_err(|reason| Halt::Failed(reason.words.into()))?;
