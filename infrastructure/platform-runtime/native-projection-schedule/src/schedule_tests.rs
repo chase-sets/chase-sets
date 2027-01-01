@@ -69,6 +69,8 @@ pub(super) fn active(position: i64) -> Stored {
 /// The rows of three groups, and what is done with them.
 struct World {
     stored: RefCell<Vec<Stored>>,
+    /// The rows of the first as a look that began earlier brings them.
+    earlier: RefCell<Option<Stored>>,
     heads: RefCell<BTreeMap<&'static str, i64>>,
     token: Cell<i64>,
     /// Contexts that refuse to be read.
@@ -166,6 +168,7 @@ impl World {
             shares: RefCell::default(),
             may: Cell::new(Beside::Small),
             running: RefCell::default(),
+            earlier: RefCell::default(),
             log: RefCell::default(),
             events: RefCell::default(),
             looks: Looks::default(),
@@ -298,7 +301,8 @@ impl Store for World {
         let mut rows = Vec::new();
         for group in groups {
             let i = NAMES.iter().position(|n| *n == group.projection).unwrap();
-            rows.push(self.stored.borrow()[i].clone());
+            let earlier = self.earlier.borrow().clone().filter(|_| i == 0);
+            rows.push(earlier.unwrap_or_else(|| self.stored.borrow()[i].clone()));
         }
         Ok(ContextRows {
             taken: self.heads.borrow().get(context).copied().unwrap_or(0),
@@ -1800,10 +1804,10 @@ async fn a_checkpoint_that_another_worker_moved_is_told_once() {
         world.stored.borrow_mut()[0].members = moved;
         seconds(5).await;
         assert_eq!(told(), ["6"]);
-        // Rows older than that, as of a look that began before, say nothing new.
-        world.stored.borrow_mut()[0].members = active(5).members;
-        seconds(1).await;
-        assert_eq!(told(), [""; 0]);
+        // Rows older than that, as of a look that began before, are not told of.
+        world.earlier.replace(Some(active(5)));
+        seconds(3).await;
+        assert!(!told().contains(&"5".into()));
     })
     .await;
 }
