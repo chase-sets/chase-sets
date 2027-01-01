@@ -131,14 +131,10 @@ export function nativeCatalogPromotionEnvironment(
 
 /**
  * Whether the host can do the providers' imports as this worker does. It asks Scrydex nothing yet, so a worker that
- * has its key keeps the lane. It also takes the place of one lane alone: each sees to the batches that ask for
- * imports before its own jobs, and only one runtime may.
+ * has its key keeps the lane.
  */
 export function nativeHostImportsCatalog(environment: Readonly<Record<string, string | undefined>>) {
-  // As `getPositiveNumberEnv` reads it: what is no number above zero is the default.
-  const lanes = Number(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT ?? 1);
-  const hasOneLane = lanes === 1 || !Number.isFinite(lanes) || lanes <= 0;
-  return hasOneLane && !environment.SCRYDEX_API_KEY?.trim() && !loadCatalogProviderSendWindowEnabled(environment);
+  return !environment.SCRYDEX_API_KEY?.trim() && !loadCatalogProviderSendWindowEnabled(environment);
 }
 
 /**

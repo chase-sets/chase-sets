@@ -779,7 +779,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS_TS,
             "export function createBulkRepriceIngestionJobRunners(",
             "\n}\n",
-            0x4b54_dbd6_331a_f36c,
+            0xeb8c_fef6_f1e5_7fc7,
         ),
     ];
     for (source, from, to, pin) in pins {

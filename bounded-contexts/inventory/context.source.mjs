@@ -6,7 +6,7 @@ export const contextManifest = {
       id: "inventory.import-batch-jobs",
       schedule: {
         kind: "durable",
-        laneCount: "inventoryImportBatchJobLaneCount",
+        laneCount: 1,
       },
       runnerExport: "createInventoryJobRunners",
       group: "inventory-jobs",

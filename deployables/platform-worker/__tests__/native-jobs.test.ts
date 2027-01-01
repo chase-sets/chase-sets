@@ -961,10 +961,6 @@ describe("native scheduled jobs", () => {
     // It asks Scrydex nothing, and counts nothing against a send window.
     expect([serves("SCRYDEX_API_KEY", "fixture"), serves("SCRYDEX_API_KEY", " ")]).toEqual([false, true]);
     expect(serves("CATALOG_PROVIDER_SEND_WINDOW_ENABLED", "true")).toBe(false);
-    // Each lane sees to the batches before its own jobs, and only one runtime may.
-    const lanes = (count: string) => serves("SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT", count);
-    for (const one of ["1", "", "0", "-2", "none"]) expect(lanes(one), one).toBe(true);
-    for (const other of ["2", "0.5"]) expect(lanes(other), other).toBe(false);
   });
 
   it("hands over the lane that promotes only where the host keeps pictures as this worker does", () => {
@@ -1608,7 +1604,7 @@ describe("native scheduled jobs", () => {
       const [, workflow, lane] = /^job:(.+)\.lane-([1-9]\d*)$/u.exec(name) ?? [];
       const scheduled = context.scheduledJobs.find(({ id }) => id === (workflow ?? name));
       if (workflow) {
-        // One lane of durable work: its workflow has that many, or as many as a setting says.
+        // One lane of durable work: its workflow has that many, or as many as the setting for promotions says.
         const { laneCount } = scheduled?.schedule as Readonly<{ laneCount: number | string }>;
         expect(typeof laneCount === "string" || Number(lane) <= laneCount, name).toBe(true);
         expect(scheduled, name).toMatchObject({

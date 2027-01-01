@@ -39,8 +39,6 @@ const POOLER: u16 = 25_061;
 
 /// Names the deployment. Some parts read it, and what a connection trusts depends on it.
 const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
-/// How many lanes of imports the worker has.
-const IMPORT_LANES: &str = "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT";
 
 const GROUPS_LISTED: &str = "WORKER_NATIVE_PROJECTION_GROUPS";
 const JOBS_LISTED: &str = "WORKER_NATIVE_JOBS";
@@ -973,16 +971,13 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
 }
 
 /// What they set about the imports. The host asks Scrydex nothing yet, so where it may be asked the
-/// TypeScript worker keeps the lane. So it does with more lanes than one: each sees to the batches
-/// before its jobs, and only one runtime may.
+/// TypeScript worker keeps the lane.
 fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
     let text = |name: &str| {
         let value = (worker.env)(name).map(|value| value.trim().to_owned());
         value.filter(|value| !value.is_empty())
     };
-    let mut lanes = worker.settings.lanes.iter();
-    let has_more = lanes.any(|(name, count)| *name == IMPORT_LANES && *count != 1.0);
-    if has_more || text("SCRYDEX_API_KEY").is_some() {
+    if text("SCRYDEX_API_KEY").is_some() {
         return None;
     }
     let mut given = as_set(worker, catalog_imports::settings());

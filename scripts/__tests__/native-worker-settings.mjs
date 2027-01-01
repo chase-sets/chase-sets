@@ -324,16 +324,7 @@ const intervals = (config) => ({
 });
 
 const laneCounts = (config) => ({
-  CHANNELS_OUTBOUND_OPERATION_LANE_COUNT: config.channelsOutboundOperationLaneCount,
   SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: config.sourceObservationBulkJobLaneCount,
-  CATALOG_AUTHORING_BULK_JOB_LANE_COUNT: config.catalogAuthoringBulkJobLaneCount,
-  SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: config.sourceObservationIntegrationJobLaneCount,
-  INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT: config.inventoryImportBatchJobLaneCount,
-  PRICING_RECOMMENDATION_JOB_LANE_COUNT: config.pricingRecommendationJobLaneCount,
-  PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT: config.pricingRepricingEvaluationJobLaneCount,
-  PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT: config.pricingRepricingDryRunJobLaneCount,
-  PRICING_BULK_REPRICE_JOB_LANE_COUNT: config.pricingBulkRepriceJobLaneCount,
-  SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT: config.settlementPayoutReconciliationJobLaneCount,
 });
 
 const dev = { DATABASE_URL: "postgres://localhost/all" };
