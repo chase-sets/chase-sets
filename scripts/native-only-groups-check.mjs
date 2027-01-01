@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fails a release whose new worker leaves standing a projection group that only the native host can run.
-// Such a worker stays ready and runs everything else, so only its status shows it.
+// Such a worker stays ready and runs everything else, so only its status shows it. A login that may not read that
+// status gets a warning: the release then goes on unchecked.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { doksStandaloneNativeProjectionGroups } from "./render-platform-helm-values.mjs";
@@ -68,6 +69,21 @@ export async function checkNativeOnlyGroups({ readPods, readStatus, digest, budg
   }
 }
 
+/**
+ * Whether the cluster lets this login read a pod through the API server. Only its own "no" counts as one: if the
+ * question fails, the check goes on and tells what it finds. `ask` runs kubectl and returns what it printed.
+ */
+export function mayReadStatus(ask, namespace) {
+  let answer;
+  try {
+    answer = ask(["auth", "can-i", "get", "pods", "--subresource=proxy", "--namespace", namespace]);
+  } catch (error) {
+    // kubectl exits 1 with its "no".
+    answer = error.stdout;
+  }
+  return !/^no\b/u.test(String(answer ?? "").trim());
+}
+
 // The failure's kind and exit status only; kubectl's own output can quote the response body.
 function describeFailure(error) {
   if (error.code === "ETIMEDOUT") return "timed out";
@@ -75,17 +91,17 @@ function describeFailure(error) {
   return error instanceof SyntaxError ? "unreadable JSON" : "unavailable";
 }
 
-function kubectlJson(args) {
-  return JSON.parse(
-    execFileSync("kubectl", ["--request-timeout=30s", ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 45_000,
-      // The status lists every runner and lease, which is several megabytes.
-      maxBuffer: 64 * 1024 * 1024,
-    }),
-  );
+function kubectl(args) {
+  return execFileSync("kubectl", ["--request-timeout=30s", ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 45_000,
+    // The status lists every runner and lease, which is several megabytes.
+    maxBuffer: 64 * 1024 * 1024,
+  });
 }
+
+const kubectlJson = (args) => JSON.parse(kubectl(args));
 
 async function main(argv) {
   const option = (name) => {
@@ -95,6 +111,12 @@ async function main(argv) {
   const [namespace, release, digest] = ["--namespace", "--release", "--image-digest"].map(option);
   if (!namespace || !release || !/^sha256:[0-9a-f]{64}$/u.test(digest ?? ""))
     throw new Error("--namespace, --release and --image-digest are required.");
+  if (!mayReadStatus(kubectl, namespace)) {
+    console.log(
+      `::warning::Not checked whether the native host runs ${nativeOnlyGroups.join(", ")}: this login may not get pods/proxy in ${namespace}.`,
+    );
+    return;
+  }
   const selector = `app.kubernetes.io/instance=${release},app.kubernetes.io/component=platform-worker`;
   const pods = await checkNativeOnlyGroups({
     readPods: () => kubectlJson(["get", "pods", "-n", namespace, "--selector", selector, "-o", "json"]).items,

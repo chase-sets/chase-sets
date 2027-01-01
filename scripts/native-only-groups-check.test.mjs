@@ -3,6 +3,7 @@ import { standaloneGroups } from "../deployables/platform-worker/src/native-shar
 import {
   assessNativeOnlyGroups,
   checkNativeOnlyGroups,
+  mayReadStatus,
   nativeOnlyGroups,
   newWorkerPods,
 } from "./native-only-groups-check.mjs";
@@ -48,6 +49,18 @@ describe("the release's check of groups only the native host runs", () => {
     const old = pod("old", `sha256:${"b".repeat(64)}`);
     const ending = pod("ending", digest, { deletionTimestamp: "2027-01-01T00:00:00Z" });
     expect(newWorkerPods([old, unready, ending, pod("new")], digest)).toEqual(["new"]);
+  });
+
+  it("leaves out the check only where the cluster itself says that this login may not read the status", () => {
+    const asked = [];
+    expect(mayReadStatus((args) => (asked.push(args.join(" ")), "yes\n"), "shop")).toBe(true);
+    expect(asked).toEqual(["auth can-i get pods --subresource=proxy --namespace shop"]);
+    const failing = (stdout) => () => {
+      throw Object.assign(new Error("kubectl"), { status: 1, stdout });
+    };
+    expect(mayReadStatus(failing("no\n"), "shop")).toBe(false);
+    expect(mayReadStatus(failing("no - no RBAC policy matched\n"), "shop")).toBe(false);
+    for (const stdout of ["", null, undefined]) expect(mayReadStatus(failing(stdout), "shop")).toBe(true);
   });
 
   const run = (answers) => {
