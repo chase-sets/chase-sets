@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { countAccountSlot, countFingerprint, scrydexCountQuery } from "@chase-sets/catalog/test-support";
+import { createHash, randomUUID } from "node:crypto";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import {
   chosen,
@@ -27,6 +26,27 @@ const admin = "platform admin";
 const [batches, units] = ["catalog_scope_sync_batches", "catalog_scope_sync_batch_units"] as const;
 const history = "catalog_scope_sync_count_history";
 const later = "2090-01-02T03:04:05.678Z";
+
+/** What a count is stored under: of its query's members in the order of their names. */
+const fingerprint = (of: Readonly<Record<string, unknown>>) => {
+  const sorted = (_: string, value: unknown) =>
+    value && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value;
+  return createHash("sha256").update(JSON.stringify(of, sorted)).digest("hex");
+};
+/** The request that counts a set of One Piece. Were it another one, nothing would find the counts stored here. */
+const counting = (kind: "cards" | "sealed", set: string) => {
+  const about = "images,language,language_code,expansion";
+  const query =
+    kind === "cards"
+      ? {
+          ...{ page: "1", page_size: "250", q: `printings:${set}` },
+          select: `id,name,number,printed_number,rarity,rarity_code,type,${about},printings,variants`,
+        }
+      : { page: "1", page_size: "100", select: `id,name,type,${about}` };
+  return fingerprint({ method: "GET", path: kind === "cards" ? "cards" : `expansions/${set}/sealed`, query });
+};
 
 type Batch = Readonly<{ batchId: string; status: string; fastNoOp: boolean; units: readonly unknown[] }>;
 
@@ -231,7 +251,7 @@ export const paidConfirms = withScrydex(async (bench, scrydex) => {
 
   // Each of its kinds was counted.
   const environment = staging.DEPLOYMENT_ENVIRONMENT;
-  const slot = countAccountSlot(environment, "runtime");
+  const slot = fingerprint({ provider: "scrydex", environment, revision: "runtime" });
   const when = (ago: number) => new Date(Date.now() - ago).toISOString();
   const { rows } = await databases.on("typescript", "catalog").query<{ unit: string; key: string; version: string }>(
     `SELECT ingestion_unit_key AS unit, profile_key AS key, profile_version AS version
@@ -244,11 +264,12 @@ export const paidConfirms = withScrydex(async (bench, scrydex) => {
       const kind = unit.includes(":sealed-product:") ? "sealed" : unit.includes(":single-card:") ? "cards" : null;
       const profile = rows.find((row) => row.unit === unit);
       if (!kind || !profile) continue;
-      const query = scrydexCountQuery({
+      const query = {
         ...{ environment, accountRevision: "runtime", productDomain: "one-piece", unitKey: unit, kind },
         ...{ profileKey: profile.key, profileVersion: profile.version, languageCode: "en", parentValue: "OP01" },
-      });
-      const [debit, query_key] = [randomUUID(), countFingerprint(query)];
+        ...{ providerKey: "scrydex", requestFingerprint: counting(kind, "OP01") },
+      } as const;
+      const [debit, query_key] = [randomUUID(), fingerprint(query)];
       const evidence = {
         ...{ query, validationKind: "page-1-count", sourceId: debit, totalCount, pageSize: 250, returnedPage: 1 },
         ...{ returnedItemCount: Math.min(totalCount, 250), observedAt: at, expiresAt: when(60_000 - 900_000) },

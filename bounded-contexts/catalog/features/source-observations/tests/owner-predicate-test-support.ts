@@ -4,11 +4,6 @@ import type { CatalogItemId, CategoryId } from "../../../ids";
 import { createCatalogAuthoringPersistence } from "../../../support/authoring-support/services";
 import { createPostgresPromotionTargetExclusion } from "../api/promotion/promotion-target-exclusion";
 
-/** What a count of a provider's set is stored under. */
-export { countFingerprint } from "../../scope-sync-batches/domain/count-acquisition";
-export { countAccountSlot } from "../../scope-sync-batches/read-model/count-store";
-export { scrydexCountQuery } from "../api/providers/scrydex/adapter";
-
 export async function assignSyntheticPromotionCategory(
   pool: PgTransactionalPool,
   consumerPool: PgTransactionalPool,
