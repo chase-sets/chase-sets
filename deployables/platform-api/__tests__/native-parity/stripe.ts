@@ -141,8 +141,8 @@ export async function startStripe(): Promise<StripeStandIns> {
       const [one, other] = sides.map((side) => {
         const all = asked()[side].map((request) => {
           const text = JSON.stringify(request);
-          // An id behind an escaped colon, slash or comma looks like the end of a longer word.
-          return twins ? text.replaceAll(/%(?:2C|2F|3A)/gu, "$& ") : text;
+            // An id behind an escaped colon, slash, comma or equals sign looks like the end of a longer word.
+            return twins ? text.replaceAll(/%(?:2C|2F|3A|3D)/gu, "$& ") : text;
         });
         return isUnordered ? all.sort() : all;
       }) as [string[], string[]];

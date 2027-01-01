@@ -129,10 +129,13 @@ const KEYS: &str = concat!(
 
 /// `GET /payouts/:id`: another account's is not found.
 pub async fn single(db: &mut Session, account: &str, payout: &str) -> Result<Value, Stop> {
-    let found = find(db, account, payout).await?;
-    found
-        .map(seller::payout)
-        .ok_or_else(|| not_found(NO_PAYOUT))
+    let found = told(db, account, payout).await?;
+    found.ok_or_else(|| not_found(NO_PAYOUT))
+}
+
+/// A payout as its account reads it.
+pub async fn told(db: &mut Session, account: &str, payout: &str) -> Result<Option<Value>, DbError> {
+    Ok(find(db, account, payout).await?.map(seller::payout))
 }
 
 pub const NO_PAYOUT: &str = "Payout not found.";
