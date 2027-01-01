@@ -93,6 +93,22 @@ fn planned(stream: &str, stored: Stored, at: &str) -> Result<Plan, Failed> {
     }
 }
 
+/// Whether the projection would take it as the first event of a run.
+pub fn begins(stream: &str, event: &NewEvent, at: &str) -> bool {
+    let fact = Fact {
+        recorded_at: at.to_owned(),
+        occurred_at: at.to_owned(),
+        id: String::new(),
+        stream: stream.to_owned(),
+        version: 1,
+        position: 1,
+        kind: event.kind.to_owned(),
+        payload: event.payload.clone(),
+        trace_id: None,
+    };
+    matches!(plan(&fact), Ok(Some(_)))
+}
+
 async fn ran(session: &mut Session, statement: &Statement) -> Result<u64, Failed> {
     let values = statement.values.iter();
     let said: Vec<Said<'_>> = values.map(|value| Said(value.as_deref())).collect();
@@ -124,7 +140,7 @@ pub async fn create(
 }
 
 /// `projectChannelSyncRunTransitioned`, as the projection does it.
-async fn project(session: &mut Session, stream: &str, stored: Stored) -> Result<(), Failed> {
+pub async fn project(session: &mut Session, stream: &str, stored: Stored) -> Result<(), Failed> {
     let of = [stored.id.as_str()].map(Said::from);
     let written = read_on(session, WRITTEN, &Said::all(&of)).await?;
     let at = text(written.first().ok_or_else(rows::unread)?, "recorded_at")?;

@@ -39,6 +39,8 @@ export const fulfillment: Subject = {
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
+    // For when added money can be spent.
+    payments: ["SELECT ON platform_policy_documents, payments_wallet_funding_creation_reservations"],
     // For what a seller still has to ship or to pick, and where to.
     channels: [
       "SELECT ON channel_fulfillment_orders, channels_connection_facts, channel_order_lines, channels_ebay_order_lines",
@@ -46,7 +48,7 @@ export const fulfillment: Subject = {
     ],
     // For the cards a seller picks, and where they are.
     catalog: [
-      `SELECT ON catalog_items, catalog_resolved_product_measures, catalog_dimensions, catalog_dimension_options,
+      `SELECT ON catalog_items, catalog_item_product_measures, catalog_dimensions, catalog_dimension_options,
         catalog_external_product_references, catalog_external_catalog_item_references, catalog_source_observations,
         catalog_reference_records, catalog_reference_record_aliases`,
     ],

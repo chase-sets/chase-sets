@@ -100,11 +100,19 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
  * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
- * hour, and fifteen to use a link. What a seller lets us do at eBay is renewed after an hour and a half. An agent may hand a buyer over for six hours. A founder is one for
- * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
+ * hour, and fifteen to use a link. An extension comes again after a minute, has a minute and a half to read an order
+ * and two minutes to read a SKU, and its turn lasts a minute longer than that. An agent may hand a buyer over for six
+ * hours. What a seller lets us do at eBay is renewed after an hour and a half. A founder is one for sixty days, and a
+ * card's prices are read in full again after ninety. A time that only one side puts ahead still differs, because the
+ * two may not be `apart`.
  */
 const ahead = [
   0,
+  minute,
+  1.5 * minute,
+  2 * minute,
+  2.5 * minute,
+  3 * minute,
   5 * minute,
   10 * minute,
   15 * minute,
@@ -122,6 +130,7 @@ const ahead = [
   14 * day,
   month,
   2 * month,
+  3 * month,
 ];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
@@ -280,7 +289,14 @@ const carried = (value: string) =>
   value
     .replaceAll(issued, (secret, kind) => `${kind} ${createHash("sha256").update(secret).digest("hex")}`)
     .replaceAll(/(?<=Max-Age=)\d+/gu, (seconds) => String(Math.ceil(Number(seconds) / 10) * 10));
+/** What an extension is to read, which says when that is over as a number. */
+const works = new Set(["x-channel-history", "x-channel-sku-reads", "x-channel-market-evidence"]);
 const headerText = (header: string, value: string) => {
+  if (works.has(header))
+    return readable(value).replace(
+      /(?<="expiresAt":)"number (\d+)"/u,
+      (_, at) => `"${new Date(Number(at)).toISOString()}"`,
+    );
   if (header === "chase-sets-commit-receipt") return readable(decodeURIComponent(value));
   return header === "location" || header === "set-cookie" ? carried(value) : value;
 };

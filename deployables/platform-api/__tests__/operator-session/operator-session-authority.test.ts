@@ -34,19 +34,27 @@ it("denies independent admin authority dimensions before the retained grant back
   expect((await admin(app)).status).toBe(503);
 });
 
-it("applies the fixed global rate limit before backend access", async () => {
-  const pool = refusedPool();
+it("applies the fixed global rate limit to known grants before it takes a connection for them", async () => {
+  let connections = 0;
+  const pool: PgTransactionalPool = {
+    connect: async () => {
+      connections++;
+      throw new Error("synthetic-custody-refusal");
+    },
+    query: async <Row>() => ({ rows: [{ id: "grant_1" } as Row] }),
+  };
   const app = mounted(catalogManifest, pool, { actor: null });
-  for (let i = 0; i < 120; i++) {
-    const response = await app.request(base + "/api/public/catalog/operator-session/grant", {
-      method: "DELETE",
-      headers: { authorization: "Bearer invalid-" + i },
-    });
-    expect(response.status).toBe(401);
-  }
-  const response = await app.request(base + "/api/public/catalog/operator-session/grant", {
-    method: "DELETE",
-    headers: { authorization: "Bearer " + "x".repeat(43) },
-  });
-  expect([401, 429]).toContain(response.status);
+  const unpair = async (bearer: string) =>
+    (
+      await app.request(base + "/api/public/catalog/operator-session/grant", {
+        method: "DELETE",
+        headers: { authorization: "Bearer " + bearer },
+      })
+    ).status;
+  // What is no grant at all is refused without using up the limit.
+  for (let i = 0; i < 120; i++) expect(await unpair("invalid-" + i)).toBe(401);
+  for (let i = 0; i < 120; i++) expect(await unpair("x".repeat(43))).toBe(503);
+  expect(connections).toBe(120);
+  expect(await unpair("x".repeat(43))).toBe(429);
+  expect(connections).toBe(120);
 });

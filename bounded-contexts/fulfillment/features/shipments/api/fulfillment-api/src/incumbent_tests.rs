@@ -1317,7 +1317,7 @@ fn the_typescript_is_the_one_this_follows() {
             PRODUCTS,
             "const conditionCodes =",
             "",
-            0x0cb1_1bd6_3e42_b9f8,
+            0x1f78_f17b_25f7_927b,
         ),
         (
             ALIASES,
@@ -2038,7 +2038,7 @@ fn the_typescript_is_the_one_this_follows() {
             KNOWN_MEASURES,
             "export async function listResolvedProductMeasuresByProductIds(",
             "\n}\n",
-            0x7ef5_d3ff_c138_638b,
+            0x4ad0_7cbe_181a_04a1,
         ),
         (
             PLANNED_FROM,
@@ -2350,7 +2350,7 @@ fn labels_are_reviewed_as_the_incumbent_does() {
             FUNDING,
             "    async source(",
             "\n    },\n",
-            0x74a5_c668_e2b3_4b6e,
+            0x01ea_4b3c_fa34_2f17,
         ),
     ];
     let changed: Vec<String> = pins
