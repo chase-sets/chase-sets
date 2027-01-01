@@ -1403,6 +1403,7 @@ mod sql {
     #[test]
     fn a_void_nobody_can_tell_the_end_of_stores_what_is_known_of_it() {
         use chase_sets_easypost::{Error, Unclear};
+        use serde_json::{Value, json};
         let stored = |error, status, code: Option<&str>| {
             let code = code.map(str::to_owned);
             let unanswered = crate::carrier::Unanswered::from(Unclear {
