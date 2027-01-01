@@ -2,6 +2,7 @@ import type { TransactionalEmailMessage, TransactionalEmailTemplateRenderer } fr
 
 export const platformEmailTemplateRenderer: TransactionalEmailTemplateRenderer = {
   render(message) {
+    const unsubscribeUrl = isCommercialWaitlistEmail(message) ? commercialFooter(message).unsubscribeLink : undefined;
     const bodyLines = renderPlatformEmailBodyLines(message);
     const textBody = [message.subject, "", ...bodyLines].join("\n");
     const htmlBody = renderBrandedHtmlEmail(message.subject, bodyLines);
@@ -10,9 +11,25 @@ export const platformEmailTemplateRenderer: TransactionalEmailTemplateRenderer =
       subject: message.subject,
       htmlBody,
       textBody,
+      ...(unsubscribeUrl ? { unsubscribeUrl } : {}),
     };
   },
 };
+
+/** News and invitations to the waitlist. `waitlist_signup_confirmation` only confirms a signup. */
+function isCommercialWaitlistEmail(message: TransactionalEmailMessage) {
+  return message.templateId.startsWith("waitlist_nurture_") || message.templateId === "waitlist_beta_invitation";
+}
+
+/** A commercial email without a way to stop it or our postal address is not sent, one queued by an older release too. */
+function commercialFooter(message: TransactionalEmailMessage) {
+  const unsubscribeLink = String(message.templateData.unsubscribeLink ?? "");
+  const postalAddress = String(message.templateData.postalAddress ?? "");
+  if (!unsubscribeLink || !postalAddress) {
+    throw new Error("A waitlist email needs its unsubscribe link and our postal address.");
+  }
+  return { unsubscribeLink, postalAddress };
+}
 
 function renderBrandedHtmlEmail(subject: string, bodyLines: readonly string[]) {
   const contentHtml = bodyLines
@@ -54,7 +71,7 @@ function renderBrandedHtmlEmail(subject: string, bodyLines: readonly string[]) {
 }
 
 function renderPlatformEmailBodyLines(message: TransactionalEmailMessage): readonly string[] {
-  if (message.templateId.startsWith("waitlist_nurture_")) {
+  if (isCommercialWaitlistEmail(message)) {
     return renderWaitlistNurtureBodyLines(message);
   }
 
@@ -202,6 +219,7 @@ function renderWaitlistNurtureBodyLines(message: TransactionalEmailMessage): rea
   const discordInviteLink = String(data.discordInviteLink ?? "");
   const preferencesLink = String(data.preferencesLink ?? "");
   const referralLink = String(data.referralLink ?? "");
+  const { unsubscribeLink, postalAddress } = commercialFooter(message);
 
   return [
     ...content,
@@ -213,6 +231,9 @@ function renderWaitlistNurtureBodyLines(message: TransactionalEmailMessage): rea
     ...(preferencesLink
       ? ["Manage early-access email preferences:", preferencesLink]
       : ["You received this early-access email because you joined the Chase Sets waitlist."]),
+    "Stop news and invitations from the waitlist:",
+    unsubscribeLink,
+    postalAddress,
     "",
     "Chase Sets",
   ];

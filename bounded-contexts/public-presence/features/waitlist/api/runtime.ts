@@ -1,6 +1,7 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -26,6 +27,13 @@ import {
   type WaitlistAddressReservation,
 } from "../domain/signup-address";
 import {
+  isWaitlistEmailLinkKey,
+  WAITLIST_EMAILS_RESUMED,
+  WAITLIST_EMAILS_STOPPED,
+  waitlistEmailsStreamId,
+} from "../domain/email-choice";
+import { waitlistEmailPolicy } from "../domain/email-policy";
+import {
   decideWaitlistSignup,
   evolveWaitlistSignup,
   initialWaitlistSignupState,
@@ -38,6 +46,7 @@ import {
   WAVE_ONE_ADMISSION_BAR,
   type WaveOneAdmissionBarStatus,
 } from "../read-model/campaign-admission-bar-policy";
+import { lockWaitlistEmailChoice, storeWaitlistEmailChoice } from "../read-model/email-choices";
 import { buildWaitlistProjectionHandlers } from "../read-model/projection";
 import {
   getCampaignChannelAttribution,
@@ -86,8 +95,17 @@ type WaitlistRuntimeDeps = Readonly<{
   db: PgQueryable;
   notificationOutbox?: NotificationOutbox;
   policies: PolicyRuntime;
+  /** Runs all of its work in one transaction of this context's database, or none of it. */
+  inTransaction: <T>(work: (within: WaitlistTransaction) => Promise<T>) => Promise<T>;
+  /** The public site waitlist emails link to. */
+  publicOrigin: string;
   now?: () => Date;
   randomBytes?: SecureRandomBytes;
+}>;
+
+export type WaitlistTransaction = Readonly<{
+  db: PgQueryable;
+  eventStore: Pick<EventStore, "readStream" | "appendToStream">;
 }>;
 
 export type WaitlistServices = Readonly<{
@@ -138,6 +156,16 @@ export type WaitlistServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ signupId: string; version: number }>;
+  /**
+   * Stops or resumes news and invitations for the address an unsubscribe link belongs to. The event, the choice
+   * and the end of waiting emails are stored together or not at all, so it is done when this returns and nothing
+   * of it is when this throws. False for a key nobody has, which changes nothing; one that cannot be a key is not
+   * told apart. Asking twice is asking once. Emails ended before do not come back when it resumes.
+   */
+  setWaitlistEmails: (
+    params: Readonly<{ linkKey: string; wanted: boolean }>,
+    context: EventStoreContext,
+  ) => Promise<boolean>;
   listWaitlistSignups: (params: Parameters<typeof listWaitlistSignups>[1]) => ReturnType<typeof listWaitlistSignups>;
   getWaitlistMetrics: () => ReturnType<typeof getWaitlistMetrics>;
   /** Null when no signup with this id was ever recorded. */
@@ -392,6 +420,37 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
 
       return { signupId: params.signupId, version: result.version };
     },
+    async setWaitlistEmails({ linkKey, wanted }, context) {
+      if (!isWaitlistEmailLinkKey(linkKey)) return false;
+      return deps.inTransaction(async ({ db, eventStore }) => {
+        const choice = await lockWaitlistEmailChoice(db, linkKey);
+        if (!choice) return false;
+        const streamId = waitlistEmailsStreamId(choice.email);
+        // The events decide should the row ever be behind them, as after a restore of one without the other.
+        const later = await readCompleteStream(eventStore, { streamId, fromVersion: choice.version + 1 });
+        const last = later.at(-1);
+        let version = last?.streamVersion ?? choice.version;
+        const stopped = last ? last.eventType === WAITLIST_EMAILS_STOPPED : choice.stopped;
+        const at = now().toISOString();
+        if (stopped === wanted) {
+          // Not recorded as a commit to wait for: no projection follows this stream.
+          await eventStore.appendToStream({
+            streamId,
+            wakeSourceContextName: "public-presence",
+            expectedVersion: version,
+            context,
+            events: [
+              wanted
+                ? { eventType: WAITLIST_EMAILS_RESUMED, payload: { resumedAt: at } }
+                : { eventType: WAITLIST_EMAILS_STOPPED, payload: { stoppedAt: at } },
+            ],
+          });
+          version += 1;
+        }
+        await storeWaitlistEmailChoice(db, { linkKey, wanted, version, at });
+        return true;
+      });
+    },
     listWaitlistSignups: (params) => listWaitlistSignups(deps.db, params),
     async getWaitlistMetrics() {
       const resolved = await deps.policies.resolvePolicy(betaWavePolicy, { at: now().toISOString() });
@@ -441,6 +500,11 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
       ) {
         throw new PublicPresenceDomainError("Between-wave operations gates have not passed.");
       }
+      // An invitation is not sent without the address, and a signup is admitted only once.
+      const emails = await deps.policies.resolvePolicy(waitlistEmailPolicy, { at: admittedAt });
+      if (emails.value.postalAddress === "") {
+        throw new PublicPresenceDomainError("Set the postal address of waitlist emails before inviting a wave.");
+      }
 
       const selected = selectWaveCohort(
         await listWaveAdmissionCandidates(deps.db, params.waveNumber),
@@ -489,6 +553,7 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
         handlers: buildWaitlistTransactionalEmailProjectionHandlers(
           deps.db,
           notificationOutbox,
+          deps.publicOrigin,
           PUBLIC_PRESENCE_WAITLIST_TRANSACTIONAL_EMAIL_PROJECTION,
         ),
       }),

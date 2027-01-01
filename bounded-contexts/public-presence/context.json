@@ -9,6 +9,7 @@
     "public-presence",
     "waitlist-signup",
     "waitlist-address",
+    "waitlist-emails",
     "waitlist-referral-code",
     "waitlist-referral-link",
     "promo-bar-message",
@@ -302,6 +303,27 @@
       }
     },
     {
+      "id": "public-presence.waitlist-email-choice-receipt",
+      "owner": "public-presence",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/public-presence/api.ts:POST /waitlist/emails"
+      ],
+      "visibleDestination": {
+        "routeId": "unsubscribe",
+        "description": "The unsubscribe page says what was asked for from the command's own answer, which is that the link does not work when nobody has its key. It reads nothing back."
+      },
+      "proof": {
+        "authoritativeResponse": "setWaitlistEmails stores the choice and ends the waiting emails in one transaction before it returns, and the public API then answers with status=off or status=on.",
+        "tests": [
+          "bounded-contexts/public-presence/features/waitlist/api/email-choice-runtime.test.ts proves the events, the stored choice and that an unknown key is refused.",
+          "bounded-contexts/public-presence/tests/waitlist-email-choice.db.test.ts proves that waiting emails end, that no later one is queued or sent and that an interrupted press changes nothing.",
+          "deployables/corten-pilot/public/src/tests.rs the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed proves the page."
+        ]
+      }
+    },
+    {
       "id": "public-presence.beta-wave-admission-snapshot",
       "owner": "public-presence",
       "risk": "important",
@@ -368,6 +390,13 @@
         {
           "routeId": "welcome",
           "routePath": "welcome",
+          "routeType": "route",
+          "sourceContext": "public-presence",
+          "placement": "root"
+        },
+        {
+          "routeId": "unsubscribe",
+          "routePath": "unsubscribe",
           "routeType": "route",
           "sourceContext": "public-presence",
           "placement": "root"
