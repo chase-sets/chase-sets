@@ -32,6 +32,7 @@ describe("Inventory draft receipt v1", () => {
     expect(inventoryDraftListingErrorCodes).toEqual(["inventory-draft-conflict", "inventory-draft-unavailable"]);
     expect(inventoryDraftListingUnavailableDiagnostics).toEqual([
       "listing-rejected",
+      "shipping-measure-pending",
       "unexpected-failure",
       "receipt-ledger-not-ready",
       "consumer-unbound",

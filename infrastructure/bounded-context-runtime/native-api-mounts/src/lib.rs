@@ -105,7 +105,8 @@ pub struct Refusals {
 #[derive(Debug, Eq, PartialEq)]
 pub struct Rule {
     pub method: Method,
-    /// `/api/collections/saved-lists/{listId}`.
+    /// `/api/collections/saved-lists/{listId}`. Its last part may be `{*name}`, which is the rest of a
+    /// path however many parts that has, and at least one.
     pub path: &'static str,
     pub access: Access,
     pub refusals: Refusals,
@@ -268,14 +269,16 @@ impl Rule {
     /// The host lets no escape through that stands for no text.
     pub fn params(&self, path: &str) -> Params {
         let text = |given: &str| coerce::decode_uri_component(given).unwrap_or(given.to_owned());
-        let named = self
-            .path
-            .split('/')
-            .zip(path.split('/'))
-            .filter_map(|(wanted, given)| {
-                let name = wanted.strip_prefix('{')?.strip_suffix('}')?;
-                Some((name, text(given)))
-            });
+        let wanted = self.path.split('/').enumerate();
+        let named = wanted.filter_map(|(at, wanted)| {
+            let name = wanted.strip_prefix('{')?.strip_suffix('}')?;
+            let mut given = path.splitn(at + 2, '/').skip(at);
+            let (name, given) = match name.strip_prefix('*') {
+                Some(name) => (name, path.splitn(at + 1, '/').nth(at)?),
+                None => (name, given.next()?),
+            };
+            Some((name, text(given)))
+        });
         Params(named.collect())
     }
 
@@ -805,6 +808,19 @@ mod tests {
             ("svl_1", "a:b%2F")
         );
         assert_eq!(params.get("other"), "");
+
+        let rest = Rule {
+            path: "/files/{folder}/{*key}",
+            ..RULE
+        };
+        for (path, folder, key) in [
+            ("/files/a/b", "a", "b"),
+            ("/files/a/b/c.png", "a", "b/c.png"),
+            ("/files/a/b/c%20d", "a", "b/c d"),
+        ] {
+            let params = rest.params(path);
+            assert_eq!((params.get("folder"), params.get("key")), (folder, key));
+        }
     }
 
     #[test]

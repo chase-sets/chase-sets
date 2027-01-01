@@ -165,6 +165,13 @@ impl Store {
         found
     }
 
+    /// What the last question for that found. None after one that failed, and while one is under way.
+    pub fn known(&self) -> Option<Arc<Heads>> {
+        let looked = self.looked.try_lock().ok()?;
+        let (_, found) = looked.as_ref()?;
+        found.as_ref().ok().cloned()
+    }
+
     /// What came for these topics after a patch.
     pub async fn after(
         &self,
