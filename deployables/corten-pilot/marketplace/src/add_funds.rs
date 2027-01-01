@@ -118,6 +118,35 @@ impl Place {
         Return { labels: self.labels.clone(), checkout: self.checkout.clone() }
     }
 
+    /// Carry the shortfall and the way back, not an amount already chosen for payment.
+    pub fn review_agreement(&self) -> String {
+        let need = self.need.as_deref().unwrap_or_default();
+        let action = if let Some(id) = &self.labels {
+            format!("funds:labels:{id}:{need}")
+        } else if let Some(id) = &self.checkout {
+            format!("funds:checkout:{id}:{need}")
+        } else {
+            "funds".to_owned()
+        };
+        crate::consents::review(&action)
+    }
+
+    pub fn after_agreement(action: &str) -> Option<Self> {
+        if action == "funds" {
+            return Some(Self::default());
+        }
+        let (kind, rest) = action.strip_prefix("funds:")?.split_once(':')?;
+        let (id, need) = rest.split_once(':')?;
+        let place = Self {
+            labels: (kind == "labels").then(|| id.to_owned()),
+            checkout: (kind == "checkout").then(|| id.to_owned()),
+            need: Some(need.to_owned()),
+            ..Self::default()
+        }
+        .read();
+        (place.labels.is_some() || place.checkout.is_some()).then_some(place)
+    }
+
     /// The address as this page uses it: only what it understands.
     fn read(self) -> Place {
         let Return { labels, checkout } = Return::new(self.labels, self.checkout);

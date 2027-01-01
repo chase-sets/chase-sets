@@ -169,7 +169,7 @@ pub fn AddFundsPage<'a>(p: Pilot, clock: Clock, screen: &'a AddFundsScreen) -> i
                         if *again || *support || *review {
                             <p class={Row}>
                                 if *review {
-                                    <a class={outline()} href={crate::consents::review("funds")}>
+                                    <a class={outline()} href={place.review_agreement()}>
                                         {p.account_pages_agreements_link()}
                                     </a>
                                 }

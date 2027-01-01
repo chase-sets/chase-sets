@@ -241,8 +241,11 @@ pub(crate) async fn write(
                 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         };
         match (input.policy_key.as_str(), back) {
-            ("payments-terms", "funds") => {
-                return req.redirect(&url::AddFunds { place: crate::add_funds::Place { after_write, ..Default::default() } });
+            ("payments-terms", back) => {
+                if let Some(mut place) = crate::add_funds::Place::after_agreement(back) {
+                    place.after_write = after_write;
+                    return req.redirect(&url::AddFunds { place });
+                }
             }
             ("seller-agreement", "sell-list") => {
                 return req.redirect(&url::SellList { place: crate::sell_list::Place { after_write, ..Default::default() } });
