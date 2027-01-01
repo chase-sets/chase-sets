@@ -1,5 +1,5 @@
-//! The pictures a facility keeps of what it took in: `evidence.ts` of `return-shipments`, but for keeping
-//! a new one. They are private objects of the bucket the TypeScript API keeps them in.
+//! The pictures a facility keeps of what it took in: `evidence.ts` of `return-shipments`. A new one is kept
+//! in `evidence_upload.rs`. They are private objects of the bucket the TypeScript API keeps them in.
 
 use crate::{
     intake::{Stop, asked, thrown},
@@ -98,7 +98,7 @@ pub fn bucket(hosted: &Hosted) -> Option<Bucket> {
     })
 }
 
-fn failed(fault: Fault) -> Failed {
+pub fn failed(fault: Fault) -> Failed {
     Failed(format!("the pictures of a facility: {}", fault.code()))
 }
 
@@ -110,6 +110,12 @@ struct Picture<'a> {
     digest: &'a str,
     /// None for what no object can be as long as.
     length: Option<usize>,
+}
+
+/// `evidenceStorageKey`
+pub fn key(facility: &str, id: &str, digest: &str, ending: &str) -> String {
+    let segment = segment(facility);
+    format!("return-intake/{segment}/{id}/{digest}.{ending}")
 }
 
 /// `facilityStorageSegment`
@@ -137,8 +143,7 @@ impl<'a> Picture<'a> {
         let (Some(id), Some(digest), Some((kind, ending))) = named else {
             return Err(Stop::Told(ELSEWHERE));
         };
-        let segment = segment(facility);
-        let key = format!("return-intake/{segment}/{id}/{digest}.{ending}");
+        let key = key(facility, id, digest, ending);
         asked(of("storageKey") == Some(&key), ELSEWHERE)?;
         // No other key was ever used.
         let is_plain = |part: &str| {
@@ -146,7 +151,7 @@ impl<'a> Picture<'a> {
             !part.is_empty() && !part.contains(is_odd)
         };
         asked(
-            !segment.is_empty() && is_plain(id) && is_plain(digest),
+            !segment(facility).is_empty() && is_plain(id) && is_plain(digest),
             MISSING,
         )?;
         let length = said.get("byteSize").and_then(Value::as_f64);

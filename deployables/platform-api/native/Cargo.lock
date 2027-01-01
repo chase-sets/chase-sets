@@ -1066,7 +1066,9 @@ dependencies = [
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
  "chase-sets-object-storage",
+ "chase-sets-picture-maker",
  "chase-sets-projection-runner",
+ "chase-sets-support-evidence-pictures",
  "futures-util",
  "getrandom 0.4.4",
  "hmac",
@@ -2148,6 +2150,16 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-support-evidence-pictures"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-picture-maker",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]

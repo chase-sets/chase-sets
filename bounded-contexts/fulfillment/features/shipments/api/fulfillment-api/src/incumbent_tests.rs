@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, actions, changes, command_center, evidence, intake, label_words,
+    CONTEXT, actions, changes, command_center, evidence, evidence_upload, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, return_words,
     returns, review_words,
@@ -843,6 +843,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RETURNS,
+            "  app.post(\"/evidence\", async",
+            "\n  });\n",
+            0x6185_4e6a_acaf_1b99,
+        ),
+        (
+            RETURNS,
+            "function requiredFacilityId(",
+            "\nfunction isConcurrencyConflict(",
+            0x054a_16c3_a801_1242,
+        ),
+        (
+            RETURNS,
             "  app.get(\"/evidence/:attachmentId\"",
             "\n  });\n",
             0xc20b_a4ec_9b8c_32a4,
@@ -864,6 +876,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    completeFacilityIntake: async (",
             "\n    uploadEvidence",
             0x3621_f3aa_7c85_f915,
+        ),
+        (
+            RETURN_RUNTIME,
+            "    uploadEvidence: (input) =>",
+            "\n    getEvidence: async (",
+            0x4bdf_7806_f08f_d247,
         ),
         (
             RETURN_RUNTIME,
@@ -902,6 +920,12 @@ fn the_typescript_is_the_one_this_follows() {
             "function facilityStorageSegment(",
             "\nfunction hasExpectedSignature(",
             0xa28c_27ff_b42c_d59a,
+        ),
+        (
+            EVIDENCE,
+            "function hasExpectedSignature(",
+            "\nexport async function verifyStoredReturnIntakeEvidence(",
+            0x55e3_14c8_e2d1_3493,
         ),
         (
             EVIDENCE,
@@ -2664,11 +2688,8 @@ fn labels_are_voided_as_the_incumbent_does() {
 }
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers: it draws labels as sheets, and keeps files.
-const LEFT: [&str; 2] = [
-    "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/operations/return-intake/evidence",
-];
+/// What the TypeScript still answers: it draws labels as sheets.
+const LEFT: [&str; 1] = ["POST /api/marketplace/account/sales/channel-postage/labels"];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createAccountShipmentRoutes", ROUTES),
@@ -2885,6 +2906,16 @@ fn a_caller_reads_the_same_words() {
     for told in [returns::NO_FACILITY, returns::NO_IDENTIFIER] {
         assert!(RETURNS.contains(&format!("\"{told}\"")), "{told}");
     }
+    let pictures = [
+        evidence_upload::OTHER_TYPE,
+        evidence_upload::SIZE,
+        evidence_upload::MISMATCH,
+        evidence_upload::REJECTED,
+        evidence_upload::NOT_NOW,
+        evidence_upload::TOO_LARGE,
+        evidence_upload::MANY,
+        evidence_upload::UNREADABLE,
+    ];
     for (source, told) in [
         (RETURNS, &[intake::NO_RETURN, intake::NO_PACKAGE][..]),
         (RETURNS, &[intake::NOT_EXPECTED, intake::POLICY]),
@@ -2902,6 +2933,10 @@ fn a_caller_reads_the_same_words() {
         (UNNAMED, &[intake::NO_RECONCILER, intake::NO_RECONCILING]),
         (RETURNS, &[taking::NO_PACKAGE_ID]),
         (RETURNS, &[evidence::NOT_FOUND, evidence::EXPIRED]),
+        (RETURNS, &[evidence_upload::NO_PICTURE]),
+        (EVIDENCE, &pictures.map(|(_, words)| words)),
+        (EVIDENCE, &pictures.map(|(code, _)| code)),
+        (EVIDENCE, &[evidence_upload::SCANNED]),
         (
             EVIDENCE,
             &[evidence::ELSEWHERE, evidence::MISSING, evidence::ALTERED],
