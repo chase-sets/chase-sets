@@ -549,7 +549,8 @@ async fn look(
     Ok(FundingScreen { id: id.to_owned(), stage, usable, funding, back, again, until })
 }
 
-/// Asks Settlement whether the money still waits before it can be spent. It can be used now only when
+/// Asks Settlement whether the money still waits before it can be spent. A wait says only when it ends:
+/// part of the money may be held for a refund, or go to what the account owes. It can be used now only when
 /// Settlement says so: it told what waits and this does not, all of it is there with nothing else
 /// holding it, and the balance a purchase can use covers it. Otherwise the page says nothing of it.
 async fn usable(caller: &crate::api::Caller<'_>, id: &str, lot: &AddedLot) -> Usable {

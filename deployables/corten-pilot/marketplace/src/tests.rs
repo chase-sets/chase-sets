@@ -30436,7 +30436,7 @@ async fn a_new_account_is_told_its_limits_and_when_it_can_spend_what_it_added() 
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(main_of(&html));
     assert!(shown.contains(&limits), "{shown}");
-    assert!(shown.contains("$50.00 you added can be spent from Dec 27, 2026"), "{shown}");
+    assert!(shown.contains("$50.00 you added can’t be spent before Dec 27, 2026"), "{shown}");
     assert!(shown.contains("$10.00 you added can’t be spent yet."), "{shown}");
 
     // Only amounts Payments would take are offered, and the page says the same limits at every step.
@@ -30463,7 +30463,7 @@ async fn a_new_account_is_told_its_limits_and_when_it_can_spend_what_it_added() 
     // Paid, in the balance, and not called usable before it is.
     let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_added"), Some("funder_new"))).await;
     let shown = text(main_of(&html));
-    assert!(shown.contains("You can use it for purchases and shipping labels from Dec 27, 2026"), "{shown}");
+    assert!(shown.contains("You can’t use it for purchases or shipping labels before Dec 27, 2026"), "{shown}");
     assert!(!shown.contains("shipping labels now"), "{shown}");
     // Money set aside for a refund does not wait, and is not there to use. Nor does silence say it is.
     for session in ["funder_reserved", "funder_untold"] {

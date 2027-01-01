@@ -65,12 +65,18 @@ the numbers, and it asks Settlement, through the `prepaidHoldings` port, what is
 - An account may hold at most a set amount of added money. A quote and the start of a payment are
   refused (`funding_balance_limit_exceeded`) when what is left of every lot, plus every funding
   started and not yet in the Wallet, plus the new amount, would pass it. The start of a payment
-  decides this under the account's lock, so two payments at once cannot both pass. It reads the lots
-  again once it has the lock, and the started fundings after them. Money that came back to a lot since
-  the quote is therefore counted, and a funding credited between the two reads counts too much and
-  never too little. Each process decides one start at a time, because a start holds a database
-  connection while the lots are read with another. Lots that cannot be read within five seconds
-  refuse the start (`funding_balance_unavailable`), and the card is not charged.
+  decides this twice. It first reserves the amount in one short transaction under the account's
+  lock, with what the request read of the lots before it. Once that reservation is stored, and
+  before the processor is asked for anything, the request reads the lots again and the other started
+  fundings after them. Every start looks after its own reservation is stored, so of two that do not
+  fit together at least the later one sees both, and two payments at once cannot both pass; when
+  they look at the same moment, both may be refused. Money that came back to a lot since the quote
+  is counted, and a funding credited between the two reads counts too much and never too little. A
+  start that no longer fits is closed as never created, its amount is released, and the card is not
+  charged. Each read uses one database connection with no transaction open on another, so Payments
+  and Settlement may share a pool. The transaction waits at most five seconds for a lock and five
+  for a statement, and the lots must be read within five; otherwise the start is refused
+  (`funding_balance_unavailable`).
   Money that comes back to a lot (a refund that failed, a label that was voided) is never refused, so
   it can lift an account above the amount. It then adds nothing until it is below it again.
 - An account that is new has lower limits for one payment and for thirty days. Its age counts from
