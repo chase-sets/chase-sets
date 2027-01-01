@@ -156,7 +156,7 @@ async fn histories(
         history.push(Entry {
             kind: get(row, 1)?,
             payload: get(row, 2)?,
-            corrects: None,
+            by: None,
             at: None,
         });
         // None is missing.
