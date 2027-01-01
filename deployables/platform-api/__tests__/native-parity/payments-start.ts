@@ -14,7 +14,7 @@ import {
   unconfirmed,
   withStatus,
 } from "./payments-saved";
-import { hasCustomer, withoutCustomers } from "./payments-saved-setups";
+import { customerOf, hasCustomer, withoutCustomers } from "./payments-saved-setups";
 import { add, everywhere, on } from "./payments-webhook";
 import { sides, type Side } from "./databases";
 import { guest } from "./ordering-fixtures";
@@ -535,6 +535,9 @@ export async function replies(bench: Bench) {
     if (name === "no answer") await does(bench, "a customer after no answer", 201, first, { says: makes(), times: 2 });
     await withoutCustomers(bench);
   }
+  const { ask } = await paying(bench);
+  const late: Says = () => ({ ...customerOf(1), after: 11_000 });
+  await fails(bench, "an answer about a customer that is too late", ask, true, { says: late, times: 1 });
   await ready(bench);
 }
 /** What an answer says of the payment it is about. */

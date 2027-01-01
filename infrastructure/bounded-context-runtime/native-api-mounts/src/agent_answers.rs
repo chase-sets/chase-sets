@@ -78,7 +78,8 @@ fn clean_fields(fields: &mut Map<String, Value>) {
 }
 
 /// A text that says what it did without its secrets, and None where it stays as it is. JSON that is held as a text is
-/// cleaned as JSON.
+/// cleaned as JSON, unless it is JSON that cannot be held here, such as half a character: then only what has the form of
+/// a secret goes.
 pub fn clean_text(text: &str) -> Option<String> {
     if !MENTIONS.iter().any(|word| mentions(text, word)) {
         return None;

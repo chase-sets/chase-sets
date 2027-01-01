@@ -131,7 +131,8 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
 7. What came of a setup is asked by its name at Stripe or by ours. One of another account is `null`, like one
    that saved nothing. The method is saved with what its owner agreed to, in one transaction with what is told
    of it. When Stripe fails, whether it answers with an error or not at all, that is 400 `validation_failed` in our own
-   words. What else fails without a rule of its own is 500. Why is only logged, without what Stripe said.
+   words. What else fails without a rule of its own is 500. Why is only logged, without what Stripe said. The
+   TypeScript, here and where a payment is started, answers 500 when Stripe's answer ends early or is no JSON.
 8. A refresh asks Stripe for every method that is not removed, up to eight at once. The TypeScript asks for all
    of them at once. Each is stored in a transaction that reads it again, so one that was removed meanwhile stays
    removed. When Stripe does not answer for one, the others are stored and the request is 500.
