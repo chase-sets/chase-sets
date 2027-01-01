@@ -22,7 +22,7 @@ import {
   parseChannelCredentialKeyring,
 } from "@chase-sets/channels/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
-import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { createDiscoverySearchHostPorts, searchEmbeddingWaitingSql } from "@chase-sets/discovery/server";
 import {
   parseSupportEvidenceCleanupBinding,
   SUPPORT_EVIDENCE_CLEANUP_RUNNER,
@@ -1703,8 +1703,12 @@ describe("native scheduled jobs", () => {
       runner.replace(/\s+/gu, " "),
     )?.[1];
     // Its one parameter is the model, as in the job's own statement.
-    expect(selected).toMatch(/ IS DISTINCT FROM \$1\)$/u);
-    expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(`SELECT 1 FROM discovery_search_items AS item ${selected} LIMIT 1`);
+    expect(selected).toBe(
+      "WHERE item.status = 'active'" +
+        " AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1)",
+    );
+    // Discovery's queries.db.test.ts holds the question to that selection.
+    expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(searchEmbeddingWaitingSql);
   });
 
   it("asks whether a Google Shopping lane has work of the kind its jobs are queued as", () => {

@@ -23,19 +23,22 @@ use crate::{
     auth::Viewer,
     clock::Clock,
     consents::{ConsentInput, ConsentsScreen, Place},
+    registration_consent::Policy,
     text::{ConsentsMsg, Pilot},
 };
 
 /// A policy's name and where its current text is.
 fn policy(t: ConsentsMsg, p: Pilot, key: &str) -> (String, Option<String>) {
-    let (name, href) = match key {
-        "terms-of-service" => (t.policy_terms_of_service(), on_public("/terms")),
-        "privacy-policy" => (t.policy_privacy_policy(), on_public("/privacy")),
-        "seller-agreement" => (t.policy_seller_agreement(), on_public("/seller-agreement")),
-        "payments-terms" => (t.policy_payments_terms(), on_public("/payments-terms")),
-        _ => return (humanized(key).unwrap_or_else(|| p.account_pages_agreements_unknown().to_owned()), None),
+    let Some(policy) = Policy::of(key) else {
+        return (humanized(key).unwrap_or_else(|| p.account_pages_agreements_unknown().to_owned()), None);
     };
-    (name.to_owned(), Some(href))
+    let href = match policy {
+        Policy::Terms => "/terms",
+        Policy::Privacy => "/privacy",
+        Policy::SellerAgreement => "/seller-agreement",
+        Policy::PaymentsTerms => "/payments-terms",
+    };
+    (policy.name(t).to_owned(), Some(on_public(href)))
 }
 
 /// The page.

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { PlatformApiContextName } from "../../src/config";
+import { person } from "./auth-codes";
 import { noted } from "./auth-fixtures";
 import { committing, elsewhere, keeping, post, refused } from "./auth-signing-in";
 import { atOnce, type Bench } from "./bench";
@@ -116,6 +117,17 @@ export async function lookingAtOne(bench: Bench) {
     ["with a state nobody knows", { status: "revoked" }],
   ] as const)
     await is(bench, name, "pending", await invite(bench, { row }));
+
+  // Whoever has no sign-in yet is shown first what they agree to.
+  const there = await person(bench, { address: true });
+  for (const [n, email] of [there.email, `  ${there.email.toUpperCase()} `, `x${there.email}`].entries())
+    for (const door of doors) {
+      const name = `to somebody, ${n}, ${door}`;
+      const one = await invite(bench, { row: { email } });
+      const { native } = await compare.same(name, 200, looking(bench, one), { door });
+      const { registers } = native.json<{ registers: unknown }>();
+      compare.note(name, registers === (n === 2) ? null : `says ${String(registers)}`);
+    }
 
   for (const [name, status, row] of [
     ["accepted", "accepted", { status: "accepted" }],

@@ -2,7 +2,8 @@
 //! events of other refunds (`deliverRefundEffectEvent`), and takes up what had to wait
 //! (`takeUpWaitingRefundEffects`), which is the job `payments.refund-decisions`.
 use super::{
-    Done, Endpoint, Error, Group, Halt, cancellation, first, lock, run, stopped, support, with,
+    Done, Endpoint, Error, Group, Halt, cancellation, first, lock, run, stopped, submission,
+    support, with,
 };
 use crate::{Data, Statement, Stop, optional, payment::DISPUTE_OPEN, text};
 use chase_sets_projection_runner::{
@@ -484,7 +485,8 @@ pub async fn run_refund_decisions(
     owner: &str,
 ) -> Result<Done, Error> {
     let schedule = &RefundDecisions::SCHEDULE;
-    run_steps_fenced(schedule, interval_ms, target, control, owner, take_up).await
+    let pass = run_steps_fenced(schedule, interval_ms, target, control, owner, take_up);
+    submission::soon_after(pass, control).await
 }
 
 async fn take_up(steps: &mut Steps<'_>) -> Result<Done, Error> {

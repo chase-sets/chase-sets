@@ -34,6 +34,7 @@ chase-sets-ordering-api = { path = "../../../bounded-contexts/ordering/features/
 chase-sets-payments-api = { path = "../../../bounded-contexts/payments/features/payments/api/payments-api" }
 chase-sets-platform-control-api = { path = "../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api" }
 chase-sets-platform-operations-api = { path = "../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api" }
+chase-sets-policy-documents = { path = "../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-pricing-api = { path = "../../../bounded-contexts/pricing/features/repricing-policies/api/pricing-api" }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-public-presence-api = { path = "../../../bounded-contexts/public-presence/support/runtime-support/public-presence-api" }
@@ -45,7 +46,7 @@ chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.
 corten = { git = "https://github.com/corten-run/corten", rev = "60b9ea013ff8eb736268950fcb4b6776ce5aeced", package = "corten-run", features = ["json"] }
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 icu_collator = "=2.4.0"

@@ -1531,20 +1531,82 @@ it.skipIf(!config)(
           profileKey: ofCard.sourceProfileKey,
           profileVersion: ofCard.sourceProfileVersion,
         } as Identity;
-        const withdrawing = async (db: PgQueryable, side: typeof ofNative, begin: () => Promise<string>) => {
-          let answered = () => {};
-          gate = new Promise((resolve) => (answered = resolve));
-          const pass = begin();
-          await until("a picture that was asked for", async () => side.asks.length > 0);
-          await withdraw(ofScryfall, db);
-          answered();
-          return pass;
+        /** A pass of each lane, in which this happens to its copy before its picture comes. */
+        const overtaken = (act: (db: PgTransactionalPool) => Promise<unknown>) => {
+          const pass = async (db: PgTransactionalPool, side: typeof ofNative, begin: () => Promise<string>) => {
+            let answered = () => {};
+            gate = new Promise((resolve) => (answered = resolve));
+            const receipt = begin();
+            await until("a picture that was asked for", async () => side.asks.length > 0);
+            await act(db);
+            answered();
+            return receipt;
+          };
+          return {
+            meanwhile: () => pass(native, ofNative, () => probe({ pictures: studio })),
+            theirs: () => pass(inc, ofIncumbent, () => drained(picturing, otherControl)),
+          };
         };
-        await pictured("w-withdrawn", withdrawn, {
-          meanwhile: () => withdrawing(native, ofNative, () => probe({ pictures: studio })),
-          theirs: () => withdrawing(inc, ofIncumbent, () => drained(picturing, otherControl)),
-        });
+        await pictured(
+          "w-withdrawn",
+          withdrawn,
+          overtaken((db) => withdraw(ofScryfall, db)),
+        );
         await restore(ofScryfall);
+        // Before a card is applied, that refuses it, and a change of its Item ends the attempt. Neither keeps a plan.
+        const held = async (label: string, number: string, seed: number) =>
+          matched(label, [
+            await pokemon(
+              "obs_" + label,
+              number,
+              tcgdex("en/" + label, { ...webp, body: await drawn(seed, "webp"), held: () => gate }),
+            ),
+          ]);
+        const plans = async (db: PgQueryable, label: string) => {
+          const stream = catalogMergeCandidateStreamId(idOf(label));
+          const events = await all(db, "SELECT 1 FROM event_store_events WHERE stream_id=$1", [stream]);
+          return `${events.length} of its events`;
+        };
+        await scene("refused_late");
+        await held("refused_late", "384", 109);
+        await pictured(
+          "w-refused",
+          await submit(),
+          overtaken((db) => withdraw(profile, db)),
+        );
+        await restore(profile);
+        note("w-refused-keeps", await plans(native, "refused_late"), await plans(inc, "refused_late"));
+        for (const [at, [label, command]] of Object.entries<CatalogItemCommand>({
+          archived: { type: "ArchiveCatalogItem" },
+          reworded: { type: "ReviseCatalogItemMetadata", title: english("Theirs") },
+        }).entries()) {
+          await scene(label);
+          await held(label, `38${at + 5}`, 113 + at * 14);
+          const { catalogItemId } = await picturing.sourceObservations.promoteObservation({
+            observationId: "obs_" + label,
+            context: others,
+          });
+          const job = await submit();
+          const { meanwhile, theirs } = overtaken((db) =>
+            servicesOf(db).items.commandHandler({
+              streamId: "catalog.item-" + catalogItemId,
+              command,
+              context: others,
+            }),
+          );
+          await pictured("w-" + label, job, {
+            async meanwhile() {
+              note(`w-${label}-first`, await meanwhile(), await unitStates(native, job), await plans(native, label));
+              await lapse();
+              return worked(() => probe({ pictures: studio }));
+            },
+            async theirs() {
+              note(`w-${label}-incumbent`, await theirs(), await unitStates(inc, job), await plans(inc, label));
+              await lapse([inc]);
+              return drained(picturing, otherControl);
+            },
+          });
+        }
         console.info("w: a profile that is withdrawn meanwhile");
 
         // A card whose printed name nobody can read gets its English one once Scryfall's says so, unless somebody
@@ -2194,6 +2256,20 @@ const RECEIPTS: readonly string[] = [
   "w-withdrawn=ran 1 1 0 0 | processed 1",
   "w-withdrawn-says=withdrawn: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "w-withdrawn-kept=1 asked, 7 kept",
+  "w-refused=ran 1 1 1 0 | processed 1",
+  "w-refused-says=refused_late: failed promotion-application-profile-revoked promotion-application-profile-revoked: tcgdex@2026.06.03",
+  "w-refused-kept=1 asked, 7 kept",
+  "w-refused-keeps=1 of its events | 1 of its events",
+  "w-archived-first=ran 1 0 0 1 | archived queued 1 | 1 of its events",
+  "w-archived-incumbent=processed 0 | archived queued 1 | 1 of its events",
+  "w-archived=ran 1 1 1 0 | processed 1",
+  "w-archived-says=archived: failed promotion-plan-blocked:inactive-target promotion-plan-blocked:inactive-target: cat_source_69b70447461b10be5eba4e722fe2969963ccf029951a722ea88a591699f11fb7",
+  "w-archived-kept=1 asked, 0 kept",
+  "w-reworded-first=ran 1 0 0 1 | reworded queued 1 | 1 of its events",
+  "w-reworded-incumbent=processed 0 | reworded queued 1 | 1 of its events",
+  "w-reworded=ran 1 1 1 0 | processed 1",
+  "w-reworded-says=reworded: promoted refresh",
+  "w-reworded-kept=2 asked, 0 kept",
   "x-names=ran 8 8 3 0 | processed 8",
   "x-names-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: promoted create; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: promoted create; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: promoted create",
   "x-names-kept=0 asked, 0 kept",
