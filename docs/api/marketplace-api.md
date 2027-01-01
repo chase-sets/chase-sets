@@ -307,7 +307,7 @@ Payout setup:
 2. `POST /api/settlement/payout-setup/embedded-session`
 3. `POST /api/settlement/payout-setup/refresh`
 4. `POST /api/settlement/payouts/preview`
-5. `POST /api/settlement/payouts`
+5. `POST /api/settlement/payouts`. Send an `Idempotency-Key`: 503 `payout_request_unconfirmed` means that the payout may exist. Send the same key again, or look at the payouts first. Do not ask again under a new key before you have looked.
 
 Embedded payout setup and account management:
 

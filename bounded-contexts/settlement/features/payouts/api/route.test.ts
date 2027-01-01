@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
+import { PayoutRequestUnconfirmedError } from "./payout-primitives";
 import { createMoneyMovementWebhookRoutes, createPayoutRoutes } from "./route";
 import { toPayoutReconciliationJobStatus, type PayoutReconciliationJob, type PayoutServices } from "./runtime";
 import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
@@ -244,6 +245,40 @@ describe("settlement payout routes", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: { code: "step_up_required", message } });
+  });
+
+  it.each([
+    [
+      "with a key",
+      { "Idempotency-Key": "one-payout" },
+      "If you send this request again, use the same idempotency key.",
+    ],
+    ["without one", {}, "Look there before you request another."],
+  ])("does not refuse a request whose outcome it cannot tell, %s", async (_name, headers, next) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const error of [
+      new PayoutRequestUnconfirmedError(new Error("synthetic-secret")),
+      Object.assign(new Error("synthetic-secret"), { code: "08006" }),
+    ]) {
+      const requestPayout = vi.fn(async () => Promise.reject(error));
+      const app = createAuthenticatedApp({ requestPayout }, ["payouts.request"]);
+
+      const response = await app.request("/payouts", {
+        method: "POST",
+        body: JSON.stringify({ amount: "12.50" }),
+        headers: { "Content-Type": "application/json", ...headers },
+      });
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "payout_request_unconfirmed",
+          message: `We couldn't confirm your payout request. It may be in your payouts already. ${next}`,
+        },
+      });
+    }
+    expect(logged).toHaveBeenCalledTimes(2);
+    logged.mockRestore();
   });
 
   it("returns a support-safe payout snapshot when provider submission fails", async () => {
