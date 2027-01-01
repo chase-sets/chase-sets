@@ -10,6 +10,7 @@ import {
   kindsOf,
   level,
   paid,
+  payments,
   refused,
   required,
   says,
@@ -25,8 +26,6 @@ import { measure, origin } from "./ordering-checkout-fixtures";
 import { makes, ready } from "./payments-start";
 import { stripeOf } from "./settlement-stripe";
 import { ago, day, hour } from "./times";
-
-const created = "payments.payment.created";
 
 type Row = Readonly<Record<string, unknown>>;
 type Pools = ReturnType<typeof composeTypeScriptApi>["pools"];
@@ -245,7 +244,7 @@ export async function handsOver(bench: Bench) {
   const relay = { relayed: true };
   await bench.restart();
   const opened = await opens(bench, name, handed);
-  const before = { orders: await ordered(bench), payments: await kindsOf(bench, "payments", created) };
+  const orders = await ordered(bench);
   const early = await working(bench, () =>
     compare.same(`${name}, at another fee`, 409, confirm(bench, opened, usual, "stranger"), relay),
   );
@@ -254,7 +253,6 @@ export async function handsOver(bench: Bench) {
   await working(bench, () => compare.same(name, 200, ask, relay));
   for (const door of ["front", "back"] as const)
     await compare.same(`${name}, again, ${door}`, 200, ask, { ...relay, door });
-  expected(bench, `the orders of ${name}`, (await ordered(bench)) - before.orders, crowds[handed]!);
-  const payments = (await kindsOf(bench, "payments", created)) - before.payments;
-  expected(bench, `the payments of ${name}`, payments, 1);
+  expected(bench, `the orders of ${name}`, (await ordered(bench)) - orders, crowds[handed]!);
+  expected(bench, `the payments of ${name}`, payments(bench).length, 1);
 }

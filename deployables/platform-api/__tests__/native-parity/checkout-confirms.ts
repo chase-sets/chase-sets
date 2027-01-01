@@ -153,7 +153,7 @@ async function same(bench: Bench, name: string) {
   compare.note(`${name}: the carrier`, typescript === native ? null : `was asked ${typescript} and ${native}`);
 }
 /** How often the native side asked Stripe for a payment. */
-const payments = (bench: Bench) =>
+export const payments = (bench: Bench) =>
   stripeOf(bench)
     .asked()
     .native.filter(
