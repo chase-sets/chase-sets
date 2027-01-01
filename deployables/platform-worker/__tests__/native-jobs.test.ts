@@ -108,6 +108,7 @@ const REQUESTED_PAYOUTS = "job:settlement.payout-reconciliation-jobs.lane-1";
 const DEADLINES = "ordering.payment-deadline-sweep";
 const LOST = "ordering.payment-dispute-lost";
 const REFUNDED = "ordering.refunded-order-cancellation";
+const INTERRUPTED = "ordering.interrupted-order-release";
 const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
@@ -465,7 +466,10 @@ describe("native scheduled jobs", () => {
     expect(nativeJobSchedules([LOST], { ...intervals, lostDisputeCancellationFrom: from })).toEqual([
       { name: LOST, intervalMs: 300_000, from },
     ]);
-    expect(nativeJobSchedules([REFUNDED], intervals)).toEqual([{ name: REFUNDED, intervalMs: 60_000 }]);
+    expect(nativeJobSchedules([REFUNDED, INTERRUPTED], intervals)).toEqual([
+      { name: REFUNDED, intervalMs: 60_000 },
+      { name: INTERRUPTED, intervalMs: 60_000 },
+    ]);
     // The refresh runs in neither runtime until it is given an interval; the lane is always due.
     expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
@@ -1441,6 +1445,8 @@ describe("native scheduled jobs", () => {
       // Up to 100 orders each, every one of which waits on Payments' database.
       LOST,
       REFUNDED,
+      // As many of up to 100 stopped confirms as fit in its seconds.
+      INTERRUPTED,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
       "payments.refund-decisions",
       // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.

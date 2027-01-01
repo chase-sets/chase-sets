@@ -3353,6 +3353,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
+    use chase_sets_ordering_api::interrupted as interrupted_orders;
     use chase_sets_payments_api::reconciliation as payments;
     use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
@@ -3451,6 +3452,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::RefundedOrders::SCHEDULE.name,
                 "ordering.refunded-order-cancellation.run"
+            ),
+            (
+                interrupted_orders::InterruptedOrders::SCHEDULE.name,
+                "ordering.interrupted-order-release.run"
             ),
             (
                 refund_effects::RefundDecisions::SCHEDULE.name,
