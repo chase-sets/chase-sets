@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, addresses, admission, analytics, campaign, cohort, emails, first_policies, joining,
-    message, promo, referral, routes, signup, standing, waitlist, waves,
+    message, promo, referral, routes, signup, standing, waitlist,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
