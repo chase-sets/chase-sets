@@ -369,9 +369,9 @@ fn the_rules_are_the_incumbent_text() {
             CREDITS,
             "const costUnknown =",
             "\n/** Whether a stored reason",
-            0x9aa5_f9a6_3d74_0280,
+            0xb1b1_300f_4231_1215,
         ),
-        (CREDITS, "const overLimit =", "\n}\n", 0x66a9_d0ab_7a00_038b),
+        (CREDITS, "const overLimit =", "\n}\n", 0xbc0d_e5c6_e13f_389f),
         (
             STORE,
             "function circuitOpenProviders(",
@@ -420,9 +420,10 @@ fn the_rules_are_the_incumbent_text() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_words_are_the_incumbents() {
-    use crate::postgres::{ASKED_ALREADY, CANCELLED, NOT_CONFIRMED, NOT_FOUND};
+    use crate::postgres::{ASKED_ALREADY, CANCELLED, NOT_FOUND};
+    use catalog_source_observation_run_status::import_credits::NOT_CONFIRMED;
     assert!(IMPORTS.contains(&format!("throw new Error({ASKED_ALREADY:?})")));
-    assert!(IMPORTS.contains(&format!("const notConfirmed = {NOT_CONFIRMED:?};")));
+    assert!(CREDITS.contains(&format!("notConfirmed =\n  {NOT_CONFIRMED:?};")));
     assert!(CONTRACTS.contains(&format!(
         "OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE = {CANCELLED:?};"
     )));

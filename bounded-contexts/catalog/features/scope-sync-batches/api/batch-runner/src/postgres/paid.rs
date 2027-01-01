@@ -12,6 +12,7 @@ use catalog_scope_sync_count_quote::{
     UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock, hold_credits,
     read_import_credits, recent_allocations,
 };
+use catalog_source_observation_run_status::import_credits::NOT_CONFIRMED;
 use chase_sets_catalog_integration_jobs_runner::postgres::Reads;
 use chase_sets_catalog_sync_scope_planner::{
     profile::Profile,
@@ -266,8 +267,6 @@ const ASKED: &str = "SELECT 1 FROM catalog_source_observation_integration_durabl
      WHERE job_kind = 'import' AND payload->>'syncRunId' = $1 AND payload->'scope'->>'ingestionUnitKey' = $2
      LIMIT 1";
 pub(crate) const ASKED_ALREADY: &str = "This run already asked Scrydex for the set. Retry the set.";
-pub(crate) const NOT_CONFIRMED: &str =
-    "The set's sources changed after this batch was confirmed. Confirm a new batch to ask Scrydex.";
 
 /// Why `run` may not ask for an import of `unit`, as the scope is planned now, if so: `storeBatchImport`.
 /// This transaction has the ledger, and the scope with its batch, so they stand as they were read.

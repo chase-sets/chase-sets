@@ -282,6 +282,8 @@ const BATCH_TURNS: &str =
 const BATCH_RULES: &str = include_str!("../../../../features/scope-sync-batches/domain/batch.ts");
 const BATCH_CREDITS: &str =
     include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
+const BATCH_IMPORTS: &str =
+    include_str!("../../../../features/scope-sync-batches/read-model/import-credits.ts");
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
 const HELD_FILE: &str =
     include_str!("../../../../features/scope-sync-batches/domain/held-set-export.ts");
@@ -1882,9 +1884,9 @@ fn the_typescript_is_the_one_this_follows() {
             0x61f1_83cc_fac7_a609,
         ),
         (
-            BATCHES,
+            BATCH_IMPORTS,
             "const activePaidImportsSql = ",
-            "export function createScopeSyncBatchStore(",
+            "/** Whether a paid import belongs",
             0x27b7_3bbd_c916_8e03,
         ),
         (
@@ -1909,7 +1911,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function findCompletedByFingerprint(",
             "  async function listUnits(",
-            0x148a_b38c_f8f6_9a3f,
+            0x47cd_c5ac_df58_b085,
         ),
         (
             BATCHES,
@@ -1939,7 +1941,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_CREDITS,
             "const costUnknown =",
             "",
-            0x097f_fae0_8c4c_7d9e,
+            0x079b_5552_1353_ccd5,
         ),
         (
             BATCH_ROUTES,

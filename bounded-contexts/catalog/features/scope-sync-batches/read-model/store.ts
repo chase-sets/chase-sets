@@ -12,6 +12,7 @@ import {
   type ScopeSyncBatchUnitState,
 } from "../domain/batch";
 import { isBatchImportRefusal } from "../domain/import-credits";
+import { activePaidImportsSql } from "./import-credits";
 import type { ClaimedScopeSyncBatchUnit, ScopeSyncBatchWorkerRepository } from "../api/worker";
 
 export type ScopeSyncBatchUnitSnapshot = Readonly<{
@@ -76,31 +77,6 @@ type UnitRow = Readonly<{
   provider_unit_count?: number | null;
   skipped_provider_unit_count?: number | null;
 }>;
-
-/**
- * Every Scrydex import that has not ended, and the batch that started it, as its run says. For a run stored before runs
- * said so, it is the batch linked to it, else the last batch with the set that was there before the run.
- */
-const activePaidImportsSql = `SELECT job.job_id, batch.batch_id, batch.scope_record_id,
-                job.payload->'scope'->>'ingestionUnitKey' AS unit_key
-         FROM catalog_source_observation_integration_durable_jobs job
-         JOIN catalog_source_observation_integration_durable_jobs run
-           ON run.job_id = job.payload->>'syncRunId' AND run.job_kind = 'catalog-sync-scope'
-         CROSS JOIN LATERAL (
-           SELECT unit.batch_id, unit.scope_record_id
-           FROM catalog_scope_sync_batch_units unit
-           JOIN catalog_scope_sync_batches starter ON starter.batch_id = unit.batch_id
-           WHERE unit.scope_record_id = run.payload->'scope'->'reference'->>'scopeRecordId'
-             AND CASE WHEN run.payload ? 'batchId' THEN unit.batch_id = run.payload->>'batchId'
-                      ELSE starter.created_at <= run.created_at END
-             AND unit.plan->'participationPreview'->'units' @> jsonb_build_array(
-                   jsonb_build_object('unitKey', job.payload->'scope'->'ingestionUnitKey', 'selected', true))
-           ORDER BY (unit.sync_run_id = run.job_id) IS TRUE DESC, starter.created_at DESC
-           LIMIT 1
-         ) AS batch
-         WHERE job.job_kind = 'import'
-           AND job.status IN ('queued', 'running')
-           AND lower(btrim(job.payload->'scope'->>'provider')) = 'scrydex'`;
 
 export function createScopeSyncBatchStore(db: PgQueryable) {
   async function create(input: {
@@ -283,17 +259,6 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
       [batchId],
     );
     return result.rows.map((row) => row.job_id);
-  }
-
-  /** Whether a paid import belongs to a batch that was cancelled. It may be one that the cancel could not reach. */
-  async function isPaidImportCancelled(jobId: string): Promise<boolean> {
-    const result = await db.query(
-      `SELECT 1 FROM (${activePaidImportsSql}) AS import
-       JOIN catalog_scope_sync_batches batch ON batch.batch_id = import.batch_id
-       WHERE import.job_id = $1 AND batch.status = 'cancelled'`,
-      [jobId],
-    );
-    return result.rows.length > 0;
   }
 
   /**
@@ -566,7 +531,6 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     findUnderWay,
     findPaidOverlap,
     listActivePaidImports,
-    isPaidImportCancelled,
     listUnits,
     cancel,
     resume,
