@@ -981,7 +981,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = terms_api(session, &method, &uri) {
         return answer;
     }
-    if let Some(answer) = consents_api(&method, &uri, &headers) {
+    if let Some(answer) = consents_api(session, &method, &uri, &headers, &body) {
         return answer;
     }
     if let Some(answer) = payout_setup_api(session, &method, &uri) {
@@ -27598,7 +27598,8 @@ async fn a_buyer_whose_wallet_awaits_the_terms_accepts_them_and_then_pays_from_t
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains(BALANCE_CANT_PAY), "{page}");
-    // Accepting changes nothing at Payments today, so the page does not ask for it.
+    // A new page sends the buyer to the displayed document, never a blind acceptance.
+    assert!(html.contains("/account/consents?back=payment"), "{html}");
     assert!(!html.contains(r#"name="intent""#) && !page.contains("Accept Terms of Service"), "{page}");
     assert!(html.contains(r#"<option value="none" selected>"#), "{html}");
     assert!(!page.contains("Refresh wallet status"), "{page}");
@@ -29211,7 +29212,7 @@ fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
     })
 }
 
-fn consents_api(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
+fn consents_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let path = uri.path();
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
     if path == "/api/identity/account-management/attempts" {
@@ -29229,6 +29230,27 @@ fn consents_api(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
         });
     }
     let rest = path.strip_prefix("/api/identity/consents")?;
+    if rest == "/agreements" && *method == Method::GET {
+        let mut agreements = Vec::new();
+        if session == "payer" {
+            for key in ["terms-of-service", "privacy-policy", "seller-agreement", "payments-terms"] {
+                agreements.push(json!({"policyKey":key,"version":"v3","contentFingerprint":"sha256:shown","revision":"cns_revision",
+                    "otherAccount":key=="terms-of-service","canAccept":key!="seller-agreement","accepted":key=="privacy-policy"}));
+            }
+        }
+        return Some(Json(json!({"agreements":agreements})).into_response());
+    }
+    if rest == "/agreements/accept" && *method == Method::POST {
+        let data: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(data["accepted"], true);
+        assert_eq!(data["revision"], "cns_revision");
+        assert_eq!(data["contentFingerprint"], "sha256:shown");
+        return Some(if data["version"] == "v3" {
+            committed(StatusCode::CREATED, "identity", "51", json!({"accepted":true}))
+        } else {
+            refusal(StatusCode::CONFLICT, "agreement_changed", "Review the new version.")
+        });
+    }
     let consent = |id: &str,
                    subject: &str,
                    user: &str,
@@ -29294,6 +29316,34 @@ fn consent_writes(pilot: &Pilot) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
+async fn agreement_review_posts_only_the_document_shown_and_returns_to_a_known_page() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/consents?back=payment%3Aord_pay", Some("payer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let main = main_of(&html);
+    assert!(main.find("Agreements to review").unwrap() < main.find("Agreed on").unwrap());
+    assert!(main.contains("You agreed on another account") && main.contains("Ask an account owner"), "{main}");
+    assert!(main.contains(r#"href="http://localhost:7754/payments-terms""#), "{main}");
+    assert_eq!(main.matches(r#"name="agree""#).count(), 2, "{main}");
+    assert!(!main.contains(" checked") && main.contains(r#"name="back" value="payment:ord_pay""#), "{main}");
+    let data = "intent=agree&policy_key=terms-of-service&version=v3&fingerprint=sha256%3Ashown&revision=cns_revision&back=payment%3Aord_pay";
+    let (status, _, _) = pilot.send(post(CONSENTS, "payer", data, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(consent_writes(&pilot).is_empty());
+    let data = format!("{data}&agree=yes");
+    let (status, _, html) = pilot.send(post(CONSENTS, "payer", &data.replace("v3", "v2"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("Read the current version") && html.contains(r#"name="version" value="v3""#), "{html}");
+    let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &data, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/payments/new?orderIds=ord_pay&afterWrite="));
+    for back in ["https%3A%2F%2Fevil.example", "checkout%3Achk_%2F..%2Fbad", "payment%3Aord_x%26next%3Devil"] {
+        let (_, headers, _) = pilot.send(post(CONSENTS, "payer", &data.replace("payment%3Aord_pay", back), false)).await;
+        assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/consents?after_write="));
+    }
+}
+
+#[tokio::test]
 async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_current_one() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(CONSENTS, Some("buyer"))).await;
@@ -29305,6 +29355,7 @@ async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_c
     );
     let shown = text(&html);
     assert!(html.contains("<title>Your agreements | Marketplace</title>"), "{html}");
+    assert!(!html.contains("Agreements to review") && !html.contains(r#"name="agree""#));
     assert!(shown.contains("Your agreements The policies you agreed to, and when."), "{shown}");
     assert!(
         shown.contains("Terms of Service Agreed Agreed on Oct 1, 2026 Version 2026-05-01 Read the current policy Withdraw"),
@@ -30677,6 +30728,7 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
         assert!(shown.contains("You can’t add funds right now") && shown.contains(says), "{session}: {shown}");
         assert!(!shown.contains("Add money to your prepaid balance"), "{session}: {shown}");
         assert_eq!(shown.contains("Contact support") && page.contains("/account/support"), support, "{session}: {shown}");
+        assert_eq!(page.contains("/account/consents?back=funds"), session == "funder_terms", "{session}: {page}");
         assert!(!page.contains(r#"name="quote""#) && !page.contains(r#"name="amount""#), "{session}: {page}");
         assert!(shown.contains("Back to Money"), "{session}: {shown}");
         // A form left open from before is refused by Payments, and the page says nothing was charged.
