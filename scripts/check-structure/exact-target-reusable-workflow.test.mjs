@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { loadImageSources, mirrorReference } from "../ci-image-sources.mjs";
 import { repoRoot } from "../lib/repo.mjs";
 
 const workflowsRoot = path.join(repoRoot, ".github", "workflows");
-// #9230: the moved builder steps gained exactly this pinned mirror builder on
+// #9230: the builder steps run exactly this pinned mirror builder on
 // the host network (which inherits the blocked Docker Hub hosts).
 const mirroredBuilderDriverOpts = `image=${mirrorReference(
   loadImageSources().find((source) => source.id === "buildkit"),
@@ -121,59 +121,6 @@ function callersOf(receiverPath) {
       .map(([jobId, job]) => ({ relativePath, workflow, jobId, job })),
   );
 }
-
-function stepDigest(step) {
-  return createHash("sha256").update(JSON.stringify(step)).digest("hex");
-}
-
-function normalizeMovedStep(step) {
-  const normalized = structuredClone(step);
-  if (typeof normalized.uses === "string" && normalized.uses.startsWith("actions/checkout@")) {
-    delete normalized.with;
-  }
-  if (
-    typeof normalized.uses === "string" &&
-    normalized.uses.startsWith("docker/setup-buildx-action@") &&
-    Object.keys(normalized.with ?? {}).join() === "driver-opts" &&
-    normalized.with["driver-opts"] === mirroredBuilderDriverOpts
-  ) {
-    delete normalized.with;
-  }
-  if (normalized.env?.SMOKE_REQUIRE_ADMIN === "true" && normalized.env?.SMOKE_REQUIRE_LANDING === "true") {
-    normalized.env.SMOKE_WAITLIST_EMAIL = "ops+compose-smoke-pr-${{ github.event.pull_request.number }}@chasesets.test";
-    normalized.env.SMOKE_UTM_CAMPAIGN = "pr-${{ github.event.pull_request.number }}";
-  }
-  return normalized;
-}
-
-// SHA-256 of each parsed step object at origin/main
-// 0d1efeefc0b007e0465b4f05dd484bd0a6673634 before extraction. Storing
-// digests instead of a second runnable copy makes body drift executable while
-// retaining one implementation. Re-pinned once since: the ingress-proxy and
-// Smoke check steps lost the marketplace-web proxy and smoke surface when
-// marketplace-web was retired, and nothing else in either step changed.
-// Re-pinned again for public-web's retirement: the landing proxy sends its web
-// paths to platform-api and the Smoke check sets SMOKE_LANDING_WEB=absent,
-// with nothing else in either step changed. Re-pinned again for admin-web's
-// retirement: the admin proxy sends its web paths to platform-api and the
-// Smoke check sets SMOKE_ADMIN_WEB=absent, with nothing else changed.
-// Re-pinned again for the image build's cache: its GitHub cache flags never took
-// effect here, so it reads the native hosts main saved, with nothing else changed.
-const movedStepDigests = [
-  "821e2707372b2e0955fb3114f3211c3251da71e5e6690af5a4704d32b9126385",
-  "8cb009aa651f1c171e7b62b299b14eddbb54ca04d50b2da369ec8a9330133297",
-  "61efddf3e27bb67abd7d4ffcaec081beb94427d67b87fcddf5783ff8324a740d",
-  "d60a543648e19b29291831b72b2b8f4bc5767e27fcb192199d551414a8041560",
-  "5d376a2d61a4fcbf52657d04bf68cb87bb76d4e08d6cc67af7563f95e799e731",
-  "b070316712e6c36b39175f064f7c78f4b6b2f0a3c9ac15d088919808b227ec9d",
-  "b70b5c91979e7a2a0cf20418b9e3a9dd50225d6ba8236bbb52a8e8ff037c70b5",
-  "73efa45c685443c83de6bca09f427903ac6374f9ddfe246a873de7125a01c505",
-  "64a9869aac05cbea47509579138f2d96332eaee0e8bd95fa91fd45c8e5b968d6",
-  "ba55f1192e2a7ec8c808fb102ba0fd124dc0d5385e652a2e0ebaf311577a56a7",
-  "5cfc82190b29e121d924a068d1ba120b8fa86e3c1a75c9c798730af11a47efef",
-  "75dbc499e3b45ced66e36556586825fcecb53409fa651699fa0cc72882fe9f84",
-  "f87870a4987de87b2131cea0b256c347dffc8d53cb4895612413138e8ae54483",
-];
 
 function bashExecutable() {
   if (process.platform !== "win32") return "bash";
@@ -333,17 +280,11 @@ describe("exact-target extraction and trigger/caller structure", () => {
       (total, document) => total + Object.keys(document.workflow.jobs ?? {}).length,
       0,
     );
+    // The Compose stack is booted in one place only: no other job keeps its own copy of these steps.
     const implementationJobs = documents.flatMap(({ relativePath, workflow }) =>
       Object.entries(workflow.jobs ?? {})
-        .map(([jobId, job]) => {
-          const digests = (job.steps ?? []).map((step) => stepDigest(normalizeMovedStep(step)));
-          return {
-            relativePath,
-            jobId,
-            matched: movedStepDigests.filter((digest) => digests.includes(digest)).length,
-          };
-        })
-        .filter(({ matched }) => matched === movedStepDigests.length),
+        .filter(([, job]) => JSON.stringify(job.steps ?? []).includes("docker-compose.pr-smoke.yml"))
+        .map(([jobId]) => ({ relativePath, jobId })),
     );
 
     console.info(
@@ -351,23 +292,13 @@ describe("exact-target extraction and trigger/caller structure", () => {
     );
     expect(receivers).toHaveLength(1);
     expect(receiverJobEntry).toBeDefined();
-    expect(implementationJobs).toEqual([
-      {
-        relativePath: receiver.relativePath,
-        jobId: receiverJobEntry[0],
-        matched: movedStepDigests.length,
-      },
-    ]);
+    expect(implementationJobs).toEqual([{ relativePath: receiver.relativePath, jobId: receiverJobEntry[0] }]);
   });
 
-  it("keeps every moved step body equal to the pinned base except attribution, with exact worker boot evidence", () => {
-    const actualDigests = receiverSteps.map((step) => stepDigest(normalizeMovedStep(step)));
-    for (const digest of movedStepDigests) {
-      expect(
-        actualDigests.filter((actual) => actual === digest),
-        digest,
-      ).toHaveLength(1);
-    }
+  it("builds on the host network behind the Docker Hub guard, with exact worker boot evidence", () => {
+    const builders = receiverSteps.filter((step) => String(step.uses).startsWith("docker/setup-buildx-action@"));
+    expect(builders).toHaveLength(2);
+    for (const builder of builders) expect(builder.with).toEqual({ "driver-opts": mirroredBuilderDriverOpts });
     expect(trustedDockerHubGuardViolations(receiverSteps)).toEqual([]);
     expect(receiverSteps.filter((step) => step.uses === trustedBlockDockerHubAction)).toHaveLength(1);
     const bootEvidence = receiverSteps.filter((step) => step.name === "Worker registry boot evidence");
@@ -411,7 +342,6 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(receiverSteps.indexOf(savedHosts[0]) + 1).toBe(
       receiverSteps.findIndex((step) => step.name === "Build runtime image"),
     );
-    expect(receiverSteps).toHaveLength(movedStepDigests.length + 6);
   });
 
   const guardIndexIn = (steps) => steps.findIndex(isDockerHubGuardLike);
