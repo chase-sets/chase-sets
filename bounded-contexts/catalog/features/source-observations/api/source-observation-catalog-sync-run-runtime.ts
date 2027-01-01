@@ -612,6 +612,8 @@ type FanoutOperations = Readonly<{
     input: {
       batchId: string;
       scopeRecordId: string;
+      attempt?: number;
+      syncRunId: string;
       unit: CatalogSyncProviderParticipationPreview["units"][number];
     },
     store: (tx: PgQueryable) => Promise<T>,
@@ -654,6 +656,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     dispatchKey?: string;
     importAgainSince?: string;
     creditLimitBatchId?: string;
+    creditLimitAttempt?: number;
   }): Promise<CatalogSyncRun> {
     const preview = await deps.scopeSyncState.previewCatalogSyncScope(input);
     if (!preview.startAllowed) {
@@ -736,6 +739,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
       dispatchKey?: string;
       importAgainSince?: string;
       creditLimitBatchId?: string;
+      creditLimitAttempt?: number;
     },
     preview: CatalogSyncProviderParticipationPreview,
     selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[],
@@ -815,7 +819,13 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
         const planned = preview.units.find((candidate) => candidate.unitKey === unit.unitKey);
         if (!storeBatchImport || !planned) throw new Error("The credit limits of this batch could not be checked.");
         return storeBatchImport(
-          { batchId, scopeRecordId: preview.scope.reference.scopeRecordId, unit: planned },
+          {
+            batchId,
+            scopeRecordId: preview.scope.reference.scopeRecordId,
+            attempt: input.creditLimitAttempt,
+            syncRunId,
+            unit: planned,
+          },
           store,
         );
       };

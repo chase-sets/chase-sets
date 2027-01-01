@@ -2,6 +2,9 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import { batchImportRefusal } from "../domain/import-credits";
 import { lockCountHeadroom, type CountStore } from "./count-store";
 
+/** The import's place in its batch. `attempt` is the claim it starts for; `syncRunId` is the run that starts it. */
+type BatchImport = Readonly<{ batchId: string; scopeRecordId: string; attempt?: number; syncRunId: string }>;
+
 type PlannedUnit = Readonly<{ unitKey: string; estimate: { estimatedRequestCount: number | null } }>;
 
 /**
@@ -75,7 +78,7 @@ const importsSql = `WITH import AS (
 export function storeBatchImport<T>(
   pool: PgTransactionalPool,
   counts: CountStore,
-  input: Readonly<{ batchId: string; scopeRecordId: string; unit: PlannedUnit }>,
+  input: BatchImport & Readonly<{ unit: PlannedUnit }>,
   store: (tx: PgQueryable) => Promise<T>,
 ): Promise<T> {
   return withPgTransaction(pool, async (tx) => {
@@ -105,7 +108,11 @@ export function storeBatchImport<T>(
   });
 }
 
-async function readBatch(db: PgQueryable, input: Readonly<{ batchId: string; scopeRecordId: string }>) {
+/**
+ * A worker that stalled may come back after its set was cancelled and started again, or after another worker took its
+ * claim over and linked a run. The set is then no longer its to import.
+ */
+async function readBatch(db: PgQueryable, input: BatchImport) {
   const { rows } = await db.query<{
     scrydex_limit: string | null;
     confirmed: readonly PlannedUnit[] | null;
@@ -113,11 +120,13 @@ async function readBatch(db: PgQueryable, input: Readonly<{ batchId: string; sco
   }>(
     `SELECT batch.budget->'creditedProviderRequestLimits'->>'scrydex' AS scrydex_limit,
             unit.plan->'participationPreview'->'units' AS confirmed,
-            batch.status IN ('queued', 'running') AND unit.state = 'running' AS is_importing
+            batch.status IN ('queued', 'running') AND unit.state = 'running'
+              AND unit.attempt_count = coalesce($3::integer, unit.attempt_count)
+              AND coalesce(unit.sync_run_id, $4) = $4 AS is_importing
      FROM catalog_scope_sync_batches AS batch
      JOIN catalog_scope_sync_batch_units AS unit ON unit.batch_id = batch.batch_id
      WHERE batch.batch_id = $1 AND unit.scope_record_id = $2`,
-    [input.batchId, input.scopeRecordId],
+    [input.batchId, input.scopeRecordId, input.attempt ?? null, input.syncRunId],
   );
   return {
     limit: Number(rows[0]?.scrydex_limit ?? 0),

@@ -60,6 +60,7 @@ export function createScopeSyncBatchWorker(deps: {
             scope: claim.plan.scope,
             context: claim.context,
             creditLimitBatchId: claim.batchId,
+            ...(claim.attemptCount === undefined ? {} : { creditLimitAttempt: claim.attemptCount }),
             ...(claim.importAgainSince === undefined ? {} : { importAgainSince: claim.importAgainSince }),
             ...(claim.attemptCount === undefined
               ? {}

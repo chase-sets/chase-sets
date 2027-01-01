@@ -20,6 +20,7 @@ import {
 import { countQueryKey } from "../domain/count-acquisition";
 import { countAccountSlot, lockCountHeadroom } from "../read-model/count-store";
 import { createScopeSyncBatchStore } from "../read-model/store";
+import type { ClaimedScopeSyncBatchUnit } from "./worker";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -464,6 +465,13 @@ const periodUnknown =
       }
       await waiting;
     }
+    const start = (claim: ClaimedScopeSyncBatchUnit) =>
+      services.sourceObservations.enqueueCatalogSyncRun({
+        scope: claim.plan.scope,
+        context: claim.context,
+        creditLimitBatchId: claim.batchId,
+        creditLimitAttempt: claim.attemptCount,
+      });
     const cancelRows = async (db: PgQueryable, batchId: string) => {
       await db.query("UPDATE catalog_scope_sync_batch_units SET state='cancelled' WHERE batch_id=$1", [batchId]);
       await db.query("UPDATE catalog_scope_sync_batches SET status='cancelled' WHERE batch_id=$1", [batchId]);
@@ -516,6 +524,35 @@ const periodUnknown =
       });
       expect((await batch(batchId)).status).toBe("running");
     });
+
+    it.each(["started again", "taken over"])(
+      "starts no second import for a worker that stalled when its set was %s",
+      async (how) => {
+        const batchId = await confirm(["op1"], 9);
+        const { repository } = createScopeSyncBatchStore(pool);
+        const claim = (await repository.claimNext({ claimOwnerId: "stalled", claimTtlMs: 30_000 }))!;
+        if (how === "started again") {
+          await services.scopeSyncBatches.cancel({ batchId, context });
+          await services.scopeSyncBatches.resume({ batchId, context });
+          await turn();
+        } else {
+          await pool.query("UPDATE catalog_scope_sync_batch_units SET claimed_until=now()-interval '1 second'");
+          const taken = (await repository.claimNext({ claimOwnerId: "next", claimTtlMs: 30_000 }))!;
+          expect(taken.attemptCount).toBe(claim.attemptCount);
+          const run = await start(taken);
+          await repository.recordRunning({ claim: taken, syncRunId: run.syncRunId });
+        }
+        expect(await imports()).toEqual(["scrydex"]);
+        // The import asked and failed, and its run ended, before the batch looked at it again.
+        await ended("failed");
+        await pool.query(
+          "UPDATE catalog_source_observation_integration_durable_jobs SET status='failed' WHERE job_kind='catalog-sync-scope'",
+        );
+        const late = await start(claim);
+        expect(late.childJobs.map((child) => child.errorMessage)).toEqual(["This batch no longer imports the set."]);
+        expect(await imports()).toEqual(["scrydex"]);
+      },
+    );
 
     it("knows whose import it is when a later batch with the set was cancelled too", async () => {
       const first = await confirm(["op1"], 2);

@@ -1165,6 +1165,8 @@ export type IntegrationJobServices = Readonly<{
     importAgainSince?: string;
     /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, a sync that would spend them is refused. */
     creditLimitBatchId?: string;
+    /** The batch's claim of the set that this starts. A later claim of the set takes its place. */
+    creditLimitAttempt?: number;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
   getCatalogScopeSyncState: (input: {
