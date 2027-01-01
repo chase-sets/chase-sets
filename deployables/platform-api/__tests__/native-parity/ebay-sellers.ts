@@ -128,7 +128,29 @@ export async function declines(bench: Bench) {
   await compare.alone("the same for the TypeScript API", "typescript", raced, "front", 200);
 }
 
-export async function connections({ compare, at }: Bench) {
+/** Its orders could not be read and its last listing ended long ago, so only a card that was added makes that matter. */
+async function readProblems({ compare, databases, at }: Bench) {
+  const change = async (sql: string) => {
+    for (const side of sides) await databases.on(side, "channels").query(sql, [connectionOf("read-only"), "of-a-card"]);
+  };
+  const sees = async (name: string, problem: string) => {
+    const { typescript } = await compare.same(name, 200, at(shown("read-only"), "owner"));
+    if (!typescript.text.includes(`"problem":${problem}`)) compare.note(name, `it is not told as ${problem}`);
+  };
+  await change(`INSERT INTO channels_ebay_listing_stock
+    (connection_id, listing_id, account_id, listing, catalog_item_id, grade_id, storage_location_id, status, position)
+    SELECT $1, $2, account_id, '{}', 'cat_card', 'grade', 'loc_shelf', 'waiting', 1
+      FROM channels_ebay_seller_bindings WHERE current_connection_id = $1`);
+  await sees("orders not read, with a card that waits", "null");
+  await change(`UPDATE channels_ebay_listing_stock SET status = 'added', item_id = 'inv_of', draft_id = 'lst_of'
+    WHERE connection_id = $1 AND listing_id = $2`);
+  await sees("orders not read, with a card that was added", '"access-denied"');
+  await change("DELETE FROM channels_ebay_listing_stock WHERE connection_id = $1 AND listing_id = $2");
+  await sees("orders not read, without the card", "null");
+}
+
+export async function connections(bench: Bench) {
+  const { compare, at } = bench;
   for (const name of connectionNames)
     for (const caller of ["owner", "viewer", "fulfillment member", "stranger"] as const)
       await compare.same(
@@ -137,6 +159,7 @@ export async function connections({ compare, at }: Bench) {
         at(shown(name), caller),
       );
   await compare.same("one at the other host", 200, at(shown("open"), "owner"), { door: "back" });
+  await readProblems(bench);
   for (const id of ["nobody-knows", "a%20b", "%C3%A9", "%F0%9F%98%80", "a".repeat(600), "a%2Fb", "a+b"])
     await compare.same(`a connection ${id.slice(0, 20)}`, 200, at(of(id), "owner"));
   for (const [id, status] of [
