@@ -12,7 +12,8 @@ export const nativeOnlyGroups = [...Object.keys(DISCOVERY_HOSTS), ...doksStandal
 
 /**
  * Judges the /internal/workers/status of the release's new worker pods. A group is served once the host of one of
- * them has applied a pass of it or is at its rebuild, however long that takes. Returns the groups that are not served yet, and of those the ones that no pod will serve.
+ * them has applied a pass of it or is at its rebuild, however long that takes. Returns the groups that are not
+ * served yet, and of those the ones that no pod will serve.
  */
 export function assessNativeOnlyGroups(statuses, groups = nativeOnlyGroups) {
   const told = (status, group) =>
