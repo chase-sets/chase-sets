@@ -56,10 +56,7 @@ const nodeOnly = {
       "PRICING_BULK_REPRICE_JOB",
       "SETTLEMENT_PAYOUT_RECONCILIATION_JOB",
     ].flatMap((job) =>
-      ["WORKFLOW_MAX_ACTIVE_CLAIMS", "MAX_ACTIVE_CLAIMS_PER_JOB"].map((name) => [
-        `${job}_${name}`,
-        lanes,
-      ]),
+      ["WORKFLOW_MAX_ACTIVE_CLAIMS", "MAX_ACTIVE_CLAIMS_PER_JOB"].map((name) => [`${job}_${name}`, lanes]),
     ),
   ),
   INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS: lanes,

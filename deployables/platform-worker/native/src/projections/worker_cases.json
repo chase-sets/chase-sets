@@ -1,4 +1,246 @@
 {
+  "projections": [
+    "auth:auth-agent-order-webhook-projection",
+    "auth:auth-identity-account-capability-projection",
+    "auth:auth-identity-account-projection",
+    "auth:auth-identity-invitation-projection",
+    "auth:auth-identity-membership-projection",
+    "auth:auth-identity-user-projection",
+    "auth:auth-session-projection",
+    "auth:auth-session-transactional-email-projection",
+    "authenticity:authenticity-case-projection",
+    "catalog:catalog-admin-blueprint-detail-projection",
+    "catalog:catalog-admin-catalog-item-projection",
+    "catalog:catalog-admin-category-projection",
+    "catalog:catalog-admin-component-detail-projection",
+    "catalog:catalog-alias-projection",
+    "catalog:catalog-attention-dismissal-projection",
+    "catalog:catalog-blueprint-projection",
+    "catalog:catalog-category-projection",
+    "catalog:catalog-component-projection",
+    "catalog:catalog-dimension-projection",
+    "catalog:catalog-display-template-projection",
+    "catalog:catalog-field-projection",
+    "catalog:catalog-item-projection",
+    "catalog:catalog-product-contents-projection",
+    "catalog:catalog-product-measure-resolution",
+    "catalog:catalog-product-measures-projection",
+    "catalog:catalog-provider-scope-mapping-projection",
+    "catalog:catalog-reference-data-projection",
+    "catalog:catalog-scope-registry-projection",
+    "catalog:catalog-source-observation-projection",
+    "channels:channel-account-closure",
+    "channels:channel-catalog-publication-facts",
+    "channels:channel-connection-projection",
+    "channels:channel-fulfillment-item-facts",
+    "channels:channel-fulfillment-observation-retry",
+    "channels:channel-inventory-publication-facts",
+    "channels:channel-listing-desired-state-reaction",
+    "channels:channel-marketplace-publication-facts",
+    "channels:channel-owned-publication-state",
+    "channels:channel-seller-market-evidence-erasure",
+    "channels:channel-tracking-writeback",
+    "channels:ebay-seller-setup-reconciliation",
+    "channels:platform-policy-document-projection",
+    "channels:tcgplayer-csv-projection",
+    "checkout:checkout-catalog-item-projection",
+    "checkout:checkout-catalog-picture-projection",
+    "checkout:checkout-inventory-supply-projection",
+    "checkout:checkout-marketplace-listing-options-projection",
+    "checkout:checkout-seller-accounts-projection",
+    "checkout:checkout.cart-projection",
+    "checkout:checkout.offer-standing-projection",
+    "checkout:checkout.payment-affordance-projection",
+    "checkout:checkout.payment-summary-projection",
+    "checkout:checkout.sell-list-projection",
+    "checkout:checkout.session-projection",
+    "collections:collections-catalog-product-projection",
+    "collections:collections-saved-list-picker-projection",
+    "collections:collections-saved-list-projection",
+    "collections:collections-saved-list-valuation-projection",
+    "collections:collections.saved-list-shared-page-projection",
+    "commercial-terms:commercial-terms-account-projection",
+    "commercial-terms:commercial-terms-founders-window-reaction",
+    "commercial-terms:platform-policy-document-projection",
+    "customer-feedback:customer-feedback-case-attention-projection",
+    "customer-feedback:customer-feedback-csat-analytics-projection",
+    "customer-feedback:customer-feedback-csat-invitation-projection",
+    "customer-feedback:customer-feedback-feedback-case-opening",
+    "customer-feedback:customer-feedback-feedback-case-projection",
+    "customer-feedback:customer-feedback-notification-delivery-recording",
+    "customer-feedback:platform-policy-document-projection",
+    "discovery:discovery-category-projection",
+    "discovery:discovery-google-shopping-feed-row-projection",
+    "discovery:discovery-item-detail-projection",
+    "discovery:discovery-listing-photo-projection",
+    "discovery:discovery-market-projection",
+    "discovery:discovery-product-alert-notification-projection",
+    "discovery:discovery-product-alert-page-projection",
+    "discovery:discovery-saved-list-picker-projection",
+    "discovery:discovery-search-item-projection",
+    "discovery:discovery.offer-standing-projection",
+    "discovery:platform-policy-document-projection",
+    "fulfillment:fulfillment-account-projection",
+    "fulfillment:fulfillment-channel-observation-subscription",
+    "fulfillment:fulfillment-channel-record-projection",
+    "fulfillment:fulfillment-channel-tracking-writeback-subscription",
+    "fulfillment:fulfillment-order-group-admission-subscription",
+    "fulfillment:fulfillment-order-source-projection",
+    "fulfillment:fulfillment-payment-dispute-source-projection",
+    "fulfillment:fulfillment-payment-fraud-source-projection",
+    "fulfillment:fulfillment-return-shipment-projection",
+    "fulfillment:fulfillment-shipment-projection",
+    "fulfillment:fulfillment-shipment-transactional-email-projection",
+    "fulfillment:fulfillment-support-return-source-projection",
+    "identity:identity-account-projection",
+    "identity:identity-api-key-projection",
+    "identity:identity-consent-current-state-projection",
+    "identity:identity-consent-projection",
+    "identity:identity-founder-claim-reaction",
+    "identity:identity-founders-cohort-projection",
+    "identity:identity-invitation-projection",
+    "identity:identity-membership-projection",
+    "identity:identity-profile-redaction-reaction",
+    "identity:identity-shipping-address-projection",
+    "identity:identity-user-preferences-projection",
+    "identity:identity-user-projection",
+    "identity:platform-policy-document-projection",
+    "inventory:inventory-catalog-item-projection",
+    "inventory:inventory-channel-stock-allocation-projection",
+    "inventory:inventory-fulfillment-recovered-item-workflow",
+    "inventory:inventory-fulfillment-restock-workflow",
+    "inventory:inventory-hold-collision-projection",
+    "inventory:inventory-hold-projection",
+    "inventory:inventory-item-ledger-projection",
+    "inventory:inventory-item-projection",
+    "inventory:inventory-order-dispatch-workflow",
+    "inventory:inventory-order-reservation-workflow",
+    "inventory:inventory-recovered-item-projection",
+    "inventory:inventory-reservation-projection",
+    "inventory:inventory-restock-decision-projection",
+    "inventory:inventory-storage-location-projection",
+    "inventory:inventory-turnaround-projection",
+    "inventory:inventory-turnaround-publication-projection",
+    "marketplace:marketplace-catalog-item-projection",
+    "marketplace:marketplace-catalog-picture-projection",
+    "marketplace:marketplace-channel-sale-quantity-reaction",
+    "marketplace:marketplace-identity-account-projection",
+    "marketplace:marketplace-inventory-supply-projection",
+    "marketplace:marketplace-listing-moderation-reaction",
+    "marketplace:marketplace-listing-projection",
+    "marketplace:marketplace-listing-quantity-reaction",
+    "marketplace:marketplace-listing-stock-reaction",
+    "marketplace:marketplace-managed-offer-projection",
+    "marketplace:marketplace-managed-offer-reaction",
+    "marketplace:marketplace-offer-policy-projection",
+    "marketplace:marketplace-offer-projection",
+    "marketplace:marketplace-review-account-source-projection",
+    "marketplace:marketplace-review-hold-projection",
+    "marketplace:marketplace-review-hold-reaction",
+    "marketplace:marketplace-review-moderation-reaction",
+    "marketplace:marketplace-review-notification-projection",
+    "marketplace:marketplace-review-order-source-projection",
+    "marketplace:marketplace-review-projection",
+    "marketplace:marketplace-review-scoring-reaction",
+    "marketplace:marketplace-review-shipment-source-projection",
+    "marketplace:marketplace-review-support-source-projection",
+    "marketplace:marketplace-seller-metrics-order-source-projection",
+    "marketplace:marketplace-seller-metrics-payment-dispute-source-projection",
+    "marketplace:marketplace-seller-metrics-shipment-source-projection",
+    "marketplace:marketplace-seller-metrics-support-source-projection",
+    "marketplace:marketplace-settlement-negative-balance-projection",
+    "marketplace:marketplace.buyer-payment-instrument-projection",
+    "marketplace:marketplace.offer-payment-authorization-projection",
+    "marketplace:marketplace.offer-payment-authorization-reconcile",
+    "marketplace:platform-policy-document-projection",
+    "notifications:notifications-payment-dispute-outbox-projection",
+    "notifications:notifications-source-facts-outbox-projection",
+    "ordering:ordering-account-projection",
+    "ordering:ordering-catalog-card-variant-projection",
+    "ordering:ordering-fulfillment-cancellation-inputs",
+    "ordering:ordering-inventory-reservation-outcomes",
+    "ordering:ordering-inventory-supply-input-projection",
+    "ordering:ordering-listing-quantity-reaction",
+    "ordering:ordering-marketplace-offer-acceptance",
+    "ordering:ordering-marketplace-supply-input-projection",
+    "ordering:ordering-order-money-timeline-projection",
+    "ordering:ordering-order-payment-dispute-projection",
+    "ordering:ordering-order-projection",
+    "ordering:ordering-order-review-opportunity-projection",
+    "ordering:ordering-order-transactional-email-projection",
+    "ordering:ordering-payment-capture",
+    "ordering:ordering-postage-policy-projection",
+    "ordering:ordering-support-cancellation",
+    "ordering:ordering-unfinished-offer-batch",
+    "ordering:platform-policy-document-projection",
+    "payments:payments-account-risk-source-projection",
+    "payments:payments-dispute-evidence-submission",
+    "payments:payments-fulfillment-dispute-evidence-source-projection",
+    "payments:payments-order-cancellation-refund-effect",
+    "payments:payments-order-input-projection",
+    "payments:payments-payment-projection",
+    "payments:payments-payment-transactional-email-projection",
+    "payments:payments-refund-projection",
+    "payments:payments-refund-transactional-email-projection",
+    "payments:payments-support-refund-effect",
+    "payments:payments-wallet-funding-projection",
+    "payments:platform-policy-document-projection",
+    "platform-operations:account-appeal-interest-projection",
+    "platform-operations:account-appeal-projection",
+    "platform-operations:commercial-terms-effective-date-attention-projection",
+    "platform-operations:experience-platform-feedback-projection",
+    "platform-operations:platform-policy-document-projection",
+    "platform-operations:public-doc-review-queue-projection",
+    "platform-operations:reported-content-queue-projection",
+    "platform-operations:risk-alert-queue-projection",
+    "platform-operations:seller-compliance-sales-projection",
+    "platform-operations:support-affected-line-amount-projection",
+    "platform-operations:support-evidence-cleanup-locator-projection",
+    "platform-operations:support-inventory-hold-collision",
+    "platform-operations:support-order-refund-source-projection",
+    "platform-operations:support-order-source-projection",
+    "platform-operations:support-payment-dispute-source-projection",
+    "platform-operations:support-request-projection",
+    "platform-operations:support-request-transactional-email-projection",
+    "platform-operations:support-return-label-source-projection",
+    "platform-operations:support-shipment-source-projection",
+    "pricing:platform-policy-document-projection",
+    "pricing:pricing-catalog-input-projection",
+    "pricing:pricing-economics-overrides-projection",
+    "pricing:pricing-forecast-ledger-projection",
+    "pricing:pricing-fulfillment-input-projection",
+    "pricing:pricing-inventory-input-projection",
+    "pricing:pricing-market-input-projection",
+    "pricing:pricing-market-price-estimate-projection",
+    "pricing:pricing-market-trades-projection",
+    "pricing:pricing-order-input-projection",
+    "pricing:pricing-recommendation-projection",
+    "pricing:pricing-repricing-evaluation-projection",
+    "pricing:pricing-repricing-evaluation-reaction",
+    "pricing:pricing-repricing-halt-projection",
+    "pricing:pricing-repricing-policy-projection",
+    "pricing:pricing-seller-market-evidence-projection",
+    "pricing:pricing-shipping-evidence-projection",
+    "public-presence:platform-policy-document-projection",
+    "public-presence:public-presence-waitlist-projection",
+    "public-presence:public-presence-waitlist-transactional-email-projection",
+    "settlement:platform-policy-document-projection",
+    "settlement:settlement-account-risk-source-projection",
+    "settlement:settlement-fulfillment-source-projection",
+    "settlement:settlement-inventory-recovery-workflow",
+    "settlement:settlement-liability-allocation-reserve-projection",
+    "settlement:settlement-payment-input-projection",
+    "settlement:settlement-payout-projection",
+    "settlement:settlement-payout-readiness-projection",
+    "settlement:settlement-payout-review-hold-migration",
+    "settlement:settlement-payout-transactional-email-projection",
+    "settlement:settlement-protection-coverage-projection",
+    "settlement:settlement-support-hold-lifecycle-projection",
+    "settlement:settlement-support-hold-projection",
+    "settlement:settlement-support-hold-release-projection",
+    "settlement:settlement-wallet-funding-source-projection",
+    "settlement:settlement-wallet-projection"
+  ],
   "everything": {
     "env": {
       "DEPLOYMENT_ENVIRONMENT": "staging",
@@ -95,6 +337,100 @@
       "EBAY_LISTING_PHOTOS_ENABLED": "true",
       "LOST_DISPUTE_CANCELLATION_FROM": "2027-01-15T00:00:00.000Z"
     },
+    "runs": [
+      "auth.agent-grant-revocation-recovery",
+      "auth.agent-webhook-dispatcher",
+      "auth.notification-dispatcher",
+      "auth.session-closure-recovery",
+      "catalog.display-identity-recompute",
+      "catalog.product-measure-sweep",
+      "catalog.provider-scope-refresh",
+      "channels-drift-reconciliation",
+      "channels-ebay-orders",
+      "channels-live-export-snapshots",
+      "channels-order-fulfillment-observations",
+      "channels-tcgplayer-orders",
+      "channels.connector-liveness-sweep",
+      "channels.ebay-account-deletion-consumer",
+      "channels.ebay-account-deletion-receipt-expiry",
+      "channels.ebay-credential-refresh",
+      "channels.ebay-listing-comparison",
+      "channels.ebay-seller-setup-reconciliation",
+      "customer-feedback.attention-digest",
+      "discovery.google-shopping-diagnostics",
+      "discovery.google-shopping-maintenance",
+      "discovery.notification-dispatcher",
+      "discovery.search-embedding-enrichment",
+      "durable-jobs.retention",
+      "fulfillment.carrier-event-retry",
+      "fulfillment.channel-label-purchase-reconciliation",
+      "fulfillment.notification-dispatcher",
+      "fulfillment.postage-label-void-reconciliation",
+      "fulfillment.postage-operation-reconciliation",
+      "fulfillment.return-label-purchase-reconciliation",
+      "fulfillment.return-shipment-deadline-sweep",
+      "fulfillment.support-return-labels",
+      "inventory.channel-sku-rematch",
+      "inventory.checkout-hold-expiry",
+      "job:catalog.authoring-bulk-jobs.lane-1",
+      "job:catalog.source-observation-bulk-jobs.lane-1",
+      "job:catalog.source-observation-integration-jobs.lane-1",
+      "job:channels.ebay-listing-checks.lane-1",
+      "job:channels.ebay-listing-labels.lane-1",
+      "job:channels.ebay-listing-photos.lane-1",
+      "job:channels.ebay-listing-stock.lane-1",
+      "job:channels.outbound-operations.lane-1",
+      "job:discovery.google-shopping-diagnostics-jobs.lane-1",
+      "job:discovery.google-shopping-full-sync-jobs.lane-1",
+      "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+      "job:inventory.import-batch-jobs.lane-1",
+      "job:pricing.bulk-reprice-jobs.lane-1",
+      "job:pricing.recommendation-jobs.lane-1",
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      "job:pricing.repricing-evaluation-jobs.lane-1",
+      "job:settlement.payout-reconciliation-jobs.lane-1",
+      "marketplace.managed-offer-recovery",
+      "marketplace.managed-offer-work",
+      "marketplace.notification-dispatcher",
+      "marketplace.review-opportunity-backfill",
+      "marketplace.review-opportunity-publication",
+      "marketplace.review-opportunity-reminder-sweep",
+      "marketplace.review-window-sweep",
+      "marketplace.seller-availability-restore-sweep",
+      "marketplace.seller-away-window-start-sweep",
+      "marketplace.unlisted-stock-work",
+      "notifications.notification-dispatcher",
+      "ordering.interrupted-order-release",
+      "ordering.notification-dispatcher",
+      "ordering.payment-deadline-sweep",
+      "ordering.payment-dispute-lost",
+      "ordering.refunded-order-cancellation",
+      "payments.notification-dispatcher",
+      "payments.reconciliation",
+      "payments.refund-decisions",
+      "payments.wallet-funding-reconciliation",
+      "platform-operations.gmv-reconciliation",
+      "platform-operations.notification-dispatcher",
+      "platform-operations.seller-compliance-cohort-sweep",
+      "platform-operations.support-request-deadline-sweep",
+      "pricing.demand-curve-closer",
+      "pricing.evaluated-decision-recovery",
+      "pricing.forecast-grading",
+      "pricing.market-estimates-closer",
+      "pricing.market-rollups-closer",
+      "pricing.repricing-activity-digest",
+      "pricing.repricing-drift-sweep",
+      "public-presence.notification-dispatcher",
+      "retention-sweeps",
+      "settlement.account-linkage-closer",
+      "settlement.liability-reconciliation",
+      "settlement.notification-dispatcher",
+      "settlement.payout-reconciliation",
+      "settlement.seller-funds-release",
+      "settlement.spend-hold-sweep",
+      "support-evidence-operation-cleanup",
+      "work-signals.cleanup"
+    ],
     "leftOut": [],
     "given": {
       "CATALOG_INTEGRATION_CONTROL_PLANE_MODE": "",
@@ -885,6 +1221,8 @@
         "WORKER_NATIVE_PROJECTION_GROUPS": null,
         "WORKER_NATIVE_JOBS": null
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "CATALOG_INTEGRATION_CONTROL_PLANE_MODE": null,
@@ -1682,6 +2020,18 @@
         "CHASE_SETS_IMPLEMENTATION_SHA": null,
         "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": null
       },
+      "begins": [],
+      "ends": [
+        "channels.ebay-credential-refresh",
+        "channels.ebay-listing-comparison",
+        "discovery.google-shopping-diagnostics",
+        "discovery.google-shopping-maintenance",
+        "discovery.search-embedding-enrichment",
+        "job:channels.ebay-listing-labels.lane-1",
+        "job:channels.ebay-listing-photos.lane-1",
+        "job:channels.ebay-listing-stock.lane-1",
+        "support-evidence-operation-cleanup"
+      ],
       "leftOut": [
         "support-evidence-operation-cleanup",
         "discovery.search-embedding-enrichment",
@@ -1719,6 +2069,15 @@
         "GOOGLE_MERCHANT_SYNC_ENABLED": null,
         "DISCOVERY_SEARCH_EMBEDDINGS": "off"
       },
+      "begins": [],
+      "ends": [
+        "catalog.display-identity-recompute",
+        "channels.ebay-listing-comparison",
+        "discovery.google-shopping-diagnostics",
+        "discovery.google-shopping-maintenance",
+        "discovery.search-embedding-enrichment",
+        "ordering.payment-dispute-lost"
+      ],
       "leftOut": [
         "ordering.payment-dispute-lost",
         "discovery.search-embedding-enrichment",
@@ -1779,6 +2138,8 @@
         "EBAY_LISTING_PHOTOS_ENABLED": "false",
         "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS": "usr_b,usr_a"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "DISCOVERY_SEARCH_ALIASES": "off",
@@ -1805,6 +2166,8 @@
       "env": {
         "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "off"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_HOST_BALANCE_PAUSE_WAKES": "off",
@@ -1918,6 +2281,8 @@
       "env": {
         "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "marketplace,auth,payments"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_HOST_COLLISION_CASE_WAKES": "off",
@@ -2021,6 +2386,8 @@
         "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "2020.5",
         "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "2021.5"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_JOB_CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "2018",
@@ -2078,6 +2445,8 @@
         "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "0.25",
         "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "0.25"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_JOB_CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "1",
@@ -2135,6 +2504,36 @@
         "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "0",
         "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "0"
       },
+      "begins": [],
+      "ends": [
+        "catalog.provider-scope-refresh",
+        "channels.connector-liveness-sweep",
+        "customer-feedback.attention-digest",
+        "discovery.google-shopping-diagnostics",
+        "discovery.google-shopping-maintenance",
+        "marketplace.review-opportunity-reminder-sweep",
+        "marketplace.review-window-sweep",
+        "marketplace.seller-availability-restore-sweep",
+        "marketplace.seller-away-window-start-sweep",
+        "ordering.payment-deadline-sweep",
+        "payments.reconciliation",
+        "payments.refund-decisions",
+        "payments.wallet-funding-reconciliation",
+        "platform-operations.gmv-reconciliation",
+        "platform-operations.support-request-deadline-sweep",
+        "pricing.demand-curve-closer",
+        "pricing.forecast-grading",
+        "pricing.market-estimates-closer",
+        "pricing.market-rollups-closer",
+        "pricing.repricing-activity-digest",
+        "pricing.repricing-drift-sweep",
+        "settlement.account-linkage-closer",
+        "settlement.liability-reconciliation",
+        "settlement.payout-reconciliation",
+        "settlement.seller-funds-release",
+        "settlement.spend-hold-sweep",
+        "support-evidence-operation-cleanup"
+      ],
       "leftOut": [
         "marketplace.seller-availability-restore-sweep",
         "marketplace.seller-away-window-start-sweep",
@@ -2282,6 +2681,8 @@
         "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE": "record-1",
         "CATALOG_INTEGRATION_PROMOTION_DISABLED": "true"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "CATALOG_INTEGRATION_CONTROL_PLANE_MODE": null,
@@ -2291,10 +2692,52 @@
       }
     },
     {
+      "name": "a second lane of each",
+      "env": {
+        "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "2",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2",
+        "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT": "2",
+        "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT": "2",
+        "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT": "2",
+        "PRICING_RECOMMENDATION_JOB_LANE_COUNT": "2",
+        "PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT": "2",
+        "PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT": "2",
+        "PRICING_BULK_REPRICE_JOB_LANE_COUNT": "2",
+        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT": "2"
+      },
+      "begins": [
+        "job:catalog.authoring-bulk-jobs.lane-2",
+        "job:catalog.source-observation-bulk-jobs.lane-2",
+        "job:catalog.source-observation-integration-jobs.lane-2",
+        "job:channels.outbound-operations.lane-2",
+        "job:inventory.import-batch-jobs.lane-2",
+        "job:pricing.bulk-reprice-jobs.lane-2",
+        "job:pricing.recommendation-jobs.lane-2",
+        "job:pricing.repricing-dry-run-jobs.lane-2",
+        "job:pricing.repricing-evaluation-jobs.lane-2",
+        "job:settlement.payout-reconciliation-jobs.lane-2"
+      ],
+      "ends": [],
+      "leftOut": [],
+      "given": {}
+    },
+    {
+      "name": "listings that are checked again",
+      "env": {
+        "CHANNEL_LISTING_RECHECK_ENABLED": "true"
+      },
+      "begins": ["channels.listing-recheck"],
+      "ends": [],
+      "leftOut": [],
+      "given": {}
+    },
+    {
       "name": "send windows",
       "env": {
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "true"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"]]
     },
@@ -2309,6 +2752,8 @@
         "CATALOG_ASSET_S3_FORCE_PATH_STYLE": "true",
         "MARKETPLACE_LISTING_PHOTO_S3_FORCE_PATH_STYLE": "true"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_CATALOG_PICTURE_ENDPOINT": null,
@@ -2330,6 +2775,8 @@
         "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example/?a",
         "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT": "https://nyc3.example/files"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["dispute-submit", "stripe"],
@@ -2355,6 +2802,8 @@
       "env": {
         "STRIPE_API_BASE_URL": "https://stripe.example/v1"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["dispute-submit", "stripe"],
@@ -2376,6 +2825,8 @@
         "CATALOG_ASSET_S3_SECRET_ACCESS_KEY": "a b",
         "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID": "ä"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["dispute-submit", "stripe"],
@@ -2416,6 +2867,8 @@
         "MARKETPLACE_LISTING_PHOTO_S3_BUCKET": "a_b",
         "GOOGLE_MERCHANT_ACCOUNT_ID": "1/2"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["discovery.search-embedding-enrichment", "voyage"],
@@ -2445,6 +2898,8 @@
         "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID": null,
         "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY": null
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
@@ -2459,6 +2914,8 @@
         "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY": null,
         "EBAY_LISTING_PHOTOS_ENABLED": null
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [["support-evidence-operation-cleanup", "evidence"]]
     },
@@ -2467,6 +2924,8 @@
       "env": {
         "SES_FROM_EMAIL": "hello"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["auth.notification-dispatcher", "email"],
@@ -2486,6 +2945,8 @@
       "env": {
         "SES_FROM_EMAIL": "Chase Sets <hello@example.com>"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_SES_FROM_EMAIL": "Chase Sets <hello@example.com>"
@@ -2496,6 +2957,8 @@
       "env": {
         "NOTIFICATION_EMAIL_PROVIDER": "noop"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_EMAIL_PROVIDER": "noop",
@@ -2515,6 +2978,8 @@
         "TWILIO_AUTH_TOKEN": "b",
         "TWILIO_MESSAGING_SERVICE_SID": "c"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["auth.notification-dispatcher", "email"],
@@ -2534,6 +2999,8 @@
       "env": {
         "VOYAGE_EMBEDDING_BATCH_SIZE": "1001"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [["discovery.search-embedding-enrichment", "voyage"]]
     },
@@ -2542,6 +3009,8 @@
       "env": {
         "VOYAGE_EMBEDDING_TIMEOUT_MS": "45001"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [["discovery.search-embedding-enrichment", "voyage"]]
     },
@@ -2550,6 +3019,8 @@
       "env": {
         "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "0.5"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [["discovery.search-embedding-enrichment", "voyage"]]
     },
@@ -2562,6 +3033,8 @@
         "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "1",
         "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "3"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_VOYAGE_BATCH_SIZE": "1000",
@@ -2577,6 +3050,8 @@
         "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "2.5",
         "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "7"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "7",
@@ -2588,6 +3063,8 @@
       "env": {
         "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE": "record-17"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE": "record-17"
@@ -2599,6 +3076,8 @@
         "GOOGLE_MERCHANT_DRY_RUN": "false",
         "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE": "record-17"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["job:discovery.google-shopping-full-sync-jobs.lane-1", "google-merchant"],
@@ -2613,6 +3092,14 @@
         "EBAY_APPLICATION_CLIENT_SECRET": null,
         "EBAY_OAUTH_RUNAME": null
       },
+      "begins": [],
+      "ends": [
+        "channels.ebay-credential-refresh",
+        "channels.ebay-listing-comparison",
+        "job:channels.ebay-listing-labels.lane-1",
+        "job:channels.ebay-listing-photos.lane-1",
+        "job:channels.ebay-listing-stock.lane-1"
+      ],
       "leftOut": [
         "channels.ebay-credential-refresh",
         "job:channels.ebay-listing-labels.lane-1",
@@ -2660,6 +3147,8 @@
       "env": {
         "CHANNELS_CREDENTIAL_KEYRING_JSON": null
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON": ""
@@ -2670,6 +3159,8 @@
       "env": {
         "CHASE_SETS_IMPLEMENTATION_SHA": "b"
       },
+      "begins": [],
+      "ends": ["support-evidence-operation-cleanup"],
       "leftOut": ["support-evidence-operation-cleanup"],
       "given": {
         "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
@@ -2698,6 +3189,8 @@
         "EBAY_PRODUCTION_CONNECTION_ENABLED": "true",
         "EBAY_APPLICATION_CLIENT_SECRET": "PRD-b"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_CATALOG_PRODUCTION": "on",
@@ -2719,6 +3212,8 @@
         "EBAY_APPLICATION_CLIENT_SECRET": "PRD-b",
         "TAX_PROVIDER_BACKED_QUOTES_REQUIRED": "true"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["offer-accept", "untaxed-orders"],
@@ -2730,6 +3225,8 @@
       "env": {
         "TAX_PROVIDER_BACKED_QUOTES_REQUIRED": "true"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {}
     },
@@ -2782,6 +3279,8 @@
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE": "postgresql://public_presence_app:a@preview-db:5432/public_presence?sslmode=disable",
         "BOOTSTRAP_DATABASE_URL_SETTLEMENT": "postgresql://settlement_app:a@preview-db:5432/settlement?sslmode=disable"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "DISCOVERY_CATEGORY_AUTHENTICITY_POOLED_URL": "postgresql://authenticity_app:a@preview-db:5432/authenticity?sslmode=verify-full&sslrootcert=%2Fvar%2Frun%2Fsecrets%2Fchase-sets%2Fpreview-postgres%2Fca.crt&uselibpqcompat=true",
@@ -2837,6 +3336,8 @@
         "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "{\"version\":1,\"environment\":\"preview\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
         "CHASE_SETS_PREVIEW_POSTGRES_HOST": "preview-db"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "NATIVE_EVIDENCE_BINDING_JSON": "{\"version\":1,\"environment\":\"preview\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
@@ -2851,6 +3352,8 @@
         "WORKER_DISCOVERY_HOST_BINARY": "/home/dev/host",
         "CHASE_SETS_DEV_POSTGRES_CA": "/home/dev/ca.crt"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "given": {
         "DISCOVERY_CATEGORY_AUTHENTICITY_POOLED_URL": "postgresql://authenticity_app:a@db.example:25060/authenticity",
@@ -2883,6 +3386,8 @@
       "env": {
         "DATABASE_URL_PRICING": "postgresql://pricing_app:a@db.example:25060/pricing"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["native-idle-check", "binding"],
@@ -2894,6 +3399,8 @@
       "env": {
         "PLATFORM_CONTROL_DATABASE_URL": "postgresql://control_app:a@db.example:25060/control"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [["native-schedule", "binding"]]
     },
@@ -2902,6 +3409,8 @@
       "env": {
         "DATABASE_URL_PRICING": "postgresql://other_app:a@pool.example:25061/pricing-pool?sslmode=require"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["native-idle-check", "binding"],
@@ -2913,6 +3422,8 @@
       "env": {
         "BOOTSTRAP_DATABASE_URL_CHANNELS": null
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["evidence-erasure", "binding"],
@@ -2956,6 +3467,8 @@
       "env": {
         "BOOTSTRAP_DATABASE_URL_COLLECTIONS": null
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["picker", "binding"],
@@ -2972,6 +3485,8 @@
       "env": {
         "BOOTSTRAP_DATABASE_URL_PAYMENTS": "postgresql://settlement_app:a@db.example:25060/settlement"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["hold-facts", "binding"],
@@ -3019,6 +3534,8 @@
       "env": {
         "BOOTSTRAP_DATABASE_URL_AUTH": "postgresql://Auth:a@db.example:25060/auth"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["account-closure", "binding"],
@@ -3043,6 +3560,8 @@
       "env": {
         "BOOTSTRAP_DATABASE_URL_AUTH": "postgresql://auth_app@db.example:25060/auth"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["account-closure", "binding"],
@@ -3067,6 +3586,8 @@
       "env": {
         "BOOTSTRAP_DATABASE_URL_DISCOVERY": "mysql://discovery_app:a@db.example/discovery"
       },
+      "begins": [],
+      "ends": [],
       "leftOut": [],
       "refused": [
         ["native-idle-check", "binding"],

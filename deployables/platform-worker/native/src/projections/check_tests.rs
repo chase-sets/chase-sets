@@ -31,13 +31,17 @@ fn told(held: Vec<Refused>) -> BTreeSet<(String, &'static str)> {
     held.into_iter().map(|of| (of.part, of.reason)).collect()
 }
 
-const IMPORTS: (&str, &str) = (
-    "job:catalog.source-observation-integration-jobs.lane-1",
-    "typescript-only",
-);
+/// What is named whatever the settings say, until it has a native runner.
+const ALWAYS: [(&str, &str); 2] = [
+    (
+        "job:catalog.source-observation-integration-jobs.lane-1",
+        "typescript-only",
+    ),
+    ("ordering.interrupted-order-release", "typescript-only"),
+];
 
 fn expected(parts: &[(&str, &'static str)]) -> BTreeSet<(String, &'static str)> {
-    let parts = parts.iter().chain(&[IMPORTS]);
+    let parts = parts.iter().chain(&ALWAYS);
     parts
         .map(|(part, why)| ((*part).to_owned(), *why))
         .collect()

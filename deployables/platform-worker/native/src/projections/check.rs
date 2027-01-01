@@ -16,13 +16,14 @@ use tokio::time::timeout;
 const LIMIT: Duration = Duration::from_secs(6);
 
 /// The jobs that only the TypeScript worker has, and whether these settings let it run them.
-const UNPORTED: [(&str, fn(&Settings) -> bool); 2] = [
+const UNPORTED: [(&str, fn(&Settings) -> bool); 3] = [
     (
         "job:catalog.source-observation-integration-jobs.lane-1",
         |_| true,
     ),
+    ("ordering.interrupted-order-release", |_| true),
     ("channels.listing-recheck", |settings| {
-        settings.ebay.is_some() && settings.rechecks_channel_listings
+        settings.rechecks_channel_listings
     }),
 ];
 
