@@ -5095,7 +5095,7 @@ describe("platform-worker category host wiring", () => {
     expect(loadNativeTurns("small", "off")).toBe("one");
     expect(() => loadNativeTurns("pages", "native")).toThrow("must be one or small");
     expect(mainSource.replace(/\s+/gu, "")).toContain(
-      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
+      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,trackWait:trackScheduleWait,},}:{}),',
     );
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
