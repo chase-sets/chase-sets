@@ -13,6 +13,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as settlementModule } from "../../../index";
+import { createPayoutRequestCommit, PayoutRequestKeyLostError } from "../api/payout-request-commit";
 import {
   findPayoutRequestIdempotency,
   releaseUncommittedPayoutRequestIdempotency,
@@ -191,6 +192,77 @@ describeDb("settlement payout-request idempotency reservation (single-winner cla
       }),
     ).resolves.toBe(true);
     await expect(findPayoutRequestIdempotency(pool, accountId, "cleanup-key")).resolves.toBeNull();
+  });
+
+  describe("a request whose key a repeat asks for", () => {
+    const key = { accountId, idempotencyKey: "abandoned-key", payoutId: "pyo_slow" };
+    const requested = {
+      streamId: "settlement.payout-pyo_slow",
+      expectedVersion: 0,
+      context: {
+        tenantId: "tnt_payout_request_idempotency" as never,
+        audit: { performedByUserId: "usr_payout_request_idempotency" as never, forAccountId: accountId as never },
+      },
+      events: [
+        {
+          eventType: "settlement.payout.requested",
+          payload: { payoutId: key.payoutId, accountId, requestedAt: createdAt },
+        },
+      ],
+    };
+
+    it("cannot store its payout once the key was freed, also when the key was taken again", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      const commit = createPayoutRequestCommit({ pool, eventStore });
+      await reserve(key.payoutId, key.idempotencyKey);
+
+      await expect(commit.freeAbandoned(key)).resolves.toBe(true);
+      await expect(commit.append(key, [requested])).rejects.toBeInstanceOf(PayoutRequestKeyLostError);
+      await reserve("pyo_repeat", key.idempotencyKey);
+      await expect(commit.append(key, [requested])).rejects.toBeInstanceOf(PayoutRequestKeyLostError);
+      await expect(commit.freeAbandoned(key)).resolves.toBe(false);
+
+      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toEqual([]);
+      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toMatchObject({
+        payout_id: "pyo_repeat",
+      });
+    });
+
+    it("keeps its key when it stores its payout while the repeat waits for the key", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      let freed: Promise<boolean> | undefined;
+      const commit = createPayoutRequestCommit({
+        pool,
+        eventStore: {
+          appendToStreamsInTransaction: async (client, inputs) => {
+            // This request has the key's row. The repeat can only wait for it.
+            freed = commit.freeAbandoned(key);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            return eventStore.appendToStreamsInTransaction(client, inputs);
+          },
+        },
+      });
+      await reserve(key.payoutId, key.idempotencyKey);
+
+      await expect(commit.append(key, [requested])).resolves.toHaveLength(1);
+
+      await expect(freed).resolves.toBe(false);
+      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toMatchObject({
+        payout_id: key.payoutId,
+      });
+    });
+
+    it("keeps its key while it is recent", async () => {
+      const commit = createPayoutRequestCommit({ pool, eventStore: createPostgresEventStore({ pool }) });
+      await reservePayoutRequestIdempotency(pool, {
+        ...key,
+        requestedAmount: "40.00",
+        currencyCode: "usd",
+        createdAt: new Date().toISOString(),
+      });
+
+      await expect(commit.freeAbandoned(key)).resolves.toBe(false);
+    });
   });
 
   it("retains the reservation when the payout stream exists after an ambiguous append outcome", async () => {

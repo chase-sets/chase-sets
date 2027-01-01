@@ -51,6 +51,7 @@ import { createPayoutPrimitives, type PayoutFailureCause } from "./payout-primit
 import { createPayoutProviderEvents } from "./payout-provider-events";
 import { createPayoutReconciliation } from "./payout-reconciliation";
 import { createPayoutReconciliationJobs } from "./payout-reconciliation-jobs";
+import type { PayoutRequestCommit } from "./payout-request-commit";
 import { createPayoutRequestLifecycle } from "./payout-request-lifecycle";
 
 export type PayoutRuntimeDeps = Readonly<{
@@ -68,6 +69,8 @@ export type PayoutRuntimeDeps = Readonly<{
   closedAccounts?: ClosedAccountsPort;
   /** The Settlement-owned resolver dependency for payout policies; standalone usage retains compiled fallbacks. */
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
+  /** Ties a request's payout to its idempotency key. Without it, the key of a request that died is never freed. */
+  requestCommit?: PayoutRequestCommit;
   /** Test hook: runs once a request's payout and debits are committed and before anything is asked of the provider. */
   afterPayoutCommitted?: () => Promise<void> | void;
 }>;

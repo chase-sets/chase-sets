@@ -60,6 +60,7 @@ import {
   requirePayoutSnapshot,
   type PayoutPrimitives,
 } from "./payout-primitives";
+import { PayoutRequestKeyLostError } from "./payout-request-commit";
 import type {
   PayoutCommandSnapshot,
   PayoutDestinationFrictionPolicy,
@@ -246,6 +247,7 @@ export function createPayoutRequestLifecycle(
     | "moneyMovementGateway"
     | "policies"
     | "payoutDestinationFrictionPolicy"
+    | "requestCommit"
     | "afterPayoutCommitted"
   >,
   primitives: Pick<
@@ -286,7 +288,7 @@ export function createPayoutRequestLifecycle(
   // where a concurrent duplicate reads the reservation before the winner's event
   // is visible, retry briefly rather than fabricate a snapshot. A payout that is
   // still not there may yet come, so that is no refusal: the client keeps its key
-  // and its next retry replays.
+  // and its next retry replays, or frees the key of a request that died.
   async function replayReservedPayout(
     payoutId: string,
     requestedAmount: string,
@@ -398,10 +400,16 @@ export function createPayoutRequestLifecycle(
       notificationEmail?: string | null;
       requestedAt: string;
       feePolicy: ResolvedPayoutFeePolicy;
+      idempotencyKey: string | null;
     }>,
     context: EventStoreContext,
   ) {
-    const appendToStreams = requireAtomicPayoutAppend();
+    const { accountId, payoutId, idempotencyKey } = params;
+    const { requestCommit } = deps;
+    const appendToStreams: ReturnType<typeof requireAtomicPayoutAppend> =
+      requestCommit && idempotencyKey
+        ? (inputs) => requestCommit.append({ accountId, idempotencyKey, payoutId }, inputs)
+        : requireAtomicPayoutAppend();
     const payoutStreamId = `settlement.payout-${params.payoutId}`;
     const monthStreamId = payoutMonthStreamId(params.accountId, params.requestedAt);
 
@@ -507,6 +515,7 @@ export function createPayoutRequestLifecycle(
           payout: requirePayoutSnapshot(nextState, payout.version + payoutEvents.length),
         };
       } catch (error) {
+        if (error instanceof PayoutRequestKeyLostError) throw error;
         const conflict = isConcurrencyConflict(error);
         // The store also calls a lost connection a conflict, and then the payout can be stored all the same.
         if (!conflict || isPgCommitOutcomeUnknown(error)) {
@@ -538,7 +547,8 @@ export function createPayoutRequestLifecycle(
       return await lifecycle.requestPayout(params, context);
     } catch (error) {
       if (error instanceof PayoutRequestUnconfirmedError) throw error;
-      if (!(error instanceof SettlementDomainError)) throw new PayoutRequestUnconfirmedError(error);
+      const isKeyLost = error instanceof PayoutRequestKeyLostError;
+      if (!isKeyLost && !(error instanceof SettlementDomainError)) throw new PayoutRequestUnconfirmedError(error);
       const idempotencyKey = normalizePayoutIdempotencyKey(params.idempotencyKey);
       if (!idempotencyKey) throw error;
       const existing = await findPayoutRequestIdempotency(deps.db, params.accountId, idempotencyKey).catch(
@@ -546,7 +556,8 @@ export function createPayoutRequestLifecycle(
           throw new PayoutRequestUnconfirmedError(unread);
         },
       );
-      if (!existing) throw error;
+      // The repeat that freed this request's key may still be on its way to a payout.
+      if (!existing) throw isKeyLost ? new PayoutRequestUnconfirmedError(error) : error;
       return await replayReservedPayout(existing.payout_id, params.amount, existing.requested_amount);
     }
   };
@@ -837,7 +848,19 @@ export function createPayoutRequestLifecycle(
         if (existing) {
           // A prior request with this key already minted (and debited) a payout;
           // replay it rather than create a second one.
-          return await replayReservedPayout(existing.payout_id, params.amount, existing.requested_amount);
+          const replay = () => replayReservedPayout(existing.payout_id, params.amount, existing.requested_amount);
+          try {
+            return await replay();
+          } catch (error) {
+            if (!(error instanceof PayoutRequestUnconfirmedError) || !deps.requestCommit) throw error;
+            const isFree = await deps.requestCommit.freeAbandoned({
+              accountId: params.accountId,
+              idempotencyKey,
+              payoutId: existing.payout_id,
+            });
+            // Otherwise that request is recent, or it stored its payout in the meantime.
+            if (!isFree) return await replay();
+          }
         }
       }
       const wallet = await deps.wallets.getWallet(params.accountId);
@@ -1030,6 +1053,7 @@ export function createPayoutRequestLifecycle(
             notificationEmail: params.notificationEmail ?? null,
             requestedAt,
             feePolicy: payoutFeePolicy,
+            idempotencyKey,
           },
           context,
         );
