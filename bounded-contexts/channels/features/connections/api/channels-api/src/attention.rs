@@ -14,10 +14,10 @@ use chase_sets_event_store::Pool;
 use http::StatusCode;
 use serde_json::{Value, json};
 
-pub const ONE: &str =
-    "SELECT connection_id FROM channel_connections WHERE account_id=$1 AND connection_id=$2";
-
-pub const MANUAL: &str = "SELECT * FROM (SELECT DISTINCT ON (run.connection_id)
+/// `manualAttentionQuerySql`
+macro_rules! by_hand {
+    () => {
+        "SELECT DISTINCT ON (run.connection_id)
               run.connection_id,run.state AS run_state,clamp.state AS clamp_state,
               greatest(run.updated_at,coalesce(clamp.updated_at,run.updated_at)) AS observed_at
          FROM channel_sync_runs AS run
@@ -25,18 +25,14 @@ pub const MANUAL: &str = "SELECT * FROM (SELECT DISTINCT ON (run.connection_id)
          LEFT JOIN channels_manual_sync_clamp_status AS clamp ON clamp.run_id=run.run_id
         WHERE connection.account_id=$1 AND run.claimant_kind='manual'
           AND run.state IN ('composed','application-unknown')
-        ORDER BY run.connection_id,run.sequence DESC) AS manual WHERE connection_id = ANY($2::text[])";
+        ORDER BY run.connection_id,run.sequence DESC"
+    };
+}
 
-pub const HEALTH: &str = "SELECT connection_id,
-    jsonb_build_object('policyRevision',policy_revision,'evaluationGeneration',evaluation_generation,
-      'state',state,'reasons',reasons,'observedAt',observed_at) AS snapshot
-    FROM channel_connection_health WHERE account_id=$1 AND connection_id=ANY($2::text[])";
-
-pub const ANSWERED: &str = "
-      SELECT connection.connection_id,attention.reason_code,attention.reason_generation::text,attention.fingerprint,
-        CASE WHEN ebay.total IS NOT NULL THEN ebay.total WHEN run.drift_generation IS NULL THEN NULL ELSE (
-          SELECT count(*)::int FROM jsonb_array_elements(run.drift_generation->'members') AS member
-          WHERE member->>'settlement'='open' AND member->>'identity'<>'finding:snapshot-age'
+/// `openDifferenceMemberSql`
+macro_rules! open_member {
+    () => {
+        "member->>'settlement'='open' AND member->>'identity'<>'finding:snapshot-age'
           AND (member->>'kind'='structural' OR (member->>'kind'='foreign-edit' AND (EXISTS (SELECT 1 FROM channel_reconciliation_items AS found
       JOIN channels_channel_listing_links AS link ON link.connection_id=found.connection_id
         AND link.channel_listing_id=found.channel_listing_id
@@ -53,21 +49,14 @@ pub const ANSWERED: &str = "
         AND operation.status='pending')
     AND NOT EXISTS (SELECT 1 FROM channel_outbound_operations AS operation
       WHERE operation.connection_id=run.connection_id AND operation.channel_listing_id=substr(member->>'identity',9)
-        AND operation.status='in-flight'))))
-        ) END AS affected_count,
-        CASE WHEN run.drift_generation IS NULL OR connection.provider_key='tcgplayer' THEN NULL ELSE EXISTS (
-          SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
-          WHERE member->>'kind' IN ('foreign-edit','structural')) END AS drift_visible,
-        CASE WHEN ebay.total IS NOT NULL THEN ebay.opened_at
-          WHEN connection.provider_key='tcgplayer' AND connection.status<>'disconnected'
-          THEN run.updated_at END AS drift_observed_at
-      FROM channel_connections AS connection
-      LEFT JOIN channel_connection_health AS health ON health.connection_id=connection.connection_id AND health.account_id=connection.account_id
-      LEFT JOIN channel_reconciliation_state AS run ON run.connection_id=connection.connection_id AND run.account_id=connection.account_id
-        AND (connection.provider_key='tcgplayer'
-          OR health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode','drift','fingerprint',run.drift_generation->>'fingerprint')))
-      LEFT JOIN (SELECT connection_id,count(*)::int AS total,max(opened_at) AS opened_at
-        FROM (SELECT sale.connection_id,look.found_at AS opened_at FROM channels_ebay_sale_links sale JOIN channel_connections connection ON connection.connection_id=sale.connection_id
+        AND operation.status='in-flight'))))"
+    };
+}
+
+/// `openEbayListingChangesSql`
+macro_rules! open_ebay {
+    () => {
+        "SELECT sale.connection_id,look.found_at AS opened_at FROM channels_ebay_sale_links sale JOIN channel_connections connection ON connection.connection_id=sale.connection_id
   AND connection.account_id=sale.account_id AND connection.provider_key='ebay' AND connection.status<>'disconnected' JOIN channels_channel_listing_links link ON link.connection_id=sale.connection_id
   AND link.listing_id=sale.listing_id AND link.external_listing_id=sale.external_listing_id
   AND link.external_offer_id IS NOT NULL AND sale.ended_at IS NULL
@@ -84,11 +73,93 @@ pub const ANSWERED: &str = "
   AND look.variation=sale.variation WHERE sale.account_id=$1 AND sale.ended_at>now()-interval '2592000 seconds'
   AND (look.end_seen_at IS NULL OR look.end_seen_at<sale.ended_at)
   AND NOT EXISTS (SELECT 1 FROM channels_ebay_sale_links newer WHERE newer.connection_id=sale.connection_id
-    AND newer.listing_id=sale.listing_id AND (newer.ended_at IS NULL OR newer.ended_at>sale.ended_at))) AS open GROUP BY connection_id) AS ebay ON ebay.connection_id=connection.connection_id
+    AND newer.listing_id=sale.listing_id AND (newer.ended_at IS NULL OR newer.ended_at>sale.ended_at))"
+    };
+}
+
+/// The connections of an account that wait for its seller, the most urgent first.
+pub const WAITING: &str = concat!(
+    "
+    WITH manual AS (",
+    by_hand!(),
+    "), health AS (SELECT health.connection_id, reason, (reason->'opening'->>'occurredAt')::timestamptz AS opened_at
+  FROM channel_connection_health AS health CROSS JOIN LATERAL jsonb_array_elements(health.reasons) AS reason
+  WHERE health.account_id=$1 AND reason->>'state' <> 'closed'
+    AND NOT (reason->>'reasonCode'='drift' AND EXISTS (
+      SELECT 1 FROM channel_reconciliation_state AS run WHERE run.connection_id=health.connection_id
+        AND run.account_id=health.account_id AND run.provider_key<>'tcgplayer'
+        AND run.drift_generation->>'fingerprint'=reason->>'fingerprint'
+        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
+          WHERE member->>'kind' IN ('foreign-edit','structural'))))
+    AND NOT EXISTS (SELECT 1 FROM channel_connection_attention AS attention
+      WHERE attention.account_id=$1 AND attention.connection_id=health.connection_id
+        AND attention.reason_code=reason->>'reasonCode'
+        AND attention.reason_generation=(reason->>'generation')::bigint
+        AND attention.fingerprint=reason->>'fingerprint' AND attention.resolved_at IS NOT NULL)),
+    drift AS (SELECT run.connection_id, run.updated_at AS opened_at
+  FROM channel_reconciliation_state AS run
+  JOIN channel_connections AS connection ON connection.connection_id=run.connection_id
+    AND connection.account_id=run.account_id AND connection.status<>'disconnected'
+  WHERE run.account_id=$1 AND run.provider_key='tcgplayer' AND run.drift_generation IS NOT NULL
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
+      WHERE ",
+    open_member!(),
+    ") UNION ALL ",
+    open_ebay!(),
+    "),
+    eligible AS (SELECT connection_id, observed_at::timestamptz AS opened_at,
+      CASE WHEN clamp_state='recovery' OR run_state='application-unknown' THEN $3::int ELSE $4::int END AS severity_rank FROM manual
+      UNION ALL SELECT connection_id, opened_at,
+        CASE WHEN reason->>'state'='failing' THEN $2::int ELSE $3::int END AS severity_rank FROM health
+      UNION ALL SELECT connection_id,opened_at,$3::int FROM drift
+      UNION ALL SELECT connection_id,opened_at,$3::int FROM channel_order_attention WHERE account_id=$1 AND resolved_at IS NULL)
+    SELECT connection_id FROM eligible GROUP BY connection_id
+    ORDER BY max(severity_rank) DESC, min(opened_at), connection_id LIMIT 100"
+);
+
+pub const ONE: &str =
+    "SELECT connection_id FROM channel_connections WHERE account_id=$1 AND connection_id=$2";
+
+pub const MANUAL: &str = concat!(
+    "SELECT * FROM (",
+    by_hand!(),
+    ") AS manual WHERE connection_id = ANY($2::text[])"
+);
+
+pub const HEALTH: &str = "SELECT connection_id,
+    jsonb_build_object('policyRevision',policy_revision,'evaluationGeneration',evaluation_generation,
+      'state',state,'reasons',reasons,'observedAt',observed_at) AS snapshot
+    FROM channel_connection_health WHERE account_id=$1 AND connection_id=ANY($2::text[])";
+
+pub const ANSWERED: &str = concat!(
+    "
+      SELECT connection.connection_id,attention.reason_code,attention.reason_generation::text,attention.fingerprint,
+        CASE WHEN ebay.total IS NOT NULL THEN ebay.total WHEN run.drift_generation IS NULL THEN NULL ELSE (
+          SELECT count(*)::int FROM jsonb_array_elements(run.drift_generation->'members') AS member
+          WHERE ",
+    open_member!(),
+    "
+        ) END AS affected_count,
+        CASE WHEN run.drift_generation IS NULL OR connection.provider_key='tcgplayer' THEN NULL ELSE EXISTS (
+          SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
+          WHERE member->>'kind' IN ('foreign-edit','structural')) END AS drift_visible,
+        CASE WHEN ebay.total IS NOT NULL THEN ebay.opened_at
+          WHEN connection.provider_key='tcgplayer' AND connection.status<>'disconnected'
+          THEN run.updated_at END AS drift_observed_at
+      FROM channel_connections AS connection
+      LEFT JOIN channel_connection_health AS health ON health.connection_id=connection.connection_id AND health.account_id=connection.account_id
+      LEFT JOIN channel_reconciliation_state AS run ON run.connection_id=connection.connection_id AND run.account_id=connection.account_id
+        AND (connection.provider_key='tcgplayer'
+          OR health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode','drift','fingerprint',run.drift_generation->>'fingerprint')))
+      LEFT JOIN (SELECT connection_id,count(*)::int AS total,max(opened_at) AS opened_at
+        FROM (",
+    open_ebay!(),
+    ") AS open GROUP BY connection_id) AS ebay ON ebay.connection_id=connection.connection_id
       LEFT JOIN channel_connection_attention AS attention ON attention.connection_id=connection.connection_id
         AND attention.account_id=connection.account_id AND attention.resolved_at IS NOT NULL
         AND health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode',attention.reason_code,'generation',attention.reason_generation,'fingerprint',attention.fingerprint))
-      WHERE connection.account_id=$1 AND connection.connection_id=ANY($2::text[])";
+      WHERE connection.account_id=$1 AND connection.connection_id=ANY($2::text[])"
+);
 
 pub const ORDERS: &str = "SELECT connection_id,
       (SELECT coalesce(jsonb_agg(page ORDER BY order_reference,reason),'[]'::jsonb) FROM (
@@ -227,7 +298,36 @@ async fn read(db: &Pool, account: &str, id: &str, from: Option<&str>) -> Result<
     if rows::all(db, ONE, &own).await?.is_empty() {
         return Err(Stop::Refused(ABSENT));
     }
-    let (order, reason) = after(from).ok_or(Stop::Refused(ATTENTION))?;
+    let after = after(from).ok_or(Stop::Refused(ATTENTION))?;
+    of_one(db, account, id, after).await
+}
+
+/// Every connection of an account that waits for its seller, each as [`open`] tells it.
+pub async fn of_account(db: &Pool, account: &str) -> Result<Vec<Value>, Failed> {
+    if !health::identity(account) {
+        return Err(rows::unread());
+    }
+    // `SELLER_ATTENTION_SEVERITY_RANK`
+    let [critical, warning, info] = [3, 2, 1].map(Bind::Whole);
+    let waiting = rows::all(db, WAITING, &[Bind::Text(account), critical, warning, info]).await?;
+    let mut told = Vec::new();
+    for connection in &waiting {
+        let id = text(connection, "connection_id")?;
+        let one = of_one(db, account, id, Default::default()).await;
+        told.push(one.map_err(|stop| match stop {
+            Stop::Failed(failed) => failed,
+            Stop::Refused(_) => rows::unread(),
+        })?);
+    }
+    Ok(told)
+}
+
+async fn of_one(
+    db: &Pool,
+    account: &str,
+    id: &str,
+    (order, reason): (String, String),
+) -> Result<Value, Stop> {
     let ids = [id];
     let of = [Bind::Text(account), Bind::Texts(&ids)];
     let manual = rows::all(db, MANUAL, &of).await?;

@@ -234,6 +234,9 @@ export type CreatedProcessorPayment = Readonly<{
   /** Normalized evidence from the response, not from the request. */
   outcome?: ProcessorPaymentReconciliationOutcome;
   internalPaymentId?: ProcessorPaymentId | null | undefined;
+  /** What the processor says it holds, as in a reconciliation result. A capture that says neither is not believed. */
+  amount?: string | null;
+  currencyCode?: string | null;
 }>;
 
 export type ProcessorPaymentReconciliationOutcome =

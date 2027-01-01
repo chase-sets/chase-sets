@@ -10,7 +10,7 @@ const kept = ["catalog_scope_sync_count_history", "catalog_scope_sync_count_usag
 
 type Settings = Readonly<Record<string, string>>;
 /** Where a check of the account may be kept, and by whom it is made. */
-const staging: Settings = {
+export const staging: Settings = {
   DEPLOYMENT_ENVIRONMENT: "staging",
   SCRYDEX_API_KEY: scrydexKey,
   SCRYDEX_TEAM_ID: ` ${scrydexTeam} `,

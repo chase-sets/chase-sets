@@ -148,6 +148,20 @@ fn a_corrected_finish_can_go_back_and_an_operators_stays() {
 }
 
 #[test]
+fn a_corrected_name_comes_with_the_finish() {
+    let (mut world, _) = promoted();
+    let mut change = foil();
+    change["name"] = "Card LV.X".into();
+    says(&mut world, &change);
+    assert_eq!(run(&mut world, "job_2").status, "promoted");
+    assert_eq!(has(&world, FIELD), FOIL);
+    let title = made(&world).1.told["title"].clone();
+    assert_eq!(title["values"]["en"], "Card LV.X");
+    assert_eq!(has(&world, "id-name"), title);
+    assert_eq!(run(&mut world, "job_3").status, SKIPPED);
+}
+
+#[test]
 fn a_finish_that_says_nothing_of_the_item_changes_none() {
     let mut other = foil();
     other["cardNumber"] = "8".into();

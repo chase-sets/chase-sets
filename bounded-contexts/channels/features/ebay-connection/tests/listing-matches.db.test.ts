@@ -8,7 +8,8 @@ import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
 import { claimCheck, interruptCheck, saveProgress } from "../read-model/listing-checks";
-import { reserveListingCensus } from "../read-model/listing-census-budget";
+import { censusLimits } from "../domain/legacy-listings";
+import { refusedCensus, reserveListingCensus } from "../read-model/listing-census-budget";
 import { ebayPublicationScope, linkVersion, matchingStock } from "../read-model/listing-matches";
 import {
   deriveChannelListingId,
@@ -632,14 +633,16 @@ describe("committed existing offer links", () => {
         },
       };
     });
-    const jobs = createEbayListingMatches({
-      db,
-      censusLimits: unlimited,
-      eventStore: r.eventStore,
-      ebayConnection: r.service,
-      read: async () => ({ total: 0 }),
-      post: provider,
-    });
+    const create = (censusLimits: typeof unlimited) =>
+      createEbayListingMatches({
+        db,
+        censusLimits,
+        eventStore: r.eventStore,
+        ebayConnection: r.service,
+        read: async () => ({ total: 0 }),
+        post: provider,
+      });
+    const jobs = create(unlimited);
     const run = async (value: unknown) => {
       await jobs.listingMatches(target, { context: context(), value });
       expect(await jobs.processListingCheck()).toBe(1);
@@ -647,7 +650,7 @@ describe("committed existing offer links", () => {
     };
     const moves = () => provider.mock.calls.filter(([url]) => url === migrateUrl(grant())).length;
     const first = await run({ intent: "scan" });
-    expect(first).toMatchObject({ held: true, legacy: { census: "complete", adoptable: 1 } });
+    expect(first).toMatchObject({ held: true, legacy: { census: "complete", adoptable: 1 }, moveRefused: null });
     // Census pages beside an empty inventory census are progress, not restarts.
     expect(
       (await db.query("SELECT restarts FROM channels_ebay_listing_checks WHERE connection_id=$1", [connectionId])).rows,
@@ -661,7 +664,31 @@ describe("committed existing offer links", () => {
         value: { intent: "adopt", proof: first.proof, choices: [key], confirm: false },
       }),
     ).rejects.toThrow("move-unconfirmed");
-    const moved = await run({ intent: "adopt", proof: first.proof, choices: [key], confirm: true });
+    // With the day's checks used, the screen says from when a move is accepted, and so does a refused one.
+    await db.query(
+      `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used,reserved_at)
+       SELECT gen_random_uuid(),binding_id,'scan',20,20,now()-interval '23 hours'
+       FROM channels_ebay_seller_bindings,generate_series(1,2) WHERE current_connection_id=$1`,
+      [connectionId],
+    );
+    const used = create({ ...unlimited, sellerChecksPerDay: 3 });
+    const shown = await used.listingMatches(target);
+    expect(shown).toMatchObject({ proof: first.proof, moveRefused: { reason: "seller-daily" } });
+    const { at } = Reflect.get(shown, "moveRefused") as { at: string };
+    expect(Date.parse(at) - Date.now()).toBeGreaterThan(3_500_000);
+    expect(Date.parse(at) - Date.now()).toBeLessThan(3_700_000);
+    const adopt = { intent: "adopt", proof: first.proof, choices: [key], confirm: true };
+    expect(await used.listingMatches(target, { context: context(), value: adopt })).toMatchObject({
+      proof: first.proof,
+      deferred: "seller-daily",
+      deferredAt: at,
+      managementAvailable: false,
+      moveRefused: { reason: "seller-daily", at },
+    });
+    expect(await jobs.processListingCheck()).toBe(0);
+    expect(moves()).toBe(0);
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE calls=20");
+    const moved = await run(adopt);
     expect(moved).toMatchObject({ adoption: { moved: 1, refused: [] } });
     expect(moves()).toBe(1);
     const binding = (
@@ -972,8 +999,10 @@ describe("committed existing offer links", () => {
     await db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id='other-seller'");
     expect(await short.listingMatches(target, scanCommand)).toEqual({ state: "checking", checked: 0, total: null });
     expect(await short.processListingCheck()).toBe(1);
-    // Three checks today: the final slot stays available for management.
-    expect(await short.listingMatches(target, scanCommand)).toMatchObject({
+    // Three long checks today: the last slot stays for managing.
+    await db.query("UPDATE channels_ebay_listing_census_reservations SET calls=14");
+    const long = create({ ...limits, cooldownSeconds: 0, appCallsPerDay: 1000 });
+    expect(await long.listingMatches(target, scanCommand)).toMatchObject({
       deferred: "seller-daily",
       deferredAt: expect.any(String),
       managementAvailable: true,
@@ -986,7 +1015,7 @@ describe("committed existing offer links", () => {
         [connectionId],
       )
     ).rows[0]!.binding_id;
-    expect(await reserveListingCensus(db, bindingId, "manage", limits)).toEqual(
+    expect(await reserveListingCensus(db, bindingId, "manage", { ...limits, appCallsPerDay: 1000 })).toEqual(
       expect.objectContaining({ reservationId: expect.any(String) }),
     );
   });
@@ -997,11 +1026,11 @@ describe("committed existing offer links", () => {
     const limits = {
       cooldownSeconds: 120,
       sellerChecksPerDay: 4,
-      appCallsPerDay: 100,
+      appCallsPerDay: 1000,
       callsPerCheck: 3,
       windowSeconds: 86400,
     };
-    const reserve = (bindingId: string, intent: string, secondsAgo: number, calls = 1) =>
+    const reserve = (bindingId: string, intent: string, secondsAgo: number, calls = 14) =>
       db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used,reserved_at)
          VALUES (gen_random_uuid(),$1,$2,$3,$3,now()-make_interval(secs=>$4))`,
@@ -1021,22 +1050,22 @@ describe("committed existing offer links", () => {
     };
 
     // A second scan waits for the cooldown, not for the day; managing isn't spaced.
-    await reserve("cooling", "scan", 20);
-    const cooling = await reserveListingCensus(db, "cooling", "scan", limits, false, 1);
+    await reserve("cooling", "scan", 20, 1);
+    const cooling = await reserveListingCensus(db, "cooling", "scan", limits, false, 2);
     expect(cooling).toMatchObject({ deferred: "seller-cooldown", managementAvailable: true });
     near(await secondsUntilNext(cooling), 100);
 
-    // Three of four used: the fourth is kept, even from a scan that is willing to wait.
+    // Three of four used, each costing many calls: the fourth is kept, even from a scan that is willing to wait.
     await reserve("kept", "scan", 80000);
     await reserve("kept", "review", 70000);
     await reserve("kept", "scan", 20);
-    const kept = await reserveListingCensus(db, "kept", "scan", limits, true, 1);
+    const kept = await reserveListingCensus(db, "kept", "scan", limits, true, 2);
     expect(kept).toMatchObject({ deferred: "seller-daily", managementAvailable: true });
     near(await secondsUntilNext(kept), 6400);
 
     // All four used: managing waits for the oldest to expire, anything else for the second oldest.
     await reserve("kept", "manage", 10);
-    const scan = await reserveListingCensus(db, "kept", "scan", limits, false, 1);
+    const scan = await reserveListingCensus(db, "kept", "scan", limits, false, 2);
     expect(scan).toMatchObject({ deferred: "seller-daily", managementAvailable: false });
     near(await secondsUntilNext(scan), 16400);
     const manage = await reserveListingCensus(db, "kept", "manage", limits);
@@ -1045,7 +1074,7 @@ describe("committed existing offer links", () => {
 
     // The application's limit waits until enough calls have expired for a whole check.
     await reserve("busy", "scan", 86000, 1);
-    await reserve("busy", "scan", 50000, 94);
+    await reserve("busy", "scan", 50000, 959);
     const busy = await reserveListingCensus(db, "new-seller", "manage", limits);
     expect(busy).toMatchObject({ deferred: "app-daily", managementAvailable: false });
     near(await secondsUntilNext(busy), 16400);
@@ -1057,24 +1086,24 @@ describe("committed existing offer links", () => {
     const limits = {
       cooldownSeconds: 0,
       sellerChecksPerDay: 24,
-      appCallsPerDay: 100,
+      appCallsPerDay: 10000,
       callsPerCheck: 1,
       windowSeconds: 86400,
     };
     for (let n = 0; n < 23; n++) {
       await db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
-         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+         VALUES (gen_random_uuid(),$1,'scan',11,11)`,
         ["seller-a"],
       );
       await db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
-         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+         VALUES (gen_random_uuid(),$1,'scan',11,11)`,
         ["seller-b"],
       );
     }
 
-    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits, false, 1);
+    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits, false, 2);
     expect(ordinary).toMatchObject({
       deferred: "seller-daily",
       managementAvailable: true,
@@ -1088,7 +1117,7 @@ describe("committed existing offer links", () => {
     for (let n = 0; n < 23; n++) {
       await db.query(
         `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
-         VALUES (gen_random_uuid(),'seller-c','scan',1,1)`,
+         VALUES (gen_random_uuid(),'seller-c','scan',11,11)`,
       );
     }
     // A check is reserved in the transaction that starts it, which is what holds the lock.
@@ -1104,6 +1133,48 @@ describe("committed existing offer links", () => {
       expect.objectContaining({ deferred: "seller-daily" }),
       expect.objectContaining({ deferred: "seller-daily" }),
     ]);
+  });
+
+  it("lets a store whose checks cost few calls go on past the day's number, and keeps the last two for a move and managing", async () => {
+    const db = f.db();
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    const used = (bindingId: string, checks: number, calls: number) =>
+      db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         SELECT gen_random_uuid(),$1,'scan',$3,$3 FROM generate_series(1,$2::integer)`,
+        [bindingId, checks, calls],
+      );
+    const answers = async (bindingId: string) => {
+      const refused = [];
+      for (const intent of ["scan", "review", "adopt", "manage"] as const)
+        if (await refusedCensus(db, bindingId, intent, { ...censusLimits, cooldownSeconds: 0 })) refused.push(intent);
+      return refused;
+    };
+    // Two calls a check.
+    await used("small", 86, 2);
+    expect(await answers("small")).toEqual([]);
+    await used("small", 1, 2);
+    expect(await answers("small")).toEqual(["scan", "review"]);
+    await used("small", 8, 2);
+    expect(await answers("small")).toEqual(["scan", "review", "adopt"]);
+    await used("small", 1, 2);
+    expect(await answers("small")).toEqual(["scan", "review", "adopt", "manage"]);
+    // Five calls a check, as for a thousand listings.
+    await used("thousand", 34, 5);
+    expect(await answers("thousand")).toEqual([]);
+    await used("thousand", 1, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review"]);
+    await used("thousand", 7, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt"]);
+    await used("thousand", 5, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt"]);
+    await used("thousand", 1, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt", "manage"]);
+    // The longest lists keep the day's number.
+    await used("large", 21, 31);
+    expect(await answers("large")).toEqual([]);
+    await used("large", 1, 31);
+    expect(await answers("large")).toEqual(["scan", "review"]);
   });
 });
 

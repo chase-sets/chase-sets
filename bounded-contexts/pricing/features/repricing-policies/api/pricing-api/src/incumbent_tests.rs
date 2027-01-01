@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, activity, bulk, cancel, dry_runs, health, market, market_pages, policy,
+    CONTEXT, activity, agents, bulk, cancel, dry_runs, health, market, market_pages, policy,
     recommendations, requests, upload,
 };
 use chase_sets_api_mounts::{Access, Waits};
@@ -58,6 +58,8 @@ const LEDGER_RULES: &str = include_str!("../../../../forecast-ledger/domain/grad
 const LEDGER_QUERIES: &str = include_str!("../../../../forecast-ledger/read-model/queries.ts");
 const LEDGER_RUNTIME: &str = include_str!("../../../../forecast-ledger/api/runtime.ts");
 const RECOMMENDATION_ROUTES: &str = include_str!("../../../../recommendations/api/route.ts");
+const RECOMMENDATION_AGENTS: &str = include_str!("../../../../recommendations/api/mcp.ts");
+const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const RECOMMENDATION_RUNTIME: &str = include_str!("../../../../recommendations/api/runtime.ts");
 const RECOMMENDATION_QUERIES: &str =
     include_str!("../../../../recommendations/read-model/queries.ts");
@@ -121,6 +123,30 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
+            CALLED,
+            "export function ensureMcpActorAccount(",
+            "\n}\n",
+            0x07f6_7b6a_0c09_1dee,
+        ),
+        (
+            RECOMMENDATION_AGENTS,
+            "function readRequiredString(",
+            "  const explainSignals: McpToolHandler",
+            0xe804_0e79_e197_b58f,
+        ),
+        (
+            RECOMMENDATION_AGENTS,
+            "  const readRecommendationResource: McpResourceHandler",
+            "\n  };\n",
+            0xd81c_06a7_9cd5_53aa,
+        ),
+        (
+            RECOMMENDATION_QUERIES,
+            "export async function recommendAccountPrice(",
+            "\n}\n",
+            0xd0ec_96fa_eb39_befc,
+        ),
+        (
             POLICY_ROUTES,
             "  app.use(\"*\", async (c, next) => {",
             "\n  });\n",
@@ -168,6 +194,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  const requireHaltReleased =",
             0x653f_7352_1653_9610,
         ),
+        (RUNTIME, "    getHalt: async (", "\n", 0x57f4_c9be_4504_663c),
         (
             RUNTIME,
             "    getPolicyConfigurationStatus: async (",
@@ -1386,6 +1413,15 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert_eq!(moved, [""; 0]);
+}
+
+/// What an agent is told of an address that names no card, and of a card for nobody's account.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for words in [agents::UNSUPPORTED, agents::NO_ACCOUNT] {
+        let thrown = format!("throw new Error(\"{words}\");");
+        assert!(RECOMMENDATION_AGENTS.contains(&thrown), "{words}");
+    }
 }
 
 const BASE: &str = "/api/marketplace";
