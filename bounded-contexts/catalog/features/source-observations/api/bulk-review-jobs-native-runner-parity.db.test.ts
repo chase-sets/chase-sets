@@ -29,6 +29,7 @@ import {
   asked,
   channels,
   configuration,
+  counts,
   disturbances,
   drained,
   heads,
@@ -492,8 +493,11 @@ it.skipIf(!config)(
         const worked = (input?: ProbeInput) => passes(() => probe(input));
         /** Both lanes until they are idle, and what each left. */
         const both = async (tag: string) => {
+          counts.taken();
           note(tag, await worked(), await ts(), await news());
           await parity();
+          const { ours, theirs } = counts.taken();
+          expect(ours, tag).toEqual(theirs);
         };
 
         await copy();

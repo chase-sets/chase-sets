@@ -14,7 +14,12 @@
 //! [`Spans`] and [`route`] make each request a server span named by its route (`GET /items/{id}`),
 //! never its path or query, and [`inject`] gives an API call the span's `traceparent`, so the API's
 //! spans join the page's trace.
-use std::{collections::HashMap, io::IsTerminal, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::IsTerminal,
+    sync::{Mutex, OnceLock, PoisonError},
+    time::Duration,
+};
 
 use http::{HeaderMap, Request, Response};
 pub use opentelemetry::{
@@ -483,6 +488,57 @@ pub fn counter(cell: &'static OnceLock<Counter<u64>>, name: &'static str) -> &'s
     cell.get_or_init(|| global::meter(SCOPE).u64_counter(name).build())
 }
 
+/// One more in the counter `name` of the TypeScript hosts' scope, for who learns its name only as it counts.
+pub fn count(name: &'static str, labels: &[(&'static str, &str)]) {
+    static COUNTERS: Mutex<BTreeMap<&str, Counter<u64>>> = Mutex::new(BTreeMap::new());
+    let make = || global::meter(SCOPE).u64_counter(name).build();
+    kept(&COUNTERS, name, make).add(1, &bounded(labels));
+}
+
+/// How long something took, in the histogram `name` of the TypeScript hosts' scope, as [`count`] counts.
+pub fn took(name: &'static str, took: Duration, labels: &[(&'static str, &str)]) {
+    static HISTOGRAMS: Mutex<BTreeMap<&str, Histogram<f64>>> = Mutex::new(BTreeMap::new());
+    let make = || {
+        let meter = global::meter(SCOPE);
+        meter.f64_histogram(name).with_unit("ms").build()
+    };
+    let histogram = kept(&HISTOGRAMS, name, make);
+    histogram.record(took.as_secs_f64() * 1_000.0, &bounded(labels));
+}
+
+fn kept<T: Clone>(
+    made: &Mutex<BTreeMap<&'static str, T>>,
+    name: &'static str,
+    make: impl FnOnce() -> T,
+) -> T {
+    let mut made = made.lock().unwrap_or_else(PoisonError::into_inner);
+    made.entry(name).or_insert_with(make).clone()
+}
+
+fn bounded(labels: &[(&'static str, &str)]) -> Vec<KeyValue> {
+    let labels = labels.iter();
+    let labels = labels.map(|(name, value)| KeyValue::new(*name, label(value)));
+    labels.collect()
+}
+
+/// `boundedMetricLabel`.
+fn label(value: &str) -> String {
+    let mut label = String::new();
+    let mut is_gap = false;
+    for letter in value.trim().chars() {
+        let is_plain = letter.is_ascii_alphanumeric() || "_.-".contains(letter);
+        if is_plain || !is_gap {
+            label.push(if is_plain { letter } else { '_' });
+        }
+        is_gap = !is_plain;
+    }
+    label.truncate(80);
+    if label.is_empty() {
+        return "none".into();
+    }
+    label
+}
+
 /// How long something took, in the TypeScript hosts' scope, under the name and the labels they record it by.
 pub fn duration(
     cell: &'static OnceLock<Histogram<f64>>,
@@ -507,6 +563,14 @@ mod tests {
     use super::*;
     use tower::ServiceExt as _;
     use tower_layer::Layer as _;
+
+    #[test]
+    fn a_label_is_bounded_as_the_typescript_hosts_bound_it() {
+        assert_eq!(label(" a b//c:d-e_f.1 "), "a_b_c_d-e_f.1");
+        assert_eq!(label("Pok\u{e9}mon"), "Pok_mon");
+        assert_eq!(label(" "), "none");
+        assert_eq!(label(&"a".repeat(81)), "a".repeat(80));
+    }
 
     fn config(vars: &[(&str, &str)]) -> Option<Config> {
         let vars: HashMap<String, String> = vars

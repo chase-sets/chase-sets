@@ -52,6 +52,12 @@ is named with a code: `refresh-failed`, `out-of-time`, `record-refused` or
 `record-unavailable`. Why is on its schedule row, never in the log.
 `provider-send-window:in-force` means that no provider was asked because of the window.
 
+Its host's metrics count each question in `chase_sets_catalog_integration_option_queries_total`, with the
+incumbent's labels: one whose list was read and stored, one answered from the options stored earlier, and
+one that failed. A failed question counts as a failure even where older options are still stored, as its
+run does. Alerts read the failures, so a worker that gives this job to its native host needs
+`WORKER_NATIVE_TELEMETRY=native`.
+
 ## Behavior
 
 Of turns and records:

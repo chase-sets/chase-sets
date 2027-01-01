@@ -24,6 +24,7 @@ import { module as catalogModule } from "../../../index";
 import { createCatalogServices } from "../../../support/authoring-support/services";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/provider-integration-profile-store";
 import { createPostgresProviderSendLedger } from "../../source-observations/api/providers/provider-send-ledger";
+import { counting } from "../../source-observations/api/worker-counts-parity.test-support";
 import type { ProviderScopeRefreshSummary } from "./runtime";
 
 const name = "catalog_provider_scope_refresh_runner_parity";
@@ -225,7 +226,10 @@ async function startProviders() {
 /** One runtime's own copy of everything. */
 type Side = Readonly<{ db: PgTransactionalPool; control: PgTransactionalPool }>;
 
-const services = ({ db }: Side) => createCatalogServices(createProjectionAwarePool(db));
+/** What both runtimes count. */
+const counts = counting();
+const services = ({ db }: Side) =>
+  createCatalogServices(createProjectionAwarePool(db), { sourceObservationTelemetry: counts.telemetry });
 
 async function leased<T>(control: PgQueryable, owner: string, work: () => Promise<T>) {
   const result = await tryRunWithRenewedLease(
@@ -393,11 +397,12 @@ async function withProbe(
       const run = async ({ settings = {}, interval = intervalMs, wakes, other }: ProbeInput = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
-          stdio: ["pipe", "pipe", "ignore"],
+          stdio: ["pipe", "pipe", "pipe"],
           timeout: 85_000,
           windowsHide: true,
         });
         running = proc;
+        counts.hear(proc);
         let result = "";
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
@@ -666,6 +671,7 @@ it.skipIf(!config)(
         /** The native job and then the incumbent's, over the same rows and the same answers. */
         const both = async (tag: string, { settings, reworded = [] }: Both = {}) => {
           await news();
+          counts.taken();
           await begins(ours);
           const ran = await probe.run({ settings });
           const asked = heard(ours);
@@ -684,6 +690,8 @@ it.skipIf(!config)(
             ]);
           }
           await parity(tag);
+          const metrics = counts.taken();
+          expect(metrics.ours, tag).toEqual(metrics.theirs);
         };
         /** The native job where the incumbent does otherwise, or has no part. */
         const alone = async (tag: string, input?: ProbeInput) => {

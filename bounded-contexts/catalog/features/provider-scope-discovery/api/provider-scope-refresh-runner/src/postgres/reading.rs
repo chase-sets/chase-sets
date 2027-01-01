@@ -11,6 +11,7 @@ use crate::{
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler, append::now, steps::Steps},
+    signals,
 };
 use serde_json::Value;
 use std::{
@@ -68,6 +69,9 @@ pub(super) const STORE: &str = "INSERT INTO catalog_provider_option_query_cache 
            diagnostic_text = EXCLUDED.diagnostic_text,
            updated_at = now()";
 
+/// Two alerts read how many of a provider's questions end in `failure`.
+const QUESTIONS: &str = "chase_sets_catalog_integration_option_queries_total";
+
 /// What a provider listed for one target.
 pub struct Listing {
     pub target: Target,
@@ -93,10 +97,15 @@ pub async fn read(
         let access = settings
             .rollout
             .access(&target.provider_key, &target.unit_key);
-        let observations = match access {
-            Access::CacheOnly => stored(steps, &question).await?,
-            _ => asked(steps, &mut lists, &question).await?,
+        let is_stored = matches!(access, Access::CacheOnly);
+        let answer = match is_stored {
+            true => stored(steps, &question).await,
+            false => asked(steps, &mut lists, &question).await,
         };
+        if let Some(labels) = counted(target, is_stored, answer.as_ref().err()) {
+            signals::count(QUESTIONS, &labels);
+        }
+        let observations = answer?;
         for observation in &observations {
             let identity = observation.identity();
             if seen.contains(&identity) {
@@ -112,6 +121,33 @@ pub async fn read(
         });
     }
     Ok(listings)
+}
+
+/// What a question adds to the host's metrics (`recordProviderOptionQuery`), by how it ended.
+/// None where whoever holds the lease now asks again.
+pub(super) fn counted<'a>(
+    target: &'a Target,
+    is_stored: bool,
+    stop: Option<&Stop>,
+) -> Option<[(&'static str, &'a str); 9]> {
+    let (status, source, result, is_degraded) = match stop {
+        Some(Stop::Database(Error::Drain | Error::Lease)) => return None,
+        Some(_) => ("error", "none", "failure", true),
+        None if is_stored => ("stale", "cache", "success", true),
+        None => ("bypass", "live", "success", false),
+    };
+    let flag = |is_so| if is_so { "true" } else { "false" };
+    Some([
+        ("context", "catalog"),
+        ("provider", &target.provider_key),
+        ("query_kind", &target.query_kind),
+        ("cache_status", status),
+        ("cache_source", source),
+        ("result", result),
+        ("degraded", flag(is_degraded)),
+        ("cache_only", flag(is_stored)),
+        ("force_refresh", "true"),
+    ])
 }
 
 /// Asks a provider for a list and stores its options, which operators pick from too.

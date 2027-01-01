@@ -197,7 +197,7 @@ pub fn asked(payload: &Value) -> Map<String, Value> {
 }
 
 /// `normalizeBulkJobScope`.
-fn scope(scope: Option<&Value>) -> Value {
+pub(crate) fn scope(scope: Option<&Value>) -> Value {
     let text = |member: &str| {
         let text = scope.and_then(|scope| scope.get(member)?.as_str());
         text.map(js::trim).filter(|text| !text.is_empty())

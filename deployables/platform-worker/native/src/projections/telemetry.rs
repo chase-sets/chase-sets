@@ -7,6 +7,7 @@ use super::console;
 use chase_sets_projection_runner::{
     notes,
     postgres::{Error, holds},
+    signals,
 };
 use std::{
     panic::PanicHookInfo,
@@ -33,6 +34,10 @@ pub fn start(build: &str) -> Exporting {
     console::start();
     std::panic::set_hook(Box::new(panicked));
     holds::watch(held);
+    signals::watch(
+        chase_sets_observability::count,
+        chase_sets_observability::took,
+    );
     notes::watch(|level, line| console::say(level, "native-host.noted", line));
     Exporting(chase_sets_observability::init_only(
         SERVICE,
