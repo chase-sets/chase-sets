@@ -858,12 +858,11 @@ it.skipIf(!config)(
           "b ledger-entry-posted credit 45.00 pending",
           "platform_authenticity_fee_revenue opened",
           "platform_authenticity_fee_revenue ledger-entry-posted credit 1.25",
-          "a ledger-entry-posted debit 46.50",
-          "a negative-balance-entered -46.50",
+          "a ledger-entry-posted debit 46.50 pending",
           "a ledger-entry-available-recorded 88.00",
           "a ledger-entry-available-recorded 5.00",
+          "a ledger-entry-available-recorded debit 46.50",
           "a ledger-entry-posted debit 46.50",
-          "a negative-balance-recovered 0.00",
           "a ledger-entry-posted debit 6.20",
           "a negative-balance-entered -6.20",
           "b ledger-entry-posted debit 3.00",
@@ -881,10 +880,8 @@ it.skipIf(!config)(
           "d ledger-entry-posted credit 20.00 pending",
           "e opened",
           "e ledger-entry-posted credit 0.01 pending",
-          "c ledger-entry-posted debit 3.33",
-          "c negative-balance-entered -3.33",
-          "d ledger-entry-posted debit 6.67",
-          "d negative-balance-entered -6.67",
+          "c ledger-entry-posted debit 3.33 pending",
+          "d ledger-entry-posted debit 6.67 pending",
           "f opened",
           "f ledger-entry-posted debit 5.00",
           "f negative-balance-entered -5.00",
@@ -1760,11 +1757,10 @@ it.skipIf(!config)(
           "za" + free + "10.00",
           "za" + free + "2.00",
           "za ledger-entry-posted debit 12.00",
-          "zb ledger-entry-posted debit 4.00",
-          "zb negative-balance-entered -4.00",
+          "zb ledger-entry-posted debit 4.00 pending",
           "zb" + free + "10.00",
+          "zb" + free + "debit 4.00",
           "zb ledger-entry-posted debit 6.00",
-          "zb negative-balance-recovered 0.00",
           "zc" + free + "7.00",
           "zc ledger-entry-posted debit 10.00",
           "zc negative-balance-entered -3.00",
@@ -1787,11 +1783,9 @@ it.skipIf(!config)(
           "zk" + free + "10.00",
           "zk ledger-entry-posted debit 10.00",
           "reserve-usd settled",
-          "zl ledger-entry-posted debit 4.00",
-          "zl negative-balance-entered -4.00",
+          "zl ledger-entry-posted debit 4.00 pending",
           "reserve-usd settled",
-          "zm ledger-entry-posted debit 9.99",
-          "zm negative-balance-entered -9.99",
+          "zm ledger-entry-posted debit 9.99 pending",
         ]);
         // The payout comes back. What the refund took stays taken.
         await posted("zj", "payout_returned", { kind: "payout", amount: "50.00" });
@@ -1866,7 +1860,8 @@ it.skipIf(!config)(
         console.info("v: a dispute nothing was withdrawn for takes nothing");
 
         // Refunds that are still pending with the sale count towards its whole, and are freed
-        // after what is pending of it, also when nothing is any more. A part posts its debit only.
+        // after what is pending of it, also when nothing is any more. A part is pending itself as
+        // far as the sale's pending money covers it.
         const shares = [
           ["t1", "ta"],
           ["t2", "tb"],
@@ -1876,6 +1871,10 @@ it.skipIf(!config)(
           ["t6", "tf"],
         ] as const;
         for (const [id, account] of shares) await sold(id, account);
+        // The wallet of `tg` owes 3.00 when its sale is paid, so only 7.00 waits.
+        await opened("tg");
+        await owes("tg", "3.00");
+        await sold("t7", "tg");
         note("t-sold", await probe());
         await ts();
         await parity();
@@ -1898,6 +1897,8 @@ it.skipIf(!config)(
         for (const id of ["t1", "t2", "t4", "t5"]) await givesBack(id, 600);
         await givesBack("t3", 500);
         await givesBack("t6", 1000);
+        await givesBack("t7", 800);
+        await givesBack("t7", 200, 1000);
         note("t", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
@@ -1911,31 +1912,56 @@ it.skipIf(!config)(
           "td" + free + "10.00",
           "td" + free + "debit 4.00",
           "td ledger-entry-posted debit 6.00",
-          "te ledger-entry-posted debit 6.00",
-          "te negative-balance-entered -6.00",
-          "tc ledger-entry-posted debit 5.00",
-          "tc negative-balance-entered -5.00",
+          "te ledger-entry-posted debit 6.00 pending",
+          "tc ledger-entry-posted debit 5.00 pending",
           "tf" + free + "10.00",
           "tf ledger-entry-posted debit 10.00",
+          // The rest is an entry of its own, and only it makes a debt.
+          "tg ledger-entry-posted debit 7.00 pending",
+          "tg ledger-entry-posted debit 1.00",
+          "tg negative-balance-entered -1.00",
+          "tg" + free + "7.00",
+          "tg" + free + "debit 7.00",
+          "tg ledger-entry-posted debit 2.00",
         ]);
+        const named = (await events(native))
+          .filter((event) => event.stream_id === wallet("tg") && event.payload.includes('"refund"'))
+          .map((event) => String((JSON.parse(event.payload) as { ledgerEntryId: string }).ledgerEntryId));
+        expect(named).toHaveLength(3);
+        expect(named[0]).toBe(named[1] + "_pending");
         console.info("t: refunds that were pending with their sale");
 
         // One whose second seller has a wallet nobody can read, so neither gets anything. It has
         // a pass of its own: the incumbent credits the first seller before it is refused, and
         // that spends a position.
-        const unread = await size();
         await created("x8", [payout("x8_1", "xi", 1500), payout("x8_2", "xj", 1500)]);
         await inquiry("x8", "closed", ended);
         // The wallet is read for a dispute that is won, though its share is nothing.
         await created("x9", [payout("x9", "xj", 1500)]);
         await disputed("x9", 0, won);
+        // An amount made available that has a sign of its own is none.
+        await opened("xk");
+        await posted("xk", "signed", { amount: "3.00", fundsStatus: "pending" });
+        await stored(wallet("xk"), "settlement.wallet.ledger-entry-available-recorded", {
+          accountId: "acc_xk",
+          ledgerEntryId: "led_signed",
+          amount: "-3.00",
+          availableAt: at(4),
+        });
+        const unmoved = await size();
+        await created("x10", [payout("x10", "xk", 1500)]);
+        await disputed("x10", 1000, won);
         note("x-unread", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
         await parity();
-        expect(await size()).toBe(unread);
+        expect(await size()).toBe(unmoved);
         const refusedNow = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
-        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8"), payment("x9")]);
+        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([
+          payment("x10"),
+          payment("x8"),
+          payment("x9"),
+        ]);
         console.info("x: inquiries take nothing and give back what was taken");
 
         // Money a new account added by card waits before a payment can use it. What
@@ -2079,12 +2105,12 @@ it.skipIf(!config)(
         "z=applied 224 17",
         "z-returned=applied 225 1",
         "v=applied 250 25",
-        "t-sold=applied 262 12",
-        "t=applied 268 6",
-        "x-unread=applied 272 4",
-        "n=applied 278 6",
-        "n-payments=applied 282 4",
-        "n-identity=applied 284 2",
+        "t-sold=applied 264 14",
+        "t=applied 272 8",
+        "x-unread=applied 278 6",
+        "n=applied 284 6",
+        "n-payments=applied 288 4",
+        "n-identity=applied 290 2",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

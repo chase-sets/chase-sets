@@ -796,7 +796,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_RUNTIME,
             "    async postEntry(params, context) {",
             "\n    },\n",
-            0xb460_678e_a20c_37e0,
+            0x0ab3_68c4_8916_b0e9,
         ),
         (
             PAYOUT_PRIMITIVES,

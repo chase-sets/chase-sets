@@ -79,6 +79,10 @@ impl Posting<'_> {
     fn funds(&self) -> &'static str {
         if self.pending { "pending" } else { "available" }
     }
+    /// A debit that refunds an order and is asked for at once.
+    fn is_refund(&self) -> bool {
+        self.kind == REFUND && !self.credit && !self.pending
+    }
 }
 
 /// A `ChargeSpendHold` command in US dollars: what a purchase paid with the wallet cost, which ends
@@ -350,11 +354,13 @@ impl Wallet {
                 self.entries.push(entry);
             }
             AVAILABLE => {
-                let cents = signed_cents(member(data, "amount")?).ok_or(Stop::Poison)?;
+                // The sign goes before the amount, so an amount that has one already is none.
+                let taken = signed_cents(&format!("-{}", member(data, "amount")?));
+                let taken = taken.ok_or(Stop::Poison)?;
                 let id = member(data, "ledgerEntryId")?;
                 // The fact says which way it goes, not the entry it is of.
                 let is_debit = data.get("direction").and_then(Value::as_str) == Some("debit");
-                let cents = if is_debit { -cents } else { cents };
+                let cents = if is_debit { taken } else { -taken };
                 self.pending = in_range(self.pending - cents)?;
                 self.available = in_range(self.available + cents)?;
                 for entry in self.entries.iter_mut().filter(|entry| entry.id == id) {
@@ -518,7 +524,8 @@ impl Wallet {
     /// `decideLedgerEntryPosting`: money added by card pays or takes back its part
     /// of the entry, and only the rest moves available balance. A refund that returns
     /// the rest of its sale first clears what is pending of the sale, in the same append.
-    /// Only the balance after all of it decides the wallet's standing.
+    /// Only the balance after all of it decides the wallet's standing. Any other refund
+    /// takes what it can from its sale's pending money.
     fn decide(&self, posting: &Posting<'_>, rule: &Rule) -> Result<Vec<Event>, Stop> {
         // `normalizeMoneyAmount` refuses zero.
         if self.account.is_none() {
@@ -529,10 +536,55 @@ impl Wallet {
         }
         let refunded = self.refunded_in_full(posting)?;
         if refunded.is_empty() {
-            return self.entry(posting, self.portions(posting, rule)?);
+            return match self.refunded_from_pending(posting)? {
+                0 => self.entry(posting, self.portions(posting, rule)?),
+                cents => self.refund_in_part(posting, cents),
+            };
         }
         let (mut events, wallet) = self.cleared(&refunded, timestamp(posting.at)?)?;
         events.extend(wallet.entry(posting, (Vec::new(), None))?);
+        Ok(events)
+    }
+
+    /// `refundFromPendingSale`: what of a refund its sale's pending credits cover, less the
+    /// refunds that are pending against them already.
+    fn refunded_from_pending(&self, posting: &Posting<'_>) -> Result<i64, Stop> {
+        if !posting.is_refund() {
+            return Ok(0);
+        }
+        let sale = self.sale(posting.order.as_deref(), posting.payment.as_deref());
+        let left = sale.pending().iter().try_fold(0, |left, own| {
+            let cents = signed_cents(&own.amount).ok_or(Stop::Poison)?;
+            in_range(left + if own.is_sale_credit() { cents } else { -cents })
+        })?;
+        Ok(left.clamp(0, posting.cents))
+    }
+
+    /// `decidePartialRefundPosting`: so much of the refund is pending with its sale, and only
+    /// the rest takes other money. That rest keeps the entry's name, by which a refund is found.
+    fn refund_in_part(&self, posting: &Posting<'_>, cents: i64) -> Result<Vec<Event>, Stop> {
+        let none = || (Vec::new(), None);
+        let rest = posting.cents - cents;
+        let mut waiting = Posting {
+            cents,
+            pending: true,
+            ..posting.clone()
+        };
+        if rest == 0 {
+            return self.entry(&waiting, none());
+        }
+        waiting.entry.push_str("_pending");
+        if self.has(&waiting.entry) {
+            return Err(Stop::Poison);
+        }
+        let mut events = self.entry(&waiting, none())?;
+        let mut wallet = self.clone();
+        wallet.record(&events)?;
+        let rest = Posting {
+            cents: rest,
+            ..posting.clone()
+        };
+        events.extend(wallet.entry(&rest, none())?);
         Ok(events)
     }
 
@@ -564,7 +616,7 @@ impl Wallet {
     /// `pendingEntriesRefundedInFull`: what is pending of the sale whose refunds, this one
     /// included, reach everything it was credited.
     fn refunded_in_full(&self, posting: &Posting<'_>) -> Result<Vec<&Entry>, Stop> {
-        if posting.kind != REFUND || posting.credit || posting.pending {
+        if !posting.is_refund() {
             return Ok(Vec::new());
         }
         let sale = self.sale(posting.order.as_deref(), posting.payment.as_deref());
