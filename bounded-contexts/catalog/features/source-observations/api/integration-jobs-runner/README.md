@@ -5,18 +5,25 @@ The opt-in `native-postgres` feature runs one leased pass of Catalog's durable j
 operator, or the sync of a scope, asks a provider for a set, and each of its cards becomes a Source
 Observation. Or the promoted observations of a scope are brought up to date with their Items.
 
-It is not finished. It serves imports of sets from Scryfall, TCGdex, MTGJSON, YGOPRODeck, YGOJSON,
-Lorcast and LorcanaJSON and every `reapply`, and of the rest of the lane nothing yet:
+It serves imports of sets from Scryfall, TCGdex, MTGJSON, YGOPRODeck, YGOJSON, Lorcast and LorcanaJSON
+and every `reapply`. An import from another provider fails its set with "Imports from '...' are not
+served here.", and one that names no set fails its job where the profile lists the provider's sets.
 
-- the other providers: an import fails its set with "Imports from '...' are not served here.", and one
-  that names no set fails its job where the profile lists the provider's sets
-- the scope sync batches and the requests for the operator's browser extension, which the incumbent sees to
-  before each turn. They are a job of their own (`scope-sync-batches/api/batch-runner`), which moves with
-  this lane and does not serve Scrydex yet
+Before each job it claims, it sees to the scope sync batches and the requests for the operator's browser
+extension (`scope-sync-batches/api/batch-runner`), as the incumbent does. That crate builds on this one,
+so the worker's host joins the two and hands the lane what it is to do first (`run_imports`). With
+`CATALOG_INTEGRATION_WORKER_MODE=disabled` a pass sees to the batches alone: requests and jobs wait.
 
-A native lane replaces the incumbent's for all of these, so no host can have it: the only way to run
-it is `run_served`, which the parity fixture calls. It takes the incumbent's lease,
-`job:job:catalog.source-observation-integration-jobs.lane-1`, so the two never work at once.
+The worker's host has the lane, off by default. It takes the incumbent's lease,
+`job:job:catalog.source-observation-integration-jobs.lane-1`, so the two never work at once. The worker
+keeps the lane to itself, logs why, and its host starts with all its other groups and jobs:
+
+- where the host cannot keep the cards' pictures as the worker does (`catalog-pictures`), which
+  `nativeCatalogPictures` decides, as for the bulk review lane
+- where the worker has a key for Scrydex (`SCRYDEX_API_KEY`), which nothing here asks yet
+  (`catalog-imports`)
+- where it has more than one lane (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`), because each sees
+  to the batches and only one runtime may (`catalog-imports`)
 
 Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`), the incumbent keeps
 the lane, because what is asked here is not counted against them. So an import that belongs to a window
@@ -387,13 +394,7 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Have one lane only (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`). This one stands in for the
-  first alone.
-- Serve everything that the first section lists as missing.
-- Have the worker give the lane to its host only where `nativeCatalogPictures` finds what the lane
-  needs, as it does for the bulk review lane. That is never so where a send window may be armed: the
-  worker then keeps this lane alone, logs why, and the host starts with all its other groups and jobs.
-- Have the host keep one `Settings` for all passes. It holds what a set has waited for TCGdex.
+- Serve Scrydex where the worker has its key, or the worker keeps the lane.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.
 - Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.
