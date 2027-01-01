@@ -223,8 +223,7 @@ fn an_item_of_an_earlier_revision_is_refreshed() {
     let mut world = whole;
     world.streams.get_mut(&stream).unwrap().pop();
     record(&mut world, "o1", "recorded", &since);
-    let words = "promotion-target-partial-command-or-unrelated-suffix";
-    assert_eq!(refusal(&mut world), words);
+    assert_eq!(refusal(&mut world), "promotion-target-resume-conflict");
 }
 
 #[test]

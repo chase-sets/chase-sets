@@ -346,6 +346,7 @@ impl Fault for Refusal {
 
 impl World {
     fn put(&mut self, write: &Write, corrects: Option<&Correction>) {
+        self.streams.entry(write.stream.clone()).or_default();
         for event in write.events.iter().cloned() {
             // The one over PostgreSQL stores no other kinds.
             assert!(matches!(event.kind, Cow::Borrowed(_)), "{}", event.kind);
