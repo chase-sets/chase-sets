@@ -45,6 +45,8 @@ A notice is settled in steps, and any of them can be the last one a process gets
 - A pass starts no notice after 10 seconds. What is left is due within a minute.
 - The lease on a notice is extended before each grant is revoked and in the last
   transaction, and lasts longer than a revocation can take.
+- A disconnect first notes which cards were added to stock from the seller's listings and
+  which of those were managed here. That stays with the account.
 - A disconnect forgets the unfinished orders and unrecorded sales that the incumbent's
   does. How many is not logged.
 - Requests to eBay have the incumbent's method, address, credentials and body, without
@@ -79,8 +81,9 @@ The host binds Channels, Marketplace, Auth and the control plane. The Channels r
   `event_configuration_store_identity`, `event_configuration_guard_history` and
   `channel_seller_market_evidence_pending_withdrawals`;
 - SELECT, INSERT and UPDATE on `event_store_streams`,
-  `event_configuration_journal_heads`, `channel_tcgplayer_seller_binding_accounts` and
-  `channel_connector_liveness_authority`;
+  `event_configuration_journal_heads`, `channel_tcgplayer_seller_binding_accounts`,
+  `channel_connector_liveness_authority` and `channels_ebay_card_origins`;
+- SELECT on `channels_ebay_listing_stock`;
 - SELECT, INSERT, UPDATE and DELETE on `channels_ebay_account_deletion_leases`;
 - SELECT and DELETE on `channels_connection_credentials`, `channels_ebay_oauth_attempts`,
   `channels_ebay_credential_refresh`, `channels_ebay_order_reads`,

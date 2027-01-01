@@ -266,6 +266,7 @@ pub static CONTEXT: Context = Context {
         "pricing",
         "fulfillment",
         "settlement",
+        "channels",
         IDENTITY,
         PLATFORM_CONTROL,
     ],

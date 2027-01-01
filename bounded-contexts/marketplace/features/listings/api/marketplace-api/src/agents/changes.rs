@@ -9,6 +9,7 @@ use super::issues;
 use crate::{
     IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS,
     changes::{Maker, TOO_LARGE, UNREADABLE},
+    outside::Outside,
     previews::Terms,
     routes::{
         ACCEPT, DECLINE, DRAFTS, LISTINGS, OFFER_PRICE, PAUSE_LISTING, PRICE, PUBLISH,
@@ -90,6 +91,7 @@ pub static TOOLS: Tools = Tools {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
             },
+            outside: Outside::new(hosted),
         })
     },
 };
@@ -101,6 +103,7 @@ struct Changes {
     stock: Pool,
     orders: Pool,
     terms: Terms,
+    outside: Outside,
 }
 
 impl Runs for Changes {

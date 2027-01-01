@@ -47,6 +47,9 @@ the unit tests pin.
 - No group begins after 30 seconds. The next pass goes on with the page.
 - A draft or a sale whose stream moved since it was read is decided again, up to three
   times in all. The incumbent tries five times.
+- Before a draft goes on sale, Channels is asked whether its item was added from an eBay
+  listing that may still sell it. Such an item is recorded as `listed-elsewhere` and its
+  draft stays. While Channels does not answer, the item is tried again as above.
 - A draft and its sale are two transactions. What a listing has to show is stored with the
   sale, so a sale the database refuses leaves no
   `marketplace.listing.evidence-requirements-refreshed`. The incumbent stores that first.
@@ -69,7 +72,7 @@ their items, the facts and the heads of their streams, the open requests they se
 schedule, the row count of every table, and the notices that wake those who follow.
 
 Its cases include prices by rules and by the market, prices the seller typed or left out,
-501 items, two sellers, each refusal the job can come to, a seller Commercial Terms does
+501 items, two sellers, each refusal the job can come to, items added from an eBay listing, a seller Commercial Terms does
 not have, one whose fees it cannot read, what the database refuses for now and for good,
 drafts that are changed before they go on sale, a page that takes several passes, a
 worker that dies while it makes a draft and while it publishes one, a lease taken over, a
@@ -84,6 +87,7 @@ The target role needs, in Marketplace, SELECT, INSERT, UPDATE and DELETE on
 README of `listing-command-runner` lists. In Pricing it needs what the README of
 `round-inputs-native` lists, in Commercial Terms SELECT on
 `commercial_terms_account_pages` and `platform_policy_documents`, in Inventory on
-`inventory_channel_sku_links`, and in Identity on `event_store_events`. The control role
+`inventory_channel_sku_links`, in Identity on `event_store_events`, and in Channels on
+`channels_ebay_card_origins` and `channels_ebay_sale_links`. The control role
 needs SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the lease grants
 every group needs. The parity spec runs with exactly these.
