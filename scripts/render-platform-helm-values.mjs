@@ -723,9 +723,13 @@ export const nativeApiContexts = {
     "marketplace",
     "identity",
     "fulfillment",
-    "settlement",
     "pricing",
     "channels",
+    "settlement",
+    "payments",
+    "control",
+    "auth",
+    "catalog",
   ],
   collections: ["catalog", "pricing"],
   "commercial-terms": [],
@@ -772,7 +776,7 @@ export const nativeApiMounts = {
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
 export const nativeApiReadByChanges = {
-  checkout: ["channels", "pricing"],
+  checkout: ["channels", "pricing", "control"],
   marketplace: ["channels"],
 };
 
@@ -822,8 +826,11 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
   "POST /api/channels/connections/{id}/disconnect",
+  // Orders and pays for a checkout. Tried in previews first.
+  "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
+  "POST /api/inventory/checkout-reservations/batch",
   "payments:writes",
   "settlement:writes",
 ];
@@ -895,13 +902,16 @@ const nativeApiContextSettings = {
     "CATALOG_INTEGRATION_REAPPLY_DISABLED",
     "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
   ],
-  // What an order would cost is worked out by Ordering's code, and Marketplace counts by address the offers a
-  // confirmed Sell List accepts.
+  // What an order would cost is worked out by Ordering's code, and a confirmation asks Inventory, Ordering,
+  // Marketplace and Payments. Marketplace counts by address the offers a confirmed Sell List accepts.
   checkout: [
     "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "CHASE_SETS_OFFER_LIFECYCLE_OPEN",
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
     "STRIPE_PUBLISHABLE_KEY",
     "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+    ...listingPhotoSettings,
   ],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [

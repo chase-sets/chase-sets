@@ -1,10 +1,14 @@
-//! A seller's own record against what is on hand here: `compareLedger` of
+//! A seller's own record against what is on hand here: `compareLedger` and `combineHoldings` of
 //! `import-batches/domain/ledger.ts`. The whole stock is compared, and a page of the outcome is told.
+//!
+//! Both can have 100,000 rows, so each row is looked at once and only its numbers are kept. The few that
+//! are told in full are named by where they stand, and read again.
 
 use chase_sets_projection_runner::js;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const PAGE: usize = 25;
 const EXAMPLES: usize = 5;
@@ -50,115 +54,459 @@ pub struct Holding {
     pub is_combined: bool,
 }
 
-/// A SKU at a location: `matchKey`.
-type Place = (String, String);
+/// Words that have to be the same, as something of one size. Sixteen bytes of a digest do not meet.
+type Key = [u8; 16];
 
-fn place(sku: &str, location: &str) -> Place {
-    (js::trim(sku).to_lowercase(), location.to_owned())
+fn key(words: &[&str]) -> Key {
+    let mut digest = Sha256::new();
+    for word in words {
+        digest.update((word.len() as u64).to_le_bytes());
+        digest.update(word);
+    }
+    let mut key = Key::default();
+    key.copy_from_slice(&digest.finalize()[..16]);
+    key
 }
+
+/// A SKU at a location: `matchKey`.
+fn place(sku: &str, location: &str) -> Key {
+    key(&[&js::trim(sku).to_lowercase(), location])
+}
+
+/// Where a row stands among those of its statement, from 0.
+type At = u32;
 
 /// What a stock row stands for, so that two rows for one thing are found.
-#[derive(Eq, Hash, PartialEq)]
+#[derive(Clone, Copy)]
 enum Meant {
-    Item(usize),
-    Place(Place),
+    /// One of the items.
+    Item(At),
+    /// A place without one, or with two.
+    Place(u32),
 }
 
-#[derive(Eq, Hash, PartialEq)]
-enum GroupKey<'a> {
-    Recorded([&'a str; 5]),
-    /// Stock the record does not have, by its location.
-    Extra(&'a str),
+/// What is kept of a stock row.
+struct Kept {
+    quantity: i64,
+    group: u32,
+    meant: Meant,
+    is_known: bool,
+    has_card: bool,
 }
 
-#[derive(Default)]
+/// What is kept of an item, or of all the items of a product.
+struct Item {
+    available: i64,
+    location: Key,
+    /// The row that says what it is.
+    at: At,
+    is_combined: bool,
+    meant: u32,
+    is_consumed: bool,
+}
+
+/// The row that has the words of a group.
+#[derive(Clone, Copy)]
+enum Named {
+    Recorded(At),
+    /// Stock the record does not have, by the location of this row.
+    Extra(At),
+}
+
 struct Group {
-    told: Map<String, Value>,
+    named: Named,
     expected: i64,
     available: i64,
     differences: i64,
 }
 
 #[derive(Default)]
-struct Groups<'a> {
-    at: HashMap<GroupKey<'a>, usize>,
+struct Groups {
+    at: HashMap<Key, u32>,
     all: Vec<Group>,
 }
 
-impl<'a> Groups<'a> {
-    fn of(&mut self, dimensions: [(&str, &'a str); 5], key: GroupKey<'a>) -> &mut Group {
-        let at = *self.at.entry(key).or_insert_with(|| {
-            let told = dimensions.map(|(name, value)| (name.to_owned(), Value::from(value)));
+impl Groups {
+    fn of(&mut self, key: Key, named: Named) -> u32 {
+        *self.at.entry(key).or_insert_with(|| {
             self.all.push(Group {
-                told: told.into_iter().collect(),
-                ..Group::default()
+                named,
+                expected: 0,
+                available: 0,
+                differences: 0,
             });
-            self.all.len() - 1
-        });
-        &mut self.all[at]
-    }
-
-    fn recorded(&mut self, row: &'a Stock) -> &mut Group {
-        let dimensions = [
-            ("game", row.game.as_str()),
-            ("form", &row.form),
-            ("language", &row.language),
-            ("location", &row.location),
-            ("currency", &row.currency),
-        ];
-        self.of(
-            dimensions,
-            GroupKey::Recorded(dimensions.map(|(_, value)| value)),
-        )
-    }
-
-    fn extra(&mut self, location: &'a str) -> &mut Group {
-        let dimensions = [
-            ("game", ""),
-            ("form", ""),
-            ("language", ""),
-            ("currency", ""),
-            ("location", location),
-        ];
-        self.of(dimensions, GroupKey::Extra(location))
+            self.all.len() as u32 - 1
+        })
     }
 }
 
-struct Difference<'a> {
+struct Found {
     reason: &'static str,
-    row: Option<&'a Stock>,
-    item: Option<&'a Holding>,
+    row: Option<At>,
+    /// Among the items.
+    item: Option<At>,
 }
 
-impl Difference<'_> {
-    fn moves_stock(&self) -> bool {
-        self.row.is_some_and(|row| row.quantity != 0)
-            || self.item.is_some_and(|item| item.available != 0)
+/// The items first, then the rows of the record, and then the [`Outcome`].
+#[derive(Default)]
+pub struct Comparing {
+    /// Another marketplace's file has no locations, so its rows are held against the sum of the items
+    /// of a product.
+    is_file: bool,
+    held: At,
+    products: HashMap<Key, At>,
+    items: Vec<Item>,
+    /// None for a place that two items answer to.
+    targets: HashMap<Key, Option<At>>,
+    rows: Vec<Kept>,
+    places: HashMap<Key, u32>,
+    /// How many rows mean each of them.
+    meant: Vec<u32>,
+    groups: Groups,
+    expected: i64,
+    unpriced: i64,
+    unverified: i64,
+    pending: usize,
+}
+
+impl Comparing {
+    pub fn new(is_file: bool) -> Self {
+        Self {
+            is_file,
+            ..Self::default()
+        }
     }
 
-    fn told(&self) -> Value {
-        let source = self.row.and_then(|row| row.source_card.as_ref());
-        let mut told = card(self.item, source);
-        let sku = match self.row {
-            Some(row) => Some(row.sku.as_str()),
-            None => self
-                .item
-                .and_then(|item| item.skus.first())
-                .map(String::as_str),
+    /// How many bytes it has taken, about, with the room its tables and lists have left.
+    pub fn bytes(&self) -> usize {
+        let keyed = self.products.capacity() + self.targets.capacity() + self.places.capacity();
+        40 * (keyed + self.groups.at.capacity())
+            + size_of::<Item>() * self.items.capacity()
+            + size_of::<Kept>() * self.rows.capacity()
+            + size_of::<Group>() * self.groups.all.capacity()
+            + size_of::<u32>() * self.meant.capacity()
+    }
+
+    /// The next item, in the order they are told.
+    pub fn held(&mut self, item: &Holding) {
+        let at = self.held;
+        self.held += 1;
+        let next = self.items.len() as At;
+        let location = if self.is_file { "" } else { &item.location };
+        if self.is_file {
+            let first = *self.products.entry(key(&[&item.target])).or_insert(next);
+            if let Some(total) = self.items.get_mut(first as usize) {
+                total.available += item.available;
+                total.at = at;
+                total.is_combined = true;
+                // Every item of a product has the SKUs of the product.
+                return;
+            }
+        }
+        self.items.push(Item {
+            available: item.available,
+            location: key(&["", location]),
+            at,
+            is_combined: false,
+            meant: 0,
+            is_consumed: false,
+        });
+        for sku in &item.skus {
+            let target = self.targets.entry(place(sku, location));
+            target.and_modify(|held| *held = None).or_insert(Some(next));
+        }
+    }
+
+    /// The next row of the record. All items are there.
+    pub fn recorded(&mut self, row: &Stock) {
+        let at = self.rows.len() as At;
+        let place = place(&row.sku, &row.location);
+        let target = self.targets.get(&place).copied();
+        let meant = match target.flatten() {
+            Some(item) => {
+                self.items[item as usize].meant += 1;
+                Meant::Item(item)
+            }
+            None => {
+                let next = self.meant.len() as u32;
+                let place = *self.places.entry(place).or_insert(next);
+                if place == next {
+                    self.meant.push(0);
+                }
+                self.meant[place as usize] += 1;
+                Meant::Place(place)
+            }
         };
-        let location = self.row.map(|row| &row.location);
-        let location = location.or(self.item.map(|item| &item.location));
+        let of = [
+            row.game.as_str(),
+            &row.form,
+            &row.language,
+            &row.location,
+            &row.currency,
+        ];
+        let group = self.groups.of(key(&of), Named::Recorded(at));
+        self.groups.all[group as usize].expected += row.quantity;
+        self.expected += row.quantity;
+        match row.price {
+            None => self.unpriced += 1,
+            Some(_) => self.unverified += 1,
+        }
+        let card = row.source_card.as_ref();
+        self.pending += usize::from(card.is_some_and(|card| card.pending != 0));
+        self.rows.push(Kept {
+            quantity: row.quantity,
+            group,
+            meant,
+            is_known: target.is_some(),
+            has_card: card.is_some(),
+        });
+    }
+
+    /// How many rows of the record are stock, and how many of those have edits that are not done.
+    pub fn stock(&self) -> (usize, usize) {
+        (self.rows.len(), self.pending)
+    }
+
+    /// What it comes to, and a page of it from each of these.
+    pub fn outcome(mut self, offset: usize, group_offset: usize) -> Outcome {
+        let (mut agreeing, mut agree, mut differ) = (0_i64, 0_i64, 0_i64);
+        let (mut duplicated, mut unresolved, mut available) = (0_i64, 0_i64, 0_i64);
+        let (mut sold_out, mut examples) = (0_usize, Vec::new());
+        // What moves stock comes first.
+        let (mut moving, mut still) = (Vec::new(), Vec::new());
+        for (at, row) in self.rows.iter().enumerate() {
+            let totals = &mut self.groups.all[row.group as usize];
+            let (item, meant) = match row.meant {
+                Meant::Item(item) => (Some(item), self.items[item as usize].meant),
+                Meant::Place(place) => (None, self.meant[place as usize]),
+            };
+            let is_duplicate = meant > 1;
+            let held = item.map(|item| &mut self.items[item as usize]);
+            let held = held.map(|held| {
+                if !is_duplicate && !held.is_consumed {
+                    held.is_consumed = true;
+                    totals.available += held.available;
+                }
+                held.available
+            });
+            let reason = match held {
+                _ if is_duplicate => {
+                    duplicated += 1;
+                    "duplicate"
+                }
+                None if !row.has_card && row.quantity == 0 && !row.is_known => {
+                    agree += 1;
+                    continue;
+                }
+                None => {
+                    unresolved += 1;
+                    "unresolved"
+                }
+                Some(held) if held != row.quantity => {
+                    differ += 1;
+                    "quantity"
+                }
+                Some(_) => {
+                    agree += 1;
+                    agreeing += row.quantity;
+                    continue;
+                }
+            };
+            totals.differences += 1;
+            let at = at as At;
+            if row.has_card && reason == "unresolved" && row.quantity == 0 {
+                sold_out += 1;
+                if examples.len() < EXAMPLES {
+                    examples.push(at);
+                }
+                continue;
+            }
+            let moves_stock = row.quantity != 0 || held.is_some_and(|held| held != 0);
+            let row = Some(at);
+            if moves_stock { &mut moving } else { &mut still }.push(Found { reason, row, item });
+        }
+        for (at, item) in self.items.iter().enumerate() {
+            available += item.available;
+            if item.is_consumed || item.available == 0 {
+                continue;
+            }
+            let group = self.groups.of(item.location, Named::Extra(item.at));
+            let totals = &mut self.groups.all[group as usize];
+            totals.available += item.available;
+            if item.meant > 0 {
+                continue;
+            }
+            totals.differences += 1;
+            differ += 1;
+            moving.push(Found {
+                reason: "extra",
+                row: None,
+                item: Some(at as At),
+            });
+        }
+
+        let (count, group_count) = (moving.len() + still.len(), self.groups.all.len());
+        let next = |count: usize, offset: usize| (count > offset + PAGE).then_some(offset + PAGE);
+        let previous = |offset: usize| (offset > 0).then(|| offset.saturating_sub(PAGE));
+        let page = moving.into_iter().chain(still).skip(offset).take(PAGE);
+        let page = page.map(|found| {
+            let item = found.item.map(|at| &self.items[at as usize]);
+            Difference {
+                reason: found.reason,
+                row: found.row,
+                item: item.map(|item| (item.at, item.available, item.is_combined)),
+            }
+        });
+        Outcome {
+            is_file: self.is_file,
+            differences: count + sold_out,
+            examples,
+            page: page.collect(),
+            groups: (self.groups.all.into_iter())
+                .skip(group_offset)
+                .take(PAGE)
+                .collect(),
+            told: json!({
+                "units": {
+                    "agreeingUnits": agreeing,
+                    "agree": agree,
+                    "differ": differ,
+                    "duplicated": duplicated,
+                    "unresolved": unresolved,
+                    "expected": self.expected,
+                    "available": available,
+                },
+                "prices": { "unpriced": self.unpriced, "unverified": self.unverified },
+                "soldOutUnlinked": { "count": sold_out, "examples": [] },
+                "differenceCount": count + sold_out,
+                "groups": [],
+                "groupCount": group_count,
+                "differences": [],
+                "next": next(count, offset),
+                "offset": offset,
+                "groupOffset": group_offset,
+                "nextGroup": next(group_count, group_offset),
+                "previousGroup": previous(group_offset),
+                "previous": previous(offset),
+            }),
+        }
+    }
+}
+
+struct Difference {
+    reason: &'static str,
+    row: Option<At>,
+    /// The row that says what the item is, how many are available, and whether it stands for several.
+    item: Option<(At, i64, bool)>,
+}
+
+/// What a comparison came to, but for the words of the rows it tells.
+pub struct Outcome {
+    is_file: bool,
+    pub differences: usize,
+    examples: Vec<At>,
+    page: Vec<Difference>,
+    groups: Vec<Group>,
+    told: Value,
+}
+
+impl Outcome {
+    /// The rows of the record and the items whose words it tells.
+    pub fn named(&self) -> (BTreeSet<At>, BTreeSet<At>) {
+        let (mut rows, mut items) = (BTreeSet::from_iter(self.examples.clone()), BTreeSet::new());
+        for difference in &self.page {
+            rows.extend(difference.row);
+            items.extend(difference.item.map(|(at, ..)| at));
+        }
+        for group in &self.groups {
+            match group.named {
+                Named::Recorded(at) => rows.insert(at),
+                Named::Extra(at) => items.insert(at),
+            };
+        }
+        (rows, items)
+    }
+
+    /// With those rows and items. None where one of them is not there.
+    pub fn told(
+        mut self,
+        rows: &BTreeMap<At, Stock>,
+        items: &BTreeMap<At, Holding>,
+    ) -> Option<Value> {
+        let examples = self.examples.iter().map(|at| Some(&rows.get(at)?.sku));
+        let examples: Vec<&String> = examples.collect::<Option<_>>()?;
+        self.told["soldOutUnlinked"]["examples"] = json!(examples);
+        let groups = self.groups.iter().map(|group| {
+            let mut told = match group.named {
+                Named::Recorded(at) => {
+                    let row = rows.get(&at)?;
+                    json!({
+                        "game": row.game,
+                        "form": row.form,
+                        "language": row.language,
+                        "location": row.location,
+                        "currency": row.currency,
+                    })
+                }
+                Named::Extra(at) => {
+                    let location = &items.get(&at)?.location;
+                    json!({
+                        "game": "",
+                        "form": "",
+                        "language": "",
+                        "currency": "",
+                        "location": if self.is_file { "" } else { location },
+                    })
+                }
+            };
+            told["expected"] = group.expected.into();
+            told["available"] = group.available.into();
+            told["differences"] = group.differences.into();
+            Some(told)
+        });
+        self.told["groups"] = groups.collect::<Option<Vec<_>>>()?.into();
+        let page = self.page.iter().map(|difference| {
+            let row = match difference.row {
+                Some(at) => Some(rows.get(&at)?),
+                None => None,
+            };
+            let item = match difference.item {
+                Some((at, available, is_combined)) => {
+                    let mut item = items.get(&at)?.clone();
+                    item.available = available;
+                    item.is_combined = is_combined;
+                    if self.is_file {
+                        item.location = String::new();
+                    }
+                    Some(item)
+                }
+                None => None,
+            };
+            Some(difference.told(row, item.as_ref()))
+        });
+        self.told["differences"] = page.collect::<Option<Vec<_>>>()?.into();
+        Some(self.told)
+    }
+}
+
+impl Difference {
+    fn told(&self, row: Option<&Stock>, item: Option<&Holding>) -> Value {
+        let source = row.and_then(|row| row.source_card.as_ref());
+        let mut told = card(item, source);
+        let sku = match row {
+            Some(row) => Some(row.sku.as_str()),
+            None => item.and_then(|item| item.skus.first()).map(String::as_str),
+        };
+        let location = row.map(|row| &row.location);
+        let location = location.or(item.map(|item| &item.location));
         for (name, value) in [
             ("reason", json!(self.reason)),
             ("sku", json!(sku)),
             ("location", json!(location)),
-            ("expected", json!(self.row.map(|row| row.quantity))),
-            ("available", json!(self.item.map(|item| item.available))),
-            (
-                "price",
-                json!(self.row.and_then(|row| row.price.as_deref())),
-            ),
-            ("currency", json!(self.row.map(|row| &row.currency))),
+            ("expected", json!(row.map(|row| row.quantity))),
+            ("available", json!(item.map(|item| item.available))),
+            ("price", json!(row.and_then(|row| row.price.as_deref()))),
+            ("currency", json!(row.map(|row| &row.currency))),
         ] {
             told.insert(name.into(), value);
         }
@@ -200,194 +548,38 @@ fn card(item: Option<&Holding>, source: Option<&SourceCard>) -> Map<String, Valu
     told
 }
 
-pub struct Comparison {
-    pub differences: usize,
-    pub told: Value,
-}
-
-pub fn compare(
-    stock: &[Stock],
-    holdings: &[Holding],
-    offset: usize,
-    group_offset: usize,
-) -> Comparison {
-    // None for a place that two items answer to.
-    let mut targets: HashMap<Place, Option<usize>> = HashMap::new();
-    for (at, item) in holdings.iter().enumerate() {
-        for sku in &item.skus {
-            let target = targets.entry(place(sku, &item.location));
-            target.and_modify(|held| *held = None).or_insert(Some(at));
-        }
-    }
-    let mut meant: HashMap<Meant, usize> = HashMap::new();
-    let rows: Vec<_> = stock
-        .iter()
-        .map(|row| {
-            let place = place(&row.sku, &row.location);
-            let target = targets.get(&place).copied();
-            let is_known = target.is_some();
-            let meaning = || {
-                target
-                    .flatten()
-                    .map_or(Meant::Place(place.clone()), Meant::Item)
-            };
-            *meant.entry(meaning()).or_default() += 1;
-            (row, target.flatten(), meaning(), is_known)
-        })
-        .collect();
-
-    let (mut agreeing, mut agree, mut differ) = (0_i64, 0_i64, 0_i64);
-    let (mut duplicated, mut unresolved) = (0_i64, 0_i64);
-    let (mut expected, mut available) = (0_i64, 0_i64);
-    let (mut unpriced, mut unverified) = (0_i64, 0_i64);
-    let (mut sold_out, mut examples) = (0_usize, Vec::new());
-    let mut groups = Groups::default();
-    let mut differences = Vec::new();
-    let mut consumed = HashSet::new();
-    for (row, at, meaning, is_known) in rows {
-        let item = at.map(|at| &holdings[at]);
-        let totals = groups.recorded(row);
-        totals.expected += row.quantity;
-        expected += row.quantity;
-        match row.price {
-            None => unpriced += 1,
-            Some(_) => unverified += 1,
-        }
-        let is_duplicate = meant[&meaning] > 1;
-        if let (Some(at), Some(item), false) = (at, item, is_duplicate)
-            && consumed.insert(at)
-        {
-            totals.available += item.available;
-        }
-        let reason = match item {
-            _ if is_duplicate => {
-                duplicated += 1;
-                "duplicate"
-            }
-            None if row.source_card.is_none() && row.quantity == 0 && !is_known => {
-                agree += 1;
-                continue;
-            }
-            None => {
-                unresolved += 1;
-                "unresolved"
-            }
-            Some(item) if item.available != row.quantity => {
-                differ += 1;
-                "quantity"
-            }
-            Some(_) => {
-                agree += 1;
-                agreeing += row.quantity;
-                continue;
-            }
-        };
-        totals.differences += 1;
-        if row.source_card.is_some() && reason == "unresolved" && row.quantity == 0 {
-            sold_out += 1;
-            if examples.len() < EXAMPLES {
-                examples.push(row.sku.as_str());
-            }
-            continue;
-        }
-        let row = Some(row);
-        differences.push(Difference { reason, row, item });
-    }
-    for (at, item) in holdings.iter().enumerate() {
-        available += item.available;
-        if consumed.contains(&at) || item.available == 0 {
-            continue;
-        }
-        let totals = groups.extra(&item.location);
-        totals.available += item.available;
-        if meant.contains_key(&Meant::Item(at)) {
-            continue;
-        }
-        totals.differences += 1;
-        differ += 1;
-        differences.push(Difference {
-            reason: "extra",
-            row: None,
-            item: Some(item),
-        });
-    }
-    // What moves stock comes first.
-    differences.sort_by_key(|difference| !difference.moves_stock());
-
-    let (count, group_count) = (differences.len(), groups.all.len());
-    let page = differences.iter().skip(offset).take(PAGE);
-    let page: Vec<Value> = page.map(Difference::told).collect();
-    let told = groups.all.into_iter().skip(group_offset).take(PAGE);
-    let told: Vec<Value> = told
-        .map(|group| {
-            let mut told = group.told;
-            told.insert("expected".into(), group.expected.into());
-            told.insert("available".into(), group.available.into());
-            told.insert("differences".into(), group.differences.into());
-            Value::Object(told)
-        })
-        .collect();
-    let next = |count: usize, offset: usize| (count > offset + PAGE).then_some(offset + PAGE);
-    let previous = |offset: usize| (offset > 0).then(|| offset.saturating_sub(PAGE));
-    Comparison {
-        differences: count + sold_out,
-        told: json!({
-            "units": {
-                "agreeingUnits": agreeing,
-                "agree": agree,
-                "differ": differ,
-                "duplicated": duplicated,
-                "unresolved": unresolved,
-                "expected": expected,
-                "available": available,
-            },
-            "prices": { "unpriced": unpriced, "unverified": unverified },
-            "soldOutUnlinked": { "count": sold_out, "examples": examples },
-            "differenceCount": count + sold_out,
-            "groups": told,
-            "groupCount": group_count,
-            "differences": page,
-            "next": next(count, offset),
-            "offset": offset,
-            "groupOffset": group_offset,
-            "nextGroup": next(group_count, group_offset),
-            "previousGroup": previous(group_offset),
-            "previous": previous(offset),
-        }),
-    }
-}
-
-/// A file of another marketplace has no locations, so its rows are held against the sum of the items
-/// of a product.
-pub fn combined(holdings: Vec<Holding>) -> Vec<Holding> {
-    let mut at: HashMap<String, usize> = HashMap::new();
-    let mut totals: Vec<Holding> = Vec::new();
-    for item in holdings {
-        let item = Holding {
-            location: String::new(),
-            ..item
-        };
-        match at.get(&item.target) {
-            Some(&at) => {
-                let available = totals[at].available + item.available;
-                totals[at] = Holding {
-                    available,
-                    is_combined: true,
-                    ..item
-                };
-            }
-            None => {
-                at.insert(item.target.clone(), totals.len());
-                totals.push(item);
-            }
-        }
-    }
-    totals
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Comparison {
+        differences: usize,
+        told: Value,
+    }
+
+    fn compared(
+        is_file: bool,
+        stock: &[Stock],
+        holdings: &[Holding],
+        [offset, group_offset]: [usize; 2],
+    ) -> Comparison {
+        let mut comparing = Comparing::new(is_file);
+        holdings.iter().for_each(|item| comparing.held(item));
+        stock.iter().for_each(|row| comparing.recorded(row));
+        let outcome = comparing.outcome(offset, group_offset);
+        let (rows, items) = outcome.named();
+        let rows = rows.into_iter().map(|at| (at, stock[at as usize].clone()));
+        let items = items.into_iter();
+        let items = items.map(|at| (at, holdings[at as usize].clone()));
+        Comparison {
+            differences: outcome.differences,
+            told: outcome.told(&rows.collect(), &items.collect()).unwrap(),
+        }
+    }
+
+    fn compare(stock: &[Stock], holdings: &[Holding], at: [usize; 2]) -> Comparison {
+        compared(false, stock, holdings, at)
+    }
 
     fn stock(sku: &str, location: &str, quantity: i64) -> Stock {
         Stock {
@@ -438,7 +630,7 @@ mod tests {
             held("inv_5", "Main", 0, &["card-4"]),
             held("inv_6", "Side", 7, &[]),
         ];
-        let Comparison { differences, told } = compare(&stock, &holdings, 0, 0);
+        let Comparison { differences, told } = compare(&stock, &holdings, [0, 0]);
         assert_eq!(differences, 6);
         assert_eq!(
             told["units"].to_string(),
@@ -489,7 +681,7 @@ mod tests {
         wanted.sku = "78".into();
         wanted.quantity = 1;
         wanted.price = None;
-        let Comparison { differences, told } = compare(&[row, wanted], &[], 0, 0);
+        let Comparison { differences, told } = compare(&[row, wanted], &[], [0, 0]);
         assert_eq!(differences, 2);
         assert_eq!(
             told["soldOutUnlinked"],
@@ -508,7 +700,7 @@ mod tests {
             .map(|n| stock(&format!("s{n}"), &format!("l{n}"), 1))
             .collect();
         let ends = |offset, group_offset| {
-            let told = compare(&stock, &[], offset, group_offset).told;
+            let told = compare(&stock, &[], [offset, group_offset]).told;
             let names = ["next", "previous", "nextGroup", "previousGroup"];
             let ends = names.map(|name| told[name].as_u64());
             let lengths =
@@ -530,18 +722,44 @@ mod tests {
     fn a_product_s_items_are_one_for_a_file_without_locations() {
         let mut second = held("inv_2", "Side", 3, &["78"]);
         second.target = "inv_1".into();
-        let other = held("inv_3", "Main", 1, &["79"]);
-        let held = combined(vec![held("inv_1", "Main", 4, &["78"]), other, second]);
-        assert_eq!(held.len(), 2);
+        second.title = Some("Kakuna".into());
+        let holdings = [
+            held("inv_1", "Main", 4, &["78"]),
+            held("inv_3", "Main", 1, &["79"]),
+            second,
+        ];
+        let rows = [stock("78", "", 7), stock("79", "", 1)];
+        let Comparison { differences, told } = compared(true, &rows, &holdings, [0, 0]);
         assert_eq!(
-            (
-                held[0].available,
-                held[0].is_combined,
-                held[0].location.as_str()
-            ),
-            (7, true, "")
+            (differences, &told["units"]["agreeingUnits"]),
+            (0, &json!(8))
         );
-        assert_eq!(card(Some(&held[0]), None)["item"], Value::Null);
-        assert_eq!(card(Some(&held[1]), None)["item"], "inv_3");
+
+        // Both are at no place, and only the one that is a single item is named by its id.
+        let Comparison { told, .. } = compared(true, &[], &holdings, [0, 0]);
+        let of = |at: usize| {
+            let one = &told["differences"][at];
+            ["item", "title", "available", "location"].map(|name| one[name].clone())
+        };
+        assert_eq!(of(0), [json!(null), json!("Kakuna"), json!(7), json!("")]);
+        assert_eq!(
+            of(1),
+            [json!("inv_3"), json!("Weedle"), json!(1), json!("")]
+        );
+        assert_eq!(told["groupCount"], 1);
+        assert_eq!(told["groups"][0]["location"], "");
+    }
+
+    #[test]
+    fn what_is_kept_does_not_grow_with_the_words() {
+        let mut comparing = Comparing::new(false);
+        let long = "x".repeat(80);
+        for n in 0..1000 {
+            let sku = format!("{long}{n}");
+            comparing.held(&held(&sku, &long, 1, &[&sku]));
+            comparing.recorded(&stock(&sku, &long, 1));
+        }
+        assert!(comparing.bytes() < 200 * 1000, "{}", comparing.bytes());
+        assert_eq!(comparing.stock(), (1000, 0));
     }
 }

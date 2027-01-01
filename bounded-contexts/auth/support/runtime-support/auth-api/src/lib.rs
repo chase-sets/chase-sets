@@ -18,6 +18,7 @@ mod companies;
 mod current;
 mod destinations;
 mod first_proof;
+pub mod for_checkout;
 mod guests;
 #[cfg(test)]
 mod incumbent_tests;

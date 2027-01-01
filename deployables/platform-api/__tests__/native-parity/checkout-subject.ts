@@ -24,6 +24,8 @@ export const checkout: Subject = {
     "channels",
   ],
   grants: {
+    // Whether offers can be made, which a confirmation asks Marketplace.
+    control: marketplace.grants.control!,
     checkout: [
       `SELECT ON checkout_sell_list_line_pages, checkout_sell_list_confirmation_pages,
         checkout_sell_payout_readiness_pages, checkout_ship_from_addresses`,
