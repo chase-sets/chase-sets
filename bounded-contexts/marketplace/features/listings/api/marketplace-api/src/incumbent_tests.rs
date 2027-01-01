@@ -326,7 +326,7 @@ fn the_typescript_is_the_one_this_follows() {
             AGENTS,
             "  const createListing: McpToolHandler",
             "  const readListingResource: McpResourceHandler",
-            0xe5d5_9d64_d4b2_6509,
+            0x6bf0_6a17_52c1_e377,
         ),
         (
             OFFER_AGENTS,

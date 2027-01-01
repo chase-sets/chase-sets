@@ -22,8 +22,6 @@ use http::HeaderMap;
 use serde_json::{Map, Value, json};
 
 const DRY: &str = "dryRun is not supported for marketplace listing MCP writes yet.";
-/// The argument that two of the tools take only beside the others.
-const CONFIRMED: &str = "confirmed";
 /// What may be asked for again is not asked for under the same key.
 pub const ASK_ANEW: &str = "Use a new idempotencyKey: this one repeats this answer.";
 /// `CommercialTermsDomainError`, where the fee is more than the price.
@@ -43,10 +41,6 @@ const LONGEST_ID: usize = 1024;
 impl Changes {
     pub(super) async fn of_a_listing(&self, call: &ToolCall) -> Result<Value, Stopped> {
         let tool = call.tool.name;
-        if [CREATE, REPRICE].contains(&tool) && call.arguments.contains_key(CONFIRMED) {
-            let words = format!("Unknown Marketplace listing argument '{CONFIRMED}'.");
-            return Err(Stopped::Told(words));
-        }
         if is_dry_run(call) {
             return Err(Stopped::told(DRY));
         }

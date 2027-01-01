@@ -399,6 +399,7 @@ key, and answers a tool only while its route is native.
 | `marketplace.publish-listing`                              | `/account/listings/{listingId}/publish`              |
 | `marketplace.unpublish-listing`                            | `/account/listings/{listingId}/pause`                |
 | `marketplace.submit-offer`, `marketplace.counter-offer`    | `/account/offers/submitted`                          |
+| `marketplace.update-offer-price`                           | `/account/offers/submitted/{offerId}/price`, a `PATCH` |
 | `marketplace.accept-offer`                                 | `/account/offers/matches/{offerId}/accept`           |
 | `marketplace.decline-offer`                                | `/account/offers/matches/{offerId}/decline`          |
 | `marketplace.start-unlisted-stock-review`                  | `/account/unlisted-stock`                            |
@@ -409,8 +410,7 @@ key, and answers a tool only while its route is native.
 1. A listing is changed under the `idempotencyKey` of its call, and an offer under its `attemptId`. Each says with
    `requestHash` what it asks for, as the page of a seller does. Once the host has forgotten a key, the name still
    changes nothing a second time.
-2. `marketplace.create-listing` and `marketplace.update-listing-price` take `confirmed` beside their arguments, and not
-   among them.
+2. `confirmed` says that somebody agreed, and is not kept with what was changed.
 3. The `feeQuoteFingerprint` of a listing's price or publication is taken and not looked at.
 4. A refusal that passes by itself says to use a new key: a seller who has all the orders they take, a listing whose
    units orders have taken, and one whose card is still loading.
@@ -419,8 +419,6 @@ key, and answers a tool only while its route is native.
 6. A change that cannot be stored, because it is too large or has the character NUL, is a failure. A history that cannot
    be read is told in one sentence, whatever is wrong with it.
 7. An id that is none is told before a hash that does not match.
-
-`marketplace.update-offer-price` is left to the TypeScript API.
 
 ## What Checkout asks
 

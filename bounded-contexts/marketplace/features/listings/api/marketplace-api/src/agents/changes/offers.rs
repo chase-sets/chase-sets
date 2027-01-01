@@ -1,7 +1,7 @@
-//! An offer that an agent makes, accepts or declines: `mcp.ts` of the offers.
+//! An offer that an agent makes, prices anew, accepts or declines: `mcp.ts` of the offers.
 
 use super::{
-    COUNTER, Changes, SUBMIT, TAKE, is_dry_run,
+    BID, COUNTER, Changes, SUBMIT, TAKE, is_dry_run,
     listings::{ASK_ANEW, BELOW_FEE},
     own, receipt, required, words,
 };
@@ -48,6 +48,23 @@ impl Changes {
                 told["counteredOfferId"] = countered.into();
             }
             return Ok(told);
+        }
+        if tool == BID {
+            let [name, hash] = [required(call, "attemptId")?, required(call, "requestHash")?];
+            let id = &call.id("offerId", "off")?;
+            let body = json!({
+                "attemptId": name,
+                "requestHash": hash,
+                "priceAmount": required(call, "priceAmount")?,
+                "priceCurrencyCode": required(call, "priceCurrencyCode")?,
+            });
+            let done = offer_changes::priced(&self.db, maker, id, body).await;
+            let done = done.map_err(refused)?;
+            return Ok(told(
+                &done.id,
+                done.version,
+                done.status.unwrap_or_default(),
+            ));
         }
         let caller = call.caller.as_ref();
         if !caller.is_some_and(|caller| caller.may(LISTINGS_VIEW)) {

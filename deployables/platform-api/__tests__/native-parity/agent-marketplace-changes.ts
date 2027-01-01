@@ -34,6 +34,7 @@ type Given = Row | ((side: Side) => Row);
 
 const submit = "marketplace.submit-offer";
 const counter = "marketplace.counter-offer";
+const bid = "marketplace.update-offer-price";
 const accept = "marketplace.accept-offer";
 const decline = "marketplace.decline-offer";
 const create = "marketplace.create-listing";
@@ -53,6 +54,7 @@ const activate = "marketplace.activate-listing-evidence-policy-draft";
 const sentences = {
   [submit]: "Submit Offer.",
   [counter]: "Counter Offer.",
+  [bid]: "Update Offer Price.",
   [accept]: "Accept Offer.",
   [decline]: "Decline Offer.",
   [create]: "Create Listing.",
@@ -71,10 +73,8 @@ const sentences = {
 type Change = keyof typeof sentences;
 const changes = Object.keys(sentences) as readonly Change[];
 const ofOperators: ReadonlySet<Change> = new Set([draft, rollBack, check, drop, activate]);
-const ofOffers: ReadonlySet<Change> = new Set([submit, counter, accept, decline]);
+const ofOffers: ReadonlySet<Change> = new Set([submit, counter, bid, accept, decline]);
 const ofUnlisted: ReadonlySet<Change> = new Set([start, setPrices, confirm]);
-/** These take their confirmation beside their arguments only. */
-const besides: ReadonlySet<Change> = new Set([create, reprice]);
 
 const seller = "stranger";
 const buyer = "owner";
@@ -126,6 +126,11 @@ const offerOf = (it: Row) => ({
 const requests: Readonly<Partial<Record<Change, (it: Row) => Row>>> = {
   [submit]: offerOf,
   [counter]: offerOf,
+  [bid]: (it) => ({
+    offerId: text(it.offerId),
+    priceAmount: text(it.priceAmount),
+    priceCurrencyCode: text(it.priceCurrencyCode),
+  }),
   [accept]: (it) => ({
     offerId: text(it.offerId),
     listingId: text(it.listingId),
@@ -173,6 +178,7 @@ const drafted = { policyName: "What agents ask for", rules: [rule("of-the-dear",
 const ofNothing: Readonly<Record<Change, Row>> = {
   [submit]: { ...wants, catalogItemId: card(9_999), productId: product(9_999) },
   [counter]: { ...wants, catalogItemId: card(9_999), productId: product(9_999), counteredOfferId: offer(9_999) },
+  [bid]: { offerId: offer(9_999), ...price },
   [accept]: { offerId: offer(9_999), listingId: listing(9_999), feeQuoteFingerprint: "quote-1" },
   [decline]: { offerId: offer(9_999), reason: "Too low." },
   [create]: { inventoryItemId: id("inv", 9_999), ...price },
@@ -198,15 +204,13 @@ function whole(tool: Change, name: string, accountId: string, given: Row): Row {
     idempotencyKey: isOffer ? `kept ${name}` : name,
     ...(isOffer ? { attemptId: name } : {}),
     ...(request === undefined ? {} : { requestHash: createHash("sha256").update(canonical(request)).digest("hex") }),
-    ...(besides.has(tool) ? {} : { confirmed: true }),
+    confirmed: true,
     confirmationText: sentences[tool] ?? given.impactAcknowledgmentHash,
     ...given,
   };
 }
-const send = (tool: Change, args: Row, headers: Headers): Ask => {
-  const confirmation = besides.has(tool) ? { confirmation: { confirmed: true, text: sentences[tool] } } : {};
-  return say("tools/call", { name: tool, arguments: args, ...confirmation }, headers);
-};
+const send = (tool: Change, args: Row, headers: Headers): Ask =>
+  say("tools/call", { name: tool, arguments: args }, headers);
 const accountOf = (name: CallerName) =>
   name === seller ? accounts.stranger : name === operator ? accounts.platform : accounts.owner;
 /** One change under a name of its own, whose arguments may be others on each side. */
@@ -216,7 +220,7 @@ function asks({ fixture }: Bench, tool: Change, given: Given, caller: CallerName
     send(tool, whole(tool, name, accountOf(caller), typeof given === "function" ? given(side) : given), headers);
 }
 const whoseIs = (tool: Change): CallerName =>
-  ofOperators.has(tool) ? operator : tool === submit || tool === counter ? buyer : seller;
+  ofOperators.has(tool) ? operator : [submit, counter, bid].some((one) => one === tool) ? buyer : seller;
 
 let asked = 0;
 /**
@@ -315,7 +319,7 @@ export async function misfits(bench: Bench) {
     for (const [name, given, isAsked] of [
       ["other words", { confirmationText: "Yes." }, true],
       ["no words", { confirmationText: " " }, true],
-      ["no yes", { confirmed: false }, !besides.has(tool)],
+      ["no yes", { confirmed: false }, true],
       ["another's account", { accountId: accounts.recovery }, isOfAccount],
       ["only a try", { dryRun: true }, isOfAccount && !ofUnlisted.has(tool)],
       ["what is not there", {}, tool !== start],
@@ -324,10 +328,18 @@ export async function misfits(bench: Bench) {
       if (isAsked) await change(bench, `${tool} with ${name}`, tool, { ...ofNothing[tool], ...given }, wanted);
     }
   }
-  for (const tool of besides) {
-    const its = `${tool} with its yes among the others`;
-    const words = "Unknown Marketplace listing argument 'confirmed'.";
-    await change(bench, its, tool, { ...ofNothing[tool], confirmed: true }, words);
+  for (const tool of [bid, create, reprice] as const) {
+    const its = `${tool} with its yes beside the others`;
+    const { confirmed, ...rest } = whole(tool, attempt(), accountOf(whoseIs(tool)), ofNothing[tool]);
+    const params = { name: tool, arguments: rest, confirmation: { confirmed, text: sentences[tool] } };
+    const answers = await same(
+      bench.compare,
+      its,
+      200,
+      say("tools/call", params, bench.fixture.callers[whoseIs(tool)].headers),
+    );
+    const words = wrong(answers);
+    bench.compare.note(its, words === null || words.startsWith(internal) ? `says ${words}` : null);
   }
   await kept(bench, "misfits", 300, 15);
 }
@@ -507,12 +519,35 @@ export async function offers(bench: Bench) {
       ["nothing chosen", { catalogItemId: card(offerable.chosen), productId: product(offerable.chosen) }, null],
     ] as const)
       await change(bench, `${tool} with ${name}`, tool, { ...whole, ...given }, words);
+  const costs = (priceAmount: string, more: Row = {}) => ({
+    ...{ offerId: mine, priceAmount, priceCurrencyCode: "USD" },
+    ...more,
+  });
+  const its = (version: number) => ({ id: mine, version, status: "submitted" });
+  await change(bench, "an offer that costs more", bid, costs(" 11.5 ", { offerId: ` ${mine} ` }), its(2), 2);
+  await change(bench, "an offer that costs what it did", bid, costs("11.50"), its(2), 1);
+  for (const [name, given, words] of [
+    ["an odd offer", { offerId: "one" }, "offerId must start with off_."],
+    ["an id with a space", { offerId: "off_a b" }, null],
+    ["an offer nobody made", { offerId: offer(9_998) }, null],
+    ["no name", { attemptId: "" }, "attemptId is required."],
+    ["an odd name", { attemptId: "short" }, null],
+    ["no hash", { requestHash: "" }, "requestHash is required."],
+    ["another hash", { requestHash: "0".repeat(64) }, null],
+    ["no price", { priceAmount: " " }, "priceAmount is required."],
+    ["a price of nothing", { priceAmount: "0" }, null],
+    ["a price that is none", { priceAmount: "ten" }, null],
+    ["no currency", { priceCurrencyCode: "" }, "priceCurrencyCode is required."],
+    ["an odd currency", { priceCurrencyCode: "dollars" }, null],
+  ] as const)
+    await change(bench, `a new price with ${name}`, bid, costs("12", given), words);
   // Which offer is answered is looked at before anything else.
   const odd = { ...back, counteredOfferId: "one", dryRun: true };
   await change(bench, "an answer to an odd one", counter, odd, "counteredOfferId must start with off_.");
   await kept(bench, "offers", 60, 30);
   await forgotten(bench, "one more offer", submit, [wants, { ...wants, priceAmount: "11" }], made, 2);
-  await sameKept(bench, "what was kept of a forgotten offer", 6);
+  await forgotten(bench, "one more price", bid, [costs("13"), costs("14")], its(3), 2);
+  await sameKept(bench, "what was kept of a forgotten offer", 12);
   await caughtUp(bench);
 }
 
@@ -790,6 +825,7 @@ export async function settings(bench: Bench) {
       ["without Marketplace", { PLATFORM_API_NATIVE_CONTEXTS: "agent-tools" }, changes],
       ["with every change left", { PLATFORM_API_NATIVE_EXCEPT: "marketplace:writes" }, changes],
       ["with what is offered left", { PLATFORM_API_NATIVE_EXCEPT: offered }, [submit, counter]],
+      ["with what an offer costs left", { PLATFORM_API_NATIVE_EXCEPT: `PATCH ${offered.slice(5)}/{id}/price` }, [bid]],
       ["with new listings left", { PLATFORM_API_NATIVE_EXCEPT: "POST /api/marketplace/account/listings" }, [create]],
     ],
   );

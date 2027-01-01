@@ -11,8 +11,9 @@ use crate::{
     changes::{Maker, TOO_LARGE, UNREADABLE},
     previews::Terms,
     routes::{
-        ACCEPT, DECLINE, DRAFTS, LISTINGS, PAUSE_LISTING, PRICE, PUBLISH, PUT_IN_FORCE, REJECT,
-        ROLLBACK, SUBMITTED, UNLISTED, UNLISTED_CONFIRM, UNLISTED_PRICES, VALIDATE,
+        ACCEPT, DECLINE, DRAFTS, LISTINGS, OFFER_PRICE, PAUSE_LISTING, PRICE, PUBLISH,
+        PUT_IN_FORCE, REJECT, ROLLBACK, SUBMITTED, UNLISTED, UNLISTED_CONFIRM, UNLISTED_PRICES,
+        VALIDATE,
     },
     unlisted_changes::{self, Step},
 };
@@ -28,6 +29,7 @@ use std::sync::Arc;
 
 const SUBMIT: &str = "marketplace.submit-offer";
 const COUNTER: &str = "marketplace.counter-offer";
+const BID: &str = "marketplace.update-offer-price";
 const TAKE: &str = "marketplace.accept-offer";
 const TURN_DOWN: &str = "marketplace.decline-offer";
 const CREATE: &str = "marketplace.create-listing";
@@ -56,6 +58,10 @@ pub static TOOLS: Tools = Tools {
     tools: &[
         tool(SUBMIT, SUBMITTED),
         tool(COUNTER, SUBMITTED),
+        Tool {
+            same_as: (Method::PATCH, OFFER_PRICE),
+            ..tool(BID, OFFER_PRICE)
+        },
         tool(TAKE, ACCEPT),
         tool(TURN_DOWN, DECLINE),
         tool(CREATE, LISTINGS),
@@ -103,7 +109,7 @@ impl Runs for Changes {
 impl Changes {
     async fn make(&self, call: &ToolCall) -> Result<Value, Stopped> {
         match call.tool.name {
-            SUBMIT | COUNTER | TAKE | TURN_DOWN => self.of_an_offer(call).await,
+            SUBMIT | COUNTER | BID | TAKE | TURN_DOWN => self.of_an_offer(call).await,
             CREATE | REPRICE | PUT_ON_SALE | TAKE_OFF_SALE => self.of_a_listing(call).await,
             START | SET_PRICES | CONFIRM => self.of_unlisted_stock(call).await,
             DRAFT | ROLL_BACK | CHECK | DROP | ACTIVATE => evidence::change(&self.db, call).await,
