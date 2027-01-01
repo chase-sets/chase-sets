@@ -15,6 +15,7 @@ import { stockEvents } from "./inventory-receipts";
 import { cutOff } from "./inventory-returns";
 import { contextOf, decide, event, holdId, stock, stockUp } from "./inventory-stock";
 import { item } from "./inventory-words";
+import { slowly } from "./slow-commits";
 
 const reservations = "/checkout-reservations";
 const claimed = "inventory.item.stock-authority-claimed";
@@ -754,6 +755,15 @@ export async function heldUp(bench: Bench) {
     stockEvents(n),
     event("inventory.item.adjusted", { itemId: item(n), quantityDelta: 1, reason: "Counted" }),
   );
+  // A COMMIT that gets no answer in time: the stock is kept, so nobody is told that it was refused.
+  const unanswered = reserve(bench, await wished(bench, wants(n, 1)));
+  await slowly(bench, "inventory", placed, async () => {
+    await told(bench, "a checkout without an answer", 500, unanswered, "internal_error");
+  });
+  await align(bench, "inventory");
+  const stored = await count(bench);
+  await keep(bench, "a checkout without an answer, again", unanswered);
+  compare.note("a checkout without an answer, again", (await count(bench)) === stored ? null : "was kept twice");
   const [longer, gone] = [await before(), await before()];
   await overtaken(
     "more time that somebody else asks for first",

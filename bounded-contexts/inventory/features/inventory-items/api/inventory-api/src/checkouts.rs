@@ -284,11 +284,11 @@ pub async fn reserve(dbs: [&Pool; 2], checkout: &Pool, call: Call) -> Result<Ans
     }
 }
 
-/// Only what Inventory itself refuses is told as refused. Where another change was first or took too long, the stock
-/// may be kept all the same.
+/// Only what Inventory itself refuses is told as refused. Where another change was first, took too long or
+/// got no answer to its COMMIT, the stock may be kept all the same.
 fn unkept(stop: Stop) -> Result<Answer, Failed> {
     match stop {
-        Stop::Overtaken(why) => Err(Failed(why.into())),
+        Stop::Overtaken(why) | Stop::Unconfirmed(why) => Err(Failed(why.into())),
         stop => declined(stop, "validation_failed", NOT_KEPT_TEXT),
     }
 }
@@ -777,6 +777,7 @@ mod tests {
         for why in [mutations::OVERTAKEN, mutations::TIMED_OUT] {
             assert!(unkept(Stop::Overtaken(why.into())).is_err());
         }
+        assert!(unkept(Stop::Unconfirmed(mutations::TIMED_OUT.into())).is_err());
         assert_eq!(
             missing(NOT_FOUND).body,
             json!({ "error": { "code": NOT_FOUND } })
