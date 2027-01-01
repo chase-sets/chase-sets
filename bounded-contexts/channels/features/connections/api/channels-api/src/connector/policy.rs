@@ -4,9 +4,7 @@
 //! It reads only. Nothing is taken, kept for longer or reported here.
 
 use super::{
-    Connector, Identity, Refusal, Told, basis, done, finish, grants,
-    pairings::Held,
-    said::plain,
+    Connector, Identity, Refusal, Told, basis, done, finish, grants, pairings::Held, said::plain,
 };
 use crate::{
     Row,
