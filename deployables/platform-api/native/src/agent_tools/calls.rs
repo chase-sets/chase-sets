@@ -34,10 +34,18 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_catalog_api::agents::many::TOOLS,
     &chase_sets_catalog_api::agents::upkeep::TOOLS,
+    &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::SESSION_TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
+    &chase_sets_fulfillment_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
     &chase_sets_identity_api::agents::changes::TOOLS,
+    &chase_sets_inventory_api::agents::TOOLS,
+    &chase_sets_marketplace_api::agents::TOOLS,
+    &chase_sets_ordering_api::agent_reads::TOOLS,
+    &chase_sets_platform_control_api::agents::TOOLS,
+    &chase_sets_platform_operations_api::agents::TOOLS,
+    &chase_sets_pricing_api::agents::TOOLS,
 ];
 
 /// What is said of arguments that do not fit, before each thing that does not.
@@ -86,7 +94,8 @@ impl Here {
     }
 
     fn answers(&self, tool: &Tool) -> bool {
-        self.routes.contains(&tool.same_as)
+        let mut reads = tool.reads_too.iter().map(|path| (Method::GET, *path));
+        self.routes.contains(&tool.same_as) && reads.all(|route| self.routes.contains(&route))
     }
 }
 
@@ -651,7 +660,7 @@ mod tests {
         super::catalog::{Boundary, Catalog},
         *,
     };
-    use chase_sets_api_mounts::{Access, Acting, Context, Limits, Rule};
+    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits, Rule};
     use std::time::Duration;
 
     #[tokio::test]
@@ -875,29 +884,42 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 10] = [
+        const COMPARED: [&str; 18] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
-            include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
-            include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
+            include_str!("../../../__tests__/native-parity/agent-channels.ts"),
             include_str!("../../../__tests__/native-parity/agent-checkout-sessions.ts"),
-            include_str!("../../../__tests__/native-parity/agent-identity.ts"),
+            include_str!("../../../__tests__/native-parity/agent-economics.ts"),
+            include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-identity.ts"),
+            include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
+            include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
+            include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+            include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
-        const ASKS: [&str; 6] = [
+        const ASKS: [&str; 8] = [
             "catalog.preview-bulk-blueprint-lifecycle",
             "catalog.preview-bulk-catalog-item-edit",
             "catalog.preview-bulk-catalog-item-lifecycle",
             "catalog.preview-bulk-category-lifecycle",
             "catalog.preview-bulk-publish-catalog-items",
             "catalog.preview-product-measure-profile",
+            "inventory.preview-stock-cost",
+            "ordering.preview-postage-policy",
         ];
-        let no_pages = std::path::Path::new("nowhere");
-        let catalog = Catalog::new(no_pages, Some(&|_| true));
+        /// What asks for all that it tells of, as its catalog says, and not for the permission of its route's
+        /// context, which no agent can be granted.
+        const ASKS_OTHERWISE: [&str; 1] = ["channels.get-sale-earnings"];
+        let nowhere = std::path::Path::new("nowhere");
+        let catalog = Catalog::new(nowhere, Some(&|_| true));
         let mut names = Vec::new();
         for of in OFFERED {
             let mut contexts = crate::CONTEXTS.iter();
@@ -927,8 +949,12 @@ mod tests {
                     Access::AnyOf(these) => asks_one_of(these),
                     Access::AllOf(these) => these.iter().all(|it| asks_one_of(&[it])),
                 };
-                let is_right = is_as_strict(rule);
-                assert!(is_right, "{} asks for less than its route", tool.name);
+                assert_ne!(
+                    is_as_strict(rule),
+                    ASKS_OTHERWISE.contains(&tool.name),
+                    "{} asks for less than its route, or for no less",
+                    tool.name
+                );
                 let makes_too = runs.makes_too(tool);
                 for (method, path) in
                     makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
@@ -939,6 +965,17 @@ mod tests {
                     assert!(!asked.is_read, "{} changes something", tool.name);
                     assert!(
                         is_as_strict(made),
+                        "{} asks for less than {path}",
+                        tool.name
+                    );
+                }
+                for path in tool.reads_too {
+                    let mut rules = context.mount.rules.iter();
+                    let read = rules.find(|it| it.method == Method::GET && it.path == *path);
+                    let read = read.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!answers.stores(read), "{path} stores");
+                    assert!(
+                        is_as_strict(read),
                         "{} asks for less than {path}",
                         tool.name
                     );

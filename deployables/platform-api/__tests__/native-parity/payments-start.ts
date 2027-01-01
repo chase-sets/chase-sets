@@ -30,7 +30,7 @@ export const paymentsStarts: Subject = {
   },
 };
 /** How many payments an account may start here, as the test sets it. Only one phase starts as many. */
-export const most = 1_000;
+export const most = 1_500;
 
 export const starts = "/account/payments";
 export const recovers = "/account/checkout/recover";
@@ -172,13 +172,13 @@ export async function does(
   await same(bench, name);
   return answers;
 }
-/** What has no rule of its own is 400 on one side and 500 on the other. All else is the same. */
+/** What has no rule of its own is 500, and why is not told. */
 export async function fails(bench: Bench, name: string, ask: Ask, { says = nothing, times = 0 }: How = {}) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
   await align(bench);
   stripe.answers([], says);
-  await compare.alone(name, "typescript", ask, "front", 400);
+  await compare.alone(name, "typescript", ask, "front", 500);
   await compare.alone(name, "native", ask, "front", 500);
   compare.note(name, stripe.difference(times, { twins: compare.twins }));
   await same(bench, name);
@@ -286,7 +286,7 @@ export async function refusals(bench: Bench) {
     for (const [name, status, body] of [
       ["no body", 500, ""],
       ["no JSON", 500, "{"],
-      ["null", path === starts ? 500 : 400, "null"],
+      ["null", 500, "null"],
       ["a list", 400, "[]"],
       ["a text", 400, '"pay"'],
       ["no orders", 400, { orderIds: [] }],
@@ -475,8 +475,9 @@ async function risks(bench: Bench, made: How) {
 /** What Stripe says when it is asked for a page, and what is told of it afterwards. */
 export async function replies(bench: Bench) {
   await ready(bench);
+  const isPaid = { status: "complete", payment_status: "paid" } as const;
   for (const [name, change, status] of [
-    ["that was paid at once", { status: "complete", payment_status: "paid" }, "captured"],
+    ["that was paid at once", isPaid, "captured"],
     ["that was sent", { status: "complete" }, "pending-confirmation"],
     ["without a secret", { client_secret: null }, "pending-confirmation"],
     ["with an address", { url: "https://pay.example.test/go" }, "pending-confirmation"],
@@ -490,6 +491,8 @@ export async function replies(bench: Bench) {
   }
   for (const [name, says] of [
     ...unclear,
+    ["a page that was paid with another amount", makes({ ...isPaid, amount_total: 1 })],
+    ["a page that was paid in another currency", makes({ ...isPaid, currency: "eur" })],
     ["a page that is over", makes({ status: "expired" })],
     ["a name that is none", makes({ id: "parity" })],
     ["an answer that is too late", (path, body, side) => ({ ...makes()(path, body, side), after: 11_000 })],

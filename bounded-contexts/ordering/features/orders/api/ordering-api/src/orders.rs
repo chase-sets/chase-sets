@@ -451,11 +451,27 @@ pub async fn single(
     caller: &Caller,
     id: &str,
 ) -> Result<Answer, Failed> {
-    let Some((mut order, lines)) = with_lines(db, side, id, &caller.account_id).await? else {
+    let Some(mut order) = whole(db, photos, side, &caller.account_id, id).await? else {
         return Ok(not_found(match side {
             Side::Buyer => PURCHASE_NOT_FOUND,
             Side::Seller => SALE_NOT_FOUND,
         }));
+    };
+    let review = review::outcome(db, id, caller).await;
+    order.insert("reviewOutcome".into(), review);
+    Ok(Answer::ok(Value::Object(order)))
+}
+
+/// Everything about an order that this side is told, but for what may be said of the other.
+pub(crate) async fn whole(
+    db: &Pool,
+    photos: Option<&Base>,
+    side: Side,
+    account: &str,
+    id: &str,
+) -> Result<Option<Row>, Failed> {
+    let Some((mut order, lines)) = with_lines(db, side, id, account).await? else {
+        return Ok(None);
     };
     let of = [Bind::Text(id)];
     let lines = lines.into_iter().map(|row| line(photos, row));
@@ -473,8 +489,7 @@ pub async fn single(
         let delivery = all(db, DELIVERY, &of).await?.into_iter().next();
         add("delivery_summary", delivery.ok_or_else(unread)?.into());
     }
-    add("reviewOutcome", review::outcome(db, id, caller).await);
-    Ok(Answer::ok(Value::Object(order)))
+    Ok(Some(order))
 }
 
 /// `mapOrderLine`

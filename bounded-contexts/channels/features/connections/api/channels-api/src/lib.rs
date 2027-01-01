@@ -1,6 +1,7 @@
 //! A seller's sales channels, for the platform API's native host. README.md lists the routes, those left to the
 //! TypeScript, and the database access they need.
 
+pub mod agents;
 mod answers;
 mod attention;
 mod closing;

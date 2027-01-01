@@ -57,6 +57,7 @@ const fn tool(name: &'static str, method: Method, path: &'static str) -> Tool {
         name,
         same_as: (method, path),
         answers_once: false,
+        reads_too: &[],
     }
 }
 
