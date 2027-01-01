@@ -535,7 +535,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     [
       [
         "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts#launch-schedule",
-        /marketplaceSalesFeePercentageBps: 500,/,
+        /marketplaceSalesFeePercentageBps: 299,/,
         /marketplaceSalesFeeFixedAmount: "0.00",/,
         /marketplaceSalesFeeCapAmount: "25.00",/,
       ],
@@ -551,7 +551,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
       ],
       [
         "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#schedule-values",
-        /marketplaceSalesFeePercentageBps: 500,/,
+        /marketplaceSalesFeePercentageBps: 299,/,
         /marketplaceSalesFeeFixedAmount: "0.00",/,
         /marketplaceSalesFeeCapAmount: "25.00",/,
       ],
@@ -559,7 +559,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#published-rate",
         /publishes only reviewed field-level permissions/,
         /createPublicPolicyValuesRuntime/,
-        /"marketplace-sales-fee.standard.bps"\]\.value\)\.toBe\(500\)/,
+        /"marketplace-sales-fee.standard.bps"\]\.value\)\.toBe\(299\)/,
       ],
     ],
   ],
@@ -668,7 +668,7 @@ describe("founders clause-level source authority", () => {
   it("rejects each changed canonical schedule value without copying those values into public text", () => {
     const path = "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts";
     for (const [before, after] of [
-      ["PercentageBps: 500", "PercentageBps: 501"],
+      ["PercentageBps: 299", "PercentageBps: 300"],
       ['FixedAmount: "0.00"', 'FixedAmount: "0.01"'],
       ['CapAmount: "25.00"', 'CapAmount: "26.00"'],
     ]) {
