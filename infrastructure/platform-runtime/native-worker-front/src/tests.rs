@@ -386,18 +386,25 @@ fn the_statements_are_those_of_the_typescript_worker() {
 
 #[test]
 fn each_kind_of_long_job_is_counted_in_its_own_table() {
-    macro_rules! context {
-        ($path:literal) => {
-            include_str!(concat!("../../../../bounded-contexts/", $path))
-        };
-    }
     let texts = [
-        context!("catalog/features/source-observations/api/runtime.ts"),
-        context!("catalog/features/source-observations/api/runtime.ts"),
-        context!("catalog/support/authoring-support/bulk-authoring-jobs.ts"),
-        context!("inventory/features/import-batches/api/runtime.ts"),
-        context!("pricing/features/recommendations/api/runtime.ts"),
-        context!("settlement/features/payouts/api/payout-reconciliation-jobs.ts"),
+        include_str!(
+            "../../../../bounded-contexts/catalog/features/source-observations/api/runtime.ts"
+        ),
+        include_str!(
+            "../../../../bounded-contexts/catalog/features/source-observations/api/runtime.ts"
+        ),
+        include_str!(
+            "../../../../bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs.ts"
+        ),
+        include_str!(
+            "../../../../bounded-contexts/inventory/features/import-batches/api/runtime.ts"
+        ),
+        include_str!(
+            "../../../../bounded-contexts/pricing/features/recommendations/api/runtime.ts"
+        ),
+        include_str!(
+            "../../../../bounded-contexts/settlement/features/payouts/api/payout-reconciliation-jobs.ts"
+        ),
     ];
     let quoted = |text: &str| format!("\"{text}\"");
     for (workflow, text) in postgres::WORKFLOWS.iter().zip(texts) {

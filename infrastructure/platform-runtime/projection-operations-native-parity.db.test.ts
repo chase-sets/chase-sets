@@ -5,7 +5,7 @@ import {
 import { createPgClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { expect, it } from "vitest";
 import { createPostgresPlatformControlPlane, platformControlPlaneSchemaSql } from "./control-plane";
-import { createSchemaRoles, parityFixture, schemaPool, withNativeProgram } from "./native-program-parity.test-support";
+import { createSchemaRoles, parityFixture, schemaPool, withNativeProgram } from "./test-support/native-program-parity";
 
 /** Each role has the schema of its name: one for either runtime, and one that both work in. */
 const roles = ["operations_incumbent", "operations_native", "operations_shared"] as const;

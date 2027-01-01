@@ -3,7 +3,7 @@
 //! themselves: the same variables, defaults and refusals, but for the differences in the README. A
 //! worker that runs without Node reads them here, so one deployment can start either.
 //!
-//! What only the Node process needs is not read. `cases.json` names it, and why.
+//! What only the Node process needs is not read. `tests/cases.json` names it, and why.
 
 mod accounts;
 mod contexts;
