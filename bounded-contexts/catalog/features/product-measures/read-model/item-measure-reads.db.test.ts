@@ -460,7 +460,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     const snapshots = new Map(byId.map((item) => [item.catalogItemId, item.productMeasureSnapshots]));
     expect(snapshots.get("ci_card")?.map(({ productId }) => productId)).toEqual(card.map(idOf).sort());
     expect(snapshots.get("ci_twice")).toEqual([twice[2], twice[1]]);
-    expect(snapshots.get("ci_kept")).toEqual([7, kept[0]]);
+    expect(snapshots.get("ci_kept")).toEqual([kept[0]]);
   });
 
   it("finds an item's row by its key, whatever the number of items", async () => {
