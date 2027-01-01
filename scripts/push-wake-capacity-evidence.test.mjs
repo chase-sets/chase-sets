@@ -98,7 +98,7 @@ describe("push wake capacity evidence", () => {
       headroom: 292,
       upgradeTriggerHeadroom: 213,
       allowance: null,
-      additionalDirectListenerContextsBeforeUpgradeTrigger: 100,
+      additionalDirectListenerContextsBeforeUpgradeTrigger: 99,
     });
     expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(14);
     expect(evidence.environments.doksStaging).toMatchObject({
@@ -125,7 +125,7 @@ describe("push wake capacity evidence", () => {
         limit: 394,
         headroom: 292,
         allowance: null,
-        additionalDirectListenerContextsBeforeUpgradeTrigger: 100,
+        additionalDirectListenerContextsBeforeUpgradeTrigger: 99,
       },
     });
     // #4655 converged production query traffic onto managed transaction pools:
@@ -153,7 +153,7 @@ describe("push wake capacity evidence", () => {
         headroom: 25,
         upgradeTriggerHeadroom: 6,
         allowance: null,
-        additionalDirectListenerContextsAtCurrentTier: 6,
+        additionalDirectListenerContextsAtCurrentTier: 5,
         additionalDirectListenerContextsBeforeUpgradeTrigger: 0,
       },
     });
