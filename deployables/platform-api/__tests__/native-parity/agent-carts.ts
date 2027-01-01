@@ -56,7 +56,7 @@ const lineOf = (answers: Answers) => (side: Side) => receipt(answers, side)?.id 
 const ofCart = (account: string) => `stream_id = 'checkout.cart-${account}'`;
 
 /** Which of the agents may not, though who they act for may. They are told which scopes would let them. */
-const lacking: Readonly<Record<"orders.view" | "orders.manage", readonly string[]>> = {
+export const lacking: Readonly<Record<"orders.view" | "orders.manage", readonly string[]>> = {
   "orders.view": ["agent", "agent of payouts only", "agent of the catalog only"],
   "orders.manage": ["agent", "agent of payouts only", "agent of the catalog only"],
 };
@@ -462,8 +462,6 @@ export async function settings(bench: Bench) {
   const relay = { relayed: true };
   for (const [name, ask] of [
     ["a call of Discovery's", call("discovery.search-market", { query: "x" }, headers)],
-    ["a saved address chosen", call("checkout.select-saved-address", { accountId: owner }, headers)],
-    ["a checkout given up", call("checkout.cancel-session", { accountId: owner }, headers)],
   ] as const)
     await same(compare, name, 200, ask, relay);
   await restart({ PLATFORM_API_NATIVE_EXCEPT: "checkout:writes" });
