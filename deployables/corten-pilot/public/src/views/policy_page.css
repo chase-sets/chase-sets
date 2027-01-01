@@ -126,7 +126,8 @@
   max-width: 48rem;
   border-collapse: collapse;
   line-height: 1.6;
-  overflow-wrap: anywhere;
+  /* Not `anywhere`, which lets a narrow column shrink until it breaks ordinary words. */
+  overflow-wrap: break-word;
 }
 .table th,
 .table td {

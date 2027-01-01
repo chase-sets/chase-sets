@@ -113,6 +113,35 @@ test.describe("public-presence/public-web privacy policy route", () => {
     expect(bodyText).not.toContain("Effective date:");
   });
 
+  test("keeps the words in its tables whole at every width @public-web-public-presence", async ({ page }) => {
+    for (const width of [320, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/privacy", { waitUntil: "domcontentloaded" });
+      await expect(page.locator("table").first()).toBeVisible();
+      const { words, broken, overflow } = await page.evaluate(() => {
+        const broken: string[] = [];
+        let words = 0;
+        for (const cell of document.querySelectorAll("tbody th, tbody td")) {
+          const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            for (const match of (node.textContent ?? "").matchAll(/[A-Za-z]+/g)) {
+              const range = document.createRange();
+              range.setStart(node, match.index);
+              range.setEnd(node, match.index + match[0].length);
+              words += 1;
+              if (new Set([...range.getClientRects()].map(({ top }) => top)).size > 1) broken.push(match[0]);
+            }
+          }
+        }
+        return { words, broken, overflow: document.documentElement.scrollWidth - window.innerWidth };
+      });
+      expect(words).toBeGreaterThan(100);
+      expect(broken, `${width} px`).toEqual([]);
+      expect(overflow, `${width} px`).toBeLessThanOrEqual(0);
+    }
+  });
+
   test("links every section from the on-page table of contents @public-web-public-presence", async ({ page }) => {
     await page.goto("/privacy", { waitUntil: "domcontentloaded" });
     const tableOfContents = page.locator('nav[aria-label="Document sections"]');
