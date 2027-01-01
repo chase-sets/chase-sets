@@ -36,7 +36,7 @@ const CHECKPOINT: &str = "/api/platform/projections/refresh-checkpoint";
 const WAKES: &str = "/api/platform/projections/wake-status";
 const SOLD: &str = "/api/platform/insights/ops/summary";
 const SOLD_BY_DAY: &str = "/api/platform/insights/ops/series";
-const OFFER: &str = "/api/platform/insights/offer-economics/summary";
+pub(crate) const OFFER: &str = "/api/platform/insights/offer-economics/summary";
 const REFERENCE: &str = "/api/platform/support-reference-lookup/{reference}";
 const ATTENTION: &str = "/api/platform/operations-attention";
 

@@ -17,7 +17,7 @@ export const realtime: Subject = {
     marketplace: [patches],
     "platform-operations": [patches],
     pricing: [patches],
-    // The native host asks for their addresses on Pricing's and Marketplace's account.
+    // The native host asks for their addresses on the account of Marketplace and Pricing.
     "commercial-terms": [],
     inventory: [],
     ordering: [],

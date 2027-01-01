@@ -55,6 +55,22 @@ fn the_typescript_is_the_one_this_follows() {
             0xcf4e_f1c5_b53f_e89b,
         ),
         (
+            part(HTTP, "function forwardedValues(", "\n}\n"),
+            0xe5d0_3d3f_7017_aec0,
+        ),
+        (
+            part(HTTP, "function trustedForwardedClientAddress(", "\n}\n"),
+            0x5c45_9c42_1ff1_1516,
+        ),
+        (
+            part(HTTP, "function isPrivateNetworkAddress(", "\n}\n"),
+            0xbfbb_07b3_afbd_48d5,
+        ),
+        (
+            part(HTTP, "export function resolveClientAddress(", "\n}\n"),
+            0x85e2_15dc_1b39_df04,
+        ),
+        (
             part(
                 JOB_EVENTS,
                 "const DEFAULT_POLL_INTERVAL_MS =",
@@ -103,6 +119,20 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x717d_c838_f922_b84c,
+        ),
+        // `Commits::told`
+        (
+            part(
+                RESPONSES,
+                "export function createPostWriteTokenPayloadFromSources(",
+                "\n}\n",
+            ),
+            0x3eaa_14cb_ded6_0217,
+        ),
+        // Where a context asks another for its caller, from `nearest_address`.
+        (
+            part(HTTP, "export function createForwardedAuthHeaders(", "\n}\n"),
+            0xf498_552c_58ae_7513,
         ),
         // `product_selection`
         (

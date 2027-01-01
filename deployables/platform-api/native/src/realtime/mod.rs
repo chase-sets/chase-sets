@@ -4,7 +4,6 @@
 //! It belongs to no context. It reads the patches five of them keep, where this host has their databases,
 //! and leaves a page that needs another to the TypeScript API.
 
-pub mod address;
 mod cursor;
 #[cfg(test)]
 mod incumbent_tests;
@@ -14,7 +13,7 @@ mod topics;
 
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Feed, Hosted, Mount, Next, Refusals,
-    Rule, Setting, Waits,
+    Rule, Setting, TRUSTED, Waits, nearest_address,
 };
 use corten::http::{Method, StatusCode};
 use futures_util::future::join_all;
@@ -29,7 +28,6 @@ pub const ACCOUNT: &str = "/api/realtime/account/events";
 pub const PUBLIC: &str = "/api/realtime/public/events";
 /// For whoever runs the platform, from inside the cluster: the ingress lets nobody through to it.
 pub const STATUS: &str = "/internal/realtime/status";
-const TRUSTED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
 const fn rule(path: &'static str, access: Access) -> Rule {
     Rule {
@@ -137,7 +135,7 @@ impl Realtime {
         let key = match caller.filter(|caller| !caller.account_id.is_empty()) {
             Some(caller) => format!("account:{}", caller.account_id),
             None => {
-                let address = address::of(&call, self.is_trusted);
+                let address = nearest_address(&call, self.is_trusted);
                 format!("anonymous:{}", address.as_deref().unwrap_or("unknown"))
             }
         };

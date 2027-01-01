@@ -353,8 +353,8 @@ export async function settings(bench: Bench) {
   const relay = { relayed: true };
   const its = { accountId: accounts.owner };
   for (const [name, ask] of [
-    ["a change", call("identity.update-user-profile", { userId: id("usr", 1) }, headers)],
-    ["a change of an account", call("identity.close-account", its, headers)],
+    ["an invitation that is sent", call("identity.create-and-send-invitation", its, headers)],
+    ["an invitation sent again", call("identity.resend-and-send-invitation", its, headers)],
     ["a tool of another context", call("checkout.get-cart", its, headers)],
   ] as const)
     await alike(bench, name, 200, ask, relay);

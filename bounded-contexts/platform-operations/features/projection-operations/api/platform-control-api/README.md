@@ -36,6 +36,14 @@ do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-referen
 | `GET /support-reference-lookup/{reference}` | `support.platform.manage` | What an order, shipment, payout, support, adjustment or checkout reference is of, or 404 |
 | `GET /operations-attention` | signed in | What waits for an operator, the most pressing first, of the sources the caller may see |
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers operators' agents `platform-operations.get-offer-economics-summary` and the address
+`chase-sets://platform-operations/offer-economics/summary` with what `GET /api/platform/insights/offer-economics/summary`
+finds. The address is told for the last 60 days. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and answers them
+only while that route is native.
+
 ## What to know
 
 1. **Asked twice, done once.** A rebuild or a retry that is still `queued` or `running` is answered again
