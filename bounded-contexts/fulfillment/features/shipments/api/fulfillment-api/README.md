@@ -729,12 +729,13 @@ Of the others:
 24. A page of a label's PDF whose sides do not begin at 0 is drawn from where they begin. A PNG that can go on
    the sheet as it is packed does, where the TypeScript writes three colors of eight bits for each of its points. What
    is printed is the same.
-25. A form with a picture that is larger than 11 MiB, that does not say how long it is, or that has more than 1 MiB
-   beside its picture is left to the TypeScript API. So is a picture the program has not drawn within 40 seconds. Nothing was kept by then.
-26. A form without a facility or without a file, or that cannot be read, is 400 `validation_failed`. Of a file, a type other than
-   JPEG, PNG or WebP is 400 `invalid-content-type`, none or more than 10 MiB 400 `too-large`, and one that is no such picture, or
-   is several, 400 `invalid-content`. When eleven others are being drawn or wait for it, it is 503
-   `storage-unavailable`. A bucket that fails is 500.
+25. A form with a picture that is larger than 11 MiB, that does not say how long it is, or that has more than 1
+    MiB beside its picture is left to the TypeScript API. So is a picture the program has not drawn within 40
+    seconds. Nothing was kept by then.
+26. A form without a facility or without a file, or that cannot be read, is 400 `validation_failed`. Of a file,
+    a type other than JPEG, PNG or WebP is 400 `invalid-content-type`, none or more than 10 MiB 400 `too-large`,
+    and one that is no such picture, or is several, 400 `invalid-content`. When eleven others are being drawn or
+    wait for it, it is 503 `storage-unavailable`. A bucket that fails is 500.
 27. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
    are off. The TypeScript API does.
 

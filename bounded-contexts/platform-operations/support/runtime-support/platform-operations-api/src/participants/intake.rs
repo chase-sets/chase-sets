@@ -75,6 +75,8 @@ pub async fn take(db: &Pool, files: &Files, call: Call) -> Result<Answer, Stop> 
     allowed(db, &wish, &maker).await?;
     // What is bound is stored, so the photos are drawn before, and what is wrong with them is told after.
     let drawn = deferred(drawn(pictures, &form).await)?;
+    drop(form);
+    drop(sent);
 
     let context = &maker.context;
     let named = json!([context.tenant_id, context.for_account_id, attempt]);

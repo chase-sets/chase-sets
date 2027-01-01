@@ -272,7 +272,9 @@ pub async fn show(
     let object = found.map_err(|_| NOT_SHOWN)?.ok_or(NO_PICTURE)?;
     let kind = reference.kind.name();
     let bytes = object.bytes.filter(|bytes| {
+        // A type without a word in it says nothing.
         let said = object.content_type.as_deref();
+        let said = said.filter(|said| !said.is_empty());
         said.is_none_or(|said| said == kind) && sha256(bytes) == reference.sha256
     });
     let mut answer = Answer::file(File::shown(kind, bytes.ok_or(NO_PICTURE)?));

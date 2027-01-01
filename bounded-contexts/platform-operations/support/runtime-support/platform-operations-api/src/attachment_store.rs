@@ -115,7 +115,8 @@ impl Storing<'_> {
             return Ok(Found::None);
         };
         // A bucket that does not say what it has is asked again later.
-        let kind = object.content_type.ok_or(NOT_NOW)?;
+        let kind = object.content_type.filter(|kind| !kind.is_empty());
+        let kind = kind.ok_or(NOT_NOW)?;
         let is_same = kind == drawn.kind.name()
             && object.bytes.is_some_and(|bytes| {
                 bytes.len() == drawn.bytes.len() && sha256(&bytes) == drawn.sha256

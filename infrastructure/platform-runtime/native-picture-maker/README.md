@@ -7,4 +7,5 @@ ends it when its time is up. `said` parts what it answers into its line and its 
 between the program and each caller.
 
 One picture of a process is worked on at a time, whichever context asks and in the order they asked. The time a
-caller allows begins with its turn.
+caller allows begins with its turn. The wait for a turn has no limit here: a caller that wants one limits how many
+of its own may wait.

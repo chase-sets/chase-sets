@@ -1,7 +1,8 @@
 //! Makes the sizes of one picture of the Catalog or of one photo of a seller's listing, or draws
-//! a picture that shows what happened to an order anew, in a process of its own, so that whatever a picture does to the library that decodes it ends with
-//! this process. It asks nobody for anything:
-//! the picture comes on its input and what it was made into goes to its output.
+//! a picture that shows what happened to an order anew. It does so in a process of its own, so
+//! that whatever a picture does to the library that decodes it ends with this process. It asks
+//! nobody for anything: the picture comes on its input and what it was made into goes to its
+//! output.
 //!
 //! The first line of the input is JSON: whether the picture is `encoded` as Catalog keeps it
 //! already, the `corner` radius of its card as a part of its width or null, and the hashes of

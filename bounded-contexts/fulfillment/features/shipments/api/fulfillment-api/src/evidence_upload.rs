@@ -8,7 +8,10 @@ use chase_sets_api_mounts::{
     form::{Entry, File, Form},
     text_of,
 };
-use chase_sets_event_store::{create_id, now, room::makes};
+use chase_sets_event_store::{
+    create_id, now,
+    room::{makes, sends},
+};
 use chase_sets_object_storage::{Bucket, Private};
 use chase_sets_projection_runner::{
     js,
@@ -191,6 +194,7 @@ async fn kept(
         bytes: &drawn.bytes,
         content_type: kind.name(),
     };
+    sends();
     bucket.put_private(object).await.map_err(evidence::failed)?;
     Ok(json!({
         "attachmentId": id,
