@@ -1053,104 +1053,107 @@ describe("payout readiness runtime", () => {
     );
   });
 
-  it("emits email and web notifications when a webhook changes the payout destination fingerprint", async () => {
-    const notifications: unknown[] = [];
-    const db = {
-      query: vi.fn(async () => ({
-        rows: [
-          {
-            account_id: "acc_seller",
-            status: "ready",
-            missing_requirements: [],
-            provider_reference: "acct_v1",
-            contact_email: "seller@example.test",
-            onboarding_status: "complete",
-            transfer_capability_status: "active",
-            payout_capability_status: "active",
-            payout_destination_status: "ready",
-            payout_destination_fingerprint: "ba_old:bank_account:US:usd:4242:verified",
-            payout_destination_changed_at: null,
-            payout_account_dashboard: "none",
-            losses_collector: "application",
-            fees_collector: "application",
-            requirements_collector: "application",
-            updated_at: "2026-06-01T16:00:00.000Z",
-          },
-        ],
-      })),
-    };
-    const eventStore = createEventStore();
-    const services = createPayoutReadinessRuntime({
-      ...storedIn(eventStore, notifications),
-      checkpointStore: {
-        loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
-        saveCheckpoint: vi.fn(async () => {}),
-      },
-      db: db as never,
-      moneyMovementGateway: {
-        providerName: "stripe",
-        ensurePayoutAccount: vi.fn(),
-        refreshPayoutReadiness: vi.fn(async () => ({
+  it.each(["seller@example.test", " seller@example.test "])(
+    "emits email and web notifications when a webhook changes the payout destination fingerprint (%j)",
+    async (contactEmail) => {
+      const notifications: unknown[] = [];
+      const db = {
+        query: vi.fn(async () => ({
+          rows: [
+            {
+              account_id: "acc_seller",
+              status: "ready",
+              missing_requirements: [],
+              provider_reference: "acct_v1",
+              contact_email: "seller@example.test",
+              onboarding_status: "complete",
+              transfer_capability_status: "active",
+              payout_capability_status: "active",
+              payout_destination_status: "ready",
+              payout_destination_fingerprint: "ba_old:bank_account:US:usd:4242:verified",
+              payout_destination_changed_at: null,
+              payout_account_dashboard: "none",
+              losses_collector: "application",
+              fees_collector: "application",
+              requirements_collector: "application",
+              updated_at: "2026-06-01T16:00:00.000Z",
+            },
+          ],
+        })),
+      };
+      const eventStore = createEventStore();
+      const services = createPayoutReadinessRuntime({
+        ...storedIn(eventStore, notifications),
+        checkpointStore: {
+          loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
+          saveCheckpoint: vi.fn(async () => {}),
+        },
+        db: db as never,
+        moneyMovementGateway: {
+          providerName: "stripe",
+          ensurePayoutAccount: vi.fn(),
+          refreshPayoutReadiness: vi.fn(async () => ({
+            providerReference: "acct_v1",
+            ownerAccountId: "acc_seller",
+            contactEmail,
+            onboardingStatus: "complete",
+            transferCapabilityStatus: "active",
+            payoutCapabilityStatus: "active",
+            payoutDestinationStatus: "ready",
+            payoutDestinationFingerprint: "ba_new:bank_account:US:usd:6789:verified",
+            payoutAccountDashboard: "none",
+            lossesCollector: "application",
+            feesCollector: "application",
+            requirementsCollector: "application",
+            blockingRequirements: [],
+            advisoryRequirements: [],
+            disabledReason: null,
+            requirementsDeadline: null,
+          })),
+          createPayoutSetupSession: vi.fn(),
+          createPayoutAccountManagementSession: vi.fn(),
+          retrievePlatformBalance: vi.fn(),
+          transferPlatformBalanceToConnectedAccount: vi.fn(),
+          reversePlatformTransfer: vi.fn(),
+          createConnectedAccountPayout: vi.fn(),
+          retrieveConnectedAccountPayout: vi.fn(),
+          parseMoneyMovementWebhook: vi.fn(),
+        } as never,
+      });
+
+      await recordEarlier(services, {
+        providerReference: "acct_v1",
+        contactEmail: "seller@example.test",
+        payoutDestinationFingerprint: "ba_old:bank_account:US:usd:4242:verified",
+      });
+      await services.recordProviderReadinessFromWebhook(
+        {
           providerReference: "acct_v1",
           ownerAccountId: "acc_seller",
-          contactEmail: "seller@example.test",
-          onboardingStatus: "complete",
-          transferCapabilityStatus: "active",
-          payoutCapabilityStatus: "active",
-          payoutDestinationStatus: "ready",
-          payoutDestinationFingerprint: "ba_new:bank_account:US:usd:6789:verified",
-          payoutAccountDashboard: "none",
-          lossesCollector: "application",
-          feesCollector: "application",
-          requirementsCollector: "application",
-          blockingRequirements: [],
-          advisoryRequirements: [],
-          disabledReason: null,
-          requirementsDeadline: null,
-        })),
-        createPayoutSetupSession: vi.fn(),
-        createPayoutAccountManagementSession: vi.fn(),
-        retrievePlatformBalance: vi.fn(),
-        transferPlatformBalanceToConnectedAccount: vi.fn(),
-        reversePlatformTransfer: vi.fn(),
-        createConnectedAccountPayout: vi.fn(),
-        retrieveConnectedAccountPayout: vi.fn(),
-        parseMoneyMovementWebhook: vi.fn(),
-      } as never,
-    });
+        },
+        context,
+      );
 
-    await recordEarlier(services, {
-      providerReference: "acct_v1",
-      contactEmail: "seller@example.test",
-      payoutDestinationFingerprint: "ba_old:bank_account:US:usd:4242:verified",
-    });
-    await services.recordProviderReadinessFromWebhook(
-      {
-        providerReference: "acct_v1",
-        ownerAccountId: "acc_seller",
-      },
-      context,
-    );
-
-    const recordedPayload = eventStore.appendToStream.mock.calls.at(-1)?.[0].events[0]?.payload as {
-      data?: Record<string, unknown>;
-    } & Record<string, unknown>;
-    expect(recordedPayload.data ?? recordedPayload).toMatchObject({
-      payoutDestinationFingerprint: "ba_new:bank_account:US:usd:6789:verified",
-      payoutDestinationChangedAt: expect.any(String),
-    });
-    expect(notifications).toHaveLength(1);
-    expect(notifications[0]).toMatchObject({
-      message: {
-        messageType: "settlement.payout-destination-changed",
-        criticality: "security",
-        channels: [
-          { channel: "email", to: [{ email: "seller@example.test" }] },
-          { channel: "web", recipient: { accountId: "acc_seller" } },
-        ],
-      },
-    });
-  });
+      const recordedPayload = eventStore.appendToStream.mock.calls.at(-1)?.[0].events[0]?.payload as {
+        data?: Record<string, unknown>;
+      } & Record<string, unknown>;
+      expect(recordedPayload.data ?? recordedPayload).toMatchObject({
+        payoutDestinationFingerprint: "ba_new:bank_account:US:usd:6789:verified",
+        payoutDestinationChangedAt: expect.any(String),
+      });
+      expect(notifications).toHaveLength(1);
+      expect(notifications[0]).toMatchObject({
+        message: {
+          messageType: "settlement.payout-destination-changed",
+          criticality: "security",
+          channels: [
+            { channel: "email", to: [{ email: "seller@example.test" }] },
+            { channel: "web", recipient: { accountId: "acc_seller" } },
+          ],
+        },
+      });
+    },
+  );
 
   it("ignores Accounts v1 account webhook readiness for unknown provider accounts", async () => {
     const operationEvents: Record<string, unknown>[] = [];

@@ -36,3 +36,22 @@ fn goes_on_with_what_is_left_of_a_step() {
         [Duration::MAX, LIMIT]
     );
 }
+
+/// What `Revision::is_last_of` compares has to come from the row, or every promotion is refused.
+#[test]
+fn reads_a_revision_whole_from_its_row() {
+    let (read, _) = OBSERVATION
+        .split_once("FROM catalog_source_observations")
+        .unwrap();
+    let (_, markers) = read.split_once("'),").unwrap();
+    let markers: Vec<_> = markers.split(',').map(str::trim).collect();
+    assert_eq!(
+        markers,
+        [
+            "source_profile_key",
+            "source_profile_version",
+            "source_mapping_fingerprint",
+            "source_record_hash",
+        ]
+    );
+}

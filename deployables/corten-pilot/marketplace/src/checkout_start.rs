@@ -45,7 +45,7 @@ use crate::{
     listing_new::first,
     printing,
     sign_in::GUEST_CHECKOUT_COOKIE,
-    text::CheckoutMsg,
+    text::{CheckoutMsg, Pilot},
     views::{self, Layout},
 };
 
@@ -258,6 +258,8 @@ pub enum Recovery {
     /// The cart does not fit in one checkout; it has to be split.
     CartTooLarge,
     Closed,
+    /// Checkout failed or did not answer; starting again is safe, since a session orders nothing.
+    NotStarted,
     /// Too many guest checkouts were started from the visitor's address.
     TooMany,
     Preparing,
@@ -271,7 +273,8 @@ impl Recovery {
     /// `checkoutRecoveryForError`.
     fn of(error: &ApiError, who: Who) -> Option<Recovery> {
         let code = error.code().unwrap_or_default();
-        Some(match error.status()?.as_u16() {
+        let Some(status) = error.status() else { return Some(Recovery::NotStarted) };
+        Some(match status.as_u16() {
             401 if who == Who::Visitor => Recovery::AccessRequired,
             401 => Recovery::GuestExpired,
             403 => match who {
@@ -284,6 +287,7 @@ impl Recovery {
             429 => Recovery::TooMany,
             503 if code == "checkout_closed" => Recovery::Closed,
             503 if code == "projection_freshness_timeout" => Recovery::Preparing,
+            500..=599 => Recovery::NotStarted,
             400 if code == "cart_empty" => Recovery::CartEmpty,
             400 if code == "cart_too_large" => Recovery::CartTooLarge,
             400 if matches!(
@@ -303,6 +307,7 @@ impl Recovery {
             Recovery::AccessRequired | Recovery::GuestExpired => StatusCode::UNAUTHORIZED,
             Recovery::CartEmpty | Recovery::CartTooLarge | Recovery::Validation => StatusCode::UNPROCESSABLE_ENTITY,
             Recovery::Closed => StatusCode::SERVICE_UNAVAILABLE,
+            Recovery::NotStarted => StatusCode::BAD_GATEWAY,
             Recovery::TooMany => StatusCode::TOO_MANY_REQUESTS,
             Recovery::Preparing => StatusCode::ACCEPTED,
             Recovery::NotFound => StatusCode::NOT_FOUND,
@@ -310,6 +315,18 @@ impl Recovery {
             Recovery::WrongAccount => StatusCode::FORBIDDEN,
         }
     }
+}
+
+/// What the cart, the item or the listing says when a checkout started from it got no usable answer.
+/// The buyer may press the button again: a session orders nothing.
+pub fn not_started(req: &Req, error: &ApiError) -> String {
+    tracing::warn!("a checkout did not start: {error}");
+    if error.code() == Some("checkout_closed") {
+        let t: CheckoutMsg = req.t();
+        return t.recovery_checkout_closed_description().to_owned();
+    }
+    let p: Pilot = req.t();
+    p.start_not_started().to_owned()
 }
 
 /// What the page says above the form after a refused start.
@@ -343,6 +360,8 @@ pub struct StartScreen {
     pub sign_in: String,
     pub register: String,
     pub said: Option<Said>,
+    /// Checkout's own words for a refusal that has numbers in it: how much too large the cart is.
+    pub refusal: Option<String>,
 }
 
 impl StartScreen {
@@ -406,6 +425,7 @@ async fn draw(
     cart: Option<CartState>,
     cart_count: u64,
     said: Option<Said>,
+    refusal: Option<String>,
     status: StatusCode,
 ) -> HtmlResult {
     let t: CheckoutMsg = req.t();
@@ -413,7 +433,8 @@ async fn draw(
     let here = if who == Who::Visitor { without_guest_entry(uri) } else { here(uri) };
     let sign_in = sign_in_back_to(&here).map_or_else(|| "/sign-in".to_owned(), |u| u.to_string());
     let register = format!("/register?returnTo={}", segment(&here));
-    let screen = StartScreen { who, source, cart, cart_count, entry_key: new_entry_key(), here, sign_in, register, said };
+    let screen =
+        StartScreen { who, source, cart, cart_count, entry_key: new_entry_key(), here, sign_in, register, said, refusal };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! {
         <Layout req={req} viewer={viewer} title={t.start_secure_checkout()} head={head}>
@@ -455,7 +476,7 @@ pub(crate) async fn page(
     // checkout's cart is not read here, so its count stays unknown.
     let empty = source.is_none() && who != Who::Guest && count == 0;
     let said = empty.then_some(Said::Recovery(Recovery::CartEmpty));
-    draw(&req, &config, viewer, &uri, who, source, cart, count, said, StatusCode::OK).await
+    draw(&req, &config, viewer, &uri, who, source, cart, count, said, None, StatusCode::OK).await
 }
 
 /// Starts the session with `caller`: the cart's from a fresh readiness snapshot (the guest cart
@@ -648,13 +669,18 @@ async fn start_at(
     let key = checkout_entry::key(presented);
     let refused_before_send = checkout_entry::refused_before_send(presented, source.is_none());
     let anonymous = anonymous_cart(headers);
-    let said = |who: Who, said: Said, status: StatusCode| {
+    let refused = |who: Who, said: Said, refusal: Option<String>, status: StatusCode| {
         let source = source.clone();
         // A refused start of a cart does not read it, so its count is left out.
-        async move { draw(req, config, viewer, uri, who, source, None, 0, Some(said), status).await }
+        async move { draw(req, config, viewer, uri, who, source, None, 0, Some(said), refusal, status).await }
     };
+    let said = |who: Who, said: Said, status: StatusCode| refused(who, said, None, status);
     let refuse = |who: Who, error: ApiError| async move {
         match Recovery::of(&error, who) {
+            Some(Recovery::CartTooLarge) => {
+                let words = error.refusal().map(str::to_owned);
+                refused(who, Said::Recovery(Recovery::CartTooLarge), words, Recovery::CartTooLarge.status()).await
+            }
             Some(kind) => said(who, Said::Recovery(kind), kind.status()).await,
             None => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
         }
@@ -698,7 +724,7 @@ async fn start_at(
         match caller.guest_cart_count(anonymous).await {
             Ok(0) => {
                 let said = Some(Said::Recovery(Recovery::CartEmpty));
-                return draw(req, config, None, uri, who, None, None, 0, said, Recovery::CartEmpty.status()).await;
+                return draw(req, config, None, uri, who, None, None, 0, said, None, Recovery::CartEmpty.status()).await;
             }
             Ok(_) => {}
             Err(error) => return refuse(who, error).await,

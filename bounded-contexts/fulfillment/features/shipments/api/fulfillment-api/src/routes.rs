@@ -28,12 +28,12 @@ use chase_sets_object_storage::Bucket;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
-const BOUGHT: &str = "/api/marketplace/account/shipments";
-const ONE_BOUGHT: &str = "/api/marketplace/account/shipments/{id}";
-const SOLD: &str = "/api/marketplace/account/sales/shipments";
+pub(crate) const BOUGHT: &str = "/api/marketplace/account/shipments";
+pub(crate) const ONE_BOUGHT: &str = "/api/marketplace/account/shipments/{id}";
+pub(crate) const SOLD: &str = "/api/marketplace/account/sales/shipments";
 const COMMAND_CENTER: &str = "/api/marketplace/account/sales/shipments/command-center";
 const PACKING_SLIPS: &str = "/api/marketplace/account/sales/shipments/packing-slips";
-const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
+pub(crate) const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
 const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-recovery";
 const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
 const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
@@ -56,6 +56,7 @@ const POSTAGE_VOID: &str = "/api/marketplace/account/sales/channel-postage/void"
 const POSTAGE_BATCH: &str = "/api/marketplace/account/sales/channel-postage/batch";
 const POSTAGE_DROP: &str = "/api/marketplace/account/sales/channel-postage/drop";
 const POSTAGE_DOCUMENTS: &str = "/api/marketplace/account/sales/channel-postage/documents";
+const POSTAGE_LABELS: &str = "/api/marketplace/account/sales/channel-postage/labels";
 const RETURN_LABEL: &str = "/api/marketplace/account/sales/channel-postage/return-label";
 const RETURN_LABEL_FIND: &str = "/api/marketplace/account/sales/channel-postage/return-label/find";
 const RETURN_LABEL_REVIEW: &str =
@@ -70,11 +71,11 @@ const PACK_PACKAGE: &str =
     "/api/marketplace/account/sales/channel-postage/packages/{packageId}/pack";
 const SHIP_PACKAGES: &str = "/api/marketplace/account/sales/channel-postage/packages/ship";
 const RETRY_TRACKING: &str = "/api/marketplace/account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry";
-const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
+pub(crate) const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
 const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
-const INTAKE: &str = "/api/marketplace/operations/return-intake";
-const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
+pub(crate) const INTAKE: &str = "/api/marketplace/operations/return-intake";
+pub(crate) const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
 const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
 const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
 const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
@@ -93,8 +94,10 @@ const CATALOG: &str = "catalog";
 const CHANNELS: &str = "channels";
 const IDENTITY: &str = "identity";
 const INVENTORY: &str = "inventory";
-const ORDERING: &str = "ordering";
-const SETTLEMENT: &str = "settlement";
+pub(crate) const ORDERING: &str = "ordering";
+pub(crate) const SETTLEMENT: &str = "settlement";
+/// The databases behind the orders a seller may choose for a batch of labels.
+pub(crate) const QUEUE_READS: [&str; 5] = [CATALOG, CHANNELS, INVENTORY, ORDERING, SETTLEMENT];
 /// The list a guest sells from, which Checkout's server names.
 const GUEST_LIST: &str = "x-checkout-anonymous-sell-list-id";
 /// What the session of a guest who buys may do. No other session has it.
@@ -234,6 +237,7 @@ pub static CONTEXT: Context = Context {
             post(POSTAGE_BATCH),
             post(POSTAGE_DROP),
             post(POSTAGE_DOCUMENTS),
+            post(POSTAGE_LABELS),
             post(RETURN_LABEL),
             post(RETURN_LABEL_FIND),
             post(RETURN_LABEL_REVIEW),
@@ -304,6 +308,7 @@ pub static CONTEXT: Context = Context {
 const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
 const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
 const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+pub(crate) const EASYPOST: [Setting; 3] = [EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE];
 /// What the carrier signs its reports with. Nothing says it either.
 const EASYPOST_SECRET: Setting = optional("EASYPOST_WEBHOOK_SECRET");
 /// Whether labels for channel orders that cost money are sold here.
@@ -336,7 +341,7 @@ const fn optional(name: &'static str) -> Setting {
 }
 
 /// The account the environment names, or None where it names none that can be used.
-fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
+pub(crate) fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
     let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
     EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
 }
@@ -345,6 +350,15 @@ fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost>
 fn is_on(value: Option<&str>) -> bool {
     let value = value.unwrap_or_default().to_lowercase();
     ["1", "true", "yes", "on"].contains(&value.as_str())
+}
+
+pub(crate) fn sources(hosted: &Hosted) -> Sources {
+    Sources {
+        channels: hosted.database(CHANNELS),
+        catalog: hosted.database(CATALOG),
+        inventory: hosted.database(INVENTORY),
+        ordering: hosted.database(ORDERING),
+    }
 }
 
 struct Routes {
@@ -373,12 +387,7 @@ impl Routes {
             ordering: hosted.database(ORDERING),
             identity: hosted.database(IDENTITY),
             settlement: hosted.database(SETTLEMENT),
-            sources: Sources {
-                channels: hosted.database(CHANNELS),
-                catalog: hosted.database(CATALOG),
-                inventory: hosted.database(INVENTORY),
-                ordering: hosted.database(ORDERING),
-            },
+            sources: sources(hosted),
             pictures: evidence::bucket(hosted),
         }
     }
@@ -422,7 +431,7 @@ impl Routes {
                 });
             }
             POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_VOID
-            | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | RETURN_LABEL
+            | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | POSTAGE_LABELS | RETURN_LABEL
             | RETURN_LABEL_FIND | RETURN_LABEL_REVIEW | RETURN_LABEL_BUY | RETURN_LABEL_CHECK
             | RETURN_LABEL_VOID | SHIP_TO | CORRECT_SHIP_TO => {
                 let answer = self.postage(rule, call, acting).await?;
@@ -584,9 +593,9 @@ impl Routes {
                 let ship_to = labels.map(|labels| ShipTo { sources, labels });
                 return ship_to::make(ship_to.as_ref(), call.body, is_change).await;
             }
-            POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_VOID | RETURN_LABEL
-            | RETURN_LABEL_FIND | RETURN_LABEL_REVIEW | RETURN_LABEL_BUY | RETURN_LABEL_CHECK
-            | RETURN_LABEL_VOID => {
+            POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_VOID | POSTAGE_LABELS
+            | RETURN_LABEL | RETURN_LABEL_FIND | RETURN_LABEL_REVIEW | RETURN_LABEL_BUY
+            | RETURN_LABEL_CHECK | RETURN_LABEL_VOID => {
                 let postage = labels.map(|labels| Postage::new(sources, labels));
                 let easypost = self.easypost.as_ref();
                 let is_live = self.is_live;
@@ -598,6 +607,7 @@ impl Routes {
                         label_check::make(postage, call.body, rule.path == POSTAGE_VOID).await
                     }
                     POSTAGE_PREVIEW => label_review::make(postage, call.body).await,
+                    POSTAGE_LABELS => crate::label_sheets::make(postage, call.body).await,
                     path => {
                         let step = match path {
                             RETURN_LABEL => return_labels::Step::Read,
@@ -953,6 +963,7 @@ mod tests {
             (POSTAGE_CHECK, "not-a-key", odd, false),
             (POSTAGE_DOCUMENTS, "", "{}", true),
             (POSTAGE_DOCUMENTS, "not-a-key", "{}", false),
+            (POSTAGE_LABELS, "", "{}", true),
             (POSTAGE_DROP, "not-a-key", "{}", false),
             (RETURN_LABEL, "", "{}", true),
             (RETURN_LABEL, "not-a-key", odd, false),
@@ -1332,7 +1343,9 @@ mod tests {
             let kept = match path {
                 PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BUY
                 | POSTAGE_CHECK | POSTAGE_VOID | POSTAGE_BATCH | POSTAGE_DROP
-                | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => "private, no-store",
+                | POSTAGE_DOCUMENTS | POSTAGE_LABELS | SHIP_TO | CORRECT_SHIP_TO => {
+                    "private, no-store"
+                }
                 _ => "no-store",
             };
             assert_eq!(answer.headers.len(), 1, "{method} {path}");

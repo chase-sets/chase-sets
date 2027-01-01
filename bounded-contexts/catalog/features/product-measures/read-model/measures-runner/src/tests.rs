@@ -33,13 +33,13 @@ fn only_its_three_types_are_subscribed_and_a_non_object_stalls() {
 }
 
 #[test]
-fn a_replacement_deletes_the_item_then_upserts_each_product_in_order() {
+fn a_replacement_deletes_the_item_upserts_each_product_in_order_then_writes_the_item_row() {
     let products = json!([
         {"productId": "ci_1::d1:o1", "selectedOptions": [{"dimensionId": "d1", "optionId": "o1"}], "unitWeightOunces": 0.5},
         {"productId": "ci_1::", "measureVersion": "p:v1"}
     ]);
     let plan = replacement(Some(&json!("ci_1")), Some(&products)).unwrap();
-    assert_eq!(plan.len(), 3);
+    assert_eq!(plan.len(), 3 + ITEM_STATEMENTS);
     assert_eq!(plan[0].sql, DELETE_SQL);
     assert_eq!(values(&plan[0]), [Some("ci_1")]);
     assert_eq!(plan[1].sql, UPSERT_SQL);
@@ -64,6 +64,17 @@ fn a_replacement_deletes_the_item_then_upserts_each_product_in_order() {
             Some(r#"{"measureVersion":"p:v1","productId":"ci_1::"}"#),
         ]
     );
+    // The item's one row last, from the whole list as JSON.stringify writes it.
+    assert_eq!(plan[3].sql, ITEM_INSERT_SQL);
+    assert_eq!(
+        values(&plan[3]),
+        [
+            Some("ci_1"),
+            Some(
+                r#"[{"productId":"ci_1::d1:o1","selectedOptions":[{"dimensionId":"d1","optionId":"o1"}],"unitWeightOunces":0.5},{"measureVersion":"p:v1","productId":"ci_1::"}]"#
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -71,7 +82,9 @@ fn the_products_of_a_card_are_one_batch_unless_one_is_named_twice() {
     let sizes = |ids: &[Value]| {
         let products: Vec<Value> = ids.iter().map(|id| json!({ "productId": id })).collect();
         let plan = replacement(Some(&json!("ci_1")), Some(&json!(products))).unwrap();
-        batches(&plan[1..]).map(<[_]>::len).collect::<Vec<_>>()
+        batches(&plan[1..plan.len() - ITEM_STATEMENTS])
+            .map(<[_]>::len)
+            .collect::<Vec<_>>()
     };
     let named = |n: usize| (0..n).map(|i| json!(format!("p{i}"))).collect::<Vec<_>>();
     assert!(sizes(&[]).is_empty());
@@ -101,26 +114,34 @@ fn the_batch_writes_what_the_single_upsert_does() {
 #[test]
 fn an_empty_or_missing_item_still_deletes_and_writes_what_it_binds() {
     let plan = replacement(None, Some(&json!([]))).unwrap();
-    assert_eq!(plan.len(), 1);
+    assert_eq!(plan.len(), 1 + ITEM_STATEMENTS);
     assert_eq!(values(&plan[0]), [None]);
+    // No products: the item row's statement empties the item's row, if it has one.
+    assert_eq!(plan[1].sql, ITEM_INSERT_SQL);
+    assert_eq!(values(&plan[1]), [None, Some("[]")]);
     let plan = replacement(Some(&json!(7)), Some(&json!([{"productId": 8}]))).unwrap();
     assert_eq!(values(&plan[0]), [Some("7")]);
     assert_eq!(
         values(&plan[1]),
         [Some("8"), Some("7"), None, Some(r#"{"productId":8}"#)]
     );
+    assert_eq!(values(&plan[2]), [Some("7"), Some(r#"[{"productId":8}]"#)]);
 }
 
 #[test]
 fn a_string_iterates_its_code_points_and_a_primitive_product_has_no_members() {
     let plan = replacement(Some(&json!("ci_1")), Some(&json!("aé"))).unwrap();
-    assert_eq!(plan.len(), 3);
+    assert_eq!(plan.len(), 3 + ITEM_STATEMENTS);
     assert_eq!(values(&plan[1]), [None, Some("ci_1"), None, Some(r#""a""#)]);
     assert_eq!(values(&plan[2]), [None, Some("ci_1"), None, Some(r#""é""#)]);
+    assert_eq!(values(&plan[3]), [Some("ci_1"), Some(r#"["a","é"]"#)]);
     let plan = replacement(Some(&json!("ci_1")), Some(&json!([true, 2]))).unwrap();
     assert_eq!(values(&plan[1]), [None, Some("ci_1"), None, Some("true")]);
     assert_eq!(values(&plan[2]), [None, Some("ci_1"), None, Some("2")]);
-    assert_eq!(replacement(None, Some(&json!(""))).unwrap().len(), 1);
+    assert_eq!(
+        replacement(None, Some(&json!(""))).unwrap().len(),
+        1 + ITEM_STATEMENTS
+    );
 }
 
 #[test]
@@ -286,16 +307,27 @@ fn the_group_and_handler_set_are_the_incumbents() {
 #[test]
 fn the_statements_are_the_incumbent_text() {
     let runtime = include_str!("../../../api/runtime.ts");
-    for sql in [DELETE_SQL, UPSERT_SQL] {
+    for sql in [DELETE_SQL, UPSERT_SQL, ITEM_INSERT_SQL] {
         assert_eq!(runtime.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
     assert_eq!(
         runtime.matches("catalog_resolved_product_measures").count(),
         2
     );
+    assert_eq!(runtime.matches("catalog_item_product_measures").count(), 2);
     assert!(runtime.contains(&format!("await db.query(`{DELETE_SQL}`, [catalogItemId]);")));
     assert!(runtime.contains(
         "[measure.productId, catalogItemId, JSON.stringify(measure.selectedOptions), JSON.stringify(measure)],"
     ));
     assert!(runtime.contains("for (const measure of resolvedProducts) {"));
+    // The item's one row follows the products, from the products the loop iterated.
+    let at = |text: &str| runtime.find(text).unwrap();
+    let listed = at(
+        "  const written: ProductMeasureSnapshot[] = [];\n  for (const measure of resolvedProducts) {\n",
+    );
+    let pushed = at("    written.push(measure);\n  }\n");
+    let inserted = at(&format!(
+        "  await db.query(\n    `{ITEM_INSERT_SQL}`,\n    [catalogItemId, JSON.stringify(written)],\n  );\n}}\n"
+    ));
+    assert!(listed < pushed && pushed < inserted);
 }

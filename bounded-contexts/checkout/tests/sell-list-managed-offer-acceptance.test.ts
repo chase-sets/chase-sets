@@ -363,6 +363,40 @@ describe("Sell List acceptance of a managed Offer", () => {
   });
 
   it.each([
+    ["a lost answer", new Error("connect ECONNREFUSED 10.0.0.7:5432"), "connect ECONNREFUSED 10.0.0.7:5432"],
+    [
+      "a failure in Marketplace",
+      new MarketplaceApiError(500, { error: { code: "internal_error", message: 'relation "x" does not exist' } }),
+      'relation "x" does not exist',
+    ],
+    [
+      "a refusal without words",
+      new MarketplaceApiError(409, { error: { code: "offer_already_accepted" } }),
+      "offer_already_accepted",
+    ],
+  ])("gives fixed words for %s and logs the cause", async (_, failure, cause) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const marketplace = createManagedMarketplace();
+      marketplace.acceptOfferMatch.mockRejectedValueOnce(failure);
+      const message = "We couldn't finish this item. Check what happened to it before you try again.";
+      await expect(
+        performMarketplaceHandoff(marketplace.api, "slc_chk_1", [
+          reviewedSelectedOffer("managed:off_managed@2:lst_seller"),
+        ]),
+      ).rejects.toMatchObject({ message, reason: failure, lines: [{ lineId: "sll_selected", detail: message }] });
+      expect(warn.mock.calls).toEqual([
+        [
+          "[checkout] a Sell List confirm stopped part way",
+          { confirmationId: "slc_chk_1", lineId: "sll_selected", error: cause },
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
     ["seller_order_capacity_reached", 409, "This would take you past your open order limit (5)."],
     ["listing_quantity_reached", 409, "This listing has 0 left to sell."],
     ["offer_order_admission_unavailable", 503, "We can't accept offers right now."],
@@ -408,6 +442,37 @@ describe("Sell List acceptance of a managed Offer", () => {
         { lineId: "sll_selected", status: "not-attempted", detail: "Not attempted." },
       ],
     });
+  });
+
+  it.each([
+    [
+      "offer_order_admission_unavailable",
+      "We can't accept offers right now. Try again in a few minutes.",
+      { status: "not-attempted", detail: "We can't accept offers right now. Try again in a few minutes." },
+    ],
+    [
+      "unavailable",
+      "The service is unavailable.",
+      {
+        status: "ambiguous",
+        detail: "We couldn't finish this item. Check what happened to it before you try again.",
+      },
+    ],
+  ])("tells the seller what Marketplace's own 503 %s means for the line", async (code, message, line) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const marketplace = createMarketplaceApiClient({
+        baseUrl: "http://localhost/api/marketplace",
+        fetch: async () => Response.json({ error: { code, message } }, { status: 503 }),
+      });
+      await expect(
+        performMarketplaceHandoff(marketplace, "slc_chk_1", [
+          reviewedSelectedOffer("managed:off_managed@2:lst_seller"),
+        ]),
+      ).rejects.toMatchObject({ message: line.detail, lines: [{ lineId: "sll_selected", ...line }] });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("keeps a selected Offer unavailable when Marketplace cannot quote its acceptance", async () => {

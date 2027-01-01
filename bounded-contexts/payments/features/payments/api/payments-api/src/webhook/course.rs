@@ -14,11 +14,12 @@ use crate::{
 };
 use chase_sets_api_mounts::reports::Class;
 use chase_sets_event_store::{
-    Append, Expected, NewEvent, Param, Session, Stored, Type, append, column, read_stream,
+    Append, DbError, Expected, NewEvent, Param, Session, Stored, Type, append, column, read_stream,
 };
 use chase_sets_payments_payment_outcome_runner::{
     ATTACHED, Branch, CREATED, Event, Payment, RECORDED, Reason, Status,
 };
+use chase_sets_payments_refund_effect_runner::payment as paid;
 use chase_sets_projection_runner::Fact;
 use chase_sets_stripe::{
     events::Happened,
@@ -42,7 +43,7 @@ const NO_INTENT: Trouble =
 /// What is read of a payment that was recorded only once Stripe had made it.
 const PAGE: &str = "\
 SELECT buyer_account_id, captured_at IS NOT NULL, processor_payment_kind, processor_payment_reference,
-  processor_name = 'stripe'
+  processor_name = 'stripe', status = 'cancelled'
 FROM payments_payment_pages
 WHERE payment_id = $1";
 
@@ -203,8 +204,11 @@ impl Delivery {
             outcome,
             status: event.status.clone(),
             payment_id: event.payment.clone(),
-            amount: None,
-            currency: None,
+            amount: event.money.and_then(|money| money.cents),
+            currency: event
+                .money
+                .filter(|money| money.is_usd)
+                .map(|_| "usd".to_owned()),
             failure_code: event.failure_code.clone(),
             failure_message: event.failure_message.clone(),
             redirect_url: None,
@@ -302,16 +306,6 @@ impl Work<'_> {
         Ok(())
     }
 
-    async fn free(&mut self, payment: &Payment, status: &str) -> Result<(), Trouble> {
-        let of: [Param<'_>; 3] = [
-            (&payment.id(), Type::TEXT),
-            (&status, Type::TEXT),
-            (&self.delivery.at, Type::TEXT),
-        ];
-        self.db.execute(FREE, &of).await?;
-        Ok(())
-    }
-
     /// The payment it is of. None for one that nothing here has made.
     async fn payment(&mut self) -> Result<Option<String>, Trouble> {
         let event = &self.delivery.event;
@@ -335,7 +329,7 @@ impl Work<'_> {
 
     pub(super) async fn go_on(&mut self) -> Result<Told, Trouble> {
         if let Some(id) = self.funding().await? {
-            return self.funding_disputed(&id).await;
+            return self.funding_told(&id).await;
         }
         let event = &self.delivery.event;
         if event.happened == Happened::Refunded && event.status != "succeeded" {
@@ -345,29 +339,30 @@ impl Work<'_> {
             return Ok(Told::classed(Class::Unknown));
         };
         // Only Stripe said that it is of money for a balance.
-        if event.happened == Happened::Disputed && event.payment.is_none() && id.starts_with(FUNDED)
-        {
-            return self.funding_disputed(&id).await;
+        if event.payment.is_none() && id.starts_with(FUNDED) {
+            return self.funding_told(&id).await;
         }
         self.lock(&format!("payment:{id}")).await?;
         let mut held = held(self.db, &id).await?;
         let is_recorded_first = held.as_ref().is_some_and(|it| it.payment.branch.is_some());
-        let (buyer, was_captured, mut made) = match held.as_ref().filter(|_| is_recorded_first) {
-            Some(Held { payment, .. }) => {
-                let buyer = payment.buyer().to_owned();
-                (buyer, payment.captured(), Made::of(payment))
-            }
-            None => {
-                let rows = self.db.query(PAGE, &[(&id, Type::TEXT)]).await?;
-                let row = rows.first().ok_or(Trouble::Unknown)?;
-                let made = Made {
-                    is_stripes: column(row, 4)?,
-                    reference: column(row, 3)?,
-                    kind: column(row, 2)?,
-                };
-                (column(row, 0)?, column(row, 1)?, made)
-            }
-        };
+        let (buyer, was_captured, was_cancelled, mut made) =
+            match held.as_ref().filter(|_| is_recorded_first) {
+                Some(Held { payment, .. }) => {
+                    let buyer = payment.buyer().to_owned();
+                    let was_cancelled = payment.status == Status::Cancelled;
+                    (buyer, payment.captured(), was_cancelled, Made::of(payment))
+                }
+                None => {
+                    let rows = self.db.query(PAGE, &[(&id, Type::TEXT)]).await?;
+                    let row = rows.first().ok_or(Trouble::Unknown)?;
+                    let made = Made {
+                        is_stripes: column(row, 4)?,
+                        reference: column(row, 3)?,
+                        kind: column(row, 2)?,
+                    };
+                    (column(row, 0)?, column(row, 1)?, column(row, 5)?, made)
+                }
+            };
         if held.as_ref().is_some_and(|held| !held.takes(event)) {
             return Ok(IGNORED);
         }
@@ -391,6 +386,14 @@ impl Work<'_> {
             if has_nothing {
                 return Err(Trouble::Never(CAPTURE));
             }
+        }
+        let is_news = match event.happened {
+            Happened::Captured => !was_captured,
+            Happened::Cancelled => !was_cancelled,
+            _ => false,
+        };
+        if is_news {
+            self.is_of_its_money(&held.payment)?;
         }
         if is_recorded_first && held.payment.status == Status::ProviderPending {
             // Money moved on a payment that is not yet known to be made, so this has to come again.
@@ -422,6 +425,18 @@ impl Work<'_> {
             self.store(held, borne).await?;
         }
         Ok(DONE)
+    }
+
+    /// Refuses a payment that was captured or cancelled for other money than was asked for, which the reconciliation
+    /// reports.
+    fn is_of_its_money(&self, payment: &Payment) -> Result<(), Trouble> {
+        let event = &self.delivery.event;
+        let seen = outcome(event.happened).filter(|_| event.money.is_some());
+        if !seen.is_some_and(|seen| payment.other_money(&self.delivery.seen(seen))) {
+            return Ok(());
+        }
+        let is_capture = event.happened == Happened::Captured;
+        Err(Trouble::Never(if is_capture { CAPTURE } else { CANCEL }))
     }
 
     /// What becomes of it where the payment has a page and no history, which no payment has: no command begins one.
@@ -487,22 +502,8 @@ impl Work<'_> {
         attached.map_err(|reason| Trouble::Refused(reason.words))?;
         self.store(held, None).await?;
         let payment = &held.payment;
-        match outcome {
-            Outcome::Failed => self.free(payment, "failed").await?,
-            Outcome::Cancelled => self.free(payment, "released").await?,
-            _ => {}
-        }
-        let operation = payment.branch.map(Branch::operation);
-        let key = payment.recorded("operationKey").and_then(Value::as_str);
-        let of: [Param<'_>; 6] = [
-            (&key, Type::TEXT),
-            (&operation, Type::TEXT),
-            (&payment.buyer(), Type::TEXT),
-            (&seen.reference, Type::TEXT),
-            (&payment.key(), Type::TEXT),
-            (&payment.created_at(), Type::TEXT),
-        ];
-        self.db.execute(KEY, &of).await?;
+        let_go(self.db, payment, outcome, &delivery.at).await?;
+        keep_name(self.db, payment, &seen.reference).await?;
         Ok(true)
     }
 
@@ -524,8 +525,8 @@ impl Work<'_> {
                 permanent(&held.payment, done, status, AUTHORIZE)?;
             }
             Happened::Captured => {
-                if has_failed {
-                    self.hold_again(&held.payment).await?;
+                if has_failed && !hold_again(self.db, &held.payment, at).await? {
+                    return Err(Trouble::Never(CAPTURE));
                 }
                 self.keep_method(held.payment.buyer()).await?;
                 let done = held.payment.capture(&event.status, at);
@@ -551,6 +552,17 @@ impl Work<'_> {
                 more = held
                     .asides
                     .dispute(&held.payment, source, named, dispute, told)?;
+                let is_inquiry = dispute.status.as_deref().is_some_and(paid::is_inquiry);
+                if let Some((_, fact)) = &mut more
+                    && dispute.withdrew == Some(false)
+                    && !is_inquiry
+                {
+                    let id = fact["providerDisputeId"].as_str().unwrap_or_default();
+                    // Its sellers paid for the refund, so nothing more is taken from them.
+                    if held.paid()?.was_refunded_before(id) {
+                        fact["fundsWithdrawn"] = false.into();
+                    }
+                }
             }
             Happened::Refunded => return self.refunded(held).await,
             Happened::FraudWarning => {
@@ -579,10 +591,8 @@ impl Work<'_> {
             _ => return Err(Trouble::of("nobody takes in this kind here")),
         }
         self.store(held, more).await?;
-        match event.happened {
-            Happened::Failed => self.free(&held.payment, "failed").await?,
-            Happened::Cancelled => self.free(&held.payment, "released").await?,
-            _ => {}
+        if let Some(outcome) = outcome(event.happened) {
+            let_go(self.db, &held.payment, outcome, at).await?;
         }
         Ok(true)
     }
@@ -615,38 +625,82 @@ impl Work<'_> {
         self.save(method, saving).await?;
         self.publish(buyer).await
     }
+}
 
-    /// `holdOrdersAgain`: a payment that failed can be recorded as captured only while no other can collect for its
-    /// orders.
-    async fn hold_again(&mut self, payment: &Payment) -> Result<(), Trouble> {
-        const REFUSED: Trouble = Trouble::Never(CAPTURE);
-        for order in payment.orders() {
-            let of: [Param<'_>; 2] = [(&order, Type::TEXT), (&payment.buyer(), Type::TEXT)];
-            for row in self.db.query(OF_ORDER, &of).await? {
-                let id: String = column(&row, 0)?;
-                if id == payment.id() {
-                    continue;
-                }
-                let other = held(self.db, &id).await.map_err(|trouble| match trouble {
-                    Trouble::Refused(_) => REFUSED,
-                    trouble => trouble,
-                })?;
-                let has_ended =
-                    |it: &Held| matches!(it.payment.status, Status::Failed | Status::Cancelled);
-                if !other.as_ref().is_some_and(has_ended) {
-                    return Err(REFUSED);
-                }
+/// The orders of a payment that ended can be paid for by another one.
+pub(crate) async fn let_go(
+    db: &mut Session,
+    payment: &Payment,
+    outcome: Outcome,
+    at: &str,
+) -> Result<(), DbError> {
+    let status = match outcome {
+        Outcome::Failed => "failed",
+        Outcome::Cancelled => "released",
+        _ => return Ok(()),
+    };
+    let of: [Param<'_>; 3] = [
+        (&payment.id(), Type::TEXT),
+        (&status, Type::TEXT),
+        (&at, Type::TEXT),
+    ];
+    db.execute(FREE, &of).await?;
+    Ok(())
+}
+
+/// Keeps the key that a payment was created under with the name Stripe gave it.
+pub(crate) async fn keep_name(
+    db: &mut Session,
+    payment: &Payment,
+    reference: &str,
+) -> Result<(), DbError> {
+    let operation = payment.branch.map(Branch::operation);
+    let key = payment.recorded("operationKey").and_then(Value::as_str);
+    let of: [Param<'_>; 6] = [
+        (&key, Type::TEXT),
+        (&operation, Type::TEXT),
+        (&payment.buyer(), Type::TEXT),
+        (&reference, Type::TEXT),
+        (&payment.key(), Type::TEXT),
+        (&payment.created_at(), Type::TEXT),
+    ];
+    db.execute(KEY, &of).await?;
+    Ok(())
+}
+
+/// `holdOrdersAgain`: a payment that failed can be recorded as captured only while no other can collect for its
+/// orders. False where one can.
+pub(crate) async fn hold_again(
+    db: &mut Session,
+    payment: &Payment,
+    at: &str,
+) -> Result<bool, Trouble> {
+    for order in payment.orders() {
+        let of: [Param<'_>; 2] = [(&order, Type::TEXT), (&payment.buyer(), Type::TEXT)];
+        for row in db.query(OF_ORDER, &of).await? {
+            let id: String = column(&row, 0)?;
+            if id == payment.id() {
+                continue;
+            }
+            let other = match held(db, &id).await {
+                Err(Trouble::Refused(_)) => None,
+                other => other?,
+            };
+            let has_ended =
+                |it: &Held| matches!(it.payment.status, Status::Failed | Status::Cancelled);
+            if !other.as_ref().is_some_and(has_ended) {
+                return Ok(false);
             }
         }
-        // One that began since then has reserved the orders.
-        let own: Param<'_> = (&payment.id(), Type::TEXT);
-        if !self.db.query(HELD, &[own]).await?.is_empty() {
-            return Err(REFUSED);
-        }
-        let of: [Param<'_>; 2] = [(&payment.id(), Type::TEXT), (&self.delivery.at, Type::TEXT)];
-        self.db.execute(HOLD_AGAIN, &of).await?;
-        Ok(())
     }
+    // One that began since then has reserved the orders.
+    let own: Param<'_> = (&payment.id(), Type::TEXT);
+    if !db.query(HELD, &[own]).await?.is_empty() {
+        return Ok(false);
+    }
+    let of: [Param<'_>; 2] = [(&payment.id(), Type::TEXT), (&at, Type::TEXT)];
+    db.execute(HOLD_AGAIN, &of).await?;
+    Ok(true)
 }
 
 #[cfg(test)]

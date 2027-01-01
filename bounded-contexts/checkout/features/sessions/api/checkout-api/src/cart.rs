@@ -509,6 +509,11 @@ pub async fn quoted(
     }))))
 }
 
+/// The lines an account's agent sees, which presents no cart of before.
+pub(crate) async fn items(db: &Pool, account: &str) -> Result<Vec<Row>, Failed> {
+    Ok(Cart::read(db, account, None).await?.lines)
+}
+
 /// The cart of nobody's account. One that is not named has nothing in it, and so has one that an
 /// account has claimed.
 pub async fn guest(db: &Pool, owner: Option<String>) -> Result<Answer, Failed> {
@@ -542,25 +547,36 @@ pub struct Judged {
     pub presented: Option<String>,
 }
 
-/// The cart an account checks out, and what it comes to as its buyer has decided. None for one with
-/// nothing in it.
+/// What a cart is to a checkout that wants to begin with it.
+pub enum Brought {
+    Nothing,
+    /// More lines than one checkout takes, and how many they are.
+    TooMany(usize),
+    Judged(Box<Judged>),
+}
+
+/// The cart an account checks out, and what it comes to as its buyer has decided. One of more than `most`
+/// lines is only counted, whether or not each of them can be bought.
 pub async fn to_start(
     db: &Pool,
     account: &str,
     presented: Option<String>,
     decisions: &Decisions,
-) -> Result<Option<Judged>, Failed> {
+    most: usize,
+) -> Result<Brought, Failed> {
     let cart = Cart::read(db, account, presented).await?;
-    if cart.lines.is_empty() {
-        return Ok(None);
+    match cart.lines.len() {
+        0 => return Ok(Brought::Nothing),
+        count if count > most => return Ok(Brought::TooMany(count)),
+        _ => {}
     }
     let lines = cart.judged()?;
     let snapshot = readiness::snapshot(&lines, decisions, cart.union())?;
-    Ok(Some(Judged {
+    Ok(Brought::Judged(Box::new(Judged {
         lines: bought(&lines, &snapshot)?,
         snapshot,
         presented: cart.presented,
-    }))
+    })))
 }
 
 /// The lines of a cart that can be bought as it was judged.

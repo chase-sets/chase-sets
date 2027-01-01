@@ -41,6 +41,30 @@ Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
 
+What an agent that shops reads of one order, `GET /ucp/v1/orders/{id}`, is made in `agents.rs`. The host has that
+route and knows which agent asks
+([What agents that shop read](../../../../../../deployables/platform-api/native/README.md#what-agents-that-shop-read)).
+The same file gives Checkout's answer to an agent the orders of a checkout and what it would come to now. The latter is
+the preview that `/account/purchases/checkout/preview` answers with.
+
+## What agents read
+
+At `/mcp`, `agent_reads.rs` answers these tools and one address with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool or address                                      | Route under `/api/marketplace`                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------- |
+| `ordering.list-orders`                               | `/account/purchases`, or `/account/sales` for `side` `sale`       |
+| `ordering.get-order`                                 | `/account/purchases/{id}`, or else `/account/sales/{id}`          |
+| `chase-sets://ordering/{accountId}/orders/{orderId}` | the same                                                          |
+| `ordering.list-postage-policies`                     | `/admin/postage-policies`                                         |
+| `ordering.get-postage-policy`                        | `/admin/postage-policies/{id}`, for an id that starts with `opp_` |
+| `ordering.preview-postage-policy`                    | `POST /admin/postage-policies/preview`                            |
+
+An order is told without `reviewOutcome`, and says on which `side` of it the account is. The preview takes the spaces
+around a text away, and refuses a blank name of an option or a flag. It stores nothing.
+
 ## Who may do what
 
 1. The reads of purchases and sales need `orders.view` and tell only what the session's account bought or
@@ -57,12 +81,20 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
    refused a listing that limits what an account buys in a day or in all.
 7. Only the account a checkout was started for in Checkout can confirm it. One that Checkout does not know is
    the first buyer's who does.
+8. An agent is told an order with `orders.view`: as a purchase where its account bought it, and otherwise as a
+   sale. What the sale earns and which stock it came from is told of a sale only. A guest is told nothing there. The
+   photos, the refunds and the support cases of an order are not in that answer. The TypeScript reads them all the
+   same, so an order whose photos nobody can read is an error there and is told here.
 
 ## What a checkout becomes
 
 1. A preview reads what the lines can be bought from, the buyer's use of purchase limits, the checkout's own
    holds from Checkout's events, the postage policy and rates in force, and what an authenticity check costs.
    It sorts out the lines that cannot be sold and finds a plan for the others. It stores nothing.
+   When what a line can be bought from cannot be read, only the lines that need it are left out. They say
+   that they could not be checked, and the log says why. The first connection that is lost is replaced, and the
+   same is read again. Without another, or when that one is lost too, the whole preview fails, where the
+   TypeScript leaves out the line.
 2. `checkout/search.rs` looks for the plan. Up to 10,000 allocations are priced in every way, and the best one
    wins. Past that it starts from the cheapest copies and from each of 12 sellers, and changes one product at
    a time while that helps. Ways to meet one product are looked for in up to 20,000 steps. When those end
@@ -79,6 +111,8 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
    units.
 5. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
    An order too large for one event is 400 `cart_too_large`: nothing is stored, and the claims are given back.
+   Where giving back fails, the answer is 500 whatever stopped the confirm. The log says why, and whether a refusal
+   or which failure came before. The claims stay, and a later confirm of the checkout gives them back.
 6. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
    works it is refused. One whose process died is undone by the next confirm after 60 seconds.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
@@ -196,8 +230,10 @@ For the changes it needs besides:
    `ordering_seller_order_capacity_inputs`.
 6. `SELECT` and `UPDATE` on `ordering_listing_quantities`, whose rows it locks.
 
-In Marketplace, Checkout and Inventory it needs `SELECT` on `event_store_events`, and in Commercial Terms on
-`platform_policy_documents`.
+In Marketplace, Checkout, Inventory, Fulfillment, Catalog, Payments and Settlement it needs `SELECT` on
+`event_store_events`, and in Commercial Terms on `platform_policy_documents`. Of the last four of the seven only
+the waits read, to tell which events of a change Ordering handles, and for them it needs `USAGE` on
+`event_store_events_global_position_seq` in each.
 
 ## What it refuses and what it keeps
 
@@ -223,9 +259,12 @@ Of a change:
 1. A time is a day, or a day with a time and a zone, as in `2026-07-01` or `2026-07-01T14:00:00Z`; without a
    zone it is in UTC. The TypeScript also takes what only JavaScript reads.
 2. A connection or a commit that was lost is 500, and so is an event, an address or a payload in the database
-   that nobody writes. The TypeScript answers 400.
+   that nobody writes. For a postage policy the TypeScript answers 400.
 3. A body with a number that no double holds, such as `1e999`, is no JSON here.
 4. A history of more than 10,000 events is 500.
+5. A cancellation is 400 only for what the order or its page says against it. When another change of the order was
+   stored first it is 409 `conflict`, and nothing of it is kept. Anything else is 500, says nothing of the cause
+   and is logged, on both.
 
 Of a checkout:
 
@@ -234,13 +273,21 @@ Of a checkout:
 3. A checkout that would make no order is refused before anything is claimed. The TypeScript claims first and
    gives that back, which leaves a row of order capacity for a seller without a limit.
 4. Shipping rates are read for each request. The TypeScript uses them for a second.
+5. A preview, a confirm and the question which orders there are answer 400 only for a refusal of Ordering's own. A
+   body with a line that is null, or an id or a number that cannot be read, is one of them. Anything else is 500, on
+   both: a failed database, an amount beyond what money can be, a policy or a claim that cannot be read, tax that no
+   provider can quote, or events that changed meanwhile. The log says why.
+6. A listing whose seller has no complete address to ship from counts as one without stock, on both: another one
+   serves the line, or the line is left out. One whose fees are more than its seller gets for it is refused with
+   words for the buyer.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-ordering-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases, and
 `native-ordering-writes-parity.test.ts` and `native-ordering-checkout-parity.test.ts` beside it do so for the
-changes and for checkouts, and compare all they store. Each
+changes and for checkouts, and compare all they store. `native-agent-ordering-parity.test.ts` does so for what agents
+read, and compares what is kept of each call. Each
 compares the status, headers and body of each answer. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 each on a cluster of its own.

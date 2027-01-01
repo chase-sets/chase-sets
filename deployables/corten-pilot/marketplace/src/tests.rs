@@ -704,7 +704,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
-            "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            "other" | "buyer" | "collector" | "blocked" | "stalled" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
             // Buyers whose cart writes change what the cart holds (`counted`).
             _ if session.starts_with("counting") => actor(&[]),
             // A buyer whose cart cannot be read.
@@ -1614,6 +1614,11 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             "readiness_snapshot_stale",
             "Cart readiness changed. Review your cart before checkout.",
         ),
+        "/api/marketplace/account/checkout-sessions"
+            if session == "stalled" || body.contains(r#""entryAttemptKey":"failing-"#) =>
+        {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
+        }
         "/api/marketplace/account/checkout-sessions" if session == "collector" => {
             refusal(StatusCode::BAD_REQUEST, "cart_too_large", CART_TOO_LARGE)
         }
@@ -6970,6 +6975,26 @@ async fn a_checkout_the_api_refuses_is_the_cart_with_its_reason() {
         let page = text(&html);
         assert!(page.contains("Checkout issue Cart readiness changed. Review your cart before checkout."), "{page}");
         assert!(page.contains("Some items need attention"), "the cart as it is now: {page}");
+    }
+}
+
+/// A session orders nothing, so the buyer may press the same button again.
+#[tokio::test]
+async fn a_checkout_that_fails_to_start_says_so_where_the_buyer_pressed() {
+    let pilot = Pilot::new().await;
+    let said = "We couldn't start your checkout. Nothing was ordered. Try again in a moment.";
+    let failing = KEY.replace(&KEY[..8], "failing-");
+    let item = buy_body("", "1", VAULT, "lst_vault", "").replace(KEY, &failing);
+    for (path, who, body) in [
+        (CHECK_OUT, "stalled", DECLINED.to_owned()),
+        (ITEM_BUY, "buyer", item),
+        ("/listings/psa-8/buy", "buyer", format!("attempt={failing}")),
+    ] {
+        let (status, headers, html) = pilot.send(post(path, who, &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {html}");
+        assert!(!headers.contains_key(header::LOCATION), "{path}");
+        let page = text(&html).replace('\u{2019}', "'").replace("&#39;", "'");
+        assert!(page.contains(said) && !page.contains("Internal server error"), "{path}: {page}");
     }
 }
 
@@ -13289,7 +13314,7 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     for (order, buyer, seller) in [
         (
             "inquiry",
-            "Your order goes on as usual. Any refund from us waits",
+            "Your order goes on as usual. If we refund only part of this payment",
             "You can still ship. The bank’s question doesn’t take any money",
         ),
         (
@@ -13306,7 +13331,11 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
         ),
         ("won_started", "Your bank closed it without returning the money.", "If you haven’t shipped this order, you can now."),
         ("lost_started", "If the seller hasn’t sent this order yet, they can’t now.", "shipped this order, you can’t now."),
-        ("inquiry_done", "Any refund from us waits", "Any refund to the buyer waits until the bank has closed"),
+        (
+            "inquiry_done",
+            "If you paid for several orders together, this refund waits",
+            "A refund of only part of the payment waits",
+        ),
         ("open_done", "Any refund from us waits until then.", "Any refund to the buyer waits until the bank has decided."),
         ("won_done", "Your bank closed it without returning the money.", "without returning the money to the buyer."),
         ("lost_done", "returned the disputed amount.", "The bank returned the money to the buyer. "),
@@ -17806,6 +17835,8 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 { "catalogItemId": "cat_prismatic", "title": "Buneary", "subtitle": "Prismatic Evolutions #83", "slug": "prismatic", "category": "singles" },
             ], "count": 2 })).into_response(),
             "q=sv9%20120" => Json(json!({ "items": [{ "catalogItemId": "cat_ja", "title": "ノココッチex", "subtitle": "バトルパートナーズ #120", "slug": "ja", "category": "singles" }], "count": 1 })).into_response(),
+            // A Japanese card the catalog shows by its English name, with its own in brackets.
+            "q=glaceon%20211" => Json(json!({ "items": [{ "catalogItemId": "cat_named", "title": "Glaceon VSTAR (グレイシアVSTAR)", "subtitle": "VSTARユニバース #211", "slug": "named", "category": "singles" }], "count": 1 })).into_response(),
             "q=pikachu%2024" => Json(json!({ "items": [{ "catalogItemId": "cat_en", "title": "Pikachu VMAX", "subtitle": "30th Celebration #24", "slug": "en", "category": "singles" }], "count": 1 })).into_response(),
             // One name and number in a set of another year than the title begins with, and in one of that year.
             "q=gengar%2027" => Json(json!({ "items": [
@@ -17855,6 +17886,7 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 set("cat_party", "en", "Celebrations", "cel", Some(25), 2021),
                 set("cat_prismatic", "en", "Prismatic Evolutions", "pre", None, 2025),
                 set("cat_ja", "ja", "バトルパートナーズ", "sv9", Some(100), 2025),
+                set("cat_named", "ja", "VSTARユニバース", "s12a", Some(172), 2022),
                 set("cat_en", "en", "30th Celebration", "cel", Some(128), 2026),
                 set("cat_slab", "en", "Base Set", "bs", Some(102), 1999),
             ];
@@ -27305,6 +27337,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     // Every method's quote.
     assert!(page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"), "{page}");
     assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
+    assert!(page.contains("worked out on the amount charged to your card or bank account, including the fee itself"), "{page}");
     // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
     assert!(!page.contains("Wallet balance only $0.00"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so
@@ -30144,7 +30177,7 @@ async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
         ),
         "{shown}"
     );
-    assert!(html.contains("/payments-terms#prepaid-balance") && html.contains("noindex"), "{html}");
+    assert!(html.contains("/payments-terms#wallet-balance") && html.contains("noindex"), "{html}");
     assert!(shown.contains("Showing 100 of 130, refunds in progress first."), "{shown}");
     assert_eq!(prefix_read_count(&pilot, LOTS), 2);
 
@@ -36514,15 +36547,23 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
     let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
-    if let Some(case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred")) = census {
-        if body.contains(r#""intent":"adopt""#) && body.contains(r#""confirm":false"#) {
-            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"move-unconfirmed"}}))).into_response());
-        }
-        let adopted = body.contains(r#""intent":"adopt""#);
+    if let Some(
+        case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred" | "ebay_many" | "ebay_waits"
+        | "ebay_ran_out"),
+    ) = census
+    {
+        let asked = body.contains(r#""intent":"adopt""#);
+        // The day's checks are used up, or are once this seller asks.
+        let waits = case == "ebay_waits" || (case == "ebay_ran_out" && asked);
+        let adopted = asked && !waits;
         let legacy = match case {
             "ebay_census" => json!({"census":"needs-access","adoptable":0,"rows":[]}),
             "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
             "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
+            "ebay_many" => json!({"census":"complete","adoptable":26,"rows":(1..=26).map(|n| json!({
+                "title":format!("Card {n}"),"quantity":1,"priceUsd":"5.00","items":1,"match":"matched","matches":1,"blocker":null,
+                "adoptKey":format!("adopt-{n}")
+            })).collect::<Vec<_>>()}),
             "ebay_slabs" => json!({"census":"complete","adoptable":0,"rows":[
                 {"title":PONYTA,"quantity":1,"priceUsd":"45.00","certificate":"14800123","items":1,"match":"unknown","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Muk 13/62 CGC 9","quantity":1,"priceUsd":null,"certificate":"5550001","items":1,"match":"unmatched","matches":0,"blocker":"missing-sku","adoptKey":null},
@@ -36546,7 +36587,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "canReview":complete,"needsReview":0,"untouched":0,"rows":[],
             "legacy":legacy,
             "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
-            "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else { Value::Null },
+            "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else if waits && asked { json!("seller-daily") } else { Value::Null },
+            "deferredAt":if waits && asked { json!("2026-12-16T03:21:15.000Z") } else { Value::Null },
+            "moveRefused":if waits { json!({"reason":"seller-daily","at":"2026-12-16T03:21:15.000Z"}) } else { Value::Null },
         })).into_response());
     }
     // Each row is titled by why Chase Sets can't manage that listing.
@@ -38888,6 +38931,8 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
     // The seller desk's "Connection setup" item opens the connection, which leads to the setup.
     let (_, _, html) = pilot.send(get("/account/channels/conn_ebay", Some("channeler"))).await;
     assert_eq!(hrefs(&html, "eBay setup"), ["/account/channels/ebay?connectionId=conn_ebay"]);
+    // The manual sync is TCGplayer's alone, whether or not it can be read.
+    assert!(!text(&html).contains("TCGplayer sync") && !html.contains("manual-sync"), "{html}");
 }
 
 #[tokio::test]
@@ -39905,6 +39950,15 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     let (_, _, html) = pilot.send(get(&new("Dudunsparce%20ex%20120%2F100%20SV9%20JP"), Some("slab_lister"))).await;
     assert!(html.contains(r#"name="choose" value="cat_ja""#), "{html}");
     assert!(text(&html).contains("バトルパートナーズ #120 · Japanese"), "{html}");
+    // By its English name, where the title says it is Japanese and gives no code. The link's own title names a set.
+    let new = |title: &str| new(title).replace("Base%20Set", "");
+    assert!(!new("x").contains("Base"), "{}", new("x"));
+    let glaceon = "Glaceon%20VSTAR%20211%2F172%20VSTAR%20Universe";
+    let (_, _, html) = pilot.send(get(&new(&format!("{glaceon}%20Japanese")), Some("slab_lister"))).await;
+    assert!(html.contains(r#"name="choose" value="cat_named""#), "{html}");
+    assert!(text(&html).contains("VSTARユニバース #211 · Japanese"), "{html}");
+    let (_, _, html) = pilot.send(get(&new(glaceon), Some("slab_lister"))).await;
+    assert!(!html.contains("cat_named"), "{html}");
 
     // Chosen, with the company and grade its title says.
     let (_, _, html) = pilot.send(get(&format!("{}&choose=cat_slab", links[0]), Some("slab_lister"))).await;
@@ -40098,6 +40152,69 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
     let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_deferred/listings", Some("channeler"))).await;
     assert!(text(&html).contains("You checked eBay a moment ago, so these are your latest results."), "{html}");
     assert!(!html.contains(r#"role="alert""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_refused_move_of_ebay_listings_says_why_and_keeps_the_choices() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("/account/channels/ebay/{id}/listings");
+    let asked = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.body.contains(r#""intent":"adopt""#)).count();
+    let chosen = |html: &str| {
+        (1..=26).filter(|n| html.contains(&format!(r#"name="choices" value="adopt-{n}" checked"#))).collect::<Vec<_>>()
+    };
+    let adopt = |cards: &[usize]| {
+        let cards: String = cards.iter().map(|n| format!("&choices=adopt-{n}")).collect();
+        format!("intent=adopt&proof=snapshot{cards}&confirm_move=yes")
+    };
+
+    // As many as one move takes are chosen, and the page says how many that is.
+    let (_, _, html) = pilot.send(get(&at("ebay_many"), Some("channeler"))).await;
+    assert!(text(&html).contains("You can move up to 25 listings at a time."), "{html}");
+    assert_eq!(chosen(&html), (1..=25).collect::<Vec<_>>());
+
+    // Too many or none: the page says so, keeps what was chosen and asks eBay for nothing.
+    let every: Vec<_> = (1..=26).collect();
+    for (cards, expected) in [
+        (&every[..], "Nothing was moved. You chose 26 listings, and only 25 can move at a time."),
+        (&[], "Nothing was moved. Choose at least one listing."),
+    ] {
+        let (status, _, html) = pilot.send(post(&at("ebay_many"), "channeler", &adopt(cards), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("Move selected listings"), "{words}");
+        assert_eq!((chosen(&html), html.matches(r#"role="alert""#).count()), (cards.to_vec(), 1), "{html}");
+        assert!(!words.contains("We couldn’t confirm these matches"), "{words}");
+    }
+    assert_eq!(asked(), 0);
+
+    // While the day's checks are used up, the page says from when a move works and offers none.
+    let time = "Dec 16, 2026";
+    let (status, _, html) = pilot.send(get(&at("ebay_waits"), Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(
+        words.contains("You’ve used your eBay checks for now, and a move takes one. You can move listings after "),
+        "{words}"
+    );
+    assert!(!words.contains("Move selected listings") && !html.contains(r#"role="alert""#), "{html}");
+
+    // One confirmed from a page that still offered it is answered with the same reason, once.
+    let (status, _, html) = pilot
+        .send(post(
+            &at("ebay_ran_out"),
+            "channeler",
+            "intent=adopt&proof=snapshot&choices=adopt-charizard&confirm_move=yes",
+            false,
+        ))
+        .await;
+    assert_eq!((status, asked()), (StatusCode::CONFLICT, 1), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Nothing was moved. You’ve used your eBay checks for now, and a move takes one."), "{words}");
+    assert_eq!(words.matches("You can move listings after ").count(), 1, "{words}");
+    assert!(
+        words.contains(time) && !words.contains("Move selected listings") && !words.contains("You can check again"),
+        "{words}"
+    );
 }
 
 #[tokio::test]
@@ -40887,7 +41004,8 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
 }
 
 /// Checkout's words for a cart that does not fit in one checkout.
-const CART_TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+const CART_TOO_LARGE: &str =
+    "One checkout takes up to 250 different items, and this cart has 263. Remove 13 of them, check out, and then buy the rest.";
 
 #[tokio::test]
 async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
@@ -40897,7 +41015,7 @@ async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let page = text(&html);
     assert!(page.contains("This cart is too large for one checkout"), "{page}");
-    assert!(page.contains("Remove some items, check out, and then buy the rest. Nothing was ordered or charged."), "{page}");
+    assert!(page.contains(CART_TOO_LARGE) && page.contains("Nothing was ordered or charged."), "{page}");
     assert!(html.contains(r#"href="/account/cart""#) && !html.contains("entryAttemptKey"), "{html}");
     assert!(!page.contains("Event payload"), "{page}");
     // From the cart: Checkout's own words, on the cart.

@@ -5,7 +5,7 @@ use crate::promotion::{
     aliases::{self, Alias, ITEM, Name},
     apply::alone::{self, Observation},
     profile::Version,
-    source::Revision,
+    source::{Promotion, Revision},
 };
 use chase_sets_catalog_admin_item_runner::identity;
 use serde_json::Value;
@@ -16,7 +16,8 @@ use tokio_postgres::Row;
 pub const OBSERVATION: &str = r#"SELECT observation_id, provider_key, external_key, language_code, normalized, status,
             promoted_catalog_item_id, promoted_reference_record_id,
             to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-            source_profile_key, source_profile_version, source_mapping_fingerprint
+            source_profile_key, source_profile_version, source_mapping_fingerprint,
+            source_record_hash
      FROM catalog_source_observations
      WHERE observation_id = $1"#;
 const CONTRACT: &str = "SELECT executable_mapping_contract_json
@@ -116,7 +117,11 @@ pub fn observation(row: &Row) -> Result<Observation, Error> {
         profile: marker(9)?,
         profile_version: marker(10)?,
         mapping_fingerprint: marker(11)?,
-        ..Revision::default()
+        hash: get(row, 12)?,
+        // No step that begins with the row asks for these.
+        run: None,
+        payload: Value::Null,
+        promotion: Promotion::default(),
     };
     Ok(Observation {
         row: row_of,

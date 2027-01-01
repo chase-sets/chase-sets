@@ -55,14 +55,15 @@ WHERE stream_id = ANY($1)
   AND event_type = ANY($2)
 ORDER BY stream_id, stream_version";
 
-/// `unfinishedPostageBatches`, with `unshippedLabels`: the batches with a package whose purchase is not
-/// closed, or that has a real label and is not marked shipped, the newest first. A label counts until its
-/// own package leaves, and one that a later label replaced does not count.
-const UNFINISHED: &str = "\
-WITH unshipped AS (
-  SELECT operation.request_json->>'batch' AS batch, count(*)::int AS packages
+/// `unshippedLabels`: a seller's labels of packages that are not marked shipped.
+macro_rules! unshipped {
+    ($seller:literal) => {
+        concat!(
+            "\
   FROM fulfillment_postage_label_operations AS operation
-  WHERE operation.seller_account_id = $2
+  WHERE operation.seller_account_id = ",
+            $seller,
+            "
     AND operation.subject_kind = 'channel-fulfillment-record'
     AND operation.operation_kind = 'purchase-usps-label'
     AND operation.provider_mode = 'production'
@@ -99,6 +100,24 @@ WITH unshipped AS (
             IS DISTINCT FROM COALESCE(operation.request_json->>'packageId', operation.subject_id)
         )
     )
+"
+        )
+    };
+}
+
+/// `countUnshippedChannelPackages`
+const UNSHIPPED: &str = concat!("SELECT count(*)::int AS packages\n", unshipped!("$1"));
+
+/// `unfinishedPostageBatches`, with `unshippedLabels`: the batches with a package whose purchase is not
+/// closed, or that has a real label and is not marked shipped, the newest first. A label counts until its
+/// own package leaves, and one that a later label replaced does not count.
+const UNFINISHED: &str = concat!(
+    "\
+WITH unshipped AS (
+  SELECT operation.request_json->>'batch' AS batch, count(*)::int AS packages
+",
+    unshipped!("$2"),
+    "\
   GROUP BY 1
 )
 SELECT confirmed.stream_id, COALESCE(unshipped.packages, 0) AS to_ship
@@ -143,7 +162,15 @@ WHERE confirmed.tenant_id = $1
         AND begun.request_json->>'batch' = confirmed.payload->>'batch'
     ))
 ORDER BY confirmed.global_position DESC
-LIMIT 20";
+LIMIT 20"
+);
+
+/// How many packages have a label and are not marked shipped, of all a seller's.
+pub async fn unshipped(db: &Pool, seller: &str) -> Result<i64, Failed> {
+    let rows = all(db, UNSHIPPED, &[Bind::Text(seller)]).await?;
+    let packages = rows.first().and_then(|row| row.get("packages"));
+    packages.and_then(Value::as_i64).ok_or_else(unread)
+}
 
 /// `quoteFreshMs`: how long the price of another label stands once it was confirmed.
 pub const FRESH: i64 = 15 * 60 * 1_000;

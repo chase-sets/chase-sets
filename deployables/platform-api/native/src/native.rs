@@ -2,6 +2,7 @@
 //! the handler's answer.
 
 use crate::{
+    agent_tools::Here,
     config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
     errors, files,
     freshness::Freshness,
@@ -39,6 +40,8 @@ use tracing::Instrument;
 /// them whole.
 const TURNS: usize = 4;
 const TURN_WAIT: Duration = Duration::from_secs(5);
+/// How long a context may take at the start. A container that does not listen for a minute is ended without a word.
+const TO_BEGIN: Duration = Duration::from_secs(20);
 
 struct Shared {
     /// Each context's handlers, by the name of its mount.
@@ -100,9 +103,17 @@ impl Native {
         let actors = pool(AUTH)
             .zip(pool(IDENTITY))
             .map(|(auth, identity)| Actors::new(auth, identity));
+        let streams = config.streams.as_ref().map(|control| {
+            let contexts = config.ownership.contexts().iter();
+            let names = contexts.map(|context| context.mount.name);
+            Streams::new(control, config.databases.limits, names)
+        });
         let hosted = pool(PLATFORM_OPERATIONS).map(|policies| {
             let limits = Arc::new(Limits::new(policies));
-            Hosted::new(pools.clone(), config.settings.clone(), limits)
+            let hosted = Hosted::new(pools.clone(), config.settings.clone(), limits);
+            // Before any handler asks for it.
+            hosted.shared(|| Here::new(&config.ownership, streams.as_ref()));
+            hosted
         });
         let answers = |hosted: &Hosted| {
             let ready =
@@ -115,14 +126,20 @@ impl Native {
             actors,
             patience: config.patience,
             freshness: Freshness::for_service(),
-            streams: config.streams.as_ref().map(|control| {
-                let contexts = config.ownership.contexts().iter();
-                let names = contexts.map(|context| context.mount.name);
-                Streams::new(control, config.databases.limits, names)
-            }),
+            streams,
             room: Room::new(SIZES, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
+    }
+
+    /// What the contexts do before the first request. The host does not start where one of them fails or takes long.
+    pub async fn begin(&self) -> Result<(), String> {
+        for (name, answers) in &self.0.contexts {
+            let begun = tokio::time::timeout(TO_BEGIN, answers.clone().begin()).await;
+            let begun = begun.map_err(|_| format!("{name} could not begin within {TO_BEGIN:?}"))?;
+            begun.map_err(|failed| format!("{name} could not begin: {failed}"))?;
+        }
+        Ok(())
     }
 
     pub fn streams(&self) -> Option<Streams> {
@@ -194,7 +211,11 @@ impl Native {
 
         let actor = match rule.access {
             Access::Open => None,
-            Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
+            Access::Optional
+            | Access::SignedIn
+            | Access::Permission(_)
+            | Access::AnyOf(_)
+            | Access::AllOf(_) => {
                 let credentials = Credentials::of(&parts.headers);
                 match room::looks(actors.resolve(&credentials)).await {
                     (Ok(actor), _) => actor,
@@ -544,6 +565,14 @@ async fn answer_agent_access(
     matched(signal, request).await
 }
 
+async fn answer_agent_shopping(
+    _: Params<agent_shop::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
 /// One that may take longer: the relay asks for it below a prefix of its own, which has another deadline.
 async fn answer_slowly(
     _: Params<slow::Rest<'_>>,
@@ -569,7 +598,7 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp/oauth`: Corten's are
+/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp`: Corten's are
 /// types, one for each address, while these are data a context's crate lists and configuration turns
 /// on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
@@ -633,6 +662,17 @@ pub mod agent_access {
     }
 }
 
+#[corten::routes(api = Shop)]
+pub mod agent_shop {
+    #[route("/ucp/v1", any = answer_agents)]
+    pub struct Shop;
+
+    #[route("/ucp/v1/{*rest}", any = answer_agent_shopping)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,6 +703,7 @@ mod tests {
             ("collections", None),
             ("identity", Some("identity")),
             ("platform-operations", Some("platform-operations")),
+            ("pricing", None),
         ];
         assert_eq!(announced, BTreeMap::from(expected));
     }

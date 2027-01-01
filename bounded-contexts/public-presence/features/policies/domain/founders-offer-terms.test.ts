@@ -17,6 +17,7 @@ import {
   type PublicPolicyArtifact,
 } from "./policy-artifact";
 import { publicPolicyRegistry } from "./policy-registry";
+import { termsOfServicePolicyArtifact } from "./terms-of-service";
 
 const subjectIds = [
   "eligibility-and-cap",
@@ -401,8 +402,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
       [
         "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions",
         /id: "fees-and-deductions"/,
-        /seller-funded fulfillment allowance under the Marketplace Sales Fee Schedule/,
-        /funds the order's Order Protection contribution first and your shipping cost second/,
+        /\*\*Sales fee, allowance and payout fee\.\*\* Section 6 of the Terms and the \[fee schedule\]\(\S+\) set these\./,
       ],
     ],
   ],
@@ -535,7 +535,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     [
       [
         "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts#launch-schedule",
-        /marketplaceSalesFeePercentageBps: 500,/,
+        /marketplaceSalesFeePercentageBps: 299,/,
         /marketplaceSalesFeeFixedAmount: "0.00",/,
         /marketplaceSalesFeeCapAmount: "25.00",/,
       ],
@@ -551,7 +551,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
       ],
       [
         "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#schedule-values",
-        /marketplaceSalesFeePercentageBps: 500,/,
+        /marketplaceSalesFeePercentageBps: 299,/,
         /marketplaceSalesFeeFixedAmount: "0.00",/,
         /marketplaceSalesFeeCapAmount: "25.00",/,
       ],
@@ -559,7 +559,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#published-rate",
         /publishes only reviewed field-level permissions/,
         /createPublicPolicyValuesRuntime/,
-        /"marketplace-sales-fee.standard.bps"\]\.value\)\.toBe\(500\)/,
+        /"marketplace-sales-fee.standard.bps"\]\.value\)\.toBe\(299\)/,
       ],
     ],
   ],
@@ -599,6 +599,10 @@ function replaceEvidence(prefix: string, replace: (value: string) => string): Pu
 describe("founders clause-level source authority", () => {
   it("cites actual owners and current quote-to-lock wiring for every numeric and fee-lock assumption", () => {
     assertCitations(artifact);
+    // The Seller Agreement sends the allowance to the sixth section of the Terms, so that section has to state it.
+    expect(termsOfServicePolicyArtifact.sections[5]!.draftText).toContain(
+      "The seller's allowance pays for Order Protection first and shipping second.",
+    );
   });
   it("rejects blanket fee-lock and unrelated plausible ranges for photos independently", () => {
     for (const ref of [
@@ -668,7 +672,7 @@ describe("founders clause-level source authority", () => {
   it("rejects each changed canonical schedule value without copying those values into public text", () => {
     const path = "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts";
     for (const [before, after] of [
-      ["PercentageBps: 500", "PercentageBps: 501"],
+      ["PercentageBps: 299", "PercentageBps: 300"],
       ['FixedAmount: "0.00"', 'FixedAmount: "0.01"'],
       ['CapAmount: "25.00"', 'CapAmount: "26.00"'],
     ]) {

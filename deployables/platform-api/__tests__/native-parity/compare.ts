@@ -18,6 +18,8 @@ export type Answer = Readonly<{
   status: number;
   headers: Readonly<Record<string, string>>;
   text: string;
+  /** The same as it came, for a file that is no text. */
+  bytes: Buffer;
   json: <Body>() => Body;
 }>;
 export type Answers = Readonly<Record<Side, Answer>>;
@@ -61,11 +63,13 @@ export function send(port: number, ask: Ask): Promise<Answer> {
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
         response.on("error", reject);
         response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
+          const bytes = Buffer.concat(chunks);
+          const text = bytes.toString("utf8");
           resolve({
             status: response.statusCode ?? 0,
             headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name, String(value)])),
             text,
+            bytes,
             json: <Body>() => JSON.parse(text) as Body,
           });
         });
@@ -96,7 +100,7 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
  * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
- * hour, and fifteen to use a link. A founder is one for
+ * hour, and fifteen to use a link. An agent may hand a buyer over for six hours. A founder is one for
  * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
@@ -107,6 +111,7 @@ const ahead = [
   30 * minute,
   hour,
   4 * hour,
+  6 * hour,
   12 * hour,
   day,
   2 * day,
@@ -335,7 +340,8 @@ export class Comparison {
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash or hashes an
    * answer must hold, where they are of something each side said on its own, such as a time. `told` is
    * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
-   * `counts` looks only at how many events the headers name, where the rows are compared after it.
+   * `counts` looks only at how many events the headers name, where the rows are compared after it. `within` so many
+   * seconds they may say to wait.
    */
   async same(
     name: string,
@@ -346,13 +352,15 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      within = later,
       place = (to) => to,
       counts = false,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | readonly string[] | null;
-      told?: (answer: Answer) => string;
+      told?: (answer: Answer) => string | Promise<string>;
+      within?: number;
       place?: (to: string) => string;
       counts?: boolean;
     }> = {},
@@ -373,7 +381,7 @@ export class Comparison {
       );
     const [hashes, others] = [typescript, native].map((answer) => [hashOf?.(answer) ?? []].flat());
     for (const [index, hash] of hashes!.entries()) if (others![index]) this.twins.pair(hash, others![index]);
-    this.note(name, this.twins.difference(told(typescript), told(native)));
+    this.note(name, this.twins.difference(await told(typescript), await told(native)));
     const own = relayed ? {} : nativeHeaders;
     for (const header of new Set([
       ...Object.keys(typescript.headers),
@@ -387,7 +395,7 @@ export class Comparison {
       // It writes one policy on all it answers, where the TypeScript API has another for a picture.
       if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
-      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
+      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const [one, other] = [left, right].map((value) => {
           const text = headerText(header, header === "location" ? place(value) : value);
           return counts ? counted(header, text) : text;

@@ -74,6 +74,8 @@ pub struct Row {
 #[derive(Default, Clone)]
 pub struct World {
     pub streams: BTreeMap<String, Vec<Entry>>,
+    /// How many events it ever stored.
+    pub stored: i64,
     pub rows: Vec<Row>,
     pub held: Vec<String>,
     pub linked: Option<String>,
@@ -121,8 +123,16 @@ impl World {
             kind: kind.into(),
             payload,
             corrects: None,
+            at: None,
         };
-        self.streams.entry(stream.into()).or_default().push(entry);
+        self.keep(stream.into(), entry);
+    }
+
+    fn keep(&mut self, stream: String, entry: Entry) {
+        self.stored += 1;
+        let at = Some(self.stored);
+        let history = self.streams.entry(stream).or_default();
+        history.push(Entry { at, ..entry });
     }
 
     pub fn kinds(&self, stream: &str) -> Vec<&str> {
@@ -330,14 +340,15 @@ impl Fault for Refusal {
 
 impl World {
     fn put(&mut self, write: &Write, corrects: Option<&Correction>) {
-        let stream = self.streams.entry(write.stream.clone()).or_default();
+        self.streams.entry(write.stream.clone()).or_default();
         for event in write.events.iter().cloned() {
             // The one over PostgreSQL stores no other kinds.
             assert!(matches!(event.kind, Cow::Borrowed(_)), "{}", event.kind);
-            stream.push(Entry {
+            let entry = Entry {
                 corrects: corrects.cloned(),
                 ..event.stored()
-            });
+            };
+            self.keep(write.stream.clone(), entry);
         }
     }
 
@@ -414,7 +425,7 @@ impl Store for World {
     async fn write(&mut self, writes: &[Write]) -> Result<bool, Refusal> {
         self.writes += 1;
         if let Some((stream, entry)) = self.others.pop().flatten() {
-            self.streams.entry(stream).or_default().push(entry);
+            self.keep(stream, entry);
         }
         let is_stored = writes.iter().all(|write| self.is_at(write));
         if is_stored {

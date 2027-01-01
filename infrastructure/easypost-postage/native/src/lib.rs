@@ -11,6 +11,7 @@ pub use reviewed::{Declined, Missed, Reviewed};
 
 mod address;
 pub mod choice;
+pub mod document;
 mod order;
 mod reviewed;
 #[cfg(test)]

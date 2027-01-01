@@ -12,6 +12,9 @@ same rows under the same locks, so requests may be split between them.
 | `GET /consent` | the session that was asked | what that page shows |
 | `POST /authorize` | the same | yes or no, and back to the platform with a code or an error |
 | `POST /token` with `refresh_token` | whoever has the token | new tokens for the old |
+| `POST /token` with `authorization_code` | whoever has the code and its verifier | the first tokens, once ends are recorded |
+| `POST /revoke` | whoever has a token | ends its grant, once ends are recorded |
+| `POST /authorizations/{id}/revoke` | the person's own session | ends a grant of the account, once ends are recorded |
 | `GET /authorizations`, `GET /authorizations/{id}` | the person's own session | the grants of the account, with what each may spend and what it spent |
 | `GET /authorizations/{id}/activity` | the same | the calls made under the grant |
 | `PUT /authorizations/{id}/mandate` | the same | what the agent may spend |
@@ -21,8 +24,12 @@ same rows under the same locks, so requests may be split between them.
 | `GET /authorizations/{id}/revocation/{attemptId}` | the same | how far an attempt to end the grant has come |
 | `POST /introspect` | whoever has the token | what the token is good for |
 
-The host relays everything else below `/ucp`: `POST /token` with an `authorization_code`, ending a grant, and all of
-`/ucp/v1` and `/ucp/mcp`. A code made by either host is good at the TypeScript API.
+Ends are recorded once an operator has turned that on, which adds one event to Identity and is never undone. Until then
+the host reads such a request and relays it with nothing stored, because the TypeScript API then ends a grant in its
+earlier way. So it does with a code, whose new grant may have to end again at once.
+
+The host relays everything else below `/ucp`: all of `/ucp/v1` and `/ucp/mcp`. A code made by either host is good at
+the other.
 
 One thing is asked of another server. A client may be known by an `https` address instead of registering, and then what
 is there is read, for `/authorize` and `/consent`. The rule of where that may go is the one for webhooks, no redirect is
@@ -58,7 +65,19 @@ though the TypeScript API takes one. Of several addresses a name stands for each
     platform that did not get its answer has to be linked anew, as with the TypeScript API.
 13. Tokens, codes and the consent's own token are stored as their SHA-256 only.
 14. No answer to `POST /token` may be kept: each has `Cache-Control: no-store` and `Pragma: no-cache`, a failure too.
-15. Text with half of a surrogate pair, or a number no double holds, makes a body one that is no JSON.
+15. A code is good once, for the client and the address it was asked for with, and only with its verifier. It is used
+    up before the grant is made, so where a host dies in between, the platform has to be linked anew. Where the person
+    first proved who they are after the code was made, the new grant ends again and the platform gets no tokens.
+16. An end is put on record first, then done in steps: the grant, the payment methods saved under it, the order updates
+    that wait for it alone, and the record that all is done. Marketplace is asked first to stop what rests on the grant.
+    Where a step fails or 20 seconds have passed, the answer is 503 (`temporarily_unavailable` to a token,
+    `failed-safe` to a person). Asking again goes on from there, and so does the
+    [recovery job](../../../features/agent-grants/api/revocation-recovery-runner/README.md). No payment provider is asked.
+17. An end can name an attempt, a UUID in `Idempotency-Key` or `attempt_id`. The same attempt is told the same again. An
+    attempt that is none, or that another grant, person or session made, is 409 to a person and 503 to a token. A
+    request that names none is always the same attempt.
+18. Whoever sends a token nobody has gets the same 200 as for one that ends a grant.
+19. Text with half of a surrogate pair, or a number no double holds, makes a body one that is no JSON.
 
 ## Limits
 
@@ -66,8 +85,8 @@ Registering is counted by address, 120 an hour. `GET` and `POST /authorize` are 
 and `GET /consent` by person, 30 a minute. `POST /token` is counted by address, 300 a minute. The count is a row of
 `auth_attempt_counts`, so every process of both hosts counts together. It comes before anything of the
 request is parsed, a client is looked up or a document is fetched. Only of a request for tokens the body is read
-first, because the TypeScript API counts those with a code itself. One whose body cannot be read is not counted. One
-too many is 429 with `Retry-After`.
+first, and with a code also whether ends are recorded yet, because the TypeScript API counts those it is left itself. One whose body cannot be read is not counted. One
+too many is 429 with `Retry-After`. Ending a grant is not counted, as with the TypeScript API.
 
 ## Settings
 
@@ -82,24 +101,31 @@ All are the TypeScript API's, of the same names:
 
 ## Database access
 
-The host reads `DATABASE_URL_AUTH`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_MARKETPLACE` and
+The host reads `DATABASE_URL_AUTH`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_PAYMENTS` and
 `PLATFORM_CONTROL_DATABASE_URL`. Besides what every context needs, its logins need:
 
-1. In Auth, `SELECT` on `auth_first_contact_proofs` and `identity_agent_webhook_deliveries`, `INSERT` on
-   `identity_ucp_oauth_authorization_codes`, `SELECT` and `INSERT` on `identity_ucp_oauth_clients` and
+1. In Auth, `SELECT` on `auth_first_contact_proofs` and `identity_agent_webhook_deliveries`, `SELECT` and `INSERT` on
+   `identity_ucp_oauth_authorization_codes`, `identity_ucp_oauth_clients` and
    `identity_ucp_oauth_consent_requests`, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`. Of the
-   clients `UPDATE` of `webhook_callback_url`, `webhook_signing_secret` and `webhook_signing_secret_created_at`, and of
-   the consents of `consumed_at`.
-2. In Identity, `SELECT` on `event_store_events` and `event_store_streams`, and on
-   `identity_linked_platform_authorizations` `UPDATE` of `updated_at`, `last_refreshed_at`, `refresh_token_rotated_at`
-   and of `access_token_hash`, `access_token_expires_at`, `refresh_token_hash` and `refresh_token_expires_at`.
+   clients `UPDATE` of `webhook_callback_url`, `webhook_signing_secret` and `webhook_signing_secret_created_at`, of the
+   codes and the consents of `consumed_at`, and of the deliveries of `status`, `last_error` and `updated_at`.
+2. In Identity, `SELECT` and `INSERT` on `event_store_events` with `USAGE` of its sequence, `SELECT`, `INSERT` and
+   `UPDATE` on `event_store_streams`, `SELECT`, `INSERT` and `UPDATE` of `completed` on
+   `identity_agent_grant_revocation_work` with `USAGE` of its sequence, and on
+   `identity_linked_platform_authorizations` `INSERT` and `UPDATE` of `updated_at`, `last_refreshed_at`,
+   `refresh_token_rotated_at`, `access_token_hash`, `access_token_expires_at`, `refresh_token_hash`,
+   `refresh_token_expires_at`, `status`, `revoked_at` and `revocation_reason`.
 3. In Identity and Marketplace, `SELECT` and `INSERT` on `event_configuration_store_identity` and
    `event_configuration_guard_history`, and `SELECT`, `INSERT` and `UPDATE` on `event_configuration_journal_heads`.
-4. In the control database, `SELECT` on `platform_agent_grant_spend_authorizations` and `platform_mcp_audit_log`, and
+4. In Payments, `SELECT` and `INSERT` on `event_store_events` with `USAGE` of its sequence and on
+   `payments_saved_checkout_instrument_audit`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams` and
+   `payments_revoked_agent_grants`, `SELECT` and `UPDATE` on `payments_saved_checkout_instruments`, and `SELECT` on
+   `payments_saved_checkout_setup_sessions`.
+5. In the control database, `SELECT` on `platform_agent_grant_spend_authorizations` and `platform_mcp_audit_log`, and
    `SELECT, INSERT, UPDATE` on `platform_agent_grant_spending_mandates`.
 
-A change takes a connection of Identity first and then one of the other database. Where both are one database, one
-connection does both.
+An end takes one connection at a time. Any other change takes a connection of Identity first and then one of the other
+database. Where both are one database, one connection does both.
 
 ## Proof
 

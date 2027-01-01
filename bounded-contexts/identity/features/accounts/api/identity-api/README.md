@@ -139,6 +139,12 @@ Who is a platform administrator is decided in one place, `Acting::is_platform_ad
 from what the host resolved for the request: a member with that role who signed in. An agent acts for the
 member and the account that linked it. The host gives that only to a context that asks for it.
 
+Agents read some of it at `/mcp` too. `agents.rs` offers eleven tools and the address of an account, after the `mcp.ts`
+of each feature, and runs the handler of the route that tells the same. `identity.get-account` tells a caller their own
+account. The ten others are for who operates the platform, which the host asks of Identity before each call, and tell
+what the route tells `platform-admin`. There an agent of an administrator is let in as well, with the scopes for it
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
 ## A change with a key
 
 A change is made with a key its caller makes, a random UUID in `Idempotency-Key`. Whoever lost the answer sends
@@ -337,6 +343,9 @@ refused, as above.
    request. Without a body it is `operator-other`. The answer does not tell the reason.
 3. A founder's badge is given by a claim alone and stays. A hold on payouts is not a badge any more.
 4. Whether somebody else is reached at an address is asked of `identity_user_emails` and `identity_user_phones`.
+   The e-mail address a person was made with has the id `<userId>-primary-email`, and every other contact has one that
+   starts with `ctm_`. `platform-admin` confirms either, each time anew, and the event names who did. That ends no
+   sign-in and is no proof by the person: the first one they give ends what was there before it, as `auth-api` says.
 5. Before an account is closed, and before an account or a person is suspended or given back, what Marketplace was given for them is closed, as for a
    membership that changes with a key. A command for an account or a membership holds the account's lock.
 6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent
@@ -426,8 +435,9 @@ or with one that is not whole and meant for this deployment, nobody may.
    came of it. Where it cannot be stored, nothing is given.
 3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
    nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
-   which holds only while the record is the same. The TypeScript records who may when it starts, and this host at the
-   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well.
+   which holds only while the record is the same. Both hosts record who may when they start, before they answer
+   anybody. A host that was told others of the revision that is recorded, or that finds a record it cannot read, does
+   not start. One that was told an earlier revision does, and gives nothing.
 4. The same request again is 200 with `appended` false.
 5. Only `platform-admin` in a session reads whether an account has it. That answer is kept in no cache.
 
@@ -543,7 +553,8 @@ needs nothing in their databases.
 To change anything it needs:
 
 1. `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the
-   sequence `event_store_events_global_position_seq`.
+   sequence `event_store_events_global_position_seq`. A host that is told who may give a capability needs these when it
+   starts, also where every change is left to the TypeScript API.
 2. For a consent, `SELECT` on `event_subscription_applications`, and `SELECT` and `UPDATE` on
    `event_projection_group_generations` and `event_projection_group_revisions`. It changes neither: it locks their
    rows, which PostgreSQL allows only to a login that may update them.

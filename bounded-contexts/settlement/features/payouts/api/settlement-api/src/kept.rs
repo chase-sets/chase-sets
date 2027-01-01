@@ -129,18 +129,19 @@ impl Kept {
 
 /// `operatorReason`: why an operator does it, which has to be said.
 pub async fn reason(body: Body) -> Result<String, Stop> {
-    let body = coerce::parse(&body.read().await?);
-    let stated = body.as_ref().and_then(|body| body.get("reason")?.as_str());
-    let reason = js::trim(stated.unwrap_or_default());
-    if reason.is_empty() || js::length(reason) > LONGEST_REASON {
-        let status = StatusCode::BAD_REQUEST;
-        return Err(Stop::Refused(Answer::refused(
-            status,
-            "validation_failed",
-            None,
-        )));
-    }
-    Ok(reason.to_owned())
+    let body = coerce::parse(&body.read().await?).unwrap_or_default();
+    stated(&body).ok_or_else(invalid)
+}
+
+/// `boundedReason`
+pub fn stated(body: &Value) -> Option<String> {
+    let reason = js::trim(body.get("reason")?.as_str()?);
+    let is_one = !reason.is_empty() && js::length(reason) <= LONGEST_REASON;
+    is_one.then(|| reason.to_owned())
+}
+
+pub fn invalid() -> Stop {
+    Answer::refused(StatusCode::BAD_REQUEST, "validation_failed", None).into()
 }
 
 /// `keptFactActionStatus`

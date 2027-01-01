@@ -3449,6 +3449,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "ordering.payment-dispute-lost.run"
             ),
             (
+                payment_deadlines::RefundedOrders::SCHEDULE.name,
+                "ordering.refunded-order-cancellation.run"
+            ),
+            (
                 refund_effects::RefundDecisions::SCHEDULE.name,
                 "payments.refund-decisions.run"
             ),
@@ -4816,6 +4820,83 @@ fn job_replies_count_what_was_due_ran_and_acted() {
     );
 }
 
+/// Every hosted job's pass becomes a `Done`, and nothing else writes its reply. The worker's
+/// own check reads the same file (`native-jobs.test.ts`).
+#[test]
+fn whatever_a_job_counts_its_reply_is_one_the_worker_accepts() {
+    let pass = |due, ran, acted| JobPass::Ran { due, ran, acted };
+    let done = |pass, failed: &[(&str, Option<&str>)], amounts: &[(&'static str, &str)]| Done {
+        pass,
+        failed: failed
+            .iter()
+            .map(|(item, code)| Failed {
+                item: (*item).into(),
+                code: code.map(Into::into),
+            })
+            .collect(),
+        amounts: amounts.iter().map(|(n, a)| (*n, (*a).into())).collect(),
+    };
+    let long = "a".repeat(200);
+    let gone = [("a.b", None); 12];
+    let most = u64::MAX;
+    let words = [
+        ("a", Some("57014")),
+        ("b", Some("unrenderable")),
+        ("c", Some("record-unavailable")),
+        ("d", Some("ses-refused-429-TooManyRequestsException")),
+        ("e", Some("carrier-refused-500")),
+        ("f", Some("one-two-three-four")),
+    ];
+    let refused = [
+        ("a", Some("")),
+        ("b", Some("secret")),
+        ("c", Some("no-recipient-usr_1")),
+        ("d", Some("ses-refused-42")),
+        ("e", Some("one-two-three-four-five")),
+        ("f", Some("record-unavailable=1")),
+        ("g", Some("two words")),
+        ("h", Some("ses-refused-429-Type-more")),
+    ];
+    let items = [
+        ("connection/1:2 é", None),
+        ("", None),
+        (long.as_str(), Some("57014")),
+        ("line\nbreak", None),
+    ];
+    let sums = [
+        ("driftAmount", "-1.01"),
+        ("drift", "1.00"),
+        ("Amount", "1.00"),
+        ("aAmount", "1.005"),
+        ("bAmount", "+1.00"),
+        ("cAmount", "-999999999999.99"),
+        ("dAmount", "1.00"),
+        ("eAmount", "1.00"),
+        ("fAmount", "1.00"),
+    ];
+    let replies: String = [
+        done(JobPass::NotDue, &[("a.b", None)], &[]),
+        done(JobPass::Contended, &[], &[]),
+        // As its runner counted it.
+        done(pass(3, 2, 1), &[("a.b", None)], &[]),
+        // More acted than ran, more ran than were due, and more failed than were left.
+        done(pass(7, 7, 33), &[], &[]),
+        done(pass(1, 0, 3), &[("a.b", None)], &[]),
+        done(pass(0, 2, 0), &[], &[]),
+        done(pass(2, 1, 1), &gone, &[]),
+        done(pass(0, 0, 0), &gone[..1], &[]),
+        done(pass(most, most, most), &gone, &[]),
+        done(pass(6, 0, 0), &words, &[]),
+        done(pass(8, 0, 0), &refused, &[]),
+        done(pass(4, 0, 0), &items, &[]),
+        done(pass(1, 1, 1), &[], &sums),
+    ]
+    .into_iter()
+    .map(|done| reply(Ok(Some(done))))
+    .collect();
+    assert_eq!(replies, include_str!("job-replies.txt"));
+}
+
 #[cfg(unix)]
 const IDLE_SOCKET: &str = "/private/idle.sock";
 #[cfg(windows)]
@@ -4964,6 +5045,7 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
         ("DISCOVERY_SCHEDULE_SOCKET", Some(SOCKET)),
         ("DISCOVERY_SCHEDULE_OWNER", Some("worker-1:7")),
         ("DISCOVERY_SCHEDULE_APART", Some("")),
+        ("DISCOVERY_SCHEDULE_DELIVERIES", Some("")),
         (
             CONTROL,
             Some("postgresql://control_role:fixture@pooler:25061/control-runtime"),
@@ -4990,7 +5072,9 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
     );
     assert_eq!(
         schedule_fingerprint("build-1", schedule, &binding).unwrap(),
-        format!("fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= {binding}\n")
+        format!(
+            "fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= deliveries= {binding}\n"
+        )
     );
     let contexts = config.schedule_contexts().unwrap();
     assert_eq!(contexts.len(), 5);
@@ -5008,6 +5092,7 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
         ("DISCOVERY_SCHEDULE_OWNER", "worker 1"),
         // Not a job this host runs.
         ("DISCOVERY_SCHEDULE_APART", "search-embeddings"),
+        ("DISCOVERY_SCHEDULE_DELIVERIES", "search-embeddings"),
         ("DISCOVERY_SCHEDULE_SOCKET", IDLE_SOCKET),
         (CONTROL, "postgresql://other:fixture@pooler:25061/control"),
     ] {

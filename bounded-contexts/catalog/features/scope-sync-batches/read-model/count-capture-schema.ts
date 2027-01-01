@@ -1,3 +1,5 @@
+// Count captures are no longer made, and nothing writes here. The period ledger (count-store.ts) still reads what
+// earlier ones sent, so the table stays for now.
 export const countCaptureTableSchemaSql = `CREATE TABLE IF NOT EXISTS catalog_scope_sync_count_capture_history (
   position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   run_id text NOT NULL,

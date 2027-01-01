@@ -266,6 +266,14 @@ const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batche
 const BATCH_CREDITS: &str =
     include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
+const HELD_FILE: &str =
+    include_str!("../../../../features/scope-sync-batches/domain/held-set-export.ts");
+const HELD_UPLOAD: &str =
+    include_str!("../../../../features/scope-sync-batches/api/held-set-upload.ts");
+const HELD_SETS: &str =
+    include_str!("../../../../features/scope-sync-batches/api/held-set-resolution.ts");
+const TCGPLAYER: &str =
+    include_str!("../../../../features/source-observations/api/providers/tcgplayer/adapter.ts");
 const BATCH_WORDS: &str =
     include_str!("../../../../features/scope-sync-batches/ui/localization/locales/en.ts");
 const SCOPE_PLANS: &str = include_str!(
@@ -1550,12 +1558,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             BATCH_ROUTES,
-            "  app.use(\"*\", async (c, next) => {",
-            "  // Every capture outcome",
-            0x4b1f_ed41_bfbe_6cf8,
-        ),
-        (
-            BATCH_ROUTES,
             "  app.get(\"/:batchId\", async (c) => {",
             "\n  return app;\n",
             0x8110_c83d_6f09_3c53,
@@ -1565,6 +1567,18 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function cancel(input: {",
             "\n  return {\n",
             0xec0d_17b9_9c43_2ce3,
+        ),
+        (
+            BATCHES,
+            "  async function create(input: {",
+            "  async function get(batchId: string",
+            0x3a67_c5cd_01dc_925b,
+        ),
+        (
+            BATCHES,
+            "  async function findCompletedByFingerprint(",
+            "  async function listUnits(",
+            0x3778_cdd5_937e_9fa3,
         ),
         (
             BATCHES,
@@ -1595,6 +1609,42 @@ fn the_typescript_is_the_one_this_follows() {
             "const costUnknown =",
             "",
             0x097f_fae0_8c4c_7d9e,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.post(\"/resolve-held-sets\"",
+            "  app.post(\"/preview\"",
+            0x1fb3_e5c1_15bb_2a74,
+        ),
+        (
+            HELD_FILE,
+            "export const heldSetExportContract = ",
+            "",
+            0xd928_f4cf_5417_e42c,
+        ),
+        (
+            HELD_UPLOAD,
+            "async function readHeldSetMultipart(",
+            "",
+            0x1bc9_0bab_3b0c_0214,
+        ),
+        (
+            HELD_SETS,
+            "export async function resolveHeldSetExport(",
+            "",
+            0x5064_526c_433d_f570,
+        ),
+        (
+            TCGPLAYER,
+            "export const TCGPLAYER_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY = ",
+            "export const TCGPLAYER_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY = ",
+            0x3d6a_da0d_cf59_3b2d,
+        ),
+        (
+            TCGPLAYER,
+            "export const tcgplayerSingleCardUnitConstraints: ",
+            "export function constraintsForTcgplayerUnit(",
+            0x5b63_8ded_2ea1_809f,
         ),
         (
             ATTENTION,
@@ -2777,19 +2827,10 @@ const LEFT: [(&str, &str); 4] = [
 ];
 
 /// What is left of the batches of sets: whatever plans one or counts what it would cost.
-const BATCHES_LEFT: [(&str, &str); 14] = [
-    ("POST", "/count-capture/baseline"),
-    ("POST", "/count-capture/initial-notice"),
-    ("POST", "/count-capture/usage"),
-    ("POST", "/count-capture/quote-readback"),
-    ("POST", "/count-capture/final-notice"),
-    ("POST", "/count-capture/freeze"),
-    ("POST", "/count-capture/complete"),
-    ("POST", "/count-capture/pre-confirm"),
+const BATCHES_LEFT: [(&str, &str); 5] = [
     ("POST", "/counts/quote"),
     ("POST", "/counts/acquire"),
     ("GET", "/counts/quote/{quoteId}"),
-    ("POST", "/resolve-held-sets"),
     ("POST", "/preview"),
     ("POST", "/confirm"),
 ];
