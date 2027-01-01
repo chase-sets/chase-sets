@@ -82,7 +82,7 @@ export const callers = withScrydex(async (bench, scrydex) => {
   await same("with a query", { ask: bench.at(`${path}?limit=1&limit=x`, operator) });
 });
 
-/** A key that Scrydex refused is never told as one that is set up. */
+/** What the last check says of the key. One that it refused is not told as set up. */
 export const keys = withScrydex(async (bench, scrydex) => {
   const { start, asks, key, ledger } = connections(bench, scrydex);
   const refused = (status: number, more: Partial<Reply> = {}): Reply => ({ status, text: "{}", ...more });

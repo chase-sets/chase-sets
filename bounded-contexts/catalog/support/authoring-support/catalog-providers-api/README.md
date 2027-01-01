@@ -180,7 +180,8 @@ confirming the same batch again.
 `GET /api/platform/provider-connections` tells operators of every connection the platform has. Its route is in
 [the reads over several contexts](../../../../platform-operations/features/projection-operations/api/platform-control-api/README.md),
 and `connections.rs` has the Catalog's part of it, from the same readiness document and the same check of the
-account. So the key stays with this mount, and nobody asks Scrydex twice.
+account. So the key stays with this mount, and both pages of one process
+share one check.
 
 That part can also be told where there is no key for Scrydex at all. `NATIVE_SCRYDEX_CREDENTIALS` says whether the
 TypeScript API has one, and holds no key itself:
@@ -193,10 +194,14 @@ TypeScript API has one, and holds no key itself:
 
 1. `present` without a key leaves them to the TypeScript API: whether a key is good is only known to who asks with it.
    This host never tells a key as `configured` that it does not have, or that Scrydex refused at the last check.
+   Only the last one counts, as in the TypeScript API: where it failed for another reason than the key, such as a
+   server that is down, a key that is set is `configured`. What is told is about the key of this host, which has to be
+   the one the TypeScript API has.
 2. `missing` with a key contradicts itself, and leaves them to the TypeScript API too. One of key and team without
    the other is no key.
 3. Without `NATIVE_SCRYDEX_CREDENTIALS` a missing key is no answer, since the TypeScript API may have one.
-4. `missing` changes nothing for the routes above, which need the key.
+4. `missing` changes nothing for the routes above, which need the key. It has to be taken back when the TypeScript API
+   is given one. Until then that key is told as missing.
 
 An environment that names both `platform-control` and `catalog-providers` turns this route on, and naming only one of
 the two does not.

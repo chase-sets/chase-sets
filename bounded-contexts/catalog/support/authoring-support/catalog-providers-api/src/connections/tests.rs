@@ -39,7 +39,7 @@ fn a_row_says_of_each_provider_how_it_stands() {
 }
 
 #[test]
-fn a_key_that_was_refused_or_is_not_there_is_never_configured() {
+fn a_key_that_the_last_check_refused_or_that_is_not_there_is_not_configured() {
     let once_well = || checked(CreditState::Available);
     for (code, says) in [
         ("credential-invalid", "invalid"),
@@ -56,6 +56,20 @@ fn a_key_that_was_refused_or_is_not_there_is_never_configured() {
         ("scrydex-credit-exhausted", "blocked"),
     ] {
         let usage = after(vec![refused(code)], None);
+        assert_eq!(scrydex(&usage), ["configured", health], "{code}");
+    }
+}
+
+/// As in the TypeScript: a check that failed for another reason says nothing of the key, and the one before it is
+/// forgotten.
+#[test]
+fn only_the_last_check_says_how_the_key_is() {
+    for (code, health) in [
+        ("provider-degraded", "degraded"),
+        ("provider-rate-limited", "degraded"),
+        ("scrydex-credit-exhausted", "blocked"),
+    ] {
+        let usage = after(vec![refused("credential-invalid"), refused(code)], None);
         assert_eq!(scrydex(&usage), ["configured", health], "{code}");
     }
 }
