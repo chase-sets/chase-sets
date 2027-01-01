@@ -25,6 +25,7 @@ pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+pub mod first_profiles;
 mod held;
 mod impact;
 mod import_changes;

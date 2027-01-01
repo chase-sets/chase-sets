@@ -1,11 +1,13 @@
-//! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with, of what a worker has to
-//! find when it starts and of the platform's own administrator, as the TypeScript bootstrap does. Nothing runs it yet.
+//! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with, of how this release's
+//! Catalog reads its providers, of what a worker has to find when it starts and of the platform's own administrator,
+//! as the TypeScript bootstrap does. Nothing runs it yet.
 //!
 //! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds what a setting says.
 
 use crate::config::database_setting;
 use chase_sets_api_mounts::Failed;
 use chase_sets_auth_api::platform_admin::set_password;
+use chase_sets_catalog_api::first_profiles as providers;
 use chase_sets_commercial_terms_api::first_policies as terms;
 use chase_sets_event_store::{Limits, Pool};
 use chase_sets_identity_api::platform_admin::{self, Named};
@@ -98,7 +100,7 @@ async fn ensure(
     };
     // Before anything is changed, so that a missing address does not leave half of it done.
     let [identity, auth, marketplace] = [pool("identity")?, pool("auth")?, pool("marketplace")?];
-    let commercial_terms = pool("commercial-terms")?;
+    let [commercial_terms, catalog] = [pool("commercial-terms")?, pool("catalog")?];
     let [settlement, public_presence] = [pool("settlement")?, pool("public-presence")?];
 
     let policies = [
@@ -122,6 +124,17 @@ async fn ensure(
     if is_failed {
         return Err("not every first policy is there".into());
     }
+
+    let loaded = providers::make_sure(&catalog).await;
+    let loaded =
+        loaded.map_err(|Failed(why)| format!("how the Catalog reads its providers: {why}"))?;
+    for version in &loaded.not_active {
+        say(&version.to_string());
+    }
+    say(&format!(
+        "{} provider profiles of this release stored",
+        loaded.stored
+    ));
 
     if has_workers {
         let known = consumer::make_sure(&marketplace).await;

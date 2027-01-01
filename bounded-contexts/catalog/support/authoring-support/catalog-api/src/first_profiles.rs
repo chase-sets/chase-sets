@@ -7,7 +7,7 @@ use crate::{
     Stop,
     keys::Open,
     profile::{COLUMNS, Selector, Version, lowered},
-    profiles::{held, read, save, show},
+    profiles::{held, project, read, save},
 };
 use chase_sets_api_mounts::{Failed, rows::unread};
 use chase_sets_event_store::{Param, Pool, Session, Type};
@@ -125,7 +125,7 @@ async fn end_others(db: &mut Session, version: &Version) -> Result<(), Stop> {
             (&other.version, Type::TEXT),
         ];
         for row in &db.query(&format!("{END} {COLUMNS}"), &binds).await? {
-            show(db, &Version::read(&node_row(row).map_err(|_| unread())?)?).await?;
+            project(db, &Version::read(&node_row(row).map_err(|_| unread())?)?).await?;
         }
     }
     Ok(())
@@ -139,23 +139,19 @@ async fn check(db: &mut Session, before: &[Version], in_code: &[Version]) -> Res
     let providers: Vec<String> = in_code.iter().map(|one| lowered(&one.provider)).collect();
     let sql = "SELECT provider_key, profile_key, ingestion_unit_key FROM catalog_provider_integration_profile_versions WHERE provider_key = ANY($1::text[]) AND active = true AND lifecycle = 'active'";
     let rows = db.query(sql, &[(&providers, Type::TEXT_ARRAY)]).await?;
-    let mut active = HashSet::new();
-    for row in &rows {
+    let active = rows.iter().map(|row| {
         let row = node_row(row).map_err(|_| unread())?;
         let text = |name: &str| row[name].as_str().map(lowered).ok_or_else(unread);
-        let one = (
+        Ok([
             text("provider_key")?,
             text("profile_key")?,
             text("ingestion_unit_key")?,
-        );
-        if !active.insert(one) {
-            return Err(Failed("a provider has two active versions for the same".into()).into());
-        }
-    }
+        ])
+    });
+    let active = active.collect::<Result<HashSet<_>, Failed>>()?;
     for one in wanted {
         let key = [&one.provider, &one.profile_key, &one.unit.key].map(|part| lowered(part));
-        let [provider, profile, unit] = key;
-        if !active.contains(&(provider, profile, unit)) {
+        if !active.contains(&key) {
             let told = format!("no version of {} is active", one.unit.key);
             return Err(Failed(told).into());
         }

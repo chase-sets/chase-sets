@@ -1,7 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { catalogProviderIntegrationProfileVersions } from "./registry";
-import { catalogProviderProfileVersionIngestionUnitKey } from "./provider-integration-profiles";
+import { catalogProviderIntegrationProfileVersions, catalogProviderProfileVersionIngestionUnitKey } from "./registry";
 
 // The native bootstrap stores the versions of this release itself. It has them as the rows the TypeScript seed writes.
 it("gives the native bootstrap the profile versions of the registry", async () => {

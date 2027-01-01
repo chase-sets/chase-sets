@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { bootstrapPlatformAdminPassword } from "@chase-sets/auth/server";
+import {
+  catalogProviderIntegrationProfileVersions,
+  seedCatalogProviderIntegrationProfileVersions,
+} from "@chase-sets/catalog/server";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { bootstrapPlatformAdminIdentity, type IdentityServices } from "@chase-sets/identity/server";
 import { apiContextRegistry } from "../src/context-registry";
@@ -46,6 +50,11 @@ const grants = {
       UPDATE (user_id, secret_hash, updated_at) ON identity_password_credentials`,
   ],
   marketplace: closing,
+  catalog: [
+    "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions",
+    `SELECT (provider_key, profile_key, profile_version), INSERT, DELETE ON catalog_provider_profile_version_sections,
+      catalog_provider_profile_version_section_diagnostics`,
+  ],
   ...Object.fromEntries(
     policyContexts.map((context) => [
       context,
@@ -69,7 +78,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     if (!config) return;
     databases = await createDatabases(
       config,
-      ["identity", "auth", "marketplace", ...policyContexts],
+      ["identity", "auth", "marketplace", "catalog", ...policyContexts],
       grants,
       async () => {},
     );
@@ -370,6 +379,111 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(refused.output).toContain("when label postage counts from:");
     expect(await startRows("native")).toEqual(before);
     await settlement.query("DELETE FROM settlement_marketplace_label_postage_activation");
+  });
+
+  /** How the Catalog reads its providers, without the times that are a run's own. */
+  const profilesOf = async (side: Side) => {
+    const tables = [
+      ["catalog_provider_integration_profile_versions", "provider_key, profile_key, profile_version"],
+      ["catalog_provider_profile_version_sections", "provider_key, profile_key, profile_version, section_key"],
+      [
+        "catalog_provider_profile_version_section_diagnostics",
+        "provider_key, profile_key, profile_version, section_key, diagnostic_index",
+      ],
+    ] as const;
+    const rows = tables.map(async ([table, order]) => {
+      const { rows: found } = await databases
+        .on(side, "catalog")
+        .query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(t) AS row FROM ${table} t ORDER BY ${order}`);
+      return found.map(({ row }) =>
+        Object.fromEntries(
+          Object.entries(row).map(([name, value]) => [name, /_at$/u.test(name) ? Boolean(value) : value]),
+        ),
+      );
+    });
+    return await Promise.all(rows);
+  };
+  const typescriptProfiles = (side: Side) =>
+    seedCatalogProviderIntegrationProfileVersions(databases.on(side, "catalog") as never);
+  const profiles = "catalog_provider_integration_profile_versions";
+  const sections = "catalog_provider_profile_version_sections";
+  async function changeProfiles(sql: string, binds: unknown[] = []) {
+    for (const side of sides) await databases.on(side, "catalog").query(sql, binds);
+  }
+  /** Both bootstraps, each on its own side, and what the native one told of the profiles. */
+  async function loadProfiles() {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await typescriptProfiles("typescript");
+    const lines = log.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown);
+    log.mockRestore();
+    const { isFine, output } = await command({});
+    expect(isFine).toBe(true);
+    expect(await profilesOf("native")).toEqual(await profilesOf("typescript"));
+    const told = output.split("\n").filter((line) => line.includes("built-in-not-activated"));
+    expect(told.map((line) => JSON.parse(line.slice(line.indexOf("{"))) as unknown)).toEqual(lines);
+    return { lines, output };
+  }
+
+  it("stores the provider profiles of this release over what an earlier one stored", async () => {
+    await changeProfiles(`TRUNCATE ${profiles} CASCADE`);
+    const all = catalogProviderIntegrationProfileVersions.length;
+    expect((await loadProfiles()).output).toContain(`${all} provider profiles of this release stored`);
+    expect((await profilesOf("native"))[0]).toHaveLength(all);
+
+    // An earlier release had other words, another version in force and an end of its own.
+    await changeProfiles(`TRUNCATE ${sections} CASCADE`);
+    await changeProfiles(`UPDATE ${profiles} SET profile_json = jsonb_set(profile_json, '{displayName}', '"Earlier"')`);
+    await changeProfiles(
+      `UPDATE ${profiles} SET profile_version = '2020.01.01' WHERE active AND provider_key IN ('mtgjson', 'scrydex')`,
+    );
+    await changeProfiles(`UPDATE ${profiles} SET active = false, lifecycle = 'retired', retired_at = now(),
+      activated_at = NULL WHERE provider_key = 'tcgdex'`);
+    expect((await loadProfiles()).lines).toEqual([]);
+    const ended = (await profilesOf("native"))[0]?.filter((row) => row.profile_version === "2020.01.01");
+    expect(ended?.length).toBeGreaterThan(3);
+    expect(ended?.every((row) => row.lifecycle === "deprecated" && !row.active)).toBe(true);
+    const before = await profilesOf("native");
+    await loadProfiles();
+    expect(await profilesOf("native")).toEqual(before);
+  });
+
+  it("leaves an operator's version as it is, and active where it is", async () => {
+    const audit = JSON.stringify({ createdAt: "2026-12-01T00:00:00.000Z", createdByUserId: "usr_1" });
+    await changeProfiles(`TRUNCATE ${sections} CASCADE`);
+    // One that has the name of a version of the release, and one of its own in force for the same profile.
+    await changeProfiles(
+      `UPDATE ${profiles} SET authoring_audit_json = $1::jsonb, profile_json = jsonb_set(profile_json, '{displayName}',
+        '"Theirs"') WHERE provider_key = 'lorcast' AND active`,
+      [audit],
+    );
+    await changeProfiles(
+      `UPDATE ${profiles} SET profile_version = '2027.01.01', authoring_audit_json = $1::jsonb
+        WHERE provider_key = 'mtgjson' AND active`,
+      [audit],
+    );
+    const { lines } = await loadProfiles();
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((line) => (line as { firstLoad: boolean }).firstLoad)).toBe(true);
+    const [rows] = await profilesOf("native");
+    const active = rows?.filter((row) => row.provider_key === "mtgjson" && row.active);
+    expect(active?.map((row) => row.profile_version)).toEqual(lines.map(() => "2027.01.01"));
+    const again = (await loadProfiles()).lines as { firstLoad: boolean }[];
+    expect(again.map(({ firstLoad }) => firstLoad)).toEqual(lines.map(() => false));
+  });
+
+  it("stores no profile where an operator has left nothing in force", async () => {
+    await changeProfiles(
+      `UPDATE ${profiles} SET active = false, lifecycle = 'deprecated' WHERE provider_key = 'lorcast'`,
+    );
+    await changeProfiles(`UPDATE ${profiles} SET profile_json = '{}' WHERE provider_key = 'ygoprodeck'`);
+    const before = await profilesOf("native");
+    await expect(typescriptProfiles("typescript")).rejects.toThrow("requires an active profile row");
+    const refused = await command({});
+    expect(refused.isFine).toBe(false);
+    expect(refused.output).toContain("how the Catalog reads its providers: no version of lorcast:");
+    expect(await profilesOf("native")).toEqual(before);
+    await changeProfiles(`TRUNCATE ${profiles} CASCADE`);
+    await loadProfiles();
   });
 
   it("is made once, with the same events and a password both can check", async () => {
