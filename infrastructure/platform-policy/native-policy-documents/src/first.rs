@@ -14,6 +14,16 @@ use serde_json::Value;
 const WAS_MADE: &str = "\
 SELECT 1 FROM event_store_events WHERE event_type IN ($2, $3) AND payload->>'policyKey' = $1 LIMIT 1";
 
+/// `hasStoredPolicyDocument`.
+async fn was_made(db: &Pool, key: &str) -> Result<bool, Failed> {
+    let of: [Param<'_>; 3] = [
+        (&key, Type::TEXT),
+        (&CREATED, Type::TEXT),
+        (&REVISED, Type::TEXT),
+    ];
+    Ok(!rows(db, WAS_MADE, &of).await?.is_empty())
+}
+
 /// What a context's own code says of a policy, as a document in force from one day on.
 pub struct First {
     pub policy: Definition,
@@ -47,12 +57,7 @@ pub async fn make_sure(db: &Pool, all: &[First], author: Author) -> Result<usize
     let mut made = 0;
     for first in all {
         let key = first.policy.key;
-        let of: [Param<'_>; 3] = [
-            (&key, Type::TEXT),
-            (&CREATED, Type::TEXT),
-            (&REVISED, Type::TEXT),
-        ];
-        if !rows(db, WAS_MADE, &of).await?.is_empty() {
+        if was_made(db, key).await? {
             continue;
         }
         let begins =
@@ -70,10 +75,17 @@ pub async fn make_sure(db: &Pool, all: &[First], author: Author) -> Result<usize
         };
         match change(db, first.policy, None, &to, &maker).await {
             Ok(_) => made += 1,
-            Err(Stop::Refused(why)) if why == CHANGED => {}
-            Err(Stop::Refused(why)) => return Err(Failed(format!("{key}: {why}"))),
-            Err(Stop::Overtaken) => return Err(Failed(format!("{key}: another writer was first"))),
             Err(Stop::Failed(failed)) => return Err(failed),
+            Err(Stop::Refused(why)) if why != CHANGED => {
+                return Err(Failed(format!("{key}: {why}")));
+            }
+            // Another writer was first. The store says the same of a lock that took too long and of a statement that
+            // was cancelled, and then nobody has stored a document.
+            Err(Stop::Refused(_) | Stop::Overtaken) => {
+                if !was_made(db, key).await? {
+                    return Err(Failed(format!("{key}: not stored, and by nobody else")));
+                }
+            }
         }
     }
     Ok(made)

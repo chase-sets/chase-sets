@@ -318,6 +318,30 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(await policiesOf("native")).toEqual(await policiesOf("typescript"));
   });
 
+  it("fails where a policy was not stored and nobody else stored it", async () => {
+    await forgetPolicies("native");
+    const terms = databases.on("native", "commercial-terms");
+    const { rows } = await terms.query<{ name: string }>("SELECT current_database() AS name");
+    const database = '"' + rows[0]?.name + '"';
+    const other = await terms.connect();
+    try {
+      await terms.query("ALTER DATABASE " + database + " SET lock_timeout = '500ms'");
+      // The policies can be read, and a document waits until its time is up. The store then tells of a conflict.
+      await other.query("BEGIN");
+      await other.query("LOCK TABLE event_store_events IN SHARE MODE");
+      const { isFine, output } = await command({});
+      expect(isFine).toBe(false);
+      expect(output).toContain("the first policies of Commercial Terms: commercial-terms.");
+      expect(output).toContain("not stored, and by nobody else");
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+      await terms.query("ALTER DATABASE " + database + " RESET lock_timeout");
+    }
+    expect(counts(await policiesOf("native"))).toEqual({ ...policies, "commercial-terms": 0 });
+    await runs([2, 0, 0]);
+  });
+
   /** What a worker has to find when it starts. */
   const startRows = async (side: Side) => {
     const rows = [
