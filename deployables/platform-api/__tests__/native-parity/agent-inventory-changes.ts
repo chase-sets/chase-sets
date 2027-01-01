@@ -28,6 +28,7 @@ type Headers = Readonly<Record<string, string>>;
 const context = "inventory";
 const adjust = "inventory.adjust-item";
 const add = "inventory.add-stock";
+const create = "inventory.create-import-batch";
 const commit = "inventory.commit-import-batch";
 const identify = "inventory.identify-recovered-item";
 const inspect = "inventory.inspect-recovered-item";
@@ -43,6 +44,7 @@ const merge = "inventory.merge-recovered-item";
 const sentences = {
   [adjust]: "Adjust Inventory Item.",
   [add]: "Add Stock.",
+  [create]: "Create Inventory Import Batch.",
   [commit]: "Commit Inventory Import Batch.",
   [identify]: "Identify Recovered Item.",
   [inspect]: "Inspect Recovered Item.",
@@ -56,10 +58,10 @@ const sentences = {
 } as const;
 type Change = keyof typeof sentences;
 const changes = Object.keys(sentences) as readonly Change[];
-const ofSellers = [adjust, add, commit] as const satisfies readonly Change[];
+const ofSellers = [adjust, add, create, commit] as const satisfies readonly Change[];
 const ofOperators = changes.filter((tool) => !(ofSellers as readonly Change[]).includes(tool));
 /** These are told beside what they are given that somebody agrees. */
-const besides: ReadonlySet<Change> = new Set([adjust, add]);
+const besides: ReadonlySet<Change> = new Set([adjust, add, create]);
 
 const operator = "platform admin";
 const doors = ["front", "back"] as const satisfies readonly Door[];
@@ -70,6 +72,8 @@ const inProgress = "A matching MCP tool call is already in progress. Retry later
 const overtaken = "Expected stream version does not match current version.";
 const unnamed = "A caller-created Inventory mutation attempt is required.";
 const notClosed = "Invalid Inventory request.";
+const notOfFile = "Invalid Inventory import request.";
+const noSource = "Unsupported inventory import source.";
 const otherwise = "Inventory mutation attempt conflicts with its accepted intent.";
 const noItem = "Inventory item not found.";
 const noPlace = "Storage location not found.";
@@ -142,9 +146,10 @@ const ofNothing = Object.fromEntries(changes.map((tool) => [tool, about(tool, "r
 >;
 ofNothing[adjust] = of(9_999, -1);
 ofNothing[add] = { ...inOne([line(cards.plain, 1)]), storageLocationId: id("loc", 9_999) };
+ofNothing[create] = { sourceKey: "other", quantityMode: "add", csvText: "sellerSku\nA-1" };
 ofNothing[commit] = { batchId: batchId(9_999), reason };
 const nothingThere = (tool: Change) =>
-  ({ [adjust]: noItem, [add]: noPlace, [commit]: noBatch })[tool as string] ?? noCard;
+  ({ [adjust]: noItem, [add]: noPlace, [create]: noSource, [commit]: noBatch })[tool as string] ?? noCard;
 
 let last = 0;
 const next = () => `7b3f0c52-6d1e-4f8a-9b47-${String((last += 1)).padStart(12, "0")}`;
@@ -265,7 +270,7 @@ export async function misfits(bench: Bench) {
     const caller = whoseIs(tool);
     const { headers } = bench.fixture.callers[caller];
     const fits = whole(tool, next(), accountOf(caller), ofNothing[tool]);
-    const needed = Object.keys(fits).filter((name) => name !== "selectedOptions" && name !== "confirmed");
+    const needed = Object.keys(fits).filter((name) => !["selectedOptions", "confirmed", "csvText"].includes(name));
     for (const [name, given] of [
       ["more than it takes", { ...fits, more: 1 }],
       ["nothing", {}],
@@ -289,7 +294,13 @@ export async function misfits(bench: Bench) {
         send(tool, { ...fits, idempotencyKey: next() }, headers, false),
       );
       if (wrong(answers) === null) bench.compare.note(its, "is done");
-      await change(bench, `${tool} with a yes`, tool, { ...ofNothing[tool], confirmed: true }, notClosed);
+      await change(
+        bench,
+        `${tool} with a yes`,
+        tool,
+        { ...ofNothing[tool], confirmed: true },
+        tool === create ? notOfFile : notClosed,
+      );
     } else await change(bench, `${tool} with no yes`, tool, { ...ofNothing[tool], confirmed: false }, null);
     if (ofOperators.includes(tool)) continue;
     await change(bench, `${tool} of another`, tool, { ...ofNothing[tool], accountId: accounts.stranger }, another);
@@ -302,6 +313,14 @@ export async function misfits(bench: Bench) {
     [add, "a card that says more", { lines: [line(cards.plain, 1, { more: 1 })] }],
     [add, "half a card", { lines: [line(cards.plain, 0.5)] }],
     [add, "a cost of another kind", { cost: { kind: "free" } }],
+    [create, "another way to count", { quantityMode: "subtract" }],
+    [create, "no way to count", { quantityMode: "" }],
+    [create, "rows that are an object", { parsedRows: {} }],
+    [create, "a row that is null", { parsedRows: [null] }],
+    [create, "a row without its number", { parsedRows: [{ values: {} }] }],
+    [create, "half a row", { parsedRows: [{ rowNumber: 2.5, values: {} }] }],
+    [create, "a row that says more", { parsedRows: [{ rowNumber: 2, values: {}, more: 1 }] }],
+    [create, "a row with a list", { parsedRows: [{ rowNumber: 2, values: ["a"] }] }],
     [complete, "an outcome nobody knows", { outcome: "maybe" }],
     [authorize, "an owner nobody knows", { legalOwner: "me" }],
     [authorize, "what nobody can allow", { allowedDispositions: ["keep"] }],
@@ -319,6 +338,8 @@ export async function misfits(bench: Bench) {
   await change(bench, "a change that is a try", adjust, { ...ofNothing[adjust], ...isTry }, noTry("inventory item"));
   const ofBatch = { ...ofNothing[commit], ...isTry };
   await change(bench, "a file that is a try", commit, ofBatch, noTry("inventory import batch"));
+  const ofFile = { ...ofNothing[create], ...isTry, confirmed: true };
+  await change(bench, "a new file that is a try", create, ofFile, noTry("inventory import batch"));
   await held.align(bench, context);
   await kept(bench, "misfits", 250, 10);
 }
@@ -533,6 +554,181 @@ export async function countedIn(bench: Bench) {
 }
 
 /** The platform keeps the name of a file that is put into stock, and Inventory keeps it too. */
+const csv = "sellerSku,totalQuantity,Condition\nA-1,1,Near Mint\nB-2,2,";
+const isNative = { sourceKey: "native-csv", quantityMode: "add" };
+const aFile: Row = { ...isNative, csvText: csv };
+const row = (rowNumber: number, values: Row = { sellerSku: "A-1", totalQuantity: "1" }) => ({ rowNumber, values });
+const notRead = "Import source snapshot is invalid; reselect the source or reconcile this attempt.";
+const noRow = "Import CSV must include at least one row.";
+const live = "TCGplayer Id,Product Name,Condition,Total Quantity,Add to Quantity\n5001,Pikachu,Near Mint,3,0";
+const ofLive = { sourceKey: "tcgplayer-csv", quantityMode: "replace" };
+const ofEbay = (rows: string): Row => ({
+  sourceKey: "ebay-csv",
+  quantityMode: "add",
+  csvText: `Item number,Variation details,Available quantity,ebayGrader,ebayCertificate\n${rows}`,
+});
+
+/** New files, whatever they are of and wherever their stock goes. */
+export async function sentIn(bench: Bench) {
+  const jobs = () => count(bench, "inventory_import_batch_jobs");
+  const isTaken = { receiptVersion: 1, status: "accepted" };
+  const name = next();
+  let before = await jobs();
+  const first = await change(bench, "a new file", create, aFile, isTaken, 0, { name });
+  is(bench, "the work of a new file", (await jobs()) - before, 1);
+  const crlf = { ...aFile, csvText: `\n${csv.replaceAll("\n", "\r\n")} `, sourceFilename: "b.csv" };
+  const alike = await change(bench, "the same rows again", create, crlf, isTaken, 0, { name });
+  is(bench, "the work of the same rows", content(alike)?.jobId, content(first)?.jobId);
+  for (const [what, given, words, caller] of [
+    ["with other rows", { ...aFile, csvText: `${csv}x` }, otherwise, "owner"],
+    ["for another place", { ...aFile, defaultStorageLocationName: "main" }, otherwise, "owner"],
+    ["by a colleague", aFile, null, "manager"],
+    ["by a stranger", aFile, null, "stranger"],
+  ] as const)
+    await change(bench, `the name of a file ${what}`, create, given, words, 0, { name, caller });
+  is(bench, "the work of one name", (await jobs()) - before, 1);
+
+  before = await jobs();
+  const files = [
+    ["with spaces around what it says", { ...aFile, sourceKey: " native-csv ", sourceFilename: " " }],
+    ["of no source", { ...aFile, sourceKey: " " }],
+    ["that sets stock", { ...aFile, quantityMode: "replace" }],
+    [
+      "in rows",
+      { ...isNative, parsedRows: [row(9), row(2, { a: "1", condition: "Played", "Seller SKU": "x" }), row(4, {})] },
+    ],
+    ["in rows beside a text", { ...isNative, csvText: "a,b\n1", parsedRows: [row(1)] }],
+    ["for a place", { ...aFile, defaultStorageLocationId: ` ${id("loc", locations.side)} ` }],
+    ["for a place nobody has", { ...aFile, defaultStorageLocationId: id("loc", 999) }],
+    ["for a place by its name", { ...aFile, defaultStorageLocationName: " \u00c1NGEL\u00a0" }],
+    [
+      "for a place that is named twice",
+      { ...aFile, defaultStorageLocationId: id("loc", 1), defaultStorageLocationName: "x" },
+    ],
+    ["of a Live export", { ...ofLive, csvText: `${live}\nC-12,Own,Near Mint,1,0` }],
+    ["of eBay", ofEbay("101,,1,PSA,0012\n102,Size:L,3,,\n102,Size:M,3,,")],
+    ["of a list", { sourceKey: "saved-list", quantityMode: "add", csvText: "catalogItemId,totalQuantity\nitm_1,1" }],
+  ] as const satisfies readonly (readonly [string, Row])[];
+  for (const [what, given] of files) await change(bench, `a file ${what}`, create, given, isTaken, 0);
+  await change(bench, "a file of a colleague", create, aFile, isTaken, 0, { caller: "manager" });
+  is(bench, "the work of each file", (await jobs()) - before, files.length + 1);
+
+  before = await jobs();
+  const noActive = (called: string) => `No active storage location named "${called}" was found for this account.`;
+  for (const [what, given, words, key] of [
+    ["without anything", isNative, noRow],
+    ["with nothing in it", { ...isNative, csvText: " \n " }, noRow],
+    ["with names alone", { ...isNative, csvText: "sellerSku,totalQuantity\r\n\r\n , " }, noRow],
+    ["without a row", { ...aFile, parsedRows: [] }, noRow],
+    [
+      "with a letter nobody can read",
+      { ...isNative, csvText: "a,b\n1,\ufffd" },
+      "Import CSV contains invalid text encoding.",
+    ],
+    ["with a torn text", { ...isNative, csvText: "a,b\n1,\u0000x" }, "Import CSV contains invalid text encoding."],
+    [
+      "with a column without a name",
+      { ...isNative, csvText: "a,,b\n1,2,3" },
+      "Import CSV headers must be nonempty and unique.",
+    ],
+    [
+      "with a name twice",
+      { ...isNative, csvText: "Seller SKU,sellerSku\n1" },
+      "Import CSV headers must be nonempty and unique.",
+    ],
+    ["with a row that is short", { ...isNative, csvText: "a,b\n1" }, "Import CSV row does not match its headers."],
+    ["with an open quote", { ...isNative, csvText: 'a,,b\n1\n"2' }, "Import CSV has an unclosed quoted cell."],
+    [
+      "with a quote in a value",
+      { ...isNative, csvText: 'a,b\n1,x"y"' },
+      "Import CSV has a quote outside a quoted cell.",
+    ],
+    [
+      "with more after a quote",
+      { ...isNative, csvText: 'a,b\n1,"y" x' },
+      "Import CSV has text after a closed quoted cell.",
+    ],
+    ["with a bell", { ...isNative, csvText: "a,b\n1,\u0007" }, notRead],
+    ["with a link", { ...isNative, csvText: "sellerSku,b\nhttps://example.test,2" }, notRead],
+    ["with a long text", { ...isNative, csvText: `sellerSku,b\n${"x".repeat(1025)},2` }, notRead],
+    ["with two rows of one number", { ...isNative, parsedRows: [row(2), row(2)] }, notRead],
+    ["with a torn cell", { ...isNative, parsedRows: [row(2, { a: "\u0000" })] }, notRead],
+    ["with a row numbered zero", { ...isNative, parsedRows: [row(0, { a: 1 })] }, "Invalid parsed import row."],
+    ["with a row beyond counting", { ...isNative, parsedRows: [row(1e300)] }, "Invalid parsed import row."],
+    ["with a cell that is a number", { ...isNative, parsedRows: [row(2, { a: 1 })] }, "Import cells must be text."],
+    ["of a source nobody knows", { ...isNative, sourceKey: "other", csvText: "a,b\n1" }, noSource],
+    [
+      "of a Live export that is added",
+      { ...ofLive, quantityMode: "add", csvText: live },
+      "TCGplayer Live snapshots require a separate replace import.",
+    ],
+    [
+      "of a Live export without a SKU",
+      { ...ofLive, csvText: `${live}\n,Eevee,Near Mint,1,0\n,Mew,Near Mint,1,0` },
+      "Invalid TCGplayer Live stock row 3: invalid-input.",
+    ],
+    ["of a Live export with a count that is none", { ...ofLive, csvText: `${live}\n5002,Eevee,Near Mint,x,0` }, null],
+    [
+      "of a Live export with a bell far down",
+      { ...ofLive, csvText: `${live}\n,Eevee,Near Mint,1,0\n5003,\u0007,Near Mint,1,0` },
+      notRead,
+    ],
+    ["of eBay with a listing twice", ofEbay("101,,1,,\n\n101,,1,,"), "Conflicting eBay import rows."],
+    ["of eBay with a bell after that", ofEbay("101,,1,,\n101,,1,,\n102,\u0007,1,,"), notRead],
+    [
+      "for another kind of place",
+      { ...aFile, defaultStorageLocationId: "main" },
+      "defaultStorageLocationId must start with loc_.",
+    ],
+    ["for a place nobody knows", { ...aFile, defaultStorageLocationName: "Attic" }, noActive("Attic")],
+    ["for a place that is archived", { ...aFile, defaultStorageLocationName: " another " }, noActive("another")],
+    ["for a place with a link in it", { ...aFile, defaultStorageLocationId: "loc_https://example.test" }, notRead],
+    [
+      "whose rows are wrong, and its place",
+      { ...isNative, parsedRows: [row(0)], defaultStorageLocationName: "Attic" },
+      "Invalid parsed import row.",
+    ],
+    [
+      "whose place is wrong, and its name",
+      { ...aFile, defaultStorageLocationName: "Attic" },
+      noActive("Attic"),
+      "once",
+    ],
+    ["whose name is wrong, and its rows", { ...isNative, csvText: "" }, unnamed, "once"],
+  ] as const satisfies readonly (readonly [string, Row, string | null, string?])[])
+    await change(bench, `a file ${what}`, create, given, words, 0, key === undefined ? {} : { name: key });
+  const renamed = (to: string) =>
+    Promise.all(
+      sides.map((side) =>
+        bench.databases
+          .on(side, context)
+          .query("UPDATE inventory_storage_locations SET name = $1 WHERE storage_location_id = $2", [
+            to,
+            id("loc", locations.bare),
+          ]),
+      ),
+    );
+  await renamed(" MAIN");
+  const answers = await change(
+    bench,
+    "a file for either of two places",
+    create,
+    { ...aFile, defaultStorageLocationName: "main" },
+    null,
+  );
+  const says = wrong(answers) ?? "";
+  const isChoice = says.startsWith('Multiple storage locations are named "main": loc_');
+  is(
+    bench,
+    "what is told of two places",
+    isChoice && says.endsWith(" Provide defaultStorageLocationId to disambiguate."),
+    true,
+  );
+  await renamed("bare");
+  is(bench, "the work of files that are not taken", (await jobs()) - before, 0);
+  await kept(bench, "new files", 90, 0);
+}
+
 export async function committed(bench: Bench) {
   const jobs = () => count(bench, "inventory_import_batch_jobs");
   const { batch } = await plain(bench);
@@ -671,11 +867,13 @@ export async function failures(bench: Bench) {
   const receipts = "inventory_mutation_attempts";
   const moves = asks(bench, adjust, of(stock.receipted, 1));
   const counts = asks(bench, add, inOne([line(cards.plain, 1)]));
+  const checks = asks(bench, create, aFile);
   const puts = asks(bench, commit, { batchId: batch, reason });
   await without(bench, context, receipts, async () => {
     for (const [name, ask] of [
       ["a change", moves],
       ["cards", counts],
+      ["a new file", checks],
     ] as const)
       for (const door of doors) await tell(`${name} without receipts, ${door}`, ask, internal, door);
     await tell("a file without receipts", puts, `${internal} ${unknown}`);
@@ -683,6 +881,7 @@ export async function failures(bench: Bench) {
   await held.align(bench, context);
   await tell("a change once there are receipts", moves, null);
   await tell("cards once there are receipts", counts, null);
+  await tell("a new file once there are receipts", checks, null);
   for (const door of doors) await tell(`a file once there are receipts, ${door}`, puts, inProgress, door);
   const found = asks(bench, identify, about(identify, 10));
   await without(bench, context, "event_store_streams", () =>
@@ -756,6 +955,8 @@ export async function stored(bench: Bench) {
   const { compare, databases, sync } = bench;
   await sync();
   const ofJob = "(SELECT created_at FROM inventory_import_batch_jobs job WHERE job.job_id = row.job_id)";
+  const ofInput =
+    "(SELECT created_at FROM inventory_import_batch_job_inputs input WHERE input.input_id = row.input_id)";
   for (const [table, key, minted = []] of [
     ["event_store_events", "global_position"],
     ["inventory_holds", "hold_id"],
@@ -767,6 +968,8 @@ export async function stored(bench: Bench) {
     // A digest is also of the ids that each side made.
     ["inventory_mutation_attempts", "attempt_key", ["intent_hash", "result_hash"]],
     ["inventory_import_batches", "created_at, batch_id"],
+    ["inventory_import_batch_job_inputs", "created_at, input_id"],
+    ["inventory_import_snapshot_rows", `${ofInput}, input_id, row_number`],
     ["inventory_import_batch_jobs", "created_at, job_id"],
     ["inventory_import_batch_job_events", `${ofJob}, job_id, sequence`],
     ["inventory_import_batch_work_units", `${ofJob}, job_id, unit_id`],
@@ -860,6 +1063,30 @@ export async function crowds(bench: Bench) {
     is(bench, `${name}, in the end`, await count(bench), before + Number(isStored));
   }
 
+  before = await count(bench, "inventory_import_batches");
+  const upload = asks(bench, create, aFile);
+  const uploads = await crowd("one file many times", () => upload);
+  is(
+    bench,
+    "what else is told of one file",
+    uploads.map(words).filter((it) => it !== null),
+    [],
+  );
+  is(bench, "what is told of one file", new Set(uploads.map(told)).size, 1);
+  is(bench, "the files of one name", await count(bench, "inventory_import_batches"), before + 1);
+  // What no list of cards has is refused here before it is kept.
+  const columns = Array.from({ length: 2_001 }, (_, n) => `c${n}`).join();
+  for (const [name, given] of [
+    ["a file with too many columns", { ...isNative, csvText: `${columns}\n${columns}` }],
+    [
+      "a row with too many columns",
+      { ...isNative, parsedRows: [row(2, Object.fromEntries(columns.split(",").map((it) => [it, ""])))] },
+    ],
+    ["a row beyond what is kept", { ...isNative, parsedRows: [row(3e9)] }],
+  ] as const)
+    expected(bench, name, await alone(bench, name, asks(bench, create, given)), notRead);
+  is(bench, "the files of none of them", await count(bench, "inventory_import_batches"), before + 1);
+
   before = await count(bench);
   const ends = await crowd("one card that many give up", () => asks(bench, decide, about(decide, 13)));
   is(bench, "who gives a card up", ends.filter((it) => words(it) === null).length, 1);
@@ -883,6 +1110,8 @@ export async function settings(bench: Bench) {
     ["with every change left", { PLATFORM_API_NATIVE_EXCEPT: "inventory:writes" }, changes],
     ["with changes of an item left", left("items/{id}/adjustments"), [adjust]],
     ["with cards that are counted in left", left("stock-intake"), [add]],
+    ["with new files left", left("import-batches"), [create]],
+    ["with the list of places left", { PLATFORM_API_NATIVE_EXCEPT: `GET ${api}/storage-locations` }, [create]],
     ["with files left", left("import-batches/{id}/commit"), [commit]],
     ["with cards that came back left", left("recovered-items/{id}/actions"), ofOperators],
   ]);

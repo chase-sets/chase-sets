@@ -40,8 +40,29 @@ pub(crate) const NO_IMPORT: &str = "Unsupported inventory import batch resource 
 pub(crate) const NO_AVAILABILITY: &str = "availability must be available, held, or out-of-stock.";
 
 /// Every place of an account, archived ones too, because they may still hold items.
-const PLACES: &str = "SELECT storage_location_id, name FROM inventory_storage_locations \
+const PLACES: &str = "SELECT storage_location_id, name, is_archived FROM inventory_storage_locations \
     WHERE account_id = $1 ORDER BY is_archived ASC, name ASC";
+
+/// How a tool is told of a place: by its id, or by its name, which another place may have too.
+pub(crate) struct Place {
+    id: &'static str,
+    name: &'static str,
+    /// Whether it is to take new stock, which an archived one does not.
+    takes_stock: bool,
+}
+
+/// Where items are.
+const HELD: Place = Place {
+    id: "storageLocationId",
+    name: "storageLocationName",
+    takes_stock: false,
+};
+/// Where the stock of a file goes that does not say.
+pub(crate) const USUAL: Place = Place {
+    id: "defaultStorageLocationId",
+    name: "defaultStorageLocationName",
+    takes_stock: true,
+};
 
 const fn tool(
     name: &'static str,
@@ -151,7 +172,7 @@ impl Agents {
         let query = call.asked(50, &[])?;
         let card = call.id_if_any("catalogItemId", "cat")?;
         let product = call.text("productId");
-        let place = place(db, call, &account).await?;
+        let place = place(db, call, &account, &HELD).await?;
         let availability = call.text("availability").or_else(|| call.text("status"));
         let availability = match availability.as_deref() {
             None => None,
@@ -226,22 +247,30 @@ pub(crate) fn caller(call: &ToolCall) -> Result<&Caller, Failed> {
     caller.ok_or_else(|| Failed("a tool was called by nobody".into()))
 }
 
-/// `resolveStorageLocationId`: where the items are to be, by its id or by its name, which another place may have too.
-async fn place(db: &Pool, call: &ToolCall, account: &str) -> Result<Option<String>, Stopped> {
-    if let Some(id) = call.id_if_any("storageLocationId", "loc")? {
+/// `resolveStorageLocationId` and `resolveDefaultStorageLocationId`: the id of the place a call names, if it names one.
+pub(crate) async fn place(
+    db: &Pool,
+    call: &ToolCall,
+    account: &str,
+    asked: &Place,
+) -> Result<Option<String>, Stopped> {
+    if let Some(id) = call.id_if_any(asked.id, "loc")? {
         return Ok(Some(id));
     }
-    let Some(name) = call.text("storageLocationName") else {
+    let Some(name) = call.text(asked.name) else {
         return Ok(None);
     };
     let places = rows::all(db, PLACES, &[Bind::Text(account)]).await?;
-    called(&places, &name).map(Some)
+    called(&places, &name, asked).map(Some)
 }
 
-fn called(places: &[Row], name: &str) -> Result<String, Stopped> {
+fn called(places: &[Row], name: &str, asked: &Place) -> Result<String, Stopped> {
     let folded = |name: &str| js::trim(name).to_lowercase();
     let mut found = Vec::new();
     for place in places {
+        if asked.takes_stock && place.get("is_archived") != Some(&Value::Bool(false)) {
+            continue;
+        }
         let (id, its) = (text(place, "storage_location_id")?, text(place, "name")?);
         if folded(its) == folded(name) {
             found.push((id, its));
@@ -250,13 +279,15 @@ fn called(places: &[Row], name: &str) -> Result<String, Stopped> {
     match found.as_slice() {
         [(id, _)] => Ok((*id).to_owned()),
         [] => Err(Stopped::Told(format!(
-            "No storage location named \"{name}\" was found for this account."
+            "No {}storage location named \"{name}\" was found for this account.",
+            if asked.takes_stock { "active " } else { "" }
         ))),
         found => {
             let found = found.iter().map(|(id, its)| format!("{id} ({its})"));
             let found = found.collect::<Vec<_>>().join(", ");
             Err(Stopped::Told(format!(
-                "Multiple storage locations are named \"{name}\": {found}. Provide storageLocationId to disambiguate."
+                "Multiple storage locations are named \"{name}\": {found}. Provide {} to disambiguate.",
+                asked.id
             )))
         }
     }
@@ -284,21 +315,32 @@ mod tests {
     #[test]
     fn a_place_is_found_by_a_name_only_it_has() {
         let place = |id: &str, name: &str| {
-            let place = json!({ "storage_location_id": id, "name": name });
+            let is_archived = id == "loc_3";
+            let place =
+                json!({ "storage_location_id": id, "name": name, "is_archived": is_archived });
             place.as_object().unwrap().clone()
         };
         let places = [
             place("loc_1", "Main"),
             place("loc_2", " BOX \u{c9} "),
             place("loc_3", "main "),
+            place("loc_4", "Box \u{e9}"),
         ];
-        assert_eq!(called(&places, "box \u{e9}"), Ok("loc_2".into()));
+        let held = |name| called(&places[..3], name, &HELD);
+        assert_eq!(held("box \u{e9}"), Ok("loc_2".into()));
         let several = "Multiple storage locations are named \"MAIN\": loc_1 (Main), loc_3 (main ). \
             Provide storageLocationId to disambiguate.";
-        assert_eq!(called(&places, "MAIN"), Err(Stopped::told(several)));
+        assert_eq!(held("MAIN"), Err(Stopped::told(several)));
         let none = "No storage location named \"Attic\" was found for this account.";
-        assert_eq!(called(&places, "Attic"), Err(Stopped::told(none)));
-        let odd = called(&[Row::new()], "Main");
+        assert_eq!(held("Attic"), Err(Stopped::told(none)));
+        let usual = |name| called(&places, name, &USUAL);
+        assert_eq!(usual("MAIN"), Ok("loc_1".into()));
+        let several = "Multiple storage locations are named \"box \u{e9}\": loc_2 ( BOX \u{c9} ), loc_4 (Box \u{e9}). \
+            Provide defaultStorageLocationId to disambiguate.";
+        assert_eq!(usual("box \u{e9}"), Err(Stopped::told(several)));
+        let none = "No active storage location named \"Attic\" was found for this account.";
+        assert_eq!(usual("Attic"), Err(Stopped::told(none)));
+        let odd = called(&[Row::new()], "Main", &HELD);
         assert!(matches!(odd, Err(Stopped::Failed(_))));
     }
 

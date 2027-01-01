@@ -10,6 +10,7 @@ describeParity(
     "calls that do not fit": async () => (await changes()).misfits,
     "more and less of an item": async () => (await changes()).adjusted,
     "cards that are counted in": async () => (await changes()).countedIn,
+    "files that are checked": async () => (await changes()).sentIn,
     "files that are put into stock": async () => (await changes()).committed,
     "cards that came back": async () => (await changes()).cameBack,
     "databases that fail": async () => (await changes()).failures,
