@@ -33,6 +33,7 @@ import {
   listWalletFundings,
   listWalletFundingsDueForReturnedMoneyCheck,
   releaseWalletFundingCreation,
+  requireReservedFundingStillFits,
   requireWalletFundingRoom,
   reserveWalletFundingCreation,
   scheduleReturnedMoneyCheck,
@@ -1098,6 +1099,20 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       await reserveWalletFundingCreation(deps.pool, quoted.state.quote, allowance);
       const claimed = await command(input.fundingId, { type: "ClaimCreation", at: now() }, context);
       if (claimed.newEvents.length === 0) return startedPayment(input.fundingId, claimed.state);
+      try {
+        await requireReservedFundingStillFits(
+          deps.pool,
+          quoted.state.quote,
+          allowance.maximumBalanceAmount,
+          allowance.readHoldings,
+        );
+      } catch (error) {
+        // Only the request that claimed a creation asks the processor for it. This one did and never will,
+        // so the funding ends here and no longer counts.
+        await command(input.fundingId, { type: "FailNeverCreated", at: now() }, context);
+        await releaseWalletFundingCreation(deps.pool, input.fundingId);
+        throw error;
+      }
       let result;
       try {
         result = await deps.processorGateway.createPaymentSession({
