@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ResolvedActor } from "./auth";
+import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
 import { createMemoryPlatformIdempotencyStore, IDEMPOTENCY_OUTCOME_UNKNOWN } from "./idempotency";
 import { createMcpRoutes, type McpAuditRecord, type McpToolHandler } from "./mcp";
 
@@ -98,6 +99,47 @@ describe("MCP answers to a failure", () => {
     expect(audits[0]).toMatchObject({ outcome: "failed", reason: "internal-error" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0]?.[0]).toContain(TOOL);
+  });
+
+  const unconfirmed = `An outside provider didn't confirm this request. ${IDEMPOTENCY_OUTCOME_UNKNOWN}`;
+  it.each<[string, Error]>([
+    ["no answer in time", new ProviderTimeoutError(10_000)],
+    ["a server error", new ProviderAdapterError("provider_unavailable", "secret words", 503)],
+    ["an unreadable answer", new ProviderAdapterError("unknown", "secret words", 200)],
+    ["a key held for another request", ProviderAdapterError.idempotencyConflict("secret words", 400)],
+    ["no answer, told in the tool's own words", new Error("Try again.", { cause: new ProviderTimeoutError(10_000) })],
+  ])("keeps the key when a provider may have made the change: %s", async (_name, error) => {
+    const handler = failing(error);
+    const { audits, call } = appWith({ toolHandlers: { [TOOL]: handler } });
+
+    const first = await call("tools/call", payout);
+    const replay = await call("tools/call", payout);
+
+    expect(first.result).toMatchObject({ isError: true, content: [{ type: "text", text: unconfirmed }] });
+    expect(replay.result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: "A matching MCP tool call is already in progress. Retry later." }],
+    });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(audits[0]).toMatchObject({ outcome: "failed", reason: "provider-error" });
+  });
+
+  it.each([
+    ["a refusal for good", ProviderAdapterError.definitiveRefusal("secret words", 400, "amount_too_small")],
+    ["an access fault", new ProviderAdapterError("authentication", "secret words", 401)],
+    ["too many requests", new ProviderAdapterError("provider_unavailable", "secret words", 429)],
+    ["a setting of ours", new ProviderAdapterError("configuration", "secret words")],
+  ])("keeps the answer when a provider did not make the change: %s", async (_name, error) => {
+    const handler = failing(error);
+    const { call } = appWith({ toolHandlers: { [TOOL]: handler } });
+
+    const first = await call("tools/call", payout);
+    const replay = await call("tools/call", payout);
+
+    const text = "An outside provider couldn't complete this request. Try again later.";
+    expect(first.result).toMatchObject({ isError: true, content: [{ type: "text", text }] });
+    expect(replay.result).toEqual(first.result);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the key of a change whose COMMIT got no answer, and does not run it again", async () => {

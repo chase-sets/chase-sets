@@ -10,6 +10,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext, GlobalPosition } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isProviderFailure } from "@chase-sets/platform-runtime/provider-failure";
 import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import {
   normalizeCurrencyCode,
@@ -917,11 +918,14 @@ function setupFailureCategory(error: unknown) {
   return category === "unknown" ? payoutReconciliationErrorCode(error) : category;
 }
 
-/** What a seller reads when setup fails: our own refusals as they are, and never the provider's words. */
+/**
+ * What a seller reads when setup fails: our own refusals as they are, and never the provider's words. The provider's
+ * failure goes along as the cause, so that an agent's tool can tell whether the provider may have done what was asked.
+ */
 function sellerSetupError(error: unknown) {
-  return error instanceof SettlementDomainError
-    ? error
-    : new SettlementDomainError(
-        "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.",
-      );
+  if (error instanceof SettlementDomainError) return error;
+  const told = new SettlementDomainError(
+    "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.",
+  );
+  return isProviderFailure(error) ? Object.assign(told, { cause: error }) : told;
 }

@@ -176,7 +176,7 @@ fn the_typescript_is_the_one_this_follows() {
             function(MCP, "acquireMcpToolCallLease("),
             0x6d84_d09b_8000_8b7e,
         ),
-        (function(MCP, "callTool("), 0xe176_18de_1580_7057),
+        (function(MCP, "callTool("), 0x267d_8eec_cfee_a4e4),
         (
             part(MCP, "const ANSWER_NOT_KEPT", ";\n"),
             0x8d80_9cf8_c19f_fe35,
@@ -281,7 +281,7 @@ fn the_typescript_is_the_one_this_follows() {
             part(CONFIG, "    agentGrantRateLimit: {", "\n    },\n"),
             0x51e6_f9ec_994c_4e72,
         ),
-        (function(MCP, "describeMcpFailure("), 0xb5eb_161c_a8ee_47c0),
+        (function(MCP, "describeMcpFailure("), 0x6282_abb7_444a_a5bc),
         (function(MCP, "readResource("), 0xdc7d_872a_50ba_f69c),
         (
             function(CONTRACTS, "authorizeMcpToolInvocation("),
