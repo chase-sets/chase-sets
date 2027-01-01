@@ -158,11 +158,9 @@ export async function listingStock(bench: Bench) {
   await became("what was added there", {}, { [slabs.behind]: "added" });
 
   // The card was sold, and its listing is confirmed once more.
-  const { rows } = await databases
-    .on("native", "channels")
-    .query<{
-      item: string;
-    }>("SELECT item_id AS item FROM channels_ebay_listing_stock WHERE connection_id = $1 AND listing_id = $2", [connectionOf("slabs"), words(slabs.first)]);
+  const { rows } = await databases.on("native", "channels").query<{
+    item: string;
+  }>("SELECT item_id AS item FROM channels_ebay_listing_stock WHERE connection_id = $1 AND listing_id = $2", [connectionOf("slabs"), words(slabs.first)]);
   const itemId = rows[0]?.item ?? "inv_nobody";
   const forget = (n: number) =>
     change(bench, "channels", "DELETE FROM channels_ebay_listing_stock WHERE connection_id = $1 AND listing_id = $2", [
@@ -296,7 +294,11 @@ type Cards = Readonly<{
   page: number;
   unsaved: readonly string[];
 }>;
-const sidesOf = (n: number, front = photoId(1), back = photoId(3)) => ({ listingId: words(n), front, back });
+const sidesOf = (n: number, front: string = photoId(1), back: string = photoId(3)) => ({
+  listingId: words(n),
+  front,
+  back,
+});
 const confirm = (...cards: readonly unknown[]) => sends({ intent: "confirm", cards });
 const brings = (...numbers: readonly number[]) => sends({ intent: "bring", listingIds: numbers.map(words) });
 
@@ -463,11 +465,9 @@ export async function storedSlabs({ compare, databases }: Bench) {
     ["inventory", "inventory_certificate_holders", "told::text", [], 12],
     ["inventory", "inventory_import_draft_listing_outbox", "message_id", [], 12],
   ] as const) {
-    const { rows } = await databases
-      .on("native", context)
-      .query<{
-        name: string;
-      }>("SELECT column_name AS name FROM information_schema.columns WHERE table_name = $1 AND data_type LIKE 'timestamp%'", [table]);
+    const { rows } = await databases.on("native", context).query<{
+      name: string;
+    }>("SELECT column_name AS name FROM information_schema.columns WHERE table_name = $1 AND data_type LIKE 'timestamp%'", [table]);
     // A time is there or not. When it is differs between two hosts.
     const all = [...new Set<string>([...times, ...rows.map(({ name }) => name)])];
     const dropped = all.length ? `- ARRAY['${all.join("', '")}'] || jsonb_build_object(${all.map(is).join(", ")})` : "";
