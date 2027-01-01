@@ -65,7 +65,12 @@ test.describe("public-presence/public-web privacy policy route", () => {
     await expect(policyPage).toHaveAttribute("data-policy-publication-status", "published");
     await expect(policyPage).toHaveAttribute("data-policy-version", "v3");
     await expect(policyPage).toHaveAttribute("data-policy-effective-at", effectiveAt);
-    await expect(page.getByText(`Effective date: ${effectiveAt}`, { exact: true })).toBeVisible();
+    const date = policyPage.locator(`time[datetime="${effectiveAt}"]`);
+    await expect(date).toBeVisible();
+    await expect(date).toHaveText("January 3, 2027");
+    await expect(policyPage.locator("p").filter({ has: page.locator("time") })).toHaveText(
+      /^(Takes effect on|In effect since) January 3, 2027\.$/,
+    );
 
     await expect(page.locator('meta[name="chase-sets:policy-publication-status"]').first()).toHaveAttribute(
       "content",

@@ -345,6 +345,7 @@ impl Site {
         tokio::spawn(async move { axum::serve(listener, stand_in).await.unwrap() });
         let config = Config {
             platform: Platform::new(&api),
+            now: std::time::SystemTime::now,
             origin: origin.into(),
             marketplace: "https://marketplace.chasesets.com".into(),
             indexing,
@@ -1000,6 +1001,33 @@ async fn a_refused_signup_keeps_the_layout_it_was_sent_from() {
 }
 
 #[tokio::test]
+async fn a_published_policy_changes_tense_at_the_exact_instant_and_names_the_day_in_wichita() {
+    use std::time::{Duration, SystemTime};
+
+    fn effective() -> SystemTime {
+        corten::i18n::parse_timestamp("2027-01-03T06:00:00.000Z").unwrap()
+    }
+    type Clock = fn() -> SystemTime;
+    let clocks: [(Clock, &str); 3] = [
+        (|| effective() - Duration::from_millis(1), "Takes effect on"),
+        (effective, "In effect since"),
+        (|| effective() + Duration::from_millis(1), "In effect since"),
+    ];
+    for (now, words) in clocks {
+        let (mut config, calls) = Site::fixture(true, "https://chasesets.com", false).await;
+        config.now = now;
+        let site = Site { router: app(config).router(), calls };
+        for path in ["/terms", "/privacy", "/payments-terms", "/seller-agreement"] {
+            let (status, headers, page) = site.get(path, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!(cache(&headers), "private, no-cache", "{path}");
+            let date = r#"<time datetime="2027-01-03T06:00:00.000Z">January 3, 2027</time>"#;
+            assert!(page.contains(&format!("{words} {date}.")), "{path}: expected {words} {date}.");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_policy_page_draws_its_document_and_distinguishes_published_and_pending_texts() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/terms", None).await;
@@ -1024,7 +1052,7 @@ async fn a_policy_page_draws_its_document_and_distinguishes_published_and_pendin
         "Print's handlers are in the shell's script: {page}"
     );
     assert!(page.contains("Version v3") && page.contains("Locale en"), "{page}");
-    assert!(page.contains("Effective date: 2027-01-03T06:00:00.000Z"), "{page}");
+    assert!(page.contains(r#"<time datetime="2027-01-03T06:00:00.000Z">January 3, 2027</time>"#), "{page}");
     // The contents link each section, whose heading carries the id; an approved section has no badge.
     assert!(page.contains(r##"<a href="#wallet-and-payouts">10. Your wallet and payouts</a>"##), "{page}");
     assert!(page.contains(r#"aria-labelledby="wallet-and-payouts""#), "{page}");
@@ -1052,7 +1080,7 @@ async fn a_policy_page_draws_its_document_and_distinguishes_published_and_pendin
         if path == "/seller-agreement" {
             assert!(page.contains("Chase Sets Seller Agreement"), "{page}");
         }
-        assert!(page.contains("Effective date: 2027-01-03T06:00:00.000Z"), "{page}");
+        assert!(page.contains(r#"<time datetime="2027-01-03T06:00:00.000Z">January 3, 2027</time>"#), "{page}");
         assert!(!page.contains("Not in effect yet") && page.contains(">Print document</button>"), "{page}");
     }
 

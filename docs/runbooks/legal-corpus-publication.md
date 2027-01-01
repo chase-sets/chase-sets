@@ -14,18 +14,41 @@ An automatic charge text (Offer payments, automatic fills) is not part of this c
 1. Before marking an artifact approved, record who approved the exact text: the owner before general availability, or counsel through the existing offline legal packet. Approval must cover metadata and every rendered operative section, not just required subjects, including canonical unresolved disclosures, assumptions and additional copy. Keep privileged advice outside the repository. Use the existing Public Presence legal packet/corpus tooling; do not create a second packet owner.
 2. Confirm approved final wording matches actual shipped product behavior. Resolve material product changes through their behavior owner before making the legal promise effective. For Terms, retain explicit disposition of notice email, governing law, and the unratified injunctive-relief carveout. Adjacent rulings are not approval of those claims.
 3. Edit only the approved artifact: exact version, `approved-not-in-effect`, the matching approval reference, reviewed rollout/product limits, and `owner-approved` or `counsel-approved` operative sections. Leave `effectiveAt` as `null`: the page then shows the approved text and says it is not in effect, and `consentActivatable` stays `false`, so nobody can be asked to accept it. Run `pnpm --filter @chase-sets/public-presence run compile:public-policies` and its `check:public-policies`. The content fingerprint covers operative copy. The per-artifact registry pin still constrains all pending siblings; do not relax it globally.
-4. Merge and deploy through the normal authorized process. Publishing changes a page only. It activates nothing.
+4. Merge and deploy through the normal authorized process. Approval without a date activates nothing.
 
 ## Putting A Published Text Into Effect
 
-Set `published` and a valid UTC `effectiveAt` in its own release, just before the activation window, because the page states that date as the effective date as soon as it deploys. Do this only when all of these hold:
+Set `published` and a valid UTC `effectiveAt` in its own release, just before the activation window. The page shows the date in Wichita time and changes from “Takes effect on” to “In effect since” at the exact instant, independently of consent activation. Do this only when all of these hold:
 
 1. Verify sign-up shows the server's registration bundle and sends the person's own agreement. Verify that existing accounts can also review and accept the displayed versions before turning on a requirement that would otherwise block them.
-2. The native Auth, Identity and Payments hosts ask for the consent as the TypeScript hosts do. Their tests fail on `consentActivatable: true` until they do; port the rule, never edit the expectation alone.
+2. Deploy the native Identity and Payments changes first wherever those hosts serve traffic. Verify activation, acceptance, funding eligibility and balance quotes agree with TypeScript. Otherwise activation can be refused or a buyer who agreed can still be denied balance credit. Native Auth must enforce the registration requirements before serving sign-ups.
 3. The version is one nobody has a recorded consent for that they gave to another text. Acceptance matches the exact version, so an earlier version's consents never count for a later one. `v1` of the Terms, and of any other document that has recorded consents, must not be activated.
 4. Verify the published Privacy Policy includes the approved “Signing up” row disclosing the sign-up agreement cookie (`chase_sets_registration_consent`) and its 30-minute lifetime before activating Terms or Privacy.
+5. Before the first dated release in each environment, complete the read-only registration check below. Once eligible, both policies are read and guarded on sign-up even before activation.
 
-Before activation, capture the exact source/compiled fingerprint, deployed commit/image, canonical rendered metadata and effective posture at the public route. Confirm serving builds converge; do not activate against pending, stale, mixed or withdrawn content. Structural readiness is not approval or an activation decision. If activation does not follow, go back to `approved-not-in-effect` without a date in the next release, so the page does not claim an effect the text does not have.
+Before activation, capture the exact source/compiled fingerprint, deployed commit/image, canonical rendered metadata and effective posture at the public route. Confirm serving builds converge; do not activate against pending, stale, mixed or withdrawn content. Structural readiness is not approval or an activation decision. If activation slips past the date, promptly release `approved-not-in-effect` without a date or publish a new approved effective date. Deactivation alone does not change the public wording.
+
+## Read-Only Registration Check
+
+On the Identity database, with authorized read-only access and the application's visibility, run this before deployment. The old sign-up response can be empty without reading either stream.
+
+```sql
+WITH keys(policy_key) AS (
+  VALUES ('identity.terms-of-service-active-version'),
+         ('identity.privacy-policy-active-version')
+), wanted AS (
+  SELECT policy_key, 'platform-policy.consent-activation-authority-' || policy_key AS stream_id
+  FROM keys
+)
+SELECT w.policy_key, s.current_version, e.stream_version, e.event_type,
+       e.payload->>'policyKey' AS recorded_key
+FROM wanted w
+LEFT JOIN event_store_streams s ON s.stream_id = w.stream_id
+LEFT JOIN event_store_events e ON e.stream_id = w.stream_id
+ORDER BY w.policy_key, e.stream_version;
+```
+
+For a fresh installation expect two rows, one per key, no events and absent or zero current versions. Those are readable, never-activated authorities. A query error is a stop, not an empty result. If there are events, do not infer inactivity from the last row alone. Require a successful read with Identity's `readConsentActivationAuthority` for each mapped key against this store: the full history must decode, `isActive` must be false and `activeVersion` and `activeDocumentId` null. Stop on an active, unreadable or inconsistent history. Do not write to either table.
 
 ## Document And Activation
 
@@ -60,7 +83,9 @@ Document failures are `document_not_found`, `document_policy_mismatch`, `documen
 
 ## Re-Prompt And Version Change
 
-After real activation, the owning operator outcome still requires a real account to review the identified displayed version/content, affirm it, and produce correlated acceptance and checkout balance-credit evidence, including the prior missing-acceptance refusal. API-only acceptance is not display/affirmation proof. An activation change during affirmation must cause re-review/retry rather than recording unseen terms; the held authenticated reacceptance/display-binding work is not supplied by these mechanics or by registration UI. Counsel returning alone cannot complete that outcome.
+Verify the signed-in agreements flow is deployed before activation. After activation, a person reviews the active agreements at `/account/consents`. Terms and Privacy are personal. Payments Terms and Seller Agreement require `accounts.manage` for the account. An agent cannot agree. The submission carries the displayed version, content fingerprint and form revision; after a change, reload and review the new text. Never substitute an operator's agreement for somebody else's.
+
+Capture the missing-acceptance refusal, the person's affirmation, the matching consent readback and the resulting checkout balance-credit evidence. API-only acceptance does not prove a person saw and affirmed the text.
 
 A material change requires a new approved monotonically increasing `vN`, compilation/deployment/readback and explicit reactivation. A newer eligible publication against the old authority remains `publication-activation-version-mismatch`; document revision or old acceptance is not activation. Capture the mismatch interval. No silent downgrade is rollback.
 

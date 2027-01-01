@@ -251,7 +251,7 @@ fn render(req: &Req, config: &Shared, doc: Doc, promos: &[crate::presence::Promo
     let web = crate::app::public_web();
     req.page(html! {
         <HomeLayout req={req} t={home} p={p} promos={promos} web={web} title={title} head={head}>
-            <views::PolicyPage t={t} doc={doc} policy={policy} />
+            <views::PolicyPage t={t} doc={doc} policy={policy} now={(config.now)()} />
         </HomeLayout>
     })
 }

@@ -8,7 +8,12 @@
 //! button that does nothing (the browser's own print works). Its two handlers are in that file
 //! because every policy page loads it for the shell anyway: a module of their own would be one
 //! more request for a page that is otherwise only text.
-use corten::prelude::*;
+use std::time::SystemTime;
+
+use corten::{
+    i18n::{DateStyle, Visitor, parse_timestamp},
+    prelude::*,
+};
 use platform::{
     callout::Callout,
     heading::{Eyebrow, LeadTitle, PartTitle, ReadingTitle},
@@ -72,16 +77,19 @@ impl Words {
 }
 
 #[component(css)]
-pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render + 'a {
+pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy, now: SystemTime) -> impl Render + 'a {
     let mut words = Words::of(t, doc, policy);
     if policy.approved {
         words.pending_title = t.policies_approved_title();
         words.pending_description = t.policies_approved_description();
         words.effective_pending = t.policies_approved_effective_pending();
     }
-    let effective = match &policy.effective_at {
-        Some(at) => t.policies_metadata_effective(at).to_string(),
-        None => words.effective_pending.to_owned(),
+    // The publisher checks every instant. Its calendar day is Wichita's, not the visitor's.
+    let date = policy.effective_at.as_deref().map(|at| (at, parse_timestamp(at).expect("validated policy effective date")));
+    let effective = match date {
+        Some((_, at)) if now < at => t.policies_metadata_scheduled(),
+        Some(_) => t.policies_metadata_effective(),
+        None => words.effective_pending,
     };
     html! {
         <div
@@ -118,7 +126,12 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
             <section class={Card} aria-label={words.metadata_label}>
                 <h2 class={PartTitle {}}>{words.metadata_title}</h2>
                 <p>{&words.version}</p>
-                <p>{&effective}</p>
+                <p>
+                    {effective}
+                    if let Some((iso, at)) = date {
+                        " " <time datetime={iso}>{t.date(at, DateStyle::Long).zone(Visitor::named("America/Chicago"))}</time> "."
+                    }
+                </p>
                 <p>{&words.locale}</p>
             </section>
             <nav class={Card} aria-label={words.toc_label}>
