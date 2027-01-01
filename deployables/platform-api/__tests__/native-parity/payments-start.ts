@@ -4,7 +4,16 @@ import type { Answer, Ask, AskOf } from "./compare";
 import { status as cost } from "./payments-checkout";
 import { input, inputs, orderId, session } from "./payments-fixtures";
 import { codeOf, tells } from "./payments-funding";
-import { align, paymentsSaves, same as alike, saved, stored, unanswered } from "./payments-saved";
+import {
+  align,
+  paymentsSaves,
+  same as alike,
+  saved,
+  stored,
+  unanswered,
+  unconfirmed,
+  withStatus,
+} from "./payments-saved";
 import { hasCustomer, withoutCustomers } from "./payments-saved-setups";
 import { add, everywhere, on } from "./payments-webhook";
 import { sides, type Side } from "./databases";
@@ -172,14 +181,14 @@ export async function does(
   await same(bench, name);
   return answers;
 }
-/** What has no rule of its own is 500, and why is not told. */
-export async function fails(bench: Bench, name: string, ask: Ask, { says = nothing, times = 0 }: How = {}) {
+const notStarted = "The payment provider couldn't start this payment. Try again in a moment.";
+/** Stripe fails before it is asked for a payment. */
+async function fails(bench: Bench, name: string, ask: Ask, isKnown: boolean, { says = nothing, times = 0 }: How = {}) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
   await align(bench);
   stripe.answers([], says);
-  await compare.alone(name, "typescript", ask, "front", 500);
-  await compare.alone(name, "native", ask, "front", 500);
+  await unconfirmed(bench, name, ask, isKnown, notStarted);
   compare.note(name, stripe.difference(times, { twins: compare.twins }));
   await same(bench, name);
 }
@@ -518,9 +527,10 @@ export async function replies(bench: Bench) {
 
   // Nobody has a name at Stripe until it says so.
   await withoutCustomers(bench);
+  const limited = "too many requests";
   for (const [name, says] of unclear.slice(0, 7)) {
     const { ask: first } = await paying(bench);
-    await fails(bench, `${name} to a customer`, first, { says, times: 1 });
+    await fails(bench, `${name} to a customer`, first, name === limited || withStatus.has(name), { says, times: 1 });
     // Its orders were given back.
     if (name === "no answer") await does(bench, "a customer after no answer", 201, first, { says: makes(), times: 2 });
     await withoutCustomers(bench);

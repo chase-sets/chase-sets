@@ -37,6 +37,9 @@ pub const INVALID: &str = "Invalid MCP tool arguments.";
 /// `internalErrorResponse`
 const INTERNAL: &str = "Internal server error.";
 const INTERNAL_REASON: &str = "internal-error";
+/// What is said of a provider's failure where a tool has no better words: `describeMcpFailure`.
+const PROVIDER: &str = "An outside provider couldn't complete this request. Try again later.";
+const PROVIDER_REASON: &str = "provider-error";
 /// All that is kept of a change that its context did not make, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
@@ -393,7 +396,7 @@ impl Calls {
             trace: calling.trace,
         };
         let ran = native.runs.clone().run(call).await;
-        if let Err(Stopped::Failed(why)) = &ran {
+        if let Err(Stopped::Failed(why) | Stopped::Provider(_, why)) = &ran {
             tracing::error!(
                 r#type = "platform-api.native.failed",
                 step = "tool",
@@ -500,6 +503,9 @@ async fn ended(
             let (words, reason) = match stopped {
                 Stopped::Told(words) => (words.clone(), words),
                 Stopped::Failed(_) => (INTERNAL.into(), INTERNAL_REASON.into()),
+                Stopped::Provider(words, _) => {
+                    (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into())
+                }
             };
             Ended {
                 told: refuses(&words),
@@ -551,10 +557,23 @@ mod tests {
                 "Item not found.",
             ),
             (failed, INTERNAL, INTERNAL_REASON),
+            (
+                Stopped::Provider(None, Failed("status 500".into())),
+                PROVIDER,
+                PROVIDER_REASON,
+            ),
+            (
+                Stopped::Provider(Some("Start again."), Failed("status 500".into())),
+                "Start again.",
+                PROVIDER_REASON,
+            ),
         ] {
             let again = match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
+                Stopped::Provider(words, Failed(why)) => {
+                    Stopped::Provider(*words, Failed(why.clone()))
+                }
             };
             for (stopped, not_made, reason) in
                 [(stopped, None, reason), (again, Some(NOT_MADE), NOT_MADE)]

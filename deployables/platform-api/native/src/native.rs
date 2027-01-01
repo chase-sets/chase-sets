@@ -225,6 +225,8 @@ impl Native {
             }
         };
         let (caller, acting) = actor.map(known).unzip();
+        let is_agents = is_for_agents(rule.path)
+            || (acting.as_ref()).is_some_and(|acting| acting.grant_id.is_some());
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
@@ -375,7 +377,7 @@ impl Native {
                 }
                 match answer.take_file() {
                     Some(file) => files::response(answer, file, held, shared.room.clone()),
-                    None => errors::response_of(answer, |text| kept(text, held)),
+                    None => errors::response_of(answer, is_agents, |text| kept(text, held)),
                 }
             }
             Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => busy(),
@@ -425,6 +427,12 @@ fn pools(config: &Config) -> HashMap<&'static str, Pool> {
             (*context, pool)
         })
         .collect()
+}
+
+/// Whether only agents ask here, whoever signed them in: `createAgentAnswerMiddleware`.
+fn is_for_agents(path: &str) -> bool {
+    let first = path.split('/').nth(1);
+    first.is_some_and(|first| ["mcp", "ucp"].contains(&first))
 }
 
 /// Says nothing but [`HandedOver`].
@@ -679,6 +687,16 @@ mod tests {
     use crate::config::{CONTEXTS, UPSTREAM};
     use chase_sets_event_store::Session;
     use std::{collections::BTreeMap, time::Duration};
+
+    #[test]
+    fn all_of_mcp_and_ucp_is_for_agents() {
+        for path in ["/mcp", "/mcp/registry", "/ucp/v1/checkout-sessions/{id}"] {
+            assert!(is_for_agents(path), "{path}");
+        }
+        for path in ["/api/mcp", "/mcps", "/.well-known/ucp", "/"] {
+            assert!(!is_for_agents(path), "{path}");
+        }
+    }
 
     #[test]
     fn a_context_announces_its_own_commits_whoever_shares_its_database() {

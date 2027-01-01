@@ -6,6 +6,8 @@ use crate::wakes::ACTIVE;
 const APP: &str = include_str!("../../src/app.ts");
 const CONFIG: &str = include_str!("../../src/config.ts");
 const MAIN: &str = include_str!("../../src/main.ts");
+const AGENT_ANSWERS: &str =
+    include_str!("../../../../infrastructure/platform-runtime/agent-answers.ts");
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
 const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
 const WAKES: &str =
@@ -50,7 +52,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  app.onError(errorHandler);",
                 "\n  const connectorChannels",
             ),
-            0x22b4_e0f8_0502_1588,
+            0xc07d_b8b7_3f84_c56c,
         ),
         (
             part(
@@ -59,6 +61,14 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
             0x79cc_a17c_a9c3_5ca7,
+        ),
+        (
+            part(
+                AGENT_ANSWERS,
+                "export function createAgentAnswerMiddleware(",
+                "\n}\n",
+            ),
+            0x6e5e_01db_5be2_11b8,
         ),
         // Where a listing's photos are served from: `Base::configured` of the public gallery.
         (

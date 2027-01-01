@@ -226,7 +226,7 @@ fn the_typescript_is_the_one_this_follows() {
             part(CONFIG, "    agentGrantRateLimit: {", "\n    },\n"),
             0x51e6_f9ec_994c_4e72,
         ),
-        (function(MCP, "describeMcpFailure("), 0x9bb5_3c56_7f1f_c0f2),
+        (function(MCP, "describeMcpFailure("), 0xb5eb_161c_a8ee_47c0),
         (function(MCP, "readResource("), 0xdc7d_872a_50ba_f69c),
         (
             function(CONTRACTS, "authorizeMcpToolInvocation("),

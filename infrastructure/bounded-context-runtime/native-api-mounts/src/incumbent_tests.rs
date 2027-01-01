@@ -4,6 +4,7 @@
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
 const JOB_EVENTS: &str = include_str!("../../../platform-runtime/durable-job-events.ts");
 const HTTP: &str = include_str!("../../../platform-runtime/http.ts");
+const AGENT_ANSWERS: &str = include_str!("../../../platform-runtime/agent-answers.ts");
 const HANDLED: &str = include_str!("../../handled-event-waits.ts");
 const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
@@ -38,6 +39,14 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            part(
+                AGENT_ANSWERS,
+                "const secretField =",
+                "\n/**\n * Applies `stringifyAgentAnswer`",
+            ),
+            0xe7d9_3fb2_1760_bc94,
+        ),
         (
             part(HTTP, "function firstForwardedValue(", "\n}\n"),
             0x413f_0458_7dc3_d2a0,
