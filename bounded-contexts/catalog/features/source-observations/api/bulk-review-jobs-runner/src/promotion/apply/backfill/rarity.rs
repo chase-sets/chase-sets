@@ -1,5 +1,5 @@
-//! The rarity of a promoted Japanese card whose own record has none, from the English print of the
-//! same artwork. `fillMissingRarity` and `english-print-rarity-source.ts`.
+//! The rarity of a promoted Japanese card that had none: the one its own record states since, or that of
+//! the English print of the same artwork. `fillMissingRarity` and `english-print-rarity-source.ts`.
 use super::{super::Applied, *};
 use crate::promotion::artwork;
 
@@ -27,7 +27,8 @@ impl<'a> Past<'a> {
         })
     }
 
-    /// `missingRarityField`: the field of a rarity that neither the plan nor a reviewer settled.
+    /// `missingRarityField`: the field of a Japanese TCGdex card's rarity that neither the plan nor a
+    /// reviewer settled.
     fn lacks_rarity(&self) -> Option<String> {
         let path = Value::from(snapshot::path_of(RARITY));
         let is_approved = match &self.snapshot["proposedCatalogItemFacts"][RARITY] {
@@ -36,10 +37,9 @@ impl<'a> Past<'a> {
             _ => true,
         };
         let language = text(&self.snapshot["identity"], "languageCode");
-        let mut members = list(self.snapshot, "membership").iter();
         let is_left = !is_approved
             && language.is_some_and(|language| same(language, "ja"))
-            && members.any(|of| is_filled(text(of, "providerKey"), text(of, "externalKey")))
+            && self.is_told_by_tcgdex()
             && !self.is_reviewed(&path);
         if !is_left {
             return None;
@@ -104,7 +104,15 @@ async fn filled<S: Store>(
     }
 
     let members = members(store, snapshot, |_| false).await?;
-    let described = described(&members, &[]);
+    // A record that states the card's rarity since can also state another finish of the same card.
+    let refinished = match past.finish() {
+        Some(field) => {
+            let is_corrected = past.wrote_last(&history, &field);
+            finish::refinished(store, unit, snapshot, &members, is_corrected).await?
+        }
+        None => Vec::new(),
+    };
+    let described = described(&members, &refinished);
     let describing: Vec<_> = described.iter().map(|of| &of.current).collect();
     let authors = current_authors(store, unit, &describing).await?;
     let mut stated = authors.iter();

@@ -965,7 +965,7 @@ impl Applied {
     }
 }
 
-/// What follows a complete application: a rarity its own record lacks, then its English name. Each
+/// What follows a complete application: a rarity the Item lacks, then its English name. Each
 /// has a step of its own, so a unit that stops before it does it when it is claimed again.
 fn follow(unit: Unit<'_>, candidate: Candidate, told: Told) -> Step {
     let may_lack_rarity = backfill::rarity::may_lack(unit, &candidate);

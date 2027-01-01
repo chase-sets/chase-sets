@@ -9,7 +9,7 @@ use super::{
     artwork,
     discovery::Reads,
     duplicate::{Items, Level, Print, PrintsOf},
-    item::{self, Item, Written},
+    item::Written,
     keys::{self, Key, Pair},
     mapping::{Ids, Table},
     profile::{self, Version},
@@ -319,12 +319,6 @@ impl alone::Rows for World {
 
     async fn contract(&mut self, _: &Version) -> Result<Value, Refusal> {
         Ok(self.contract.clone())
-    }
-
-    async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Refusal> {
-        let history = self.stream(&format!("{}{item}", item::STREAM)).await?;
-        let item = Item::read(&history)?;
-        Ok(super::list(&item.told, "productAssetSets").to_vec())
     }
 }
 
