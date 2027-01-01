@@ -67,8 +67,11 @@ describe("bounded context runtime schema", () => {
           expect(await result).toBeUndefined();
           expect(pool.connect).toHaveBeenCalledTimes(2);
           expect(clients[0].release).toHaveBeenCalledWith(error);
-          expect(clients[1].release).toHaveBeenCalledWith(advisoryLockMode === "acquire" ? true : undefined);
+          expect(clients[1].release).toHaveBeenCalledWith(true);
           for (const client of clients.slice(0, 2)) {
+            expect(
+              client.query.mock.calls.filter(([sql]) => sql.includes("chase_sets_schema_bootstrap_work")),
+            ).toHaveLength(advisoryLockMode === "acquire" ? 0 : 1);
             expect(client.query).toHaveBeenCalledWith("RESET lock_timeout");
             expect(client.query.mock.calls.filter(([sql]) => sql.includes("pg_try_advisory_lock"))).toHaveLength(
               advisoryLockMode === "acquire" ? 1 : 0,

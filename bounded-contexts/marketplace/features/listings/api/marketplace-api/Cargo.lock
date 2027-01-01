@@ -321,11 +321,11 @@ dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
  "chase-sets-object-storage",
+ "chase-sets-picture-maker",
  "chase-sets-projection-runner",
  "futures-util",
  "serde_json",
  "sha2",
- "tokio",
 ]
 
 [[package]]
@@ -525,6 +525,14 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

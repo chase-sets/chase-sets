@@ -17,6 +17,7 @@ chase-sets-fulfillment-return-label-runner = { path = "../../../return-shipments
 chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native" }
 chase-sets-payments-account-limits = { path = "../../../../../payments/features/wallet-funding/domain/native-account-limits", features = ["event-store"] }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-support-evidence-pictures = { path = "../../../../../platform-operations/features/support-requests/api/native-evidence-pictures" }
 # A label's image as a PDF shows it, and what a PDF holds compressed.
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
