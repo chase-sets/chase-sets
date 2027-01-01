@@ -354,6 +354,9 @@ export async function health(bench: Bench) {
   await pass(aSecond);
   for (const ask of asks)
     for (const method of ["GET", "HEAD"]) await compare.same(`${method} ${ask.path}`, 200, { ...ask, method });
+  // By the names Kubernetes and the releases use. Corten says in its own words whether it lives and is ready.
+  await compare.same("GET /health", 200, { path: "/health" });
+  for (const path of ["/health/live", "/health/ready"]) await compare.alone(path, "native", { path }, "front", 200);
 
   // Where one database can't be read, it says so and lives on.
   const table = "event_subscription_checkpoints";

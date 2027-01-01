@@ -31,6 +31,7 @@ import {
   openMarketplaceListingTermsSession,
   requoteMarketplaceListingFeeLock,
 } from "../../../support/runtime-support/fee-quotes";
+import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
 
 /** Answers the search for an item's earlier Listings from the events a test has recorded. */
 function listingsCreatedForItems(events: readonly StoredEvent[], values: readonly unknown[] | undefined) {
@@ -1917,6 +1918,159 @@ describe("marketplace listing runtime", () => {
       );
       expect(locks.map((lock) => lock.unitCount)).toEqual([1, 2]);
       expect(locks.map((lock) => lock.terms.termsScheduleId)).toEqual(["cts_founders_zero", "cts_restock"]);
+    });
+
+    it("previews for a listing what saving the price gives its units, beside today's terms", async () => {
+      const { eventStore } = createInMemoryEventStore();
+      const termsResolver = mutableBulkTermsResolver(syntheticFounderTerms);
+      const services = createMarketplaceListingRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: bulkListingsDb() as never,
+        commercialTermsResolver: termsResolver as never,
+      });
+      const listingId = "lst_previewed";
+      await services.createListing(
+        listingTestCommand("listing.create", {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_1",
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          quantityCap: 1,
+          listingIdOverride: listingId as never,
+        }),
+        context,
+      );
+      const addUnits = async (quantityCap: number, termsScheduleId: string) => {
+        termsResolver.useTerms({ ...nonzeroCurrentTerms, termsScheduleId });
+        const quote = await services.previewListingTerms({ accountId: "acc_seller", priceAmount: "20.00" });
+        await services.updateListingQuantityCap(
+          listingTestCommand("listing.update-quantity", {
+            accountId: "acc_seller",
+            listingId,
+            quantityCap,
+            feeQuoteFingerprint: quote.fee_quote_fingerprint,
+          }),
+          context,
+        );
+      };
+      await addUnits(3, "cts_restock");
+      // The same fee under another schedule is the same amount to the seller.
+      await addUnits(4, "cts_second_restock");
+      termsResolver.useTerms({ ...nonzeroCurrentTerms, marketplaceSalesFeePercentageBps: 299 });
+
+      const today = await services.previewListingTerms({ accountId: "acc_seller", priceAmount: "30.00" });
+      expect(today).not.toHaveProperty("listing_units");
+      const before = await eventStore.readAll();
+      const preview = await services.previewListingPrice({ accountId: "acc_seller", priceAmount: "30.00", listingId });
+      expect(await eventStore.readAll()).toEqual(before);
+      const { listing_units, ...rest } = preview;
+      expect({ ...rest, resolved_at: today.resolved_at }).toEqual(today);
+
+      await services.updateListingPrice(
+        listingTestCommand("listing.update-price", {
+          accountId: "acc_seller",
+          listingId,
+          priceAmount: "30.00",
+          priceCurrencyCode: "USD",
+        }),
+        context,
+      );
+      const [first, second, third] = (await services.loadListingState(listingId)).feeLocks;
+      expect(third?.marketplaceSalesFeeUnitAmount).toBe(second?.marketplaceSalesFeeUnitAmount);
+      expect(second?.marketplaceSalesFeeUnitAmount).not.toBe(today.marketplace_sales_fee_unit_amount);
+      expect(listing_units).toEqual([
+        {
+          unit_count: 1,
+          marketplace_sales_fee_unit_amount: first?.marketplaceSalesFeeUnitAmount,
+          seller_net_unit_amount: first?.sellerNetUnitAmount,
+        },
+        {
+          unit_count: 3,
+          marketplace_sales_fee_unit_amount: second?.marketplaceSalesFeeUnitAmount,
+          seller_net_unit_amount: second?.sellerNetUnitAmount,
+        },
+      ]);
+    });
+
+    it("checks a price for a listing by the fee terms saving it uses, whatever today's fee is", async () => {
+      const { eventStore } = createInMemoryEventStore();
+      const withFee = { ...syntheticFounderTerms, marketplaceSalesFeeFixedAmount: "0.30" };
+      const termsResolver = mutableBulkTermsResolver(syntheticFounderTerms);
+      const services = createMarketplaceListingRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: bulkListingsDb() as never,
+        commercialTermsResolver: termsResolver as never,
+      });
+      const create = (listingIdOverride: string) =>
+        services.createListing(
+          listingTestCommand("listing.create", {
+            accountId: "acc_seller" as never,
+            inventoryItemId: "inv_1",
+            priceAmount: "20.00",
+            priceCurrencyCode: "USD",
+            quantityCap: 1,
+            listingIdOverride: listingIdOverride as never,
+          }),
+          context,
+        );
+      const check = (listingId: string) =>
+        services.previewListingPrice({ accountId: "acc_seller", listingId, priceAmount: "0.10" });
+      const save = (listingId: string) =>
+        services.updateListingPrice(
+          listingTestCommand("listing.update-price", {
+            accountId: "acc_seller",
+            listingId,
+            priceAmount: "0.10",
+            priceCurrencyCode: "USD",
+          }),
+          context,
+        );
+      const sellOut = async (listingId: string) => {
+        const { feeLocks } = await services.loadListingState(listingId);
+        await eventStore.appendToStream({
+          streamId: `marketplace.listing-${listingId}`,
+          expectedVersion: 1,
+          context,
+          events: [
+            {
+              eventType: "marketplace.listing.paused",
+              payload: {
+                reason: "quantity-sold",
+                quantityUse: { orderId: "ord_1", change: "sold", units: 1, feeLocks: [...feeLocks] },
+              },
+            },
+          ],
+        });
+      };
+
+      // Free when it was listed, and today's fee is above the price: the price can still be saved.
+      await create("lst_free");
+      await create("lst_free_sold");
+      await sellOut("lst_free_sold");
+      termsResolver.useTerms(withFee);
+      await create("lst_fee");
+      await create("lst_fee_sold");
+      await sellOut("lst_fee_sold");
+      expect(await check("lst_free")).toEqual({
+        basis_amount: "0.10",
+        listing_units: [{ unit_count: 1, marketplace_sales_fee_unit_amount: "0.00", seller_net_unit_amount: "0.10" }],
+      });
+      await expect(save("lst_free")).resolves.toMatchObject({ listingId: "lst_free" });
+      // Every unit it can still sell would pay today's fee.
+      await expect(check("lst_free_sold")).rejects.toThrow(SalesFeeExceedsPriceError);
+
+      // The other way around: saving is refused for the fee it was listed with, also once it has sold out.
+      termsResolver.useTerms(syntheticFounderTerms);
+      for (const listingId of ["lst_fee", "lst_fee_sold"]) {
+        await expect(check(listingId)).rejects.toThrow(SalesFeeExceedsPriceError);
+        await expect(save(listingId)).rejects.toThrow(SalesFeeExceedsPriceError);
+      }
+      expect(await check("lst_free_sold")).toMatchObject({
+        marketplace_sales_fee_unit_amount: "0.00",
+        listing_units: [],
+      });
     });
 
     it.each([

@@ -1422,6 +1422,8 @@ pub struct ConfirmationScreen {
     pub payment_id: String,
     pub support_reference: Option<String>,
     pub payment: Option<PaymentSummary>,
+    /// What stayed in the cart, by name.
+    pub left_out: Vec<String>,
     #[serde(skip)]
     pub payment_href: String,
 }
@@ -1486,6 +1488,7 @@ pub(crate) async fn confirmation(
     let payment_href = payment_href(viewer.guest(), &payment_id, after_write);
     let screen = ConfirmationScreen {
         support_reference: support_reference(&session),
+        left_out: session.left_out(),
         session_id: session.session_id,
         order_ids: session.order_ids,
         payment_id,

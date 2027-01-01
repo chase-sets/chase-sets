@@ -285,6 +285,44 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
     )
 }
 
+/// What Kubernetes asks by a pod's address is answered by this process, and the same by the names of the API.
+#[tokio::test]
+async fn a_host_that_answers_for_the_whole_api_tells_of_its_own_health() {
+    let config = owning(nobody().await, CONTEXTS, "platform-health", "");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let get = |path: &str| request(&format!("GET {path}"), &[], "");
+    // Its databases are out of reach.
+    for (path, status) in [
+        ("/health/live", 200),
+        ("/health/ready", 503),
+        ("/native-host/live", 200),
+        ("/native-host/ready", 503),
+    ] {
+        let by_address = get(path).replace("host: localhost", &format!("host: {host}"));
+        for asked in [get(path), by_address] {
+            let (told, _, _) = ask(host, asked, &[]).await;
+            assert_eq!(told, status, "{path}");
+        }
+    }
+    let (status, _, ready) = ask(host, get("/api/health/ready"), &[]).await;
+    let ready: Value = serde_json::from_str(&ready).unwrap();
+    let names = ready["checks"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|check| &check["name"]).collect();
+    assert_eq!(status, 503);
+    assert_eq!(names, ["control.database", "context.databases"]);
+    for path in ["/health", "/api/health"] {
+        let (status, _, health) = ask(host, get(path), &[]).await;
+        let health: Value = serde_json::from_str(&health).unwrap();
+        assert_eq!(
+            (status, &health["status"]),
+            (200, &json!("degraded")),
+            "{path}"
+        );
+    }
+}
+
 /// Every context this build knows, enabled together: each finds the databases its handlers ask for,
 /// and no route is answered by another's rule.
 #[tokio::test]
@@ -320,6 +358,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "platform-control",
             "platform-health",
             "platform-operations",
+            "policy-console",
             "pricing",
             "public-presence",
             "realtime",

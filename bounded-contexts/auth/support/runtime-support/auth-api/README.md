@@ -240,7 +240,8 @@ sends them:
 5. Without `addToSignedInUser` it registers somebody new for the address that was typed, whoever is signed in. Item 3 of
    "Asking for a link or a code" says who may, and item 4 of "Using a code" how. They are signed in with it at once, for
    their own account, and nobody has shown that the address is theirs. An address that somebody has is 409: a passkey
-   proves nothing about them. Without an address it is 400.
+   proves nothing about them. Without an address it is 400. What they agreed to is read as in item 10 of "Using a code",
+   but what was signed is used up already, so whoever is refused for it makes a passkey again.
 6. A passkey has one owner. One that is stored already is 500, as in the TypeScript, and somebody new stays registered
    without a way to sign in.
 7. Which check refused is logged as `auth.passkey.refused`, for making one and for signing in, by its name alone.
@@ -377,6 +378,11 @@ Two things differ from the TypeScript:
    such a request in `identity_agent_grant_dormant_requests` while it is under way. This one needs no note: the
    transaction that ends the grant holds the lock against turning recovery on, and looks whether it is on.
 9. Identity's events name the request's own trace. As in the TypeScript, the answer names none of them.
+10. Whoever is new may bring `registrationConsent`, what the page showed them with their answer, and it is held to item 1
+    of "Registering by a page". Without it, or with null, they agreed to nothing, which is enough while no policy asks for
+    more. Where it is refused, nobody was registered and the same code can be used again until it is over. How often it
+    was tried wrong still counts. Whoever is there already is not asked. With a link, an answer that the browser kept
+    comes with the link it was given for, as `registrationConsentTokenId`. With another one it counts as none.
 
 ## Using a link
 
@@ -384,7 +390,7 @@ Two things differ from the TypeScript:
    so is one that nobody was sent.
 2. Five tries in ten minutes are the last for one link, and ten for the place they come from, right or wrong. The answer
    after that is 429 `rate_limited`. Only the hash of what is sent is looked for, and what is counted is the hash of that.
-3. What comes after it is as in items 3 to 9 of the last section, for an address instead of a number, by the same code,
+3. What comes after it is as in items 3 to 10 of the last section, for an address instead of a number, by the same code,
    `reached.rs`. Four things differ:
    1. Identity is told that the address is theirs whatever Auth knows of it, and nothing about codes.
    2. Whoever is new is called by what stands before the `@`.
@@ -422,7 +428,12 @@ Two things differ from the TypeScript:
    its own process was asked at.
 10. Letters beyond ASCII in the address of a page are escaped. The TypeScript sends some of them as they are and fails
    for the others.
-11. Where the address changed while the login was linked, the answer is `provider_failed`. The TypeScript says that the
+11. What somebody new agreed to comes in the cookie `chase_sets_registration_consent`, which the page sets with the company
+   it is for and the `state` they were sent there with. It is read only of somebody who came to register. One for another
+   company or another `state`, or one that nobody can read, counts as none. Where it is refused they go to the registration
+   page, wherever they came from, with `registration_consent_unavailable` and the page they wanted. The cookie is cleared
+   then, by every sign-in, and when a browser is sent to a company.
+12. Where the address changed while the login was linked, the answer is `provider_failed`. The TypeScript says that the
    login belongs to somebody else.
 
 ## Invitations
@@ -430,7 +441,8 @@ Two things differ from the TypeScript:
 1. An invitation is `accepted`, `revoked`, `expired`, `pending` or `unavailable`. The first three are told by what
    Auth knows. Whoever was invited, by whom, to which account and as what is told of a `pending` one alone, once
    Identity says that the token is the one of its last link and that it still lasts. Whatever keeps Identity from
-   saying so, the answer is `unavailable`.
+   saying so, the answer is `unavailable`. `registers` says whether Auth knows nobody with that address, so that the page
+   can show first what somebody new agrees to.
 2. A new link takes the place of the last one. It ends as a link to sign in does, or with the invitation where that
    is sooner. Its token is told by the email alone: Identity keeps the hash, and no answer and no log holds it.
 3. One that is not pending any more, for Auth or for Identity, is 404. One that ends sooner for Identity than for Auth
@@ -463,7 +475,11 @@ Two things differ from the TypeScript:
    sign in by email.
 5. Whoever is new is registered as in items 4 and 5 of "Using a code" and item 3 of "Using a link", with the id that the
    attempt gave them. Who may register is not asked, because somebody invited them. A password that is too weak is 400,
-   and that try does not count.
+   and that try does not count. What they agreed to comes with the attempt as `registrationConsent`. One that shows other
+   texts than are asked for now, or that is more than a day old or more than 5 minutes ahead, is 400
+   `registration_consent_expired` before anything is stored. So is one whose `resolvedAt` is not written in a form that
+   this host reads. Everything else about it is for Identity to say once the attempt has begun, and the same attempt goes
+   on with one that counts.
 6. A passkey is made as in "Making a passkey", for the address that was invited. What it was to sign is used up in the
    transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one. One that is
    refused is 400 `invitation_attempt_invalid` here.
@@ -654,7 +670,8 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 first is not set, the key is made of `PLATFORM_INTERNAL_AUTH_SECRET`, as there, so what one host signs counts at the
 other. The secret in `.env.example` makes one only where `DEPLOYMENT_ENVIRONMENT` is `test`, `dev`, `local` or
 `remote-dev`. With it elsewhere, and without a key that is set, `GET /api/auth/registration-consent` and
-`POST /api/auth/register` are 500, before anything is counted or stored. The TypeScript API signs with it.
+`POST /api/auth/register` are 500, before anything is counted or stored. So is any other way to register that brings an
+answer, once the code, the link or the login is used up, and an invitation is 503. The TypeScript API signs with it.
 
 `PLATFORM_INTERNAL_AUTH_SECRET` is what our own servers send for a guest, the TypeScript API's too. The host does not
 start with the context and without it. It is compared in the same time whatever is sent, and is in no failure and no log.

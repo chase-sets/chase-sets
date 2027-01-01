@@ -43,7 +43,7 @@ function createServices(): OrderingOrderServices {
   return {
     cancelPurchase: vi.fn(async () => ({ orderId: "ord_1", version: 3 })),
     createOrdersFromCheckout: vi.fn(async () => ({ orderIds: ["ord_checkout" as never] })),
-    findCheckoutOrderIds: vi.fn(async () => []),
+    findCheckoutOrders: vi.fn(async () => ({ orderIds: [] })),
     previewCheckoutFulfillment: vi.fn(async () => ({
       revision: "preview_1",
       optimizationGoal: "lowest-total",
@@ -244,7 +244,10 @@ describe("ordering purchase routes", () => {
   it("answers which orders a checkout became, for the asking buyer or guest only", async () => {
     const services = {
       ...createServices(),
-      findCheckoutOrderIds: vi.fn(async () => ["ord_1" as never]),
+      findCheckoutOrders: vi.fn(async () => ({
+        orderIds: ["ord_1" as never],
+        orderedLines: [{ lineKey: "cli_1", quantity: 1 }],
+      })),
     } satisfies OrderingOrderServices;
     const actor = {
       sessionId: "ses_1",
@@ -261,8 +264,8 @@ describe("ordering purchase routes", () => {
     for (const asking of [actor, guest]) {
       const response = await buildApp({ actor: asking, services }).request(`${path}&sourceType=buy-now`);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ orderIds: ["ord_1"] });
-      expect(services.findCheckoutOrderIds).toHaveBeenLastCalledWith({
+      expect(await response.json()).toEqual({ orderIds: ["ord_1"], orderedLines: [{ lineKey: "cli_1", quantity: 1 }] });
+      expect(services.findCheckoutOrders).toHaveBeenLastCalledWith({
         buyerAccountId: asking.accountId,
         checkoutSessionId: "chk_1",
         sourceType: "buy-now",
@@ -273,7 +276,7 @@ describe("ordering purchase routes", () => {
       expect((await buildApp({ actor, services }).request(`${path}${sourceType}`)).status).toBe(400);
     }
     expect((await buildApp({ actor: null, services }).request(`${path}&sourceType=buy-now`)).status).toBe(401);
-    expect(services.findCheckoutOrderIds).toHaveBeenCalledTimes(2);
+    expect(services.findCheckoutOrders).toHaveBeenCalledTimes(2);
     expect(services.getPurchase).not.toHaveBeenCalled();
   });
 
@@ -1142,7 +1145,7 @@ describe("what a failed order request answers", () => {
   const calls: readonly Call[] = [
     ["previewCheckoutFulfillment", "purchases/checkout/preview", json(checkout)],
     ["createOrdersFromCheckout", "purchases/checkout", json(checkout)],
-    ["findCheckoutOrderIds", "purchases/checkout/orders?checkoutSessionId=chk_1&sourceType=buy-now", {}],
+    ["findCheckoutOrders", "purchases/checkout/orders?checkoutSessionId=chk_1&sourceType=buy-now", {}],
     ["cancelPurchase", "purchases/ord_1/cancel", { method: "POST" }],
     ["cancelSale", "sales/ord_1/cancel", { method: "POST" }],
   ];

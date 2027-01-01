@@ -16,6 +16,8 @@ export type Certificates = Readonly<{
 }>;
 
 export type TlsProxy = Readonly<{ port: number; connections: () => number; close: () => Promise<void> }>;
+/** `cut` ends every connection there is. PostgreSQL finishes what it was told by then, and others can be made. */
+export type CuttableTlsProxy = TlsProxy & Readonly<{ cut: () => void }>;
 
 export async function createCertificates(directory: string): Promise<Certificates> {
   const path = (name: string) => join(directory, name);
@@ -93,7 +95,7 @@ async function runOpenSsl(args: string[]) {
 export async function startTlsProxy(
   certificate: Readonly<{ cert: string; key: string }>,
   backend: Readonly<{ host: string; port: number }>,
-): Promise<TlsProxy> {
+): Promise<CuttableTlsProxy> {
   if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(backend.host)) {
     throw new Error("The TLS fixture requires a loopback PostgreSQL backend.");
   }
@@ -136,11 +138,13 @@ export async function startTlsProxy(
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("TLS proxy did not bind a TCP port.");
+  const cut = () => sockets.forEach((socket) => socket.destroy());
   return {
     port: address.port,
     connections: () => connections,
+    cut,
     close: async () => {
-      for (const socket of sockets) socket.destroy();
+      cut();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
