@@ -571,8 +571,8 @@ components:
           cpu: "1"
           memory: "128Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,notifications,ordering,payments,platform-operations,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
+        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,commercial-terms,customer-feedback,identity,inventory,notifications,ordering,payments,platform-operations,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,commercial-terms:writes,customer-feedback:writes,identity:writes,inventory:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
         DATABASE_POOL_MAX: "3"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
@@ -588,6 +588,8 @@ components:
         - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         - "CATALOG_ASSET_PUBLIC_BASE_URL"
         - "CHASE_SETS_CHECKOUT_CLOSED"
+        - "CHASE_SETS_DEPLOYMENT_INSTANCE"
+        - "CHASE_SETS_IMPLEMENTATION_SHA"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
         - "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"
@@ -596,6 +598,7 @@ components:
         - "SES_EVENT_TOPIC_ARN"
         - "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         - "STRIPE_PUBLISHABLE_KEY"
+        - "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON"
         - "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"
         - "DATABASE_URL_AUTH"
         - "DATABASE_URL_CATALOG"
