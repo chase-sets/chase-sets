@@ -6,10 +6,16 @@ import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryApiEnv } from "../../../api";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { withInventorySystemHoldReleaseAuthority, type InventoryHoldServices } from "./runtime";
-import type { AccountId, CheckoutSessionId } from "@chase-sets/primitives/typed-ids";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { AccountId, CheckoutSessionId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryHoldId } from "../../../support/runtime-support/common";
-import type { InventoryCheckoutReservationAuthority } from "./checkout-reservation-authority";
+import type {
+  InventoryCheckoutLineAuthority,
+  InventoryCheckoutReservationAuthority,
+} from "./checkout-reservation-authority";
+import { CHECKOUT_RESERVATION_BATCH_BUDGET_MS, type CheckoutReservationBatchResult } from "./checkout-reservation-batch";
 import {
+  withInventoryMutationAttempt,
   withInventoryMutationTargetAccount,
   withInventoryMutationChildAttempt,
   type createInventoryMutationRuntime,
@@ -132,29 +138,40 @@ export function inventoryCheckoutReservationRoutes(
 ) {
   const app = new Hono<InventoryApiEnv>();
 
-  app.post("/", async (c) => {
-    const body = await c.req.json();
-    const checkoutSessionId = parseTypedIdBoundary(body.checkoutSessionId, "chk", "checkoutSessionId");
-    const lineKey = String(body.lineKey ?? "").trim();
-    const inventoryItemId = parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId");
-    const sellerAccountId = parseTypedIdBoundary(body.sellerAccountId, "acc", "sellerAccountId");
-    const quantity = Number(body.quantity ?? 0);
-    const reservationAttempt = normalizeCheckoutReservationAttempt(body.reservationAttempt);
+  type ReservationLine = Readonly<{
+    lineKey: string;
+    inventoryItemId: InventoryItemId;
+    sellerAccountId: AccountId;
+    quantity: number;
+    reservationAttempt: number;
+  }>;
+
+  function reservationLine(line: Readonly<Record<string, unknown>>): ReservationLine {
+    return {
+      lineKey: String(line.lineKey ?? "").trim(),
+      inventoryItemId: parseTypedIdBoundary(line.inventoryItemId, "inv", "inventoryItemId"),
+      sellerAccountId: parseTypedIdBoundary(line.sellerAccountId, "acc", "sellerAccountId"),
+      quantity: Number(line.quantity ?? 0),
+      reservationAttempt: normalizeCheckoutReservationAttempt(line.reservationAttempt),
+    };
+  }
+
+  /** Holds one line under the attempt `caller` names, in a transaction of its own. */
+  async function reserve(
+    checkoutSessionId: CheckoutSessionId,
+    { lineKey, inventoryItemId, sellerAccountId, quantity, reservationAttempt }: ReservationLine,
+    caller: EventStoreContext,
+    readAuthority: () => Promise<InventoryCheckoutLineAuthority | null | undefined>,
+  ) {
     const now = new Date();
     const nowIso = now.toISOString();
     const expiresAt = checkoutReservationExpiresAt(now);
 
     try {
-      const authorized = await authority?.({
-        checkoutSessionId,
-        lineKey,
-        inventoryItemId,
-        quantity,
-        context: c.get("context"),
-      });
+      const authorized = (await readAuthority())?.({ lineKey, inventoryItemId, quantity });
       if (!authorized || authorized.accountId !== sellerAccountId)
-        return c.json({ error: { code: "checkout_reservation_unavailable" } }, 404);
-      const context = withInventoryMutationTargetAccount(c.get("context"), authorized.accountId);
+        return { status: 404, body: { error: { code: "checkout_reservation_unavailable" } } } as const;
+      const context = withInventoryMutationTargetAccount(caller, authorized.accountId);
       const work = async () => {
         if (authorized.canMutate === false) throw new InventoryDomainError("Checkout reservation is unavailable.");
         await services.expireDueCheckoutHolds({ now: nowIso, limit: 100, accountId: sellerAccountId }, context);
@@ -251,10 +268,11 @@ export function inventoryCheckoutReservationRoutes(
             work,
           )
         : await work();
-      return c.json(result, 201);
+      return { status: 201, body: result } as const;
     } catch (error) {
-      return c.json(
-        {
+      return {
+        status: 409,
+        body: {
           error: {
             code:
               error instanceof Error && error.message.includes("available quantity")
@@ -263,9 +281,51 @@ export function inventoryCheckoutReservationRoutes(
             message: t("inventory.checkoutReservation.unavailable"),
           },
         },
-        409,
-      );
+      } as const;
     }
+  }
+
+  app.post("/", async (c) => {
+    const body = await c.req.json();
+    const checkoutSessionId = parseTypedIdBoundary(body.checkoutSessionId, "chk", "checkoutSessionId");
+    const context = c.get("context");
+    const answer = await reserve(checkoutSessionId, reservationLine(body), context, async () =>
+      authority?.({ checkoutSessionId, context }),
+    );
+    return c.json(answer.body, answer.status);
+  });
+
+  // The same as one request per line, in order, with the checkout read once for all of them.
+  app.post("/batch", async (c) => {
+    const body = await c.req.json();
+    const checkoutSessionId = parseTypedIdBoundary(body.checkoutSessionId, "chk", "checkoutSessionId");
+    const context = c.get("context");
+    const lines = (body.lines as readonly Readonly<Record<string, unknown>>[]).map((line) => ({
+      line: reservationLine(line),
+      context: withInventoryMutationAttempt(context, String(line.mutationAttemptId ?? "")),
+    }));
+    const startedAt = Date.now();
+    let checkout: Promise<InventoryCheckoutLineAuthority | null> | undefined;
+    const readAuthority = async () => (checkout ??= authority?.({ checkoutSessionId, context }));
+
+    const results: CheckoutReservationBatchResult[] = [];
+    let stopped = false;
+    for (const { line, context: attempt } of lines) {
+      // The first line is always tried, so asking again always gets further.
+      if (stopped || (results.length > 0 && Date.now() - startedAt >= CHECKOUT_RESERVATION_BATCH_BUDGET_MS)) {
+        results.push({ outcome: "not-tried" });
+        continue;
+      }
+      const answer = await reserve(checkoutSessionId, line, attempt, readAuthority);
+      if (answer.status === 201) {
+        results.push({ outcome: "held", reservation: answer.body });
+        continue;
+      }
+      results.push({ outcome: "refused", status: answer.status, body: answer.body });
+      // Stock somebody else took leaves the other lines to ask for. Anything else ends the checkout's confirm.
+      stopped = answer.status !== 409 || answer.body.error.code !== "checkout_reservation_unavailable";
+    }
+    return c.json({ results });
   });
 
   app.post("/:id/extend", async (c) => {
@@ -281,13 +341,15 @@ export function inventoryCheckoutReservationRoutes(
         return c.json({ error: { code: "checkout_reservation_not_found" } }, 404);
       }
       const sellerAccountId = existing.account_id;
-      const authorized = await authority?.({
+      const checkout = await authority?.({
         checkoutSessionId: body.checkoutSessionId,
+        context: c.get("context"),
+      });
+      const authorized = checkout?.({
         lineKey: existing.source_ref && "lineKey" in existing.source_ref ? existing.source_ref.lineKey : "",
         inventoryItemId: existing.item_id,
         quantity: existing.quantity,
         operation: "extend",
-        context: c.get("context"),
       });
       if (!authorized || authorized.accountId !== sellerAccountId)
         return c.json({ error: { code: "checkout_reservation_not_found" } }, 404);
@@ -341,13 +403,15 @@ export function inventoryCheckoutReservationRoutes(
         return c.json({ error: { code: "checkout_reservation_not_found" } }, 404);
       }
       const sellerAccountId = existing.account_id;
-      const authorized = await authority?.({
+      const checkout = await authority?.({
         checkoutSessionId: body.checkoutSessionId,
+        context: c.get("context"),
+      });
+      const authorized = checkout?.({
         lineKey: existing.source_ref && "lineKey" in existing.source_ref ? existing.source_ref.lineKey : "",
         inventoryItemId: existing.item_id,
         quantity: existing.quantity,
         operation: "release",
-        context: c.get("context"),
       });
       if (!authorized || authorized.accountId !== sellerAccountId)
         return c.json({ error: { code: "checkout_reservation_not_found" } }, 404);

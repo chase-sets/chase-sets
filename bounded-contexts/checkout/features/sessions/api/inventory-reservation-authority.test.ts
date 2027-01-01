@@ -23,6 +23,11 @@ const input = {
   context: buyer,
 };
 
+/** Opens the checkout and asks for one line, as a request for a single hold does. */
+function answering(open: ReturnType<typeof createCheckoutInventoryReservationAuthority>) {
+  return async (asked: typeof input & { operation?: "release" }) => (await open(asked))?.(asked) ?? null;
+}
+
 describe("issue-7169-c1-boundary-recovery: trusted Checkout owner", () => {
   it("retains private seller authority after cancellation without permitting another create", async () => {
     const { eventStore } = createInMemoryEventStore();
@@ -81,7 +86,7 @@ describe("issue-7169-c1-boundary-recovery: trusted Checkout owner", () => {
       throw new Error("Unexpected DB call");
     };
     const pool: PgTransactionalPool = { query: unexpected, connect: unexpected };
-    const authority = createCheckoutInventoryReservationAuthority(pool);
+    const authority = answering(createCheckoutInventoryReservationAuthority(pool));
     expect(await authority(input)).toEqual({ accountId: "acc_seller", canMutate: false });
     expect(await authority({ ...input, operation: "release" })).toEqual({ accountId: "acc_seller", canMutate: true });
     expect(await authority({ ...input, quantity: 2 })).toBeNull();
@@ -124,7 +129,7 @@ it("lets a checkout hold an item once for all its preview lines, and not for a p
       },
     ],
   });
-  const authority = createCheckoutInventoryReservationAuthority({} as PgTransactionalPool);
+  const authority = answering(createCheckoutInventoryReservationAuthority({} as PgTransactionalPool));
   expect(await authority({ ...input, quantity: 2 })).toEqual({ accountId: "acc_seller", canMutate: true });
   expect(await authority(input)).toBeNull();
 });

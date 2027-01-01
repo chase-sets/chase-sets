@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { InventoryActor, InventoryApiEnv } from "../../../api";
 import type { InventoryHoldRow } from "../read-model/queries";
@@ -31,9 +31,9 @@ function buildApp(holds: InventoryHoldServices, actor?: InventoryActor) {
   app.route("/holds", inventoryHoldRoutes(holds));
   app.route(
     "/checkout-reservations",
-    inventoryCheckoutReservationRoutes(holds, async (input) => {
-      if (!["chk_1", "chk_own"].includes(input.checkoutSessionId) || input.inventoryItemId !== "inv_1") return null;
-      return { accountId: input.lineKey === "cli_1" ? "acc_inventory" : "acc_seller" };
+    inventoryCheckoutReservationRoutes(holds, async ({ checkoutSessionId }) => ({ inventoryItemId, lineKey }) => {
+      if (!["chk_1", "chk_own"].includes(checkoutSessionId) || inventoryItemId !== "inv_1") return null;
+      return { accountId: lineKey === "cli_1" ? "acc_inventory" : "acc_seller" };
     }),
   );
   return app;
@@ -371,5 +371,87 @@ describe.each([
     expect((await request(services, "release", { checkoutSessionId: "chk_foreign" })).status).toBe(404);
     expect((await request(services, "release", { checkoutSessionId: "chk_own" })).status).toBe(200);
     expect(releaseHold).not.toHaveBeenCalled();
+  });
+});
+
+describe("a batch of checkout reservations", () => {
+  const buyer = { accountId: "acc_buyer", permissions: ["orders.manage"] };
+  const line = (n: number, rest: Record<string, unknown> = {}) => ({
+    mutationAttemptId: `3f0c9a6e-5d1b-4c7a-9f2e-${String(n).padStart(12, "0")}`,
+    lineKey: `line_${n}`,
+    sellerAccountId: "acc_seller",
+    inventoryItemId: "inv_1",
+    quantity: 1,
+    reservationAttempt: 1,
+    ...rest,
+  });
+
+  async function batch(createHold: (input: { sourceRef: { lineKey: string } }) => unknown, lines: unknown[]) {
+    const created = vi.fn(async (input: { holdId: string; sourceRef: { lineKey: string } }) => {
+      await createHold(input);
+      return { holdId: input.holdId, version: 1 };
+    });
+    const services = {
+      ...checkoutServices().services,
+      createHold: created,
+      getHold: async () => null,
+      expireDueCheckoutHolds: async () => [],
+    } as unknown as InventoryHoldServices;
+    const response = await buildApp(services, buyer).request("/checkout-reservations/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ checkoutSessionId: "chk_own", lines }),
+    });
+    const { results } = (await response.json()) as { results: { outcome: string; status?: number }[] };
+    return { status: response.status, results, tried: created.mock.calls.map(([input]) => input.sourceRef.lineKey) };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("answers for each line, and goes on after stock somebody else took", async () => {
+    const { status, results, tried } = await batch(
+      ({ sourceRef }) => {
+        if (sourceRef.lineKey === "line_2") throw new InventoryDomainError("Holds cannot exceed the available quantity.");
+      },
+      [line(1), line(2), line(3)],
+    );
+
+    expect(status).toBe(200);
+    expect(tried).toEqual(["line_1", "line_2", "line_3"]);
+    expect(results).toMatchObject([
+      { outcome: "held", reservation: { lineKey: "line_1", status: "active" } },
+      { outcome: "refused", status: 409, body: { error: { code: "checkout_reservation_unavailable" } } },
+      { outcome: "held", reservation: { lineKey: "line_3" } },
+    ]);
+  });
+
+  it.each([
+    ["a line that fails", line(2, { lineKey: "line_bad" }), 409],
+    ["a line that is not this checkout's", line(2, { inventoryItemId: "inv_other" }), 404],
+  ])("starts no line after %s", async (_name, second, status) => {
+    const { results, tried } = await batch(
+      ({ sourceRef }) => {
+        if (sourceRef.lineKey === "line_bad") throw new Error("The database is away.");
+      },
+      [line(1), second, line(3)],
+    );
+
+    expect(results.map((result) => [result.outcome, result.status])).toEqual([
+      ["held", undefined],
+      ["refused", status],
+      ["not-tried", undefined],
+    ]);
+    expect(tried).not.toContain("line_3");
+  });
+
+  it("starts no line once ten seconds are over, but always tries the first", async () => {
+    let now = Date.parse("2027-01-01T00:00:00Z");
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const slow = await batch(() => (now += 4_000), [line(1), line(2), line(3), line(4), line(5)]);
+    expect(slow.results.map((result) => result.outcome)).toEqual(["held", "held", "held", "not-tried", "not-tried"]);
+    expect(slow.tried).toEqual(["line_1", "line_2", "line_3"]);
+
+    const slower = await batch(() => (now += 60_000), [line(1), line(2)]);
+    expect(slower.results.map((result) => result.outcome)).toEqual(["held", "not-tried"]);
   });
 });

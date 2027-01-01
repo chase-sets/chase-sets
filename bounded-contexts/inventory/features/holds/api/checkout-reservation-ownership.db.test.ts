@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { Hono } from "hono";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -37,6 +38,7 @@ describeDb("checkout reservation ownership through real Inventory HTTP and Postg
   let pool: PgTransactionalPool;
   let eventStore: ReturnType<typeof createPostgresEventStore>;
   let services: ReturnType<typeof inventoryModule.createServices>;
+  let checkoutReads = 0;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "checkout_reservation_ownership");
@@ -50,8 +52,11 @@ describeDb("checkout reservation ownership through real Inventory HTTP and Postg
     await bootstrapContextDatabase(inventoryModule, pool);
     eventStore = createPostgresEventStore({ pool });
     services = inventoryModule.createServices(pool, {
-      checkoutReservationAuthority: async (input) =>
-        input.checkoutSessionId === "chk_own" && input.inventoryItemId === "inv_1" ? { accountId: "acc_seller" } : null,
+      checkoutReservationAuthority: async ({ checkoutSessionId }) => {
+        checkoutReads += 1;
+        return ({ inventoryItemId }) =>
+          checkoutSessionId === "chk_own" && inventoryItemId === "inv_1" ? { accountId: "acc_seller" } : null;
+      },
     });
     await pool.query(`INSERT INTO inventory_storage_locations
       (storage_location_id, account_id, name, ship_from_code) VALUES ('loc_1', 'acc_seller', 'Main', 'MAIN')`);
@@ -112,6 +117,7 @@ describeDb("checkout reservation ownership through real Inventory HTTP and Postg
 
   function appFor(actor: InventoryActor) {
     const app = new Hono<InventoryApiEnv>();
+    app.onError(errorHandler);
     app.use("*", async (c, next) => {
       c.set("actor", actor);
       c.set("context", { ...context, audit: { ...context.audit, forAccountId: actor.accountId as never } });
@@ -170,6 +176,92 @@ describeDb("checkout reservation ownership through real Inventory HTTP and Postg
       });
     }
   }
+
+  describe("a batch of lines", () => {
+    const actor = { accountId: "acc_guest", permissions: ["guest-checkout.manage"] };
+    const line = (lineKey: string, rest: Record<string, unknown> = {}) => ({
+      mutationAttemptId: randomUUID(),
+      lineKey,
+      sellerAccountId: "acc_seller",
+      inventoryItemId: "inv_1",
+      quantity: 1,
+      reservationAttempt: 1,
+      ...rest,
+    });
+    const batch = (body: unknown, as: InventoryActor = actor) =>
+      appFor(as).request("/api/inventory/checkout-reservations/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const placed = async () =>
+      (
+        await pool.query<{ line: string }>(
+          `SELECT payload -> 'sourceRef' ->> 'lineKey' AS line FROM event_store_events
+            WHERE event_type = 'inventory.hold.placed' AND stream_id <> $1 ORDER BY global_position`,
+          [holdStream],
+        )
+      ).rows.map((row) => row.line);
+
+    it("reads the checkout once, holds each line on its own and gives a repeat the same holds", async () => {
+      const lines = [line("line_2", { quantity: 2 }), line("line_3", { quantity: 9 }), line("line_4")];
+      checkoutReads = 0;
+      const first = await batch({ checkoutSessionId: "chk_own", lines });
+      expect(first.status).toBe(200);
+      const answer = (await first.json()) as { results: { outcome: string; reservation: { holdId: string } }[] };
+      expect(answer.results).toMatchObject([
+        { outcome: "held", reservation: { lineKey: "line_2", quantity: 2, sellerAccountId: "acc_seller" } },
+        { outcome: "refused", status: 409, body: { error: { code: "checkout_reservation_unavailable" } } },
+        { outcome: "held", reservation: { lineKey: "line_4" } },
+      ]);
+      expect(checkoutReads).toBe(1);
+      expect(await placed()).toEqual(["line_2", "line_4"]);
+
+      // As after an answer that was lost: what was stored is returned, and the rest is tried again.
+      expect(await (await batch({ checkoutSessionId: "chk_own", lines })).json()).toEqual(answer);
+      expect(await placed()).toEqual(["line_2", "line_4"]);
+
+      // A line alone under the same attempt is the same write, so an older Checkout or Inventory can go on with it.
+      const { mutationAttemptId, ...alone } = lines[0]!;
+      const single = await appFor(actor).request("/api/inventory/checkout-reservations", {
+        method: "POST",
+        headers: { "Inventory-Mutation-Attempt": mutationAttemptId, "Content-Type": "application/json" },
+        body: JSON.stringify({ checkoutSessionId: "chk_own", ...alone }),
+      });
+      expect(single.status).toBe(201);
+      expect(await single.json()).toEqual(answer.results[0]!.reservation);
+      const receipt = await appFor(actor).request(`/api/inventory/mutation-attempts/${mutationAttemptId}`);
+      expect(await receipt.json()).toMatchObject({ family: "hold-create", result: answer.results[0]!.reservation });
+      expect(await placed()).toEqual(["line_2", "line_4"]);
+    });
+
+    it("holds nothing for a checkout that is not the caller's, or for a caller who may not buy", async () => {
+      const lines = [line("line_2"), line("line_3")];
+      const foreign = await batch({ checkoutSessionId: "chk_foreign", lines });
+      expect(await foreign.json()).toEqual({
+        results: [
+          { outcome: "refused", status: 404, body: { error: { code: "checkout_reservation_unavailable" } } },
+          { outcome: "not-tried" },
+        ],
+      });
+      const viewer = { accountId: "acc_guest", permissions: ["inventory.view", "inventory.manage"] };
+      expect((await batch({ checkoutSessionId: "chk_own", lines }, viewer)).status).toBe(403);
+      expect(await placed()).toEqual([]);
+    });
+
+    it.each([
+      ["no lines", { lines: [] }],
+      ["51 lines", { lines: Array.from({ length: 51 }, (_, n) => line(`line_${n}`)) }],
+      ["lines that are not a list", { lines: { 0: line("line_2") } }],
+      ["a field it does not know", { lines: [line("line_2", { accountId: "acc_seller" })] }],
+      ["a line without an attempt", { lines: [line("line_2"), line("line_3", { mutationAttemptId: undefined })] }],
+      ["a line of no seller", { lines: [line("line_2"), line("line_3", { sellerAccountId: "seller" })] }],
+    ])("refuses %s before it holds anything", async (_name, body) => {
+      const response = await batch({ checkoutSessionId: "chk_own", ...body });
+      expect(response.status).toBe(400);
+      expect(await placed()).toEqual([]);
+    });
+  });
 
   it("rejects non-checkout purpose and missing source associations even with a known hold ID", async () => {
     for (const [purpose, source] of [

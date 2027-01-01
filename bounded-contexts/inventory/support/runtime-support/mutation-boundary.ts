@@ -4,6 +4,7 @@ import { assert, closedRequest } from "./common";
 import { stockIntakeFields, validateStockIntakeRequest } from "../../features/inventory-items/api/stock-intake-request";
 import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 import { withInventoryMutationAttempt } from "./mutation-attempt";
+import { CHECKOUT_RESERVATION_BATCH_LIMIT } from "../../features/holds/api/checkout-reservation-batch";
 
 const fields = {
   create: [
@@ -41,6 +42,15 @@ const fields = {
   hold: ["quantity", "reason", "notes"],
   location: ["name", "description", "shipFromCode", "shipFromAddress", "isArchived"],
   checkout: ["checkoutSessionId", "lineKey", "inventoryItemId", "sellerAccountId", "quantity", "reservationAttempt"],
+  checkoutBatch: ["checkoutSessionId", "lines"],
+  checkoutBatchLine: [
+    "mutationAttemptId",
+    "lineKey",
+    "inventoryItemId",
+    "sellerAccountId",
+    "quantity",
+    "reservationAttempt",
+  ],
   releaseCheckout: ["checkoutSessionId", "lineKey", "sellerAccountId"],
   restock: ["expectedVersion", "outcome", "damageNote"],
 } as const;
@@ -72,6 +82,14 @@ function validateInventoryMutationBody(value: unknown, allowed: readonly string[
       typeof body.selectedOptions === "string" ? JSON.parse(body.selectedOptions) : body.selectedOptions;
     assert(Array.isArray(options), "Invalid selected options.");
     for (const option of options) closedRequest(option, ["dimensionId", "optionId"]);
+  }
+  if (allowed === fields.checkoutBatch) {
+    const lines: unknown = body.lines;
+    assert(
+      Array.isArray(lines) && lines.length > 0 && lines.length <= CHECKOUT_RESERVATION_BATCH_LIMIT,
+      "Invalid checkout reservation lines.",
+    );
+    for (const line of lines) closedRequest(line, fields.checkoutBatchLine);
   }
   if (allowed === fields.intake) validateStockIntakeRequest(body);
   if (body.shipFromAddress != null)
@@ -121,18 +139,24 @@ export function inventoryMutationBoundary(): MiddlewareHandler<InventoryApiEnv> 
                     ? fields.location
                     : path === "/checkout-reservations"
                       ? fields.checkout
-                      : /^\/checkout-reservations\/[^/]+\/release$/.test(path)
-                        ? fields.releaseCheckout
-                        : /^\/restock-decisions\/[^/]+\/decision$/.test(path)
-                          ? fields.restock
-                          : null;
+                      : path === "/checkout-reservations/batch"
+                        ? fields.checkoutBatch
+                        : /^\/checkout-reservations\/[^/]+\/release$/.test(path)
+                          ? fields.releaseCheckout
+                          : /^\/restock-decisions\/[^/]+\/decision$/.test(path)
+                            ? fields.restock
+                            : null;
     if (!allowed) return next();
     try {
       const actor = c.get("actor");
       const context = c.get("context");
       assert(actor?.accountId === context?.audit.forAccountId, "Inventory mutation is not authorized.");
-      validateInventoryMutationBody(await c.req.json(), allowed);
-      c.set("context", withInventoryMutationAttempt(context, c.req.header("Inventory-Mutation-Attempt") ?? ""));
+      const body = await c.req.json();
+      validateInventoryMutationBody(body, allowed);
+      // Each line of a batch is a write of its own and names its own attempt.
+      if (allowed === fields.checkoutBatch)
+        for (const line of body.lines) withInventoryMutationAttempt(context, line.mutationAttemptId);
+      else c.set("context", withInventoryMutationAttempt(context, c.req.header("Inventory-Mutation-Attempt") ?? ""));
     } catch {
       return c.json(
         { error: { code: "inventory_mutation_refused", message: "Inventory request was not accepted." } },

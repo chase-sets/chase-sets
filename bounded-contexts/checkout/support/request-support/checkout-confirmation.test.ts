@@ -21,19 +21,28 @@ const { mockCreateAccountPayment, mockCreatePaymentsRequestApiClient, mockGetChe
 
 const {
   mockCreateCheckoutReservation,
+  mockCreateCheckoutReservations,
   mockReleaseCheckoutReservation,
   mockReadAttempt,
   mockCreateInventoryRequestApiClient,
 } = vi.hoisted(() => {
   const mockCreateCheckoutReservation = vi.fn();
+  // An Inventory of the release before answers 404, and Checkout then asks line by line.
+  const mockCreateCheckoutReservations = vi.fn(
+    async (_body: { checkoutSessionId: string; lines: readonly Record<string, unknown>[] }): Promise<unknown> => {
+      throw Object.assign(new Error("API error 404"), { status: 404, body: null });
+    },
+  );
   const mockReleaseCheckoutReservation = vi.fn();
   const mockReadAttempt = vi.fn();
   return {
     mockCreateCheckoutReservation,
+    mockCreateCheckoutReservations,
     mockReleaseCheckoutReservation,
     mockReadAttempt,
     mockCreateInventoryRequestApiClient: vi.fn((_request: Request, _options?: { mutationAttemptId?: string }) => ({
       createCheckoutReservation: mockCreateCheckoutReservation,
+      createCheckoutReservations: mockCreateCheckoutReservations,
       releaseCheckoutReservation: mockReleaseCheckoutReservation,
       getMutationAttempt: mockReadAttempt,
     })),
@@ -74,6 +83,7 @@ vi.mock("@chase-sets/ordering/server", () => ({
 }));
 
 vi.mock("@chase-sets/inventory/server", () => ({
+  CHECKOUT_RESERVATION_BATCH_LIMIT: 50,
   createInventoryRequestApiClient: mockCreateInventoryRequestApiClient,
   inventoryMutationAttemptFromSource: (source: string, operation: string) => `iat_${source}/${operation}`,
 }));
@@ -867,6 +877,191 @@ describe("checkout confirmation request support", () => {
 
     expect(result.failure).toEqual({ error: refused });
     expect(result.reservations.map((hold) => hold.holdId).sort()).toEqual(["hld_kept", "hld_placed"]);
+  });
+});
+
+describe("holding many lines at a time", () => {
+  type Asked = { lineKey: string; mutationAttemptId: string; reservationAttempt: number };
+  type Answer = { outcome: string; reservation?: unknown; error?: unknown };
+  const unavailable = Object.assign(new Error("None left."), {
+    status: 409,
+    body: { error: { code: "checkout_reservation_unavailable", message: "None left." } },
+  });
+  const held = (line: Asked, overrides: Partial<CheckoutInventoryReservation> = {}): Answer => ({
+    outcome: "held",
+    reservation: checkoutHold({ holdId: `hld_${line.lineKey}`, lineKey: line.lineKey, ...overrides }),
+  });
+  const cart = (count: number) =>
+    checkoutSessionForReservationTests({
+      fulfillment_preview_snapshot: checkoutReservationPreview(
+        Array.from({ length: count }, (_, n) =>
+          checkoutReservationPreviewLine(`cli_${n}`, { inventoryItemId: `inv_${n}` }),
+        ),
+      ),
+    });
+  /** Answers each request with the next of these, and the last one for all that follow. */
+  function answering(...answers: ((lines: readonly Asked[]) => unknown)[]) {
+    const asked: string[][] = [];
+    mockCreateCheckoutReservations.mockImplementation(async ({ checkoutSessionId, lines }) => {
+      expect(checkoutSessionId).toBe("chk_1");
+      asked.push(lines.map((line) => String(line.lineKey)));
+      return answers[Math.min(asked.length, answers.length) - 1]!(lines as unknown as Asked[]);
+    });
+    return asked;
+  }
+
+  afterEach(() => {
+    mockCreateCheckoutReservations.mockReset();
+    mockCreateCheckoutReservation.mockReset();
+    mockReadAttempt.mockReset();
+  });
+
+  it("asks for 50 lines in a request, and only for lines without a hold", async () => {
+    const asked = answering((lines) => lines.map((line) => held(line)));
+    const session = cart(121);
+    const kept = checkoutHold({ holdId: "hld_kept", lineKey: "cli_3", inventoryItemId: "inv_3" });
+
+    const result = await holdRecordedPreview({ ...session, checkout_reservations: [kept] });
+
+    expect(asked.map((lines) => lines.length)).toEqual([50, 50, 20]);
+    expect(asked.flat()).not.toContain("cli_3");
+    expect(result.reservations.map((hold) => hold.lineKey)).toEqual(
+      Array.from({ length: 121 }, (_, n) => `cli_${n}`),
+    );
+    expect(result.reservations[3]).toBe(kept);
+    expect(result).toMatchObject({ unavailableLines: [] });
+    expect(result.failure).toBeUndefined();
+    expect(mockCreateCheckoutReservation).not.toHaveBeenCalled();
+  });
+
+  it("asks again for lines Inventory had no time for, and reports them neither held nor refused", async () => {
+    const asked = answering(
+      ([first]) => [held(first!), { outcome: "not-tried" }, { outcome: "not-tried" }, { outcome: "not-tried" }],
+      ([first, second]) => [
+        held(first!),
+        { outcome: "refused", error: unavailable },
+        ...(second ? [{ outcome: "not-tried" }] : []),
+      ],
+    );
+    mockCreateCheckoutReservation.mockImplementation(async (line: Asked) => held(line).reservation);
+
+    const result = await holdRecordedPreview(cart(4));
+
+    expect(asked).toEqual([
+      ["cli_0", "cli_1", "cli_2", "cli_3"],
+      ["cli_1", "cli_2", "cli_3"],
+    ]);
+    expect(result.reservations.map((hold) => hold.lineKey)).toEqual(["cli_0", "cli_1", "cli_3"]);
+    expect(result.unavailableLines.map((line) => line.lineKey)).toEqual(["cli_2"]);
+    expect(result.failure).toBeUndefined();
+  });
+
+  it("counts a line that was not tried as neither held nor refused when a line before it fails", async () => {
+    const refused = Object.assign(new Error("Refused."), { status: 409, body: { error: { code: "validation_failed" } } });
+    answering(([first]) => [held(first!), { outcome: "refused", error: refused }, { outcome: "not-tried" }]);
+
+    const result = await holdRecordedPreview(cart(3));
+
+    expect(result.reservations.map((hold) => hold.lineKey)).toEqual(["cli_0"]);
+    expect(result.unavailableLines).toEqual([]);
+    expect(result.failure).toEqual({ error: refused });
+  });
+
+  it.each([
+    ["an answer lost on the way", new TypeError("fetch failed")],
+    ["a request that ran out of time", new DOMException("The operation timed out.", "TimeoutError")],
+    ["a server that failed", Object.assign(new Error("Bad gateway"), { status: 502, body: null })],
+  ])("sends the same attempts once more after %s", async (_name, error) => {
+    const attempts: string[][] = [];
+    const note = (lines: readonly Asked[]) => attempts.push(lines.map((line) => line.mutationAttemptId));
+    answering(
+      (lines) => {
+        note(lines);
+        throw error;
+      },
+      (lines) => {
+        note(lines);
+        return lines.map((line) => held(line));
+      },
+    );
+
+    const result = await holdRecordedPreview(cart(3));
+
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toEqual(attempts[0]);
+    expect(new Set(attempts[0]).size).toBe(3);
+    expect(result.reservations).toHaveLength(3);
+    expect(result.failure).toBeUndefined();
+  });
+
+  it("stops when a second answer is lost, and keeps the holds it knows of", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const asked = answering(
+      (lines) => lines.map((line) => held(line)),
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    );
+
+    const result = await holdRecordedPreview(cart(60));
+
+    expect(asked).toHaveLength(3);
+    expect(result.reservations).toHaveLength(50);
+    expect(result.unavailableLines).toEqual([]);
+    expect(result.failure).toEqual({
+      error: expect.objectContaining({ message: expect.stringContaining("Nothing was ordered.") }),
+    });
+    vi.restoreAllMocks();
+  });
+
+  it("does not ask forever when Inventory tries nothing", async () => {
+    const asked = answering((lines) => lines.map(() => ({ outcome: "not-tried" })));
+
+    const result = await holdRecordedPreview(cart(3));
+
+    expect(asked).toHaveLength(1);
+    expect(result).toMatchObject({ reservations: [], unavailableLines: [], failure: {} });
+  });
+
+  it("follows the receipt of a lapsed hold with a new attempt", async () => {
+    const seen: Asked[][] = [];
+    answering(
+      (lines) => {
+        seen.push([...lines]);
+        return [held(lines[0]!, { holdId: "hld_lapsed", expiresAt: "2000-01-01T00:00:00.000Z" }), held(lines[1]!), { outcome: "not-tried" }];
+      },
+      (lines) => {
+        seen.push([...lines]);
+        return lines.map((line) => held(line, { holdId: `hld_next_${line.lineKey}` }));
+      },
+    );
+
+    const result = await holdRecordedPreview(cart(3));
+
+    expect(seen[1]!.map((line) => [line.lineKey, line.reservationAttempt])).toEqual([
+      ["cli_0", 2],
+      ["cli_2", 1],
+    ]);
+    expect(seen[1]![0]!.mutationAttemptId).not.toBe(seen[0]![0]!.mutationAttemptId);
+    expect(result.reservations.map((hold) => hold.holdId)).toEqual(["hld_next_cli_0", "hld_cli_1", "hld_next_cli_2"]);
+  });
+
+  it("asks an older Inventory line by line, under the attempts a batch would name", async () => {
+    let batched: string[] = [];
+    answering((lines) => {
+      batched = lines.map((line) => line.mutationAttemptId);
+      throw Object.assign(new Error("API error 404"), { status: 404, body: null });
+    });
+    mockCreateInventoryRequestApiClient.mockClear();
+    mockCreateCheckoutReservation.mockImplementation(async (line: Asked) => held(line).reservation);
+
+    const result = await holdRecordedPreview(cart(3));
+
+    expect(result.reservations).toHaveLength(3);
+    expect(mockCreateCheckoutReservations).toHaveBeenCalledTimes(1);
+    expect(mockCreateInventoryRequestApiClient.mock.calls.flatMap((call) => call[1]?.mutationAttemptId ?? [])).toEqual(
+      batched,
+    );
   });
 });
 

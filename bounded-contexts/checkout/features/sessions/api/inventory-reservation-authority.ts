@@ -7,36 +7,22 @@ import {
   toOrderingSourceForCheckoutOrderCreation,
   type CheckoutOrderingSourceType,
 } from "@chase-sets/checkout-order-source";
-import { evolveCheckoutSession, initialCheckoutSessionState, type CheckoutSessionEvent } from "../domain/domain";
+import {
+  evolveCheckoutSession,
+  initialCheckoutSessionState,
+  type CheckoutSessionEvent,
+  type CheckoutSessionState,
+} from "../domain/domain";
 import { checkoutHoldLines } from "../domain/fulfillment-preview";
 
+/** Lets Inventory hold what this checkout's own events name, for the checkout's own buyer. One read answers for every line. */
 export function createCheckoutInventoryReservationAuthority(pool: PgTransactionalPool) {
   const eventStore = createPostgresEventStore({ pool });
-  return async (
-    input: Readonly<{
-      checkoutSessionId: string;
-      lineKey: string;
-      inventoryItemId: string;
-      quantity: number;
-      operation?: "create" | "extend" | "release";
-      context: EventStoreContext;
-    }>,
-  ): Promise<Readonly<{ accountId: string; canMutate: boolean }> | null> => {
+  return async (input: Readonly<{ checkoutSessionId: string; context: EventStoreContext }>) => {
     const events = await readCompleteStream(eventStore, { streamId: `checkout.session-${input.checkoutSessionId}` });
-    if (
-      !events.length ||
-      !input.context.audit.performedByUserId ||
-      events.some((event) => event.tenantId !== input.context.tenantId)
-    )
+    if (!input.context.audit.performedByUserId || events.some((event) => event.tenantId !== input.context.tenantId))
       return null;
-    const state = events.reduce(
-      (state, event) =>
-        evolveCheckoutSession(state, { type: event.eventType, data: event.payload } as CheckoutSessionEvent),
-      initialCheckoutSessionState,
-    );
-    if (state.sessionId !== input.checkoutSessionId || state.buyerAccountId !== input.context.audit.forAccountId)
-      return null;
-    const retainedStates = events.reduce<(typeof state)[]>((states, event) => {
+    const retainedStates = events.reduce<CheckoutSessionState[]>((states, event) => {
       states.push(
         evolveCheckoutSession(states.at(-1) ?? initialCheckoutSessionState, {
           type: event.eventType,
@@ -45,21 +31,37 @@ export function createCheckoutInventoryReservationAuthority(pool: PgTransactiona
       );
       return states;
     }, []);
+    const state = retainedStates.at(-1);
+    if (
+      !state ||
+      state.sessionId !== input.checkoutSessionId ||
+      state.buyerAccountId !== input.context.audit.forAccountId
+    )
+      return null;
     const lines = retainedStates.flatMap((retained) => [
       ...(retained.fulfillmentPreviewSnapshot ? checkoutHoldLines(retained.fulfillmentPreviewSnapshot) : []),
       ...retained.checkoutReservations,
     ]);
-    const matches = lines.filter(
-      (line) =>
-        line.lineKey === input.lineKey &&
-        line.inventoryItemId === input.inventoryItemId &&
-        line.quantity === input.quantity,
-    );
-    const sellers = new Set(matches.map((line) => line.sellerAccountId));
-    if (sellers.size !== 1) return null;
-    return {
-      accountId: matches[0]!.sellerAccountId,
-      canMutate: input.operation === "release" || (!state.cancelledAt && state.orderIds.length === 0),
+    return (
+      asked: Readonly<{
+        lineKey: string;
+        inventoryItemId: string;
+        quantity: number;
+        operation?: "create" | "extend" | "release";
+      }>,
+    ): Readonly<{ accountId: string; canMutate: boolean }> | null => {
+      const matches = lines.filter(
+        (line) =>
+          line.lineKey === asked.lineKey &&
+          line.inventoryItemId === asked.inventoryItemId &&
+          line.quantity === asked.quantity,
+      );
+      const sellers = new Set(matches.map((line) => line.sellerAccountId));
+      if (sellers.size !== 1) return null;
+      return {
+        accountId: matches[0]!.sellerAccountId,
+        canMutate: asked.operation === "release" || (!state.cancelledAt && state.orderIds.length === 0),
+      };
     };
   };
 }
