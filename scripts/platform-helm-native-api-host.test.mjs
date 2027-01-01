@@ -242,6 +242,7 @@ describe("the platform API's native host in its pod", () => {
       "catalog",
       "catalog-promotions",
       "channels",
+      "checkout",
       "collections",
       "commercial-terms",
       "customer-feedback",
@@ -297,20 +298,17 @@ describe("the platform API's native host in its pod", () => {
     const [api, native] = containers.map(settings);
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     const { componentEnv } = nativeApiProductionHost.nativeHost;
+    const answered = [
+      ...["checkout", "collections", "commercial-terms", "customer-feedback", "identity", "inventory"],
+      ...["notifications", "ordering", "payments", "platform-operations", "settlement"],
+    ];
     expect(native).toStrictEqual({
       HOST: { value: "0.0.0.0" },
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
-      PLATFORM_API_NATIVE_CONTEXTS: {
-        value: "checkout,collections,notifications,ordering,payments,platform-operations,settlement",
-      },
-      PLATFORM_API_NATIVE_EXCEPT: {
-        value: [
-          ...["checkout:writes", "collections:writes", "notifications:writes", "ordering:writes", "payments:writes"],
-          ...["platform-operations:writes", "settlement:writes"],
-        ].join(","),
-      },
+      PLATFORM_API_NATIVE_CONTEXTS: { value: answered.join(",") },
+      PLATFORM_API_NATIVE_EXCEPT: { value: answered.map((context) => `${context}:writes`).join(",") },
       DATABASE_POOL_MAX: { value: "3" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
     });
@@ -483,6 +481,33 @@ describe("the platform API's native host in its pod", () => {
       expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? { value: "memory" } : undefined);
     },
   );
+
+  // Whether accounts can add money, in both containers alike: as the values stand, and as a release fills them in.
+  const funding = ["APPROVED", "REFERENCE", "ACCOUNT_ALLOWLIST"].map((what) => `PRODUCTION_WALLET_FUNDING_${what}`);
+  const prepaid = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
+  const off = { [prepaid]: "false", ...Object.fromEntries(funding.map((name) => [name, ""])), [funding[0]]: "false" };
+  const approved = { [funding[0]]: "true", [funding[1]]: "synthetic reference", [funding[2]]: "acc_synthetic" };
+  it.each([
+    ["staging", buildPlatformHelmStagingValues, {}, { [prepaid]: "true" }],
+    ["preview", buildPlatformHelmPreviewValues, {}, {}],
+    ["production", buildPlatformHelmProductionValues, {}, off],
+    ["an approved production", buildPlatformHelmProductionValues, approved, { ...off, ...approved }],
+  ])("tells both containers of %s the same about adding money", (_environment, build, released, expected) => {
+    const files = [`${crates.payments}/src/availability.rs`, `${crates.settlement}/src/routes.rs`];
+    const sources = files.map((file) => readFileSync(file, "utf8"));
+    // All the settings the host reads for it, so that a new one has to be added here.
+    const read = sources.flatMap((source) =>
+      [...source.matchAll(/"((?:SETTLEMENT_PREPAID|PRODUCTION_WALLET)\w+)"/gu)].map(([, name]) => name),
+    );
+    expect([...new Set(read)].sort()).toEqual([prepaid, ...funding].sort());
+    const values = build();
+    const envOverrides = { ...values.global?.envOverrides, ...released };
+    const all = documents(render({ ...values, global: { ...values.global, envOverrides } }));
+    for (const { name, env } of workload(all).spec.template.spec.containers) {
+      const told = env.filter((entry) => [prepaid, ...funding].includes(entry.name));
+      expect(Object.fromEntries(told.map((entry) => [entry.name, entry.value])), name).toEqual(expected);
+    }
+  });
 
   // The host hands Catalog's reviews of many back while its workers need a send window. The test above
   // refuses an environment that names Catalog without this setting.

@@ -14,6 +14,8 @@ import {
   type NotificationChannelAdapter,
   type NotificationMessage,
   type NotificationDeliveryGuard,
+  type NotificationSendCheck,
+  type NotificationSendDecision,
   type NotificationDeliveryOutcome,
   type NotificationDeliveryOutcomeReporter,
   type NotificationPreferenceResolver,
@@ -407,6 +409,7 @@ export function createNotificationOutboxDispatcher(
     now?: () => Date;
     preferenceResolver: NotificationPreferenceResolver;
     deliveryGuard?: NotificationDeliveryGuard;
+    sendCheck?: NotificationSendCheck;
     deliveryOutcomeReporter?: NotificationDeliveryOutcomeReporter;
   }>,
 ): NotificationOutboxDispatcher {
@@ -503,8 +506,27 @@ export function createNotificationOutboxDispatcher(
                 throw new Error(`No notification adapter configured for '${delivery.channel.channel}'.`);
               }
 
-              receipt = await adapter.sendNotificationChannel(delivery);
-              outcome = "sent";
+              const decision: NotificationSendDecision = options.sendCheck
+                ? await options.sendCheck.checkNotificationSend(delivery, {
+                    claimOwnerId: options.claimOwnerId,
+                    now,
+                  })
+                : { send: delivery };
+              // Whoever holds or ended the delivery by now has recorded it, or will.
+              if ("claimLost" in decision) continue;
+              if ("suppressedBy" in decision) {
+                outcome = "suppressed";
+                receipt = {
+                  channel: delivery.channel.channel,
+                  providerName: decision.suppressedBy,
+                  providerMessageId: `suppressed:${delivery.deliveryId}`,
+                  acceptedAt: now().toISOString(),
+                  attemptCount: delivery.attemptCount,
+                };
+              } else {
+                receipt = await adapter.sendNotificationChannel(decision.send);
+                outcome = "sent";
+              }
             }
           }
         } catch (error) {

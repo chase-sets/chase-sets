@@ -822,16 +822,21 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/disconnect",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
-  "checkout:writes",
   "payments:writes",
   "settlement:writes",
 ];
 
-// Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
-// one out of both hands it back.
+// Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
+// GETs are native although they store something: both exports, an export's download and the private text of an
+// answer in Customer Feedback, and the cards that wait for a form in Inventory, which keep what the reader saw.
+// Taking a context out of both lists hands it back.
 export const nativeApiProductionContexts = {
   checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
+  "commercial-terms": nativeApiContexts["commercial-terms"],
+  "customer-feedback": nativeApiContexts["customer-feedback"],
+  identity: nativeApiContexts.identity,
+  inventory: nativeApiContexts.inventory,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
@@ -841,6 +846,10 @@ export const nativeApiProductionContexts = {
 export const nativeApiProductionExcept = [
   "checkout:writes",
   "collections:writes",
+  "commercial-terms:writes",
+  "customer-feedback:writes",
+  "identity:writes",
+  "inventory:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
@@ -936,9 +945,13 @@ const nativeApiDatabase = (context) =>
     ? "PLATFORM_CONTROL_DATABASE_URL"
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
-// Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
-// (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
-const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
+// Whether accounts can add money, which Payments and Settlement read. The TypeScript API gets these from the same lists
+// of runtime-values.json, so the host can't be told less. Previews have none of them, and the chart refuses a host that
+// names a setting its component lacks.
+const nativeApiFundingSettings = (...lists) => {
+  const runtimeValues = readPlatformRuntimeValues(repoRoot);
+  return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));
+};
 
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
@@ -1021,11 +1034,12 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
-  more: nativeApiStagingSettings,
+  more: nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
   connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,
+  more: nativeApiFundingSettings("productionPrepaidBalanceEnv", "productionWalletFundingEnv"),
   connections: nativeApiProductionConnections,
 });
 
@@ -1222,6 +1236,8 @@ export function buildPlatformHelmValues(options = {}) {
     schemaVersion: _schemaVersion,
     productionEnvOverrides: _productionEnvOverrides,
     productionEbayEnv,
+    productionPrepaidBalanceEnv,
+    productionWalletFundingEnv,
     stagingEbayEnv,
     stagingPrepaidBalanceEnv,
     stagingApiEnv,
@@ -1269,8 +1285,12 @@ export function buildPlatformHelmValues(options = {}) {
   if (options.deploymentEnvironment === "production") {
     // The API connects real eBay accounts and the worker keeps their access current, so both carry
     // the consent address and the switch beside the application keys every environment names.
-    for (const name of ["platform-api", "platform-worker"]) {
-      components[name] = { ...components[name], env: [...(components[name].env ?? []), ...productionEbayEnv] };
+    // Both also say from one list whether added money is held as Prepaid Balance. Only the API takes such money, so only
+    // it is told who may add some. A release fills those values in from repository variables.
+    const shared = [...productionEbayEnv, ...productionPrepaidBalanceEnv];
+    const own = { "platform-api": [...shared, ...productionWalletFundingEnv], "platform-worker": shared };
+    for (const [name, env] of Object.entries(own)) {
+      components[name] = { ...components[name], env: [...(components[name].env ?? []), ...env] };
     }
   }
   if (options.deploymentEnvironment === "staging") {

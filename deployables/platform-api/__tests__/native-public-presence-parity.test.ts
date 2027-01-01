@@ -8,6 +8,7 @@ const signups = () => import("./native-parity/public-presence-signups");
 const policies = () => import("./native-parity/public-presence-policies");
 const joining = () => import("./native-parity/public-presence-joining");
 const links = () => import("./native-parity/public-presence-links");
+const emails = () => import("./native-parity/public-presence-emails");
 const visits = () => import("./native-parity/public-presence-visits");
 
 describeParity(
@@ -42,6 +43,7 @@ describeParity(
     "signups somebody else holds": async () => (await signups()).heldUp,
     "hosts that die while something is told": async () => (await signups()).failures,
     "what a visitor did": async () => (await visits()).visits,
+    "emails an address stops": async () => (await emails()).emails,
     "links for creators": async () => (await links()).links,
     "links that are refused": async () => (await links()).refusals,
     "links somebody else holds up": async () => (await links()).failures,

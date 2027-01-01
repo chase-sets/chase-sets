@@ -15,7 +15,7 @@ use crate::{
     starting::Lifetimes,
 };
 use chase_sets_api_mounts::{
-    Answer, Failed, Hosted, Subscription, coerce, has_caught_up,
+    Answer, Failed, Hosted, Subscription, coerce, has_caught_up, have_reached,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Trace, create_id, now};
@@ -102,6 +102,24 @@ impl Known {
     }
 }
 
+/// What was stored of an invitation just before its link is asked for, which Auth may not have read yet.
+#[derive(Clone, Copy)]
+pub enum After<'a> {
+    /// What the receipt among these headers names.
+    Named(&'a HeaderMap),
+    /// All of Identity up to here.
+    Position(i64),
+}
+
+impl After<'_> {
+    async fn is_known(self, db: &Pool) -> bool {
+        match self {
+            Self::Named(headers) => has_caught_up(db, headers, &KNOWN_BY).await,
+            Self::Position(position) => have_reached(db, &[KNOWN_BY.checkpoint], position).await,
+        }
+    }
+}
+
 pub struct Invitations {
     links: Attempts,
 }
@@ -120,7 +138,7 @@ impl Invitations {
         &self,
         (db, identity): (&Pool, &ForAuth<'_>),
         (admission, lifetimes): (&Admission, Lifetimes),
-        (headers, trace): (&HeaderMap, Option<&Trace>),
+        (after, trace): (After<'_>, Option<&Trace>),
         body: &Value,
         (site, from): (&str, &str),
     ) -> Result<Answer, Ended> {
@@ -133,7 +151,7 @@ impl Invitations {
             return Ok(refused);
         }
         // Identity asks for the link right after it stored the invitation. Auth may not know of it yet.
-        let is_fresh = has_caught_up(db, headers, &KNOWN_BY).await;
+        let is_fresh = after.is_known(db).await;
         let now_ms = time_now()?;
         let known = Known::of(db, &invitation).await?;
         let known = known.filter(|it| it.status == "pending" && it.lasts(now_ms));

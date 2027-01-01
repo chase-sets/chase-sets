@@ -67,6 +67,7 @@ import {
   loadNativeSchedulerMode,
   loadNativeJobSchedule,
   loadNativeTurns,
+  loadNativeWake,
 } from "../src/config";
 import { NATIVE_JOBS, nativeJobDelivers, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
 import {
@@ -291,6 +292,30 @@ describe("Discovery category host configuration", () => {
     expect(() =>
       categoryHostEnvironment("/tmp/x/host.sock", off, {}, undefined, undefined, { socket: "/tmp/x/picker.sock" }),
     ).toThrow("refused");
+  });
+
+  it("gives the host the public site's origin only with the group that links to it", () => {
+    const waitlist = { ...urls, "public-presence": url("cs_production_public", "chase_sets_production_public") };
+    const env = (groups: Readonly<Record<string, string>>, inherited: Readonly<Record<string, string>>) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(
+          Object.keys(groups).length > 0
+            ? { ...waitlist, identity: url("cs_production_identity", "chase_sets_production_identity") }
+            : urls,
+          false,
+          Object.keys(groups) as never,
+        ),
+        inherited,
+        undefined,
+        undefined,
+        undefined,
+        groups,
+      ).CHASE_SETS_PUBLIC_ORIGIN;
+    const origin = { CHASE_SETS_PUBLIC_ORIGIN: "https://staging.chasesets.com" };
+    expect(env({ "waitlist-email": "/tmp/x/mail.sock" }, origin)).toBe("https://staging.chasesets.com");
+    expect(env({ "waitlist-email": "/tmp/x/mail.sock" }, {})).toBeUndefined();
+    expect(env({}, origin)).toBeUndefined();
   });
 
   it("binds the picker dispatcher to the picker group the Discovery manifest declares", async () => {
@@ -5111,9 +5136,19 @@ describe("platform-worker category host wiring", () => {
     expect(loadNativeTurns("any", "off")).toBe("one");
     expect(() => loadNativeTurns("pages", "native")).toThrow("must be one, small or any");
     expect(parts).toContain(
-      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
+      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,wakes:config.nativeWake==="native"?"told":"stored",},}:{}),',
     );
     expect(flat).toContain("trackWait: trackScheduleWait,");
+    expect(flat).toContain("onEventToTurn: recordProjectionEventToTurn,");
+    // The relay leaves wakes out only beside a schedule that runs.
+    expect(flat).toContain("scheduledWakes: nativeSchedule?.wakes,");
+    expect([undefined, "off", " native "].map((mode) => loadNativeWake(mode, "native"))).toEqual([
+      "off",
+      "off",
+      "native",
+    ]);
+    expect(loadNativeWake("native", "off")).toBe("off");
+    expect(() => loadNativeWake("told", "native")).toThrow("must be off or native");
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeGreaterThan(0);

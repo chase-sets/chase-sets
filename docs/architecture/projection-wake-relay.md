@@ -64,6 +64,17 @@ The platform worker hosts the relay as a long-lived supervised session beside it
 
 `WORKER_PROJECTION_WAKE_RELAY_ENABLED=false` is the deployable-level kill switch; the registry remains the per-source rollout control.
 
+## Groups Of The Native Schedule
+
+The native host's schedule finds the events of its groups by itself: it reads where each source ends once a second. With `WORKER_NATIVE_WAKE=native` the relay uses that instead of stored wakes:
+
+1. On a notification it first tells the host the source's name, and the schedule looks there at once. It then catches up from the durable rows as before, and moves its cursor as before.
+2. It stores no wake for a group that the schedule runs, and reports such an event as skipped with the reason `scheduled`. Other groups keep their wakes.
+3. It does so only while its own worker's schedule is looking: from the schedule's first look at all its sources until its connection ends. Before and after that it stores every wake.
+4. When the connection ends, the cursor has already passed events that no wake was stored for. The relay then stores one wake for each scheduled group and source, at its cursor, and tries again until that succeeded or the schedule looks again. A relay that takes over while its own schedule is down does the same first, because the relay before it may have stored none.
+
+Nothing depends on the line to the host: a lost one costs at most the time to the next look. Only the host of the worker that holds the relay's lease is told. Where another worker's host has the admission, its groups find the event with their own next look. With or without the setting, `chase_sets_projection_event_to_turn_ms` records how long an event took from being stored to the end of the turn that applied it, with `wake` as `stored` or `told`. It follows one event at a time for each checkpoint and leaves out any that took five minutes or more.
+
 ## Listener URL Topology
 
 `LISTEN` requires direct or session-compatible connections. Terraform provides the active relay with per-context direct cluster URLs for the wave-1 source contexts (`checkout`, `marketplace`, `ordering`, `payments`). Staging and production build those URLs from the same expression using dedicated least-privilege `cs_<env>_<context>_wake_listener` database users (#1243). Preview environments intentionally omit listener URLs because push rollout never targets previews. Only the active relay holds listener connections; ordinary DOKS workers and API processes keep pooled query URLs. The per-environment connection ledger and the script checks that keep this topology within DigitalOcean backend limits are documented in the [push-wake connection budget](./push-wake-connection-budget.md).

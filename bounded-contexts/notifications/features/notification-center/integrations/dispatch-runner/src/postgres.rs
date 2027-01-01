@@ -1,4 +1,4 @@
-use crate::{FollowUp, Leave, Message, Outcome, render, retry_seconds};
+use crate::{FollowUp, Leave, Mail, Message, Outcome, render, retry_seconds, template::commercial};
 use chase_sets_projection_runner::postgres::{
     Audit, Handler,
     append::{Context, Decided},
@@ -176,6 +176,67 @@ pub(crate) const STRANDED: &str = "attempts exhausted after crash";
 pub(crate) const RETENTION: &str = "30 days";
 pub(crate) const REPLAYED: &str = "not sent: created after the outbox retention horizon";
 
+/// The context whose outbox holds waitlist emails.
+const WAITLIST: &str = "public-presence";
+/// The policy with our postal address.
+pub(crate) const WAITLIST_POLICY: &str = "public-presence.waitlist-emails";
+/// Its own `readWaitlistSend`, verbatim: whether the claim still holds and until when, what the address the email's
+/// link belongs to chose, and our postal address as it is now, all at the same time and by the database's clock.
+pub(crate) const WAITLIST_SEND: &str = "SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped,
+             LEAST(outbox.claimed_until, policy.effective_until) AS valid_until, policy.postal_address
+           FROM notification_outbox AS outbox
+           LEFT JOIN LATERAL
+             (SELECT effective_until, NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '') AS postal_address
+                FROM platform_policy_documents
+                WHERE policy_key = $4 AND status = 'active' AND effective_from <= clock_timestamp()
+                  AND (effective_until IS NULL OR clock_timestamp() < effective_until)
+                ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS policy ON true
+           LEFT JOIN public_presence_waitlist_email_choices AS choice
+             ON choice.link_key = substring(outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' FROM '[?]key=([0-9a-f]{64})$')
+           WHERE outbox.delivery_id = $1 AND outbox.claim_owner_id = $2 AND outbox.attempt_count = $3
+             AND outbox.status = 'sending' AND outbox.claimed_until > clock_timestamp()";
+/// `WAITLIST_SEND_SUPPRESSED`: why one that was queued is not sent.
+pub(crate) const NO_LINK: &str = "waitlist-emails-no-link";
+pub(crate) const STOPPED: &str = "waitlist-emails-stopped";
+pub(crate) const NO_POSTAL_ADDRESS: &str = "waitlist-emails-no-postal-address";
+/// What its check logs for the last of these.
+pub(crate) const UNADDRESSED: &str = "A waitlist email was not sent: the policy public-presence.waitlist-emails has no postal address.";
+
+/// What `WAITLIST_SEND` tells of a claimed email.
+pub(crate) struct Answer {
+    pub(crate) known: bool,
+    pub(crate) stopped: bool,
+    /// When its claim runs out, or the policy with our postal address if that is sooner.
+    pub(crate) until: DateTime<Utc>,
+    pub(crate) address: Option<String>,
+}
+
+/// What the answer says of the email.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Word {
+    /// It goes, with our postal address of now.
+    Goes(String),
+    Ends(&'static str),
+    /// Its claim is no longer this one, or what the answer says ran out before it was there.
+    Lost,
+}
+
+/// `at` is when the answer was there.
+pub(crate) fn word(delivery: &str, answer: Option<Answer>, at: DateTime<Utc>) -> Word {
+    let Some(answer) = answer.filter(|answer| at < answer.until) else {
+        return Word::Lost;
+    };
+    match answer.address {
+        _ if !answer.known => Word::Ends(NO_LINK),
+        _ if answer.stopped => Word::Ends(STOPPED),
+        Some(address) => Word::Goes(address),
+        None => {
+            tracing::warn!(delivery_id = delivery, "{UNADDRESSED}");
+            Word::Ends(NO_POSTAL_ADDRESS)
+        }
+    }
+}
+
 /// How the worker sends email.
 #[derive(Clone, Copy)]
 pub enum Mailer<'a> {
@@ -261,6 +322,8 @@ enum Settled {
 enum Fault {
     /// It failed, for a reason that is short and safe to store.
     Failed(String),
+    /// Its claim is no longer this one, so whoever holds or ended it records it.
+    Lost,
     /// The pass must end, and nothing was sent.
     Ends(Error),
 }
@@ -411,9 +474,10 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
         let Some(message) = &delivery.message else {
             return Ok(Some(Settled::Unreadable));
         };
-        match self.deliver(steps, &delivery.id, message, chosen).await {
+        match self.deliver(steps, delivery, message, chosen).await {
             Ok(settled) => Ok(Some(settled)),
             Err(Fault::Failed(code)) => Ok(Some(Settled::Failed(code))),
+            Err(Fault::Lost) => Ok(None),
             Err(Fault::Ends(error)) => Err(error),
         }
     }
@@ -421,10 +485,11 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
     async fn deliver(
         &self,
         steps: &mut Steps<'_>,
-        id: &str,
+        delivery: &Delivery,
         message: &Message,
         chosen: &mut Chosen,
     ) -> Result<Settled, Fault> {
+        let id = delivery.id.as_str();
         let allowed = match message.leave() {
             Leave::NotNeeded => true,
             Leave::Refused => false,
@@ -457,6 +522,17 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
             return Ok(Settled::Suppressed("preference-filter"));
         }
         let refused = |code: &str| Fault::Failed(code.to_owned());
+        let mut mail = (message.channel() == "email")
+            .then(|| message.mail())
+            .flatten();
+        if let Some(mail) = &mut mail
+            && self.target == WAITLIST
+            && commercial(&mail.template_id)
+            && let Some(reason) = self.waitlist(steps, delivery, mail).await?
+        {
+            return Ok(Settled::Suppressed(reason));
+        }
+        // Nothing is read or waited for from here to the first request.
         match (message.channel(), self.mailer) {
             ("web", _) => {
                 let at = now();
@@ -469,7 +545,7 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
                 Ok(Settled::Sent("web-notification-feed", id.to_owned()))
             }
             ("email", Mailer::Ses(ses)) => {
-                let mail = message.mail().ok_or_else(|| refused("no-recipient"))?;
+                let mail = mail.ok_or_else(|| refused("no-recipient"))?;
                 let body = render(&mail).ok_or_else(|| refused("unrenderable"))?;
                 let sent = ses
                     .send(&Email {
@@ -485,6 +561,7 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
                         criticality: message.criticality(),
                         idempotency_key: id,
                         correlation_id: message.correlation(),
+                        unsubscribe_url: body.unsubscribe_url.as_deref(),
                     })
                     .await
                     .map_err(|error| Fault::Failed(error.to_string()))?;
@@ -494,6 +571,45 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
                 Ok(Settled::Sent("noop", format!("noop:{id}")))
             }
             _ => Err(refused("no-adapter")),
+        }
+    }
+
+    /// The last word on a commercial waitlist email before its one request (`createWaitlistSendCheck`): why it may
+    /// not go, or none, with our postal address brought up to date.
+    async fn waitlist(
+        &self,
+        steps: &mut Steps<'_>,
+        delivery: &Delivery,
+        mail: &mut Mail,
+    ) -> Result<Option<&'static str>, Fault> {
+        let answer = steps
+            .on(self.target, async |handler: &mut Handler<'_>| {
+                let send = handler.prepare(WAITLIST_SEND).await?;
+                let Delivery { id, attempt, .. } = delivery;
+                handler
+                    .query(&send, &[id, &self.owner, attempt, &WAITLIST_POLICY])
+                    .await?
+                    .pop()
+                    .map(|row| {
+                        let read = |_| Error::State;
+                        Ok(Answer {
+                            known: row.try_get(0).map_err(read)?,
+                            stopped: row.try_get(1).map_err(read)?,
+                            until: row.try_get(2).map_err(read)?,
+                            address: row.try_get(3).map_err(read)?,
+                        })
+                    })
+                    .transpose()
+            })
+            .await
+            .map_err(failed("waitlist"))?;
+        match word(&delivery.id, answer, now()) {
+            Word::Lost => Err(Fault::Lost),
+            Word::Ends(reason) => Ok(Some(reason)),
+            Word::Goes(address) => {
+                mail.data.insert("postalAddress".to_owned(), address.into());
+                Ok(None)
+            }
         }
     }
 

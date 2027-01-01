@@ -40,6 +40,14 @@ const waitlistCohortQualityRateLimiter = createInMemoryRateLimiter({
   windowMs: RATE_LIMIT_WINDOW_MS,
 });
 
+// A mail provider presses many readers' unsubscribe buttons from few addresses, and a key cannot be guessed, so
+// this only keeps one address from flooding the database.
+const waitlistEmailChoiceRateLimiter = createInMemoryRateLimiter({
+  keyPrefix: "public-presence:waitlist-email-choice",
+  max: 300,
+  windowMs: RATE_LIMIT_WINDOW_MS,
+});
+
 /** The words of a refusal this context made; any other failure goes on to the host, which answers without its text. */
 function refusalMessage(error: unknown): string {
   if (error instanceof PublicPresenceDomainError && !isUnhandledVariant(error)) {
@@ -251,6 +259,27 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
     } catch (error) {
       return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
+  });
+
+  app.post("/waitlist/emails", async (c) => {
+    if (waitlistEmailChoiceRateLimiter.check(c.req.raw).limited) {
+      return c.json({ error: { code: "rate_limited", message: t("publicPresence.api.rate.limited") } }, 429);
+    }
+
+    const body = await readJsonObject(c.req);
+    if (!body || typeof body.key !== "string" || typeof body.wanted !== "boolean") {
+      return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
+    }
+
+    // A key nobody has and a text that is no key are refused alike.
+    const params = { linkKey: body.key, wanted: body.wanted };
+    if (!(await services.setWaitlistEmails(params, publicEventStoreContext()))) {
+      return c.json(
+        { error: { code: "not_found", message: t("publicPresence.api.waitlist.emails.link.not.found") } },
+        404,
+      );
+    }
+    return c.json({ status: body.wanted ? "on" : "off" });
   });
 
   app.get("/waitlist/count", async (c) => {
