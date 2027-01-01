@@ -156,6 +156,7 @@ through:
 - added funds spent, released and taken back for a lost dispute
 - a capture after its hold ended and its balance was spent, and refunds that return
   applied balance
+- refunds that are taken from pending money, from available money or from both
 - refunds paid as they were authorized, and each reason one is quarantined
 - refunds of a whole sale, at once and in parts, that take its pending money, with
   wallets that owe for something else, one a cent short of the sale, and ones whose

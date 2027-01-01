@@ -326,8 +326,9 @@ runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
 6. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
    `PRODUCTION_WALLET_FUNDING_REFERENCE` and `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST`: whether money can
    be added at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
-   host, the TypeScript API takes no spaces around it. No host in production is given the last three yet, and
-   without them it refuses everybody there, whatever was approved. The render script has to name them first.
+   host, the TypeScript API takes no spaces around it. The last three count in production only, where nobody
+   can add money without the approval and its reference. Production's values give them to both hosts from one
+   list, and an empty list of accounts stands for every account.
 
 ## Database access
 

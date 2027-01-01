@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, attempts, changes, choosing, claiming,
-    companies, guests, invitations, links, passkey_making, passkey_removal, passkey_sign_in,
-    passkeys, password_change, passwords, phone_codes, providers, reached, registering, requests,
-    routes, sessions, social, starting, strength,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, agents, attempts, changes, choosing,
+    claiming, companies, guests, invitations, links, passkey_making, passkey_removal,
+    passkey_sign_in, passkeys, password_change, passwords, phone_codes, providers, reached,
+    registering, requests, routes, sessions, social, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -15,6 +15,11 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../api.ts");
 const SESSION_ROUTES: &str = include_str!("../../../../features/sessions/api/route.ts");
+const SESSION_AGENTS: &str = include_str!("../../../../features/sessions/api/mcp.ts");
+const INVITING: &str = include_str!("../../../../../identity/features/invitations/api/mcp.ts");
+const ASKING_FOR_LINK: &str = include_str!(
+    "../../../../../identity/features/invitations/integrations/request-invitation-acceptance-link.ts"
+);
 const SESSION_DOMAIN: &str = include_str!("../../../../features/sessions/domain/domain.ts");
 const SESSION_EPOCHS: &str = include_str!("../../../../features/sessions/api/owner-epochs.ts");
 const SESSION_RUNTIME: &str = include_str!("../../../../features/sessions/api/runtime.ts");
@@ -305,6 +310,30 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function revokeSession(",
             "\n}\n",
             0x6104_790f_7b52_631b,
+        ),
+        (
+            SESSION_AGENTS,
+            "type SessionRecord =",
+            "\n    resourceHandlers: {},",
+            0x68da_6a15_a2c5_d45a,
+        ),
+        (
+            INVITING,
+            "  const createAndSendInvitation:",
+            "\n  const loadInvitation =",
+            0xfc90_d989_850a_f369,
+        ),
+        (
+            INVITING,
+            "  const resendAndSendInvitation:",
+            "\n  const getInvitation:",
+            0xd72e_a39a_027f_edef,
+        ),
+        (
+            ASKING_FOR_LINK,
+            "export async function requestInvitationAcceptanceLink(",
+            "",
+            0x12d5_9c0d_7a27_ab73,
         ),
         (
             SESSION_DOMAIN,
@@ -2024,10 +2053,21 @@ fn takes(pattern: &str, path: &str) -> bool {
 
 /// The crate's own code by the name of each file, without this one.
 fn crate_text() -> Vec<(String, String)> {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-    let files = std::fs::read_dir(folder).unwrap();
-    let files = files.map(|file| file.unwrap().path());
+    let mut folders = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/src").into()];
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for file in std::fs::read_dir::<std::path::PathBuf>(folder).unwrap() {
+            let path = file.unwrap().path();
+            let found = if path.is_dir() {
+                &mut folders
+            } else {
+                &mut files
+            };
+            found.push(path);
+        }
+    }
     let code: Vec<(String, String)> = files
+        .into_iter()
         .filter(|path| !path.ends_with("incumbent_tests.rs"))
         .map(|path| {
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
@@ -2604,6 +2644,22 @@ fn a_caller_reads_the_same_words() {
     assert_eq!(LIMITS.matches(attempts::TOO_MANY).count(), 1);
     let guard = format!("createPermissionGuard(\"{}\")", routes::NEEDED);
     assert_eq!(SESSION_API.matches(&guard).count(), 1);
+}
+
+#[test]
+fn an_agent_reads_the_same_words() {
+    for (source, words) in [
+        (SESSION_AGENTS, sessions::NOT_FOUND),
+        (SESSION_AGENTS, agents::ACCOUNT_UNAVAILABLE),
+        (SESSION_DOMAIN, agents::NOT_ACTIVE),
+        (SESSION_DOMAIN, agents::ACCOUNT_REQUIRED),
+        (SESSION_DOMAIN, agents::ACCOUNT_UNAVAILABLE),
+        (SESSION_DOMAIN, agents::ACCOUNT_CURRENT),
+        (SESSION_DOMAIN, agents::NOT_BEGUN),
+        (ASKING_FOR_LINK, agents::inviting::NOT_SENT),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
 }
 
 /// The host lets nobody without a session or a grant to a path of Auth that `anonymousRoutes` does
