@@ -524,7 +524,7 @@ It differs from the script in these points:
    at all. Where a newer Job has taken over, or somebody has set another count, that stays.
 3. The count a deployment ran stands in its annotation `chase-sets.com/replicas-before-quiesce` while it is stopped, so the
    Job after one that was killed gives that count back, and never a higher one. The deployment's generation stands with it:
-   where the count was set since, also to none, the note says nothing.
+   where anything of its spec was changed since, as by a count set to none by hand, the note says nothing.
 4. A deployment goes back to its count also when this fails before the command has begun.
 5. It tries three times to let the worker come back. When that fails after a command that worked, it ends with 1.
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines

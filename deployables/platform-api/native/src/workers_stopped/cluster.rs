@@ -12,7 +12,7 @@ const PAUSED: &str = "autoscaling.keda.sh/paused-replicas";
 /// Which run stopped a worker. The TypeScript writes and reads it too.
 const OWNER: &str = "chase-sets.com/quiesce-owner";
 /// How many replicas a deployment ran that this lowered, for the run after one that was killed. Behind the `@` is the
-/// generation the lowering gave it: each later change of its count gives it another, and the note then says nothing.
+/// generation the lowering gave it: each later change of its spec gives it another, and the note then says nothing.
 const BEFORE: &str = "chase-sets.com/replicas-before-quiesce";
 
 /// A question that was not answered as it should be. Its words are safe to tell.
@@ -73,7 +73,7 @@ impl Deployment {
     }
 
     /// How many it runs when no run has stopped it. One that was killed has left it at none, with a note. Where the
-    /// count was set since, also to none, that is what somebody wants.
+    /// spec was changed since, the count it has is what somebody wants, also none.
     pub fn before(&self) -> u64 {
         match (self.replicas, self.noted) {
             (0, Some((noted, at))) if at == self.generation => noted,
