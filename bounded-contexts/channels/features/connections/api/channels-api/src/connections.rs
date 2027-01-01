@@ -379,6 +379,10 @@ impl Standing {
         matches!(self.status, "active" | "paused")
     }
 
+    pub fn is_active(&self) -> bool {
+        self.status == "active"
+    }
+
     /// `takesConnector`: eBay is asked with the seller's own access there, so an extension has nothing to do.
     pub fn takes_connector(&self) -> bool {
         !self.is_ebay && self.is_open()
