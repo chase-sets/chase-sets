@@ -247,7 +247,7 @@ For suspected replay or agent abuse:
 
 ## Agent Tool Failure Alert
 
-The alert "Agent tool calls fail on our side" names a tool and an environment, and stays for ten minutes after the last such call. A failed call is an HTTP 200 with an error inside, so the alert on HTTP errors does not see it. A call that is refused, or that fails at a provider, does not raise it. `tool` is `none` where a resource was read.
+The alert "Agent tool calls fail on our side" looks at `/mcp`, not at `/ucp`. It names a tool and an environment, and stays for ten minutes after the last such call. A failed call is an HTTP 200 with an error inside, so the alert on HTTP errors does not see it. A call that is refused, or that fails at a provider, does not raise it. `tool` is `none` where a resource was read.
 
 1. Find the `mcp.audit.record` lines of that tool with `outcome` `failed` or `denied`. They are in the log of the container that answered, `platform-api` or `platform-api-native`. Their `reason` says what failed:
    - `internal-error`: the call itself. The cause is in the log line just before it.
@@ -255,6 +255,8 @@ The alert "Agent tool calls fail on our side" names a tool and an environment, a
    - `MCP tool call limiter is unavailable.`: the control database could not count the call, so it did not run.
 2. Several tools at once point at a database or at the last release, one tool at its own context.
 3. A change that failed this way may have been made. Look at the record it changes before anybody repeats it under a new key.
+4. After the observability stack was away for a few minutes the alert can name failures from before that. Look at the time of the audit lines first.
+5. No alert is no proof that every call works. An error the API does not recognise as its own keeps its own text as the `reason`, and only the audit lines show it.
 
 ## Production Readiness Gates
 
