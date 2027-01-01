@@ -2988,15 +2988,13 @@ fn a_projection_is_asked_that_reads_what_is_named() {
     }
 }
 
-/// The host lets nobody without a session or a grant to a path of Identity that `anonymousRoutes` does
-/// not name, whatever the mount says of itself.
+/// The host lets nobody without a session or a grant to a path of Identity, whatever the mount says of
+/// itself: `anonymousRoutes` names none.
 #[test]
 fn nobody_reads_without_being_known() {
     let context = json(CONTEXT_JSON);
-    let open = list(&context["anonymousRoutes"]).iter();
-    let open: Vec<&str> = open.map(|it| it["routePath"].as_str().unwrap()).collect();
+    assert!(context["anonymousRoutes"].is_null());
     for rule in CONTEXT.mount.rules {
         assert_ne!(rule.access, Access::Open, "{}", rule.path);
-        assert!(!open.contains(&rule.path), "{}", rule.path);
     }
 }
