@@ -329,7 +329,7 @@ export const ebaySellers: Subject = {
       `UPDATE ON event_store_streams, channels_ebay_seller_bindings, channels_ebay_oauth_attempts,
         channels_ebay_order_lines, channels_ebay_order_reads, channels_ebay_sale_links, channels_ebay_label_runs,
         channel_order_attention, channels_ebay_new_listings`,
-      "SELECT, INSERT, UPDATE ON channels_ebay_stock_runs",
+      "SELECT, INSERT, UPDATE ON channels_ebay_stock_runs, channels_ebay_card_origins",
       "SELECT, INSERT, UPDATE, DELETE ON channels_ebay_listing_stock, channels_ebay_listing_photos",
       "INSERT ON channels_ebay_label_runs, channel_order_attention, channels_ebay_new_listings",
       // Who signs in, and what they let us do.

@@ -1,6 +1,4 @@
 use super::{flat, links::offer, outside::listing};
-#[cfg(feature = "native-postgres")]
-use crate::postgres::origins::{ADDED, FOUND, LAG, TO_ADD};
 use crate::{
     census::{Census, Listing},
     offers::{Blocker, Observed},
@@ -8,7 +6,6 @@ use crate::{
 };
 
 const RULE_TS: &str = include_str!("../../../../../ebay-card-origins/domain/card-origin.ts");
-const STORE_TS: &str = include_str!("../../../../../ebay-card-origins/read-model/store.ts");
 
 fn offered(id: &str, quantity: Option<i64>) -> Observed {
     offer(|offer| {
@@ -117,30 +114,8 @@ fn nothing_is_said_when_not_every_listing_was_read() {
     }
 }
 
-#[cfg(feature = "native-postgres")]
 #[test]
-fn what_a_check_found_is_kept_with_the_incumbents_statements() {
-    let store = flat(STORE_TS);
-    let between = |from: &str| {
-        let (_, text) = store.split_once(from).unwrap();
-        text.split_once("`;").unwrap().0.to_owned()
-    };
-    let managed = between("const managedSql = `").replace("${addedCardVariation}", "added");
-    let added = between("const addedSql = `").replace("${managedSql}", &managed);
-    let store = store
-        .replace("${addedSql}", &added)
-        .replace("${managedSql}", &managed);
-    for sql in [ADDED, FOUND, TO_ADD] {
-        assert!(store.contains(&format!("`{}`", flat(sql))), "{sql}");
-    }
-    assert!(store.contains("const searchLagSeconds = 60 * 60;") && LAG == 3600.0);
-    for text in [
-        "if (!reading) return;",
-        "[bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds],",
-        "[target.accountId, target.connectionId, card.itemId, card.listingId],",
-    ] {
-        assert!(store.contains(text), "{text}");
-    }
+fn what_a_check_found_is_kept_where_the_incumbent_keeps_it() {
     let checking = flat(include_str!("../../../listing-matches.ts"));
     for text in [
         "await rememberAddedCards(db, target.accountId); await recordOriginReading(db, scope.bindingId, readOriginListings(offers, census, open), job.startedAt);",

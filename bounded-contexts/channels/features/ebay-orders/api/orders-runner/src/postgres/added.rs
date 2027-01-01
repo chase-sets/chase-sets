@@ -2,6 +2,7 @@
 //! (`read-model/added-cards.ts`).
 use super::{column, date, reads::Job, time};
 use crate::orders::Line;
+use chase_sets_channels_ebay::card_origins;
 use chase_sets_inventory_channel_sale_recorder::postgres::Stop;
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use std::collections::{HashMap, HashSet};
@@ -51,22 +52,6 @@ pub(crate) const COUNTED: &str = "WITH read AS (
        AND NOT EXISTS (SELECT 1 FROM channels_ebay_order_lines asked WHERE asked.connection_id=$1
          AND asked.external_listing_id=link.external_listing_id AND asked.state='in-check' AND asked.checked_at IS NULL)";
 
-/// Any sale of a listing that a card was added from says that the card sold, unless the listing is
-/// managed here, the seller answered or a check saw it for sale since.
-pub(crate) const SOLD_THERE: &str = "UPDATE channels_ebay_card_origins origin SET sold_at=sale.sold_at,
-       missing_at=CASE WHEN coalesce(origin.confirmed_at,origin.missing_at)>=sale.sold_at THEN origin.missing_at ELSE greatest(now(),sale.sold_at) END,
-       confirmed_at=CASE WHEN origin.confirmed_at>=sale.sold_at THEN origin.confirmed_at END,
-       retry_at=now(),attempts=0
-     FROM (SELECT listing_id,max(sold_at) AS sold_at FROM unnest($2::text[],$3::timestamptz[]) line(listing_id,sold_at)
-       GROUP BY listing_id) sale
-     WHERE origin.binding_id=$1 AND origin.external_listing_id=sale.listing_id AND NOT EXISTS (SELECT 1 FROM channels_ebay_sale_links managed
-  WHERE managed.account_id=origin.account_id AND managed.inventory_item_id=origin.item_id
-    AND managed.variation<>'added')
-       AND (origin.sold_at IS NULL OR origin.sold_at<sale.sold_at)
-       AND (origin.seen_at IS NULL OR origin.seen_at-make_interval(secs => $4)<sale.sold_at)";
-/// How many seconds eBay's search may still show a listing that sold (`searchLagSeconds`).
-pub(crate) const LAG: f64 = 3600.0;
-
 /// Names the added card on the lines that sold one, whatever SKU eBay gives, and links it here
 /// first where nothing links its listing yet. A listing managed here goes by its SKU. A card
 /// whose stock is not known here yet waits for the next read (`nameSoldCards`).
@@ -107,7 +92,10 @@ pub(super) async fn sold(handler: &Handler<'_>, job: &Job, lines: &[Line]) -> Re
     let times = sold().map(|line| date(line.sold_at));
     let times = times.collect::<Result<Vec<_>, _>>()?;
     handler
-        .run(SOLD_THERE, &[&job.binding, &listings, &times, &LAG])
+        .run(
+            card_origins::SOLD,
+            &[&job.binding, &listings, &times, &card_origins::LAG],
+        )
         .await?;
     Ok(())
 }
