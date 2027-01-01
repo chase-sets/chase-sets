@@ -1,6 +1,6 @@
 //! The counts of Scrydex's sets, for a request about them: how a set stands that is to be counted, and what
 //! a quote of counts is told from. Everything is read from Catalog's own rows, and Scrydex is not asked.
-pub use super::paid::{allocations, latest, totals, usage, usage_after};
+pub use super::paid::{allocations, held, latest, period, totals, usage, usage_after};
 use super::{
     paid::{self, ISO, number, raw, slot},
     start::at,
@@ -75,18 +75,26 @@ pub async fn standing(
 async fn blocked(db: &impl Reads, environment: &str, query: &Value) -> Result<bool, Error> {
     let key = to_raw_value(query).and_then(|query| count_fingerprint(&query));
     let (slot, key) = (slot(environment), key.map_err(|_| Error::State)?);
+    let latest = claimed(db, [slot.binding(), &key]).await?;
+    Ok(latest.is_some_and(|latest| blocks_claim(&latest, paid::millis())))
+}
+
+/// The newest request for a count, and what came of it.
+pub async fn claimed(
+    db: &impl Reads,
+    [slot, key]: [&str; 2],
+) -> Result<Option<CountClaimLatestDebit>, Error> {
     let binds: [(&(dyn tokio_postgres::types::ToSql + Sync), Type); 2] =
-        [(&slot.binding(), Type::TEXT), (&key, Type::TEXT)];
+        [(&slot, Type::TEXT), (&key, Type::TEXT)];
     let rows = db.read(&SQL.claimed, &binds).await?;
-    let Some(row) = rows.first() else {
-        return Ok(false);
+    let read = |row: &Row| {
+        Ok(CountClaimLatestDebit {
+            event_id: at(row, 0)?,
+            recorded_at: at(row, 1)?,
+            result: document(row, 2)?,
+        })
     };
-    let latest = CountClaimLatestDebit {
-        event_id: at(row, 0)?,
-        recorded_at: at(row, 1)?,
-        result: document(row, 2)?,
-    };
-    Ok(blocks_claim(&latest, paid::millis()))
+    rows.first().map(read).transpose()
 }
 
 fn document(row: &Row, column: usize) -> Result<Option<Box<RawValue>>, Error> {

@@ -4,13 +4,13 @@ use super::{Settings, start::at};
 use crate::spend::Import;
 use catalog_scope_sync_count_quote::{
     AllocationRow, COUNT_LEDGER_LOCK_SQL, COUNT_LEDGER_PERIOD_CREDITS_SQL, CountAccountSlot,
-    CountPeriodCredits, CountPeriodCreditsKey, CurrentCount, ImportCreditReads, LATEST_DEBIT_SQL,
-    LatestDebit, LatestObservation, OPTION_CACHE_SQL, OptionCacheQuery, OptionCacheRow,
-    PREPARATION_ALLOCATIONS_SQL, PreparationAllocationsQuery, ScrydexCountKind,
-    ScrydexCountRequest, USAGE_AUTHORITY_SQL, USAGE_HISTORY_SQL, USAGE_TOTALS_SQL,
-    UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow, UsageHistoryQuery,
-    UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock, hold_credits,
-    read_import_credits, recent_allocations,
+    CountLedgerAllocationRow, CountPeriodCredits, CountPeriodCreditsKey, CurrentCount,
+    ImportCreditReads, LATEST_DEBIT_SQL, LatestDebit, LatestObservation, OPTION_CACHE_SQL,
+    OptionCacheQuery, OptionCacheRow, PREPARATION_ALLOCATIONS_SQL, PreparationAllocationsQuery,
+    ScrydexCountKind, ScrydexCountRequest, USAGE_AUTHORITY_SQL, USAGE_HISTORY_SQL,
+    USAGE_TOTALS_SQL, UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow,
+    UsageHistoryQuery, UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock,
+    hold_credits, read_import_credits, recent_allocations,
 };
 use chase_sets_catalog_integration_jobs_runner::postgres::{Reads, texts};
 use chase_sets_catalog_sync_scope_planner::{
@@ -71,7 +71,7 @@ static SQL: LazyLock<Statements> = LazyLock::new(|| {
         ),
         totals: millis(USAGE_TOTALS_SQL, "$2"),
         allocations: format!(
-            "SELECT quote_id, payload::text, converted, {}, {} FROM ({}) AS allocation",
+            "SELECT quote_id, payload::text, converted, {}, {}, event_id FROM ({}) AS allocation",
             iso("recorded_at"),
             iso("ended_at"),
             millis(PREPARATION_ALLOCATIONS_SQL, "$3"),
@@ -377,7 +377,15 @@ pub async fn allocations(
     db: &impl Reads,
     query: &PreparationAllocationsQuery<'_>,
 ) -> Result<Vec<AllocationRow>, Error> {
-    let (slot, quote, since) = query.bindings();
+    let held = held(db, query.bindings()).await?;
+    Ok(held.into_iter().map(|one| one.allocation).collect())
+}
+
+/// What quotes hold of the credits, each under the id it was stored with.
+pub async fn held(
+    db: &impl Reads,
+    (slot, quote, since): (&str, Option<&str>, Option<i64>),
+) -> Result<Vec<CountLedgerAllocationRow>, Error> {
     let binds: [(&(dyn ToSql + Sync), Type); 3] = [
         (&slot, Type::TEXT),
         (&quote, Type::TEXT),
@@ -385,12 +393,15 @@ pub async fn allocations(
     ];
     let rows = db.read(&SQL.allocations, &binds).await?;
     let read = |row: &Row| {
-        Ok(AllocationRow {
-            quote_id: at(row, 0)?,
-            payload: raw(row, 1)?,
-            converted: number(row, 2)?,
-            recorded_at: at(row, 3)?,
-            ended_at: at(row, 4)?,
+        Ok(CountLedgerAllocationRow {
+            execution_id: at(row, 5)?,
+            allocation: AllocationRow {
+                quote_id: at(row, 0)?,
+                payload: raw(row, 1)?,
+                converted: number(row, 2)?,
+                recorded_at: at(row, 3)?,
+                ended_at: at(row, 4)?,
+            },
         })
     };
     rows.iter().map(read).collect()
@@ -443,6 +454,28 @@ pub async fn totals(
     rows.first().map(read).transpose()
 }
 
+/// What was spent in the billing period beside what the account's last check knew.
+pub async fn period(
+    db: &impl Reads,
+    key: &CountPeriodCreditsKey<'_>,
+) -> Result<Option<CountPeriodCredits>, Error> {
+    let (run, since, slot, starts) = key.bindings();
+    let binds: [(&(dyn ToSql + Sync), Type); 4] = [
+        (&run, Type::TEXT),
+        (&since, Type::INT8),
+        (&slot, Type::TEXT),
+        (&starts, Type::TEXT),
+    ];
+    let rows = db.read(&SQL.period, &binds).await?;
+    let read = |row: &Row| {
+        Ok(CountPeriodCredits {
+            credits: number(row, 0)?,
+            uncertain: number(row, 1)?,
+        })
+    };
+    rows.first().map(read).transpose()
+}
+
 impl<D: Reads> UsageAuthorityReads<Error> for Books<'_, D> {
     async fn usage_authority_row(
         &mut self,
@@ -480,20 +513,6 @@ impl<D: Reads> ImportCreditReads<Error> for Books<'_, D> {
         &mut self,
         key: CountPeriodCreditsKey<'_>,
     ) -> Result<Option<CountPeriodCredits>, Error> {
-        let (run, since, slot, starts) = key.bindings();
-        let binds: [(&(dyn ToSql + Sync), Type); 4] = [
-            (&run, Type::TEXT),
-            (&since, Type::INT8),
-            (&slot, Type::TEXT),
-            (&starts, Type::TEXT),
-        ];
-        let rows = self.0.read(&SQL.period, &binds).await?;
-        let read = |row: &Row| {
-            Ok(CountPeriodCredits {
-                credits: number(row, 0)?,
-                uncertain: number(row, 1)?,
-            })
-        };
-        rows.first().map(read).transpose()
+        period(self.0, &key).await
     }
 }

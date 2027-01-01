@@ -1,11 +1,14 @@
 //! What a count of Scrydex's sets would take, before anybody pays for it: a quote is made of a selection, and
 //! told again with what became of it. `quoteCounts` and `getCountQuote` of `scope-sync-batches/api/count-runtime.ts`.
-//! Scrydex is not asked.
+//! Scrydex is not asked for these two. `acquire.rs` has what pays for a quote.
 
+mod acquire;
 mod kept;
 mod selected;
 #[cfg(test)]
 mod tests;
+
+pub use acquire::acquired;
 
 use crate::{batch::Selection, confirm::HELD, ledger, routes::Asking};
 use catalog_scope_sync_count_quote::{

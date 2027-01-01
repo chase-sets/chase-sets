@@ -28,6 +28,7 @@ const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
 const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
 const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
+const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 const KEY: &str = "SCRYDEX_API_KEY";
@@ -92,6 +93,7 @@ pub static CONTEXT: Context = Context {
             rule(Method::POST, PREVIEW, "catalog.manage", Waits::None),
             rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
             rule(Method::POST, QUOTE, "catalog.manage", Waits::None),
+            rule(Method::POST, ACQUIRE, "catalog.manage", Waits::None),
             of_an_operator(QUOTED, Waits::All),
         ],
         relayed: &[
@@ -168,7 +170,14 @@ impl Asking {
             counts::quoted(self, &caller, call.params.get("quoteId"), &call.query).await
         } else {
             match any(call.body).await {
-                Ok(sent) => counts::quote(self, &caller, &sent.unwrap_or_default()).await,
+                Ok(sent) => {
+                    let sent = sent.unwrap_or_default();
+                    if rule.path == ACQUIRE {
+                        counts::acquired(self, &caller, &sent).await
+                    } else {
+                        counts::quote(self, &caller, &sent).await
+                    }
+                }
                 Err(stop) => Err(stop),
             }
         };
@@ -189,6 +198,11 @@ pub fn now() -> Result<String, Failed> {
 }
 
 impl Answers for Routes {
+    /// Scrydex is asked for one set after the other, and each may take a second or more.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path == ACQUIRE
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }
@@ -210,7 +224,7 @@ impl Answers for Routes {
                 }
                 return Ok(Answer::relayed());
             };
-            if [QUOTE, QUOTED].contains(&rule.path) {
+            if [QUOTE, QUOTED, ACQUIRE].contains(&rule.path) {
                 return asking.counts(rule, call, acting).await;
             }
             match (rule.path, &call.caller) {

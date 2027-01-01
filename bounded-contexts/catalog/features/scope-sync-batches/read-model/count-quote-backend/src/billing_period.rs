@@ -144,6 +144,11 @@ fn reserve_credits(
     bounded_integer(fields["credits"], 0, SAFE_INTEGER)
 }
 
+/// The run that a reserve was made in. None where it is no reserve, whose credits nobody knows then.
+pub fn period_run(reserve: &RawValue) -> Option<String> {
+    string(period_reserve_fields(reserve)?["runId"])
+}
+
 pub(crate) fn period_reserve_fields(raw: &RawValue) -> Option<Fields<'_>> {
     let fields: Fields<'_> = from_str(raw.get()).ok()?;
     if !shape(
@@ -154,7 +159,7 @@ pub(crate) fn period_reserve_fields(raw: &RawValue) -> Option<Fields<'_>> {
         return None;
     }
     let run_id = string(fields["runId"])?;
-    if !(1..=200).contains(&run_id.encode_utf16().count()) {
+    if !(1..=200).contains(&run_id.chars().count()) {
         return None;
     }
     date(fields["startsAt"])?;
