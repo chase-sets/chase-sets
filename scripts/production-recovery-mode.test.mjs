@@ -11,17 +11,15 @@ import {
   findCommitFilesNaming,
   parseProductionRecoveryModeArgs,
   readAddedLines,
-  readRebuildableTables,
 } from "./production-recovery-mode.mjs";
 
 const RELEASE_COMMIT = "a".repeat(40);
 const BASE_COMMIT = "b".repeat(40);
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
-// Classifies a release that changed these files by adding these lines to them. `tree` holds the files of the release,
-// and `baseTree` those of the commit production runs when they differ. A file that is not listed is empty.
-function classify(added, { tree = {}, baseTree = tree, ...options } = {}) {
-  const treeOf = (commit) => (commit === BASE_COMMIT ? baseTree : tree);
+// Classifies a release that changed these files by adding these lines to them. `tree` holds the files of the release.
+// A file that is not listed is empty.
+function classify(added, { tree = {}, ...options } = {}) {
   return classifyProductionRecoveryMode(
     {
       releaseCommit: RELEASE_COMMIT,
@@ -37,27 +35,20 @@ function classify(added, { tree = {}, baseTree = tree, ...options } = {}) {
         Object.entries(added).flatMap(([filePath, lines]) =>
           lines.map((line) => (typeof line === "string" ? { filePath, line } : { filePath, ...line })),
         ),
-      listFiles: (commit, directory) => Object.keys(treeOf(commit)).filter((name) => name.startsWith(`${directory}/`)),
-      readFile: (commit, filePath) => {
-        const text = treeOf(commit)[filePath] ?? "";
+      readFile: (_commit, filePath) => {
+        const text = tree[filePath] ?? "";
         if (text instanceof Error) throw text;
         return text;
       },
-      findFilesNaming: (commit, words) => {
-        if (treeOf(commit).searchFails) throw new Error("fatal: bad object");
-        return Object.entries(treeOf(commit))
+      findFilesNaming: (_commit, words) => {
+        if (tree.searchFails) throw new Error("fatal: bad object");
+        return Object.entries(tree)
           .filter(([, text]) => typeof text === "string" && text.includes(words))
           .map(([name]) => name);
       },
     },
   );
 }
-
-// The projection groups of a context manifest, each given as [reset strategy, ...owned tables].
-const manifest = (...groups) =>
-  JSON.stringify({
-    projectionGroups: groups.map(([resetStrategy, ...ownedTables]) => ({ resetStrategy, ownedTables })),
-  });
 
 // Adds the lines of a file to a release as a diff would, each with its place in the file.
 const addedAt = (text, ...lineNumbers) => {
@@ -370,144 +361,29 @@ describe("production-recovery-mode", () => {
   });
 });
 
-describe("production-recovery-mode and the tables events can rebuild", () => {
+describe("production-recovery-mode and schema work", () => {
   const schema = "bounded-contexts/catalog/features/items/read-model/schema.ts";
-  const tree = {
-    "bounded-contexts/catalog/context.json": manifest(
-      ["truncate-owned-tables", "catalog_item_pages", "catalog_item_facets", "catalog_item_shared"],
-      ["replay-only", "catalog_items"],
-      ["append-only-no-reset", "catalog_item_outbox"],
-      ["generation-cutover", "catalog_item_generations"],
-    ),
-    // A slice can name a table of its context again. Any group that keeps its rows makes events unable to rebuild it.
-    "bounded-contexts/catalog/features/items/metadata.json": manifest(["replay-only", "catalog_item_shared"]),
-    "bounded-contexts/pricing/context.json": manifest(["truncate-owned-tables", "price_pages"]),
-  };
-  const fork = (tables) => ({
+  const fork = {
     mode: "precreated-fork",
     restorePointRequired: true,
-    matchedRules: [{ ruleId: "stored-data-statement", tables }],
-  });
-
-  it("lists the tables of a context that every owning projection empties before it replays", () => {
-    const source = {
-      listFiles: (_commit, directory) => Object.keys(tree).filter((name) => name.startsWith(`${directory}/`)),
-      readFile: (_commit, filePath) => tree[filePath],
-    };
-    expect([...readRebuildableTables(RELEASE_COMMIT, "catalog", source)]).toEqual([
-      "catalog_item_pages",
-      "catalog_item_facets",
-    ]);
-    expect([...readRebuildableTables(RELEASE_COMMIT, "pricing", source)]).toEqual(["price_pages"]);
-    expect([...readRebuildableTables(RELEASE_COMMIT, "ordering", source)]).toEqual([]);
-  });
-
-  it("needs no fork for schema work on tables that a projection empties and refills from events", () => {
-    const { record } = classify(
-      {
-        [schema]: [
-          "ALTER TABLE catalog_item_pages DROP COLUMN note;",
-          'DELETE FROM "catalog_item_pages";',
-          "TRUNCATE TABLE ONLY public.catalog_item_facets, Catalog_Item_Pages RESTART IDENTITY;",
-          "DROP TABLE IF EXISTS catalog_item_facets;",
-          "update catalog_item_pages set title = ''",
-          "ALTER TABLE IF EXISTS ONLY catalog_item_pages RENAME COLUMN a TO b;",
-          '  "ALTER TABLE catalog_item_pages ALTER COLUMN title TYPE text",',
-        ],
-      },
-      { tree },
-    );
-    expect(record).toMatchObject({
-      mode: "pitr",
-      restorePointRequired: false,
-      matchedRules: [],
-      rebuildableTables: [{ filePath: schema, tables: ["catalog_item_pages", "catalog_item_facets"] }],
-    });
-  });
+    matchedRules: [{ ruleId: "stored-data-statement" }],
+  };
 
   it.each([
-    ["a table whose rows a rebuild keeps", schema, "ALTER TABLE catalog_items DROP COLUMN note;", ["catalog_items"]],
-    ["an outbox", schema, "DELETE FROM catalog_item_outbox;", ["catalog_item_outbox"]],
-    ["a table rebuilt by cutover", schema, "TRUNCATE catalog_item_generations;", ["catalog_item_generations"]],
-    ["a table one group keeps", schema, "DROP TABLE catalog_item_shared;", ["catalog_item_shared"]],
-    ["a table no projection owns", schema, "UPDATE catalog_operator_grants SET a = 1", ["catalog_operator_grants"]],
-    ["one such table among others", schema, "TRUNCATE catalog_item_pages, catalog_items;", ["catalog_items"]],
-    ["a table of another context", schema, "DROP TABLE price_pages;", ["price_pages"]],
+    ["a table a projection refills from events", schema, "TRUNCATE catalog_item_pages;"],
+    ["a table a projection refills from events", schema, 'DELETE FROM "catalog_item_pages";'],
+    ["a table a projection refills from events", schema, "DROP TABLE IF EXISTS catalog_item_facets;"],
+    ["a cascade", schema, "TRUNCATE TABLE ONLY public.catalog_item_pages RESTART IDENTITY CASCADE;"],
+    ["a name put together in code", schema, "await db.query(`DELETE FROM ${PAGES}`);"],
+    ["a table named on another line", schema, "  DROP COLUMN note"],
+    ["a sequence", "infrastructure/platform-runtime/control-plane.ts", "DROP SEQUENCE catalog_item_pages_id_seq;"],
     [
-      "a context's table from shared code",
-      "infrastructure/platform-runtime/control-plane.ts",
-      "DROP TABLE catalog_item_pages;",
-      ["catalog_item_pages"],
+      "a script with its line ends written out",
+      "infrastructure/event-core-postgres/schema.ts",
+      '"CREATE TABLE IF NOT EXISTS event_store_streams (\\n  stream_id text PRIMARY KEY\\n);\\nDROP TABLE old_events;\\n"',
     ],
-    ["a cascade", schema, "TRUNCATE catalog_item_pages CASCADE;", null],
-    ["a cascade", schema, "DROP TABLE catalog_item_pages CASCADE;", null],
-    ["a name put together in code", schema, "await db.query(`DELETE FROM ${PAGES}`);", null],
-    ["a name put together in code", schema, 'await db.query("TRUNCATE " + pages);', null],
-    ["a table named on another line", schema, "  DROP COLUMN note", null],
-    ["a sequence", schema, "DROP SEQUENCE catalog_item_pages_id_seq;", null],
-    ["a table named on the next line", schema, "  `DROP TABLE", null],
-    [
-      "a statement with a semicolon in a string",
-      schema,
-      "ALTER TABLE catalog_item_pages ADD COLUMN b text DEFAULT ';', DROP c",
-      null,
-    ],
-    ["a second statement in one string", schema, '"TRUNCATE catalog_item_pages", "DROP TABLE catalog_items",', null],
-  ])("requires a fork for %s: %s adds %s", (_case, filePath, line, tables) => {
-    expect(classify({ [filePath]: [line] }, { tree }).record).toMatchObject(fork(tables));
-  });
-
-  it("requires a fork unless the commit in production and the release both empty the table on a rebuild", () => {
-    const line = { [schema]: ["TRUNCATE catalog_item_pages;"] };
-    const kept = { "bounded-contexts/catalog/context.json": manifest(["replay-only", "catalog_item_pages"]) };
-    expect(classify(line, { tree }).record.mode).toBe("pitr");
-    expect(classify(line, { tree, baseTree: kept }).record).toMatchObject(fork(["catalog_item_pages"]));
-    expect(classify(line, { tree: kept, baseTree: tree }).record).toMatchObject(fork(["catalog_item_pages"]));
-    expect(classify(line, { tree, baseTree: {} }).record).toMatchObject(fork(["catalog_item_pages"]));
-  });
-
-  it.each([
-    ["is not JSON", "{"],
-    ["cannot be read", new Error("fatal: bad object")],
-    ["lists no groups", JSON.stringify({ projectionGroups: {} })],
-    ["has a group without tables", JSON.stringify({ projectionGroups: [{ resetStrategy: "truncate-owned-tables" }] })],
-  ])("requires a fork when a projection manifest of the context %s", (_case, broken) => {
-    const brokenTree = { ...tree, "bounded-contexts/catalog/features/other/metadata.json": broken };
-    expect(classify({ [schema]: ["TRUNCATE catalog_item_pages;"] }, { tree: brokenTree }).record).toMatchObject(
-      fork(["catalog_item_pages"]),
-    );
-  });
-
-  it("finds the table of a statement that names it on an earlier line, and only within that statement", () => {
-    const text = [
-      "export const statements = [",
-      "  `ALTER TABLE catalog_item_pages",
-      "     DROP COLUMN IF EXISTS note,",
-      "     ALTER COLUMN title TYPE text`,",
-      "  `ALTER TABLE catalog_item_pages ADD COLUMN x text;",
-      "     DROP COLUMN y`,",
-      '  "ALTER TABLE catalog_item_pages ADD COLUMN z text",',
-      '  "DROP COLUMN z",',
-      "  `ALTER TABLE catalog_items",
-      "     DROP COLUMN w`,",
-      "];",
-    ].join("\n");
-    const release = { ...tree, [schema]: text };
-    expect(classify({ [schema]: addedAt(text, 3, 4) }, { tree: release }).record).toMatchObject({
-      mode: "pitr",
-      rebuildableTables: [{ filePath: schema, tables: ["catalog_item_pages"] }],
-    });
-    // A statement that ended, a string that ended, and a table that is not rebuilt.
-    expect(classify({ [schema]: addedAt(text, 6) }, { tree: release }).record).toMatchObject(fork(null));
-    expect(classify({ [schema]: addedAt(text, 8) }, { tree: release }).record).toMatchObject(fork(null));
-    expect(classify({ [schema]: addedAt(text, 10) }, { tree: release }).record).toMatchObject(fork(["catalog_items"]));
-    // Without the line's place in the file, or without the file, the earlier line cannot be found.
-    expect(classify({ [schema]: ["     DROP COLUMN IF EXISTS note,"] }, { tree: release }).record).toMatchObject(
-      fork(null),
-    );
-    expect(
-      classify({ [schema]: addedAt(text, 3) }, { tree: { ...tree, [schema]: new Error("fatal: bad object") } }).record,
-    ).toMatchObject(fork(null));
+  ])("requires a fork for %s: %s adds %s", (_case, filePath, line) => {
+    expect(classify({ [filePath]: [line] }).record).toMatchObject(fork);
   });
 
   it("reads a row rewrite as schema work inside a migration, whatever the file is called", () => {
@@ -533,15 +409,41 @@ describe("production-recovery-mode and the tables events can rebuild", () => {
       classify({ [store]: addedAt(text, ...lineNumbers) }, { tree: { [store]: fileText } }).record;
 
     expect(inRelease(text, 13)).toMatchObject({ mode: "pitr", matchedRules: [] });
-    expect(inRelease(text, 6)).toMatchObject(fork(["channel_photos"]));
-    expect(inRelease(text, 8)).toMatchObject(fork(["channel_photo_drafts"]));
+    expect(inRelease(text, 6)).toMatchObject(fork);
+    expect(inRelease(text, 8)).toMatchObject(fork);
     // Where the migration ends is unknown: its braces do not close, or the file cannot be read.
-    expect(inRelease(lines.toSpliced(9, 1, "  ,").join("\n"), 13)).toMatchObject(fork(["channel_photos"]));
-    expect(inRelease(new Error("fatal: bad object"), 13)).toMatchObject(fork(["channel_photos"]));
+    expect(inRelease(lines.toSpliced(9, 1, "  ,").join("\n"), 13)).toMatchObject(fork);
+    expect(inRelease(new Error("fatal: bad object"), 13)).toMatchObject(fork);
     // The line's place in a file that declares a migration is unknown.
-    expect(classify({ [store]: [lines[12]] }, { tree: { [store]: text } }).record).toMatchObject(
-      fork(["channel_photos"]),
-    );
+    expect(classify({ [store]: [lines[12]] }, { tree: { [store]: text } }).record).toMatchObject(fork);
+  });
+
+  it("finds every migration this repository declares outside a schema file, and only the migration", () => {
+    const files = execFileSync(
+      "git",
+      ["grep", "-l", "-z", "migrationId", "--", "bounded-contexts", "contracts", "deployables", "infrastructure"],
+      { cwd: repoRoot, encoding: "utf8" },
+    )
+      .split("\0")
+      .filter((name) => /\.(?:js|mjs|rs|sql|ts)$/.test(name) && !isTestOnlyOrDocumentationFile(name))
+      .filter(
+        (name) => !/schema|migration/i.test(name.slice(name.lastIndexOf("/") + 1)) && !name.includes("/migration"),
+      );
+    const unexpected = [];
+    for (const filePath of files) {
+      const text = readFileSync(path.join(repoRoot, filePath), "utf8");
+      const modeAt = (lineNumber) =>
+        classify({ [filePath]: [{ line: "DELETE FROM some_rows", lineNumber }] }, { tree: { [filePath]: text } }).record
+          .mode;
+      // Every file opens with imports or a comment, outside any migration.
+      if (modeAt(1) !== "pitr") unexpected.push(`${filePath}: line 1 is read as a migration`);
+      text.split("\n").forEach((line, index) => {
+        if (/\bmigrationId\b/.test(line) && modeAt(index + 1) !== "precreated-fork")
+          unexpected.push(`${filePath}:${index + 1} is not read as a migration`);
+      });
+    }
+    expect(unexpected).toEqual([]);
+    expect(files.length).toBeGreaterThan(15);
   });
 
   it("needs no fork for statements that run only in an empty database", () => {
@@ -558,10 +460,10 @@ describe("production-recovery-mode and the tables events can rebuild", () => {
     expect(
       classify({ [schema]: ['{ statements: ["DROP TABLE grants"], emptyDatabaseStatements: ["DELETE FROM a"] },'] })
         .record,
-    ).toMatchObject(fork(["grants"]));
+    ).toMatchObject(fork);
     expect(
       classify({ [schema]: ["      emptyDatabaseStatements: [", '        "DELETE FROM grants",'] }).record,
-    ).toMatchObject(fork(["grants"]));
+    ).toMatchObject(fork);
   });
 
   it("takes a data step where a migration defines one, not where code mentions it", () => {
@@ -578,11 +480,11 @@ describe("production-recovery-mode and the tables events can rebuild", () => {
       }).record,
     ).toMatchObject({ mode: "pitr", matchedRules: [] });
     for (const line of ["  dataStep: indexOrderSetsByDigest,", "    async dataStep(db) {", "  dataStep(db) {"]) {
-      expect(classify({ [schema]: [line] }).record).toMatchObject(fork(null));
+      expect(classify({ [schema]: [line] }).record).toMatchObject(fork);
     }
   });
 
-  it("relies on point-in-time recovery for code that reads or appends events, and forks for their tables", () => {
+  it("relies on point-in-time recovery for code that reads or appends events, whatever its file is called", () => {
     expect(
       classify({
         "infrastructure/event-core-postgres/event-store.ts": ["const position = rows[0].global_position;"],
@@ -593,37 +495,10 @@ describe("production-recovery-mode and the tables events can rebuild", () => {
         "infrastructure/event-core-postgres/owner-stream-reservation.ts": [
           '"UPDATE event_owner_stream_reservations SET status = $2 WHERE reservation_id = $1"',
         ],
+        "infrastructure/event-core-postgres/schema.ts": ["CREATE INDEX IF NOT EXISTS events_by_type ON events (type);"],
         "bounded-contexts/ordering/domain/order-upcaster.ts": ["return { ...event, schemaVersion: 2 };"],
-      }).record,
-    ).toMatchObject({ mode: "pitr", matchedRules: [] });
-
-    const eventSchema = "infrastructure/event-core-postgres/schema.ts";
-    for (const line of [
-      "ALTER TABLE event_store_events ALTER COLUMN payload TYPE jsonb;",
-      '"CREATE TABLE IF NOT EXISTS event_store_streams (\\n  stream_id text PRIMARY KEY\\n);\\nALTER TABLE event_store_events\\n  DROP COLUMN trace_id;\\n"',
-      "UPDATE event_store_events SET metadata = '{}'",
-    ]) {
-      expect(classify({ [eventSchema]: [line] }, { tree }).record).toMatchObject(fork(["event_store_events"]));
-    }
-  });
-
-  it("requires a fork for code in any file that deletes or rewrites events, and none for moving a stream's head", () => {
-    const store = "infrastructure/event-core-postgres/event-store.ts";
-    const reset = "bounded-contexts/catalog/features/source-observations/api/promotion/reset.ts";
-    for (const [filePath, line, table] of [
-      [store, "await db.query(`DELETE FROM event_store_events WHERE stream_id = $1`, [id]);", "event_store_events"],
-      [store, 'const FIX: &str = "update only public.event_store_events set payload = $2";', "event_store_events"],
-      [
-        reset,
-        'await deleteRows(client, "DELETE FROM event_store_streams WHERE stream_id LIKE $1");',
-        "event_store_streams",
-      ],
-    ]) {
-      expect(classify({ [filePath]: [line] }, { tree }).record).toMatchObject(fork([table]));
-    }
-    expect(
-      classify({
-        [store]: [
+        // Moving a stream's head and appending are what ordinary code does to events.
+        "bounded-contexts/ordering/features/orders/api/append.ts": [
           "UPDATE event_store_streams SET current_version = $2 WHERE stream_id = $1",
           "INSERT INTO event_store_events (stream_id) VALUES ($1)",
           "DELETE FROM event_store_events_outbox WHERE id = $1",
@@ -631,55 +506,23 @@ describe("production-recovery-mode and the tables events can rebuild", () => {
       }).record,
     ).toMatchObject({ mode: "pitr", matchedRules: [] });
   });
-  it("requires a fork for a destructive change to every table of this repository that events cannot rebuild", () => {
-    const files = execFileSync("git", ["ls-files", "-z", "--", "bounded-contexts", "infrastructure"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    })
-      .split("\0")
-      .filter(Boolean);
-    const texts = new Map();
-    const source = {
-      listFiles: (_commit, directory) => files.filter((name) => name.startsWith(`${directory}/`)),
-      readFile: (_commit, filePath) => {
-        if (!texts.has(filePath)) texts.set(filePath, readFileSync(path.join(repoRoot, filePath), "utf8"));
-        return texts.get(filePath);
-      },
-    };
-    const rebuildable = new Map();
-    const unexpected = [];
-    const modes = { pitr: 0, "precreated-fork": 0 };
-    for (const filePath of files) {
-      if (!/\.(?:rs|sql|ts)$/.test(filePath) || isTestOnlyOrDocumentationFile(filePath)) continue;
-      const context = /^bounded-contexts\/([^/]+)\//.exec(filePath)?.[1];
-      if (context && !rebuildable.has(context))
-        rebuildable.set(context, readRebuildableTables("HEAD", context, source));
-      const created = source
-        .readFile("HEAD", filePath)
-        .matchAll(/\bCREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)\b/g);
-      for (const table of new Set([...created].map((match) => match[1]))) {
-        const { record } = classifyProductionRecoveryMode(
-          {
-            releaseCommit: RELEASE_COMMIT,
-            baseCommit: BASE_COMMIT,
-            changedFilesJson: JSON.stringify([filePath]),
-            forceRestorePoint: false,
-            recoveryReason: "",
-            checkedAt: "2026-07-01T12:00:00.000Z",
-          },
-          { readAddedLines: () => [{ filePath, line: `ALTER TABLE ${table} DROP COLUMN gone;` }], ...source },
-        );
-        const expected = context && rebuildable.get(context).has(table) ? "pitr" : "precreated-fork";
-        modes[record.mode] += 1;
-        if (record.mode !== expected) unexpected.push(`${filePath}: ${table} is ${record.mode}`);
-      }
-    }
-    expect(unexpected).toEqual([]);
-    // Both answers occur, so neither the manifests nor the statements went unread.
-    expect(modes.pitr).toBeGreaterThan(20);
-    expect(modes["precreated-fork"]).toBeGreaterThan(200);
-    expect(rebuildable.get("catalog").size).toBeGreaterThan(0);
+
+  it.each([
+    [
+      "infrastructure/event-core-postgres/event-store.ts",
+      "await db.query(`DELETE FROM event_store_events WHERE stream_id = $1`, [id]);",
+    ],
+    [
+      "infrastructure/event-core-postgres/native-event-store/src/store.rs",
+      'const FIX: &str = "update only public.event_store_events set payload = $2";',
+    ],
+    [
+      "bounded-contexts/catalog/features/source-observations/api/promotion/reset.ts",
+      'await deleteRows(client, "DELETE FROM event_store_streams WHERE stream_id LIKE $1");',
+    ],
+    ["infrastructure/event-core-postgres/schema.ts", "ALTER TABLE event_store_events ALTER COLUMN payload TYPE jsonb;"],
+  ])("requires a fork when %s deletes or rewrites events: %s", (filePath, line) => {
+    expect(classify({ [filePath]: [line] }).record).toMatchObject(fork);
   });
 });
 
@@ -724,7 +567,7 @@ describe("production-recovery-mode and test helpers kept beside the code", () =>
   ])("requires a fork for a test helper when %s", (_case, tree) => {
     expect(classify(added, { tree }).record).toMatchObject({
       mode: "precreated-fork",
-      matchedRules: [{ filePath: helper, ruleId: "stored-data-statement", tables: null }],
+      matchedRules: [{ filePath: helper, ruleId: "stored-data-statement" }],
       testSupportFiles: [],
     });
   });
