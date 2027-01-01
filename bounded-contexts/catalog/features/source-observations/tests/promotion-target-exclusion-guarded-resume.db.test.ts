@@ -517,11 +517,16 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       await record(id, undefined, { ...revised("second"), sourceImageUrls });
       vi.mocked(fetch).mockClear();
 
-      // Nothing finishes it, as for any record that changed at this point, and nothing is written.
-      for (let attempt = 0; attempt < 2; attempt++)
-        await expect(promoteCard()).rejects.toThrow("promotion-target-partial-command-or-unrelated-suffix");
-      expect(await itemHistory(targetId)).toEqual(written);
-      expect(await status()).toEqual([{ status: "observed" }]);
+      // The Item is there, so what its record says now refreshes it. That takes the refused address away.
+      await promoteCard();
+      const since = (await itemHistory(targetId)).slice(written.length);
+      expect(since.filter(isPicture).map(({ payload }) => payload)).toEqual([
+        { imageUrls: [] },
+        { productAssetSets: [] },
+      ]);
+      expect(await item()).toMatchObject({ imageUrls: [], productAssetSets: [] });
+      expect(JSON.stringify((await item()).fieldValues)).toContain("second");
+      expect(await status()).toEqual([{ status: "promoted" }]);
       expect(fetch).not.toHaveBeenCalled();
     });
 

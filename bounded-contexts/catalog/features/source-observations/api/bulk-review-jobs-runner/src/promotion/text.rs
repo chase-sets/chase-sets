@@ -104,7 +104,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-discovery.ts",
-            0x9304_6c29_6867_ca39
+            0x5644_c54f_1f46_26c1
         ),
         whole!(
             "promotion/",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xcc6b_6990_03c1_e861,
+            0x86f7_025f_644e_f5bb,
         ),
         (
             READINESS,
@@ -229,7 +229,19 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"PromoteSourceObservation\":",
             "    case \"RejectSourceObservation\":",
-            0x485e_1da7_587c_0ce3,
+            0xd223_dfe7_c585_7aa1,
+        ),
+        (
+            DOMAIN,
+            "function requirePromotable(",
+            "function requireReviewable(",
+            0xc7b4_ef3b_ea4f_fccd,
+        ),
+        (
+            REVIEWS,
+            "function revisionOf(",
+            "function failedObservationReview(",
+            0x154e_6ba9_fa2f_07cd,
         ),
         (
             ALIASES,

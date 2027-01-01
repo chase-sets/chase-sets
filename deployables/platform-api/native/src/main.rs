@@ -2,7 +2,7 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{CONTEXTS, config::Config, started};
+use chase_sets_platform_api::{CONTEXTS, config::Config, schema_look, started};
 use std::{env, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
@@ -36,6 +36,23 @@ fn raise_open_files() {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let arguments: Vec<_> = env::args().skip(1).collect();
+    if let Some((schema_look::COMMAND, arguments)) = arguments
+        .split_first()
+        .map(|(command, arguments)| (command.as_str(), arguments))
+    {
+        let is_fine = schema_look::run(
+            arguments,
+            |name| env::var(name).ok(),
+            |line| println!("{line}"),
+        )
+        .await;
+        return if is_fine {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     // A name of its own: the TypeScript API behind it in the same pod reports as "platform-api".
     let telemetry =
         chase_sets_observability::init("platform-api-native", env!("CARGO_PKG_VERSION"));
