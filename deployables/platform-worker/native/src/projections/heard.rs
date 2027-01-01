@@ -123,6 +123,8 @@ pub struct Heard {
     misfits: Vec<String>,
     unread: BTreeSet<String>,
     health: BTreeMap<String, Health>,
+    /// The groups that have their turn.
+    turning: BTreeSet<String>,
 }
 
 impl Heard {
@@ -137,6 +139,10 @@ impl Heard {
                 .cloned()
                 .collect(),
         })
+    }
+
+    pub fn turning(&self) -> &BTreeSet<String> {
+        &self.turning
     }
 
     /// `nativeProjectionRecovery` of the status page.
@@ -197,7 +203,16 @@ impl Heard {
                     true => before.then_some(Said::RefusedNoMore),
                 }
             }
-            "turn" | "status" | "completed" => None,
+            "turn" => {
+                let group = of("group")?;
+                if event.get("over")?.as_bool()? {
+                    self.turning.remove(&group);
+                } else {
+                    self.turning.insert(group);
+                }
+                None
+            }
+            "status" | "completed" => None,
             "failed" => {
                 let group = of("group")?;
                 let health = self.health_of(&group, now());

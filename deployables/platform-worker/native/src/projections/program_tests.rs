@@ -137,6 +137,7 @@ fn it_shows_itself_as_the_typescript_worker_does() {
     assert_eq!(status["runtime"], "native");
     assert_eq!(status["nativeProjectionGroups"]["hold"]["mode"], "native");
     assert_eq!(status["nativeJobs"]["retention-sweeps"]["mode"], "native");
+    assert_eq!(status["nativeScheduler"]["turning"], json!([]));
     assert_eq!(status["nativeProjectionRecovery"]["status"], "healthy");
     let beat = program.heartbeat();
     assert_eq!(beat["runtimeProfile"], status["runtimeProfile"]);

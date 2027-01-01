@@ -146,6 +146,18 @@ fn only_a_pass_that_is_slow_or_failed_is_said() {
 }
 
 #[test]
+fn a_group_has_its_turn_until_that_is_over() {
+    let turn = |group: &str, over: bool| json!({ "event": "turn", "group": group, "over": over });
+    let (heard, said) = heard(&[
+        turn("cart", false),
+        turn("search", false),
+        turn("cart", true),
+    ]);
+    assert!(said.is_empty());
+    assert!(heard.turning().iter().eq(["search"]));
+}
+
+#[test]
 fn a_line_nobody_knows_is_none() {
     let now = String::new;
     for line in [
@@ -154,6 +166,7 @@ fn a_line_nobody_knows_is_none() {
         "{}",
         r#"{"event":"other"}"#,
         r#"{"event":"failed","group":"cart"}"#,
+        r#"{"event":"turn","group":"cart"}"#,
     ] {
         assert!(Heard::default().group(line, now).is_none(), "{line}");
         assert!(job(line, |_| None).is_none(), "{line}");

@@ -14,9 +14,7 @@ use crate::{
     passes::Passes,
     relay::{Relay, Source, Sources},
     schedule::Scheduler,
-    telemetry,
-    turns::Turns,
-    wait_stop,
+    telemetry, wait_stop,
     worker::{Start, Worker},
 };
 use chase_sets_platform_runtime::WorkerLeaseRow;
@@ -192,11 +190,7 @@ impl Program {
         stop: &watch::Sender<bool>,
     ) -> Result<(), ()> {
         let pace = self.settings.pace;
-        let turns = match self.settings.turns {
-            Turns::One => "one",
-            Turns::Small => "small",
-            Turns::Any => "any",
-        };
+        let turns = word(self.settings.turns);
         let names = scheduler.names();
         let lines = known::schedule(&names, whole(pace.poll), turns);
         let lines = lines.map_err(telemetry::refused_group)?;
@@ -262,7 +256,7 @@ impl Program {
             }
         };
         let members = groups.iter().flat_map(|(_, of)| &of.group.members);
-        let turns = Turns::new(members.collect(), telemetry::event_to_turn);
+        let turns = crate::turns::Turns::new(members.collect(), telemetry::event_to_turn);
         let hear_groups = |line: &str| {
             turns.hear(line, since_epoch());
             self.hear_group(line);
@@ -468,6 +462,16 @@ impl chase_sets_worker_front::Worker for Program {
             ),
             ("nativeJobs".into(), native(&self.settings.jobs)),
             (
+                "nativeScheduler".into(),
+                json!({
+                    "mode": "native",
+                    "turns": word(self.settings.turns),
+                    "turning": self.heard.borrow().turning(),
+                    "jobs": true,
+                    "wakes": "told",
+                }),
+            ),
+            (
                 "nativeProjectionRecovery".into(),
                 self.heard.borrow().health(),
             ),
@@ -483,6 +487,14 @@ impl chase_sets_worker_front::Worker for Program {
             ("runtime".into(), "native".into()),
             ("consumedEventTypes".into(), known::consumed().clone()),
         ])
+    }
+}
+
+fn word(turns: Turns) -> &'static str {
+    match turns {
+        Turns::One => "one",
+        Turns::Small => "small",
+        Turns::Any => "any",
     }
 }
 
