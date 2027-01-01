@@ -123,19 +123,19 @@ const stored: readonly Row[] = [
   ),
   // A paid set is imported by one batch at a time, whoever asked for it.
   batch("p_holder", 20, "running", { event_context: others[0][1] }),
-  batch("p_beside", 50, "failed"),
-  batch("p_other_unit", 51, "failed"),
+  batch("p_beside", 50, "cancelled", { completed_at: after(60) }),
+  batch("p_other_unit", 51, "cancelled", { completed_at: after(60) }),
   batch("p_unselected", 52, "failed"),
   // These have ended, and an import of theirs has not.
   batch("p_ended", 21, "cancelled", { completed_at: after(22) }),
-  batch("p_after_ended", 53, "failed"),
+  batch("p_after_ended", 53, "cancelled", { completed_at: after(60) }),
   batch("p_old", 22, "cancelled", { completed_at: after(23) }),
-  batch("p_after_old", 54, "failed"),
+  batch("p_after_old", 54, "cancelled", { completed_at: after(60) }),
   batch("p_linked", 23, "cancelled", { completed_at: after(24) }),
-  batch("p_later", 24, "failed"),
+  batch("p_later", 24, "cancelled", { completed_at: after(60) }),
   // An import that its set was not linked to yet.
   batch("p_stopped", 25, "running"),
-  batch("p_after_stopped", 55, "failed"),
+  batch("p_after_stopped", 55, "cancelled", { completed_at: after(60) }),
   batch("p_stopped_one", 26, "running"),
 ];
 const sets: readonly Row[] = [
@@ -160,18 +160,18 @@ const sets: readonly Row[] = [
   set("one", 1, "queued"),
   ...others.map(([whose]) => set(`of_${whose}`, 1, "queued")),
   paid("p_holder", 50, "completed"),
-  paid("p_beside", 50, "failed"),
+  paid("p_beside", 50, "cancelled"),
   paid("p_beside", 51, "failed"),
-  paid("p_other_unit", 50, "failed", {}, { unitKey: "scrydex-sealed" }),
+  paid("p_other_unit", 50, "cancelled", {}, { unitKey: "scrydex-sealed" }),
   paid("p_unselected", 50, "failed", {}, { selected: false }),
   paid("p_ended", 52, "cancelled"),
-  paid("p_after_ended", 52, "failed"),
+  paid("p_after_ended", 52, "cancelled"),
   paid("p_old", 53, "cancelled"),
-  paid("p_after_old", 53, "failed"),
+  paid("p_after_old", 53, "cancelled"),
   paid("p_linked", 54, "cancelled", { sync_run_id: named("b_linked") }),
-  paid("p_later", 54, "failed"),
+  paid("p_later", 54, "cancelled"),
   paid("p_stopped", 55, "running", claimed),
-  paid("p_after_stopped", 55, "failed"),
+  paid("p_after_stopped", 55, "cancelled"),
   paid("p_stopped_one", 56, "running", claimed),
 ];
 
@@ -190,7 +190,8 @@ const changed: readonly (readonly [name: string, ...steps: Step[]])[] = [
   ["of_account", [cancel, 404], [resume, 404], [again(1), 404]],
   ["of_tenant", [cancel, 200], [resume, 200], [again(1), 200]],
   ["nothing", [cancel, 404], [resume, 404], [again(1), 404]],
-  // The set that the other batch holds keeps the whole batch back, and the other set can go on by itself.
+  // The set that the other batch holds keeps the whole batch back, and the other set can go on by itself. A
+  // batch that goes on is not resumed again.
   ["p_beside", [resume, 409], [again(50), 409], [again(51), 200], [again(50), 409], [resume, 200], [cancel, 200]],
   ["p_beside", [resume, 409, "back"]],
   ["p_other_unit", [resume, 200]],

@@ -160,7 +160,9 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
   await both(`UPDATE ${batches} SET status = 'cancelled'`);
   await confirm("two sets whose batch was cancelled", magic);
   await gone();
+  // Only the native host is asked by many, so its batch goes before both are asked again.
   await byMany("two sets, by many at once", magic);
+  await gone();
   await confirm("another plan", { ...magic, planFingerprint: "0".repeat(64) }, { status: 409 });
   await confirm("other limits than were looked at", { ...magic, budget: { maxScopesPerTurn: 3 } }, { status: 409 });
   await confirm("nothing", { ...(await looked("nothing", chosen())) }, { status: 409 });
