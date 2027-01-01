@@ -71,6 +71,7 @@ describeDb("consent list scope: the route against real PostgreSQL", () => {
     const services = {
       commandHandler: vi.fn(),
       recordTermsConsent: vi.fn(),
+      recordAgreement: vi.fn(),
       getConsentState: vi.fn(async () => null),
       getConsent: vi.fn(async () => null),
       listConsents: (params) => listConsents(pools.identity, params),

@@ -25,6 +25,10 @@ const permitted = {
     reason: "an owner change withdraws the signed-in user's Consent",
   },
   [route]: { uses: ["authorizeConsentForActor(context)"], reason: "the signed-in user withdraws a Consent" },
+  [`${consents}/api/agreements-route.ts`]: {
+    uses: ["authorizeConsentForActor(context)"],
+    reason: "the signed-in person agrees for themselves or an account they may manage",
+  },
   [`${consents}/api/terms-route.ts`]: {
     uses: ["authorizeConsentForActor(context)"],
     reason: "the signed-in user accepts the Terms of Service",

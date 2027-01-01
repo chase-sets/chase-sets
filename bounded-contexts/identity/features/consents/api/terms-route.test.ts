@@ -259,7 +259,10 @@ describe("terms of service consent route", () => {
     const conflict = createEventStoreError("concurrency_conflict", "authority moved");
     deps.commandHandler.mockRejectedValueOnce(conflict);
     if (exhaust) deps.commandHandler.mockRejectedValueOnce(conflict);
-    const response = await buildApp(deps).request("/consents/terms-of-service/accept", { method: "POST" });
+    const response = await buildApp(deps).request("/consents/terms-of-service/accept", {
+      method: "POST",
+      body: JSON.stringify({ version: "v1", contentFingerprint: deps.publication.contentFingerprint }),
+    });
     expect(response.status).toBe(exhaust ? 409 : 201);
     if (exhaust) await expect(response.json()).resolves.toMatchObject({ error: { code: "conflict" } });
     expect(deps.commandHandler).toHaveBeenCalledTimes(2);
@@ -270,6 +273,29 @@ describe("terms of service consent route", () => {
       expect(input).not.toHaveProperty("guards");
       expect(input).not.toHaveProperty("policyVersion");
     }
+  });
+
+  it("never signs a different document from an older payment form or an agent", async () => {
+    const key = "identity.terms-of-service-active-version";
+    const deps = {
+      ...buildDeps([], recordingAuthorityReader({ [key]: () => activeSnapshot(key, "v1") })),
+      publication: {
+        ...identityConsentPolicyPublications["terms-of-service"],
+        consentActivatable: true,
+        version: "v1" as const,
+      },
+    };
+    const endpoint = "/consents/terms-of-service/accept";
+    expect((await buildApp(deps).request(endpoint, { method: "POST" })).status).toBe(409);
+    expect(
+      (
+        await buildApp(deps, { ...actor, agentGrant: {} as NonNullable<ResolvedActor["agentGrant"]> }).request(
+          endpoint,
+          { method: "POST" },
+        )
+      ).status,
+    ).toBe(403);
+    expect(deps.commandHandler).not.toHaveBeenCalled();
   });
 
   it("returns 200 without recording an already-current active acceptance", async () => {

@@ -1087,6 +1087,20 @@
       }
     },
     {
+      "id": "identity.agreements-api-command-snapshot",
+      "owner": "identity",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/identity/features/consents/api/agreements-route.ts:POST /accept"],
+      "visibleDestination": {
+        "description": "The agreement response confirms acceptance directly from the guarded command or an already current record."
+      },
+      "proof": {
+        "authoritativeResponse": "agreementRoutes confirms the displayed version and fingerprint and returns accepted after the guarded append.",
+        "tests": ["bounded-contexts/identity/features/consents/api/agreements-route.test.ts"]
+      }
+    },
+    {
       "id": "identity.terms-of-service-api-command-snapshot",
       "owner": "identity",
       "risk": "critical",
@@ -1098,7 +1112,7 @@
       "proof": {
         "authoritativeResponse": "termsOfServiceConsentRoutes POST /accept records RecordConsent then returns resolveTermsAcceptanceStatus recomputed against the same read model.",
         "tests": [
-          "bounded-contexts/identity/features/consents/api/terms-route.test.ts proves accept returns the server-resolved active version, ignores a client-supplied version, and is idempotent when already current."
+          "bounded-contexts/identity/features/consents/api/terms-route.test.ts proves accept requires the displayed version to match the active publication and is idempotent when already current."
         ]
       }
     },
