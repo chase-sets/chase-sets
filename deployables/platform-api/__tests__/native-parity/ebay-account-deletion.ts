@@ -80,6 +80,8 @@ export async function kept({ compare }: Bench) {
     await compare.same(`the next attempt ${name}`, 200, sent(later));
   }
   const marked = { data: { userId: "\ufeffparity-marked" } };
+  await compare.same("a user with a byte order mark", 200, sent(notice("marked", marked)));
+  // What one runtime kept, the other opens.
   const first = sent(notice("kept by the other host"));
   await compare.same("a notice at the other host", 200, first, { door: "back" });
   await compare.same("the same here", 200, first);
@@ -468,6 +470,7 @@ export async function readAfter(bench: Bench) {
   await compare.same("a count with one behind", 503, after(count));
   await fresh.applied(bench, "channels", "channels", position, [["channel-fulfillment-observation-retry", 1]]);
   await compare.same("a count of all", 200, after(count));
+  await compare.same("a challenge after all", 200, challenge);
 }
 
 export async function stored({ compare, databases }: Bench) {
