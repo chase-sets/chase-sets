@@ -561,8 +561,8 @@ impl Seller<'_> {
         is_so.then_some(Some(data)).ok_or(None)
     }
 
-    /// What is read for a review, a preparation or a sale is left out where the host had no room for it. Nothing is
-    /// stored of that, so that the request can still be answered where there is room.
+    /// What is read for a review, a preparation or a sale is left out where the host had no room for it, or no
+    /// connection. Nothing is stored of that, so that another host or a later request can still do it whole.
     pub(crate) fn has_read_all(&self) -> Result<(), Failed> {
         match room::ran_short() {
             true => Err(Failed("there was no room to read a Sell List whole".into())),

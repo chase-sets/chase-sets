@@ -207,7 +207,8 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
     list is at that version. Another confirmation is 409 `checkout_sell_list_sale_open` then, at either host, until
     the list has changed. A request that has sold and listed nothing takes its own claim back where Marketplace
     refused the step before it wrote anything. After any other answer, or none, the claim stays, and the same
-    confirmation goes on with it.
+    confirmation goes on with it. From the claim on this host answers by itself, also where it has no room for a
+    step: that is 409 `checkout_handoff_interrupted`, and to confirm again goes on.
 25. An offer counts as sold only once Marketplace shows that this confirmation accepted it. Where it was accepted in
     another way the line is `conflict`, and where nobody can say it is `ambiguous`.
 
