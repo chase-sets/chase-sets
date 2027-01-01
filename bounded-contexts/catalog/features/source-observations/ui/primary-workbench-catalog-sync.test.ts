@@ -60,15 +60,41 @@ describe("Catalog sync workbench read model", () => {
     expect(catalogSyncScopeFromReadModel(sync)).not.toHaveProperty("productForm");
   });
 
-  it("keeps the product form of a set whose first unit is a card unit", () => {
-    const sync = setPage("pokemon", [
-      ["tcgdex:pokemon:single-card:source-observation-import", "TCGdex"],
-      ["tcgplayer:pokemon:sealed-product:source-observation-import", "TCGplayer"],
+  it.each([
+    [
+      "one-piece",
+      [
+        ["scrydex:one-piece:sealed-product:source-observation-import", "Scrydex One Piece Sealed Products"],
+        ["scrydex:one-piece:single-card:source-observation-import", "Scrydex One Piece Single Cards"],
+        ["tcgplayer:one-piece:single-card:source-observation-import", "TCGplayer One Piece Single Cards"],
+      ],
+    ],
+    [
+      "pokemon",
+      [
+        ["tcgdex:pokemon:single-card:source-observation-import", "TCGdex"],
+        ["tcgplayer:pokemon:sealed-product:source-observation-import", "TCGplayer Pokemon Sealed Products"],
+      ],
+    ],
+  ] as const)("names no product form for a %s set that imports cards and sealed products", (productDomain, units) => {
+    for (const listed of [units, [...units].reverse()]) {
+      const sync = setPage(productDomain, listed);
+
+      expect(sync.scope.productDomain).toBe(productDomain);
+      expect(catalogSyncScopeFromReadModel(sync)).not.toHaveProperty("productForm");
+    }
+  });
+
+  it("keeps the card form of a Yu-Gi-Oh! set, whose sealed products and sets are reference data", () => {
+    const sync = setPage("yugioh", [
+      ["tcgplayer:yugioh:single-card:source-observation-import", "TCGplayer Yu-Gi-Oh Single Cards"],
+      ["ygojson:yugioh:sealed-product:reference-data", "YGOJSON Sealed Products"],
+      ["ygojson:yugioh:set:reference-data", "YGOJSON"],
+      ["ygoprodeck:yugioh:single-card:reference-data", "YGOPRODeck"],
     ]);
 
     expect(catalogSyncScopeFromReadModel(sync)?.productForm).toBe("single-card");
   });
-
   describe("a unit that spends credits", () => {
     const scrydex = "scrydex:one-piece:single-card:source-observation-import";
     const tcgdex = "tcgdex:one-piece:single-card:source-observation-import";

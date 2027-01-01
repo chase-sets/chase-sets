@@ -274,7 +274,7 @@ impl Till<'_> {
         let allowance = Allowance::of(self.settlement, account, created, own, bounds).await?;
         rule(cents <= allowance.bounds.most, availability::TOO_MUCH)?;
         let (policy, _) = fees::in_force(self.terms).await?;
-        let quote = fees::quote(&policy, method.name(), cents)?;
+        let quote = fees::quote(&policy, method.name(), cents, 0)?;
         let quoted = |outcome: &str| json!({ "fundingId": id, "outcome": outcome, "quote": quote });
         let Some(fingerprint) = &asked.fingerprint else {
             let mut db = self.payments.session().await?;

@@ -490,6 +490,11 @@ export async function made(
     ...tcgdex("en/me/mep/" + name, given),
     sourcePayload: { id: "mep-" + number, localId: number, ...(image && { image }) },
   });
+  /** A card that TCGdex has no picture of, whose address is that of the file at pokemon-tcg-data. */
+  const filed = (name: string, number: string, given: Answer) => ({
+    imageBaseUrl: answer("images.pokemontcg.io", `synthetic/${name}.png`, given),
+    sourcePayload: { id: "smp-" + number, localId: number },
+  });
   const joined = "catalog.catalog-item.category-assigned";
   /**
    * An open repricing request of another context holds the category an Item was priced by. An Item that joins it
@@ -605,6 +610,7 @@ export async function made(
     answer,
     tcgdex,
     promo,
+    filed,
     withdraw,
     replace,
     restore,

@@ -525,7 +525,7 @@ impl Routes {
     ) -> Result<Answer, Failed> {
         match rule.path {
             PROVIDERS => return Ok(self.providers.told()),
-            CONSENT => return self.registering.consent(),
+            CONSENT => return self.registering.consent(&self.identity).await,
             CURRENT => return current::anybody(&self.actors, &call.headers).await,
             CURRENT_STAFF => {
                 let told = current::staff(&self.actors, &call.headers).await;

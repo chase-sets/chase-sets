@@ -740,7 +740,7 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   },
   {
     ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
-    token: "Resolves whether a subject (user and/or account) has accepted",
+    token: "Resolves whether the paying person under this account has accepted",
     after: 1,
   },
   {

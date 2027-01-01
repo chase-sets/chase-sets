@@ -198,7 +198,8 @@ export async function consents({ compare, at }: Bench) {
     compare.note(title, same([told.total, told.count], [total, count]) ? null : `are ${told.total}, ${told.count}`);
     if (query !== "") continue;
     const current = told.items.filter(({ is_current }) => is_current === true).length;
-    compare.note("current consents", current === 4 ? null : `are ${current}`);
+    // The one from before there were accounts counts for nobody any more.
+    compare.note("current consents", current === 3 ? null : `are ${current}`);
   }
   for (const caller of ["manager", "viewer", "stranger", "agent of payouts only", "checkout guest"] as const)
     await compare.same(`consents of the ${caller}`, 200, at(agreed, caller));

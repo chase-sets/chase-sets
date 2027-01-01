@@ -79,26 +79,26 @@ describe("Consent glossary contract", () => {
   const authority = glossaryEntry(source, "Consent Activation Authority");
   const bundle = glossaryEntry(source, "Consent Bundle");
 
-  it("states Terms of Service acceptance and atomic registration as the shipped guard-bound writes", () => {
+  it("states agreement acceptance and atomic registration as the shipped guard-bound writes", () => {
     expect(authority).toContain(
-      "Terms of Service acceptance and atomic registration are the write call sites that commit against a guard",
+      "Agreement acceptance (`recordConsentAgreement`) and atomic registration (`appendPersonalIdentityRegistration`) are the write call sites that commit against a guard",
     );
     expect(bundle).toContain("Consent recording is bound to a resolved bundle");
     expect(authority).not.toMatch(/write call sites that commit against a guard are owned elsewhere/);
     expect(bundle).not.toMatch(/is owned by a separate slice and is not part of this capability/);
   });
 
-  it("keeps the race-elimination sweep and the registration affirmation surface unshipped", () => {
+  it("distinguishes the shipped registration form from the unshipped race-elimination sweep", () => {
     expect(authority).toContain(
       "The elimination sweep for consent-activation races is owned elsewhere and does not exist yet.",
     );
-    expect(bundle).toContain(
-      "The registration surface does not yet render an affirmation of a non-empty requirement set",
-    );
+    expect(bundle).toContain("The registration page shows the ordered requirements");
+    expect(bundle).toContain("Registration records the person's agreement to those versions atomically");
+    expect(bundle).toContain("Before activation the published texts yield no requirements");
   });
 
   it("names exactly the write call sites whose append carries an activation guard", () => {
-    expect(guardedAppendOwners("features/consents/api/runtime.ts")).toEqual(["recordTermsConsent"]);
+    expect(guardedAppendOwners("features/consents/api/runtime.ts")).toEqual(["recordConsentAgreement"]);
     expect(guardedAppendOwners("api.ts")).toEqual(["appendPersonalIdentityRegistration"]);
   });
 });

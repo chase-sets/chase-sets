@@ -12,7 +12,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/consents?<place>` | the page, read after the withdrawal whose receipt it carries |
-//! | `POST /account/consents` | withdraw a consent (`intent=withdraw`) |
+//! | `POST /account/consents` | agree to a displayed policy or withdraw a consent |
 use crate::recovery::attempt_text;
 use corten::{
     http::{HeaderMap, StatusCode},
@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use crate::{
     addresses::Said,
-    api::{AccountAction, AccountAnswer, Addresses as _, ApiError, Consent, ConsentCalls as _, UNRECORDED},
+    api::{AccountAction, AccountAnswer, Addresses as _, Agreement, ApiError, Consent, ConsentCalls as _, UNRECORDED},
     app::{Shared, read_failed, sign_in, url},
     auth::{ConsentHolder, Viewer},
     clock::Clock,
@@ -40,8 +40,24 @@ use crate::{
 pub struct Place {
     pub after_write: Option<String>,
     pub saved: Option<String>,
+    pub agreed: Option<String>,
     pub check: Option<String>,
     pub target: Option<String>,
+    pub back: Option<String>,
+}
+
+/// A destination is an action and its ids, never a URL supplied to a redirect.
+pub fn review(back: &str) -> String {
+    url::Consents { place: Place { back: Some(back.to_owned()), ..Place::default() } }.href()
+}
+
+/// A withheld balance and a missing payout setup can predate policy activation.
+/// Neither alone means there is anything a person can agree to.
+pub async fn needs_review(caller: &crate::api::Caller<'_>, key: &str) -> bool {
+    match tokio::time::timeout(std::time::Duration::from_secs(2), caller.agreements()).await {
+        Ok(Ok(items)) => items.iter().any(|item| item.policy_key == key && !item.accepted),
+        _ => false,
+    }
 }
 
 /// Withdraw's fields: the write (`intent`, marketplace's), the attempt it was drawn with, and the
@@ -52,6 +68,12 @@ pub struct ConsentInput {
     pub intent: String,
     pub attempt: Option<SubmitKey>,
     pub consent_id: String,
+    pub policy_key: String,
+    pub version: String,
+    pub fingerprint: String,
+    pub revision: String,
+    pub agree: String,
+    pub back: Option<String>,
 }
 
 /// The page: the user's consents (as they were while the history catches up with a withdrawal),
@@ -59,6 +81,10 @@ pub struct ConsentInput {
 #[derive(Serialize, ToJson)]
 pub struct ConsentsScreen {
     pub consents: Vec<Consent>,
+    pub agreements: Vec<Agreement>,
+    pub review_unavailable: bool,
+    pub agreed: bool,
+    pub back: Option<String>,
     pub pending: bool,
     pub said: Said,
     #[serde(skip)]
@@ -81,7 +107,7 @@ pub(crate) async fn page(
         None if place.saved.is_some() => Said::Saved,
         None => Said::Editing,
     };
-    render(&req, &viewer, &config, &headers, place.after_write.as_deref(), said, None, StatusCode::OK).await
+    render(&req, &viewer, &config, &headers, &place, said, None, StatusCode::OK).await
 }
 
 /// What the API says came of the withdrawal `attempt` of `target`, for the page.
@@ -109,13 +135,13 @@ async fn render(
     viewer: &Viewer,
     config: &Shared,
     headers: &HeaderMap,
-    after_write: Option<&str>,
+    place: &Place,
     said: Said,
     refused: Option<&'static str>,
     status: StatusCode,
 ) -> HtmlResult {
     let clock = Clock::of(req);
-    let receipt = Receipt::from_param(after_write);
+    let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let (user, account) = (viewer.actor.user_id.as_str(), viewer.actor.account_id.as_str());
     let (consents, pending) = match caller.consents(user, account).await {
@@ -130,7 +156,21 @@ async fn render(
         }
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let screen = ConsentsScreen { consents, pending, said, refused };
+    let (agreements, pending, review_unavailable) = if pending {
+        (Vec::new(), true, false)
+    } else {
+        match caller.agreements().await {
+            Ok(agreements) => (agreements, false, false),
+            Err(error) if receipt.is_some() && error.catching_up() => (Vec::new(), true, false),
+            Err(error) => {
+                tracing::warn!("agreements for review could not be read: {error}");
+                (Vec::new(), false, true)
+            }
+        }
+    };
+    let agreed = agreements.iter().any(|item| item.accepted && place.agreed.as_deref() == Some(item.policy_key.as_str()));
+    let screen =
+        ConsentsScreen { consents, agreements, agreed, review_unavailable, back: place.back.clone(), pending, said, refused };
     let (t, p): (ConsentsMsg, Pilot) = (req.t(), req.t());
     let head = html! {
         if pending {
@@ -144,7 +184,7 @@ async fn render(
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }
 
-/// Withdraw.
+/// Accept exactly the version drawn, or withdraw a previous agreement.
 pub(crate) async fn write(
     req: Req,
     Caller(ConsentHolder(viewer)): Caller<ConsentHolder>,
@@ -154,9 +194,79 @@ pub(crate) async fn write(
 ) -> HtmlResult {
     let (t, p): (ConsentsMsg, Pilot) = (req.t(), req.t());
     let (req, viewer, config, headers) = (&req, &viewer, &config, &headers);
+    let here = Place { back: input.back.clone(), ..Place::default() };
     let refuse = |message: &'static str| {
-        render(req, viewer, config, headers, None, Said::NotSaved, Some(message), StatusCode::UNPROCESSABLE_ENTITY)
+        render(req, viewer, config, headers, &here, Said::NotSaved, Some(message), StatusCode::UNPROCESSABLE_ENTITY)
     };
+    if input.intent == "agree" {
+        if input.agree != "yes" {
+            return refuse(p.account_pages_agreements_check()).await;
+        }
+        let caller = config.platform.caller(headers, config.proto, None);
+        let receipt = match caller.agree(&input).await {
+            Ok(receipt) => receipt,
+            Err(error) if error.code() == Some("agreement_changed") => {
+                return render(
+                    req,
+                    viewer,
+                    config,
+                    headers,
+                    &here,
+                    Said::NotSaved,
+                    Some(p.account_pages_agreements_changed()),
+                    StatusCode::CONFLICT,
+                )
+                .await;
+            }
+            Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(req),
+            Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => {
+                return refuse(match error.code() {
+                    Some("agreement_guest") => p.account_pages_agreements_guest(),
+                    Some("agreement_agent") => p.account_pages_agreements_agent(),
+                    _ if matches!(input.policy_key.as_str(), "seller-agreement" | "payments-terms") => {
+                        p.account_pages_agreements_owner()
+                    }
+                    _ => p.account_pages_agreements_person(),
+                })
+                .await;
+            }
+            Err(_) => return refuse(p.account_pages_agreements_unconfirmed()).await,
+        };
+        let after_write = receipt.map(|r| r.param());
+        let back = input.back.as_deref().unwrap_or_default();
+        let valid = |id: &str, prefix: &str| {
+            id.starts_with(prefix)
+                && id.len() > prefix.len()
+                && id.len() <= 128
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        };
+        match (input.policy_key.as_str(), back) {
+            ("payments-terms", back) => {
+                if let Some(mut place) = crate::add_funds::Place::after_agreement(back) {
+                    place.after_write = after_write;
+                    return req.redirect(&url::AddFunds { place });
+                }
+            }
+            ("seller-agreement", "sell-list") => {
+                return req.redirect(&url::SellList { place: crate::sell_list::Place { after_write, ..Default::default() } });
+            }
+            ("seller-agreement", "desk") => {
+                return req.redirect(&url::DeskOffers { place: crate::sell_list::Place { after_write, ..Default::default() } });
+            }
+            ("terms-of-service", back) => {
+                if let Some(ids) = back.strip_prefix("payment:").filter(|v| v.split(',').all(|id| valid(id, "ord_"))) {
+                    let place = crate::payment_start::StartPlace { order_ids: Some(ids.to_owned()), after_write };
+                    return req.redirect(&url::BuyerPaymentNew { place });
+                }
+                if let Some(id) = back.strip_prefix("checkout:").filter(|id| valid(id, "chk_")) {
+                    return req
+                        .redirect(&url::BuyCheckout { id, place: crate::checkout::Place { after_write, ..Default::default() } });
+                }
+            }
+            _ => {}
+        }
+        return req.redirect(&url::Consents { place: Place { after_write, agreed: Some(input.policy_key), ..here } });
+    }
     if input.intent != "withdraw" {
         return refuse(t.route_unknown_action()).await;
     }
@@ -197,7 +307,7 @@ pub(crate) async fn write(
         AccountAnswer::NotRecorded { code, .. } if code == "validation-failed" => refuse(t.action_validation()).await,
         AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED => refuse(t.manage_state_not_found()).await,
         AccountAnswer::NotRecorded { .. } => refuse(t.manage_state_failed_safe()).await,
-        AccountAnswer::Conflict => render(req, viewer, config, headers, None, Said::Conflict, None, StatusCode::CONFLICT).await,
+        AccountAnswer::Conflict => render(req, viewer, config, headers, &here, Said::Conflict, None, StatusCode::CONFLICT).await,
         AccountAnswer::Indeterminate => unreachable!("asked about above"),
     }
 }
@@ -209,10 +319,10 @@ async fn failed(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     match error.status() {
         Some(StatusCode::UNAUTHORIZED) => sign_in(req),
         Some(StatusCode::FORBIDDEN) => {
-            render(req, viewer, config, headers, None, Said::Denied, None, StatusCode::FORBIDDEN).await
+            render(req, viewer, config, headers, &Place::default(), Said::Denied, None, StatusCode::FORBIDDEN).await
         }
         Some(status) if status.is_client_error() => {
-            render(req, viewer, config, headers, None, Said::NotSaved, None, StatusCode::UNPROCESSABLE_ENTITY).await
+            render(req, viewer, config, headers, &Place::default(), Said::NotSaved, None, StatusCode::UNPROCESSABLE_ENTITY).await
         }
         _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     }
