@@ -637,6 +637,13 @@ const deployed = () =>
     ]),
   );
 
+/**
+ * The same as they were recorded. A value that a deployment changes since then is one the cases need not follow, and
+ * the change's author need not write them anew; a variable that it adds still has to be known here.
+ */
+const recorded = ({ cases }) =>
+  Object.fromEntries(cases.filter(({ name }) => name.startsWith("deployed: ")).map(({ name, env }) => [name, env]));
+
 const NUMBER = /_(MS|COUNT|SIZE|ATTEMPTS|DAYS|RUNNERS|PER_RUN)$/;
 const FLAG = /_(ENABLED|REQUIRED|DRY_RUN)$/;
 
@@ -707,8 +714,8 @@ function flat({ config, decisions, env }) {
   );
 }
 
-/** What cases.json has to hold. */
-function buildCases() {
+/** What cases.json has to hold, with these environments as the deployed ones. */
+function buildCases(environments) {
   const asked = new Set();
   const defaults = flat(run(dev));
   const tell = ([name, env]) => {
@@ -720,7 +727,7 @@ function buildCases() {
     const changed = keys.filter((key) => !isDeepStrictEqual(told[key], defaults[key]));
     return { name, env, changes: Object.fromEntries(changed.map((key) => [key, told[key] ?? null])) };
   };
-  const cases = [...Object.entries(written), ...Object.entries(deployed())].map(tell);
+  const cases = [...Object.entries(written), ...Object.entries(environments)].map(tell);
   const read = () => [...asked].filter((name) => !(name in nodeOnly)).sort(byBytes);
   cases.push(...Object.entries(generated(read())).map(tell));
   return {
@@ -737,7 +744,7 @@ function buildCases() {
 }
 
 /** What no longer holds, in a sentence each. */
-function problems({ file, asked }) {
+function problems({ asked }) {
   const names = new Set(Object.values(deployedEntries()).flatMap((entries) => entries.map(({ name }) => name)));
   const isElsewhere = (name) => elsewhere.some((pattern) => pattern.test(name));
   const all = (names, why) => names.map((name) => `${name} ${why}`);
@@ -758,19 +765,22 @@ function problems({ file, asked }) {
       elsewhere.filter((pattern) => ![...names].some((name) => pattern.test(name))),
       "matches no variable of a deployed worker any more.",
     ),
-    ...file.cases
-      .filter(({ name, refusal }) => name.startsWith("deployed: ") && refusal !== undefined)
+    ...Object.entries(deployed())
+      .map(([name, env]) => ({ name, refusal: run(env).refusal }))
+      .filter(({ refusal }) => refusal !== undefined)
       .map(({ name, refusal }) => `${name}: ${refusal}`),
   ];
 }
 
-const built = buildCases();
+const isWriting = process.argv.includes("--write");
+const held = isWriting ? undefined : JSON.parse(readFileSync(casesPath, "utf8"));
+const built = buildCases(held ? recorded(held) : deployed());
 const text = `${JSON.stringify(built.file, null, 2)}\n`;
 const found = problems(built);
-if (process.argv.includes("--write")) {
+if (isWriting) {
   writeFileSync(casesPath, text);
   console.log(`${built.file.cases.length} cases, ${built.file.read.length} variables`);
-} else if (!isDeepStrictEqual(JSON.parse(readFileSync(casesPath, "utf8")), JSON.parse(text))) {
+} else if (!isDeepStrictEqual(held, JSON.parse(text))) {
   found.push("cases.json is out of date. Write it with --write, then run the tests of its crate.");
 }
 for (const problem of found) console.error(problem);
