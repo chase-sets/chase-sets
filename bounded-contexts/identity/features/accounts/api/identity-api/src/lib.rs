@@ -10,6 +10,7 @@ mod accounts;
 mod activation;
 mod address_checks;
 mod addresses;
+pub mod agents;
 mod api_key_changes;
 mod api_keys;
 mod attempts;
@@ -20,6 +21,7 @@ mod closing;
 mod cohort;
 mod commands;
 mod consents;
+mod contact_proof;
 mod display;
 mod fences;
 pub mod for_auth;
@@ -48,7 +50,9 @@ mod users;
 mod wallet;
 
 pub use display::primary_email;
-pub use history::{Membership, is_operator, membership, operates};
+pub use history::{
+    Membership, UNKNOWN as OPERATOR_UNKNOWN, denies_operator, is_operator, membership, operates,
+};
 pub use routes::CONTEXT;
 pub use switched_off::{SwitchedOff, switched_off};
 

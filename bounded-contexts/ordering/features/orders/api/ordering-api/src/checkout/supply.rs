@@ -4,7 +4,7 @@
 use super::{asked::Asked, holds::Hold};
 use crate::changes::{Fields, Stop};
 use chase_sets_api_mounts::{coerce, rows};
-use chase_sets_event_store::{Param, Session, Type, column, now};
+use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column, now};
 use chase_sets_ordering_offer_acceptance_runner::{
     address::{self, Missing},
     money::Cents,
@@ -192,8 +192,8 @@ pub struct Place {
     pub origin: Value,
 }
 
-/// What was found for an id, or what the database said of it.
-type Found<T> = Result<T, String>;
+/// What was found for an id, or why it could not be read. That stops only what needs it.
+type Found<T> = Result<T, Stop>;
 
 /// All that a checkout's lines can be bought from, as one moment had it.
 #[derive(Debug, Default)]
@@ -206,13 +206,15 @@ pub struct Supply {
 
 impl Supply {
     pub async fn load(
-        session: &mut Session,
+        db: &Pool,
+        mut session: Session,
         asked: &Asked,
         buyer: &str,
         own: &[Hold],
     ) -> Result<Self, Stop> {
         let own: Vec<&str> = own.iter().map(|hold| hold.id.as_str()).collect();
         let mut supply = Self::default();
+        let mut spare = Some(db);
         for line in &asked.lines {
             let read = Read {
                 asked,
@@ -222,7 +224,10 @@ impl Supply {
             match line.locked.as_deref() {
                 Some("") => {}
                 Some(id) if !supply.of_listing.contains_key(id) => {
-                    let found = supply.read(session, &read, OF_LISTING, id).await?;
+                    let found;
+                    (session, found) = supply
+                        .find(&mut spare, session, &read, OF_LISTING, id)
+                        .await?;
                     let found = found.map(|listings| listings.first().copied());
                     supply.of_listing.insert(id.to_owned(), found);
                 }
@@ -230,7 +235,10 @@ impl Supply {
                 None => {
                     let product = chase_sets_projection_runner::js::trim(&line.product);
                     if !supply.of_product.contains_key(product) {
-                        let found = supply.read(session, &read, OF_PRODUCT, product).await?;
+                        let found;
+                        (session, found) = supply
+                            .find(&mut spare, session, &read, OF_PRODUCT, product)
+                            .await?;
                         supply.of_product.insert(product.to_owned(), found);
                     }
                 }
@@ -239,18 +247,41 @@ impl Supply {
         Ok(supply)
     }
 
+    /// Reads once more over another connection when the first is lost, so that the lines after it are read
+    /// too. Without another, or when that one is lost as well, now or at a later id, there is no supply: it
+    /// is no fault of the id, and a request that may hold no more rows ends like that.
+    async fn find(
+        &mut self,
+        spare: &mut Option<&Pool>,
+        mut session: Session,
+        read: &Read<'_>,
+        sql: &str,
+        id: &str,
+    ) -> Result<(Session, Found<Vec<usize>>), Stop> {
+        let lost = Err(DbError::Lost.into());
+        let mut found = self.read(&mut session, read, sql, id).await;
+        if found == lost
+            && let Some(db) = spare.take()
+        {
+            // Its place comes free first. There may be no other.
+            drop(session);
+            session = db.session().await?;
+            found = self.read(&mut session, read, sql, id).await;
+        }
+        if found == lost {
+            return Err(DbError::Lost.into());
+        }
+        Ok((session, found))
+    }
+
     async fn read(
         &mut self,
         session: &mut Session,
         read: &Read<'_>,
         sql: &str,
         id: &str,
-    ) -> Result<Found<Vec<usize>>, Stop> {
-        let rows = match sold(session, sql, id, read.own).await {
-            Ok(rows) => rows,
-            Err(Stop::Refused(reason)) => return Ok(Err(reason)),
-            Err(stop) => return Err(stop),
-        };
+    ) -> Found<Vec<usize>> {
+        let rows = sold(session, sql, id, read.own).await?;
         let mut found = Vec::with_capacity(rows.len());
         for row in rows {
             let known = self
@@ -265,7 +296,7 @@ impl Supply {
                 }
             });
         }
-        Ok(Ok(found))
+        Ok(found)
     }
 
     fn add(&mut self, row: Row, used: Used) -> Result<usize, Stop> {
@@ -310,15 +341,14 @@ impl Supply {
 
     /// The listing with this id, while it can be bought.
     pub fn listing(&self, id: &str) -> Result<Option<usize>, Stop> {
-        let found = self.of_listing.get(id).cloned().unwrap_or(Ok(None));
-        found.map_err(Stop::Refused)
+        self.of_listing.get(id).cloned().unwrap_or(Ok(None))
     }
 
     /// The listings of a product that can be bought, the cheapest first.
     pub fn product(&self, id: &str) -> Result<&[usize], Stop> {
         match self.of_product.get(id) {
             Some(Ok(listings)) => Ok(listings),
-            Some(Err(reason)) => Err(Stop::Refused(reason.clone())),
+            Some(Err(stop)) => Err(stop.clone()),
             None => Ok(&[]),
         }
     }
@@ -526,6 +556,14 @@ pub mod tests {
                 .or_insert_with(|| Ok(Vec::new()));
             listed.as_mut().unwrap().push(at);
         }
+        supply
+    }
+
+    /// The same where one listing, or one product, could not be read.
+    pub fn unread(mut supply: Supply, listing: &str, product: &str) -> Supply {
+        let refused = || Stop::from(DbError::Refused("57014".into()));
+        supply.of_listing.insert(listing.into(), Err(refused()));
+        supply.of_product.insert(product.into(), Err(refused()));
         supply
     }
 

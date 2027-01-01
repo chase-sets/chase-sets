@@ -11,6 +11,8 @@ export type Ask = Readonly<{
   headers?: Readonly<Record<string, string>>;
   /** Text and bytes go as they are, anything else as JSON. */
   body?: unknown;
+  /** Sends the body without saying how long it is. */
+  isUnsaid?: boolean;
 }>;
 export type Answer = Readonly<{
   status: number;
@@ -46,7 +48,10 @@ export function send(port: number, ask: Ask): Promise<Answer> {
           host: publicHost,
           ...(body === undefined
             ? {}
-            : { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }),
+            : {
+                "content-type": "application/json",
+                ...(ask.isUnsaid ? {} : { "content-length": String(Buffer.byteLength(body)) }),
+              }),
           ...ask.headers,
         },
       },
@@ -71,7 +76,8 @@ export function send(port: number, ask: Ask): Promise<Answer> {
     request.on("error", (error) => {
       if (!answered) reject(error);
     });
-    request.end(body);
+    if (ask.isUnsaid) request.write(body);
+    request.end(ask.isUnsaid ? undefined : body);
   });
 }
 
@@ -90,7 +96,7 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
  * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
- * hour, and fifteen to use a link. A founder is one for
+ * hour, and fifteen to use a link. An agent may hand a buyer over for six hours. A founder is one for
  * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
@@ -101,6 +107,7 @@ const ahead = [
   30 * minute,
   hour,
   4 * hour,
+  6 * hour,
   12 * hour,
   day,
   2 * day,
@@ -329,7 +336,8 @@ export class Comparison {
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash or hashes an
    * answer must hold, where they are of something each side said on its own, such as a time. `told` is
    * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
-   * `counts` looks only at how many events the headers name, where the rows are compared after it.
+   * `counts` looks only at how many events the headers name, where the rows are compared after it. `within` so many
+   * seconds they may say to wait.
    */
   async same(
     name: string,
@@ -340,6 +348,7 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      within = later,
       place = (to) => to,
       counts = false,
     }: Readonly<{
@@ -347,6 +356,7 @@ export class Comparison {
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | readonly string[] | null;
       told?: (answer: Answer) => string;
+      within?: number;
       place?: (to: string) => string;
       counts?: boolean;
     }> = {},
@@ -381,7 +391,7 @@ export class Comparison {
       // It writes one policy on all it answers, where the TypeScript API has another for a picture.
       if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
-      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
+      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const [one, other] = [left, right].map((value) => {
           const text = headerText(header, header === "location" ? place(value) : value);
           return counts ? counted(header, text) : text;

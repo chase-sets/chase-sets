@@ -37,7 +37,6 @@ on:
           - full-game-preview
           - full-game-confirm
           - full-game-settle
-          - scope-sync-count-lifecycle
           - scrydex-cache-capture
           - scrydex-coordinate-preview
           - scrydex-force-refresh-bounded
@@ -48,17 +47,7 @@ on:
         default: ""
         type: string
       capture_dispatch_id:
-        description: Count lifecycle or bounded refresh. Canonical host dispatch bound to this run's authority/reserve.
-        required: false
-        default: ""
-        type: string
-      capture_scope_record_id:
-        description: Count lifecycle only. Existing admitted Romance Dawn OP01 English scope record.
-        required: false
-        default: ""
-        type: string
-      capture_authority:
-        description: Count lifecycle only. JSON host authority envelope bound to this reviewed dispatch.
+        description: Refresh only. Canonical host dispatch bound to this run's reserve.
         required: false
         default: ""
         type: string
@@ -134,7 +123,7 @@ jobs:
               core.setFailed('Confirmation and exact immutable expected_sha are required.');
             }
             if ((process.env.JOURNEY_SCOPE?.startsWith('full-game-') ||
-                ['scope-sync-count-lifecycle', 'scrydex-cache-capture', 'scrydex-coordinate-preview', 'scrydex-force-refresh-bounded'].includes(process.env.JOURNEY_SCOPE)) &&
+                ['scrydex-cache-capture', 'scrydex-coordinate-preview', 'scrydex-force-refresh-bounded'].includes(process.env.JOURNEY_SCOPE)) &&
                 process.env.ADMIN_WEB_URL !== 'https://admin.staging.chasesets.com') {
               core.setFailed('Whole-game and capture journeys require the exact staging origin.');
             }
@@ -167,7 +156,7 @@ jobs:
     name: Resolve Provider UAT Plan
     runs-on: ubuntu-latest
     needs: admit-reviewed-sha
-    if: needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope != 'scope-sync-count-lifecycle' && inputs.journey_scope != 'scrydex-cache-capture' && inputs.journey_scope != 'scrydex-coordinate-preview' && inputs.journey_scope != 'scrydex-force-refresh-bounded'
+    if: needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope != 'scrydex-cache-capture' && inputs.journey_scope != 'scrydex-coordinate-preview' && inputs.journey_scope != 'scrydex-force-refresh-bounded'
     outputs:
       journey_matrix: ${{ steps.plan.outputs.journey_matrix }}
     steps:
@@ -198,7 +187,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 61
     environment: staging
-    if: needs.admit-reviewed-sha.result == 'success' && needs.resolve-provider-uat-plan.result == 'success' && inputs.journey_scope != 'scope-sync-count-lifecycle' && inputs.journey_scope != 'scrydex-cache-capture' && inputs.journey_scope != 'scrydex-coordinate-preview' && inputs.journey_scope != 'scrydex-force-refresh-bounded'
+    if: needs.admit-reviewed-sha.result == 'success' && needs.resolve-provider-uat-plan.result == 'success' && inputs.journey_scope != 'scrydex-cache-capture' && inputs.journey_scope != 'scrydex-coordinate-preview' && inputs.journey_scope != 'scrydex-force-refresh-bounded'
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -291,63 +280,6 @@ jobs:
         with:
           name: catalog-whole-game-rehearsal-${{ matrix.journey_scope }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/catalog-whole-game-rehearsal/receipt.json
-          if-no-files-found: error
-          retention-days: 30
-
-  scope-sync-count-lifecycle:
-    name: Scope Sync Count Lifecycle
-    needs: admit-reviewed-sha
-    if: needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope == 'scope-sync-count-lifecycle'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: staging
-    permissions:
-      contents: read
-      actions: read
-    env:
-      ADMIN_WEB_URL: ${{ inputs.admin_web_url }}
-      EXPECTED_SHA: ${{ inputs.expected_sha }}
-      CATALOG_STAGING_PROVIDER_UAT_SCOPE: scope-sync-count-lifecycle
-      CATALOG_CAPTURE_DISPATCH_ID: ${{ inputs.capture_dispatch_id }}
-      CATALOG_CAPTURE_SCOPE_RECORD_ID: ${{ inputs.capture_scope_record_id }}
-      CATALOG_CAPTURE_AUTHORITY: ${{ inputs.capture_authority }}
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ inputs.expected_sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-pnpm-workspace
-        with:
-          install: true
-      - name: Install isolated Chromium
-        timeout-minutes: 11
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
-          PLAYWRIGHT_INSTALL_SITE: catalog-scope-sync-count-lifecycle
-        run: node scripts/playwright-chromium-install.mjs
-      - name: Capture count lifecycle without confirmation
-        id: capture
-        timeout-minutes: 4
-        env:
-          CATALOG_ADMIN_E2E_EMAIL: ${{ vars.CATALOG_ADMIN_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}
-          CATALOG_ADMIN_E2E_PASSWORD: ${{ secrets.CATALOG_ADMIN_E2E_PASSWORD || secrets.PLATFORM_ADMIN_PASSWORD || '' }}
-          GH_TOKEN: ${{ github.token }}
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
-        run: pnpm exec tsx scripts/catalog-staging-count-lifecycle.mjs capture
-      - name: Validate exact runner-scanned receipt
-        id: capture-receipt
-        if: ${{ always() && steps.capture.outcome != 'skipped' }}
-        env:
-          CATALOG_ADMIN_E2E_EMAIL: ${{ vars.CATALOG_ADMIN_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}
-          CATALOG_ADMIN_E2E_PASSWORD: ${{ secrets.CATALOG_ADMIN_E2E_PASSWORD || secrets.PLATFORM_ADMIN_PASSWORD || '' }}
-          GH_TOKEN: ${{ github.token }}
-        run: pnpm exec tsx scripts/catalog-staging-count-lifecycle.mjs validate
-      - name: Upload only the validated count lifecycle receipt
-        if: ${{ always() && steps.capture-receipt.outcome == 'success' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: catalog-count-lifecycle-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/catalog-count-lifecycle/receipt.json
           if-no-files-found: error
           retention-days: 30
 

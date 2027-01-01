@@ -3,6 +3,7 @@
 //! confirm it, what a buyer's payment came to, what became of a command, and what support finds under a
 //! reference. For the platform API's native host. README.md lists them and the database access they need.
 
+pub mod agents;
 mod attempts;
 mod cart;
 mod cart_attempt;
@@ -13,10 +14,16 @@ mod delivered_quote;
 #[cfg(test)]
 mod incumbent_tests;
 mod list_change;
+mod list_checkout;
 mod list_confirmation;
 mod list_lines;
+mod list_merge;
+mod list_plan;
+mod list_readiness;
 mod list_review;
+mod list_sale;
 mod list_screen;
+mod list_seller;
 mod offer_match;
 mod others;
 mod payments;

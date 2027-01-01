@@ -55,6 +55,13 @@ const TERMS: &str = include_str!(
 const PRIVACY: &str = include_str!(
     "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
 );
+const ACCOUNT_AGENTS: &str = include_str!("../../mcp.ts");
+const USER_AGENTS: &str = include_str!("../../../../users/api/mcp.ts");
+const KEY_AGENTS: &str = include_str!("../../../../api-keys/api/mcp.ts");
+const INVITATION_AGENTS: &str = include_str!("../../../../invitations/api/mcp.ts");
+const MEMBERSHIP_AGENTS: &str = include_str!("../../../../memberships/api/mcp.ts");
+const HUB_AGENTS: &str = include_str!("../../../../access-hub/api/mcp.ts");
+const MCP: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const HUB_ROUTES: &str = include_str!("../../../../access-hub/api/route.ts");
 const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
@@ -112,8 +119,10 @@ const EASYPOST: &str =
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
+const CONTACT_ID: &str = include_str!("../../../../users/api/contact-method-id.ts");
 const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
+const CONTACT_PROOF: &str = include_str!("../../../../users/api/contact-proof.ts");
 const SWITCHED_OFF: &str = include_str!("../../../../users/api/switched-off-methods.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
@@ -175,9 +184,134 @@ fn a_key_is_made_with_the_same_label() {
     assert_eq!(SIGNING.matches(&named).count(), 1);
 }
 
+/// What an agent is told, in the words it is told now.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    use crate::agents;
+    for (source, words) in [
+        (MCP, agents::SIGNED_OUT),
+        (ACCOUNT_AGENTS, agents::UNSUPPORTED),
+        (ACCOUNT_AGENTS, accounts::NOT_FOUND),
+        (KEY_AGENTS, api_keys::NOT_FOUND),
+        (INVITATION_AGENTS, invitations::NOT_FOUND),
+        (MEMBERSHIP_AGENTS, memberships::NOT_FOUND),
+        (HUB_AGENTS, accounts::NOT_FOUND),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ACCOUNT_AGENTS,
+            "function accountUriParts(",
+            "\nfunction requiredString(",
+            0xf327_f35f_c21e_f6e9,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "function optionalString(",
+            "\nfunction enumString<",
+            0x3f94_baff_6b16_8ec5,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "  const getAccount: McpToolHandler",
+            "\n  const updateAccountProfile: McpToolHandler",
+            0xd48b_c2e1_12ab_8720,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "  const readAccountResource: McpResourceHandler",
+            "",
+            0x34a4_e20f_620a_00bf,
+        ),
+        (
+            USER_AGENTS,
+            "function requireOperator(",
+            "\nfunction requirePlatformAdmin(",
+            0x984a_b9d6_0a1c_71fe,
+        ),
+        (
+            USER_AGENTS,
+            "function optionalString(",
+            "\nfunction enumString<",
+            0x0fc8_9a7a_4466_191c,
+        ),
+        (
+            USER_AGENTS,
+            "  const listUsers: McpToolHandler",
+            "\n  const updateUserProfile: McpToolHandler",
+            0x154b_336f_51cc_bf17,
+        ),
+        (
+            KEY_AGENTS,
+            "function requireOperator(",
+            "\n  const revokeApiKey: McpToolHandler",
+            0xc2e4_cb63_e4b2_9dd2,
+        ),
+        (
+            INVITATION_AGENTS,
+            "function requireOperator(",
+            "\nfunction requiredString(",
+            0x17f9_7e8a_9211_2712,
+        ),
+        (
+            INVITATION_AGENTS,
+            "function canManageInvitation(",
+            "\nfunction assignmentAuthority(",
+            0xc807_2a39_179d_26f2,
+        ),
+        (
+            INVITATION_AGENTS,
+            "  const loadInvitation = async (",
+            "\n  const resendInvitation: McpToolHandler",
+            0xa3ea_8002_f744_e22c,
+        ),
+        (
+            INVITATION_AGENTS,
+            "  const getInvitation: McpToolHandler",
+            "\n  const cancelInvitation: McpToolHandler",
+            0xa01c_01cf_c45b_e3f0,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "function requireViewer(",
+            "\nfunction requiredString(",
+            0x6cb9_0b3f_b3e9_839c,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "function canManageMembership(",
+            "\nfunction requireManageableMembership(",
+            0x407c_36ae_cdce_0c1a,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "  const loadMembershipForRead = async (",
+            "\n  const changeMembershipRole: McpToolHandler",
+            0x9990_375d_d6c9_af63,
+        ),
+        (
+            HUB_AGENTS,
+            "function requireOperator(",
+            "",
+            0xd35d_bd07_78ad_9fa1,
+        ),
+        (
+            MCP,
+            "export function ensureMcpActorAccount(",
+            "\n}\n",
+            0x07f6_7b6a_0c09_1dee,
+        ),
+        (
+            MCP,
+            "async function admitMcpCapability(",
+            "\n}\n",
+            0x424d_3363_ca12_60dc,
+        ),
         (
             CONSENT_SIGNED,
             "export const REGISTRATION_CONSENT_BUNDLE_KEY = ",
@@ -350,7 +484,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0xf0e4_49e3_8f21_3160,
+            0xe5f3_be78_6f77_23d2,
         ),
         (
             API,
@@ -1767,13 +1901,25 @@ fn the_typescript_is_the_one_this_follows() {
             USER_ROUTES,
             "  app.post(\"/:id/contact-methods\", async (c) => {",
             "\n  app.get(",
-            0x4a0e_af69_a57e_5203,
+            0xfe6e_5018_59a0_fd34,
+        ),
+        (
+            CONTACT_ID,
+            "export function parseContactMethodId(",
+            "\n}\n",
+            0x27ff_3e4e_7a3a_50d9,
         ),
         (
             SWITCHED_OFF,
             "const MAX_ATTEMPTS = 5;\n",
             "",
-            0xa3e3_466d_0333_72d2,
+            0xe29a_612a_af79_cd21,
+        ),
+        (
+            CONTACT_PROOF,
+            "export function contactProofOf(",
+            "",
+            0x03a5_a1f2_d8e3_3a9b,
         ),
         (
             USER_RUNTIME,
@@ -1797,7 +1943,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0xf0e4_49e3_8f21_3160,
+            0xe5f3_be78_6f77_23d2,
         ),
         (
             HOLDER,

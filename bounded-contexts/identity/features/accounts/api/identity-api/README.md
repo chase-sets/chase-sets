@@ -139,6 +139,12 @@ Who is a platform administrator is decided in one place, `Acting::is_platform_ad
 from what the host resolved for the request: a member with that role who signed in. An agent acts for the
 member and the account that linked it. The host gives that only to a context that asks for it.
 
+Agents read some of it at `/mcp` too. `agents.rs` offers eleven tools and the address of an account, after the `mcp.ts`
+of each feature, and runs the handler of the route that tells the same. `identity.get-account` tells a caller their own
+account. The ten others are for who operates the platform, which the host asks of Identity before each call, and tell
+what the route tells `platform-admin`. There an agent of an administrator is let in as well, with the scopes for it
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
 ## A change with a key
 
 A change is made with a key its caller makes, a random UUID in `Idempotency-Key`. Whoever lost the answer sends
@@ -337,6 +343,9 @@ refused, as above.
    request. Without a body it is `operator-other`. The answer does not tell the reason.
 3. A founder's badge is given by a claim alone and stays. A hold on payouts is not a badge any more.
 4. Whether somebody else is reached at an address is asked of `identity_user_emails` and `identity_user_phones`.
+   The e-mail address a person was made with has the id `<userId>-primary-email`, and every other contact has one that
+   starts with `ctm_`. `platform-admin` confirms either, each time anew, and the event names who did. That ends no
+   sign-in and is no proof by the person: the first one they give ends what was there before it, as `auth-api` says.
 5. Before an account is closed, and before an account or a person is suspended or given back, what Marketplace was given for them is closed, as for a
    membership that changes with a key. A command for an account or a membership holds the account's lock.
 6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent
@@ -497,9 +506,11 @@ Auth keeps of it.
    in the same time. A list that names a policy all the same registers nobody.
 11. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.
-12. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
-   that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
-   not so yet. The last of these is the system's and switches nothing off for the person.
+12. What somebody is reached by, whether it was confirmed and when, and whether they proved any of it themselves, is
+   read from their own stream. Auth records a proof as the system, so a confirmation that names anybody else was made by
+   an operator and is no proof. That a number is theirs, that they sign in with codes, and that they sign in with no
+   passkey any more are one event each, stored where it is not so yet. The last of these is the system's and switches
+   nothing off for the person.
 13. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
    the membership and the attempt, all as they were at one moment. It is nothing where one of them does not agree with
    the others, whatever the reason. Without an attempt the person is whoever registered with the address, or has it in

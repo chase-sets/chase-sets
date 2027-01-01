@@ -5,8 +5,9 @@ use crate::{
     batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
     consent, drafts, evidence, evidence_policy, evidence_steps, fees, gate, listing_changes,
-    listing_create, listing_photo_changes, listing_stock, listings, metrics, offer_acceptance,
-    offer_changes,
+    listing_create, listing_photo_changes,
+    listing_photo_files::{self, LARGEST_FORM, Photos},
+    listing_stock, listings, metrics, offer_acceptance, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     recovery::{self, Sent, Whose},
@@ -20,7 +21,7 @@ use chase_sets_api_mounts::{
     Limit, Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription,
     Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -46,6 +47,9 @@ const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-l
 const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
 const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
 const WITHDRAW_LISTING: &str = "/api/marketplace/account/listings/{id}/withdraw";
+const PHOTOS: &str = "/api/marketplace/account/listings/{id}/photos";
+const PHOTO_REPLACED: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/replace";
+const PHOTO_JPEG: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg";
 const PHOTO_ORDER: &str = "/api/marketplace/account/listings/{id}/photos/reorder";
 const PHOTO_SAID: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/classify";
 const PHOTO: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}";
@@ -336,6 +340,15 @@ const fn for_anyone(path: &'static str, access: Access) -> Rule {
     }
 }
 
+/// A form with files that is larger than this host reads.
+const fn too_large(path: &'static str) -> Relayed {
+    Relayed {
+        method: Method::POST,
+        path,
+        asked: Some(Asked::Larger(LARGEST_FORM)),
+    }
+}
+
 const fn setting(name: &'static str) -> Setting {
     Setting {
         name,
@@ -397,9 +410,12 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, CERTIFICATION),
             seller_change(Method::POST, PAUSE_LISTING),
             seller_change(Method::POST, WITHDRAW_LISTING),
+            seller_change(Method::POST, PHOTOS),
             seller_change(Method::POST, PHOTO_ORDER),
             seller_change(Method::POST, PHOTO_SAID),
+            seller_change(Method::POST, PHOTO_REPLACED),
             seller_change(Method::DELETE, PHOTO),
+            read(PHOTO_JPEG, Waits::All),
             seller_change(Method::POST, PRICES),
             seller_change(Method::POST, BATCHED),
             seller_change(Method::POST, PREPARE),
@@ -465,12 +481,17 @@ pub static CONTEXT: Context = Context {
             drafted(PUT_IN_FORCE, "listing-evidence-policy.activate"),
             ACTIVATING,
         ],
-        // A listing that comes with its photos.
-        relayed: &[Relayed {
-            method: Method::POST,
-            path: LISTINGS,
-            asked: Some(Asked::Multipart),
-        }],
+        relayed: &[
+            // A listing that comes with its photos.
+            Relayed {
+                method: Method::POST,
+                path: LISTINGS,
+                asked: Some(Asked::Multipart),
+            },
+            // Photos this host never has room for.
+            too_large(PHOTOS),
+            too_large(PHOTO_REPLACED),
+        ],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "marketplace-managed-offer-projection": "marketplace" "v1";
@@ -515,6 +536,14 @@ pub static CONTEXT: Context = Context {
         setting(CATALOG_BASE),
         setting(PROFILE),
         setting(offer_lifecycle::OPEN),
+        setting(listing_photo_files::BUCKET),
+        setting(listing_photo_files::REGION),
+        setting(listing_photo_files::ENDPOINT),
+        setting(listing_photo_files::KEY_ID),
+        setting(listing_photo_files::SECRET),
+        setting(listing_photo_files::PATH_STYLE),
+        setting(listing_photo_files::MAKER),
+        setting(listing_photo_files::LIBRARY),
         setting("CHASE_SETS_RATE_LIMITS_DISABLED"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_WINDOW_MS"),
@@ -548,6 +577,10 @@ struct Routes {
     orders: Pool,
     terms: previews::Terms,
     photos: Option<Base>,
+    /// What makes and keeps the photos sellers send.
+    studio: Photos,
+    /// The photos an account takes away.
+    downloaded: Limiter,
     /// What an account writes in reviews.
     authored: Limiter,
     /// What an account or a visitor reports.
@@ -582,7 +615,8 @@ impl Routes {
             Limiter::new(surface, limit.configured(key, |name| hosted.setting(name)))
         };
         Self {
-            // These two a policy can change.
+            // These three a policy can change.
+            downloaded: Limiter::new(listing_photo_files::SURFACE, in_ten_minutes(30)),
             drafted: Limiter::new(drafts::SURFACE, in_ten_minutes(30)),
             quoted: Limiter::new(previews::SURFACE, in_ten_minutes(previews::MOST)),
             limits: hosted.limits.clone(),
@@ -622,11 +656,22 @@ impl Routes {
                 accounts: hosted.database(IDENTITY),
             },
             photos: Base::configured(|name| hosted.setting(name)),
+            studio: Photos::new(hosted),
         }
     }
 }
 
 impl Answers for Routes {
+    /// A photo is made into a JPEG once for each request, and counted once.
+    fn stores(&self, rule: &Rule) -> bool {
+        rule.path == PHOTO_JPEG
+    }
+
+    /// Pictures are made one after the other.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        matches!(rule.path, PHOTOS | PHOTO_REPLACED | PHOTO_JPEG)
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }
@@ -666,6 +711,9 @@ impl Routes {
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
             let (id, photo) = (named("id"), named("photoId"));
             return listing_photo_changes::change(db, &maker, step, id, photo, call.body).await;
+        }
+        if let PHOTOS | PHOTO_REPLACED | PHOTO_JPEG = rule.path {
+            return self.photo(rule, call).await;
         }
         if let Some(step) = stock_step(rule) {
             let caller = call.signed_in()?;
@@ -879,6 +927,34 @@ impl Routes {
         }
         let (account, id) = (&caller.account_id, call.params.get("attemptId"));
         Ok(recovery::single(&self.db, account, id, sent, &call.query).await)
+    }
+
+    /// The photos a seller sends of a listing, or takes away.
+    async fn photo(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let (id, photo) = (call.params.get("id"), call.params.get("photoId"));
+        if rule.path == PHOTO_JPEG {
+            // Nothing is stored for one, so whatever can't be done here can be asked for again.
+            room::changes_only_databases();
+            let account = &caller.account_id;
+            if !listing_photo_files::is_address(id, photo) {
+                return Ok(previews::misnamed());
+            }
+            if !self.studio.is_open() {
+                return Ok(Answer::relayed());
+            }
+            return match self.downloaded.limited(&self.limits, account).await {
+                Some(seconds) => Ok(limited(listing_photo_files::SURFACE, seconds)),
+                None => self.studio.jpeg(&self.db, account, id, photo).await,
+            };
+        }
+        let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+        let step = match rule.path {
+            PHOTO_REPLACED => listing_photo_files::Step::Replace(photo),
+            _ => listing_photo_files::Step::Add,
+        };
+        let (db, headers) = (&self.db, &call.headers);
+        listing_photo_files::change(db, &maker, &self.studio, step, id, headers, call.body).await
     }
 
     /// What an operator changes of the policies.
@@ -1162,6 +1238,8 @@ mod tests {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
                 }
+                // No setting says where a photo is kept.
+                PHOTOS | PHOTO_REPLACED => assert!(told.unwrap().is_relayed()),
                 SUBMITTED if rule.method == Method::GET => assert!(told.is_err()),
                 // Nobody has said anything yet.
                 GATE | GATE_ONE | CAPACITY | UNLISTED | LISTINGS if rule.method == Method::GET => {
@@ -1173,7 +1251,7 @@ mod tests {
                 | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
                 | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
                 | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY | PUT_IN_FORCE
-                | ATTEMPT => {
+                | ATTEMPT | PHOTO_JPEG => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

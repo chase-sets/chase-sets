@@ -46,7 +46,9 @@ The rule is `outbound-destination.ts` in `@chase-sets/platform-runtime`, which
 
 `Sender::read` reads what a platform tells of itself at an address, by the same rule and
 once. A caller says how long it may take and how many bytes there may be. The
-[agent authorizations API](../../agent-authorizations-api/README.md) uses it.
+[agent authorizations API](../../agent-authorizations-api/README.md) uses it. `Sender::find` and
+`Reached::read` are its two halves, for the platform API's host, which says why a profile was not
+read and counts how many it asks for.
 
 A delivery that is not sent because of where it was to go is stored as
 `callback_destination_refused`. It ends at once when its address can never be accepted. When

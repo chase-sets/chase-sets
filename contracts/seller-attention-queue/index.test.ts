@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { sellerAttentionQueueEnglishTranslations } from "@chase-sets/seller-attention-queue/localization";
 import {
   aggregateSellerAttentionQueue,
@@ -224,13 +224,15 @@ describe("aggregateSellerAttentionQueue", () => {
     const failing: SellerAttentionSource = {
       id: "settlement-blocked-payout",
       load: async () => {
-        throw new Error("settlement read model offline");
+        throw new Error('relation "settlement_payout_pages" does not exist');
       },
     };
 
+    const onFailure = vi.fn();
     const queue = await aggregateSellerAttentionQueue(
       [staticSource("fulfillment-ship-by", [shipByItem()]), failing],
       CONTEXT,
+      onFailure,
     );
 
     expect(queue.items).toHaveLength(1);
@@ -241,8 +243,13 @@ describe("aggregateSellerAttentionQueue", () => {
       id: "settlement-blocked-payout",
       status: "unavailable",
       itemCount: 0,
-      reason: "settlement read model offline",
+      reason: "source unavailable",
     });
+    expect(JSON.stringify(queue)).not.toContain("settlement_payout_pages");
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(
+      "settlement-blocked-payout",
+      new Error('relation "settlement_payout_pages" does not exist'),
+    );
   });
 
   it("treats a source that emits the wrong shape as unavailable, not as queue corruption", async () => {
@@ -252,15 +259,21 @@ describe("aggregateSellerAttentionQueue", () => {
       load: async () => [shipByItem() as unknown as SellerAttentionItem],
     };
 
+    const onFailure = vi.fn();
     const queue = await aggregateSellerAttentionQueue(
       [staticSource("fulfillment-ship-by", [shipByItem()]), rogue],
       CONTEXT,
+      onFailure,
     );
 
     expect(queue.items).toHaveLength(1);
     const offerHealth = queue.sources.find((source) => source.id === "offer-response");
     expect(offerHealth?.status).toBe("unavailable");
     expect(offerHealth?.reason).toBe("source returned a non-conforming item");
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(
+      "offer-response",
+      new Error("source returned a non-conforming item"),
+    );
   });
 
   it("degrades only the source whose item has an unreadable or missing time, and keeps its siblings in order", async () => {

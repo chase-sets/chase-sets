@@ -119,6 +119,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-agent-documents-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-api-mounts"
 version = "0.1.0"
 dependencies = [
@@ -146,14 +155,17 @@ dependencies = [
 name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-easypost",
  "chase-sets-event-store",
+ "chase-sets-fulfillment-api",
  "chase-sets-inventory-api",
  "chase-sets-marketplace-api",
  "chase-sets-ordering-api",
  "chase-sets-payments-api",
  "chase-sets-projection-runner",
+ "chase-sets-settlement-api",
  "futures-util",
  "http",
  "icu_collator",
@@ -163,6 +175,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -215,11 +228,125 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-fulfillment-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-api-mounts",
+ "chase-sets-easypost",
+ "chase-sets-event-store",
+ "chase-sets-fulfillment-carrier-event-retry-runner",
+ "chase-sets-fulfillment-order-observation-runner",
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
+ "chase-sets-object-storage",
+ "chase-sets-projection-runner",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hmac",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "icu_normalizer",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-carrier-event-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-channel-record-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-order-observation-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-fulfillment-channel-record-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-order-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-postage-operation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-return-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-identity-account-state"
 version = "0.1.0"
 dependencies = [
  "chase-sets-reported-content-facts",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-identity-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-api-mounts",
+ "chase-sets-easypost",
+ "chase-sets-event-core-postgres-read-model",
+ "chase-sets-event-store",
+ "chase-sets-identity-account-state",
+ "chase-sets-owner-writes",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "getrandom 0.4.4",
+ "hmac",
+ "http",
+ "icu_normalizer",
+ "icu_properties",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "url",
 ]
 
 [[package]]
@@ -398,9 +525,12 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
+ "futures-util",
  "serde_json",
  "sha2",
+ "tokio",
 ]
 
 [[package]]
@@ -534,9 +664,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-ordering-api"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
@@ -553,6 +697,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -637,6 +782,7 @@ dependencies = [
  "chase-sets-marketplace-public-gallery",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
+ "chase-sets-payments-wallet-funding-outcome-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
@@ -646,6 +792,7 @@ dependencies = [
  "http",
  "serde_json",
  "sha2",
+ "tokio",
  "tracing",
  "url",
 ]
@@ -667,6 +814,17 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-payments-wallet-funding-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
  "serde_json",
 ]
 
@@ -731,12 +889,97 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-settlement-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-identity-api",
+ "chase-sets-payments-api",
+ "chase-sets-platform-runtime",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-clearance-window",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-check-runner",
+ "chase-sets-settlement-payout-policy-windows",
+ "chase-sets-settlement-payout-review-hold",
+ "chase-sets-settlement-payout-runner",
+ "chase-sets-stripe",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "opentelemetry",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "chase-sets-settlement-clearance-window"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-runner",
+ "chase-sets-settlement-wallet-funding-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-policy-windows"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-review-hold"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-wallet-funding-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -868,6 +1111,16 @@ name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+
+[[package]]
+name = "errno"
+version = "0.3.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+dependencies = [
+ "libc",
+ "windows-sys 0.52.0",
+]
 
 [[package]]
 name = "fallible-iterator"
@@ -1833,6 +2086,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "siphasher"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2034,6 +2297,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",

@@ -33,6 +33,10 @@ When a handler runs, the host has already:
 The body has not been read. `Body::read` applies the host's limit, so an open route can count a
 caller against its own limit first. A write runs to its end even when its caller has gone.
 
+`Body::read_files` is for a form with files. It has room of its own, 64 MiB for all requests together, and does not
+wait for it: without it the body stays unread, and the handler, which has stored nothing yet, answers
+`Answer::relayed()`. The TypeScript API then gets the body as it comes.
+
 A handler answers an `Answer`, or `Failed` for what its caller should learn nothing about: the host
 logs the text and answers 500. It records what it commits in `Call::commits`, after the commit, and
 the host turns that into the `Chase-Sets-Commit-*` headers, except on the answer of a `GET`. A `GET` that tells what became
@@ -60,14 +64,15 @@ more than 250 events or 256 KiB is told `sync.required` with where the job stand
 difference to the TypeScript: whether the job is over is read with its events, in one statement.
 
 A handler that learns from the database that the TypeScript API has to answer returns
-`Answer::relayed()`, and the host sends the request on as it came, without a body. This is for a read
-that in some state of the data stores something. It holds for `GET` and `HEAD` only, and only before
-the handler has stored anything. The host does the same by itself with a read that needs more memory
+`Answer::relayed()`, and the host sends the request on as it came. This is for a read
+that in some state of the data stores something, and for a write that cannot be done here. It holds only before
+the handler has stored anything, and a write has to have said that it changes only databases
+(`room::changes_only_databases`). Its body is sent on too, read or not. The host does the same by itself with a read that needs more memory
 than one answer may have. What the request itself shows belongs in `Mount::relayed`.
 
 The host may begin a `GET` twice, and stops it when its caller leaves. A `GET` that stores something, such as the
 address another company sends a browser back to, says so in `Answers::stores`. The host then runs it once and to
-its end, as it runs a write. `Answer::text` without a text is an answer of headers alone, for a redirect.
+its end, as it runs a write. An answer may take 30 seconds, and 60 under a rule for which `Answers::is_slow` says so. `Answer::text` without a text is an answer of headers alone, for a redirect.
 
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
 calls with the caller's membership, role and own session, or the grant an agent acts under. For every
@@ -88,7 +93,8 @@ address the caller asked, and none where the host is no host's name, and `Limite
 policy-backed rate limiter. It keeps the SHA-256 of a key, so a key takes as much room however long it is, and
 it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
 context's settings and `Limiter::limited_as_made` counts under it. `Limiter::full_as_made` looks without counting,
-for a surface that counts only what went wrong.
+for a surface that counts only what went wrong. `Hosted::shared` gives handlers of several contexts the one value of a
+type that a host has, for what they have to count or keep together.
 
 About the wait:
 

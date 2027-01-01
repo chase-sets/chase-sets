@@ -56,8 +56,14 @@ static LISTS: Context = Context {
             rule(Method::POST, "/api/lists/{listId}/told", Access::Open),
             rule(Method::GET, "/api/lists/{listId}/large", Access::Open),
             rule(Method::POST, "/api/lists/{listId}/large", Access::Open),
+            rule(Method::POST, "/api/lists/{listId}/files", Access::Open),
         ],
         relayed: &[
+            Relayed {
+                method: Method::POST,
+                path: "/api/lists/{listId}/files",
+                asked: Some(Asked::Larger(FILES)),
+            },
             Relayed {
                 method: Method::GET,
                 path: "/api/lists/forecast",
@@ -75,6 +81,9 @@ static LISTS: Context = Context {
     settings: &[],
     answers: |_| Arc::new(Lists),
 };
+
+/// All the room there is for files.
+const FILES: usize = 64 * 1024 * 1024;
 
 static STARTED: Notify = Notify::const_new();
 static GO: Notify = Notify::const_new();
@@ -190,9 +199,27 @@ impl Answers for Lists {
                     room::makes(100 * 1024 * 1024).await?;
                     unreachable!("nothing has so much room")
                 }
+                ("POST", "/api/lists/{listId}/files") => {
+                    room::changes_only_databases();
+                    STARTED.notify_one();
+                    Ok(match call.body.read_files(FILES).await {
+                        Ok(Some(files)) => Answer::ok(json!({
+                            "listId": call.params.get("listId"),
+                            "title": call.query.get("title"),
+                            "bytes": files.len(),
+                            "sum": files.iter().map(|byte| u64::from(*byte)).sum::<u64>(),
+                        })),
+                        Ok(None) => Answer::relayed(),
+                        Err(refused) => refused,
+                    })
+                }
                 _ => panic!("no caller gets here"),
             }
         })
+    }
+
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path.ends_with("/files")
     }
 }
 
@@ -212,6 +239,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "STRIPE_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "PLATFORM_INTERNAL_AUTH_SECRET" => Some("something".into()),
+        "DEPLOYMENT_ENVIRONMENT" => Some("test".into()),
         "VOYAGE_API_KEY" => Some("fixture-voyage-key".into()),
         "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
         "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),
@@ -266,11 +294,13 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         names,
         [
             "agent-authorizations",
+            "agent-commerce",
             "agent-documents",
             "agent-tools",
             "auth",
             "catalog",
             "catalog-promotions",
+            "catalog-providers",
             "channels",
             "checkout",
             "collections",
@@ -356,7 +386,7 @@ fn a_context_that_sells_is_told_whether_checkout_is_open() {
         assert!(setting.is_some_and(|setting| setting.is_needed), "{name}");
         sellers.push(name);
     }
-    assert_eq!(sellers, ["checkout", "ordering"]);
+    assert_eq!(sellers, ["checkout", "ordering", "payments"]);
 }
 
 /// They are the only routes outside `/api`, and need nothing of a database that does not answer.
@@ -882,6 +912,84 @@ async fn a_request_too_large_for_this_host_is_sent_on_as_it_came() {
     assert_eq!(status, 500);
     let next = timeout(std::time::Duration::from_millis(100), listener.accept()).await;
     assert!(next.is_err(), "it was sent on");
+}
+
+/// Files that find no room are the TypeScript API's from their first byte on, and so are those that could
+/// never have any.
+#[tokio::test]
+async fn files_are_read_here_or_sent_on_unread() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = host_before(listener.local_addr().unwrap()).await;
+    let upstream = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut message = received(&mut socket).await;
+            if message.contains("transfer-encoding: chunked") {
+                while !message.ends_with("\r\n0\r\n\r\n") {
+                    let mut more = Vec::new();
+                    assert_ne!(socket.read_buf(&mut more).await.unwrap(), 0);
+                    message.push_str(std::str::from_utf8(&more).unwrap());
+                }
+            }
+            seen.push(message);
+            let answer =
+                "HTTP/1.1 202 Accepted\r\ncontent-length: 4\r\nconnection: close\r\n\r\nmade";
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        }
+        seen
+    });
+    let photos = "b".repeat(3_000_000);
+    let line = "POST /api/lists/a%20b/files?title=c+d";
+    let (status, _, told) = ask(host, request(line, &[], &photos), &[]).await;
+    let told: Value = serde_json::from_str(&told).unwrap();
+    let read = json!({ "listId": "a b", "title": "c d", "bytes": 3_000_000, "sum": 294_000_000 });
+    assert_eq!((status, told), (200, read));
+
+    // Another caller says that all the room is needed, and sends little.
+    timeout(PATIENCE, STARTED.notified()).await.unwrap();
+    let mut slow = TcpStream::connect(host).await.unwrap();
+    let head = format!(
+        "POST /api/lists/slow/files HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\ncontent-length: {FILES}\r\n\r\nb"
+    );
+    slow.write_all(head.as_bytes()).await.unwrap();
+    timeout(PATIENCE, STARTED.notified()).await.unwrap();
+    let (status, _, answer) = ask(host, request(line, &["x-a: 1"], &photos), &[]).await;
+    assert_eq!((status, answer.as_str()), (202, "made"));
+
+    // One without a length.
+    let chunked = format!(
+        "{line} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n1\r\nb\r\n0\r\n\r\n"
+    );
+    assert_eq!(ask(host, chunked, &[]).await.0, 202);
+    let seen = timeout(PATIENCE, upstream).await.unwrap().unwrap();
+    let (head, body) = parts(&seen[0]);
+    assert_eq!(head[0], format!("{line} HTTP/1.1"));
+    for named in ["content-length: 3000000", "x-a: 1"] {
+        assert!(head.iter().any(|line| line == named), "{named}: {head:?}");
+    }
+    assert!(body == photos);
+
+    // The one that stopped gives its room back.
+    slow.shutdown().await.unwrap();
+    drop(slow);
+    let again = async {
+        loop {
+            let answer = ask(host, request(line, &[], "b"), &[]).await;
+            if answer.0 == 200 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, again).await.unwrap();
+    // Nobody reaches what has longer by its own address.
+    let own = request(
+        "POST /native-host/slow/api/lists/a/files",
+        &["x-forwarded-proto: https"],
+        "b",
+    );
+    assert_eq!(ask(host, own, &[]).await.0, 502);
 }
 
 /// Agents learn here what there is for them. What they then do with it is the TypeScript API's, which gets

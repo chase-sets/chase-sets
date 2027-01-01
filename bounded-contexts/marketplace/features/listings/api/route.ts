@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { getCookie } from "hono/cookie";
 import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf, isGuestOwnerId } from "@chase-sets/auth-context";
 import {
-  acceptListingTargetPriceSchema,
+  acceptSellerTargetPriceSchema,
   activateListingForChannelSchema,
   readAcceptedListingTargetPricesSchema,
 } from "./target-validation";
@@ -678,7 +678,7 @@ export function createAccountListingRoutes(
     if (!context || !sessionId || !token) return c.json({ error: { code: "authentication_required" } }, 401);
     try {
       const body = await c.req.json<Record<string, unknown>>();
-      const input = acceptListingTargetPriceSchema.parse({
+      const input = acceptSellerTargetPriceSchema.parse({
         ...body,
         accountId: access.actor.accountId,
         listingId: c.req.param("id"),
