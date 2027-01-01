@@ -144,6 +144,12 @@ fn requoted(lock: &Value, amount: Cents) -> Result<Value, Decision> {
     })
 }
 
+/// The stored `locks` of a listing at another price, each by its own terms.
+pub fn relocked(locks: &[Value], amount: &str) -> Result<Vec<Value>, Decision> {
+    let amount = Cents::parse(amount).map_err(|_| Decision::refused(TERMS))?;
+    locks.iter().map(|lock| requoted(lock, amount)).collect()
+}
+
 /// The payload of the event `price` makes of the listing with this `history`, or
 /// `None` where it changes nothing. Each unit keeps the terms it was listed at.
 ///
@@ -167,8 +173,7 @@ pub fn decide(
     quoted?;
     let amount = Cents::parse(&price.amount).map_err(|_| Decision::refused(TERMS))?;
     let locks = stored.locks.as_array().ok_or(Decision::Unknown)?;
-    let requoted = locks.iter().map(|lock| requoted(lock, amount));
-    let requoted: Vec<Value> = requoted.collect::<Result<_, _>>()?;
+    let requoted = relocked(locks, &price.amount)?;
 
     if listing.status == Status::Withdrawn {
         return Err(Decision::refused(WITHDRAWN));

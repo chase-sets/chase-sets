@@ -11,6 +11,7 @@ describeParity(
     "every caller and body": async () => (await confirm()).sellCallers,
     "each way a line is sold": async () => (await confirm()).sellWays,
     "what stops a sale": async () => (await confirm()).sellStopped,
+    "one confirmation at a time": async () => (await confirm()).sellOnce,
     "a listing without its photos": async () => (await confirm()).sellUnproven,
     "a list that changed": async () => (await confirm()).sellChanged,
     "a long list": async () => (await confirm()).sellMany,

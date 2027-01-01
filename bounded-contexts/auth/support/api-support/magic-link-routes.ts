@@ -12,6 +12,7 @@ import {
   finishPendingMagicLinkRegistration,
   hasPendingMagicLinkRegistration,
   insertMagicLinkToken,
+  restoreMagicLinkToken,
   insertPasskeyCredentialIfAbsent,
   insertPasswordCredentialIfAbsent,
   lockPendingMagicLinkRegistration,
@@ -42,7 +43,7 @@ import {
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
-  resolveUnaffirmedRegistrationConsent,
+  registrationConsentFrom,
   userUnavailable,
   type AuthApiApp,
   type AuthApiContext,
@@ -188,7 +189,13 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
         identity = await identityMutations.createPersonalIdentity({
           email: record.email,
           displayName: createOwnedUserDisplayName(record.email),
-          registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
+          // A form answers for this link directly. A browser's saved answer is for exactly one request.
+          registrationConsent: await registrationConsentFrom(
+            body.registrationConsentTokenId === undefined || body.registrationConsentTokenId === record.token_id
+              ? body.registrationConsent
+              : undefined,
+            identityMutations,
+          ),
           foundersBetaAccessStartedAt: admission.foundersBetaAccessStartedAt,
         });
       } catch (error) {
@@ -196,6 +203,8 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
         if (displayNameRejection) return c.json(displayNameRejection, 400);
         const consentRejection = readRegistrationConsentRejection(error);
         if (consentRejection) {
+          // Nothing was made: the same link works again once the person has seen and answered the terms.
+          await restoreMagicLinkToken(services.db, record.token_id);
           return c.json(consentRejection, 400);
         }
 

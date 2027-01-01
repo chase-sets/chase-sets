@@ -10,7 +10,7 @@ import { composeChannelListingPublication } from "../../listing-composition/doma
 import { listingInput, publishedLink } from "../../listing-composition/tests/test-support";
 import { grant } from "./setup-fixtures";
 
-const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 2, writable: true };
+const scope = { connectionId: "conn", bindingId: "seller", setupGeneration: 2, writable: true };
 const complete: LegacyCensus = { status: "complete", listings: [] };
 const offer: EbayOffer = {
   listingId: "123",

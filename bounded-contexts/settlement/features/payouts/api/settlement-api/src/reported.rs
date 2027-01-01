@@ -40,6 +40,8 @@ pub const PAYLOAD_LIMIT: usize = 65_536;
 pub enum Trouble {
     /// Somebody else wrote first.
     Overtaken,
+    /// The connection went before the answer came, so nobody knows what was stored.
+    Lost,
     /// The payout or its wallet does not take it.
     Refused(Refused),
     /// A few words that are safe to log.
@@ -53,9 +55,10 @@ impl Trouble {
 }
 
 impl Trouble {
-    fn reason(&self) -> &str {
+    pub fn reason(&self) -> &str {
         match self {
             Self::Overtaken => "somebody else wrote first",
+            Self::Lost => "the database connection failed",
             Self::Refused(refused) => refused.code,
             Self::Other(why) => why,
         }
@@ -79,7 +82,10 @@ impl Trouble {
 
 impl From<DbError> for Trouble {
     fn from(error: DbError) -> Self {
-        Self::Other(error.to_string())
+        match error {
+            DbError::Lost => Self::Lost,
+            error => Self::Other(error.to_string()),
+        }
     }
 }
 
@@ -87,6 +93,7 @@ impl From<StoreError> for Trouble {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Conflict => Self::Overtaken,
+            StoreError::Db(error) => error.into(),
             error => Self::Other(error.to_string()),
         }
     }
@@ -336,7 +343,7 @@ impl Books<'_> {
     /// Adds to streams in the transaction the session has open, and ends it.
     pub async fn commit(&self, db: &mut Session, writes: Vec<Write>) -> Result<(), Trouble> {
         let stored = self.append(db, writes).await?;
-        db.commit().await?;
+        db.commit().await.map_err(StoreError::from)?;
         self.tell(&stored);
         Ok(())
     }

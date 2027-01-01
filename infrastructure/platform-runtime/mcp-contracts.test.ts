@@ -857,6 +857,13 @@ describe("MCP service catalog", () => {
     ).toBe(true);
   });
 
+  it("sends an agent to the payouts when it cannot tell whether one was requested", () => {
+    expect(findMcpTool("settlement.request-payout")?.description).toContain(
+      "If the outcome is unknown, do not request another under a new key until the first outcome is confirmed.",
+    );
+    expect(findMcpTool("settlement.list-payouts")).toBeDefined();
+  });
+
   it("takes the idempotency key in every tool that requires one", () => {
     const withoutKey = flattenMcpTools()
       .filter(

@@ -70,9 +70,9 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   { ref: `${payoutRequest}#setup-required`, token: 'if (readiness.status !== "ready") {', after: 13 },
   {
     ref: `${payoutRequest}#payout-and-fee-debits`,
-    token: "ledgerEntryId: payoutDebitLedgerEntryId(payoutId),",
-    before: 4,
-    after: 29,
+    token: "ledgerEntryId: payoutDebitLedgerEntryId(params.payoutId),",
+    before: 6,
+    after: 20,
   },
   {
     ref: `${payoutRequestTests}#setup-required`,

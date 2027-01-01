@@ -119,7 +119,13 @@ const databasePoolMaxByComponent = {
   "platform-bootstrap": "4",
 };
 
+// An append tells the relay, which wakes the groups that handle it, for the source contexts the wake registry has
+// enabled. Without it a group is reached only when the worker next looks for new events, once a second and one group
+// at a time, and a read that follows a change may be 503.
+const stagingWakeNotifications = { PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true" };
+
 export const doksStagingWorkerEnvOverrides = {
+  ...stagingWakeNotifications,
   // DOKS staging keeps operation/job runners at the compact Helm baseline but
   // widens the projection runner group to 4: a ~1.8M-event backlog
   // across ~28 independent projection groups was draining serially through the
@@ -471,6 +477,11 @@ export const doksProductionNativeProjectionGroups = [
   "quantity-claims",
   // Pricing's own copy of the platform policies.
   "policy-pricing",
+  // The holds a support case ends, what added funds do to a wallet, and what takes an order's units out of the seller's
+  // stock once its shipment has left.
+  "hold-release",
+  "funding-source",
+  "order-dispatch",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -503,13 +514,11 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   // Sign-in emails.
   "magic-link-email",
-  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
+  // Refunds, what payments do to a wallet, and protection coverage.
   // The coverage groups decide on what `payment-source` keeps.
   "cancel-refund",
   "support-refund",
-  "hold-release",
   "payment-source",
-  "funding-source",
   "coverage-reserve",
   "coverage-recover",
   // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
@@ -522,8 +531,6 @@ export const doksStagingNativeProjectionGroups = [
   "case-delivery",
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
-  // What takes an order's units out of the seller's stock once its shipment has left.
-  "order-dispatch",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -568,10 +575,14 @@ export const doksProductionNativeJobs = [
   "channels-drift-reconciliation",
   "job:inventory.import-batch-jobs.lane-1",
   "retention-sweeps",
+  // What a seller is recommended, the listings made of stock that is not on sale yet, and sellers' Live exports.
+  // No recommendation job may be open when its lane moves: the other runtime starts it over.
+  "job:pricing.recommendation-jobs.lane-1",
+  "marketplace.unlisted-stock-work",
+  "channels-live-export-snapshots",
 ];
-// Staging also hands the host the dispatchers that send each context's email, the rest of the work that sellers and
-// operators start, sellers' Live exports, and five that finish what a request, a reader or a provider's message left
-// open.
+// Staging also hands the host the dispatchers that send each context's email, the lane of sellers' price uploads, and
+// five that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
@@ -584,10 +595,7 @@ export const doksStagingNativeJobs = [
   "platform-operations.notification-dispatcher",
   "public-presence.notification-dispatcher",
   "settlement.notification-dispatcher",
-  "job:pricing.recommendation-jobs.lane-1",
   "job:pricing.bulk-reprice-jobs.lane-1",
-  "marketplace.unlisted-stock-work",
-  "channels-live-export-snapshots",
   "channels-tcgplayer-orders",
   "inventory.checkout-hold-expiry",
   "catalog.product-measure-sweep",
@@ -741,19 +749,15 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
   "POST /api/channels/connections/{id}/disconnect",
+  // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
+  "POST /api/inventory/checkout-reservations",
   "catalog:writes",
   "checkout:writes",
-  "commercial-terms:writes",
-  "customer-feedback:writes",
-  "discovery:writes",
   "fulfillment:writes",
   "identity:writes",
-  "inventory:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
-  "pricing:writes",
-  "public-presence:writes",
   "settlement:writes",
 ];
 
@@ -848,9 +852,10 @@ const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
 
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
-// without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging has the same, to show whether it
-// is enough.
-const nativeApiConnections = 3;
+// without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging goes first with fewer, to show
+// whether they are enough before production opens more databases with as many.
+const nativeApiStagingConnections = 2;
+const nativeApiProductionConnections = 3;
 
 /** The TypeScript API's settings the native host needs too, by name. */
 function nativeApiSettings(contexts, more, connections) {
@@ -928,11 +933,11 @@ export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: nativeApiStagingSettings,
-  connections: nativeApiConnections,
+  connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,
-  connections: nativeApiConnections,
+  connections: nativeApiProductionConnections,
 });
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
@@ -978,6 +983,7 @@ export const doksStagingApiOverrides = {
   // duplicated in this staging-only overlay.
   replicas: 2,
   envOverrides: {
+    ...stagingWakeNotifications,
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",

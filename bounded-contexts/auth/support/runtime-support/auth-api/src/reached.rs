@@ -10,6 +10,7 @@ use crate::{
     changes::{Changes, Ended, Evidence},
     first_proof::{self, Proof, Stands},
     passwords,
+    registering::{Registering, is_about_consent},
     starting::{Lifetimes, Membership, Proven, is_unavailable},
     switched_off,
 };
@@ -51,6 +52,7 @@ pub const MIRROR: &str = "INSERT INTO auth_identity_accounts \
 pub struct With<'a> {
     pub identity: &'a Pool,
     pub admission: &'a Admission,
+    pub registering: &'a Registering,
     /// Whose sign-in the request comes from.
     pub own: Option<&'a str>,
 }
@@ -68,6 +70,10 @@ pub struct Shown<'a> {
     pub name: Option<&'a str>,
     /// Why nobody is signed in by what is no good.
     pub refused: &'static str,
+    /// What whoever is new agreed to, as the request holds it.
+    pub brought: Option<&'a Value>,
+    /// What makes the code or the link good again until it is over, and which one that is.
+    pub again: (&'static str, &'a str),
 }
 
 impl Shown<'_> {
@@ -76,6 +82,14 @@ impl Shown<'_> {
         let is_off = switched_off::is_off(with.identity, user, self.method).await?;
         let refused = || Answer::new(StatusCode::UNAUTHORIZED, json!({ "error": self.refused }));
         Ok(is_off.then(refused))
+    }
+
+    /// To whoever did not agree to what is asked now. Nothing was made, so the same code or link lets them in once they
+    /// have.
+    async fn unagreed(&self, db: &Pool, refused: Answer) -> Result<Answer, Ended> {
+        let (sql, id) = self.again;
+        rows::all(db, sql, &[Bind::Text(id)]).await?;
+        Ok(refused)
     }
 }
 
@@ -243,13 +257,24 @@ async fn new_one(
     let name = shown.name.map(js::trim);
     let name = name.filter(|name| !name.is_empty());
     let name = name.unwrap_or_else(|| called(value));
+    let agreed = match with.registering.brought(shown.brought)? {
+        Ok(agreed) => agreed,
+        Err(refused) => return shown.unagreed(changes.db, refused).await,
+    };
 
     let theirs = Commits::default();
     let trace = changes.context.trace.clone();
     let identity = ForAuth::new(with.identity, changes.marketplace, trace, &theirs);
-    let registered = identity.register(shown.contact, Named::only(name), is_founder);
+    let named = Named {
+        agreed,
+        ..Named::only(name)
+    };
+    let registered = identity.register(shown.contact, named, is_founder);
     let registered = match registered.await? {
         Ok(registered) => registered,
+        Err(refused) if is_about_consent(&refused) => {
+            return shown.unagreed(changes.db, refused).await;
+        }
         Err(refused) => return refused_by_identity(refused).map_err(Ended::from),
     };
     if registered.was_there

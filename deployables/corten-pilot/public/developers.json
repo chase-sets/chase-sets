@@ -11880,13 +11880,14 @@
         "dev.ucp.shopping.order:read"
       ],
       "usage": [
-        "Use before refund, support, or order readiness actions."
+        "Use before refund, support, or order readiness actions.",
+        "While the payment waits for confirmation, give the buyer payment_page_url. No payment provider address or client secret is returned."
       ],
       "confirmation": false,
       "idempotency": "not-applicable",
       "dry_run": false,
       "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"paymentId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"paymentId\": {\n      \"type\": \"string\",\n      \"description\": \"Payment identifier.\"\n    }\n  }\n}",
-      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"payment\",\n    \"moneyTimeline\",\n    \"status\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"payment\": {\n      \"type\": \"object\",\n      \"description\": \"Payments payment detail row.\",\n      \"additionalProperties\": true,\n      \"required\": [\n        \"payment_id\",\n        \"buyer_account_id\",\n        \"status\",\n        \"processor_status\",\n        \"refunded_amount\"\n      ],\n      \"properties\": {\n        \"payment_id\": {\n          \"type\": \"string\",\n          \"description\": \"Payment identifier.\"\n        },\n        \"buyer_account_id\": {\n          \"type\": \"string\",\n          \"description\": \"Buyer account identifier.\"\n        },\n        \"status\": {\n          \"type\": \"string\",\n          \"description\": \"Current payment status.\"\n        },\n        \"processor_status\": {\n          \"type\": \"string\",\n          \"description\": \"Processor status mirrored into Payments.\"\n        },\n        \"refunded_amount\": {\n          \"type\": \"string\",\n          \"description\": \"Total refunded amount.\"\n        }\n      }\n    },\n    \"moneyTimeline\": {\n      \"type\": \"object\",\n      \"description\": \"Payment money-movement timeline.\",\n      \"additionalProperties\": true,\n      \"properties\": {}\n    },\n    \"status\": {\n      \"type\": \"object\",\n      \"description\": \"Compact payment, refund, and dispute status.\",\n      \"additionalProperties\": true,\n      \"required\": [\n        \"paymentStatus\",\n        \"processorStatus\",\n        \"refundedAmount\"\n      ],\n      \"properties\": {\n        \"paymentStatus\": {\n          \"type\": \"string\",\n          \"description\": \"Current payment status.\"\n        },\n        \"processorStatus\": {\n          \"type\": \"string\",\n          \"description\": \"Current processor status.\"\n        },\n        \"refundedAmount\": {\n          \"type\": \"string\",\n          \"description\": \"Total refunded amount.\"\n        },\n        \"refundedAt\": {\n          \"type\": \"string\",\n          \"description\": \"Refund timestamp when present.\"\n        },\n        \"disputedAt\": {\n          \"type\": \"string\",\n          \"description\": \"Dispute timestamp when present.\"\n        },\n        \"failureCode\": {\n          \"type\": \"string\",\n          \"description\": \"Failure code when present.\"\n        },\n        \"failureMessage\": {\n          \"type\": \"string\",\n          \"description\": \"Failure message when present.\"\n        }\n      }\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"payment\",\n    \"moneyTimeline\",\n    \"status\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"payment\": {\n      \"type\": \"object\",\n      \"description\": \"Payments payment detail row.\",\n      \"additionalProperties\": true,\n      \"required\": [\n        \"payment_id\",\n        \"buyer_account_id\",\n        \"status\",\n        \"processor_status\",\n        \"refunded_amount\"\n      ],\n      \"properties\": {\n        \"payment_id\": {\n          \"type\": \"string\",\n          \"description\": \"Payment identifier.\"\n        },\n        \"buyer_account_id\": {\n          \"type\": \"string\",\n          \"description\": \"Buyer account identifier.\"\n        },\n        \"status\": {\n          \"type\": \"string\",\n          \"description\": \"Current payment status.\"\n        },\n        \"processor_status\": {\n          \"type\": \"string\",\n          \"description\": \"Processor status mirrored into Payments.\"\n        },\n        \"refunded_amount\": {\n          \"type\": \"string\",\n          \"description\": \"Total refunded amount.\"\n        },\n        \"payment_page_url\": {\n          \"type\": \"string\",\n          \"description\": \"Chase Sets page where the signed-in buyer completes the payment. Present while the payment waits for confirmation.\"\n        }\n      }\n    },\n    \"moneyTimeline\": {\n      \"type\": \"object\",\n      \"description\": \"Payment money-movement timeline.\",\n      \"additionalProperties\": true,\n      \"properties\": {}\n    },\n    \"status\": {\n      \"type\": \"object\",\n      \"description\": \"Compact payment, refund, and dispute status.\",\n      \"additionalProperties\": true,\n      \"required\": [\n        \"paymentStatus\",\n        \"processorStatus\",\n        \"refundedAmount\"\n      ],\n      \"properties\": {\n        \"paymentStatus\": {\n          \"type\": \"string\",\n          \"description\": \"Current payment status.\"\n        },\n        \"processorStatus\": {\n          \"type\": \"string\",\n          \"description\": \"Current processor status.\"\n        },\n        \"refundedAmount\": {\n          \"type\": \"string\",\n          \"description\": \"Total refunded amount.\"\n        },\n        \"refundedAt\": {\n          \"type\": \"string\",\n          \"description\": \"Refund timestamp when present.\"\n        },\n        \"disputedAt\": {\n          \"type\": \"string\",\n          \"description\": \"Dispute timestamp when present.\"\n        },\n        \"failureCode\": {\n          \"type\": \"string\",\n          \"description\": \"Failure code when present.\"\n        },\n        \"failureMessage\": {\n          \"type\": \"string\",\n          \"description\": \"Failure message when present.\"\n        }\n      }\n    }\n  }\n}",
       "manifest": {
         "name": "payments.get-payment",
         "title": "Get Payment",
@@ -11957,6 +11958,10 @@
                 "refunded_amount": {
                   "type": "string",
                   "description": "Total refunded amount."
+                },
+                "payment_page_url": {
+                  "type": "string",
+                  "description": "Chase Sets page where the signed-in buyer completes the payment. Present while the payment waits for confirmation."
                 }
               }
             },
@@ -12032,7 +12037,8 @@
           ]
         },
         "expectedUsage": [
-          "Use before refund, support, or order readiness actions."
+          "Use before refund, support, or order readiness actions.",
+          "While the payment waits for confirmation, give the buyer payment_page_url. No payment provider address or client secret is returned."
         ]
       }
     },
@@ -13838,7 +13844,7 @@
     {
       "name": "settlement.request-payout",
       "title": "Request Payout",
-      "description": "Request an account payout from available balance.",
+      "description": "Request an account payout from available balance. If the outcome is unknown, do not request another under a new key until the first outcome is confirmed. Look at the account's payouts with settlement.list-payouts. That list can lag, so a payout that is missing from it may still exist.",
       "available": true,
       "service": "settlement",
       "risk": "sensitive",
@@ -13860,7 +13866,7 @@
       "manifest": {
         "name": "settlement.request-payout",
         "title": "Request Payout",
-        "description": "Request an account payout from available balance.",
+        "description": "Request an account payout from available balance. If the outcome is unknown, do not request another under a new key until the first outcome is confirmed. Look at the account's payouts with settlement.list-payouts. That list can lag, so a payout that is missing from it may still exist.",
         "availability": "available",
         "serviceId": "settlement",
         "risk": "sensitive",
