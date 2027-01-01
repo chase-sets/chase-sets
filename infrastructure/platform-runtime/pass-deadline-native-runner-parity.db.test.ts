@@ -136,14 +136,14 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT ON timed_pace,event_store_events,event_store_events_global_position_seq TO timed_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO timed_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO timed_target_writer`);
-  // What the native session has prepared whenever a fact enters the ledger. A fact of the
-  // item "altered" changes, once, what a statement of its own handler returns.
-  await native.query(`CREATE TABLE timed_kept (seen bigint GENERATED ALWAYS AS IDENTITY, transaction xid8 NOT NULL, statements int NOT NULL, generic int NOT NULL);
+  // What the native session has prepared whenever a fact enters the ledger and when it
+  // is done there. A fact of the item "altered" changes, once, what a statement of its own handler returns.
+  await native.query(`CREATE TABLE timed_kept (entered boolean NOT NULL, statements int NOT NULL, texts int NOT NULL, generic int NOT NULL);
     CREATE SEQUENCE timed_alterations;
     CREATE FUNCTION timed_keep() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = timed_native, pg_catalog AS $$
       BEGIN
-        INSERT INTO timed_kept (transaction, statements, generic)
-          SELECT pg_current_xact_id(), count(*), coalesce(sum(generic_plans), 0) FROM pg_prepared_statements;
+        INSERT INTO timed_kept (entered, statements, texts, generic)
+          SELECT TG_OP = 'INSERT', count(*), count(DISTINCT statement), coalesce(sum(generic_plans), 0) FROM pg_prepared_statements;
         RETURN NULL;
       END $$;
     CREATE FUNCTION timed_alter() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = timed_native, pg_catalog AS $$
@@ -153,7 +153,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         END IF;
         RETURN NULL;
       END $$;
-    CREATE TRIGGER timed_keep AFTER INSERT ON event_subscription_applications FOR EACH ROW
+    CREATE TRIGGER timed_keep AFTER INSERT OR UPDATE ON event_subscription_applications FOR EACH ROW
       WHEN (session_user = 'timed_target_writer') EXECUTE FUNCTION timed_keep();
     CREATE TRIGGER timed_alter AFTER INSERT ON timed_items FOR EACH ROW
       WHEN (session_user = 'timed_target_writer' AND NEW.item = 'altered') EXECUTE FUNCTION timed_alter()`);
@@ -563,17 +563,19 @@ it.skipIf(!config)(
         expect(receiptsOf(await probe("run"))[0]).toMatch(/^applied \d+ 0$/u);
 
         // However the transaction before it ended, each began with nothing prepared but what
-        // enters its first fact, prepared no text twice, and planned each use for its values.
+        // enters its facts, all of them before the first is applied. None prepared a text
+        // twice, and each use was planned for its values.
         const kept = await all(
           native,
-          `SELECT nth,min(statements) AS least,max(statements) AS most,max(generic) AS generic
-            FROM (SELECT *,least(row_number() OVER (PARTITION BY transaction ORDER BY seen),2)::int AS nth FROM timed_kept) AS each
-            GROUP BY nth ORDER BY nth`,
+          `SELECT entered,min(statements) AS least,max(statements) AS most,max(statements-texts) AS again,max(generic) AS generic
+            FROM timed_kept GROUP BY entered ORDER BY entered DESC`,
         );
         expect(kept).toEqual([
-          { nth: 1, least: 1, most: 1, generic: 0 },
-          { nth: 2, least: 3, most: 3, generic: 0 },
+          { entered: true, least: 1, most: 1, again: 0, generic: 0 },
+          // How many more a fact needs depends on what it met: an earlier attempt, a block, the time.
+          { entered: false, least: expect.any(Number), most: expect.any(Number), again: 0, generic: 0 },
         ]);
+        expect(kept[1]!.most).toBeLessThan(10);
       });
     } finally {
       await closeMultiContextTestPools(pools);

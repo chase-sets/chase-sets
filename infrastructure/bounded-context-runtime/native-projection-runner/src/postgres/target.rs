@@ -5,6 +5,7 @@ use super::{
     deferred::Deferred,
     handler::OnRejection,
     job::{Schedule, commit},
+    lease::together,
     member::Member,
     predicate,
     recovery::may_have_lost_rows,
@@ -18,7 +19,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::future::Future;
 use std::time::{Duration, Instant};
-use tokio_postgres::{Client, Row, Statement, types::ToSql};
+use tokio_postgres::{Client, Statement, types::ToSql};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -642,80 +643,92 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
 }
 impl Target<'_> {
     async fn record(&self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
-        let sql = op.statement();
-        use ApplicationOperation::*;
-        let status = |row: Option<Row>| {
-            row.map(|r| r.try_get(0))
-                .transpose()
-                .map(ApplicationReply::Status)
-                .map_err(|_| Error::Database)
-        };
-        Ok(match op {
-            Insert {
-                key,
-                event: e,
-                lease: l,
-            } => {
-                let (client, statement) = self.prepared(sql).await?;
-                return status(
-                    client
-                        .query_opt(
-                            &statement,
-                            &[
-                                &key,
-                                &e.id,
-                                &e.stream_id,
-                                &e.stream_version,
-                                &e.global_position,
-                                &e.event_type,
-                                &l.owner_id,
-                                &l.fencing_token,
-                            ],
-                        )
-                        .await
-                        .map_err(|_| Error::Database)?,
-                );
+        let (client, statement) = self.prepared(op.statement()).await?;
+        send(client, &statement, op).await
+    }
+    /// Sends the operations one behind the other, `TOGETHER` at a time without waiting for the
+    /// answers in between. Each such group shares the time that is left when it is sent. After
+    /// one that fails PostgreSQL refuses the rest, so the first that failed says why.
+    async fn record_all(
+        &self,
+        ops: &[ApplicationOperation<'_>],
+    ) -> Result<Vec<ApplicationReply>, Error> {
+        let mut replies = Vec::with_capacity(ops.len());
+        for ops in ops.chunks(TOGETHER) {
+            let (client, statement) = self.prepared(ops[0].statement()).await?;
+            if ops.iter().any(|op| op.statement() != ops[0].statement()) {
+                return Err(Error::State);
             }
-            Lock { key, event_id } => {
-                let (client, statement) = self.prepared(sql).await?;
-                return status(
-                    client
-                        .query_opt(&statement, &[&key, &event_id])
-                        .await
-                        .map_err(|_| Error::Database)?,
-                );
+            for reply in together(ops.iter().map(|op| send(client, &statement, *op))).await {
+                replies.push(reply?);
             }
-            Reclaim {
-                key,
-                event_id,
-                lease: l,
-            } => ApplicationReply::Affected(
-                self.exec(sql, &[&key, &event_id, &l.owner_id, &l.fencing_token])
-                    .await?,
-            ),
-            Complete {
-                key,
-                event_id,
-                token,
-                completion: c,
-            } => ApplicationReply::Affected(
-                self.exec(
-                    sql,
-                    &[
-                        &key,
-                        &event_id,
-                        &c.status(),
-                        &c.error_message(),
-                        &token,
-                        &c.output_positions(),
-                    ],
-                )
-                .await?,
-            ),
-            ClearCascade { key, event_id } => {
-                ApplicationReply::Affected(self.exec(sql, &[&key, &event_id]).await?)
-            }
-        })
+        }
+        Ok(replies)
+    }
+}
+/// How many of the ledger's statements go out at once: few enough that they usually
+/// end soon after the time they were given.
+const TOGETHER: usize = 50;
+/// Runs the operation, whose statement is prepared.
+async fn send(
+    client: &Client,
+    statement: &Statement,
+    op: ApplicationOperation<'_>,
+) -> Result<ApplicationReply, Error> {
+    use ApplicationOperation::*;
+    let status = async |p: &[&(dyn ToSql + Sync)]| {
+        let row = client.query_opt(statement, p).await;
+        let status = row.and_then(|row| row.map(|row| row.try_get(0)).transpose());
+        status
+            .map(ApplicationReply::Status)
+            .map_err(|_| Error::Database)
+    };
+    let affected = async |p: &[&(dyn ToSql + Sync)]| {
+        let rows = client.execute(statement, p).await;
+        rows.map(ApplicationReply::Affected)
+            .map_err(|_| Error::Database)
+    };
+    match op {
+        Insert {
+            key,
+            event: e,
+            lease: l,
+        } => {
+            status(&[
+                &key,
+                &e.id,
+                &e.stream_id,
+                &e.stream_version,
+                &e.global_position,
+                &e.event_type,
+                &l.owner_id,
+                &l.fencing_token,
+            ])
+            .await
+        }
+        Lock { key, event_id } => status(&[&key, &event_id]).await,
+        Reclaim {
+            key,
+            event_id,
+            lease: l,
+        } => affected(&[&key, &event_id, &l.owner_id, &l.fencing_token]).await,
+        Complete {
+            key,
+            event_id,
+            token,
+            completion: c,
+        } => {
+            affected(&[
+                &key,
+                &event_id,
+                &c.status(),
+                &c.error_message(),
+                &token,
+                &c.output_positions(),
+            ])
+            .await
+        }
+        ClearCascade { key, event_id } => affected(&[&key, &event_id]).await,
     }
 }
 impl SubscriptionStreamTarget<Fact> for Target<'_> {
@@ -819,6 +832,23 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
             .iter()
             .map(|r| r.try_get(0).map_err(|_| Error::Database))
             .collect()
+    }
+    async fn ledger_all(
+        &mut self,
+        ops: &[ApplicationOperation<'_>],
+    ) -> Result<Vec<ApplicationReply>, Error> {
+        let replied = self.record_all(ops).await;
+        replied.map_err(|error| self.clock.fault(error))
+    }
+    async fn unclaim(
+        &mut self,
+        s: &'static str,
+        key: &str,
+        events: &[&str],
+        fencing_token: i64,
+    ) -> Result<u64, Error> {
+        let deleted = self.exec(s, &[&key, &events, &fencing_token]).await;
+        deleted.map_err(|error| self.clock.fault(error))
     }
     async fn defer(
         &mut self,
