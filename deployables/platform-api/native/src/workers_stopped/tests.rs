@@ -104,6 +104,7 @@ impl State {
         };
         if method == "PATCH" {
             let patch: Value = serde_json::from_str(body).unwrap();
+            let spec = thing["spec"].clone();
             match kind {
                 "application/merge-patch+json" => merge(thing, &patch),
                 "application/json-patch+json" => match patched(thing, &patch) {
@@ -111,6 +112,10 @@ impl State {
                     None => return (422, secret),
                 },
                 _ => return (415, secret),
+            }
+            if thing["spec"] != spec {
+                let generation = thing["metadata"]["generation"].as_u64();
+                thing["metadata"]["generation"] = json!(generation.unwrap_or(0) + 1);
             }
         } else {
             // The role of the Job may not read what KEDA has.
@@ -139,7 +144,7 @@ impl Kubernetes {
             ..State::default()
         };
         let worker = json!({
-            "metadata": {},
+            "metadata": {"generation": 4},
             "spec": {"replicas": count, "selector": {"matchLabels": {"app": "platform-worker"}}},
             "status": {"replicas": count, "availableReplicas": count, "readyReplicas": count},
         });
@@ -149,6 +154,15 @@ impl Kubernetes {
             state.scaled.insert(WORKER.into(), scaled);
         }
         Self(Arc::new(Mutex::new(state)))
+    }
+
+    /// As somebody sets it by hand.
+    fn set(&self, count: u64) {
+        let patch = json!({"spec": {"replicas": count}}).to_string();
+        let path = format!("/apis/apps/v1/namespaces/here/deployments/{WORKER}/scale");
+        let kind = "application/merge-patch+json";
+        let (status, _) = self.state().answer("PATCH", &path, kind, &patch);
+        assert_eq!(status, 200);
     }
 
     fn count(&self) -> u64 {
@@ -422,20 +436,36 @@ async fn a_stop_while_the_worker_still_goes_runs_no_command() {
 #[tokio::test]
 async fn a_run_after_one_that_was_killed_gives_back_what_that_one_took() {
     // Killed without a word: the worker is at none, and the note says how many it ran.
-    let kubernetes = Kubernetes::with(0, false);
-    let notes = json!({OWNER_AT: "helm-hook:killed", BEFORE_AT: "3"});
-    kubernetes.state().deployments.get_mut(WORKER).unwrap()["metadata"] =
-        json!({"annotations": notes});
+    let killed = async |kubernetes: &Kubernetes| {
+        let cluster = kubernetes.cluster().await;
+        let found = cluster.deployment(WORKER).await.unwrap().unwrap();
+        let lowered = cluster.lower(WORKER, "helm-hook:killed", &found).await;
+        assert!(lowered.is_ok());
+        assert_eq!(
+            kubernetes.notes(),
+            json!({OWNER_AT: "helm-hook:killed", BEFORE_AT: "3@5"})
+        );
+    };
+    let kubernetes = Kubernetes::with(3, false);
+    killed(&kubernetes).await;
+    // The next one is killed too.
+    killed(&kubernetes).await;
     let (code, said) = ran(&kubernetes, &options("exit 9"), None).await;
     assert_eq!((code, kubernetes.count()), (9, 3), "{said}");
     assert_eq!(kubernetes.notes(), json!({}));
 
-    // A note that the rollout has overtaken says nothing: the count is what the chart set since.
-    let kubernetes = Kubernetes::with(1, false);
-    kubernetes.state().deployments.get_mut(WORKER).unwrap()["metadata"] =
-        json!({"annotations": notes});
-    let (_, said) = ran(&kubernetes, &options("exit 9"), None).await;
-    assert_eq!(kubernetes.count(), 1, "{said}");
+    // Once somebody has set a count, the note says nothing, also where they want none.
+    for counts in [&[1][..], &[3, 0]] {
+        let kubernetes = Kubernetes::with(3, false);
+        killed(&kubernetes).await;
+        for count in counts {
+            kubernetes.set(*count);
+        }
+        let (code, said) = ran(&kubernetes, &options("exit 9"), None).await;
+        let last = counts[counts.len() - 1];
+        assert_eq!((code, kubernetes.count()), (9, last), "{said}");
+        assert_eq!(kubernetes.notes(), json!({}));
+    }
 
     let kubernetes = Kubernetes::with(0, true);
     merge(
@@ -489,17 +519,30 @@ async fn nobody_else_loses_what_they_set_meanwhile() {
         let script = format!("touch {begun:?}; sleep 0.3; exit 4");
         let sets = async {
             until(|| begun.exists()).await;
-            let set = json!({"spec": {"replicas": count}});
-            merge(
-                kubernetes.state().deployments.get_mut(WORKER).unwrap(),
-                &set,
-            );
+            kubernetes.set(count);
         };
         let options = options(&script);
         let (_, ()) = tokio::join!(ran(&kubernetes, &options, None), sets);
         assert_eq!((kubernetes.count(), kubernetes.notes()), (count, json!({})));
         fs_remove(&begun).unwrap();
     }
+}
+
+#[tokio::test]
+async fn it_says_that_keda_has_gone() {
+    let begun = file("gone");
+    let kubernetes = Kubernetes::with(2, true);
+    let goes = async {
+        until(|| begun.exists()).await;
+        kubernetes.state().scaled.clear();
+    };
+    let options = options(&format!("touch {begun:?}; sleep 0.3"));
+    let ((code, said), ()) = tokio::join!(ran(&kubernetes, &options, None), goes);
+    assert!(
+        code == 0 && said.contains("does not scale chase-platform-worker any more"),
+        "{said}"
+    );
+    fs_remove(&begun).unwrap();
 }
 
 #[tokio::test]

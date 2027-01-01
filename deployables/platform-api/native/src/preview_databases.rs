@@ -2,7 +2,7 @@
 //! the PostgreSQL that the preview has to itself. It follows `preview-postgres.ts`. Nothing runs it yet. The log can be
 //! public, so a line holds counts, names of settings and SQLSTATEs, and never an address, a login or a password.
 
-use crate::config::database_setting;
+use crate::config::{database_setting, verified};
 use chase_sets_event_store::{DbError, Limits, Pool, Session, Type, column};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -93,7 +93,17 @@ fn parts(url: &str) -> Option<[String; 3]> {
     read.try_into().ok()
 }
 
-/// The superuser's address of another database of the cluster.
+/// The superuser's address as the connector takes it. None where waiting for the server could not help.
+fn admin_address(admin: &str, environment: Option<&str>) -> Option<String> {
+    let admin = verified(admin.to_owned(), environment);
+    let url = Url::parse(&admin).ok()?;
+    let is_verified = url
+        .query_pairs()
+        .any(|(name, value)| name == "sslmode" && value == "verify-full");
+    (url.has_host() && is_verified).then_some(admin)
+}
+
+/// The same of another database of the cluster.
 fn address(admin: &str, database: &str) -> Option<String> {
     let mut url = Url::parse(admin).ok()?;
     url.path_segments_mut().ok()?.clear().push(database);
@@ -131,9 +141,11 @@ async fn ensure(settings: &BTreeMap<String, String>, say: &impl Fn(&str)) -> Res
     if !matches!(setting(ENVIRONMENT), Some("preview" | "test")) {
         return Err(format!("{ADMIN} is for previews alone"));
     }
+    let admin = admin_address(admin, setting(ENVIRONMENT))
+        .ok_or_else(|| format!("{ADMIN} is no address with a verified certificate"))?;
     let all = wanted(settings)?;
 
-    let pool = Pool::new(admin, LIMITS);
+    let pool = Pool::new(&admin, LIMITS);
     let mut db = ready(&pool).await?;
     for ((database, login), one) in &all {
         let made = made(&mut db, database, login, &one.password).await;
@@ -144,7 +156,7 @@ async fn ensure(settings: &BTreeMap<String, String>, say: &impl Fn(&str)) -> Res
         if one.extensions.is_empty() {
             continue;
         }
-        let address = address(admin, database).ok_or_else(|| format!("{ADMIN} is no address"))?;
+        let address = address(&admin, database).ok_or_else(|| format!("{ADMIN} is no address"))?;
         let installed = installed(&Pool::new(address, LIMITS), &one.extensions).await;
         installed.map_err(|error| format!("the extensions: {error}"))?;
     }
@@ -299,6 +311,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_preview_is_reached_with_a_verified_certificate() {
+        let plain = "postgresql://a:b@postgres:5432/postgres?sslmode=disable";
+        let admin = admin_address(plain, Some("preview")).unwrap();
+        assert_eq!(admin, verified(plain.into(), Some("preview")));
+        let find = address(&admin, "find").unwrap();
+        assert!(find.contains("/find?sslmode=verify-full&sslrootcert=/var/run/secrets/"));
+        for refused in [plain, "postgresql://a:b@postgres/postgres", "hidden"] {
+            assert_eq!(admin_address(refused, Some("test")), None);
+        }
+    }
+
     #[tokio::test]
     async fn it_works_for_previews_alone() {
         let ran = async |all: &[(&str, &str)]| {
@@ -312,5 +336,10 @@ mod tests {
             let (is_fine, said) = ran(&[(ADMIN, url), (ENVIRONMENT, environment)]).await;
             assert!(!is_fine && said.contains("previews alone") && !said.contains("hidden"));
         }
+        // It does not wait for a server that it could not ask.
+        let started = Instant::now();
+        let (is_fine, said) = ran(&[(ADMIN, url), (ENVIRONMENT, "preview")]).await;
+        assert!(!is_fine && said.contains(ADMIN) && !said.contains("hidden"));
+        assert!(started.elapsed() < PAUSE);
     }
 }

@@ -64,6 +64,10 @@ fn the_typescript_is_the_one_this_follows() {
             0x39b8_8312_da70_5096,
         ),
         (
+            part(QUIESCE, "export function createKubernetesClient(", "\n}\n"),
+            0x9938_9f5f_638b_b511,
+        ),
+        (
             part(QUIESCE, "export function spawnShellCommand(", "\n}\n"),
             0xdac5_df3c_aacb_28f7,
         ),

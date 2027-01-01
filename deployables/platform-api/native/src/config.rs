@@ -109,6 +109,14 @@ const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE
 const PREVIEW_PLAINTEXT: &str = "?sslmode=disable";
 const PREVIEW_VERIFIED: &str = "?sslmode=verify-full&sslrootcert=/var/run/secrets/chase-sets/preview-postgres/ca.crt&uselibpqcompat=true";
 
+/// The address as the connector takes it. It still refuses every server but the preview's own.
+pub fn verified(url: String, environment: Option<&str>) -> String {
+    match url.strip_suffix(PREVIEW_PLAINTEXT) {
+        Some(target) if environment == Some("preview") => format!("{target}{PREVIEW_VERIFIED}"),
+        _ => url,
+    }
+}
+
 /// What every native context needs beside its own database: who is calling, and the rate limits.
 pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
@@ -440,12 +448,7 @@ impl Config {
             ownership.hand_back(&Method::GET, chase_sets_payments_api::MODE);
         }
 
-        // The connector still refuses every server but the preview's own.
-        let is_preview = environment.as_deref() == Some("preview");
-        let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
-            Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
-            _ => url,
-        };
+        let verified = |url: String| verified(url, environment.as_deref());
         let whole = |name: &'static str, usual: u32| {
             let given = positive(name)?.map_or(usual, |number| number as u32);
             NonZeroU32::new(given).ok_or(ConfigRefused::NotPositive(name))

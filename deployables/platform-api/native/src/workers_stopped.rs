@@ -50,15 +50,16 @@ const TRIES: usize = 3;
 pub struct Stop(watch::Receiver<bool>);
 
 impl Stop {
-    /// From the signals Kubernetes and a terminal send.
-    pub fn from_signals() -> Self {
+    /// From the signals Kubernetes and a terminal send. They are listened for when this returns: a process that
+    /// cannot hear them must not stop a worker.
+    pub fn from_signals() -> std::io::Result<Self> {
         let (tell, told) = watch::channel(false);
+        let asked = asked_to_stop()?;
         tokio::spawn(async move {
-            if asked_to_stop().await.is_ok() {
-                let _ = tell.send(true);
-            }
+            asked.await;
+            let _ = tell.send(true);
         });
-        Self(told)
+        Ok(Self(told))
     }
 
     async fn came(&self) {
@@ -74,22 +75,26 @@ impl Stop {
 }
 
 #[cfg(unix)]
-async fn asked_to_stop() -> std::io::Result<()> {
+fn asked_to_stop() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
     use tokio::signal::unix::{SignalKind, signal};
     let (mut ended, mut interrupted) = (
         signal(SignalKind::terminate())?,
         signal(SignalKind::interrupt())?,
     );
-    tokio::select! {
-        _ = ended.recv() => {}
-        _ = interrupted.recv() => {}
-    }
-    Ok(())
+    Ok(async move {
+        tokio::select! {
+            _ = ended.recv() => {}
+            _ = interrupted.recv() => {}
+        }
+    })
 }
 
 #[cfg(not(unix))]
-async fn asked_to_stop() -> std::io::Result<()> {
-    tokio::signal::ctrl_c().await
+fn asked_to_stop() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    let mut interrupted = tokio::signal::windows::ctrl_c()?;
+    Ok(async move {
+        let _ = interrupted.recv().await;
+    })
 }
 
 #[derive(Debug)]
@@ -249,7 +254,7 @@ async fn work<'a>(
     let mut found = Vec::new();
     for name in &options.deployments {
         match cluster.deployment(name).await? {
-            Some(deployment) => found.push((name.as_str(), deployment.before())),
+            Some(deployment) => found.push((name.as_str(), deployment)),
             None if options.may_lack => say(&format!(
                 "there is no deployment {name}, so it has no worker to stop"
             )),
@@ -257,7 +262,7 @@ async fn work<'a>(
         }
     }
 
-    for (name, before) in &found {
+    for (name, deployment) in &found {
         if stop.is_here() {
             return Err(End::Stopped);
         }
@@ -265,7 +270,7 @@ async fn work<'a>(
         // Written down before anything is asked: an answer that is lost may still have been a yes.
         lowered.push(Lowered {
             name,
-            before: *before,
+            before: deployment.before(),
             is_scaled: None,
         });
         let is_scaled = cluster.pause(name, &options.owner).await?;
@@ -276,7 +281,7 @@ async fn work<'a>(
             cluster.scale_to_none(name).await?;
         } else {
             say(&format!("KEDA does not scale {name}"));
-            cluster.lower(name, &options.owner, *before).await?;
+            cluster.lower(name, &options.owner, deployment).await?;
         }
     }
 
@@ -445,6 +450,10 @@ async fn give_back(
                 Ok(Patched::NotMine) => {
                     say(&format!("the pause of {name} is no longer this run's"))
                 }
+                // KEDA had it a moment ago, unless its answer to the pause was lost.
+                Ok(Patched::Missing) if one.is_scaled == Some(true) => say(&format!(
+                    "KEDA does not scale {name} any more, and it stays at none until its count is set"
+                )),
                 Ok(Patched::Missing) => {}
                 Err(refused) => {
                     is_back = false;

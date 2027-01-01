@@ -60,7 +60,10 @@ async fn main() -> ExitCode {
         Some((release_start::COMMAND, [])) => Some(release_start::run(setting, say).await),
         Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
         Some((workers_stopped::COMMAND, arguments)) => {
-            let stop = workers_stopped::Stop::from_signals();
+            let Ok(stop) = workers_stopped::Stop::from_signals() else {
+                eprintln!("The signals that end this cannot be heard, so nothing was done.");
+                return ExitCode::FAILURE;
+            };
             return workers_stopped::run(arguments, setting, stop, say)
                 .await
                 .into();

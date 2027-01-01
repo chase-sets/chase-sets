@@ -11,7 +11,8 @@ const WITHIN: Duration = Duration::from_secs(10);
 const PAUSED: &str = "autoscaling.keda.sh/paused-replicas";
 /// Which run stopped a worker. The TypeScript writes and reads it too.
 const OWNER: &str = "chase-sets.com/quiesce-owner";
-/// How many replicas a deployment ran that this lowered, for the run after one that was killed.
+/// How many replicas a deployment ran that this lowered, for the run after one that was killed. Behind the `@` is the
+/// generation the lowering gave it: each later change of its count gives it another, and the note then says nothing.
 const BEFORE: &str = "chase-sets.com/replicas-before-quiesce";
 
 /// A question that was not answered as it should be. Its words are safe to tell.
@@ -41,7 +42,8 @@ pub enum Patched {
 
 pub struct Deployment {
     replicas: u64,
-    noted: Option<u64>,
+    generation: u64,
+    noted: Option<(u64, u64)>,
     pub running: u64,
     pub available: u64,
     pub ready: u64,
@@ -56,9 +58,11 @@ impl Deployment {
         let labels = labels.and_then(Value::as_object).into_iter().flatten();
         Self {
             replicas: count("/spec/replicas"),
+            generation: count("/metadata/generation"),
             noted: value["metadata"]["annotations"][BEFORE]
                 .as_str()
-                .and_then(|noted| noted.parse().ok()),
+                .and_then(|noted| noted.split_once('@'))
+                .and_then(|(count, at)| Some((count.parse().ok()?, at.parse().ok()?))),
             running: count("/status/replicas"),
             available: count("/status/availableReplicas"),
             ready: count("/status/readyReplicas"),
@@ -68,12 +72,20 @@ impl Deployment {
         }
     }
 
-    /// How many it runs when nobody has stopped it: a run that was killed has left it at none, with a note.
+    /// How many it runs when no run has stopped it. One that was killed has left it at none, with a note. Where the
+    /// count was set since, also to none, that is what somebody wants.
     pub fn before(&self) -> u64 {
         match (self.replicas, self.noted) {
-            (0, Some(noted)) => noted,
+            (0, Some((noted, at))) if at == self.generation => noted,
             (replicas, _) => replicas,
         }
+    }
+
+    /// The note of a run that lowers it now. Should somebody else change it at the same time, the generation is
+    /// another one, and nobody believes the note.
+    fn note(&self) -> String {
+        let at = self.generation + u64::from(self.replicas > 0);
+        format!("{}@{at}", self.before())
     }
 }
 
@@ -257,9 +269,9 @@ impl Cluster {
     }
 
     /// The same where nobody else knows how many it ran, with a note of that in the same change.
-    pub async fn lower(&self, name: &str, owner: &str, before: u64) -> Result<(), Refused> {
+    pub async fn lower(&self, name: &str, owner: &str, found: &Deployment) -> Result<(), Refused> {
         let patch = json!({
-            "metadata": {"annotations": {OWNER: owner, BEFORE: before.to_string()}},
+            "metadata": {"annotations": {OWNER: owner, BEFORE: found.note()}},
             "spec": {"replicas": 0},
         });
         let path = self.deployment_path(name);

@@ -523,7 +523,8 @@ It differs from the script in these points:
 2. It takes back only what still carries its own `CHASE_SETS_QUIESCE_OWNER`, in one change that Kubernetes makes whole or not
    at all. Where a newer Job has taken over, or somebody has set another count, that stays.
 3. The count a deployment ran stands in its annotation `chase-sets.com/replicas-before-quiesce` while it is stopped, so the
-   Job after one that was killed gives that count back, and never a higher one.
+   Job after one that was killed gives that count back, and never a higher one. The deployment's generation stands with it:
+   where the count was set since, also to none, the note says nothing.
 4. A deployment goes back to its count also when this fails before the command has begun.
 5. It tries three times to let the worker come back. When that fails after a command that worked, it ends with 1.
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
@@ -532,14 +533,19 @@ It differs from the script in these points:
 It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
 staging runs the script, in a mode that this refuses.
 
+Before the chart runs it, the Job has to give a pod more time to end than the usual 30 seconds: the tries to let the worker
+come back can take longer where Kubernetes is slow to answer.
+
 ## What a release does first
 
 `chase-sets-platform-api release-start` is the fourth. It works in the platform's own database, at
 `PLATFORM_CONTROL_DATABASE_URL`, once the [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md)
 is there, and ends, with 1 when a step fails. Nothing runs it yet.
 
-1. A projection operation whose worker is gone waits again, and one that was to be cancelled is. The TypeScript bootstrap
-   does this too, and nothing else does. Here the operation and the event that tells of it are stored together.
+1. A projection operation that a worker had in hand waits again once that worker's claim has run out, and one that was to be
+   cancelled is. One whose worker stopped a moment ago still has its claim and is left alone: the next worker takes it up. The
+   TypeScript bootstrap, API and worker do this too when they start. Here the operation and the event that tells of it are
+   stored together.
 2. Where `CHASE_SETS_QUIESCED_DEPLOYMENTS` names the worker, it stores that none of an earlier release runs. The API asks for
    that before it writes an event that only a newer worker reads.
 
@@ -552,7 +558,9 @@ is there, and ends, with 1 when a step fails. Nothing runs it yet.
 `PLATFORM_PREVIEW_POSTGRES_ADMIN_URL`, and gives Discovery's the extensions that its login may not install. Where they are
 there already, the login gets the password of the setting and its database. It waits two minutes for that PostgreSQL to
 start. Without that address it does nothing. With it, it refuses every `DEPLOYMENT_ENVIRONMENT` but `preview`, and `test` for its
-spec. Nothing runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does.
+spec. Nothing runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a
+preview that is the authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart does not give this Job yet.
+`release-start` needs it there too.
 
 `native-preview-databases-parity.test.ts` compares it with TypeScript.
 
