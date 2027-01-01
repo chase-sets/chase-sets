@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   classifyChanges,
@@ -24,6 +24,7 @@ import {
   e2eSuites,
   estimatedE2eSuiteDurationSeconds,
 } from "./e2e-suites.mjs";
+import { dbTestsOfHelper } from "./lib/db-test-helper-scope.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
 import { nativeCrateClosure, nativeHostRootCrate } from "./native-host-sources.mjs";
@@ -393,6 +394,7 @@ async function importChangeScopeVariant(source, e2eSpecifier) {
     "./e2e-suites.mjs",
     "./lib/repo.mjs",
     "./lib/risk-policy-v1.mjs",
+    "./lib/db-test-helper-scope.mjs",
     "./lib/discovery-suggestion-parity-scope.mjs",
     "./lib/platform-pr-db-scope.mjs",
   ]) {
@@ -1094,6 +1096,125 @@ describe("change-scope", () => {
     });
     expect(sweep.dbTestsRequired).toBe(true);
     expect(sweep.affectedWorkspaces).toEqual([]);
+  });
+
+  it.each([
+    ["deployables/platform-api/__tests__/catalog-seed-test-support.ts", ["@chase-sets/app-platform-api"]],
+    ["bounded-contexts/inventory/features/import-batches/tests/source-floor-fixture.ts", ["@chase-sets/inventory"]],
+    // Only a DB test of the platform API uses this one, through a package export.
+    [
+      "bounded-contexts/auth/features/sessions/tests/listing-activation-test-support.ts",
+      ["@chase-sets/app-platform-api", "@chase-sets/auth"],
+    ],
+  ])("runs the DB tests that use the helper %s", (changedFile, testedWorkspaces) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.dbTestsRequired).toBe(true);
+    // The DB jobs follow from this list. Every change adds Public Presence.
+    expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName]);
+    expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+  });
+
+  it.each([
+    // One DB test and about a hundred others use it.
+    "deployables/platform-api/__tests__/native-parity/hosts.ts",
+    // No DB test uses it.
+    "deployables/tcgplayer-connector-extension/tests/connector-loop-support.ts",
+  ])("selects no DB tests for the helper %s", (changedFile) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.dbTestsRequired).toBe(false);
+    expect(scope.unitTestsRequired).toBe(true);
+  });
+
+  it("follows a changed helper through other helpers to its tests", () => {
+    const importers = new Map([
+      ["a/tests/rows", new Set(["a/tests/database.ts", "a/rows.test.ts"])],
+      ["a/tests/database", new Set(["a/one.db.test.ts", "b/two.db.test.ts", "a/tests/rows.ts"])],
+      ["a/tests/shared", new Set(["a/one.db.test.ts", "a/rows.test.ts"])],
+    ]);
+    expect(dbTestsOfHelper("a/tests/rows.ts", importers)).toEqual(["a/one.db.test.ts", "b/two.db.test.ts"]);
+    expect(dbTestsOfHelper("a/tests/shared.ts", importers)).toEqual([]);
+    expect(dbTestsOfHelper("a/tests/unused.ts", importers)).toEqual([]);
+  });
+
+  describe("with the test helpers of another checkout", () => {
+    const helper = "bounded-contexts/alpha/tests/rows.ts";
+    const directories = [];
+    afterAll(() => {
+      for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+    });
+
+    function checkout(files, { repository = true } = {}) {
+      const baseDir = mkdtempSync(path.join(tmpdir(), "cs-db-helper-"));
+      directories.push(baseDir);
+      for (const [file, content] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(baseDir, file)), { recursive: true });
+        writeFileSync(path.join(baseDir, file), content);
+      }
+      if (repository) {
+        execFileSync("git", ["init", "--quiet"], { cwd: baseDir });
+        execFileSync("git", ["-c", "core.safecrlf=false", "add", "-A"], { cwd: baseDir });
+      }
+      const dbWorkspace = (name) => {
+        const entry = workspace(baseDir, "bounded-contexts", name, `@test/${name}`);
+        const scripts = { "test:unit": "vitest run", "test:db": "vitest run .db.test." };
+        return { ...entry, packageJson: { ...entry.packageJson, scripts } };
+      };
+      const workspaces = [
+        dbWorkspace("alpha"),
+        dbWorkspace("beta"),
+        workspace(baseDir, "contracts", "gamma", "@test/gamma"),
+      ];
+      return () => classifyChanges({ baseDir, changedFiles: [helper], workspaces });
+    }
+
+    it("reads a file that holds a NUL byte", () => {
+      const scope = checkout({
+        [helper]: "export const rows = [];\n",
+        "bounded-contexts/alpha/rows.db.test.ts": 'const separator = "\0";\nimport { rows } from "./tests/rows";\n',
+      })();
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
+    });
+
+    it("runs the DB tests that still use a deleted helper", () => {
+      const scope = checkout({
+        "bounded-contexts/alpha/rows.db.test.ts": 'import { rows } from "./tests/rows";\n',
+      })();
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
+    });
+
+    it("selects no DB tests when no file quotes a path", () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const scope = checkout({ [helper]: "export const rows = [];\n" })();
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+      expect(scope.dbTestsRequired).toBe(false);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
+    });
+
+    it("runs the DB tests of every workspace when the search fails", () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const scope = checkout({ [helper]: "export const rows = [];\n" }, { repository: false })();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("every DB test runs"));
+      error.mockRestore();
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha", "@test/beta"]);
+      expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+    });
+
+    it("searches a checkout once per process", () => {
+      const classify = checkout({
+        [helper]: "export const rows = [];\n",
+        "bounded-contexts/alpha/rows.db.test.ts": 'import { rows } from "./tests/rows";\n',
+      });
+      const first = classify();
+      rmSync(path.join(directories.at(-1), "bounded-contexts/alpha/rows.db.test.ts"));
+      expect(classify()).toEqual(first);
+      expect(first.dbTestsRequired).toBe(true);
+    });
   });
 
   it.each([
@@ -1861,11 +1982,12 @@ describe("change-scope", () => {
     expect(deployableTestScope.e2eSuiteIds).toEqual([]);
 
     const deployableTestSupportScope = classifyChanges({
-      baseDir,
+      // It reads which tests use the helper, so the folder has to exist.
+      baseDir: repoRoot,
       changedFiles: ["deployables/admin-web/app/routes/test-support/http.ts"],
       workspaces: [
         {
-          ...workspace(baseDir, "deployables", "admin-web", "@test/admin-web"),
+          ...workspace(repoRoot, "deployables", "admin-web", "@test/admin-web"),
           packageJson: {
             name: "@test/admin-web",
             dependencies: {},
