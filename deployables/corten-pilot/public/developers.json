@@ -9597,7 +9597,7 @@
       "confirmation": false,
       "idempotency": "not-applicable",
       "dry_run": false,
-      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Optional listing status.\"\n    },\n    \"limit\": {\n      \"type\": \"integer\",\n      \"description\": \"Maximum listings to return.\"\n    },\n    \"offset\": {\n      \"type\": \"integer\",\n      \"description\": \"Result offset.\"\n    }\n  }\n}",
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Only listings with this status. Leave it out, or use all, to list every listing.\",\n      \"enum\": [\n        \"draft\",\n        \"active\",\n        \"paused\",\n        \"withdrawn\",\n        \"all\"\n      ]\n    },\n    \"limit\": {\n      \"type\": \"integer\",\n      \"description\": \"Maximum listings to return.\"\n    },\n    \"offset\": {\n      \"type\": \"integer\",\n      \"description\": \"Result offset.\"\n    }\n  }\n}",
       "output_schema": null,
       "manifest": {
         "name": "marketplace.list-listings",
@@ -9619,7 +9619,14 @@
             },
             "status": {
               "type": "string",
-              "description": "Optional listing status."
+              "description": "Only listings with this status. Leave it out, or use all, to list every listing.",
+              "enum": [
+                "draft",
+                "active",
+                "paused",
+                "withdrawn",
+                "all"
+              ]
             },
             "limit": {
               "type": "integer",
@@ -11327,7 +11334,7 @@
       "confirmation": true,
       "idempotency": "required",
       "dry_run": true,
-      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"offerId\",\n    \"priceAmount\",\n    \"priceCurrencyCode\",\n    \"confirmationText\",\n    \"attemptId\",\n    \"requestHash\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated buyer account scope.\"\n    },\n    \"offerId\": {\n      \"type\": \"string\",\n      \"description\": \"Submitted Offer identifier.\"\n    },\n    \"attemptId\": {\n      \"type\": \"string\",\n      \"description\": \"Opaque Marketplace attempt identity retained across retries.\"\n    },\n    \"requestHash\": {\n      \"type\": \"string\",\n      \"description\": \"SHA-256 of the canonical Marketplace command.\"\n    },\n    \"priceAmount\": {\n      \"type\": \"string\",\n      \"description\": \"Offer unit price in decimal currency format.\"\n    },\n    \"priceCurrencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Buyer-authored three-letter ISO-4217 Offer price currency code.\"\n    },\n    \"confirmationText\": {\n      \"type\": \"string\",\n      \"description\": \"Exact user or policy confirmation text.\"\n    },\n    \"confirmed\": {\n      \"type\": \"boolean\",\n      \"description\": \"Confirm this exact action.\"\n    }\n  }\n}",
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"offerId\",\n    \"priceAmount\",\n    \"priceCurrencyCode\",\n    \"idempotencyKey\",\n    \"confirmationText\",\n    \"attemptId\",\n    \"requestHash\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated buyer account scope.\"\n    },\n    \"offerId\": {\n      \"type\": \"string\",\n      \"description\": \"Submitted Offer identifier.\"\n    },\n    \"attemptId\": {\n      \"type\": \"string\",\n      \"description\": \"Opaque Marketplace attempt identity retained across retries.\"\n    },\n    \"requestHash\": {\n      \"type\": \"string\",\n      \"description\": \"SHA-256 of the canonical Marketplace command.\"\n    },\n    \"priceAmount\": {\n      \"type\": \"string\",\n      \"description\": \"Offer unit price in decimal currency format.\"\n    },\n    \"priceCurrencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Buyer-authored three-letter ISO-4217 Offer price currency code.\"\n    },\n    \"idempotencyKey\": {\n      \"type\": \"string\",\n      \"description\": \"Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.\"\n    },\n    \"confirmationText\": {\n      \"type\": \"string\",\n      \"description\": \"Exact user or policy confirmation text.\"\n    },\n    \"confirmed\": {\n      \"type\": \"boolean\",\n      \"description\": \"Confirm this exact action.\"\n    }\n  }\n}",
       "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"id\",\n    \"offerId\",\n    \"version\",\n    \"status\",\n    \"resourceUri\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"id\": {\n      \"type\": \"string\",\n      \"description\": \"Offer identifier.\"\n    },\n    \"offerId\": {\n      \"type\": \"string\",\n      \"description\": \"Offer identifier.\"\n    },\n    \"version\": {\n      \"type\": \"integer\",\n      \"description\": \"Committed offer stream version.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Lifecycle write result.\"\n    },\n    \"resourceUri\": {\n      \"type\": \"string\",\n      \"description\": \"MCP resource URI for the offer.\"\n    },\n    \"catalogItemId\": {\n      \"type\": \"string\",\n      \"description\": \"Catalog item used to submit the offer.\"\n    },\n    \"productId\": {\n      \"type\": \"string\",\n      \"description\": \"Product targeted by the offer.\"\n    },\n    \"counteredOfferId\": {\n      \"type\": \"string\",\n      \"description\": \"Offer being countered when this receipt came from a counter-offer.\"\n    }\n  }\n}",
       "manifest": {
         "name": "marketplace.update-offer-price",
@@ -11344,6 +11351,7 @@
             "offerId",
             "priceAmount",
             "priceCurrencyCode",
+            "idempotencyKey",
             "confirmationText",
             "attemptId",
             "requestHash"
@@ -11372,6 +11380,10 @@
             "priceCurrencyCode": {
               "type": "string",
               "description": "Buyer-authored three-letter ISO-4217 Offer price currency code."
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "description": "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it."
             },
             "confirmationText": {
               "type": "string",

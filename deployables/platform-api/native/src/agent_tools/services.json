@@ -10699,7 +10699,11 @@
             "required": ["accountId"],
             "properties": {
               "accountId": { "type": "string", "description": "Authenticated account scope." },
-              "status": { "type": "string", "description": "Optional listing status." },
+              "status": {
+                "type": "string",
+                "description": "Only listings with this status. Leave it out, or use all, to list every listing.",
+                "enum": ["draft", "active", "paused", "withdrawn", "all"]
+              },
               "limit": { "type": "integer", "description": "Maximum listings to return." },
               "offset": { "type": "integer", "description": "Result offset." }
             }
@@ -11224,6 +11228,7 @@
               "offerId",
               "priceAmount",
               "priceCurrencyCode",
+              "idempotencyKey",
               "confirmationText",
               "attemptId",
               "requestHash"
@@ -11240,6 +11245,10 @@
               "priceCurrencyCode": {
                 "type": "string",
                 "description": "Buyer-authored three-letter ISO-4217 Offer price currency code."
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "description": "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it."
               },
               "confirmationText": { "type": "string", "description": "Exact user or policy confirmation text." },
               "confirmed": { "type": "boolean", "description": "Confirm this exact action." }
@@ -11266,7 +11275,7 @@
           "audit": {
             "eventName": "mcp.marketplace.update-offer-price",
             "targetType": "offer",
-            "sensitiveInputFields": ["confirmationText"]
+            "sensitiveInputFields": ["confirmationText", "idempotencyKey"]
           },
           "expectedUsage": ["Use only when the buyer explicitly authorizes both members of a submitted Offer price."],
           "outputSchema": {

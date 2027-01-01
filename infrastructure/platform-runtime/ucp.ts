@@ -1695,6 +1695,11 @@ async function invokeNonIdempotentMcpTool(
   args: Readonly<Record<string, unknown>>,
   meta: UcpRequestMeta,
 ) {
+  // Counted as over REST. A checkout completed or cancelled without a signature changes nothing on either.
+  if (!tool.idempotencyKeyRequired && !tool.annotations.readOnlyHint) {
+    const rateLimit = enforceAgentGrantRateLimit(c, options, tool.name);
+    if (rateLimit) return rateLimit;
+  }
   const limit = await acquireUcpMcpToolCallLease(c, options, tool);
   if (!limit.allowed) {
     return ucpMcpToolLimitEnvelope(limit.reason);

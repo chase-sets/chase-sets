@@ -2,6 +2,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::game;
+use crate::gates::{Evidence, Gates};
 use crate::import::{self, Asked, Planned};
 use crate::mapping::Mapping;
 use crate::profile::{Profile, Role};
@@ -17,7 +18,7 @@ pub struct Blocker {
 }
 
 impl Blocker {
-    fn new(code: &'static str, message: impl Into<String>, action: &'static str) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>, action: &'static str) -> Self {
         Self {
             code,
             message: message.into(),
@@ -61,6 +62,7 @@ pub struct Wanted<'a> {
     /// All versions, and what was counted: what an import at Scrydex is estimated with.
     pub profiles: &'a [Profile],
     pub counts: &'a Counts,
+    pub gates: Option<&'a dyn Gates>,
 }
 
 /// Whether the profile can be asked for a record of this kind.
@@ -225,6 +227,7 @@ pub fn plan(wanted: &Wanted<'_>) -> Unit {
     let is_without = mapping.is_some_and(Mapping::is_without_equivalent);
     let is_ours = sets.is_none() && !names_products;
 
+    let mut evidence = Evidence::default();
     let mut blockers = if is_without {
         Vec::new()
     } else {
@@ -248,6 +251,11 @@ pub fn plan(wanted: &Wanted<'_>) -> Unit {
                 "Review the accepted Provider Scope Mapping before refreshing set names.",
             ));
         }
+        if let Some(gates) = wanted.gates {
+            let (rollout, stops) = gates.rollout(profile);
+            evidence.rollout = rollout;
+            blockers.extend(stops);
+        }
         if is_ours && !import::is_known(profile.provider()) {
             blockers.push(Blocker::new(
                 "provider-adapter-missing",
@@ -257,6 +265,11 @@ pub fn plan(wanted: &Wanted<'_>) -> Unit {
                 ),
                 "Register and configure this provider adapter before selecting the unit.",
             ));
+        } else if let Some(gates) = wanted.gates.filter(|_| is_ours) {
+            let readiness = gates.readiness(profile);
+            evidence.credentials = readiness.credentials;
+            evidence.transport = readiness.transport;
+            blockers.extend(readiness.blockers);
         }
     }
 
@@ -318,7 +331,13 @@ pub fn plan(wanted: &Wanted<'_>) -> Unit {
                 let Wanted {
                     profiles, counts, ..
                 } = *wanted;
-                scrydex::plan(&profile.unit, asked, language, profiles, counts).map(Some)
+                let planned = scrydex::plan(&profile.unit, asked, language, profiles, counts);
+                planned.map(|mut estimate| {
+                    if let Some(gates) = wanted.gates {
+                        gates.usage().tell(&mut estimate);
+                    }
+                    Some(estimate)
+                })
             } else {
                 match import::plan(profile.provider(), &profile.unit, asked) {
                     Planned::Import(import) => Ok(Some(import.estimate())),
@@ -366,7 +385,7 @@ pub fn plan(wanted: &Wanted<'_>) -> Unit {
         "defaultSelected": !is_without && is_eligible,
         "selected": is_selected,
         "childExecutionScope": child,
-        "planningEvidence": { "rollout": [], "credentials": [], "transport": [] },
+        "planningEvidence": evidence.value(),
         "estimate": estimate,
         "blockers": blockers.iter().map(Blocker::value).collect::<Vec<_>>(),
         "explanation": explanation,

@@ -695,7 +695,10 @@ describe("payments routes", () => {
       );
 
     // Control: with a confirmation token, a failure that is not a Payments domain error reads as in progress.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const unclassified = await startPayment();
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
     expect(unclassified.status).toBe(409);
     await expect(unclassified.json()).resolves.toMatchObject({ error: { code: "payment_start_ambiguous" } });
 
@@ -1637,19 +1640,15 @@ describe("payments routes", () => {
   it.each([
     ["createAccountPayment", "/account/payments"],
     ["recoverCheckoutPayment", "/account/checkout/recover"],
-  ] as const)("explains a refused %s, but not a failed one or one the provider stopped", async (command, path) => {
+    ["reconcileSavedCheckoutSetupSession", "/account/payment-methods/setup-sessions/cs_1/reconcile"],
+  ] as const)("explains a refused %s but not a failed one", async (command, path) => {
     const answer = vi
       .fn()
-      .mockRejectedValueOnce(
-        new ProviderAdapterError("configuration", "No such customer: 'cus_1' client_secret=abc", 400, false, "missing"),
-      )
-      .mockRejectedValueOnce(new ProviderTimeoutError(1000))
       .mockRejectedValueOnce(new PaymentsDomainError("Order ord_1 was not found."))
       .mockRejectedValueOnce(new DeferredPaymentNotSent("Check your payment details and try a new Pay submission."))
       .mockRejectedValueOnce(
         Object.assign(new Error("Only USD settlement is supported."), { name: "SettlementDomainError" }),
       )
-      .mockRejectedValueOnce(new PaymentsDomainError("Declined.", "payment_creation_rejected"))
       .mockRejectedValueOnce(Object.assign(new Error("connect ECONNREFUSED 10.0.0.4:5432"), { code: "ECONNREFUSED" }));
     const app = buildAccountApp({
       actor: {
@@ -1673,6 +1672,58 @@ describe("payments routes", () => {
       });
 
     try {
+      for (const message of [
+        "Order ord_1 was not found.",
+        "Check your payment details and try a new Pay submission.",
+        "Only USD settlement is supported.",
+      ]) {
+        const refused = await send();
+        expect(refused.status).toBe(400);
+        await expect(refused.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
+      }
+      expect(logged).not.toHaveBeenCalled();
+
+      const failed = await send();
+      expect(failed.status).toBe(500);
+      expect(await failed.text()).not.toContain("ECONNREFUSED");
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it.each([
+    ["createAccountPayment", "/account/payments"],
+    ["recoverCheckoutPayment", "/account/checkout/recover"],
+  ] as const)("says in our own words that the provider stopped %s", async (command, path) => {
+    const answer = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ProviderAdapterError("configuration", "No such customer: 'cus_1' client_secret=abc", 400, false, "missing"),
+      )
+      .mockRejectedValueOnce(new ProviderTimeoutError(1000))
+      .mockRejectedValueOnce(new PaymentsDomainError("Declined.", "payment_creation_rejected"));
+    const app = buildAccountApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: `acc_stopped_${command}`,
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["orders.view", "orders.manage"],
+      },
+      services: { ...createServices(), [command]: answer },
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const send = () =>
+      app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.217" },
+        body: JSON.stringify({ orderIds: ["ord_1"] }),
+      });
+
+    try {
       for (const failure of [
         { category: "configuration", providerStatus: 400, providerCode: "missing" },
         { category: "provider_unavailable", providerStatus: undefined, providerCode: undefined },
@@ -1687,28 +1738,12 @@ describe("payments routes", () => {
         });
         expect(logged).toHaveBeenLastCalledWith("A payment could not be started at the provider:", failure);
       }
-      expect(logged).toHaveBeenCalledTimes(2);
-
-      for (const message of [
-        "Order ord_1 was not found.",
-        "Check your payment details and try a new Pay submission.",
-        "Only USD settlement is supported.",
-      ]) {
-        const refused = await send();
-        expect(refused.status).toBe(400);
-        await expect(refused.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
-      }
       const declined = await send();
       expect(declined.status).toBe(409);
       await expect(declined.json()).resolves.toEqual({
         error: { code: "payment_creation_rejected", message: "Declined." },
       });
       expect(logged).toHaveBeenCalledTimes(2);
-
-      const failed = await send();
-      expect(failed.status).toBe(500);
-      expect(await failed.text()).not.toContain("ECONNREFUSED");
-      expect(logged).toHaveBeenCalledTimes(3);
     } finally {
       logged.mockRestore();
     }
@@ -1717,7 +1752,7 @@ describe("payments routes", () => {
   it("still calls a payment with new card details unresolved when the provider failed", async () => {
     const services = createServices();
     vi.mocked(services.createAccountPayment).mockRejectedValueOnce(
-      new ProviderAdapterError("configuration", "No such customer: 'cus_1'", 400),
+      new ProviderAdapterError("configuration", "No such customer: 'cus_1'", 400, false, "missing"),
     );
     const app = buildAccountApp({
       actor: {
@@ -1731,15 +1766,25 @@ describe("payments routes", () => {
       },
       services,
     });
-    const response = await app.request("/account/payments", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderIds: ["ord_1"], confirmationTokenId: "ctoken_synthetic" }),
-    });
-    expect(response.status).toBe(409);
-    const body = await response.text();
-    expect(body).toContain("payment_start_ambiguous");
-    expect(body).not.toContain("No such customer");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const response = await app.request("/account/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderIds: ["ord_1"], confirmationTokenId: "ctoken_synthetic" }),
+      });
+      expect(response.status).toBe(409);
+      const body = await response.text();
+      expect(body).toContain("payment_start_ambiguous");
+      expect(body).not.toContain("No such customer");
+      expect(logged).toHaveBeenCalledExactlyOnceWith("Payment start failed without an answer:", {
+        category: "configuration",
+        providerStatus: 400,
+        providerCode: "missing",
+      });
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("returns payment timelines for the current account", async () => {

@@ -231,10 +231,9 @@ function fixture(checkoutServices?: ReturnType<typeof checkoutModule.createServi
   const createAccountPayment = vi.spyOn(payments.payments, "createAccountPayment");
   const recoverCheckoutPayment = vi.spyOn(payments.payments, "recoverCheckoutPayment");
   if (!paymentRuntime) {
-    // Refusals on purpose, so they answer 400. Any other error is a general 500.
-    const refusal = (message: string) => Object.assign(new Error(message), { name: "PaymentsDomainError" });
-    createAccountPayment.mockRejectedValue(refusal("Synthetic rejected start"));
-    recoverCheckoutPayment.mockRejectedValue(refusal("Synthetic rejected recovery"));
+    const refused = (message: string) => Object.assign(new Error(message), { name: "PaymentsDomainError" });
+    createAccountPayment.mockRejectedValue(refused("Synthetic rejected start"));
+    recoverCheckoutPayment.mockRejectedValue(refused("Synthetic rejected recovery"));
   }
   const mountedModules = [
     { module: paymentsModule, services: payments },

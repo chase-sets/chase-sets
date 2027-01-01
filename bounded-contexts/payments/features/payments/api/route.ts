@@ -530,13 +530,17 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
           if (stale) {
             return stale;
           }
-          if (
-            errorCode(error) === "payment_start_ambiguous" ||
-            (body.confirmationTokenId != null &&
-              !(error instanceof PaymentsDomainError) &&
-              !(error instanceof DeferredPaymentNotSent) &&
-              !(error instanceof ProviderWriteRefused))
-          ) {
+          const unexpected =
+            !(error instanceof PaymentsDomainError) &&
+            !(error instanceof DeferredPaymentNotSent) &&
+            !(error instanceof ProviderWriteRefused);
+          if (errorCode(error) === "payment_start_ambiguous" || (body.confirmationTokenId != null && unexpected)) {
+            // The buyer is told only that the payment may be under way, so the cause is kept here.
+            if (unexpected)
+              console.error(
+                "Payment start failed without an answer:",
+                isProviderFailure(error) ? loggableProviderFailure(error) : error,
+              );
             return c.json(
               {
                 error: {
@@ -727,7 +731,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
           console.error("A card setup could not be confirmed at the provider:", loggableProviderFailure(error));
           return c.json({ error: { code: "validation_failed", message: SETUP_NOT_CONFIRMED } }, 400);
         }
-        return c.json({ error: { code: "validation_failed", message: statedRefusal(error).message } }, 400);
+        return c.json({ error: { code: "validation_failed", message: startRefusal(error).message } }, 400);
       }
     })
     .post(
