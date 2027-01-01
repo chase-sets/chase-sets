@@ -1250,9 +1250,11 @@ const productionAppComponentRequests = {
 // little room. Node sizes its heap by the limit: 560 MiB at 1 GiB and 864 MiB here.
 // The API's node had 1120 MiB available beside that worker, so one that grows to this limit still leaves it some; at
 // 2 GiB it would not. The request stays: a larger one would keep the Corten apps from fitting on one remaining node.
+// At a limit of 1 CPU the worker was throttled in 108 of 200 periods during a promotion on 2026-12-31, while 0.85 of its
+// node's 2 CPUs were idle. The API requests more than the worker, so it still gets its share when both are busy.
 const productionAppComponentLimits = {
   "platform-api": { cpu: "1", memory: "1Gi" },
-  "platform-worker": { cpu: "1", memory: "1536Mi" },
+  "platform-worker": { cpu: "1500m", memory: "1536Mi" },
 };
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.

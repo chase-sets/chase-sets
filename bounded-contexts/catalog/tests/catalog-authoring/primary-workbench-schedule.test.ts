@@ -38,7 +38,6 @@ describe("Catalog authoring workbench composition", () => {
       productMeasureProfiles: {} as never,
       scopeRegistry: {} as never,
       providerScopeMappings: {} as never,
-      countCapture: null,
       providerScopeDiscovery: {
         listRefreshSchedules,
         recordExtensionScopeObservations: async () => {

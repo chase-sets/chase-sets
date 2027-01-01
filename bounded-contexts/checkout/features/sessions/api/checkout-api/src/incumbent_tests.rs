@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
-    list_confirmation, list_lines, list_review, offer_match, payments, readiness, routes,
+    list_confirmation, list_lines, list_review, offer_match, others, payments, readiness, routes,
     sell_list, session_address, session_cancel, session_change, session_preview, session_start,
     session_state, sessions, support,
 };
@@ -620,25 +620,25 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorBody(",
             "\nconst savedCheckoutInstrumentUnavailableCode",
-            0xb195_21b8_df58_9226,
+            0x4680_f51e_b6c6_6915,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/shipping-option\"",
             "\n  });\n",
-            0xb790_154f_d49e_61ec,
+            0xaa72_96d8_0523_8c80,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/authenticity-check-opt-in\"",
             "\n  });\n",
-            0xdeaf_5859_314f_65a6,
+            0x6249_0703_1882_d7ba,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/optimization-goal\"",
             "\n  });\n",
-            0xff30_d443_a672_54a8,
+            0xc50f_f8bb_fbbc_dafc,
         ),
         (
             SESSION_ROUTES,
@@ -1016,7 +1016,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions\", async (c) => {",
             "\n  });\n",
-            0x70e2_4bb5_ccab_8442,
+            0x5e41_a71b_0db0_bd05,
         ),
         (
             SESSION_ROUTES,
@@ -1052,7 +1052,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "  app.post(\"/checkout-sessions/:sessionId/shipping-address\",",
             "\n  });\n",
-            0x26e0_dbdb_e967_c32b,
+            0x2f89_1b1b_d328_4287,
         ),
         (
             SESSION_RUNTIME,
@@ -1100,13 +1100,13 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/fulfillment-preview\"",
             "\n  });\n",
-            0x2728_1142_369b_37b8,
+            0xdd04_85fa_c7e1_984c,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/cancel\"",
             "\n  });\n",
-            0xc0e2_6faa_804d_eacd,
+            0xfd98_d774_6b96_36f7,
         ),
         (
             SESSION_ENTRY,
@@ -1136,7 +1136,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0xf18d_3921_3579_fc0b,
+            0x2480_da2f_cdfd_610b,
         ),
         (
             CONFIRMING,
@@ -2008,12 +2008,24 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.checkout.session.not.found",
         session_state::NOT_FOUND,
     );
-    let key = "checkout.support.request.checkout.closed.until.public.launch";
-    let line = format!(
-        "\"{key}\": \"{}\",",
-        chase_sets_api_mounts::launch::NOT_OPEN
+    said("sessions.api.route.request.failed", others::WORDLESS);
+    said(
+        "sessions.api.route.changed.meanwhile",
+        session_change::CHANGED,
     );
-    assert_eq!(words.matches(&line).count(), 1);
+    for (key, told) in [
+        (
+            "request.checkout.closed.until.public.launch",
+            chase_sets_api_mounts::launch::NOT_OPEN,
+        ),
+        (
+            "requestSupport.checkoutConfirmation.stock.unconfirmed",
+            session_cancel::UNCERTAIN,
+        ),
+    ] {
+        let line = format!("\"checkout.support.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     for (source, word) in [
         (SESSION_READ, sessions::STALE),
         (SESSION_READ, sessions::REGROUPED),
@@ -2059,7 +2071,6 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::REGROUPED),
         (SESSION_DOMAIN, session_start::TWICE),
         (SESSION_RUNTIME, session_cancel::TOO_FAR),
-        (CONFIRMING, session_cancel::UNCERTAIN),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),
         (SESSION_DOMAIN, session_cancel::OFFERED),

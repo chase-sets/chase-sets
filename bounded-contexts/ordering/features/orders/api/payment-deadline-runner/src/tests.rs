@@ -123,6 +123,27 @@ fn an_order_that_is_not_paid_is_no_lost_one() {
     }
 }
 
+#[test]
+fn an_order_that_was_refunded_in_full_is_cancelled_as_a_support_case_would() {
+    let paid = history([created(), held(), waits(), paid()]);
+    let gone = cancel_refunded(&paid, AT).unwrap().unwrap();
+    assert_eq!(gone["reason"], "support-cancel-order");
+    assert_eq!(gone["statusBeforeCancellation"], "ready-for-fulfillment");
+    assert_eq!(gone["cancelledAt"], AT);
+    assert_eq!(gone["reservationRequests"][0]["status"], "confirmed");
+    assert!(gone.get("packingStartedAt").is_none());
+    // Its facts may say that it was not paid yet, which the incumbent's command accepts too.
+    let early = cancel_refunded(&history([created(), waits()]), AT);
+    let early = early.unwrap().unwrap();
+    assert_eq!(early["statusBeforeCancellation"], "pending-payment");
+    let cancelled = ("cancelled", json!({ "orderId": "ord_1" }));
+    let again = history([created(), held(), waits(), self::paid(), cancelled]);
+    assert_eq!(cancel_refunded(&again, AT), Ok(None));
+    for events in [vec![], vec![waits()]] {
+        assert_eq!(cancel_refunded(&history(events), AT), Err(Refused));
+    }
+}
+
 /// The incumbent's, whose line ends depend on the checkout.
 fn plain(source: &str) -> String {
     source.replace("\r\n", "\n")
@@ -189,6 +210,16 @@ fn what_this_was_written_from_has_not_changed() {
         "    async readOrderRefundedInFull(",
         0xd684_5d4c_aed1_2cd4,
     );
+    let refunded = (
+        "    async readOrderRefundedInFull(",
+        "    submitDisputeEvidence:",
+        0x66ce_9cc9_8503_4c4e,
+    );
+    let in_full = (
+        "export function isOrderRefundedInFull(",
+        "function assertRefundOrdersBelongToPayment(",
+        0x16c0_fa9e_9b9c_e2b0,
+    );
     let answer = (
         "export function paymentDisputeAnswer(",
         to_end,
@@ -207,8 +238,12 @@ fn what_this_was_written_from_has_not_changed() {
             &[(from_start, to_end, 0x65be_a157_cf5f_701e)],
         ),
         (
+            include_str!("../../refunded-order-cancellation.ts"),
+            &[(from_start, to_end, 0xb8a9_621e_a252_5b49)],
+        ),
+        (
             include_str!("../../../../../../payments/features/payments/api/runtime.ts"),
-            &[coverage],
+            &[coverage, refunded],
         ),
         (
             include_str!(
@@ -218,7 +253,7 @@ fn what_this_was_written_from_has_not_changed() {
         ),
         (
             include_str!("../../../../../../payments/features/payments/domain/domain.ts"),
-            &[left],
+            &[left, in_full],
         ),
         (include_str!("../../purchase-limits.ts"), limits),
         (include_str!("../../../read-model/queries.ts"), &[list]),
@@ -346,6 +381,43 @@ mod sql {
             let word = |word: &&str| (2..=20).contains(&word.len());
             assert!((2..=4).contains(&words.len()) && words.iter().all(word));
         }
+    }
+
+    #[test]
+    fn the_refunded_orders_are_the_incumbent_s() {
+        let own = plain(include_str!("../../refunded-order-cancellation.ts"));
+        let text = bare(&own);
+        let select = text.split_once("candidateSql=`").unwrap().1;
+        let select = select.split_once('`').unwrap().0;
+        // The buyer comes with it here.
+        for (statement, ours) in [
+            (
+                REFUNDED_ORDERS,
+                "${candidateSql}AND($2::textISNULLORpage.order_id>$2)GROUPBYpage.order_idORDERBYpage.order_idLIMIT$3",
+            ),
+            (
+                REFUNDED_ORDER,
+                "${candidateSql}ANDpage.order_id=$2GROUPBYpage.order_id",
+            ),
+        ] {
+            assert!(text.contains(&format!("`{ours}`")), "{ours}");
+            let theirs = ours.replace("${candidateSql}", select);
+            let statement = bare(statement);
+            assert_eq!(statement.replace(",page.buyer_account_id", ""), theirs);
+        }
+        assert!(own.contains("SETTLE_MS = 60_000;"));
+        assert_eq!(REFUND_SETTLE_MS, 60_000);
+        assert!(own.contains(&format!("params.limit ?? {BATCH};")));
+        assert!(own.contains("reason: SUPPORT_CANCEL_ORDER_REASON }"));
+        let reaction = include_str!(
+            "../../../integrations/support-cancellation/support-cancellation-reaction.ts"
+        );
+        let reason = format!("SUPPORT_CANCEL_ORDER_REASON = \"{}\";", crate::REFUNDED);
+        assert!(reaction.contains(&reason));
+        let schedule = RefundedOrders::SCHEDULE;
+        assert!(schedule.valid() && !FURTHER.contains(&schedule.target));
+        let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+        assert!(worker.contains(&format!("(\"{}\", 60_000,", schedule.name)));
     }
 
     #[test]

@@ -159,6 +159,36 @@ describe("Catalog primary workbench read model - per-surface slicing", () => {
     }
   });
 
+  // The workbench refuses links to retired pages. A set's own name is not one.
+  it.each(["Legacy of Destruction", "Compatible Heroes", "raw-json"])(
+    "reads the scope page of a set named %s, with its rows and way back",
+    (setName) => {
+      const set = new URLSearchParams({
+        providerKey: "tcgdex",
+        unitKey: "tcgdex:pokemon:card:import",
+        languageCode: "en",
+        expansionId: setName,
+        expansionName: setName,
+      });
+      const requestUrl = `https://admin.example/catalog/scopes/ref_1?${set}&scopeRecordId=ref_1&returnPath=${encodeURIComponent(`/catalog/integrations?${set}`)}`;
+      const input = {
+        ...fullSurfaceInput("workbench"),
+        requestUrl,
+        scopes: {
+          items: [sourceObservationScope({ expansion_id: setName, expansion_name: setName })],
+          total: 1,
+          count: 1,
+        },
+      };
+
+      const model = buildCatalogPrimaryWorkbenchReadModelForSurface("daily", input);
+      const unit = model.sourceScopeWorkset.units.find((row) => row.providerKey === "tcgdex")!;
+
+      expect(new URL(unit.currentWorkbenchHref, requestUrl).searchParams.get("expansionName")).toBe(setName);
+      expect(new URL(model.routeContext.returnPath!, requestUrl).searchParams.get("expansionName")).toBe(setName);
+    },
+  );
+
   it("keeps every control-plane provider selectable when daily profile reviews are selected-provider scoped", () => {
     const base = fullSurfaceInput("workbench");
     const overview = controlPlaneOverview();

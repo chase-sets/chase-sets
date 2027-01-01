@@ -2619,6 +2619,8 @@
     "account_cart": "Items you saved to your account show up after you sign in.",
     "guest_limit_title": "Try again in a few minutes",
     "guest_limit": "Too many guest checkouts were started from your connection. You can also sign in and check out now. Nothing was ordered or charged.",
+    "not_started_title": "Checkout didn't start",
+    "not_started": "We couldn't start your checkout. Nothing was ordered. Try again in a moment.",
     "cart_too_large_title": "This cart is too large for one checkout",
     "cart_too_large": "Nothing was ordered or charged.",
     "go": "Continue to checkout",
