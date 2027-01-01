@@ -182,14 +182,14 @@ pub async fn hand_over(
 /// What every observation of an order says.
 fn named(detail: &Detail) -> Value {
     let status = super::STATES.iter().zip(STATUSES);
-    let status = status
+    let mut status = status
         .filter(|(state, _)| **state == detail.status)
         .map(|(_, status)| status);
     json!({
         "version": 1,
         "providerKey": "tcgplayer",
         "externalOrderReference": detail.number,
-        "providerOrderStatus": { "surface": "detail", "value": status.last() },
+        "providerOrderStatus": { "surface": "detail", "value": status.next_back() },
     })
 }
 
