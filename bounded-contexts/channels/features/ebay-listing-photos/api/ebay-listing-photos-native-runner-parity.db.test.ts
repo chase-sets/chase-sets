@@ -1270,8 +1270,9 @@ it.skipIf(!config)(
         const numbered = (certificationNumber: string) => (side: Side) =>
           append(side, draftOf("j-renumbered", "card"), "certification-number-set", { certificationNumber });
         await pass("j-renumbered", "j-renumbered", {}, whileStored(numbered("1")));
+        await numbered(certified(numberOf("j-renumbered", "card")))(inc);
+        await copy();
         await onward(60, "j-renumbered");
-        for (const side of [inc, native]) await numbered(certified(numberOf("j-renumbered", "card")))(side);
         await pass("j-numbered-back", "j-renumbered");
         console.info("j: slabs that name a draft");
       });
