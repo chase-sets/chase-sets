@@ -4,7 +4,7 @@ use chase_sets_channels_connection_health_runner::{
     postgres::{Health, Seen},
 };
 use chase_sets_channels_ebay::{
-    Closed, Custody, Ebay, Keyring, TokenSet,
+    Closed, Custody, Ebay, Envelope, Keyring, TokenSet,
     postgres::{CHANNELS, Credential, current, replace},
 };
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
@@ -17,7 +17,7 @@ use chase_sets_projection_runner::{
     },
     time,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     num::NonZeroU32,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -66,6 +66,8 @@ pub(crate) const SCHEDULED: &str =
 pub(crate) const SCHEDULE_FIRST: &str = "INSERT INTO channels_ebay_credential_refresh
       (connection_id,token_generation,account_id,context,schedule_generation,attempt,due_at,lease_id,lease_until,last_outcome)
     VALUES ($1,$2,$3,$4::text::jsonb,1,0,$5::text::timestamptz,NULL,NULL,$6)";
+pub(crate) const RETIRE: &str =
+    "DELETE FROM channels_ebay_credential_refresh WHERE connection_id=$1";
 /// Refreshes that are due, and attempts whose worker had its time, in the order the
 /// incumbent claims them.
 pub(crate) const DUE: &str = "SELECT connection_id,account_id,COALESCE(lease_until,due_at)::text FROM channels_ebay_credential_refresh
@@ -280,15 +282,45 @@ async fn schedule(
     if !handler.rows(SCHEDULED, &[&of.connection]).await?.is_empty() {
         return Ok(Settled::Left);
     }
-    let envelope = &credential.envelope;
-    let (due, settled) = match open(custody, &credential) {
-        Ok((_, tokens)) => (first_due(&tokens).map(iso).transpose()?, Settled::Left),
+    let (tokens, settled) = match open(custody, &credential) {
+        Ok((_, tokens)) => (Some(tokens), Settled::Left),
         Err(Closed::Damaged) => (None, Settled::Failed(DAMAGED)),
         Err(Closed::Unavailable) => return Ok(Settled::Failed(UNREADABLE)),
     };
+    let context = json!({
+        "tenantId": of.tenant,
+        "audit": { "performedByUserId": "usr_channels_worker", "forAccountId": of.opened_for },
+    });
+    let is_scheduled = first(handler, &credential.envelope, tokens.as_ref(), &context).await?;
+    Ok(if is_scheduled { settled } else { Settled::Left })
+}
+
+/// Schedules the refresh of tokens a seller has just given, in the transaction that stores
+/// them, in place of any schedule of their Connection (`initialize`). `context` says who
+/// gave them. False where health does not take that they end too soon: then nothing of the
+/// transaction may be kept.
+pub async fn schedule_given(
+    handler: &mut Handler<'_>,
+    envelope: &Envelope,
+    tokens: &TokenSet,
+    context: &Value,
+) -> Result<bool, Error> {
+    handler.run(RETIRE, &[&envelope.connection]).await?;
+    first(handler, envelope, Some(tokens), context).await
+}
+
+/// The first schedule of a credential, which holds no `tokens` where it is damaged. False,
+/// with nothing stored, where health does not take that it is never refreshed.
+async fn first(
+    handler: &mut Handler<'_>,
+    envelope: &Envelope,
+    tokens: Option<&TokenSet>,
+    context: &Value,
+) -> Result<bool, Error> {
+    let due = tokens.and_then(first_due).map(iso).transpose()?;
     let first = Attempt {
-        connection: of.connection.clone(),
-        account: of.account.clone(),
+        connection: envelope.connection.clone(),
+        account: envelope.account.clone(),
         generation: envelope.generation,
         cycle: 1,
         number: 1,
@@ -297,18 +329,14 @@ async fn schedule(
     // hears of first.
     if due.is_none() {
         let at = iso(clock()?)?;
-        let health = Health::open(handler, &of.account, &of.connection, &at).await?;
+        let health = Health::open(handler, &first.account, &first.connection, &at).await?;
         let Some(mut health) = health else {
-            return Ok(Settled::Left);
+            return Ok(false);
         };
         if !report(handler, &mut health, &first, Outcome::Failure).await? {
-            return Ok(Settled::Left);
+            return Ok(false);
         }
     }
-    let context = json!({
-        "tenantId": of.tenant,
-        "audit": { "performedByUserId": "usr_channels_worker", "forAccountId": of.opened_for },
-    });
     let outcome = if due.is_some() { "never" } else { "terminal" };
     handler
         .run(
@@ -323,7 +351,7 @@ async fn schedule(
             ],
         )
         .await?;
-    Ok(settled)
+    Ok(true)
 }
 
 /// Makes one attempt at each refresh that is due. False when the pass ends before

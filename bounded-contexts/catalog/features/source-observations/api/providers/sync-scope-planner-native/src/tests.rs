@@ -288,4 +288,6 @@ fn a_unit_key_names_its_game_and_what_it_asks() {
     assert_eq!(game::set_names_line(sets), Some(1));
     assert_eq!(game::sealed_line(sealed), Some(1));
     assert_eq!(game::cards_line(sets), None);
+    let cards = "tcgplayer:pokemon:single-card:source-observation-import";
+    assert_eq!(game::cards_line(cards), Some(3));
 }

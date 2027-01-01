@@ -19,7 +19,7 @@ import {
   stockList,
 } from "./ebay-listed-slabs-seed";
 import { ebaySettings, type EbaySettings } from "./ebay-notices";
-import { connectionNames, connectionOf, type ConnectionName } from "./ebay-sellers-subject";
+import { connectionNames, connectionOf, readable, type ConnectionName } from "./ebay-sellers-subject";
 import { contextOf, event } from "./inventory-stock";
 import { listing, photoId } from "./marketplace-words";
 
@@ -39,8 +39,6 @@ const pick = (n: number, catalogItemId = "cat_card", gradeId: string = grades.te
 });
 const add = (listings: readonly unknown[], more: object = {}) =>
   sends({ intent: "add", proof, storageLocationId: "loc_shelf", listings, ...more });
-/** The connections whose seller can be asked about at eBay. */
-const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop", "slabs", "pictured"];
 const words = (n: number) => atEbay(n);
 
 const change = async ({ databases }: Bench, context: DatabaseName, sql: string, values: readonly unknown[] = []) => {
@@ -92,7 +90,7 @@ export async function listingStock(bench: Bench) {
   const asks = (ask: Omit<Ask, "path"> = {}, name: ConnectionName = "slabs") => at(stockOf(name), "owner", ask);
   const became = stockCases(bench);
   for (const name of connectionNames) {
-    const status = good.includes(name) ? 200 : 409;
+    const status = readable.includes(name) ? 200 : 409;
     await compare.same(`stock of ${name}`, status, asks({}, name));
     await compare.same(`a confirmation for ${name} without a list`, 409, asks(add([pick(1)]), name));
     await compare.same(`going on for ${name} without a list`, 409, asks(finish, name));
