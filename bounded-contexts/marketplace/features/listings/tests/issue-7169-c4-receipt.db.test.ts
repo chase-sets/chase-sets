@@ -220,7 +220,7 @@ describeDb("issue-7169-c4-draft-receipt PostgreSQL", () => {
   };
 
   it("waits for the product's shipping measure and then makes the draft", async () => {
-    await pool.query("UPDATE marketplace_catalog_items SET product_measure_snapshots = NULL");
+    await pool.query("UPDATE marketplace_catalog_items SET product_measure_snapshots = '[]'");
     const { inventoryDraftListingConsumer: consumer } = services(pool);
     await expect(consumer.accept(newItemMessage(), draftContext)).rejects.toMatchObject({
       code: "inventory-draft-unavailable",

@@ -3316,7 +3316,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function createListingWithSource(",
             "  async function addListingPhotos(",
-            0x847f_f4b0_555b_ab3c,
+            0x4229_6afd_d729_99e9,
         ),
         (
             RUNTIME,
