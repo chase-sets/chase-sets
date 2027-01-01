@@ -322,9 +322,7 @@ export async function failures(bench: Bench) {
   const history = "event_configuration_guard_history";
   const breaking = {
     "that is not stored": async () => {
-      const undo = await Promise.all(
-        sides.map((side) => trap(databases.on(side, "auth"), true, inserted(revoked))),
-      );
+      const undo = await Promise.all(sides.map((side) => trap(databases.on(side, "auth"), true, inserted(revoked))));
       return () => Promise.all(undo.map((it) => it()));
     },
     [`without ${history}`]: async () => {
