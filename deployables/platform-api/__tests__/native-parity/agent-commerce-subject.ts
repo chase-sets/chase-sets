@@ -135,13 +135,15 @@ const addresses = {
   "commercial-terms": [],
   inventory: [],
   marketplace: [],
+  fulfillment: [],
+  settlement: [],
 };
 
 /** What agents read of the catalog is Discovery's, and what their platforms said is the platform's own. */
 export const agentCommerce: Subject = {
   ...discovery,
   mount: "agent-commerce",
-  others: [...discovery.others, "commercial-terms"],
+  others: [...discovery.others, "commercial-terms", "fulfillment", "settlement"],
   grants: { ...addresses, ...discovery.grants, control: profileGrants },
   hasStreams: false,
   seed: async (urls) => {
