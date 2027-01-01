@@ -10,14 +10,15 @@ import { fileURLToPath } from "node:url";
 const FLOWS = ["guest", "account"];
 
 function noBuyableItem(env) {
-  const item = env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY
-    ? `"${env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY}"`
+  const search = env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY
+    ? `the search "${env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY}"`
     : "the probe's search";
   return (
-    `Staging has no item for ${item} that can be bought. This usually means that the test item is sold out, not that ` +
-    "the release is broken. Run platform-staging-representative-commerce-state.yml with the confirmation " +
-    '"seed staging commerce", then dispatch Platform Deploy for main or wait for the next merge. ' +
-    "If the item is still missing, look at the Discovery projections."
+    `Nothing can be bought on staging for ${search}. This points to the test data and is not by itself a sign of a ` +
+    "broken release. If a matching listing is sold out, its seller has to set a new quantity. " +
+    "platform-staging-representative-commerce-state.yml makes listings for recently changed items that have none; " +
+    "it does not put a sold-out listing back on sale. Then dispatch Platform Deploy for main or wait for the next " +
+    "merge. If staging does have a matching listing for sale, look at the projections of Discovery and of Ordering's supply."
   );
 }
 

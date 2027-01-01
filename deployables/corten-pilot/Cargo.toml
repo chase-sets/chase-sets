@@ -26,7 +26,8 @@ tracing = "0.1"
 ulid = "1"
 time = { version = "0.3", default-features = false, features = ["std", "parsing", "formatting"] }
 # A visitor's time zone by its name (corten::ClientZone), for a picked date's start where they are.
-jiff = "1"
+# Their images have no time zones of their own.
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 uuid = { version = "1", features = ["v4"] }
 # A category's name compared without its accents ("pokemon" is "Pokémon").
 unicode-normalization = "0.1"
