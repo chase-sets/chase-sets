@@ -11,6 +11,7 @@ const notices = "/api/channels-webhooks/ebay/account-deletion";
 const lookup = "/staff/ebay-account-deletion/lookup";
 const count = "/staff/ebay-account-deletion/subject-data-count";
 const table = "channels_ebay_account_deletion_receipts";
+const names = "channels_ebay_notification_key_names";
 
 type Fields = Readonly<Record<string, unknown>>;
 type More = Readonly<{ metadata?: Fields; notification?: Fields; data?: Fields; outside?: Fields }>;
@@ -262,6 +263,101 @@ export async function authority(bench: Bench) {
     ebay.say(undefined);
     await hear();
   }
+}
+
+/** A host that has just started knows the names of the keys that signed the last notices. */
+export async function named(bench: Bench) {
+  const { compare, hear, databases } = bench;
+  const ebay = await startEbay();
+  // Of a user of their own, so that nobody else's lookup has too many.
+  const told = (id: string) => notice(id, { data: { userId: "parity-of-names" } });
+  const change = async (sql: string) => {
+    for (const side of sides) await databases.on(side, "channels").query(sql);
+  };
+  const keeps = async (what: string, least: number) => {
+    const rows = await compare.rows(
+      `${what}, the names`,
+      (side) => databases.on(side, "channels"),
+      `SELECT concat_ws(' ', environment, key_name, last_verified_at > now() - interval '1 hour') AS row FROM ${names}
+        ORDER BY last_verified_at DESC, key_name`,
+    );
+    compare.note(`${what}, the names`, rows === least ? null : `are ${rows}, not ${least}`);
+  };
+  /** How often two hosts asked eBay for this key since. */
+  const counts = (kid: string) => {
+    const asked = () => ebay.asked.get(`/commerce/notification/v1/public_key/${kid}`) ?? 0;
+    const before = asked();
+    return (what: string, times: number) =>
+      compare.note(what, asked() - before === times ? null : `was asked for ${asked() - before} times`);
+  };
+  const broken = async (times: number) => {
+    for (let time = 1; time <= times; time += 1)
+      await compare.same(`a broken key, ${time}`, 503, sent(told("no key"), "broken"));
+  };
+  await change(`DELETE FROM ${names}`);
+  await hear();
+  await compare.same("a notice that eBay did not sign", 412, {
+    ...sent(told("forged"), "kept-1"),
+    body: JSON.stringify(told("forged otherwise")),
+  });
+  await keeps("a notice that eBay did not sign", 0);
+  await compare.same("a first notice", 200, sent(told("named 1"), "kept-1"));
+  await keeps("a first notice", 1);
+  await compare.same("another under its id", 409, sent(notice("named 1", { data: { userId: "b" } }), "kept-2"));
+  await keeps("another under its id", 1);
+  await compare.same("the first notice again", 200, sent(told("named 1"), "kept-2"));
+  await keeps("the first notice again", 2);
+
+  // New names use up what is asked for them together, and the two names that were kept are not new.
+  await hear();
+  await broken(5);
+  await compare.same("one too many after a restart", 503, sent(told("named 3"), "kept-3"));
+  for (const kid of ["kept-1", "kept-2"])
+    await compare.same(`${kid} after a restart`, 200, sent(told(`named after ${kid}`), kid));
+  await keeps("after a restart", 2);
+
+  // eBay cannot read one name for now and no longer has the other.
+  await change(
+    `INSERT INTO ${names} SELECT 'sandbox', unnest(ARRAY['unreadable', 'missing']), now() - interval '2 hours'`,
+  );
+  await change(`INSERT INTO ${names} VALUES ('production', 'kept-3', now() - interval '3 hours')`);
+  await hear();
+  for (const [kid, times] of [
+    ["unreadable", 6],
+    ["missing", 2],
+  ] as const) {
+    const asked = counts(kid);
+    for (const time of [1, 2, 3]) await compare.same(`${kid}, which was kept, ${time}`, 503, sent(told("no key"), kid));
+    asked(`${kid}, which was kept`, times);
+  }
+  await broken(5);
+  await compare.same("a name of another eBay", 503, sent(told("named 3"), "kept-3"));
+  await keeps("names eBay does not know", 5);
+
+  // The oldest make room, those of another eBay stay.
+  await change(
+    `INSERT INTO ${names} SELECT 'sandbox', 'older-' || n, now() - interval '1 day' - n * interval '1 hour'
+      FROM generate_series(1, 9) AS n`,
+  );
+  await hear();
+  await compare.same("one more name", 200, sent(told("named 4"), "kept-4"));
+  await keeps("one more name", 9);
+
+  // A notice counts without its name, and the next one keeps that.
+  await hear();
+  await change(`ALTER TABLE ${names} RENAME TO away`);
+  try {
+    for (const time of [1, 2])
+      await compare.same(`a notice without the names, ${time}`, 200, sent(told("named 5"), "kept-5"));
+  } finally {
+    await change(`ALTER TABLE away RENAME TO ${names}`);
+  }
+  await keeps("a notice without the names", 9);
+  await compare.same("the same with them", 200, sent(told("named 5"), "kept-5"));
+  await keeps("the same with them", 9);
+  await broken(4);
+  // The names are read with the first key that is not here, where they could not be read before.
+  await compare.same("a name that is read late", 200, sent(told("named 6"), "kept-1"));
 }
 
 /** A host that lacks a setting says so in the place the TypeScript API does. */

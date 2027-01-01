@@ -7,6 +7,7 @@
 mod authority;
 #[cfg(test)]
 mod incumbent_tests;
+mod names;
 mod notice;
 mod receipts;
 mod reported;
@@ -22,9 +23,13 @@ use chase_sets_api_mounts::{
     Rule, Setting, Waits,
 };
 use chase_sets_channels_ebay::Keyring;
-use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_event_store::{
+    Pool,
+    room::{Most, changes_only_databases},
+};
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
+use names::Names;
 use notice::{Notice, Text};
 use receipts::Kept;
 use reported::Report;
@@ -90,7 +95,11 @@ pub static CONTEXT: Context = Context {
             relayed(Method::GET, COUNT, Some(Asked::Header("authorization"))),
             relayed(Method::POST, LOOKUP, Some(Asked::NoHeader("cookie"))),
             relayed(Method::GET, COUNT, Some(Asked::NoHeader("cookie"))),
-            relayed(Method::POST, LOOKUP, Some(Asked::Larger(staff::LARGEST))),
+            relayed(
+                Method::POST,
+                LOOKUP,
+                Some(Asked::Larger(Most::fixed(staff::LARGEST))),
+            ),
         ],
         projections: chase_sets_channels_api::PROJECTIONS,
     },
@@ -142,10 +151,18 @@ impl Deletions {
     fn new(hosted: &Hosted) -> Self {
         let settings = Settings::read(|name| hosted.setting(name));
         let settings = settings.unwrap_or_else(|(name, why)| panic!("{name} {why}"));
+        let db = hosted.database(CHANNELS);
+        let keys = settings.application.map(|application| {
+            let names = Names {
+                db: db.clone(),
+                environment: application.environment,
+            };
+            Arc::new(Keys::new(application, Some(names)))
+        });
         Self {
-            db: hosted.database(CHANNELS),
+            db,
             told: settings.told,
-            keys: settings.application.map(|it| Arc::new(Keys::new(it))),
+            keys,
             keyring: settings.keyring,
         }
     }
@@ -213,7 +230,10 @@ impl Deletions {
         let notice = Notice::read(&payload)
             .ok_or(Stop::refused(400, "ebay_account_deletion_payload_invalid"))?;
         match receipts::keep(&self.db, self.keyring.as_ref(), &notice).await {
-            Ok(Kept::Recorded | Kept::Before) => Ok(()),
+            Ok(Kept::Recorded | Kept::Before) => {
+                keys.keep_name(&signature.kid).await;
+                Ok(())
+            }
             Ok(Kept::Otherwise) => {
                 Err(Stop::refused(409, "ebay_account_deletion_receipt_conflict"))
             }

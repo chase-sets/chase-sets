@@ -228,8 +228,8 @@ type Side = Readonly<{ db: PgTransactionalPool; control: PgTransactionalPool }>;
 
 /** What both runtimes count. */
 const counts = counting();
-const services = ({ db }: Side) =>
-  createCatalogServices(createProjectionAwarePool(db), { sourceObservationTelemetry: counts.telemetry });
+const services = ({ db }: Side, ports: Parameters<typeof createCatalogServices>[1] = {}) =>
+  createCatalogServices(createProjectionAwarePool(db), ports);
 
 async function leased<T>(control: PgQueryable, owner: string, work: () => Promise<T>) {
   const result = await tryRunWithRenewedLease(
@@ -245,7 +245,8 @@ async function leased<T>(control: PgQueryable, owner: string, work: () => Promis
 function incumbentRunner(side: Side) {
   const says = { last: "not due" };
   const runners = catalogModule.workerJobFactories.createCatalogProviderScopeRefreshRunners({
-    services: { catalog: services(side) },
+    // What an operator does meanwhile is not the job's, so only this one counts.
+    services: { catalog: services(side, { sourceObservationTelemetry: counts.telemetry }) },
     config: { catalogProviderScopeRefreshIntervalMs: intervalMs },
     controlPlane: createPostgresPlatformControlPlane(side.control),
     logger: {
@@ -332,7 +333,7 @@ async function keeps({ db }: Side, since: string) {
 }
 
 // The row count of every table: a job that wrote anywhere else would show.
-async function counts(db: PgQueryable) {
+async function rowCounts(db: PgQueryable) {
   const tables = await all(
     db,
     "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
@@ -609,7 +610,7 @@ it.skipIf(!config)(
           for (const row of mine[table]!) expect(row, `${tag}: ${table}`).toMatchObject({ in_order: true });
         for (const event of mine.events!) expect(event, tag).toMatchObject({ minted: true, one_time: true });
         for (const head of mine.heads!) expect(head, tag).toMatchObject({ moved_with_event: true });
-        expect(await counts(native), tag).toEqual(await counts(inc));
+        expect(await rowCounts(native), tag).toEqual(await rowCounts(inc));
         expect(await schedules(control), tag).toEqual(await schedules(otherControl));
       };
 

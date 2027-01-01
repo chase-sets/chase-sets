@@ -2,18 +2,46 @@
 //! What is wrong with it is told in the order the TypeScript looks. Only the names of the sets in it are
 //! kept.
 
+use chase_sets_event_store::room::Most;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use std::{borrow::Cow, collections::HashMap};
 
-/// A larger body is left to the TypeScript API, which takes files of up to 16 MiB.
-pub const LARGEST: usize = 8 << 20;
+/// A larger body is left to the TypeScript API, which takes files of up to 16 MiB in a form with
+/// 64 KiB more.
+pub const LARGEST: Most = Most {
+    usual: 8 << 20,
+    ever: MOST_FILE + (64 << 10),
+};
 
 const MOST_ROWS: usize = 100_000;
 const MOST_HEADER: usize = 8_192;
+const MOST_FILE: usize = 16 << 20;
 /// How many sets and how much of their names are held here. A file with more is left to the TypeScript API.
-const MOST_SETS: usize = 10_000;
-const MOST_TEXT: usize = 2 << 20;
+const MOST_SETS: Most = Most {
+    usual: 10_000,
+    ever: MOST_ROWS,
+};
+const MOST_TEXT: Most = Most {
+    usual: 2 << 20,
+    ever: LARGEST.ever,
+};
+
+/// The two for one request.
+#[derive(Clone, Copy, Debug)]
+pub struct Kept {
+    sets: usize,
+    text: usize,
+}
+
+impl Kept {
+    pub fn here() -> Self {
+        Self {
+            sets: MOST_SETS.here(),
+            text: MOST_TEXT.here(),
+        }
+    }
+}
 
 /// Why a file is not read here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +73,11 @@ const FRAMING: Unread = Unread::Refused(
     StatusCode::PAYLOAD_TOO_LARGE,
     "upload-too-large",
     "Held-set upload exceeds the multipart framing limit.",
+);
+const LARGE: Unread = Unread::Refused(
+    StatusCode::PAYLOAD_TOO_LARGE,
+    "upload-too-large",
+    "Held-set export exceeds 16777216 bytes.",
 );
 const ROWS: Unread = Unread::Refused(
     StatusCode::BAD_REQUEST,
@@ -86,8 +119,8 @@ pub fn folded(label: &str) -> String {
 }
 
 /// `readHeldSetExportUpload` and `parseHeldSetExport`
-pub fn read(content_type: &str, body: &[u8]) -> Result<File, Unread> {
-    sets(content(content_type, body)?)
+pub fn read(content_type: &str, body: &[u8], most: Kept) -> Result<File, Unread> {
+    sets(content(content_type, body)?, most)
 }
 
 /// `readHeldSetMultipart`: what is in the only part, which is a file.
@@ -110,7 +143,11 @@ fn content<'a>(content_type: &str, body: &'a [u8]) -> Result<&'a [u8], Unread> {
         }
         rest = &rest[end + 4..];
         let ends = |after: &[u8]| after.starts_with(b"--") || after.starts_with(b"\r\n");
-        let end = find(rest, mark, ends).ok_or(BROKEN)?;
+        let end = find(rest, mark, ends);
+        if end.unwrap_or(rest.len()) > MOST_FILE {
+            return Err(LARGE);
+        }
+        let end = end.ok_or(BROKEN)?;
         let (content, after) = (&rest[..end], &rest[end + mark.len()..]);
         match after.strip_prefix(b"--") {
             Some(b"" | b"\r\n") => return Ok(content),
@@ -207,7 +244,7 @@ fn is_a_file(header: &[u8]) -> Result<(), Unread> {
 }
 
 /// `parseHeldSetExport`
-fn sets(bytes: &[u8]) -> Result<File, Unread> {
+fn sets(bytes: &[u8], most: Kept) -> Result<File, Unread> {
     let text = str::from_utf8(bytes).map_err(|_| TEXT)?;
     let mut rows = Rows(text.strip_prefix('\u{feff}').unwrap_or(text));
     let (mut line, mut set) = (Vec::new(), Vec::new());
@@ -244,7 +281,7 @@ fn sets(bytes: &[u8]) -> Result<File, Unread> {
         if file.rows > MOST_ROWS {
             return Err(ROWS);
         }
-        if names.iter().map(|name| name.len()).sum::<usize>() > MOST_TEXT {
+        if names.iter().map(|name| name.len()).sum::<usize>() > most.text {
             return Err(Unread::Left);
         }
         let [line, set] = names.map(|name| shown(&name));
@@ -254,7 +291,7 @@ fn sets(bytes: &[u8]) -> Result<File, Unread> {
             continue;
         }
         file.text += line.len() + set.len();
-        if file.sets.len() == MOST_SETS || file.text > MOST_TEXT {
+        if file.sets.len() == most.sets || file.text > most.text {
             return Err(Unread::Left);
         }
         known.insert(key, file.sets.len());
