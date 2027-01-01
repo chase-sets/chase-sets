@@ -120,7 +120,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     return latest! as T;
   }
 
-  async function importSet(language: "ja" | "en") {
+  async function importSet(language: "ja" | "en", again = false) {
     const { jobId } = await services.sourceObservations.enqueueIntegrationJob({
       action: "import",
       scope: { provider: "tcgdex", language, setId: sets[language].id },
@@ -131,8 +131,8 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
       () =>
         services.sourceObservations.processNextIntegrationJob({ claimOwnerId: "rarity-importer", claimTtlMs: 30_000 }),
     );
-    if (language === "en") return;
-    // A sync of the scope does this itself.
+    // A sync of the scope makes the candidates itself, and keeps the ones already promoted.
+    if (language === "en" || again) return;
     await services.sourceObservations.generateCatalogMergeCandidates({ scope: { language: "ja" }, context });
     await project();
   }
@@ -197,7 +197,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
 
     // As an import reads the card once its rarity is listed.
     sets.ja.cards = [{ ...plainCards[0]!, rarity: "Ultra Rare" }, plainCards[1]!];
-    await importSet("ja");
+    await importSet("ja", true);
     const before = await readCompleteStream(store, { streamId: known });
     expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
     expect((await readCompleteStream(store, { streamId: known })).slice(before.length)).toMatchObject([
@@ -218,7 +218,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
       await expect(publish(known)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
 
       sets.ja.cards = sets.ja.cards.map((card, index) => (index === 0 ? { ...card, rarity: "Character Rare" } : card));
-      await importSet("ja");
+      await importSet("ja", true);
       expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
       await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
       expect(await promoteAll()).toMatchObject({ promoted: 0, skippedNotEligible: 2, failed: 0 });
