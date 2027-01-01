@@ -52,7 +52,8 @@ describeDb("a set's TCGplayer card request", () => {
         scopeRecordId: scopeId,
         providerKey: "tcgplayer",
         unitKey,
-        coordinates: { productLineId: "68", setName: set.setName },
+        // As the admin's form for a mapping sends it: without the product line.
+        coordinates: { setName: set.setName },
         autoAccept: true,
       },
       testContext,
@@ -126,7 +127,7 @@ describeDb("a set's TCGplayer card request", () => {
             WHERE event_type = 'catalog.catalog-item.external-catalog-item-reference-linked' ORDER BY global_position`,
         )
       ).rows;
-    async function ask(products: string) {
+    async function startBatch() {
       const batchInput = {
         context: testContext,
         selection: { mode: "ids" as const, scopeRecordIds: [scopeId] },
@@ -138,6 +139,31 @@ describeDb("a set's TCGplayer card request", () => {
         ...batchInput,
         planFingerprint: plan.planFingerprint,
       });
+      return async () => (await services.scopeSyncBatches.get({ batchId, context: testContext }))?.status;
+    }
+    // A set's own page names it as an expansion, whichever of the two its record is.
+    async function startFromPage() {
+      const run = await services.sourceObservations.enqueueCatalogSyncRun({
+        scope: {
+          scopeVersion: "catalog-sync-scope-v2",
+          productDomain: "one-piece",
+          languageCode: "en",
+          reference: { kind: "expansion", scopeRecordId: scopeId },
+          providerParticipation: { requiredUnitKeys: [], selectedUnitKeys: [unitKey], excludedUnitKeys: [] },
+        },
+        context: testContext,
+      });
+      return async () =>
+        (
+          await pool.query(
+            `SELECT status FROM catalog_source_observation_integration_durable_jobs
+              WHERE job_kind = 'extension-sealed-products' AND payload->>'syncRunId' = $1`,
+            [run.syncRunId],
+          )
+        ).rows[0]?.status;
+    }
+    async function ask(products: string, start: () => Promise<() => Promise<unknown>> = startBatch) {
+      const status = await start();
       let request: { requestId: string } | null = null;
       await expect
         .poll(
@@ -189,7 +215,7 @@ describeDb("a set's TCGplayer card request", () => {
               claimOwnerId: "synthetic-card-worker",
               claimTtlMs: 1_000,
             });
-            return (await services.scopeSyncBatches.get({ batchId, context: testContext }))?.status;
+            return status();
           },
           { interval: 250, timeout: 15_000 },
         )
@@ -226,6 +252,7 @@ describeDb("a set's TCGplayer card request", () => {
     expect(others).toEqual([]);
 
     expect(await ask(cards(zoro, alt))).toMatchObject({ recorded: 0, unchanged: 2, exclusions: [] });
+    expect(await ask(cards(zoro), startFromPage)).toMatchObject({ recorded: 0, unchanged: 1, exclusions: [] });
     expect(await linked()).toEqual(links);
   });
 

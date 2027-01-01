@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 
 use crate::import::{Asked, Planned, plan as import};
-use crate::mapping::Mapping;
+use crate::mapping::{Coordinates, Listed, Mapping};
 use crate::profile::Profile;
 use crate::scrydex::{Count, Counts, Kind, counts};
-use crate::{game, plan as planned_with};
+use crate::{game, plan as planned_with, plan_for_page};
 
 mod text;
 
@@ -111,6 +111,87 @@ fn a_mapping_of_another_language_gives_no_coordinates() {
     scope["languageCode"] = json!("en");
     let planned = plan(&scope, &[mapping], &[profile(TCGDEX, &["expansion"])]).unwrap();
     assert_eq!(planned["status"], "blocked");
+}
+
+const CARDS: &str = "tcgplayer:one-piece:single-card:source-observation-import";
+const CHOSEN: &str = "scrydex:one-piece:sealed-product:source-observation-import";
+
+/// The units of a plan for a set of which one unit was chosen, with what the scope needs them for.
+fn beside_the_chosen(is_page: bool, language: &str, excluded: &[&str], own: Mapping) -> Value {
+    let mut scope = scope("expansion");
+    scope["productDomain"] = json!("one-piece");
+    scope["languageCode"] = json!(language);
+    scope["providerParticipation"] =
+        json!({ "selectedUnitKeys": [CHOSEN], "excludedUnitKeys": excluded });
+    let others = "scrydex:one-piece:single-card:source-observation-import";
+    let profiles = [CHOSEN, others, CARDS].map(|unit| profile(unit, &["expansion"]));
+    let mappings = [mapping(CHOSEN), mapping(others), own];
+    let plan = if is_page { plan_for_page } else { planned_with };
+    let plan = plan(&scope, &mappings, &profiles, &Counts::new()).unwrap();
+    let units = plan["units"].as_array().unwrap().iter();
+    units
+        .map(|unit| json!([unit["unitKey"], unit["requirement"]]))
+        .collect()
+}
+
+/// As the mapping of a set the marketplace lists is read.
+fn listed() -> Mapping {
+    Mapping {
+        set_id: None,
+        set_name: Some("Romance Dawn".into()),
+        language_code: Some("en".into()),
+        sealed_coordinates: Some(Coordinates {
+            product_line_id: 68,
+            set_name_id: 3188,
+            search_name: "Romance Dawn".into(),
+        }),
+        ..mapping(CARDS)
+    }
+}
+
+#[test]
+fn a_set_s_own_page_has_the_unit_for_its_cards_beside_the_chosen_one() {
+    assert_eq!(
+        beside_the_chosen(true, "en", &[], listed()),
+        json!([[CHOSEN, "required"], [CARDS, "optional"]])
+    );
+    let alone = json!([[CHOSEN, "required"]]);
+    let without_a_set = Mapping {
+        sealed_coordinates: None,
+        ..listed()
+    };
+    for (why, units) in [
+        ("no page", beside_the_chosen(false, "en", &[], listed())),
+        (
+            "excluded",
+            beside_the_chosen(true, "en", &[CARDS], listed()),
+        ),
+        ("no set", beside_the_chosen(true, "en", &[], without_a_set)),
+        ("language", beside_the_chosen(true, "ja", &[], listed())),
+    ] {
+        assert_eq!(units, alone, "{why}");
+    }
+}
+
+#[test]
+fn a_mapping_without_a_product_line_is_of_the_game_of_its_unit() {
+    let sets = [Listed {
+        unit: CARDS.into(),
+        clean: "Romance Dawn".into(),
+        label: "OP01: Romance Dawn".into(),
+        line: Some("68".into()),
+        id: Some("3188".into()),
+    }];
+    let of = |line: Option<&str>| Mapping {
+        product_line_id: line.map(str::to_owned),
+        ..listed()
+    };
+    for line in [None, Some(""), Some("68")] {
+        assert!(of(line).names_a_set_of(68), "{line:?}");
+        let found = of(line).found(68, &sets).unwrap();
+        assert_eq!((found.product_line_id, found.set_name_id), (68, 3188));
+    }
+    assert!(!of(Some("3")).names_a_set_of(68));
 }
 
 #[test]

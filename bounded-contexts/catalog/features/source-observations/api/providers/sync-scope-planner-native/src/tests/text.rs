@@ -36,7 +36,7 @@ fn the_rules_are_the_incumbent_text() {
             PLANNER,
             "export async function previewCatalogSyncProviderParticipation(",
             "export function normalizeCatalogSyncScope(",
-            0x3f0e_2902_1503_7e2f,
+            0xdf23_7aec_8ff0_85cd,
         ),
         (
             PLANNER,
@@ -60,7 +60,7 @@ fn the_rules_are_the_incumbent_text() {
             COORDINATES,
             "function namesSetOf(",
             "export async function resolveSealedRequestCoordinates(",
-            0x91c9_7512_92b0_7295,
+            0xcddd_5f26_f441_bb45,
         ),
         (PROTOCOL, "const providerId = ", "\n", 0x5290_7e7f_a65b_c209),
         (
