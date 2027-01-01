@@ -411,6 +411,22 @@ describe("a card that was added from an eBay listing", () => {
     warn.mockRestore();
   });
 
+  it("is paused again when something put it back on sale without asking", async () => {
+    const s = await shop();
+    delete s.ebay.search[onEbay.card];
+    await s.check();
+    await s.onSale();
+    const publish = () => s.db.query("UPDATE channels_listing_publication_facts SET listing_status='active'");
+    await publish();
+    // What these facts say so soon may be older than the pause.
+    expect(await s.onSale()).toEqual([card, managed]);
+    await s.db.query("UPDATE channels_ebay_card_origins SET held_at=held_at-interval '2 hours' WHERE held_at IS NOT NULL");
+    expect(await s.onSale()).toEqual([managed]);
+    expect(new Set(s.engage.mock.calls.map(([{ runId }]) => runId)).size).toBe(2);
+    await s.confirm(card);
+    expect(await s.onSale()).toEqual([card, managed]);
+  });
+
   it("waits for the seller's word alone once eBay is disconnected, and is forgotten with the account", async () => {
     const s = await shop();
     await s.check();

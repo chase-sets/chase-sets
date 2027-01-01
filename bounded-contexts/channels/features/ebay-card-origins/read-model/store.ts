@@ -158,21 +158,29 @@ export type OriginHold = Readonly<{
   onSale: boolean;
 }>;
 
+const onSaleSql = `EXISTS (SELECT 1 FROM channels_listing_publication_facts listing
+  WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
+    AND listing.listing_status='active')`;
+// On sale again although it was paused, by something that does not ask Channels. An hour is far longer than these facts
+// take to show the pause itself.
+const backOnSaleSql = `(origin.held_at<now()-interval '1 hour' AND ${onSaleSql})`;
+
 /** Takes one card whose listings here have to be paused or put back. It comes due again, later each time, until done. */
 export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | null> {
   const { rows } = await db.query<OriginHold>(
     `WITH next AS (SELECT origin.account_id,origin.item_id,${settledSql} AS settled FROM channels_ebay_card_origins origin
        WHERE origin.retry_at<=now() AND (origin.missing_at IS NOT NULL OR origin.hold_id IS NOT NULL)
          AND CASE WHEN ${settledSql} THEN origin.hold_id IS NOT NULL
-         ELSE origin.held_at IS NULL AND origin.missing_at IS NOT NULL END
+         ELSE origin.missing_at IS NOT NULL AND (origin.held_at IS NULL OR ${backOnSaleSql}) END
        ORDER BY origin.retry_at,origin.item_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-     UPDATE channels_ebay_card_origins origin SET hold_id=coalesce(origin.hold_id,$1),attempts=origin.attempts+1,
+     UPDATE channels_ebay_card_origins origin SET attempts=origin.attempts+1,
+       hold_id=CASE WHEN next.settled OR origin.held_at IS NULL THEN coalesce(origin.hold_id,$1) ELSE $1 END,
+       held_at=CASE WHEN next.settled THEN origin.held_at END,
        retry_at=now()+least(interval '1 minute'*power(2,least(origin.attempts,10)),interval '1 hour')
      FROM next WHERE origin.account_id=next.account_id AND origin.item_id=next.item_id
      RETURNING origin.account_id AS "accountId",origin.item_id AS "itemId",origin.binding_id AS "bindingId",
        origin.hold_id AS "holdId",origin.attempts,next.settled,
-       EXISTS (SELECT 1 FROM channels_listing_publication_facts listing WHERE listing.inventory_item_id=origin.item_id
-         AND listing.account_id=origin.account_id AND listing.listing_status='active') AS "onSale",
+       ${onSaleSql} AS "onSale",
        ARRAY(SELECT listing.listing_id FROM channels_listing_publication_facts listing
          WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
          ORDER BY listing.listing_id) AS "listingIds"`,

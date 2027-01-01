@@ -791,8 +791,9 @@ again before the seller answers.
 A warning named `the listings of a card that left eBay could not be paused or put back` gives the item and the kind of
 error. The job tries again after a minute, then less often, at least once an hour.
 
-An API of an earlier release does not refuse yet. During a rollout or after a rollback, a card can still be
-published there; the next check pauses it again once the newer worker runs.
+An API of an earlier release does not refuse yet, so during a rollout a card can still be published there. The job
+pauses it once a finished check no longer finds its eBay listing. A card that was paused before and is on sale
+again is paused anew, an hour after its last pause at the earliest.
 
 ### Photos from a seller's eBay listings
 
