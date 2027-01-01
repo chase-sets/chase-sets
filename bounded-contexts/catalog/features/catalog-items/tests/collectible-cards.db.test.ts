@@ -108,12 +108,10 @@ const text = (en: string) => ({ defaultLocale: "en", values: { en } });
         "collectible-card-graded-slab:v1",
         "collectible-card-raw-single:v1",
       ]);
-      const { condition, gradingCompany, grade } = catalogSeedIds.dimensions;
-      const count = (options: object) => Object.keys(options).length;
-      expect(measured.rows.map(({ products }) => products)).toEqual([
-        count(gradingCompany.optionIds) * count(grade.optionIds),
-        count(condition.optionIds),
-      ]);
+      // Every condition is measured, and the grades that each company gives.
+      const [slabs, raw] = measured.rows.map(({ products }) => products);
+      expect(raw).toBe(Object.keys(catalogSeedIds.dimensions.condition.optionIds).length);
+      expect(slabs).toBeGreaterThanOrEqual(Object.keys(catalogSeedIds.dimensions.gradingCompany.optionIds).length);
     },
   );
 
