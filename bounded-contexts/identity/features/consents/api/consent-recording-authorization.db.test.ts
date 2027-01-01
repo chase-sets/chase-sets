@@ -53,6 +53,11 @@ const publication = {
   consentActivatable: true,
   version: "v1" as const,
 };
+const acceptShownTerms = {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ version: publication.version, contentFingerprint: publication.contentFingerprint }),
+};
 const authority = {
   read: vi.fn(async (key: string) => readConsentActivationAuthority(eventStore, key)),
 } satisfies bundle.ConsentActivationAuthorityReader;
@@ -445,10 +450,10 @@ describeDb("Consent Recording Authorization against real PostgreSQL", () => {
 
   it("unmoved Terms acceptance returns 201, then already-current returns 200 without append", async () => {
     const { app, recordTermsConsent } = mountedTermsApp();
-    const first = await app.request("/terms/accept", { method: "POST" });
+    const first = await app.request("/terms/accept", acceptShownTerms);
     expect(first.status).toBe(201);
     await expect(first.json()).resolves.toMatchObject({ accepted: true, requiredVersion: "v1" });
-    const second = await app.request("/terms/accept", { method: "POST" });
+    const second = await app.request("/terms/accept", acceptShownTerms);
     expect(second.status).toBe(200);
     expect(recordTermsConsent).toHaveBeenCalledTimes(1);
     expect(appendToStreams).toHaveBeenCalledTimes(1);
@@ -486,7 +491,7 @@ describeDb("Consent Recording Authorization against real PostgreSQL", () => {
         return eventStore.appendToStreams!(inputs);
       });
       const { app, recordTermsConsent } = mountedTermsApp();
-      const response = await app.request("/terms/accept", { method: "POST" });
+      const response = await app.request("/terms/accept", acceptShownTerms);
       expect(response.status).toBe(exhaust ? 409 : 201);
       if (exhaust) await expect(response.json()).resolves.toMatchObject({ error: { code: "conflict" } });
       expect(recordTermsConsent).toHaveBeenCalledTimes(2);

@@ -82,7 +82,7 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
         {
           error: {
             code: "agreement_forbidden",
-            message: "An agent can't agree for you. Sign in yourself to review Your agreements.",
+            message: t("identity.features.consents.api.agreementsRoute.agent"),
           },
         },
         403,
@@ -132,7 +132,7 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
             {
               error: {
                 code: "agreement_changed",
-                message: "Review the current Terms of Service on Your agreements.",
+                message: t("identity.features.consents.api.termsRoute.changed"),
               },
             },
             409,

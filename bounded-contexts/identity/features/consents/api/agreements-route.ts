@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
+import { t } from "@chase-sets/localization";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import type { ConsentId, UserId, AccountId } from "@chase-sets/primitives/typed-ids";
 import type { IdentityApiEnv } from "../../../api";
@@ -84,21 +85,21 @@ async function agreements(deps: Deps, actor: ResolvedActor) {
   return active;
 }
 
-const changed = {
+const changed = () => ({
   error: {
     code: "agreement_changed",
-    message: "This agreement changed. Read the current version on Your agreements before agreeing.",
+    message: t("identity.features.consents.api.agreementsRoute.changed"),
   },
-};
-const forbidden = {
+});
+const forbidden = () => ({
   error: {
     code: "agreement_forbidden",
-    message: "A person authorized for this account must agree on Your agreements.",
+    message: t("identity.features.consents.api.agreementsRoute.forbidden"),
   },
-};
-const unavailable = {
-  error: { code: "agreements_unavailable", message: "We can't confirm the current agreements. Try again later." },
-};
+});
+const unavailable = () => ({
+  error: { code: "agreements_unavailable", message: t("identity.features.consents.api.agreementsRoute.unavailable") },
+});
 
 export function agreementRoutes(deps: Deps) {
   const app = new Hono<IdentityApiEnv>();
@@ -109,7 +110,7 @@ export function agreementRoutes(deps: Deps) {
   app.get("/", async (c) => {
     if (!c.var.actor) return c.json({ error: { code: "authentication_required" } }, 401);
     const list = await agreements(deps, c.var.actor);
-    if (!list) return c.json(unavailable, 503);
+    if (!list) return c.json(unavailable(), 503);
     return c.json({ agreements: list.map(({ previous: _previous, ...item }) => item) });
   });
   app.post("/accept", async (c) => {
@@ -120,31 +121,39 @@ export function agreementRoutes(deps: Deps) {
         {
           error: {
             code: "agreement_agent",
-            message: "An agent can't agree for you. Sign in yourself to review Your agreements.",
+            message: t("identity.features.consents.api.agreementsRoute.agent"),
           },
         },
         403,
       );
     if (actor.roleKey === "guest-buyer")
-      return c.json({ error: { code: "agreement_guest", message: "Sign in to your own account to agree." } }, 403);
+      return c.json(
+        { error: { code: "agreement_guest", message: t("identity.features.consents.api.agreementsRoute.guest") } },
+        403,
+      );
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     const policyKey = body?.policyKey;
     if (!body || body.accepted !== true || typeof policyKey !== "string" || !isIdentityConsentPolicyKey(policyKey)) {
-      return c.json({ error: { code: "agreement_required", message: "Choose an agreement and check its box." } }, 400);
+      return c.json(
+        {
+          error: { code: "agreement_required", message: t("identity.features.consents.api.agreementsRoute.required") },
+        },
+        400,
+      );
     }
-    if (!mayAgree(actor, policyKey)) return c.json(forbidden, 403);
+    if (!mayAgree(actor, policyKey)) return c.json(forbidden(), 403);
     try {
       const authorization = authorizeConsentForActor(context);
       if (authorization.subject.userId !== actor.userId || authorization.subject.accountId !== actor.accountId)
-        return c.json(forbidden, 403);
+        return c.json(forbidden(), 403);
       for (let attempt = 0; attempt < 2; attempt++) {
         const list = await agreements(deps, actor);
-        if (!list) return c.json(unavailable, 503);
+        if (!list) return c.json(unavailable(), 503);
         const item = list.find((row) => row.policyKey === policyKey);
         if (!item || item.version !== body.version || item.contentFingerprint !== body.contentFingerprint)
-          return c.json(changed, 409);
+          return c.json(changed(), 409);
         if (item.accepted) return c.json({ accepted: true }, 200);
-        if (item.revision !== body.revision) return c.json(changed, 409);
+        if (item.revision !== body.revision) return c.json(changed(), 409);
         try {
           const result = await deps.consents.recordAgreement({
             actor,
@@ -164,13 +173,13 @@ export function agreementRoutes(deps: Deps) {
         } catch (error) {
           if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict")
             continue;
-          if (error instanceof IdentityDomainError) return c.json(changed, 409);
+          if (error instanceof IdentityDomainError) return c.json(changed(), 409);
           throw error;
         }
       }
-      return c.json(changed, 409);
+      return c.json(changed(), 409);
     } catch (error) {
-      if (error instanceof ConsentRecordingAuthorizationError) return c.json(forbidden, 403);
+      if (error instanceof ConsentRecordingAuthorizationError) return c.json(forbidden(), 403);
       throw error;
     }
   });
