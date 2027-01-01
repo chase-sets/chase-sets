@@ -367,6 +367,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await databases.on("native", "marketplace").query("DELETE FROM event_configuration_store_identity");
     expect((await command({ CHASE_SETS_RUNTIME_PROFILE: "another" })).isFine).toBe(false);
     expect((await startRows("native"))[0]).toEqual([]);
+    expect((await command({})).isFine).toBe(true);
   });
 
   it("fails where label postage counts from another policy's moment, as TypeScript does", async () => {
