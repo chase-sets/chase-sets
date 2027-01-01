@@ -161,9 +161,10 @@ export type OriginHold = Readonly<{
 const onSaleSql = `EXISTS (SELECT 1 FROM channels_listing_publication_facts listing
   WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
     AND listing.listing_status='active')`;
-// On sale again although it was paused, by something that does not ask Channels. An hour is far longer than these facts
-// take to show the pause itself.
-const backOnSaleSql = `(origin.held_at<now()-interval '1 hour' AND ${onSaleSql})`;
+/** The longest wait between two tries, and far longer than these facts take to show a pause. */
+const slowestSeconds = 60 * 60;
+// On sale again although it was paused, by something that does not ask Channels.
+const backOnSaleSql = `(origin.held_at<now()-make_interval(secs => $2) AND ${onSaleSql})`;
 
 /** Takes one card whose listings here have to be paused or put back. It comes due again, later each time, until done. */
 export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | null> {
@@ -176,7 +177,7 @@ export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | nul
      UPDATE channels_ebay_card_origins origin SET attempts=origin.attempts+1,
        hold_id=CASE WHEN next.settled OR origin.held_at IS NULL THEN coalesce(origin.hold_id,$1) ELSE $1 END,
        held_at=CASE WHEN next.settled THEN origin.held_at END,
-       retry_at=now()+least(interval '1 minute'*power(2,least(origin.attempts,10)),interval '1 hour')
+       retry_at=now()+make_interval(secs => least(60*power(2,least(origin.attempts,10)),$2))
      FROM next WHERE origin.account_id=next.account_id AND origin.item_id=next.item_id
      RETURNING origin.account_id AS "accountId",origin.item_id AS "itemId",origin.binding_id AS "bindingId",
        origin.hold_id AS "holdId",origin.attempts,next.settled,
@@ -184,7 +185,7 @@ export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | nul
        ARRAY(SELECT listing.listing_id FROM channels_listing_publication_facts listing
          WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
          ORDER BY listing.listing_id) AS "listingIds"`,
-    [randomUUID()],
+    [randomUUID(), slowestSeconds],
   );
   return rows[0] ?? null;
 }
