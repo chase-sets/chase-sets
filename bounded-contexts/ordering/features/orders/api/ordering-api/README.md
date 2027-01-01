@@ -118,7 +118,8 @@ around a text away, and refuses a blank name of an option or a flag. It stores n
 6. A confirm that is repeated is told the orders there are, whatever else its body says, and the lines they hold
    as the claim has them. Whoever asks which orders a checkout made is told the same. Where nobody noted the
    lines, `orderedLines` is left out. An empty list means that the orders hold none. While another confirm
-   works it is refused. One whose process died is undone by the next confirm after 60 seconds.
+   works it is refused. One whose process died is undone by the next confirm, 60 seconds after its last sign of
+   life: the claim is made recent again once the purchase limits are taken, and at each seller.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 

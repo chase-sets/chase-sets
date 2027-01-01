@@ -120,6 +120,21 @@ does not reach any more gives its claim back in the same transaction (`UNCLAIM`)
 stored for a fact that nobody has applied. Where each fact that publishes ends the transaction
 (`ToOutput`), and where facts run alone, each is claimed and marked at its turn.
 
+A handler's own writes need not take one either. `Handler::write` is `execute` for a write
+whose answer the handler does not read. In a page whose facts share a transaction it waits and
+is sent together with the next query, of this fact or a later one, or with the marks at the end
+of the page. PostgreSQL runs the statements in the order in which the handlers gave them, so
+each query finds what was written before it.
+
+- At most 50 writes wait, and at most 1 MiB of their values.
+- Whoever needs the number of rows, or has to tell why a write was refused, uses `execute`.
+- When a write fails that was sent later, it is not known which fact it belongs to. The page
+  rolls back and each of its facts runs alone, where every write goes out at once. So the same
+  fact fails for the same reason as it would have with `execute`.
+- A write that waits takes no time yet, so a page may start more facts than it has time for when
+  its writes are slow. It then rolls back at half of the pass, and its facts run alone.
+- Reactions, handlers that signal, jobs and facts that run alone send every write at once.
+
 A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run` prepare a
 text of the program once in the process, to learn what its parameters are, and then send it with them
 in one round trip. It goes unnamed, so nothing of it stays on a session behind a pooler. If a migration

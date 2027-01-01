@@ -59,6 +59,11 @@ const LOCK_PENDING: &str = owned!(
     "SELECT source_type FROM ordering_order_source_claims",
     "status = 'pending' FOR UPDATE"
 );
+/// `renewOrderSourceClaim`
+const RENEW: &str = "\
+UPDATE ordering_order_source_claims
+SET updated_at = clock_timestamp()
+WHERE source_type = $1 AND source_reference_id = $2";
 /// Left alone while its owner writes behind its lock.
 const LOCK_INTERRUPTED: &str = owned!(
     "SELECT source_type FROM ordering_order_source_claims",
@@ -247,6 +252,12 @@ impl Claim {
         } else {
             Err(Stop::refused(IN_PROGRESS))
         }
+    }
+
+    /// Says that this confirm is getting on, so that nobody takes it for one that stopped. Asked behind [`Self::hold`].
+    async fn renew(&self, session: &mut Session) -> Result<(), Stop> {
+        session.execute(RENEW, &self.source.of()[..2]).await?;
+        Ok(())
     }
 
     /// `claimedOrderStreamStatus`: how many of its orders there are, and how many of those are its own.
@@ -579,6 +590,7 @@ pub async fn capacity(
     let is_capped = cap.flatten().is_some();
     let fits = together(session, async |session| {
         claim.hold(session).await?;
+        claim.renew(session).await?;
         // A seller without a limit is not locked. One set later counts these orders too.
         let cap = if is_capped {
             left::lock_limit(session, seller).await?
@@ -654,7 +666,8 @@ pub async fn limits(
         for (listing, units) in units {
             limit(session, &claim.source, listing, *units, holds).await?;
         }
-        Ok(())
+        // Last, because many listings take a while.
+        claim.renew(session).await
     });
     claimed.await
 }

@@ -470,6 +470,15 @@ ON CONFLICT (source_type, source_reference_id) DO NOTHING`,
     ],
   },
   {
+    migrationId: "20261231_ordering_order_source_claims_unfinished_idx",
+    description: "Find the few unfinished order creations without reading every finished one.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ordering_order_source_claims_unfinished_idx
+  ON ordering_order_source_claims (source_type, source_reference_id)
+  WHERE status IN ('pending', 'compensating')`,
+    ],
+  },
+  {
     migrationId: "20261231_ordering_order_source_lines",
     description: "Keep which of a checkout's lines its orders hold, and how many copies.",
     statements: [

@@ -827,7 +827,7 @@ describe("checkout-closed-session-lifecycle", () => {
         return { rows: [sourceClaim], rowCount: 1 };
       }
       if (sql.includes("FROM ordering_order_source_claims")) return { rows: sourceClaim ? [sourceClaim] : [] };
-      if (sql.includes("UPDATE ordering_order_source_claims") && sourceClaim) {
+      if (sql.includes("UPDATE ordering_order_source_claims") && sql.includes("status = 'created'") && sourceClaim) {
         sourceClaim.status = "created";
         sourceClaim.order_ids = JSON.parse(String(values[3]));
         sourceClaim.ordered_lines = typeof values[4] === "string" ? JSON.parse(values[4]) : null;
