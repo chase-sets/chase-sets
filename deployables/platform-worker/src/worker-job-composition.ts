@@ -4,6 +4,7 @@ import {
   type WorkerJobRegistry,
 } from "@chase-sets/platform-runtime/worker-jobs";
 import { workerContextRegistry } from "./context-registry";
+import { createProjectionReaderLagReader } from "./projection-reader-lag";
 import { createInfrastructureScheduledRunners } from "./scheduled-runners";
 import type { RevokeAgentGrantPaymentInstruments } from "@chase-sets/auth/server";
 import type { GoogleShoppingWorkerPorts } from "@chase-sets/discovery/server";
@@ -15,6 +16,13 @@ import type { PlatformWorkerConfig } from "./config";
 
 type PlatformWorkerJobInput = WorkerJobInput<PlatformWorkerConfig> &
   Readonly<{ ports: GoogleShoppingWorkerPorts & Readonly<Record<string, unknown>> }>;
+
+// What a bulk promotion's cards are shown by: the admin item list, search and the item pages.
+const catalogPromotionReaders = [
+  { targetContextName: "catalog", projectionName: "catalog-admin-catalog-item-projection" },
+  { targetContextName: "discovery", projectionName: "discovery-search-item-projection" },
+  { targetContextName: "discovery", projectionName: "discovery-item-detail-projection" },
+] as const;
 
 export function createPlatformWorkerJobComposition(
   input: PlatformWorkerJobInput,
@@ -31,6 +39,11 @@ export function createPlatformWorkerJobComposition(
       ports: {
         ...input.ports,
         revokeAgentGrantPaymentInstruments,
+        readCatalogPromotionReaderLag: createProjectionReaderLagReader(
+          input.runtime,
+          "catalog",
+          catalogPromotionReaders,
+        ),
         ...createOrderPaymentDeadlineWorkerPorts(input.services),
       },
     },
