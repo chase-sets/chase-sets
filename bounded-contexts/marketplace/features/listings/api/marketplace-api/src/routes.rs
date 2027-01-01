@@ -1,7 +1,7 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
+    CHANNELS, CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
     batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
     consent, drafts, evidence, evidence_policy, evidence_steps, fees, gate, listing_changes,
@@ -9,7 +9,9 @@ use crate::{
     listing_photo_files::{self, LARGEST_FORM, Photos},
     listing_stock, listings, metrics, offer_acceptance, offer_changes,
     offer_lifecycle::{self, Admission},
-    offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
+    offer_payment, offer_policies, offers,
+    outside::Outside,
+    payment_changes, policy_changes, previews, public,
     recovery::{self, Sent, Whose},
     reports::{self, Reporter},
     reviews,
@@ -536,7 +538,9 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CONTROL],
+    reads: &[
+        TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CHANNELS, CONTROL,
+    ],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
@@ -575,6 +579,11 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
+/// Of `reads`, the databases that no read and no wait asks. Only who puts a listing on sale or accepts an offer
+/// asks what may sell elsewhere. No test sees a read that does: whoever adds one takes its database out of this
+/// list.
+pub const READ_BY_CHANGES: &[&str] = &["channels"];
+
 struct Routes {
     db: Pool,
     /// What products are worth.
@@ -583,6 +592,8 @@ struct Routes {
     stock: Pool,
     /// Where the orders of accepted offers take their places.
     orders: Pool,
+    /// What may sell in a listing elsewhere.
+    outside: Outside,
     terms: previews::Terms,
     photos: Option<Base>,
     /// What makes and keeps the photos sellers send.
@@ -649,6 +660,7 @@ impl Routes {
             market: hosted.database(PRICING),
             stock: hosted.database(INVENTORY),
             orders: hosted.database(ORDERING),
+            outside: Outside::new(hosted),
             terms: previews::Terms {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
@@ -716,8 +728,12 @@ impl Routes {
         if let Some(step) = stock_step(rule) {
             let caller = call.signed_in()?;
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
-            let (id, headers, terms) = (named("id"), &call.headers, &self.terms);
-            return listing_stock::change(db, terms, &maker, step, id, headers, call.body).await;
+            let (id, headers) = (named("id"), &call.headers);
+            let of = listing_stock::Sources {
+                terms: &self.terms,
+                outside: &self.outside,
+            };
+            return listing_stock::change(db, of, &maker, step, id, headers, call.body).await;
         }
         match rule.path {
             LISTINGS if rule.method != Method::GET => {
@@ -886,6 +902,7 @@ impl Routes {
                     prices: &self.market,
                     terms: &self.terms,
                     orders: &self.orders,
+                    outside: &self.outside,
                 };
                 return offer_acceptance::accept(market, &maker, id, call.body).await;
             }
@@ -1161,8 +1178,10 @@ mod tests {
         let settings = settings.iter();
         Hosted::new(
             HashMap::from(
-                [NAME, TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CONTROL]
-                    .map(|name| (name, pool.clone())),
+                [
+                    NAME, TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CHANNELS, CONTROL,
+                ]
+                .map(|name| (name, pool.clone())),
             ),
             settings
                 .map(|(name, value)| (*name, (*value).to_owned()))

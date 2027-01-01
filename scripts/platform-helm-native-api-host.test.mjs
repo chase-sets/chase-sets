@@ -380,8 +380,10 @@ describe("the platform API's native host in its pod", () => {
     expect(given([])).toEqual(byChanges);
     expect(given(["POST /api/marketplace/account/checkout-sessions"])).toEqual(byChanges);
     // Another context reads the same whether or not it makes changes.
-    const both = { checkout, collections: nativeApiContexts.collections };
-    expect(given(["checkout:writes", "collections:writes"], both)).toEqual(byChanges);
+    const { collections, fulfillment } = nativeApiContexts;
+    const every = { checkout, collections, fulfillment };
+    const writes = Object.keys(every).map((name) => name + ":writes");
+    expect(given(writes, every)).toEqual(byChanges);
   });
 
   // Without the database of a source, a read that follows a change there waits for a checkpoint, and may be 503

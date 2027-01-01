@@ -12,6 +12,7 @@ use crate::{
     listing_changes::{
         Event, Limits, Refused, Stop, changed, closing, fit, in_force, kept, limits, number, priced,
     },
+    outside::{self, Outside},
     previews::{self, Terms},
     streams::{self, AT_ONCE, History},
     supply, text,
@@ -33,6 +34,7 @@ use chase_sets_marketplace_listing_command_runner::{
     create::{CAP, OVER},
     engine::{UNMEASURED, UNPRICED},
     follows,
+    outside::ELSEWHERE,
     price::{self, CAPPED},
 };
 use chase_sets_projection_runner::Fact;
@@ -99,10 +101,17 @@ enum Command<'a> {
     },
 }
 
+/// Where a listing's terms are looked up, and whether its item may sell elsewhere.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    pub terms: &'a Terms,
+    pub outside: &'a Outside,
+}
+
 /// One of the changes, of the listing `id` of the session's account.
 pub async fn change(
     db: &Pool,
-    terms: &Terms,
+    of: Sources<'_>,
     maker: &Maker,
     step: Step,
     id: &str,
@@ -113,13 +122,13 @@ pub async fn change(
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    changed(made(db, terms, maker, step, id, headers, &body).await)
+    changed(made(db, of, maker, step, id, headers, &body).await)
 }
 
 /// The same for a body that was read. The events of the change are recorded for its answer.
 pub async fn made(
     db: &Pool,
-    terms: &Terms,
+    of: Sources<'_>,
     maker: &Maker,
     step: Step,
     id: &str,
@@ -129,7 +138,7 @@ pub async fn made(
     let stream = &format!("{STREAM}{id}");
     let change = Change {
         db,
-        terms,
+        of,
         maker,
         id,
         stream,
@@ -139,7 +148,7 @@ pub async fn made(
 
 struct Change<'a> {
     db: &'a Pool,
-    terms: &'a Terms,
+    of: Sources<'a>,
     maker: &'a Maker,
     id: &'a str,
     stream: &'a str,
@@ -257,7 +266,7 @@ impl Change<'_> {
 
     /// What is kept of the terms a unit is sold at now, which its seller has to have been shown.
     async fn quoted(&self, price: &str, shown: Option<&str>) -> Result<Value, Stop> {
-        let quote = quoted(self.terms, self.maker.account(), price).await?;
+        let quote = quoted(self.of.terms, self.maker.account(), price).await?;
         if quote["fee_quote_fingerprint"].as_str() == shown {
             return Ok(lock(&quote).ok_or(Refused::Rejected)?);
         }
@@ -271,11 +280,15 @@ impl Change<'_> {
     async fn publish(&self, attempt: &Attempt, history: &History) -> Result<i64, Stop> {
         let facts = &history.facts;
         let listing = self.owned(facts)?;
-        sellable(&listing)?;
+        unsold(&listing)?;
+        if listing.item.is_empty() {
+            return Err(Refused::Rejected.because(NO_ITEM));
+        }
+        self.only_here(&listing.item).await?;
+        certified(&listing)?;
         let price = listing.amount().map_err(unread)?;
         let has_price = price.is_some_and(|price| !price.is_empty());
         for (is_there, why) in [
-            (!listing.item.is_empty(), NO_ITEM),
             (has_price, price::UNPRICED),
             (listing.measured(), UNMEASURED),
         ] {
@@ -319,6 +332,18 @@ impl Change<'_> {
             at: &at,
         };
         self.commit(attempt, &command, None).await
+    }
+
+    /// Refuses an item that may sell in a listing elsewhere, and one nobody can say it of.
+    async fn only_here(&self, item: &str) -> Result<(), Stop> {
+        match self.of.outside.sells(self.maker.account(), item).await {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Refused::Elsewhere.because(ELSEWHERE)),
+            Err(failed) => {
+                tracing::error!("whether an item is listed elsewhere: {}", failed.0);
+                Err(Refused::Unknown.because(outside::UNKNOWN))
+            }
+        }
     }
 
     /// `commitCapacityBoundListingCommand`, for a listing that is still at the version `expected`.
@@ -536,12 +561,21 @@ impl Command<'_> {
 
 /// What a listing of its own needs before anything is asked about it.
 fn sellable(listing: &Listing) -> Result<(), Stop> {
+    unsold(listing)?;
+    certified(listing)
+}
+
+fn unsold(listing: &Listing) -> Result<(), Stop> {
     if !listing.native {
         return Err(Refused::Rejected.because(price::CHANNEL_ONLY));
     }
     if listing.sold_out() {
         return Err(Refused::SoldOut.into());
     }
+    Ok(())
+}
+
+fn certified(listing: &Listing) -> Result<(), Stop> {
     let is_certified = listing.certified();
     is_certified
         .then_some(())

@@ -304,7 +304,7 @@ pub static CONTEXT: Context = Context {
     // Ordering's preview is made from the first two and Checkout's own, and a hold is let go in the next two.
     // What a sale comes to is Marketplace's to say, by Commercial Terms and who the seller is, and how a
     // seller ships is Fulfillment's. Whether anything is held against one is Settlement's. To accept an offer
-    // Marketplace asks Pricing too.
+    // Marketplace asks Pricing too, and for that or a listing that goes on sale, Channels what may sell elsewhere.
     reads: &[
         "ordering",
         "commercial-terms",
@@ -314,6 +314,7 @@ pub static CONTEXT: Context = Context {
         "fulfillment",
         "settlement",
         "pricing",
+        "channels",
     ],
     settings: &[
         Setting {
@@ -343,9 +344,10 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
-/// Of `reads`, the databases that no read and no wait asks. Only a confirmed Sell List accepts an offer.
+/// Of `reads`, the databases that no read and no wait asks. Only a confirmed Sell List accepts an offer
+/// or puts a listing on sale.
 /// No test sees a read that does: whoever adds one takes its database out of this list.
-pub const READ_BY_CHANGES: &[&str] = &["pricing"];
+pub const READ_BY_CHANGES: &[&str] = &["channels", "pricing"];
 
 /// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
 const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");

@@ -83,10 +83,16 @@ const ASKING_STRIPE: &[&[(Method, &str)]] = &[
 ];
 /// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
 /// API makes all of its changes, this host starts without them.
-const READ_BY_CHANGES: &[(&str, &[&str])] = &[(
-    chase_sets_checkout_api::NAME,
-    chase_sets_checkout_api::READ_BY_CHANGES,
-)];
+const READ_BY_CHANGES: &[(&str, &[&str])] = &[
+    (
+        chase_sets_checkout_api::NAME,
+        chase_sets_checkout_api::READ_BY_CHANGES,
+    ),
+    (
+        chase_sets_marketplace_api::NAME,
+        chase_sets_marketplace_api::READ_BY_CHANGES,
+    ),
+];
 
 /// What only the changes of this context read, as [`READ_BY_CHANGES`] has it.
 fn read_by_changes(context: &str) -> &'static [&'static str] {
@@ -1150,7 +1156,11 @@ mod tests {
     fn a_database_that_only_changes_read_is_needed_once_one_of_them_is_made_here() {
         let config = without_pricing("checkout:writes").unwrap();
         assert!(!config.databases.urls.contains_key("pricing"));
-        assert_eq!(config.databases.left_out, BTreeSet::from(["pricing"]));
+        assert!(!config.databases.urls.contains_key("channels"));
+        assert_eq!(
+            config.databases.left_out,
+            BTreeSet::from(["channels", "pricing"])
+        );
 
         // All of them, and all but one.
         for except in ["", "POST /api/marketplace/account/checkout-sessions"] {
@@ -1167,8 +1177,8 @@ mod tests {
     fn a_database_that_another_context_reads_is_opened_all_the_same() {
         let asked = |setting: &str| {
             let told = match setting {
-                CONTEXTS => "checkout,collections",
-                EXCEPT => "checkout:writes,collections:writes",
+                CONTEXTS => "checkout,collections,fulfillment",
+                EXCEPT => "checkout:writes,collections:writes,fulfillment:writes",
                 "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
                 _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
             };
@@ -1176,6 +1186,7 @@ mod tests {
         };
         let databases = Config::from(asked, crate::CONTEXTS).unwrap().databases;
         assert!(databases.urls.contains_key("pricing"));
+        assert!(databases.urls.contains_key("channels"));
         assert!(databases.left_out.is_empty());
     }
 
