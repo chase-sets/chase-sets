@@ -905,15 +905,17 @@ Grafana rule UID `projection-schedule-stalled` fires when, for more than ten min
 min by (environment) (chase_sets_projection_schedule_waited_seconds{environment=~"production|staging"})
 ```
 
-The host tells its worker every 30 seconds or so the longest time that a group has waited, and the worker publishes it. Between two such lines the value goes on rising, so it also shows a schedule whose connection is lost or that says nothing. It is at most about 30 seconds while no group waits. The smallest value of an environment counts, because one worker that gives turns is enough: the others see the checkpoints move and start the time anew.
+The host tells its worker every 30 seconds or so the longest time that a group has waited, and the worker publishes it. Between two such lines the value goes on rising, so it also shows a schedule whose connection is lost or that says nothing. It is at most about 30 seconds while no group waits. The smallest value of an environment counts, because one worker that gives turns is enough. On the others the time of a group starts anew when its checkpoints move, but goes on for a quiet group that only owes its periodic pass. After the worker that gave the turns is gone, the value can therefore be high until the next one has had each of those groups once.
 
 These stay silent here:
 
 - a group that fails, waits for another projection, or whose database does not answer or refuses the host. The [Stalled Pass Alert](#stalled-pass-alert) and the `native-schedule.unread` and `native-schedule.refused` log lines tell of them;
 - an environment without a worker, or whose workers do the polling themselves (the [Missing Worker Alert](#missing-worker-alert));
-- a worker that is started again more often than every thirteen minutes: each start begins the time anew.
+- a worker, or a connection to its host, that is started again more often than every thirteen minutes: each start begins the time anew. `native-schedule.lost` in the worker's log tells of the connection.
 
-When it fires, look in the worker's log for `native-schedule.lost`, `native-schedule.refused_groups` and the lines of the native host, then in Projection Operations for the group or job that holds the turn. A single pass ends after 75 seconds at most and a recovery step after 165. A repair goes through a normal release or the approved [Rollback](./doks-platform-operations.md#rollback); this alert grants no authority to restart workers by hand.
+It can also fire while every group gets its turns. A group that is far behind goes to the end of the line after each pass, so the longest wait is about the number of such groups times the length of their passes: eight or more groups with passes near the limit of 75 seconds, as in a very large import, reach ten minutes. Then the checkpoints in Projection Operations move, and nothing needs to be done but to wait.
+
+Otherwise look in the worker's log for `native-schedule.lost`, `native-schedule.refused_groups` and the lines of the native host, then in Projection Operations for the group or job that holds the turn. A single pass ends after 75 seconds at most and a recovery step after 165. A repair goes through a normal release or the approved [Rollback](./doks-platform-operations.md#rollback); this alert grants no authority to restart workers by hand.
 
 The rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation).
 
