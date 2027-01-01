@@ -1534,15 +1534,15 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     }
 }
 
-const STEP_FAILED: &str = "Native projection group recovery step failed; handback required.";
-const STEP_OVERRAN: &str =
+pub const STEP_FAILED: &str = "Native projection group recovery step failed; handback required.";
+pub const STEP_OVERRAN: &str =
     "Native projection group recovery step ran out of time on its host; a later one goes on.";
 const RESET_TWICE: &str = "Native projection group recovery reset twice; handback required.";
-const STEP_WAITS: &str =
+pub const STEP_WAITS: &str =
     "Native projection group recovery waits for another projection; a later step goes on.";
-const UNSETTLED: &str =
+pub const UNSETTLED: &str =
     "Native projection group recovery left the group unrecovered; handback required.";
-const UNREAD: &str = "Native projection group recovery could not read the group's status in time.";
+pub const UNREAD: &str = "Native projection group recovery could not read the group's status in time.";
 
 /// From 0 to 1, so that the workers' groups do not all come back at once.
 fn random() -> f64 {

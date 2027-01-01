@@ -132,6 +132,14 @@ impl<'a> Hosted<'a> {
     pub fn runner_name(&self) -> String {
         self.group.runner_name()
     }
+
+    pub fn path(&self) -> &Path {
+        self.path
+    }
+
+    pub fn attested(&self) -> &str {
+        &self.attested
+    }
 }
 
 /// The checkpoints a group's handlers ask for before they apply an event: until those are

@@ -67,6 +67,8 @@ mod idle;
 #[path = "../projections/job_schedule.rs"]
 mod job_schedule;
 #[cfg(windows)]
+#[path = "../projections/operator.rs"]
+mod operator;
 #[path = "../projections/pipe.rs"]
 mod pipe;
 #[path = "../projections/reach.rs"]
