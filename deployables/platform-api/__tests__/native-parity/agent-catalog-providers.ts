@@ -34,6 +34,8 @@ export const agentCatalogProviders: Subject = {
   ...catalogProviders,
   mount: "agent-tools",
   native: "agent-tools,catalog-providers",
+  // What is kept of calls is in the platform's own database, which comes with the count of streams.
+  hasStreams: true,
   keepsCalls: true,
   // Identity's events say who operates the platform.
   grants: { ...catalogProviders.grants, identity: ["SELECT ON event_store_events"] },
