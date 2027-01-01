@@ -105,12 +105,27 @@ describe("links for the SKUs an export lists", () => {
                 number: "167/131",
                 condition: "Near Mint Holofoil",
               },
+              inStock: true,
             },
           ],
         },
       ],
     ]);
     expect(noted.get("one")).toBe("42");
+  });
+
+  it("says which SKUs are in stock", async () => {
+    const payload = exportPayload([
+      listed("7001", { "Total Quantity": "0" }),
+      listed("7002", { "Total Quantity": "3" }),
+    ]);
+    const { db } = linksDb([{ connectionId: "one", sequence: "42", payload }]);
+    const noteListed = port();
+    await runtime(db, noteListed).consumeDueConnections();
+    expect(noteListed.mock.calls[0]![0].listings.map(({ skuId, inStock }) => [skuId, inStock])).toEqual([
+      ["7001", false],
+      ["7002", true],
+    ]);
   });
 
   it("reports a failure, still links the other connections, and offers the failed export again", async () => {
