@@ -4,7 +4,7 @@
 //! It can be when it has applied every event of its own that is stored by now, has refused none, and is not
 //! being made anew. Until the transaction ends nobody makes it anew either.
 
-use crate::{NAME, members};
+use crate::{NAME, consents::FOR_USER, members};
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_core_postgres_read_model::read_gap_safe_event_store_head;
 use chase_sets_event_store::{DbError, Session, Type, column};
@@ -67,10 +67,21 @@ pub struct Asked {
     pub sql: &'static str,
 }
 
-/// Which consent counts now for somebody and a policy.
-pub const CURRENT_CONSENT: Asked = Asked {
+const CONSENT_EVENTS: &[&str] = &["identity.consent.recorded", "identity.consent.withdrawn"];
+
+/// Which consent counts now for a person in an account and a policy.
+pub const PERSONAL_CONSENT: Asked = Asked {
+    projection: "identity-consent-projection",
+    events: CONSENT_EVENTS,
+    sql: "SELECT consent_id FROM identity_consents \
+        WHERE subject_type = 'user' AND user_id = $6 AND account_id = $7 AND policy_key = $8 \
+        ORDER BY recorded_at DESC, consent_id DESC LIMIT 1",
+};
+
+/// And for an account.
+pub const SHARED_CONSENT: Asked = Asked {
     projection: "identity-consent-current-state-projection",
-    events: &["identity.consent.recorded", "identity.consent.withdrawn"],
+    events: CONSENT_EVENTS,
     sql: "SELECT consent_id FROM identity_consent_current_states \
         WHERE subject_type = $6 AND subject_id = $7 AND policy_key = $8",
 };
@@ -117,6 +128,19 @@ pub async fn ask(
         return Err(Unsure::Behind);
     }
     Ok(column(row, 1)?)
+}
+
+/// Which consent counts now, for what `consents::about` says of one and the account it was given in.
+pub async fn current_consent(
+    session: &mut Session,
+    [sort, subject, policy]: [&str; 3],
+    account: &str,
+) -> Result<Vec<String>, Unsure> {
+    if sort == FOR_USER {
+        ask(session, &PERSONAL_CONSENT, &[subject, account, policy]).await
+    } else {
+        ask(session, &SHARED_CONSENT, &[sort, subject, policy]).await
+    }
 }
 
 /// How many active owners an account has.

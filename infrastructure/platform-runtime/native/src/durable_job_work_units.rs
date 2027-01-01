@@ -99,25 +99,35 @@ impl DurableJobWorkUnitStatements {
                    GROUP BY job_id
                  ),
                  oldest AS MATERIALIZED (
-                   SELECT job.job_id, ARRAY(
+                   SELECT job.job_id, candidate.unit_id FROM (
+                     SELECT job.job_id, job.created_at,
+                       coalesce(active_job.active_claims, 0) AS active_claims
+                     FROM {jobs} AS job
+                     LEFT JOIN active_by_job AS active_job ON active_job.job_id = job.job_id
+                     WHERE job.status IN ('queued', 'running')
+                       AND ($6::text[] IS NULL OR job.job_kind = ANY($6::text[]))
+                       AND ($7::text IS NULL OR job.job_id = $7)
+                       AND coalesce(active_job.active_claims, 0) < $5
+                     ORDER BY active_claims ASC, job.created_at ASC, job.job_id ASC
+                   ) AS job
+                   CROSS JOIN LATERAL (
                      SELECT open_unit.unit_id FROM {units} AS open_unit
                      WHERE open_unit.job_id = job.job_id
                        AND open_unit.state IN ('queued', 'running')
                        AND ($8::text IS NULL OR open_unit.unit_id = $8)
-                       AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
+                       AND CASE open_unit.state WHEN 'queued' THEN true
+                         ELSE open_unit.claimed_until <= now() END
                      ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
                      LIMIT 32
-                   ) AS unit_ids
-                   FROM {jobs} AS job
-                   WHERE job.status IN ('queued', 'running')
-                     AND ($6::text[] IS NULL OR job.job_kind = ANY($6::text[]))
-                     AND ($7::text IS NULL OR job.job_id = $7)
+                   ) AS candidate
+                   ORDER BY job.active_claims ASC, job.created_at ASC, job.job_id ASC
+                   LIMIT 64
                  ),
                  claimable AS (
                    SELECT unit.job_id, unit.unit_id FROM oldest
                    JOIN {jobs} AS job ON job.job_id = oldest.job_id
                    JOIN {units} AS unit
-                     ON unit.job_id = oldest.job_id AND unit.unit_id = ANY(oldest.unit_ids)
+                     ON unit.job_id = oldest.job_id AND unit.unit_id = oldest.unit_id
                    LEFT JOIN active_by_job AS active_job ON active_job.job_id = unit.job_id
                    CROSS JOIN workflow_budget
                    WHERE job.status IN ('queued', 'running')
@@ -157,34 +167,43 @@ impl DurableJobWorkUnitStatements {
                    WHERE state = 'running' AND claimed_until > now()
                    GROUP BY job_id
                  ),
-                 waiting AS MATERIALIZED (
-                   SELECT DISTINCT job_id FROM {units}
-                   WHERE state = 'queued' AND attempt_count > 0
-                     AND updated_at > now() - (LEAST($3::numeric,
-                       $2::numeric * power(2::numeric, LEAST(attempt_count - 1, 10))
-                       )::integer::text || ' milliseconds')::interval
-                 ),
                  oldest AS MATERIALIZED (
-                   SELECT job.job_id, ARRAY(
+                   SELECT job.job_id, candidate.unit_id FROM (
+                     SELECT job.job_id, job.status, job.created_at,
+                       coalesce(active_job.active_claims, 0) AS active_claims
+                     FROM {jobs} AS job
+                     LEFT JOIN active_by_job AS active_job ON active_job.job_id = job.job_id
+                     WHERE job.status IN ('queued', 'running')
+                       AND job.job_kind = ANY($1::text[])
+                     ORDER BY active_claims ASC, job.created_at ASC, job.job_id ASC
+                   ) AS job
+                   CROSS JOIN LATERAL (
                      SELECT open_unit.unit_id FROM {units} AS open_unit
                      WHERE open_unit.job_id = job.job_id
                        AND open_unit.state IN ('queued', 'running')
-                       AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
+                       AND CASE open_unit.state WHEN 'queued' THEN true
+                         ELSE open_unit.claimed_until <= now() END
+                       AND (job.status = 'queued' OR NOT EXISTS (
+                         SELECT 1 FROM {units} AS waiting
+                         WHERE waiting.job_id = job.job_id
+                           AND waiting.state = 'queued' AND waiting.attempt_count > 0
+                           AND waiting.updated_at > now() - (LEAST($3::numeric,
+                             $2::numeric * power(2::numeric, LEAST(waiting.attempt_count - 1, 10))
+                             )::integer::text || ' milliseconds')::interval
+                       ))
                      ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
                      LIMIT 32
-                   ) AS unit_ids
-                   FROM {jobs} AS job
-                   WHERE job.status IN ('queued', 'running') AND job.job_kind = ANY($1::text[])
+                   ) AS candidate
+                   ORDER BY job.active_claims ASC, job.created_at ASC, job.job_id ASC
+                   LIMIT 64
                  )
                  SELECT unit.job_id, unit.unit_id, unit.claim_token FROM oldest
                  JOIN {jobs} AS job ON job.job_id = oldest.job_id
                  JOIN {units} AS unit
-                   ON unit.job_id = oldest.job_id AND unit.unit_id = ANY(oldest.unit_ids)
+                   ON unit.job_id = oldest.job_id AND unit.unit_id = oldest.unit_id
                  LEFT JOIN active_by_job AS active_job ON active_job.job_id = unit.job_id
-                 LEFT JOIN waiting ON waiting.job_id = unit.job_id
                  WHERE job.status IN ('queued', 'running')
                    AND job.job_kind = ANY($1::text[])
-                   AND (job.status = 'queued' OR waiting.job_id IS NULL)
                    AND CASE unit.state WHEN 'queued' THEN true
                      WHEN 'running' THEN unit.claimed_until <= now() ELSE false END
                  ORDER BY coalesce(active_job.active_claims, 0) ASC, job.created_at ASC,
@@ -376,8 +395,10 @@ mod tests {
              ELSE false END",
             "ORDER BY coalesce(active_job.active_claims, 0) ASC, job.created_at ASC,
              unit.created_at ASC, unit.unit_id ASC LIMIT 1 FOR UPDATE OF unit SKIP LOCKED",
-            // Found once, whatever the plan.
-            "oldest AS MATERIALIZED ( SELECT job.job_id, ARRAY( SELECT open_unit.unit_id FROM",
+            // Found once, whatever the plan, and only of the jobs that come first.
+            "oldest AS MATERIALIZED ( SELECT job.job_id, candidate.unit_id FROM (",
+            "LIMIT 32 ) AS candidate
+             ORDER BY job.active_claims ASC, job.created_at ASC, job.job_id ASC LIMIT 64",
         ] {
             for statement in [&sql.next, &sql.claim] {
                 assert!(bare(statement).contains(&bare(same)), "{statement}");

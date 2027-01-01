@@ -1,12 +1,13 @@
 //! Plans what it is given on its input:
-//! `{profiles: [{unit, record}], asked: [{scope, mappings, counts}]}`, with `counts` by unit.
+//! `{profiles: [{unit, record}], asked: [{scope, mappings, counts, offerExtensionCards}]}`, with
+//! `counts` by unit.
 //! It prints one line for each plan, with the counts that it needs. `sync-scope-planner-native-parity.test.ts` compares them.
 use std::io::Read;
 
 use chase_sets_catalog_sync_scope_planner::mapping::Mapping;
 use chase_sets_catalog_sync_scope_planner::profile::Profile;
 use chase_sets_catalog_sync_scope_planner::{
-    plan,
+    plan, plan_for_page,
     scrydex::{Counts, counts},
 };
 use serde::Deserialize;
@@ -40,6 +41,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ])
             });
             counts.collect::<Vec<_>>()
+        };
+        let plan = match asked["offerExtensionCards"] == true {
+            true => plan_for_page,
+            false => plan,
         };
         println!(
             "{}",

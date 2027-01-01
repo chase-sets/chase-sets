@@ -101,9 +101,10 @@ describeDb("registration Consent constructor against an isolated active publicat
       publications: fixture.publications,
     } as never;
     const overridden = createIdentityServices(pools.identity, override);
-    const declaration = await overridden.registrationConsentBundles.resolve();
-    expect(declaration.requirements).toEqual([]);
-    expect(declaration.outcomes.every((outcome) => outcome.kind === "publication-ineligible")).toBe(true);
+    // The real Terms are v3, not the v1 supplied by the override and the active authority.
+    await expect(overridden.registrationConsentBundles.resolve()).rejects.toThrow(
+      consentBundle.RegistrationConsentBundleUnresolvedError,
+    );
   });
 });
 

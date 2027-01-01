@@ -199,7 +199,7 @@ fn the_rules_are_the_incumbent_text() {
             SEALED,
             "",
             "the sets of sealed products",
-            0xccc8_52ba_28bd_7932,
+            0x1cda_3b1f_c8fc_83ec,
         ),
         (
             RELEASED,
@@ -533,7 +533,7 @@ fn the_rules_are_the_incumbent_text() {
             YGOPRODECK,
             "    async planImport(scope) {",
             "\n    async getCredentialReadiness(",
-            0xc872_4ffc_f020_1f59,
+            0x9a03_99c4_e988_13a7,
         ),
         (
             YGOPRODECK,
@@ -545,7 +545,7 @@ fn the_rules_are_the_incumbent_text() {
             YGOPRODECK,
             "function sanitizeYgoprodeckCard(",
             "\nfunction assertYgoprodeckUnit(",
-            0x9428_5553_3853_c815,
+            0xacf3_ef44_62cb_c51b,
         ),
         (
             YGOPRODECK,
@@ -569,13 +569,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function toObservations(",
             "\nexport async function normalizeTcgdexImageAsset(",
-            0x50b0_09db_b45b_bcbe,
+            0xd6a0_d520_3efb_1d5a,
         ),
         (
             TCGDEX_CLIENT,
             "function sanitizeTcgdexCardPayload(",
             "\nfunction toJsonValue(",
-            0xec53_db0a_8467_3617,
+            0xade7_a8b9_2e91_adad,
         ),
         (
             TCGDEX_CLIENT,
@@ -660,7 +660,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x10a7_998c_7dfa_027d,
+            0x6231_d25f_2514_0453,
         ),
         (TCGDEX_VARIANTS, "", "the variants", 0x535f_583d_d766_580e),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),

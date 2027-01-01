@@ -126,10 +126,11 @@ impl<'v> Snapshot<'v> {
     }
 
     /// `listedSkus`: what the export says of each SKU, for Inventory to link. One
-    /// it says two things of is left out, and so is one with a text too long.
+    /// it says two things of is left out, and so is one with a text too long. A SKU is
+    /// in stock when any of its rows has a quantity.
     pub fn listed(&self) -> Vec<Listed> {
         let mut at = HashMap::new();
-        let mut skus: Vec<(&str, Option<[&str; 5]>)> = Vec::new();
+        let mut skus: Vec<(&str, Option<[&str; 5]>, bool)> = Vec::new();
         for row in &self.rows {
             let sku = row.key.strip_prefix("product:").filter(|sku| is_sku(sku));
             let field = |name: &str| {
@@ -143,20 +144,22 @@ impl<'v> Snapshot<'v> {
                 continue;
             };
             let evidence = [line, set, name, number, condition];
+            let in_stock = row.quantity > 0;
             match at.get(sku) {
                 None => {
                     at.insert(sku, skus.len());
-                    skus.push((sku, Some(evidence)));
+                    skus.push((sku, Some(evidence), in_stock));
                 }
                 Some(&at) => {
-                    let said: &mut (&str, Option<[&str; 5]>) = &mut skus[at];
+                    let said = &mut skus[at];
                     said.1 = said.1.filter(|said| *said == evidence);
+                    said.2 |= in_stock;
                 }
             }
         }
         let listed = skus
             .into_iter()
-            .filter_map(|(sku, evidence)| Listed::new(sku, evidence?));
+            .filter_map(|(sku, evidence, in_stock)| Listed::new(sku, evidence?, in_stock));
         listed.collect()
     }
 

@@ -284,6 +284,19 @@ async function noScript(width, theme) {
   await main.getByRole("button", { name: "Withdraw $35.00" }).click();
   await expect(main.getByText("We requested $10.00 in refunds")).toBeVisible();
   await check(page, "withdraw-unsure", theme, false);
+  await as(context, "payer");
+  await visit(page, "/account/payments/new?orderIds=ord_pay");
+  await main.getByRole("link", { name: "Review your agreements" }).click();
+  const terms = main.getByRole("checkbox", { name: "I agree to the Terms of Service." });
+  await expect(terms).not.toBeChecked();
+  await expect(main.getByRole("link", { name: "Read the Terms of Service", exact: true })).toHaveAttribute(
+    "href",
+    /\/terms$/,
+  );
+  await check(page, "review-agreements", theme, false);
+  await terms.check();
+  await terms.locator("xpath=ancestor::form").getByRole("button", { name: "Save agreement" }).click();
+  await expect(page).toHaveURL(/\/account\/payments\/new\?orderIds=ord_pay&afterWrite=/);
   await context.close();
   console.log("Add funds:", width, theme, "no script");
 }

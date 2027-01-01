@@ -31,9 +31,12 @@ fn told(held: Vec<Refused>) -> BTreeSet<(String, &'static str)> {
     held.into_iter().map(|of| (of.part, of.reason)).collect()
 }
 
+/// What is named of a worker with everything on, until it has a native runner.
+const ALWAYS: [(&str, &str); 1] = [("channels.ebay-card-origins", "typescript-only")];
+
 fn expected(parts: &[(&str, &'static str)]) -> BTreeSet<(String, &'static str)> {
+    let parts = parts.iter().chain(&ALWAYS);
     parts
-        .iter()
         .map(|(part, why)| ((*part).to_owned(), *why))
         .collect()
 }
