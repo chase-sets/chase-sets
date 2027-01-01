@@ -214,7 +214,9 @@ export async function revised(bench: Bench) {
     };
     await set("is set", { effectiveFrom: "2026-01-01T00:00:00Z" }, 1, 0);
     await set("is changed", { effectiveFrom: "2026-02-01T00:00:00+02:00" }, 2, 0);
-    await set("is to change", { effectiveFrom: "2031-01-01T00:00:00Z", effectiveUntil: "2032-01-01T00:00:00Z" }, 1, 1);
+    // The proof credit has one document, whatever it is from.
+    const later = { effectiveFrom: "2031-01-01T00:00:00Z", effectiveUntil: "2032-01-01T00:00:00Z" };
+    await set("is to change", later, contextName === "settlement" ? 3 : 1, 1);
   }
 }
 
