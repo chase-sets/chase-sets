@@ -986,10 +986,13 @@ describe("the first policy document", () => {
   ] as const)("gives way to an %s one stored after the events were read (shown: %s)", async (status, shown) => {
     const { eventStore, allEvents } = createInMemoryEventStore();
     const { db } = createFakePolicyDb();
+    let raced = false;
     const racingStore: EventStore = {
       ...eventStore,
       readAll: async (input) => {
         const events = await eventStore.readAll(input);
+        if (raced) return events;
+        raced = true;
         await createPolicyRuntime({ eventStore, db }).createPolicyDocument(
           gracePeriodPolicy,
           { ...createParams, status },
