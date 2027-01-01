@@ -31,6 +31,7 @@ import {
 } from "./mcp-protocol";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ResolvedActor } from "./auth";
+import { createAgentGrantRateLimiter } from "./agent-guardrails";
 import { resolveAgentOAuthScopedPermissions, agentOAuthScopesForPermissions } from "@chase-sets/auth-context";
 import {
   createUcpMcpRoutes as buildUcpMcpRoutes,
@@ -674,6 +675,64 @@ describe.each(["rest", "mcp"] as const)("repeated UCP %s writes", (transport) =>
     const { call } = fixture(handler);
     expect(await call()).toMatchObject({ code: "not_found" });
     expect(await call("corrected")).toMatchObject({ status: 200, checkout: { id: "chk_1" } });
+  });
+});
+
+describe.each(["rest", "mcp"] as const)("changes an agent grant sends over UCP %s", (transport) => {
+  it("are limited for each kind of change, and reads are not", async () => {
+    const actor: ResolvedActor = {
+      sessionId: "ucp:lpa_limited",
+      tenantId: "tnt_1",
+      userId: "usr_1",
+      accountId: "acc_1",
+      membershipId: "mem_1",
+      roleKey: "buyer",
+      permissions: [],
+    };
+    const handler = vi.fn(async () => createUcpEnvelope("success", {}));
+    const handlers = { create_checkout: handler, update_checkout: handler, get_checkout: handler } as never;
+    const options = {
+      restHandlers: handlers,
+      mcpToolHandlers: handlers,
+      profileResolver: resolveTestProfile,
+      agentGrantRateLimiter: createAgentGrantRateLimiter({ max: 1, windowMs: 60_000 }, { env: {} }),
+    };
+    const app = new Hono<{ Variables: { actor: ResolvedActor } }>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        await next();
+      })
+      .route("/ucp/v1", buildUcpRestRoutes(options))
+      .route("/ucp/mcp", buildUcpMcpRoutes(options));
+    let sent = 0;
+    const call = async (tool: "create_checkout" | "update_checkout" | "get_checkout") => {
+      sent += 1;
+      const rest = transport === "rest";
+      const path = !rest ? "/ucp/mcp" : `/ucp/v1/checkout-sessions${tool === "create_checkout" ? "" : "/chk_1"}`;
+      const body = rest
+        ? "{}"
+        : JSON.stringify({ jsonrpc: "2.0", id: sent, method: "tools/call", params: { name: tool, arguments: {} } });
+      const read = rest && tool === "get_checkout";
+      const response = await app.request(path, {
+        method: read ? "GET" : rest && tool === "update_checkout" ? "PUT" : "POST",
+        ...(read ? {} : { body }),
+        headers: signedHeaders(body, { "Idempotency-Key": `limited_${sent}` }),
+      });
+      const answer = await response.json();
+      return (rest ? answer : answer.result.structuredContent).messages?.[0]?.code ?? "done";
+    };
+
+    expect([await call("create_checkout"), await call("update_checkout"), await call("get_checkout")]).toEqual([
+      "done",
+      "done",
+      "done",
+    ]);
+    expect([await call("create_checkout"), await call("update_checkout"), await call("get_checkout")]).toEqual([
+      "agent_grant_rate_limited",
+      "agent_grant_rate_limited",
+      "done",
+    ]);
+    expect(handler).toHaveBeenCalledTimes(4);
   });
 });
 
