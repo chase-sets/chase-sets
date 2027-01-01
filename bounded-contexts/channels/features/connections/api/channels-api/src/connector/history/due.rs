@@ -80,6 +80,7 @@ pub const NEW_DUE: &str = "SELECT s.connection_id IS NULL
        AS new_order
      FROM (SELECT 1) AS one
      LEFT JOIN channel_order_history_scans s ON s.connection_id=$1 AND s.account_id=$2";
+
 /// What the extension can do beyond reading orders.
 #[derive(Clone, Copy, Debug)]
 pub struct Can {

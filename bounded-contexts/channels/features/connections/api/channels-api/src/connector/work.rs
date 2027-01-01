@@ -45,6 +45,7 @@ pub const READ_ORDERS: &str = "SELECT 1 FROM channel_connector_dispatch_windows 
 /// Whether buyers are told that an order has shipped. They are, unless the seller said no.
 pub const MESSAGES: &str =
     "SELECT enabled FROM channels_connection_shipped_message_settings WHERE connection_id=$1";
+
 /// What is told of something the extension may read.
 #[derive(Debug, PartialEq)]
 pub enum Ask {

@@ -50,6 +50,7 @@ pub const GIVE: &str = "INSERT INTO channel_connector_sku_read_claims AS issued
      ON CONFLICT (connection_id,sku_id) DO UPDATE SET pairing_id=EXCLUDED.pairing_id,grant_id=EXCLUDED.grant_id,
        account_id=EXCLUDED.account_id,product_id=EXCLUDED.product_id,evidence_digest=EXCLUDED.evidence_digest,
        claim=EXCLUDED.claim,lease=EXCLUDED.lease,lease_until=EXCLUDED.lease_until";
+
 /// What is to be asked of Inventory.
 enum Look {
     /// Whether there is a SKU to read, so that the seller is asked to allow it. Who has sent an export and has no SKU

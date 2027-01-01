@@ -6,6 +6,8 @@
 //! token with nothing to end is told so, and a database that does not answer is `unavailable`.
 
 mod basis;
+#[cfg(test)]
+mod claiming_tests;
 mod claims;
 mod evidence;
 mod grants;
