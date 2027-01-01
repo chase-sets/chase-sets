@@ -233,7 +233,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `POST /channel-connector/oauth/token` | `connector/grants.rs` and `connector/pairings.rs` |
 | `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
-| `POST /channel-connector/oauth/connections/{id}/claim`, without work | `connector/claims.rs` |
+| `POST /channel-connector/oauth/connections/{id}/claim`, without order pulls | `connector/claims.rs`, `connector/work.rs`, `connector/taken.rs`, and the `due.rs` of `history`, `evidence` and `skus` |
 | `POST /channel-connector/oauth/connections/{id}/ingest`, up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs`, `connector/history.rs` and `connector/evidence.rs` |
 | `POST /channel-connector/oauth/connections/{id}/report`, without a run | `connector/report.rs` |
 
@@ -261,11 +261,10 @@ What the extension relies on, and so what a change here must keep:
    last Live export. An export older than seven hours, one that a move of ours came after, and a row longer than the
    12,288 bytes the extension reads are `stale`. With `staged-leftovers` it is told what our last eight uploads may
    have left there. It knows only the fields of what it asks for, so none gets more.
-8. A claim that can take no work is answered here: `{}`, with which it says that it is there, and a whole
-   `providerWindow`, with which it begins or ends its turn to send something to TCGplayer. Everything else goes on as
-   it came, before any of it is looked up: a claim with `X-Channel-Dispatch-Protocol` or `X-Channel-Seller-Sign-In`,
-   and any other body. Only access that is no good is 401 `{"code":"invalid-credential"}`. A claim without any is that
-   too, whatever else it says.
+8. A claim says what the extension can take and read, or it is a whole `providerWindow`, with which the extension
+   begins or ends its turn to send something to TCGplayer. `{}` says only that it is there. One that is not as
+   agreed, and one that names `tcgplayer-order-pull`, go on as they came, before anything is looked up. Only access
+   that is no good is 401 `{"code":"invalid-credential"}`. A claim without any is that too, whatever else it says.
 9. A turn is given for something the same pairing has taken and may still send, to one at a time. It ends when the
    extension says so, and the next one may begin ten seconds after that, or later if either end of it asked for more.
    One that is never ended keeps the next from beginning for at least a minute longer than what it was for may be
@@ -348,6 +347,26 @@ What the extension relies on, and so what a change here must keep:
 30. A report about an order pull goes on as it came. So does one for a reservation that holds one, the end of a run that
     was made of an imported file or has anything of one, one about an export or an order that is not stored as it was
     made, one with a time that not every year has, and one that point 21 would hand on.
+31. Work is only for an extension that waits for its turns, which `X-Channel-Dispatch-Protocol: 1` says, on a
+    connection that works, and while its access lasts for 30 seconds longer than the work. Where it does not, the
+    answer names `X-Channel-Required-Lease-Ms` and nothing else is looked for.
+32. A claim is given one reservation or something to read, and never both. A reservation is one export of Live, one
+    order that has shipped, or up to 4,096 changes of one kind, fewer where the policy or the claim says so. An order
+    waits while an earlier pairing may still be sending.
+33. What there is to read comes in headers: `X-Channel-History`, `X-Channel-Sku-Reads` and
+    `X-Channel-Market-Evidence`. While the seller has not let the extension read it, the same name with `-Access`
+    says `required`, as `X-Channel-Buyer-Messages-Access` does where buyers are to be told of a shipment.
+34. While an order of the last minutes may still be unread or unrecorded, no quantity goes up, and orders take turns
+    with the other changes. What is no longer for sale never waits. Otherwise orders and SKUs take turns, and prices
+    have one every five minutes during a long import, but not before new orders.
+35. An extension that saw the seller signed in says when, in `X-Channel-Seller-Sign-In`. What had waited for that
+    since before then is tried again, at most once in five minutes for a pairing.
+36. An answer without a reservation says in `X-Channel-Inventory-Hold` what keeps the seller's changes back most, and
+    of how many listings, to an extension that can send changes.
+37. Which SKUs to read is asked of Inventory between two transactions of Channels'. Where Inventory fails the claim is
+    answered without any, and a SKU it gave out comes again when its lease of two minutes is over.
+38. A claim of changes for which there is no room in memory goes on as it came. By then only how many wait has been
+    counted, and nothing has been changed.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -388,8 +407,13 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `platform_policy_documents`, which it locks against changes, and `SELECT` on `platform_policy_document_history`,
    `channel_tcgplayer_seller_bindings`, `channels_channel_listing_links`, `channel_inventory_snapshots`,
    `channel_inventory_snapshot_rows`, `channel_sync_runs` and `channel_sync_run_rows`. For claims it needs `SELECT`,
-   `INSERT` and `UPDATE` on `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
-   `channel_live_export_operations` and `channel_tracking_writeback_operations`. For what is brought it needs
+   `INSERT` and `UPDATE` on `channel_connector_dispatch_windows`, `SELECT` on `channel_order_pull_operations`,
+   `channel_live_export_operations`, `channel_tracking_writeback_operations` and
+   `channels_connection_shipped_message_settings`, `UPDATE` on the second and the third of these, and `INSERT` on
+   `channel_order_history_scans`, `channel_seller_market_evidence_requests` and
+   `channel_connector_sku_read_claims`, whose rows it also changes. What keeps the work of a claim back is the
+   connection's health, for which it needs `SELECT`, `INSERT` and `UPDATE` on `channel_connection_health` and
+   `channel_connection_attention`, and `SELECT` on `channel_health_observations`. For what is brought it needs
    `INSERT` on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, `SELECT` on the first,
    and `SELECT` and `DELETE` on `channel_connector_sku_read_claims`. For the history of orders it needs `SELECT` and
    `UPDATE` on `channel_order_history_scans`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
@@ -414,7 +438,7 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    the same rules: `SELECT` and `UPDATE` on `inventory_channel_sku_links` and `inventory_catalog_items`, `SELECT`,
    `INSERT` and `UPDATE` on `inventory_channel_sku_form_assertions`, and `SELECT` on
    `inventory_catalog_external_product_references`, `inventory_catalog_external_catalog_item_references` and
-   `inventory_items`.
+   `inventory_items`. A claim also reads `inventory_switch_cutover_baselines`.
 
 Unlike the reads above, this mount does need the hashes in `channel_connector_pairings` and
 `auth_connector_grants`. No answer tells one.

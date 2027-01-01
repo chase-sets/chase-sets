@@ -4,6 +4,7 @@ const seller = () => import("./native-parity/connector-seller");
 const access = () => import("./native-parity/connector-access");
 const limits = () => import("./native-parity/connector-limits");
 const claims = () => import("./native-parity/connector-claims");
+const works = () => import("./native-parity/connector-works");
 const ingests = () => import("./native-parity/connector-ingests");
 const skus = () => import("./native-parity/connector-skus");
 const orders = () => import("./native-parity/connector-orders");
@@ -35,7 +36,20 @@ describeParity(
     "whose turn it is": async () => (await claims()).turns,
     "who is not let in": async () => (await claims()).refusals,
     "claims nobody can answer": async () => (await claims()).unanswered,
-    "claims for work": async () => (await claims()).relayed,
+    "claims nobody understands": async () => (await claims()).relayed,
+    "changes that are given out": async () => (await works()).given,
+    "how much is given out": async () => (await works()).bounds,
+    "quantities that wait for orders": async () => (await works()).raised,
+    "what waits behind those": async () => (await works()).behind,
+    "exports and orders that are given out": async () => (await works()).others,
+    "work that is held": async () => (await works()).stopped,
+    "a seller who has signed in": async () => (await works()).signedIn,
+    "orders that are to be read": async () => (await works()).history,
+    "SKUs that are to be read": async () => (await works()).skusRead,
+    "prices that are to be read": async () => (await works()).pricesRead,
+    "messages to buyers": async () => (await works()).messages,
+    "work nobody can give out": async () => (await works()).unanswered,
+    "many claims for work": async () => (await works()).races,
     "orders and exports that are brought": async () => (await ingests()).kept,
     "what is no order and no export": async () => (await ingests()).malformed,
     "who may not bring any": async () => (await ingests()).refusals,

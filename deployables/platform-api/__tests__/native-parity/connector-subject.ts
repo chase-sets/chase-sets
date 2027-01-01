@@ -27,6 +27,12 @@ export const connector: Subject = {
       "SELECT, INSERT, UPDATE ON channel_connector_dispatch_windows",
       `SELECT ON channel_order_pull_operations, channel_live_export_operations,
         channel_tracking_writeback_operations`,
+      // What a claim gives it to read, and what keeps its work back.
+      `INSERT ON channel_order_history_scans, channel_seller_market_evidence_requests,
+        channel_connector_sku_read_claims`,
+      "UPDATE ON channel_connector_sku_read_claims",
+      "SELECT ON channels_connection_shipped_message_settings, channel_health_observations",
+      "SELECT, INSERT, UPDATE ON channel_connection_health, channel_connection_attention",
       // What it has brought.
       "SELECT, INSERT ON channel_connector_inbound_events",
       "INSERT ON channel_connector_inbound_payloads",
@@ -77,7 +83,7 @@ export const connector: Subject = {
       // The item is only locked.
       "SELECT, UPDATE ON inventory_catalog_items",
       `SELECT ON inventory_catalog_external_product_references, inventory_catalog_external_catalog_item_references,
-        inventory_items`,
+        inventory_items, inventory_switch_cutover_baselines`,
     ],
   },
   seed: async (urls) => {

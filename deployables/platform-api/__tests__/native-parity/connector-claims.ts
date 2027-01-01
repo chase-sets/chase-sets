@@ -21,7 +21,7 @@ const launched = {
   maxIngestRecords: 100_000,
 };
 
-const claims =
+export const claims =
   (access: Both, connection: number | string, body: unknown = {}, more: Readonly<Record<string, string>> = {}): AskOf =>
   (side) => ({
     method: "POST",
@@ -421,16 +421,13 @@ export async function unanswered(bench: Bench) {
   await alike(bench, "after every claim that had no answer");
 }
 
-/** A claim that may take work goes on as it came, and so does one nobody knows. */
+/** A claim nobody knows goes on as it came. */
 export async function relayed(bench: Bench) {
   const { compare } = bench;
   const { connection, access } = await paired(bench);
   const nonce = randomUUID();
   const cases: readonly (readonly [name: string, status: number, body: unknown, headers?: Record<string, string>])[] = [
-    ["one that takes nothing", 200, { maxOperations: 0 }],
-    ["one of what it can do", 200, { maxOperations: 0, capabilities: [] }],
-    ["one that says its protocol", 200, { maxOperations: 0 }, { "x-channel-dispatch-protocol": "1" }],
-    ["one for nothing that says its protocol", 200, {}, { "x-channel-dispatch-protocol": "1" }],
+    ["one that pulls orders", 200, { capabilities: ["tcgplayer-order-pull"] }, { "x-channel-dispatch-protocol": "1" }],
     ["one that says who signed in", 400, {}, { "x-channel-seller-sign-in": "nobody" }],
     ["one of more than there is", 400, { more: 1 }],
     ["a list", 400, []],

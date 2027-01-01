@@ -32,10 +32,10 @@ const schema = (...dimensions: readonly ReturnType<typeof dimension>[]) => ({
 const condition = dimension("Condition", ["near-mint", "good"]);
 const printing = dimension("Printing", ["normal", "holofoil"]);
 /** TCGplayer's products: one whose SKUs say all there is to know, one that leaves a question, and one nobody knows. */
-const products = { plain: 9_801, asks: 9_802, unknown: 9_803 } as const;
+export const products = { plain: 9_801, asks: 9_802, unknown: 9_803 } as const;
 
 const prepared = new WeakSet<Bench>();
-async function prepare(bench: Bench) {
+export async function prepare(bench: Bench) {
   if (prepared.has(bench)) return;
   prepared.add(bench);
   for (const side of sides) {
