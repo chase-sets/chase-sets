@@ -2228,8 +2228,8 @@ describe("change-scope", () => {
     );
   });
 
-  it.each(["scripts/discovery-search-identity-terms-populate.mjs", "scripts/native-host-sources.mjs"])(
-    "requires an image and deploy without cluster preview for population asset %s",
+  it.each(["scripts/native-host-sources.mjs"])(
+    "requires an image and deploy without cluster preview for image asset %s",
     (file) => {
       const scope = classifyChanges({ changedFiles: [file] });
       const unrelated = classifyChanges({ changedFiles: ["scripts/unrelated-maintenance.mjs"] });
@@ -2244,16 +2244,15 @@ describe("change-scope", () => {
     },
   );
 
-  it.each([
-    "scripts/discovery-search-identity-terms-populate.test.mjs",
-    "scripts/discovery-search-identity-terms-populate.mjs.bak",
-    "scripts/native-host-sources.test.mjs",
-  ])("keeps population asset lookalikes out of image and deploy scope: %s", (file) => {
-    expect(classifyChanges({ changedFiles: [file] })).toEqual({
-      ...classifyChanges({ changedFiles: ["scripts/unrelated-maintenance.mjs"] }),
-      changedFiles: [file],
-    });
-  });
+  it.each(["scripts/native-host-sources.test.mjs", "scripts/native-host-sources.mjs.bak"])(
+    "keeps image asset lookalikes out of image and deploy scope: %s",
+    (file) => {
+      expect(classifyChanges({ changedFiles: [file] })).toEqual({
+        ...classifyChanges({ changedFiles: ["scripts/unrelated-maintenance.mjs"] }),
+        changedFiles: [file],
+      });
+    },
+  );
 
   it("keeps unrelated scripts-only changes to Public Presence test enrollment without other fanout", () => {
     const scope = classifyChanges({ changedFiles: ["scripts/unrelated-maintenance.mjs"] });
