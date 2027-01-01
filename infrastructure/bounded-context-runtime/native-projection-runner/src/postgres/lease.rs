@@ -224,9 +224,10 @@ pub(super) async fn fenced_sources<T>(
     .await
 }
 
-/// What each future gives, in their order, once all have ended. Those that succeeded are
-/// dropped with the answer when another failed, so a failed open leaves no session.
-async fn together<F: Future>(futures: impl IntoIterator<Item = F>) -> Vec<F::Output> {
+/// What each future gives, in their order, once all have ended. They begin in that order
+/// too. Those that succeeded are dropped with the answer when another failed, so a failed
+/// open leaves no session.
+pub(super) async fn together<F: Future>(futures: impl IntoIterator<Item = F>) -> Vec<F::Output> {
     let mut running: Vec<_> = futures
         .into_iter()
         .map(|future| (Box::pin(future), None))

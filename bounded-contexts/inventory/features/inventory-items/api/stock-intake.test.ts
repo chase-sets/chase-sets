@@ -576,6 +576,7 @@ describe("the stock intake tools", () => {
     storageLocationId: "loc_main",
     lines: [box],
     idempotencyKey: "559885de-4aa8-49a8-82eb-3fa4413dbe59",
+    confirmed: true,
     confirmationText: "Confirm Add Stock.",
   };
 
