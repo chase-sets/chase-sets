@@ -16,24 +16,6 @@ use serde_json::Value;
 
 pub const STALE: &str = "Preview this promotion again: it is missing its preview, or the observations changed since that preview.";
 
-/// Every setting that may stop a promotion or stop a profile version from being put in force. The host answers
-/// these routes only where none does, so it needs each as the TypeScript API has it.
-pub const SETTINGS: [&str; 13] = [
-    "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
-    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
-    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
-    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
-    "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
-    "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
-    "DEPLOYMENT_ENVIRONMENT",
-    "NODE_ENV",
-    "CATALOG_INTEGRATION_ACTIVATION_MODE",
-];
-
 /// Whether nothing stops any work of this kind. Where something does, the TypeScript API tells what.
 pub fn is_open(work: Work, setting: impl Fn(&str) -> Option<String>) -> bool {
     Rollout::read(work, setting).is_ok_and(|rollout| rollout.is_open())
@@ -115,6 +97,23 @@ async fn checked(
 mod tests {
     use super::*;
     use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout;
+
+    /// Every setting that may stop a promotion or stop a profile version from being put in force.
+    const SETTINGS: [&str; 13] = [
+        "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+        "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+        "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
+        "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+        "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
+        "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
+        "DEPLOYMENT_ENVIRONMENT",
+        "NODE_ENV",
+        "CATALOG_INTEGRATION_ACTIVATION_MODE",
+    ];
 
     #[test]
     fn every_setting_that_may_stop_a_promotion_is_named() {
