@@ -8,6 +8,7 @@ mod admission;
 mod analytics;
 mod campaign;
 mod cohort;
+pub mod first_policies;
 #[cfg(test)]
 mod incumbent_tests;
 mod joining;
