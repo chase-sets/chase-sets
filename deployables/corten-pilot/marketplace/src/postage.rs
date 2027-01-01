@@ -328,7 +328,8 @@ pub struct Abilities {
 /// Whether the page offers Add funds when the balance does not cover the labels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Funds {
-    /// The balance covers them, or the account cannot add funds: nothing is said about it.
+    /// The balance covers them, or the account cannot add funds it could buy them with now: nothing is
+    /// said about it.
     #[default]
     Off,
     Offered,
@@ -350,7 +351,7 @@ impl Screen {
 /// Whether to offer Add funds on this page, asked only when the balance is short.
 async fn funds(config: &Shared, headers: &HeaderMap, viewer: &Viewer, screen: &Screen) -> Funds {
     // Payments tells only a member who may see orders.
-    if !screen.short() || !viewer.actor.can(ORDERS_VIEW) || !crate::add_funds::open(config, headers).await {
+    if !screen.short() || !viewer.actor.can(ORDERS_VIEW) || !crate::add_funds::pays_now(config, headers).await {
         return Funds::Off;
     }
     if crate::add_funds::may(&viewer.actor) { Funds::Offered } else { Funds::AskOwner }

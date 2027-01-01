@@ -57,14 +57,25 @@ async fn probe(data: Value) -> Option<String> {
     )?;
     // As the host does before its first pass. Without it the wallets cannot be reached.
     if data.get("settlement").is_some() {
-        let settlement = endpoint(
-            &data,
-            "settlement",
-            "postage_operation_settlement",
-            "postage_operation_wallet_writer",
-            &comment,
-        )?;
-        if !contexts::keep([(FURTHER[0], settlement)]) {
+        let logins = [
+            (
+                "postage_operation_settlement",
+                "postage_operation_wallet_writer",
+            ),
+            (
+                "postage_operation_payments",
+                "postage_operation_payments_reader",
+            ),
+            (
+                "postage_operation_identity",
+                "postage_operation_identity_reader",
+            ),
+        ];
+        let mut named = Vec::new();
+        for (context, (schema, role)) in CHARGING.iter().zip(logins) {
+            named.push((*context, endpoint(&data, context, schema, role, &comment)?));
+        }
+        if !contexts::keep(named) {
             return None;
         }
     }

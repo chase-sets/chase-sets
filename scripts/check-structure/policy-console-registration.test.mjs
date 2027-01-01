@@ -236,7 +236,7 @@ describe("policy console registration guard", () => {
         declarations: result.declarations.length,
         registered: result.registered.length,
         excepted: result.excepted.length,
-      }).toEqual({ declarations: 57, registered: 37, excepted: 20 });
+      }).toEqual({ declarations: 58, registered: 38, excepted: 20 });
       expect(result.excepted).toHaveLength(policyConsoleRegistrationExceptions.length);
     });
 
@@ -256,8 +256,8 @@ describe("policy console registration guard", () => {
           'import { queryVocabularyPolicy } from "@chase-sets/discovery/server";\nexport function createPaymentsPolicyConsoleSource',
         ),
         paymentsFile,
-        "definitions: [walletFundingLimitsPolicy, cardAuthenticationPolicy]",
-        "definitions: [walletFundingLimitsPolicy, cardAuthenticationPolicy, queryVocabularyPolicy]",
+        "definitions: [walletFundingLimitsPolicy, walletFundingAccountLimitsPolicy, cardAuthenticationPolicy]",
+        "definitions: [walletFundingLimitsPolicy, walletFundingAccountLimitsPolicy, cardAuthenticationPolicy, queryVocabularyPolicy]",
       );
       const checked = findPolicyConsoleRegistrationViolations(moved);
 
@@ -347,10 +347,10 @@ describe("policy console registration guard", () => {
       const checked = findPolicyConsoleRegistrationViolations(modified);
       const own = result.registered.filter(({ file }) => file.startsWith("bounded-contexts/platform-operations/"));
       const crossContext = result.registered.filter((declaration) => !own.includes(declaration));
-      expect(crossContext).toHaveLength(32);
+      expect(crossContext).toHaveLength(33);
       expect(checked.registered).toEqual(own);
       expect(checked.excepted).toEqual(result.excepted);
-      expect(checked.violations).toHaveLength(33);
+      expect(checked.violations).toHaveLength(34);
       expect(checked.violations).toEqual(
         expect.arrayContaining([
           expect.stringContaining("no composed owner policy console sources found"),

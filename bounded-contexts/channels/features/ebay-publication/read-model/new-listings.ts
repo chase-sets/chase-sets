@@ -217,11 +217,12 @@ export async function readListingCheckState(db: PgQueryable, bindingId: string) 
 
 /**
  * The graded cards the last finished check saw for sale on eBay, whatever the seller answered about them.
- * Null when there is no such check to read: none ran, or a confirmation that failed replaced its rows.
+ * Null when there is no such check to read: none ran, or the seller sees its list beside a failed confirmation,
+ * which may have failed because that list is out of date.
  */
 export async function readListedSlabs(db: PgQueryable, bindingId: string): Promise<readonly ListedSlab[] | null> {
   const { rows } = await db.query<{ listed: ListedSlab[] | null }>(
-    `SELECT CASE WHEN result ? 'rows' THEN COALESCE((
+    `SELECT CASE WHEN result ? 'rows' AND NOT result ? 'state' THEN COALESCE((
        SELECT jsonb_agg(jsonb_build_object('certificate',seen->>'certificate','title',seen->>'title'))
        FROM jsonb_array_elements((result->'rows')||COALESCE(result#>'{legacy,rows}','[]')) seen
        WHERE seen->>'certificate' IS NOT NULL AND seen->>'quantity' IS DISTINCT FROM '0' AND NOT seen ? 'ended'

@@ -130,6 +130,7 @@ pub fn judge(read: &Read<'_>) -> Result<List, Refusal> {
         previous: read.previous,
         action: &Action::Scan,
         census: &Census::Complete(labelled.collect::<Result<_, Refusal>>()?),
+        open: &[],
     })?;
     let items = read.listings.iter().flat_map(|listing| &listing.items);
     let used: HashSet<&str> = offers

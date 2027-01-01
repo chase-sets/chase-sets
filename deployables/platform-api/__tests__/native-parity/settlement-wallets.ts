@@ -9,6 +9,8 @@ import { ago, day } from "./times";
 export type WalletEvent = readonly [kind: string, payload: JsonObject];
 
 const when = ago(day);
+/** Longer ago than any added money waits. */
+const settled = ago(4 * day);
 
 /** What a wallet's own stream may say, as one of its events. */
 export function walletOf(account: string) {
@@ -21,14 +23,14 @@ export function walletOf(account: string) {
     stream: `settlement.wallet-${account}`,
     event,
     opened: event("opened", { currencyCode: "usd", openedAt: when }),
-    funded: (fundingId: string, requestedAmount: string) =>
+    funded: (fundingId: string, requestedAmount: string, capturedAt = settled) =>
       event("prepaid-funded.v1", {
         fundingId,
         requestedAmount,
         feeAmount: "0.89",
         grossAmount: "10.89",
         currencyCode: "usd",
-        capturedAt: when,
+        capturedAt,
       }),
     posted: (ledgerEntryId: string, direction: "credit" | "debit", amount: string, more: JsonObject = {}) =>
       event("ledger-entry-posted", {
