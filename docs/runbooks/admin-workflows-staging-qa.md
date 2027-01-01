@@ -37,9 +37,9 @@ The deployed platform-feedback e2e uses the separately configured platform-admin
 
 ## Actor Setup
 
-No command or workflow creates these actors on staging. An operator sets up the six grantable rows by hand, with the same invitation and role flows that real accounts use, and keeps each alias's email and sign-in details private. `Platform Staging Reset` removes them along with everything else.
+No command or workflow creates these actors on staging. An operator sets up the five account roles (`owner`, `manager`, `fulfillment`, `viewer` and the Catalog `manager`) by hand, by inviting each alias to a QA account with its role, and keeps its email and sign-in details private. `Platform Staging Reset` removes them along with everything else.
 
-Keep `admin-qa-platform-admin` apart from the real `PLATFORM_ADMIN_EMAIL` operator. When an actor is missing, record its rows as `controlled-unavailable` and do not use another actor in its place.
+`admin-qa-platform-admin` can't be set up that way: only the platform bootstrap gives the `platform-admin` role, and it gives it to the real `PLATFORM_ADMIN_EMAIL` operator. When an actor is missing, record its rows as `controlled-unavailable` with this reason and do not use another actor in its place.
 
 ## Evidence Rules
 
@@ -372,11 +372,11 @@ For commerce marketplace data, prefer the [Staging Representative Commerce State
 
 ## Verification Sequence
 
-1. Make sure the six real-role actor aliases exist ([Actor Setup](#actor-setup)). A staging reset removes them.
+1. Set up the real-role actor aliases that are missing ([Actor Setup](#actor-setup)). A staging reset removes them.
 2. Confirm every actor alias has private credentials or a private credential owner.
 3. Sign in through the intended host for each alias.
 4. Capture the landing route, section navigation, account-select behavior, and denied-write behavior where applicable.
 5. Run each section checklist issue with the least-privilege actor that proves the behavior.
 6. File a narrower bug under milestone #65 for any unexpected route error, permission leak, stale state, or missing fixture.
-7. Close #3016 only after all six provisionable actor aliases have deployed staging evidence, the four single-permission rows are recorded `controlled-unavailable` per the note above, and representative state gaps are either resolved or tracked in narrower milestone issues.
+7. Close #3016 only after the five account-role aliases have deployed staging evidence, the platform-admin row and the four single-permission rows are recorded `controlled-unavailable` per the notes above, and representative state gaps are either resolved or tracked in narrower milestone issues.
 8. Close #3019 only after the role-fixture and single-permission actor RBAC rows pass locally (`admin-role-matrix.test.ts` plus the Admin Shell Smoke Matrix's Partial-Actor Local Evidence Rows), the auth shell RBAC evidence gate passes, and deployed staging evidence covers every sign-in method on both hosts, account-select, sign-out, root-hub states, and desktop/mobile shell parity.
