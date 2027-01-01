@@ -1,7 +1,10 @@
 //! What the operator's browser extension is asked for. A request is a job and a row, and one is open
 //! at a time. The extension fetches and answers it through the Catalog API; nothing here asks the
 //! marketplace. `source-observation-set-name-requests.ts`.
-use super::start::{at, told};
+use super::{
+    TCGPLAYER,
+    start::{at, told},
+};
 use chase_sets_catalog_integration_jobs_runner::{
     job::{self, Scope, Told},
     postgres::counted,
@@ -10,6 +13,9 @@ use chase_sets_catalog_integration_jobs_runner::{
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::{Map, Value, json};
 use tokio_postgres::Row;
+
+pub mod answered;
+pub mod current;
 
 /// Of the requests that wait, one is opened at a time, by whoever has this.
 const TURN: &str = "SELECT pg_try_advisory_xact_lock(84518452)";
@@ -54,61 +60,114 @@ const TELL: &str = "INSERT INTO catalog_source_observation_integration_job_event
      RETURNING sequence";
 /// `updateLinkedScopes`
 const SCOPES: &str = "UPDATE catalog_scope_sync_state
-     SET state = $2, last_operator_status = $2, error_message = $3, observed_count = $4,
+     SET state = CASE WHEN $2 = 'completed' THEN 'settled' ELSE $2 END,
+         last_operator_status = $2, error_message = $3, observed_count = $4,
          changed_count = $5, requested_count = 1, failed_count = $6,
          last_started_at = $7::text::timestamptz, last_completed_at = $8::text::timestamptz,
          updated_at = $9::text::timestamptz
      WHERE last_job_id = $1";
 
-/// Closes the open request once it has expired, or opens the next one, and whether it did either.
-pub(super) async fn advance(handler: &Handler<'_>) -> Result<bool, Error> {
+/// A request that was closed without an answer, as an operator is told of it. It names nobody, and holds
+/// nothing that a marketplace wrote.
+#[derive(Debug)]
+pub struct Closed {
+    pub job: String,
+    pub kind: &'static str,
+    pub unit: Option<String>,
+    /// What its job says.
+    pub code: &'static str,
+    /// Which way it was closed.
+    pub origin: &'static str,
+}
+
+/// What a turn did to the requests.
+pub(super) enum Advanced {
+    Nothing,
+    Opened,
+    Closed(Closed),
+}
+
+/// Closes the open request once it has expired, or opens the next one.
+pub(super) async fn advance(handler: &Handler<'_>) -> Result<Advanced, Error> {
     let rows = handler.rows(TURN, &[]).await?;
     if !at::<bool>(rows.first().ok_or(Error::State)?, 0)? {
-        return Ok(false);
+        return Ok(Advanced::Nothing);
     }
     if let Some(open) = handler.rows(OPEN, &[]).await?.first() {
         let (job, generation): (String, i32) = (at(open, 0)?, at(open, 1)?);
         let expired = handler.rows(EXPIRED, &[&job, &generation]).await?;
         let Some(expired) = expired.first() else {
-            return Ok(false);
+            return Ok(Advanced::Nothing);
         };
         let request: String = at(expired, 0)?;
-        handler.run(DISCARD, &[&request]).await?;
-        handler.run(CLOSE, &[&job, &generation]).await?;
-        expire(handler, &job).await?;
-        return Ok(true);
+        let of = (request.as_str(), job.as_str(), generation);
+        let closed = close(handler, of, UNAVAILABLE, "deadline-expired").await?;
+        return Ok(Advanced::Closed(closed));
     }
     let waiting = handler.rows(NEXT, &[]).await?;
     let Some(next) = waiting.first() else {
-        return Ok(false);
+        return Ok(Advanced::Nothing);
     };
     let (job, generation): (String, i32) = (at(next, 0)?, at(next, 1)?);
     handler.run(BEGIN, &[&job, &generation]).await?;
     let progress = job::progress((0, 1), None, None, "waiting-for-extension");
     transition(handler, &job, "running", &progress, None, None).await?;
-    Ok(true)
+    Ok(Advanced::Opened)
 }
 
-/// `close` of a request that nobody answered in time.
-async fn expire(handler: &Handler<'_>, job: &str) -> Result<(), Error> {
-    const UNAVAILABLE: &str = "extension-unavailable";
-    let outcome = json!({
-        "providerKey": "tcgplayer",
+const UNAVAILABLE: &str = "extension-unavailable";
+
+/// `close` of a request, by its id, job and generation, that has no answer. What the extension had sent of
+/// it is not kept.
+async fn close(
+    handler: &Handler<'_>,
+    (request, job, generation): (&str, &str, i32),
+    code: &'static str,
+    origin: &'static str,
+) -> Result<Closed, Error> {
+    handler.run(DISCARD, &[&request]).await?;
+    handler.run(CLOSE, &[&job, &generation]).await?;
+    failed(handler, job, code, origin).await
+}
+
+/// What a job that has ended says of the one thing it was for.
+fn outcome(status: &str, observed: usize, code: Option<&str>) -> Value {
+    json!({
+        "providerKey": TCGPLAYER,
         "languageCode": "en",
         "expansionId": null,
-        "status": "failed",
-        "observed": 0,
+        "status": status,
+        "observed": observed,
         "reapplied": 0,
-        "reason": UNAVAILABLE,
-        "extensionFailure": { "origin": "deadline-expired", "endpointCode": null },
-    });
+        "reason": code,
+    })
+}
+
+/// Ends the job of a closed request that brought nothing.
+async fn failed(
+    handler: &Handler<'_>,
+    job: &str,
+    code: &'static str,
+    origin: &'static str,
+) -> Result<Closed, Error> {
+    let mut outcome = outcome("failed", 0, Some(code));
+    outcome["extensionFailure"] = json!({ "origin": origin, "endpointCode": null });
     let result = job::result(1, &[outcome]);
     let progress = job::progress((1, 1), None, Some("failed"), "failed");
     let result = Some(&result);
-    transition(handler, job, "failed", &progress, result, Some(UNAVAILABLE)).await
+    let payload = transition(handler, job, "failed", &progress, result, Some(code)).await?;
+    let scope = Scope::read(&payload["scope"]);
+    Ok(Closed {
+        job: job.to_owned(),
+        kind: Wanted::of(&scope).kind(),
+        unit: scope.of("ingestionUnitKey").map(str::to_owned),
+        code,
+        origin,
+    })
 }
 
-/// `transition`: the job, its event with the notice of it, and the scopes that wait for it.
+/// `transition`: the job, its event with the notice of it, and the scopes that wait for it. Says what the
+/// job was asked for with.
 async fn transition(
     handler: &Handler<'_>,
     id: &str,
@@ -116,7 +175,7 @@ async fn transition(
     progress: &Value,
     result: Option<&Value>,
     error: Option<&str>,
-) -> Result<(), Error> {
+) -> Result<Value, Error> {
     let moved = handler
         .rows(MOVE, &[&id, &status, progress, &result, &error])
         .await?;
@@ -151,8 +210,8 @@ async fn transition(
                 &id, &status, &error, &observed, &changed, &failed, started, completed, updated,
             ],
         )
-        .await
-        .map(drop)
+        .await?;
+    Ok(payload)
 }
 
 /// `lockExecution`
