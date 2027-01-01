@@ -37,6 +37,8 @@ const card = (id: number, prints: JsonValue, given: JsonObject = {}): JsonObject
   ...{ card_images: [picture(id)], card_prices: [{ tcgplayer_price: "0.10" }], ...given },
 });
 const answer = (of: JsonValue) => ({ body: JSON.stringify(of) });
+/** What YGOPRODeck answers instead of data. */
+const complaint = (error: string) => answer({ error });
 const listed: JsonValue = [
   { set_name: "SDY", set_code: "XX", num_of_cards: 1 },
   { set_name: DECK, set_code: "SDY", num_of_cards: 50, tcg_date: "2002-03-29", set_image: "https://images/sdy.jpg" },
@@ -138,10 +140,10 @@ export async function setsOfYugioh(bench: Bench) {
     busy: { [DECK_CARDS]: { status: 429, body: "{}" } },
     "hung-up": { [DECK_CARDS]: { hangsUp: true } },
     "cut-short": { [DECK_CARDS]: { body: '{"data":[', cutShort: true } },
-    told: { [DECK_CARDS]: answer({ error: "No card matching your query was found in the database." }) },
+    told: { [DECK_CARDS]: complaint("No card matching your query was found in the database.") },
     "told-later": {
       [DECK_CARDS]: answer({ data: [card(1, [print("1")])], meta: { next_page: second } }),
-      [second]: answer({ error: "Too far." }),
+      [second]: complaint("Too far."),
     },
     "no-data": { [DECK_CARDS]: answer({ meta: {} }) },
     empty: page([]),
@@ -155,7 +157,7 @@ export async function setsOfYugioh(bench: Bench) {
     await both("kc-" + what, await cards());
     await gone();
   }
-  provider.says({ [LIST]: answer({ error: "Closed." }) });
+  provider.says({ [LIST]: complaint("Closed.") });
   await both("kc-list-told", await cards({ setName: null }));
   await both("kc-set-told", await cards(asSet));
   provider.says({ [LIST]: answer(listed) });
