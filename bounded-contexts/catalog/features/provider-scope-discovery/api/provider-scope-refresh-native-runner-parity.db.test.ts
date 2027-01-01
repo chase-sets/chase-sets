@@ -797,6 +797,7 @@ it.skipIf(!config)(
         const sixty = Array.from({ length: 60 }, (_, n) =>
           JSON.stringify({ code: `s${n}`, name: `Set ${n}`, released_at: "2026-01-01", card_count: n }),
         ).join(",");
+        // MTGJSON's sets change only in details that no mapping uses, so none of theirs is proposed again.
         let revised = resized(listed, 301);
         revised = edited(
           revised,
@@ -1123,7 +1124,11 @@ it.skipIf(!config)(
 
         // A host given Catalog as a wake context wakes whoever waits for what it appended, as the incumbent does.
         let size = 301;
-        const grows = () => providers.says(resized(changed, ++size));
+        // The sizes alone propose nothing; the new name does.
+        const grows = () => {
+          const grown = resized(changed, ++size);
+          providers.says(edited(grown, lists.mtgjson, ['"name":123', `"name":"Odd ${size}"`]));
+        };
         /** What a pass said to its waiters, each wake naming one event it appended, and all of them named. */
         const woken = async (side: Side, work: () => Promise<string>) => {
           const positions =
