@@ -12,8 +12,8 @@ export const PROMOTION_WAIT_ABOVE_EVENTS = 1_000n;
 /**
  * Well below the upper limit, so the wait does not end and begin again at every check: two lanes
  * write far fewer than the 750 events between the limits from one check to the next. It is also
- * above what a caught-up reader shows, whose stored checkpoint may trail its source by about a
- * hundred positions while nothing it handles arrives.
+ * above what a reader that is level shows: its stored checkpoint is not moved at once for every
+ * event it has nothing to do with.
  */
 export const PROMOTION_RESUME_AT_EVENTS = 250n;
 /** One read for all lanes of a process at most this often, and none while no bulk promotion runs. */
