@@ -490,7 +490,10 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       const turn = after.find(isMoved)!.next_attempt_at;
       expect(turn).not.toEqual(before.find(isMoved)!.next_attempt_at);
       expect(after).toEqual(before.map((row) => (isMoved(row) ? { ...row, next_attempt_at: turn } : row)));
-      expect(await readInTurn()).toEqual(["7001003", "7001001", "7001002"]);
+      const [first, ...rest] = await readInTurn();
+      expect(first).toBe("7001003");
+      // The two sold-out ones are due at the same moment, so either may be next.
+      expect(rest.sort()).toEqual(["7001001", "7001002"]);
     });
 
     it("changes nothing when the next export says the same", async () => {
