@@ -155,3 +155,23 @@ export async function relayed(bench: Bench) {
   }
   await bench.restart();
 }
+
+/** What the TypeScript API counts of its streams is counted here too, without whose they were. */
+export async function signals(bench: Bench) {
+  const { hosts } = bench;
+  const names = [
+    "connections_total",
+    "active_connections",
+    "stream_duration_ms",
+    "authorization_rejected_total",
+    "batch_messages",
+    "messages_total",
+    "payload_bytes",
+    "sync_required_total",
+    "topic_lag",
+  ].map((name) => `chase_sets_realtime_${name}`);
+  await until(() => names.every((name) => hosts.exported().includes(name)));
+  for (const name of names) must(bench, name, hosts.exported().includes(name));
+  for (const type of ["authorization.rejected", "connection.opened", "connection.closed", "sync.required"])
+    must(bench, type, hosts.logs().includes(`realtime.${type}`));
+}
