@@ -438,26 +438,33 @@ describeDb("a checkout's own holds on Postgres", () => {
     await stock(1);
     const orders = runtime();
     const asked = { buyerAccountId: buyer, checkoutSessionId: "chk_own", sourceType: "cart-checkout" as const };
-    expect(await orders.findCheckoutOrderIds(asked)).toEqual([]);
+    expect(await orders.findCheckoutOrders(asked)).toEqual({ orderIds: [] });
 
     const { orderIds } = await orders.createOrdersFromCheckout(checkout(), context);
     expect(orderIds).toHaveLength(1);
-    expect(await orders.findCheckoutOrderIds(asked)).toEqual(orderIds);
+    const found = { orderIds, orderedLineKeys: ["cli_0"] };
+    expect(await orders.findCheckoutOrders(asked)).toEqual(found);
     for (const elsewhere of [
       { buyerAccountId: "acc_elsewhere" as AccountId },
       { checkoutSessionId: "chk_other" },
       { sourceType: "buy-now" as const },
     ]) {
-      expect(await orders.findCheckoutOrderIds({ ...asked, ...elsewhere })).toEqual([]);
+      expect(await orders.findCheckoutOrders({ ...asked, ...elsewhere })).toEqual({ orderIds: [] });
     }
 
     // The orders were written and the answer was lost before the claim was completed.
     const claimIs = (status: string) =>
       pools.ordering.query("UPDATE ordering_order_source_claims SET status = $1", [status]);
     await claimIs("pending");
-    expect(await orders.findCheckoutOrderIds(asked)).toEqual(orderIds);
+    expect(await orders.findCheckoutOrders(asked)).toEqual(found);
     await claimIs("compensating");
-    expect(await orders.findCheckoutOrderIds(asked)).toEqual([]);
+    expect(await orders.findCheckoutOrders(asked)).toEqual({ orderIds: [] });
+
+    // Orders from before the lines were kept: the answer does not say which lines they hold.
+    await claimIs("created");
+    await pools.ordering.query("UPDATE ordering_order_source_claims SET ordered_line_keys = NULL");
+    expect(await orders.findCheckoutOrders(asked)).toEqual({ orderIds });
+    expect(await orders.createOrdersFromCheckout(checkout(), context)).not.toHaveProperty("orderedLineKeys");
   });
 
   it("finds no order while a checkout's orders are still being created", async () => {
@@ -468,12 +475,12 @@ describeDb("a checkout's own holds on Postgres", () => {
       orderIds: ["ord_pending" as OrderId],
     });
     expect(
-      await runtime().findCheckoutOrderIds({
+      await runtime().findCheckoutOrders({
         buyerAccountId: buyer,
         checkoutSessionId: "chk_own",
         sourceType: "cart-checkout",
       }),
-    ).toEqual([]);
+    ).toEqual({ orderIds: [] });
   });
 
   it.each<[string, number, readonly Hold[], readonly Hold[], number, string | null | "refused"]>([
@@ -858,6 +865,7 @@ describeDb("a checkout's own holds on Postgres", () => {
     const result = await orders.createOrdersFromCheckout(checkout(lines), context);
     expect(result.orderIds).toHaveLength(1);
     expect(result.rejectedSellerAccountIds).toEqual([seller]);
+    expect(result.orderedLineKeys).toEqual(["cli_2"]);
     expect(await claimed()).toEqual([
       { listing_id: "lst_card", quantity: 1, status: "released" },
       { listing_id: "lst_other", quantity: 1, status: "claimed" },
@@ -874,9 +882,29 @@ describeDb("a checkout's own holds on Postgres", () => {
     ]);
 
     // Confirming again answers the same order and gives nothing back twice.
-    expect((await orders.createOrdersFromCheckout(checkout(lines), context)).orderIds).toEqual(result.orderIds);
+    expect(await orders.createOrdersFromCheckout(checkout(lines), context)).toMatchObject({
+      orderIds: result.orderIds,
+      orderedLineKeys: ["cli_2"],
+    });
     const next = checkout([{ quantity: 5, locked: true }], { checkoutSessionId: "chk_next" });
     expect((await orders.createOrdersFromCheckout(next, context)).orderIds).toHaveLength(1);
+  });
+  it("names only the lines it ordered when a buyer accepts that the others can't be had", async () => {
+    await stock(5, { listings: ["lst_card", "lst_second"] });
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET ship_from_address = NULL WHERE listing_id = 'lst_second'",
+    );
+    const asked = checkout([
+      { quantity: 1, locked: true, listingId: "lst_second" },
+      { quantity: 1, locked: true },
+    ]);
+    const orders = runtime();
+    const result = await orders.createOrdersFromCheckout(
+      { ...asked, fulfillmentPreviewRevision: "rev_earlier", acknowledgedMaterialChanges: true },
+      context,
+    );
+    expect(result).toMatchObject({ orderedLineKeys: ["cli_1"] });
+    expect(result.orderIds).toHaveLength(1);
   });
   it("orders an accepted offer without giving it a checkout's hold", async () => {
     await stock(1);

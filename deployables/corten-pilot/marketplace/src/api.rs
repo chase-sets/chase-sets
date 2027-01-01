@@ -2358,6 +2358,17 @@ pub struct CheckoutSession {
     /// orders recorded before it was kept (`order_acknowledged_material_changes`).
     #[serde(default)]
     pub order_acknowledged_material_changes: Option<bool>,
+    /// The lines its orders do not hold, which stayed in the cart (`cart_line_ids_left_out`).
+    #[serde(default)]
+    pub cart_line_ids_left_out: Vec<String>,
+}
+
+impl CheckoutSession {
+    /// What stayed in the cart, by name.
+    pub fn left_out(&self) -> Vec<String> {
+        let left = |line: &&SessionLine| line.cart_line_id.as_ref().is_some_and(|id| self.cart_line_ids_left_out.contains(id));
+        self.lines.iter().filter(left).map(SessionLine::name).collect()
+    }
 }
 
 /// Stock held for a session's line: `active` until it is released or an order takes it.
@@ -2431,6 +2442,15 @@ pub struct SessionLine {
     /// A purchase intent's offer for the line (`offerPriceAmount`).
     #[serde(default)]
     pub offer_price_amount: Option<String>,
+}
+
+impl SessionLine {
+    /// Its title, set and condition in one line.
+    fn name(&self) -> String {
+        let more = [self.item_subtitle.as_deref(), self.product_summary.as_deref()];
+        let said = more.into_iter().flatten().filter(|part| !part.trim().is_empty());
+        std::iter::once(self.item_title.as_str()).chain(said).collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// The fulfillment preview the session recorded (`CheckoutFulfillmentPreview`): what each seller

@@ -439,12 +439,12 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
     }
 
     try {
-      const orderIds = await services.findCheckoutOrderIds({
+      const found = await services.findCheckoutOrders({
         buyerAccountId: access.actor.accountId as AccountId,
         checkoutSessionId: c.req.query("checkoutSessionId") ?? "",
         sourceType: parseSourceType(c.req.query("sourceType")),
       });
-      return c.json({ orderIds: [...orderIds] });
+      return c.json(found);
     } catch (error) {
       return c.json({ error: refusalOf(error) }, 400);
     }

@@ -138,6 +138,7 @@ import {
   type OpenDemand,
 } from "../domain/demand-plans";
 import { orderAddressKey } from "./order-grouping";
+import { orderedLineKeys, type AskedCheckoutLine } from "./ordered-lines";
 import {
   claimOrderSource,
   completeOrderSourceClaim,
@@ -463,15 +464,21 @@ type OrderingCommitMetadata = Readonly<{
   commitPositions?: readonly SourceCommitPosition[];
 }>;
 
-export type OrderingOrderCreationResult = Readonly<{
+export type CheckoutOrders = Readonly<{
   orderIds: readonly OrderId[];
-  /**
-   * Seller accounts whose order group was dropped from this plan because
-   * they were at Order Capacity (m127) when the plan-stage claim
-   * ran. Empty in the common case (no cap set, or capacity available).
-   */
-  rejectedSellerAccountIds: readonly string[];
-}> &
+  /** The checkout's lines these orders hold in full; missing when nobody recorded them. */
+  orderedLineKeys?: readonly string[];
+}>;
+
+export type OrderingOrderCreationResult = CheckoutOrders &
+  Readonly<{
+    /**
+     * Seller accounts whose order group was dropped from this plan because
+     * they were at Order Capacity (m127) when the plan-stage claim
+     * ran. Empty in the common case (no cap set, or capacity available).
+     */
+    rejectedSellerAccountIds: readonly string[];
+  }> &
   OrderingCommitMetadata;
 
 export type ReconcileOrderPaymentBeforeDeadline = (
@@ -520,13 +527,13 @@ export type OrderingOrderServices = Readonly<{
     }>,
   ) => Promise<CheckoutFulfillmentPreview>;
   /** The orders this buyer's checkout already became; none while they are still being created. */
-  findCheckoutOrderIds: (
+  findCheckoutOrders: (
     params: Readonly<{
       buyerAccountId: AccountId;
       checkoutSessionId: string;
       sourceType: "cart-checkout" | "buy-now";
     }>,
-  ) => Promise<readonly OrderId[]>;
+  ) => Promise<CheckoutOrders>;
   createOrdersFromAcceptedOffer: (
     params: Readonly<{
       offerId: string;
@@ -1764,14 +1771,19 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     return streamStatus.existingCount === claim.orderIds.length && streamStatus.matchingCount === claim.orderIds.length;
   };
 
+  const ordersOf = ({ orderIds, orderedLineKeys }: OrderSourceClaim): CheckoutOrders => ({
+    orderIds: [...orderIds],
+    ...(orderedLineKeys && { orderedLineKeys }),
+  });
+
   const completedOrderSourceResult = async (claim: OrderSourceClaim) => {
     if (!(await claimOrdersExist(claim))) {
       return null;
     }
     if (claim.status === "pending") {
-      await completeOrderSourceClaim(deps.db, claim, claim.orderIds);
+      await completeOrderSourceClaim(deps.db, claim, claim.orderIds, null);
     }
-    return { orderIds: [...claim.orderIds], rejectedSellerAccountIds: [] };
+    return { ...ordersOf(claim), rejectedSellerAccountIds: [] };
   };
 
   const createOrdersFromPlan = async (
@@ -1781,8 +1793,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     context: EventStoreContext,
     orderIdsOverride?: readonly OrderId[],
     authenticityPlan?: AuthenticityCheckFeeQuote | null,
-    sourceClaim?: OrderSourceClaim,
+    checkout?: Readonly<{ claim: OrderSourceClaim; lines: readonly AskedCheckoutLine[] }>,
   ) => {
+    const sourceClaim = checkout?.claim;
     if (orderIdsOverride && orderIdsOverride.length !== plan.orderDrafts.length) {
       throw new OrderingDomainError("Order seed overrides must match the number of generated seller orders.");
     }
@@ -1964,6 +1977,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       for (const command of createCommands) events.push(...(await create(command)).storedEvents);
       return events;
     };
+    const lineKeys =
+      checkout &&
+      orderedLineKeys(
+        checkout.lines,
+        plan.orderDrafts
+          .filter((draft) => !rejectedSellerAccountIds.includes(draft.sellerAccountId))
+          .flatMap((draft) => draft.lines),
+      );
     let storedEvents: readonly StoredEvent[] = [];
     if (!sourceClaim) {
       storedEvents = await createAll(commandHandler);
@@ -1982,13 +2003,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         });
         await releaseListingQuantityClaims(client, leftOutOrderIds);
         const events = await createAll(orderHandlerInTransaction(client));
-        await completeOrderSourceClaim(client, sourceClaim, orderIds);
+        await completeOrderSourceClaim(client, sourceClaim, orderIds, lineKeys ?? null);
         return events;
       });
     }
 
     return {
       orderIds,
+      ...(lineKeys && { orderedLineKeys: lineKeys }),
       rejectedSellerAccountIds,
       ...orderingCommitMetadataFromStoredEvents(storedEvents),
     };
@@ -2583,9 +2605,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         authenticityCheckOffer,
       });
     },
-    findCheckoutOrderIds: async (params) => {
+    findCheckoutOrders: async (params) => {
       const claim = await getOrderSourceClaim(deps.db, params.sourceType, params.checkoutSessionId);
-      return claim?.buyerAccountId === params.buyerAccountId && (await claimOrdersExist(claim)) ? claim.orderIds : [];
+      return claim?.buyerAccountId === params.buyerAccountId && (await claimOrdersExist(claim))
+        ? ordersOf(claim)
+        : { orderIds: [] };
     },
     createOrdersFromCheckout: async (params, context) => {
       assertCheckoutLines(params.lines);
@@ -2660,6 +2684,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       const readyLines = params.lines.filter((line, index) =>
         preview.readyLineKeys.includes(checkoutLineKey(line, index)),
       );
+      const askedLines = readyLines.map((line) => ({
+        lineKey: checkoutLineKey(line, params.lines.indexOf(line)),
+        productId: line.productId.trim(),
+        listingId: isLockedCheckoutLine(line) ? (line.lockedListingId ?? line.listingId ?? "").trim() : null,
+        quantity: line.quantity,
+      }));
       const demandOptions = await buildCheckoutDemandOptions(
         deps.db,
         params.buyerAccountId,
@@ -2740,7 +2770,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           context,
           proposedOrderIds,
           authenticityPlan,
-          sourceClaim,
+          { claim: sourceClaim, lines: askedLines },
         );
 
         // Order Capacity enforcement (m127): per-group failure only --

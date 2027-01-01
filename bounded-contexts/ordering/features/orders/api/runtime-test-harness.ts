@@ -163,6 +163,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
       buyer_account_id: string;
       order_ids: string[];
       status: "pending" | "created" | "compensating";
+      ordered_line_keys?: unknown;
     }
   >();
 
@@ -197,6 +198,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
           ...claim,
           order_ids: JSON.parse(String(params?.[3])) as string[],
           status: sql.includes("SET status = 'compensating'") ? "compensating" : "created",
+          ordered_line_keys: typeof params?.[4] === "string" ? JSON.parse(params[4]) : null,
         });
         return { rows: [], rowCount: 1 };
       }

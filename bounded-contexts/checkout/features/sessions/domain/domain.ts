@@ -228,6 +228,7 @@ export type SelectAuthenticityCheckOptInCommand = Readonly<{
 
 export type RecordOrdersCreatedCommand = Readonly<{
   type: "RecordOrdersCreated";
+  /** The lines the orders hold. Without them nobody knows what to take out of the cart, and it is left alone. */
   fulfilledLineKeys?: readonly string[];
   orderIds: readonly OrderId[];
   orderWriteCommitPositions?: readonly CheckoutSourceCommitPosition[];
@@ -685,18 +686,24 @@ function cleanupSourceOwnerKeys(state: CheckoutSessionState): string[] {
 
 function orderCartCleanupPlan(
   state: CheckoutSessionState,
-  fulfilledLineKeys: readonly string[] = [],
+  fulfilledLineKeys: readonly string[] | undefined,
 ): OrderCartCleanupPlan | undefined {
-  if (state.sourceType !== "cart") return undefined;
-  const sessionLineIds = state.lines.flatMap((line) => (line.cartLineId ? [line.cartLineId] : []));
-  // Preserve the initial Account-only whole-cart fallback outside the retained line lifecycle.
-  if (sessionLineIds.length === 0 && fulfilledLineKeys.length === 0) return undefined;
-  const selected = new Set(fulfilledLineKeys);
+  if (state.sourceType !== "cart" || fulfilledLineKeys === undefined) return undefined;
+  const ordered = new Set(fulfilledLineKeys);
   return {
     buyerAccountId: state.buyerAccountId!,
     sourceOwnerKeys: cleanupSourceOwnerKeys(state),
-    lineIds: [...new Set(sessionLineIds.filter((id) => selected.size === 0 || selected.has(id)))],
+    lineIds: [
+      ...new Set(state.lines.flatMap(({ cartLineId }) => (cartLineId && ordered.has(cartLineId) ? [cartLineId] : []))),
+    ],
   };
+}
+
+/** The cart lines this checkout's orders do not hold, which therefore stayed in the cart. */
+export function cartLineIdsLeftOut(state: CheckoutSessionState): string[] {
+  const ordered = state.orderCartCleanup?.plan.lineIds;
+  if (!ordered) return [];
+  return state.lines.flatMap(({ cartLineId }) => (cartLineId && !ordered.includes(cartLineId) ? [cartLineId] : []));
 }
 
 /** Validate retained intent, including snapshots; absence alone denotes legacy history. */

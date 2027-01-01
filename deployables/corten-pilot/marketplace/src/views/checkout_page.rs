@@ -21,7 +21,7 @@
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
 use super::{
-    on_public, order_page::display_reference, printing_line::PrintingLine, product_options::options, set_page::month_day,
+    left_out::LeftOut, on_public, order_page::display_reference, printing_line::PrintingLine, product_options::options, set_page::month_day,
     stripe_paper::StripePaper,
 };
 use crate::{
@@ -315,6 +315,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                             </section>
                         }
                         <PageNotice t={t} p={p} screen={screen} />
+                        <LeftOut p={p} items={&screen.session.left_out()} />
                         if !screen.expired {
                             if let Some(payment) = &screen.session.payment_id {
                                 <Confirmation t={t} screen={screen} payment={payment} copy={copy} />
@@ -1305,6 +1306,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
                     }
                 </div>
             </header>
+            <LeftOut p={p} items={&screen.left_out} />
             <section class={(Panel, Confirmed)} aria-labelledby="checkout-received" data-payment={&screen.payment_id}>
                 <h2 class={PartTitle {}} id="checkout-received">{copy.status}</h2>
                 <dl class={Facts}>

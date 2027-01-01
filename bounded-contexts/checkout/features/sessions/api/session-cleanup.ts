@@ -67,11 +67,10 @@ export function createCheckoutSessionCleanupService(
   async function applyOrderCartCleanupAttempt(
     sessionId: string,
     ownerKey: string,
-    target: CartLineId | "checkout",
+    target: CartLineId,
     context: EventStoreContext,
   ) {
-    const commands: CheckoutCartLineCommandInput[] =
-      target === "checkout" ? [{ type: "checkout" }] : [{ type: "remove", lineId: target }];
+    const commands: CheckoutCartLineCommandInput[] = [{ type: "remove", lineId: target }];
     const { result } = await deps.cart.executeCartAttempt(
       {
         ownerKey,
@@ -137,9 +136,8 @@ export function createCheckoutSessionCleanupService(
     await assertCurrentCartReadinessForUncommittedSession(state, params.accountId, deps.cart);
     assertOrderableSessionFulfillmentAssigned(state);
     assertBuyerDeliveryAddressServiceable(state.shippingAddress);
-    let result: CheckoutSessionMutationResult;
     try {
-      result = await deps.applySessionCommandForBuyer(
+      await deps.applySessionCommandForBuyer(
         {
           ...params,
           command: {
@@ -165,15 +163,6 @@ export function createCheckoutSessionCleanupService(
         /* Retry reloads durable intent when the store is unavailable. */
       }
       throw new OrderCartCleanupError(metadata);
-    }
-    if (
-      result.session.source_type === "cart" &&
-      !result.session.lines.some((line) => line.cartLineId) &&
-      (params.fulfilledLineKeys?.length ?? 0) === 0 &&
-      result.commitEventIds?.length
-    ) {
-      await applyOrderCartCleanupAttempt(params.sessionId, state.buyerAccountId!, "checkout", context);
-      return result;
     }
     return resumeOrderCartCleanup(params, context);
   };

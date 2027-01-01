@@ -188,6 +188,17 @@ function parseOrderIds(value: unknown) {
   return Array.isArray(value) ? value.map(String).filter(Boolean) : [];
 }
 
+/** The lines Ordering says its orders hold; undefined when it does not say, and then nothing counts as ordered. */
+function parseOrderedLineKeys(value: unknown) {
+  return Array.isArray(value) && value.every((key): key is string => typeof key === "string") ? value : undefined;
+}
+
+export type CheckoutOrders = Readonly<{
+  orderIds: readonly string[];
+  orderedLineKeys: readonly string[] | undefined;
+  writeResult?: unknown;
+}>;
+
 const defaultPaymentStartReadinessRetry = {
   // Payment start waits on a chained handoff after Ordering order creation:
   // Inventory reserves stock, Ordering records pending-payment, then Payments
@@ -288,7 +299,7 @@ export async function createCheckoutOrdersThroughOrdering(
     acknowledgedMaterialChanges?: boolean;
     checkoutReservations?: readonly CheckoutInventoryReservation[];
   }> = {},
-) {
+): Promise<CheckoutOrders> {
   if (!session.shipping_address) {
     throw new CheckoutDomainError("Shipping destination is required before checkout can create purchases.");
   }
@@ -321,19 +332,25 @@ export async function createCheckoutOrdersThroughOrdering(
 
   return {
     orderIds: parseOrderIds((result as { orderIds?: unknown }).orderIds),
-    readyLineKeys: preview.readyLineKeys,
+    orderedLineKeys: parseOrderedLineKeys(result.orderedLineKeys),
     writeResult: result,
   };
 }
 
 /** The orders this checkout already became, though an earlier confirm never heard so. */
-export async function findCheckoutOrdersThroughOrdering(request: Request, session: CheckoutSessionRow) {
-  if (!checkoutSessionSourceCreatesOrders(session.source_type)) return [];
+export async function findCheckoutOrdersThroughOrdering(
+  request: Request,
+  session: CheckoutSessionRow,
+): Promise<CheckoutOrders> {
+  if (!checkoutSessionSourceCreatesOrders(session.source_type)) return { orderIds: [], orderedLineKeys: undefined };
   const result = await createOrderingRequestApiClient(request).findCheckoutOrders({
     checkoutSessionId: session.session_id,
     sourceType: toOrderingSourceForCheckoutOrderCreation(session.source_type),
   });
-  return parseOrderIds(result.orderIds);
+  return {
+    orderIds: parseOrderIds(result.orderIds),
+    orderedLineKeys: parseOrderedLineKeys(result.orderedLineKeys),
+  };
 }
 
 function checkoutStockUnconfirmed() {
