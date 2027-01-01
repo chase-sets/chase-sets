@@ -262,11 +262,10 @@ mod tests {
     };
 
     fn in_force(version: Option<&str>) -> Authority {
-        Authority {
-            active: version.map(str::to_owned),
-            version: 2,
-            ..Authority::default()
-        }
+        let mut known = Authority::default();
+        known.active = version.map(str::to_owned);
+        known.version = 2;
+        known
     }
 
     #[test]

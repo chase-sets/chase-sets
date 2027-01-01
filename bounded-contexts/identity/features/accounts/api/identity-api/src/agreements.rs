@@ -345,11 +345,9 @@ mod tests {
     use chase_sets_policy_documents::{agreements::SELLING, consent::Authority};
 
     fn guard(text: &Text) -> Guard {
-        let known = Authority {
-            active: Some(text.version.to_owned()),
-            version: 1,
-            ..Authority::default()
-        };
+        let mut known = Authority::default();
+        known.active = Some(text.version.to_owned());
+        known.version = 1;
         match text.standing_by(Some(&known)) {
             Standing::Required(guard) => guard,
             other => panic!("{other:?}"),
