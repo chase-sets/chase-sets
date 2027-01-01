@@ -37,7 +37,7 @@ import {
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
 import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
-import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
+import { isNativeJobName, loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -1148,6 +1148,19 @@ describe("render platform Helm values", () => {
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.production.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(componentUsesDatabaseSecret({ ...baselineWorker, env: stagingWorker.env })).toBe(true);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("lets the %s worker's native host send the metrics that alerts read of its listed jobs", (_environment, build) => {
+    const { env } = build().components["platform-worker"];
+    const value = (name) => env.find((entry) => entry.name === name)?.value;
+    const jobs = value("WORKER_NATIVE_JOBS").split(",");
+    // Once native, nobody else counts what these do, and an alert on what fails would stay silent.
+    const counted = ["catalog.provider-scope-refresh", "job:catalog.source-observation-bulk-jobs.lane-1"];
+    expect(counted.filter((name) => !isNativeJobName(name))).toEqual([]);
+    if (jobs.some((name) => counted.includes(name))) expect(value("WORKER_NATIVE_TELEMETRY")).toBe("native");
   });
 
   it.each([
