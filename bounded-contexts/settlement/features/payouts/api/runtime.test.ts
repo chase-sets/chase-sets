@@ -4272,7 +4272,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         return ids[0];
       }
 
-      it("is not refused, paid or robbed of its key by a repeat, and can still be paid", async () => {
+      it("keeps its key when it is repeated, and can still be paid", async () => {
         const { harness, first, goOn } = await stopped();
         const keys = new Map(harness.requestKeys);
 
