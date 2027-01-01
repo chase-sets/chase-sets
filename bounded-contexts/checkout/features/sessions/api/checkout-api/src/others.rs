@@ -44,6 +44,11 @@ pub struct Others {
     pub setups: Setups,
     pub risks: Risks,
     pub sales: Sales,
+}
+
+/// What only a confirmation asks. An agent's checkout asks `Others` and never confirms, so its mount needs none of
+/// the databases and settings behind these.
+pub struct AskedRoutes {
     pub contacts: Contacts,
     /// Where stock is held, and what became of a try at it.
     pub hold: AskedRoute,
@@ -64,9 +69,6 @@ impl Others {
     /// # Panics
     /// When the host lacks a database the context reads, as [`Hosted::database`] says.
     pub fn new(hosted: &Hosted) -> Self {
-        let [inventory, ordering, marketplace, payments] = ASKED;
-        let read = |context, path| AskedRoute::new(hosted, context, &Method::GET, path);
-        let change = |context, path| AskedRoute::new(hosted, context, &Method::POST, path);
         Self {
             previews: Previews::new(hosted),
             holds: Holds::new(hosted),
@@ -75,6 +77,18 @@ impl Others {
             setups: Setups::new(hosted),
             risks: Risks::new(hosted),
             sales: Sales::new(hosted),
+        }
+    }
+}
+
+impl AskedRoutes {
+    /// # Panics
+    /// As [`Others::new`] does, for what each of [`ASKED`] reads.
+    pub fn new(hosted: &Hosted) -> Self {
+        let [inventory, ordering, marketplace, payments] = ASKED;
+        let read = |context, path| AskedRoute::new(hosted, context, &Method::GET, path);
+        let change = |context, path| AskedRoute::new(hosted, context, &Method::POST, path);
+        Self {
             contacts: Contacts::new(hosted),
             hold: change(inventory, "/api/inventory/checkout-reservations"),
             hold_attempt: read(inventory, "/api/inventory/mutation-attempts/{id}"),

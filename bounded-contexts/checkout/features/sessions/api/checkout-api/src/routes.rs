@@ -14,7 +14,7 @@ use crate::{
     list_confirm, list_confirmation, list_merge,
     list_review::{self, Reviewer},
     list_screen, offer_match,
-    others::Others,
+    others::{AskedRoutes, Others},
     payments,
     readiness::Decisions,
     sell_list, session_address, session_cancel,
@@ -420,6 +420,7 @@ fn account(hosted: &Hosted) -> Option<EasyPost> {
 struct Routes {
     db: Pool,
     others: Others,
+    asked: AskedRoutes,
     /// Who knows whether mail can be delivered to an address, where this host may ask.
     easypost: Option<EasyPost>,
     publishable_key: Option<String>,
@@ -437,6 +438,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             others: Others::new(hosted),
+            asked: AskedRoutes::new(hosted),
             easypost: account(hosted),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             checkout: Checkout::told(hosted.setting(launch::CLOSED)),
@@ -757,7 +759,7 @@ impl Routes {
         let actor = actor(acting.as_ref());
         if actor == Actor::Guest {
             // Before anything is read or stored.
-            let known = self.others.contacts.is_known(&call, acting.as_ref()).await;
+            let known = self.asked.contacts.is_known(&call, acting.as_ref()).await;
             let is_known = known.unwrap_or_else(|failed| {
                 tracing::warn!(
                     "nobody could tell whether a guest can be reached: {}",
@@ -789,6 +791,7 @@ impl Routes {
             actor,
             asker,
             others: &self.others,
+            asked: &self.asked,
             easypost,
             signals: &self.signals,
             receipt,
