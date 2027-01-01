@@ -41,9 +41,12 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-channels-ebay",
             // How a link to a TCGplayer listing is read.
             "chase-sets-channels-live-export-snapshot-runner",
+            // How an order is read that is to be packed, and what of it is a sale.
+            "chase-sets-channels-observation-retry-runner",
             // Without what asks eBay, which its `runs` leaves out.
             "chase-sets-channels-outbound-operations-runner",
             "chase-sets-channels-sync-run-runner",
+            "chase-sets-channels-tcgplayer-order-runner",
             "chase-sets-event-store",
             // Keeps what a SKU is.
             "chase-sets-inventory-channel-sku-rematch-runner",
