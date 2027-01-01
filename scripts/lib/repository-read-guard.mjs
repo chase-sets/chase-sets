@@ -5,8 +5,8 @@ import { afterAll, expect } from "vitest";
 import { repositoryWideTests, repositoryWideTestsCoveredElsewhere } from "../repository-wide-tests.mjs";
 
 // Fails a test file that reads repository files Change Scope does not run it for, unless repository-wide-tests.mjs
-// lists it. Without that, a change to those files merges green and breaks main for everyone after it. DB tests are left
-// out: they cannot run with the script tests.
+// lists it. Without that, a change to those files merges green and breaks main for everyone after it. A DB test cannot
+// run with the script tests, so only the repository scripts it imports count.
 // Vitest's VM pools copy a built-in module's named exports when a file first imports it, so import none of these here.
 const childProcess = process.getBuiltinModule("node:child_process");
 const fs = process.getBuiltinModule("node:fs");
@@ -32,6 +32,14 @@ function relativeToRepository(target) {
   const relative = path.relative(repoRoot, absolute).replaceAll("\\", "/");
   if (/^\.\.(?:\/|$)/.test(relative) || path.isAbsolute(relative)) return null;
   return /(?:^|\/)(?:node_modules|\.git)(?:\/|$)/.test(relative) ? null : relative;
+}
+
+// Vitest keeps every module a test file loads, with those its imports load. This throws if Vitest stops doing so. A
+// script that a test starts as a process of its own is not in it.
+function loadedScripts() {
+  return [...globalThis.__vitest_worker__.evaluatedModules.idToModuleMap.keys()]
+    .map((id) => relativeToRepository(id.replace(/\?.*$/, "")))
+    .filter((file) => file?.startsWith("scripts/"));
 }
 
 const isRust = (file) => /(?:\.rs|(?:^|\/)Cargo\.(?:toml|lock))$/.test(file);
@@ -100,13 +108,15 @@ export function recordRepositoryReads() {
 const testPath = relativeToRepository(expect.getState().testPath ?? "");
 if (!testPath) throw new Error("The repository read guard cannot tell which test file it runs for.");
 if (
-  !/\.db\.test\./.test(testPath) &&
   !testPath.startsWith("scripts/") &&
   !repositoryWideTests.includes(testPath) &&
   !repositoryWideTestsCoveredElsewhere.has(testPath)
 ) {
   const workspace = `${testPath.split("/").slice(0, 2).join("/")}/`;
-  const record = recordRepositoryReads();
+  const isDbTest = /\.db\.test\./.test(testPath);
+  const record = isDbTest ? { files: [], directories: [], scans: [] } : recordRepositoryReads();
+  // The setup files themselves. A change to one runs every workspace.
+  const loadedBefore = new Set(loadedScripts());
   afterAll(() => {
     // Change Scope runs a workspace's tests for every file of its own except Rust. A listing of its own directories does
     // not count: most walk past Rust folders to TypeScript, and a test that wants the Rust also reads it.
@@ -116,8 +126,9 @@ if (
       files: [...record.files].filter((file) => !isOwn(file) || isRust(file)),
       directories: [...record.directories].filter((entry) => !isOwn(entry)),
       scans: record.scans,
+      imports: loadedScripts().filter((file) => !loadedBefore.has(file)),
     };
-    if (reads.files.length + reads.directories.length + reads.scans.length === 0) return;
+    if (reads.files.length + reads.directories.length + reads.scans.length + reads.imports.length === 0) return;
     // A process of its own, because the test may have replaced the modules this needs.
     const result = realSpawnSync(process.execPath, [scopeCommand], {
       input: JSON.stringify(reads),

@@ -931,10 +931,10 @@ const changeKinds = [
     affected: [publicPresenceWorkspaceName],
   },
   {
-    name: "a deployment script",
+    name: "a deployment script that a DB test imports",
     changedFiles: ["scripts/platform-kubernetes-deployment.mjs"],
-    flags: [...checksOnly, "terraformRequired", "deployRequired", "clusterPreviewRequired"],
-    affected: [publicPresenceWorkspaceName],
+    flags: [...checksOnly, "dbTestsRequired", "terraformRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: ["@chase-sets/event-core-postgres", publicPresenceWorkspaceName],
   },
   {
     name: "the workspace scheduler with a Helm value",
@@ -1194,13 +1194,13 @@ describe("change-scope", () => {
       expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
     });
 
-    it("runs the DB tests of every workspace when the search fails", () => {
+    it("runs the tests of every workspace when the search fails", () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       const scope = checkout({ [helper]: "export const rows = [];\n" }, { repository: false })();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining("every DB test runs"));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("every test runs"));
       error.mockRestore();
       expect(scope.dbTestsRequired).toBe(true);
-      expect(scope.affectedWorkspaces).toEqual(["@test/alpha", "@test/beta"]);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha", "@test/beta", "@test/gamma"]);
       expect(scope.runtimeAffectedWorkspaces).toEqual([]);
     });
 
@@ -1217,16 +1217,68 @@ describe("change-scope", () => {
   });
 
   it.each([
-    "scripts/repository-wide-tests.mjs",
-    "scripts/lib/repository-read-guard.mjs",
-    "scripts/lib/repository-read-scope.mjs",
-  ])("runs every workspace's unit tests, and no DB tests, for %s", (changedFile) => {
+    // Platform API reaches it through the Secret script and the development system, and so do two DB tests.
+    [
+      "scripts/render-platform-helm-values.mjs",
+      ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"],
+      true,
+    ],
+    // The renderer reads this file when it loads.
+    [
+      "infrastructure/helm/platform/runtime-values.json",
+      ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"],
+      true,
+    ],
+    ["scripts/apply-digitalocean-database-grant.mjs", ["@chase-sets/event-core-postgres"], true],
+    ["scripts/stripe-key-mode.mjs", ["@chase-sets/platform-runtime"], false],
+    ["scripts/clean-logs.mjs", [], false],
+  ])("runs the tests that import %s, and no others", (changedFile, testedWorkspaces, dbTestsRequired) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName].sort());
+    expect(scope.dbTestsRequired).toBe(dbTestsRequired);
+    expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+  });
+
+  it("runs the tests of a script's importers beside another change", () => {
+    // The files of the change that broke main: it changed the API setting Platform API's pool test reads.
+    const scope = classifyChanges({
+      changedFiles: [
+        "bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/src/tests.rs",
+        "bounded-contexts/payments/features/payments/api/payments-api/README.md",
+        "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-release-runner/src/tests.rs",
+        "docs/adr/0035-prepaid-balance.md",
+        "docs/runbooks/money-operations.md",
+        "infrastructure/helm/platform/runtime-values.json",
+        "infrastructure/helm/platform/values.production.yaml",
+        "scripts/deploy-runtime-env.test.mjs",
+        "scripts/platform-helm-native-api-host.test.mjs",
+        "scripts/render-platform-helm-values.mjs",
+        "scripts/render-platform-helm-values.test.mjs",
+      ],
+    });
+    expect(scope.affectedWorkspaces).toContain("@chase-sets/app-platform-api");
+    expect(scope.unitTestsRequired).toBe(true);
+  });
+
+  it("runs the workspaces whose Vitest configuration imports the script", () => {
+    const scope = classifyChanges({ changedFiles: ["scripts/workspace-source-aliases.mjs"] });
+    expect(scope.affectedWorkspaces).toContain("@chase-sets/app-tcgplayer-connector-extension");
+    expect(scope.dbTestsRequired).toBe(false);
+  });
+
+  it.each([
+    ["scripts/repository-wide-tests.mjs", false],
+    // It also checks what the DB tests import.
+    ["scripts/lib/repository-read-guard.mjs", true],
+    ["scripts/lib/repository-read-scope.mjs", false],
+  ])("runs every workspace's unit tests for %s", (changedFile, dbTestsRequired) => {
     expect(existsSync(changedFile)).toBe(true);
     const workspaces = listWorkspacePackages({ repoRoot });
     const scope = classifyChanges({ changedFiles: [changedFile], workspaces, baseDir: repoRoot });
     expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
     expect(scope.unitTestsRequired).toBe(true);
-    expect(scope.dbTestsRequired).toBe(false);
+    expect(scope.dbTestsRequired).toBe(dbTestsRequired);
     expect(scope.runtimeAffectedWorkspaces).toEqual([]);
   });
 
@@ -1318,7 +1370,7 @@ describe("change-scope", () => {
       expect(scope.directlyAffectedWorkspaces).toEqual([]);
       expect(scope.unitTestsRequired).toBe(false);
     }
-    const baseDir = path.join(process.cwd(), "repo");
+    const baseDir = repoRoot;
     const changedFiles = ["README.md", "scripts/clean-logs.mjs", "bounded-contexts/identity/api.ts"];
     for (const [workspaces, expectedAffected] of [
       [[], []],

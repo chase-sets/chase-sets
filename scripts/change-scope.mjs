@@ -13,7 +13,7 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
-import { dbTestsOfHelper, readTestImporters } from "./lib/db-test-helper-scope.mjs";
+import { dbTestsOfHelper, readTestImporters, testsOfScript } from "./lib/db-test-helper-scope.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
 import {
   platformPrChangeDoesNotAffectDb,
@@ -262,14 +262,14 @@ const contextMetadataRoutePatterns = [
   /^docs\/architecture\/push-first-projection-migration\.md$/,
 ];
 // Files a workspace's unit tests read from outside its dependencies, where those tests are too slow to run for every
-// change. scripts/repository-wide-tests.mjs lists the ones that do run every time.
+// change. scripts/repository-wide-tests.mjs lists the ones that do run every time. Scripts that tests import need no
+// entry: the imports themselves select the tests.
 const foreignTestInputPatterns = new Map([
   [
     "bounded-contexts/marketplace",
     [
       /^bounded-contexts\/checkout\/(?:features\/sell-list\/api\/marketplace-handoff|support\/request-support\/checkout-confirmation)\.ts$/,
       /^deployables\/platform-api\/__tests__\/listing-channel-activation-composition\.db\.test\.ts$/,
-      /^scripts\/check-structure\/marketplace-attempt-callers\.mjs$/,
     ],
   ],
   ["bounded-contexts/payments", [/^scripts\/provider-object-disposition\//]],
@@ -279,7 +279,6 @@ const foreignTestInputPatterns = new Map([
       /^deployables\/platform-worker\/src\/(?:context-registry|test-support\/provider-gateways)\.ts$/,
       /^bounded-contexts\/identity\/features\/accounts\/api\/identity-api\/src\/preference_changes\.rs$/,
       /^bounded-contexts\/inventory\/tests\/worker-graph\.contract\.json$/,
-      /^infrastructure\/helm\/platform\/runtime-values\.json$/,
     ],
   ],
   [
@@ -291,7 +290,6 @@ const foreignTestInputPatterns = new Map([
       /^bounded-contexts\/discovery\/features\/google-shopping-operations\/read-model\/feed-row-projection-backend\/src\/apply\.rs$/,
     ],
   ],
-  ["deployables/tcgplayer-connector-extension", [/^scripts\/(?:workspace-source-aliases|lib\/repo)\.mjs$/]],
   [
     "infrastructure/observability",
     [
@@ -301,6 +299,11 @@ const foreignTestInputPatterns = new Map([
       /^bounded-contexts\/checkout\/features\/sessions\/api\/checkout-observability-contract\.ts$/,
     ],
   ],
+]);
+
+// Files a script reads as soon as a test imports it. A change to one runs the tests that import the script.
+const scriptInputs = new Map([
+  ["infrastructure/helm/platform/runtime-values.json", "scripts/render-platform-helm-values.mjs"],
 ]);
 
 const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
@@ -346,6 +349,7 @@ const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
 // What decides which unit tests may read which files: a weaker list or guard must face every unit test. This file decides
 // it too, but it changes too often to run them all each time.
+const repositoryWideTestList = "scripts/repository-wide-tests.mjs";
 const repositoryReadGuardPatterns = [/^scripts\/(?:repository-wide-tests|lib\/repository-read-(?:guard|scope))\.mjs$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/db-test-groups.mjs",
@@ -555,6 +559,7 @@ export function classifyChanges({
   const directlyTestOnlyAffectedWorkspaces = new Set();
   const testOnlyFilesByWorkspace = new Map();
   const changedTestHelpers = [];
+  const changedScripts = [];
   let workflowChanged = false;
   let terraformChanged = false;
   let previewDeployTerraformChanged = false;
@@ -642,6 +647,11 @@ export function classifyChanges({
       }
     }
 
+    // The list names no DB test, so it does not run those.
+    const isScript = filePath.startsWith("scripts/") && filePath !== repositoryWideTestList;
+    if (isScript && !isTestOnlyOrDocumentationFile(filePath)) changedScripts.push(filePath);
+    if (scriptInputs.has(filePath)) changedScripts.push(scriptInputs.get(filePath));
+
     // A native host input rebuilds the platform image even where the workspace excludes Rust.
     nativeHostChanged ||= matchesAny(filePath, nativeHostImagePatterns);
     const workspace = workspaceForFile(filePath, workspaces, baseDir);
@@ -684,21 +694,22 @@ export function classifyChanges({
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
   }
 
-  let helperSearchFailed = false;
-  if (changedTestHelpers.length > 0) {
+  let importSearchFailed = false;
+  if (changedTestHelpers.length + changedScripts.length > 0) {
     try {
       const importers = readTestImporters(baseDir, workspaces);
       // More than half of a helper's tests must be DB tests. An exact half selects none: its other tests run anyway.
-      for (const test of changedTestHelpers.flatMap((helper) => dbTestsOfHelper(helper, importers))) {
+      for (const test of [
+        ...changedTestHelpers.flatMap((helper) => dbTestsOfHelper(helper, importers)),
+        ...changedScripts.flatMap((script) => testsOfScript(script, importers)),
+      ]) {
         const { name } = workspaceForFile(test, workspaces, baseDir) ?? {};
         addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
       }
     } catch (error) {
-      console.error(`Could not read which tests use the changed helpers, so every DB test runs: ${error.message}`);
-      helperSearchFailed = true;
-      for (const workspace of workspaces) {
-        if (dbTestScripts(workspace).length > 0) directlyTestOnlyAffectedWorkspaces.add(workspace.name);
-      }
+      console.error(`Could not read which tests use the changed files, so every test runs: ${error.message}`);
+      importSearchFailed = true;
+      for (const workspace of workspaces) directlyTestOnlyAffectedWorkspaces.add(workspace.name);
     }
   }
 
@@ -815,7 +826,7 @@ export function classifyChanges({
     }) ||
     [...directlyTestOnlyAffectedWorkspaces].some(workspaceRequiresDbForTestOnlyChange) ||
     schedulerOwnedChangeRequiresDbTests ||
-    helperSearchFailed;
+    (importSearchFailed && workspaces.some((workspace) => dbTestScripts(workspace).length > 0));
   // Public Presence source-authority tests read cited line spans and partition
   // tracked source across the whole repository, so no path vocabulary can name
   // every file they read: any nonempty diff enrolls them test-only. Enrolling

@@ -2,12 +2,13 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { normalizePath } from "./repo.mjs";
 
+const codeFiles = ["*.ts", "*.tsx", "*.mts", "*.mjs", "*.js", "*.cjs"];
 const withoutExtension = (file) => file.replace(/\.[cm]?[jt]sx?$/, "");
 
 // Reading the whole checkout takes about a second, and the repository read guard classifies many files in one process.
 const quotedPathsByCheckout = new Map();
 
-/** Lists each TypeScript file with the relative paths and package names it quotes. Throws when the search fails. */
+/** Lists each code file with the relative paths and package names it quotes. Throws when the search fails. */
 function readQuotedPaths(baseDir) {
   const known = quotedPathsByCheckout.get(baseDir);
   if (known) return known;
@@ -15,7 +16,7 @@ function readQuotedPaths(baseDir) {
   let output;
   try {
     // Without -a, a file with a NUL byte prints one line that names no path.
-    output = execFileSync("git", ["grep", "-azoE", "--full-name", pattern, "--", "*.ts", "*.tsx"], {
+    output = execFileSync("git", ["grep", "-azoE", "--full-name", pattern, "--", ...codeFiles], {
       cwd: baseDir,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
@@ -59,16 +60,25 @@ export function readTestImporters(baseDir, workspaces) {
   return importers;
 }
 
+function usersOf(file, importers) {
+  const found = new Set([file]);
+  for (const user of found) {
+    for (const importer of importers.get(withoutExtension(user)) ?? []) found.add(importer);
+  }
+  return [...found];
+}
+
+/** Returns the tests and Vitest configurations that import a repository script, directly or through other files. */
+export function testsOfScript(script, importers) {
+  return usersOf(script, importers).filter((file) => /\.test\.tsx?$|(?:^|\/)vitest\.config\.ts$/.test(file));
+}
+
 /**
  * Returns the DB tests that use a changed test helper, when more DB tests than other tests use it. The unit
  * tests already cover the rest: one DB test uses the native API comparison's helpers and about a hundred others do.
  */
 export function dbTestsOfHelper(helper, importers) {
-  const found = new Set([helper]);
-  for (const file of found) {
-    for (const importer of importers.get(withoutExtension(file)) ?? []) found.add(importer);
-  }
-  const tests = [...found].filter((file) => /\.(?:test|spec)\.tsx?$/.test(file));
+  const tests = usersOf(helper, importers).filter((file) => /\.(?:test|spec)\.tsx?$/.test(file));
   const dbTests = tests.filter((file) => /\.db\.test\.tsx?$/.test(file));
   return dbTests.length * 2 > tests.length ? dbTests : [];
 }

@@ -233,10 +233,14 @@ describeDb("managed Postgres client TLS against real PostgreSQL", () => {
     const caPath = runnerContext();
     await writeFile(caPath, await readFile(certificates.caA));
     const url = managedUrl(proxyA, caPath);
-    // Loaded by URL so the scripts keep their own compiler settings.
-    const sendWindow = (await import(scriptUrl("catalog-provider-send-window.ts"))) as PoolFactoryModule;
-    const redaction = (await import(scriptUrl("collections-anonymous-owner-redaction.mjs"))) as ScriptModule;
-    const capture = (await import(scriptUrl("collections-cutover-authority-capture.mjs"))) as ScriptModule;
+    // Loaded by URL so the scripts keep their own compiler settings. Change Scope finds their quoted paths.
+    const sendWindow = (await import(scriptUrl("../../scripts/catalog-provider-send-window.ts"))) as PoolFactoryModule;
+    const redaction = (await import(
+      scriptUrl("../../scripts/collections-anonymous-owner-redaction.mjs")
+    )) as ScriptModule;
+    const capture = (await import(
+      scriptUrl("../../scripts/collections-cutover-authority-capture.mjs")
+    )) as ScriptModule;
     const start = proxyA.connections();
 
     expect(await poolSelectOne(sendWindow.createProviderSendWindowPool!(url))).toBe(1);
@@ -250,7 +254,7 @@ describeDb("managed Postgres client TLS against real PostgreSQL", () => {
   itPod("takes and releases the drill's held lock through the real injector in a pod", async () => {
     const caPath = podContext();
     await writeFile(caPath, await readFile(certificates.caA));
-    const drill = (await import(scriptUrl("staging-bootstrap-hook-drill.mjs"))) as {
+    const drill = (await import(scriptUrl("../../scripts/staging-bootstrap-hook-drill.mjs"))) as {
       buildHeldLockInjectorShell: (options: { heldLockTimeoutSeconds: number }) => string;
       HELD_LOCK_READY_MARKER: string;
       HELD_LOCK_TIMEOUT_MARKER: string;
@@ -395,7 +399,7 @@ describeDb("managed Postgres client TLS against real PostgreSQL", () => {
 });
 
 function scriptUrl(file: string) {
-  return pathToFileURL(fileURLToPath(new URL(`../../scripts/${file}`, import.meta.url))).href;
+  return pathToFileURL(fileURLToPath(new URL(file, import.meta.url))).href;
 }
 
 async function withAdminClient<T>(operation: (client: pg.Client) => Promise<T>): Promise<T> {

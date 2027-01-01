@@ -2,6 +2,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { recordRepositoryReads } from "./lib/repository-read-guard.mjs";
@@ -11,7 +12,7 @@ import { repoRoot } from "./lib/repo.mjs";
 import { repositoryReadGuardPath } from "../vitest.shared.mjs";
 import { repositoryWideTests, repositoryWideTestsCoveredElsewhere } from "./repository-wide-tests.mjs";
 
-const read = (test, reads) => unselectedReads({ test, files: [], directories: [], scans: [], ...reads });
+const read = (test, reads) => unselectedReads({ test, files: [], directories: [], scans: [], imports: [], ...reads });
 const orderingSpec = "bounded-contexts/ordering/features/orders/api/payment-deadline-native-runner-parity.db.test.ts";
 
 describe("repository-wide tests", () => {
@@ -38,6 +39,21 @@ describe("repository-wide tests", () => {
       "added-file.ts",
       "added-file.rs",
     ]);
+  });
+
+  it("finds an imported script whose change would not run the test", () => {
+    const script = "scripts/db-test-preflight.mjs";
+    const unitTest = "deployables/platform-api/__tests__/database-pools.test.ts";
+    const dbTest = "infrastructure/event-core-postgres/terraform-database-grant-tls.db.test.ts";
+    const renderer = "scripts/render-platform-helm-values.mjs";
+    for (const test of [unitTest, dbTest]) {
+      expect(read(test, { imports: [script] })).toEqual([script]);
+      expect(read(test, { imports: [renderer] })).toEqual([]);
+    }
+    // Only a unit test imports this one, so a change to it runs no DB tests.
+    const keyMode = "scripts/stripe-key-mode.mjs";
+    expect(read("infrastructure/platform-runtime/config-schema.test.ts", { imports: [keyMode] })).toEqual([]);
+    expect(read("infrastructure/platform-runtime/any.db.test.ts", { imports: [keyMode] })).toEqual([keyMode]);
   });
 
   it("finds a workspace's own Rust, which does not run that workspace's tests", () => {
@@ -99,7 +115,7 @@ describe("repository-wide tests", () => {
     ]);
   });
 
-  it.each(["forks", "vmThreads"])("fails a test file that scans the repository without being listed, in %s", (pool) => {
+  it.each(["forks", "vmThreads"])("fails a test file that is not listed for its scan and its import, in %s", (pool) => {
     const directory = mkdtempSync(path.join(tmpdir(), "repository-read-guard-"));
     try {
       // A listed test that really scans, run as if the list were empty.
@@ -108,10 +124,16 @@ describe("repository-wide tests", () => {
         list,
         "export const repositoryWideTests = [];\nexport const repositoryWideTestsCoveredElsewhere = new Map();\n",
       );
+      // Stands for a test that builds a script's path from parts: Change Scope cannot find that import.
+      const importer = path.join(directory, "importer.mjs");
+      writeFileSync(
+        importer,
+        `await import(${JSON.stringify(pathToFileURL(path.join(repoRoot, "scripts/lib/synthetic-account-invitations.mjs")).href)});\n`,
+      );
       const config = path.join(directory, "vitest.config.mjs");
       const settings = {
         root: path.join(repoRoot, "contracts/http"),
-        test: { pool, include: ["cookies.test.ts"], setupFiles: [repositoryReadGuardPath] },
+        test: { pool, include: ["cookies.test.ts"], setupFiles: [repositoryReadGuardPath, importer] },
       };
       writeFileSync(
         config,
@@ -127,6 +149,10 @@ describe("repository-wide tests", () => {
       });
       expect(result.status, result.stdout + result.stderr).toBe(1);
       expect(result.stderr).toContain("contracts/http/cookies.test.ts depends on files that Change Scope does not run");
+      expect(result.stderr).toContain("  scripts/lib/synthetic-account-invitations.mjs\n");
+      // A script that the script imports.
+      expect(result.stderr).toContain("  scripts/lib/cli-options.mjs\n");
+      expect(result.stderr).toContain("added-file");
       expect(result.stdout).toMatch(/Tests\s+\S*\d+ passed/);
     } finally {
       rmSync(directory, { recursive: true, force: true });
