@@ -363,7 +363,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
-   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used.
+   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used. That a
+   provider failed is kept and told again like any other answer.
    An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
    runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
@@ -374,7 +375,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    sent on, and one that found no connection is answered 503. A change is sent on only while nothing of it was sent
    to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
    of it. A host that is told to stop goes on counting and storing
-   until its last request has ended.
+   until its last request has ended. Of a provider that fails the caller is told only that it did
+   (`Stopped::Provider`), and the log has none of the provider's own words.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
@@ -568,6 +570,10 @@ For the routes this host owns:
    end of the file, which no client takes for the whole. A host that is told to stop gives it what is left
    of its 30 seconds. The TypeScript API makes a whole file first and then sends it.
 5. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+6. An agent is not told what is for its buyer's own browser only: a client secret of the payment provider, and where the
+   provider goes on with a payment. `native.rs` has it taken out of every JSON answer to a caller with a grant, and of
+   every one under `/mcp` and `/ucp`, whoever asks there. The fields stay, with `null`. The rules are in
+   [`agent_answers.rs`](../../../infrastructure/bounded-context-runtime/native-api-mounts/src/agent_answers.rs).
 
 For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
 answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have
