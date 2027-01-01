@@ -123,7 +123,7 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 - The Radiant Collection cards of Legendary Treasures listed there are foils, though TCGdex details an ordinary version.
 - A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
 - Asian sets, for a card without TCGplayer prices that TCGdex marks as ordinary and not as a holo:
-  - In the Japanese `SV7`, `SV7a`, `SV8` and `SV8a`, ACE SPEC cards and cards numbered above the printed count are foils, without a reverse foil. TCGdex lacks their rarity there. It has both kinds as foils in every other Japanese Scarlet & Violet expansion.
+  - In the Japanese `SV7`, `SV7a`, `SV8` and `SV8a`, ACE SPEC cards and cards numbered above the printed count are foils, without a reverse foil. TCGdex lacks their rarity there. It has both kinds as foils in every other Japanese Scarlet & Violet expansion. The printed count comes from the card, or from its set's `official` count when the card leaves it out.
   - The same cards in another language, and cards numbered above the count in any other Asian Scarlet & Violet or Mega Evolution set, get the unknown finish.
   - So do cards of those sets whose name ends in `ex`, and every card of the promo sets `S-P`, `SV-P` and `M-P`, where TCGdex marks all cards as ordinary.
 

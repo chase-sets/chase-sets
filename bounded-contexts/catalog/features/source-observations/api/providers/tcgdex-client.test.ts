@@ -646,6 +646,7 @@ describe("TCGdex client", () => {
       languageCode?: string;
       image?: string;
       officialCardCount?: number;
+      setCardCount?: Readonly<{ official?: number; total?: number }>;
     }) => {
       const localId = input.localId ?? "45";
       const languageCode = input.languageCode ?? "en";
@@ -663,7 +664,12 @@ describe("TCGdex client", () => {
       const responses = new Map<string, unknown>([
         [
           `https://api.tcgdex.net/v2/${languageCode}/sets/${input.setId.toLowerCase()}`,
-          { id: input.setId, name: input.setId, cards: [{ id: card.id, localId: card.localId, name: card.name }] },
+          {
+            id: input.setId,
+            name: input.setId,
+            cardCount: input.setCardCount,
+            cards: [{ id: card.id, localId: card.localId, name: card.name }],
+          },
         ],
         [`https://api.tcgdex.net/v2/${languageCode}/cards/${card.id}`, card],
       ]);
@@ -714,6 +720,31 @@ describe("TCGdex client", () => {
       expect(observation?.sourcePayload).toMatchObject({ rarity: "None" });
       // A rarity TCGdex names is kept, whatever the card's number.
       expect((await importCard({ ...input, rarity: "Rare" }))[0]?.normalized.rarity).toBe("Rare");
+    });
+
+    it.each([
+      ["SV8a", "188", { official: 187, total: 237 }, "Standard Set Foil"],
+      ["SV8a", "100", { official: 187, total: 237 }, "Standard Set"],
+      ["MF", "41", { official: 40, total: 49 }, "Unclassified Variant - Unknown Finish"],
+      // The total counts the cards above the printed count too, so it says nothing about them.
+      ["MF", "41", { total: 40 }, "Standard Set"],
+    ])("takes the printed count from the set when the card %s %s leaves it out", async (...facts) => {
+      const [setId, localId, setCardCount, finish] = facts;
+      const variants = { normal: true };
+      const variantsDetailed = [{ type: "normal", size: "standard", variantId: "endfynwn4n10gzq" }];
+      const input = { languageCode: "ja", setId, localId, rarity: "None", variants, variantsDetailed, setCardCount };
+      const observations = await importCard(input);
+
+      expect(observations.map(({ normalized }) => normalized.cardVariantLabel)).toEqual([finish]);
+      expect(observations[0]?.sourcePayload).toMatchObject({ variants, variants_detailed: variantsDetailed });
+      expect(observations[0]?.sourcePayload).not.toHaveProperty("set.cardCount.official");
+    });
+
+    it("believes the card's own printed count before the set's", async () => {
+      const input = { languageCode: "ja", setId: "SV8a", localId: "188", variants: { normal: true } };
+      const [observation] = await importCard({ ...input, officialCardCount: 187, setCardCount: { official: 200 } });
+
+      expect(observation?.normalized.cardVariantLabel).toBe("Standard Set Foil");
     });
 
     it("gives a promo without a rarity the rarity Promo", async () => {

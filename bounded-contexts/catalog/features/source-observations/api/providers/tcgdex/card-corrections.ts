@@ -123,12 +123,18 @@ const cardFactCorrections: ReadonlyMap<string, ReadonlyMap<string, CardFactCorre
   ],
 ]);
 
-export function correctTcgdexCard<Card extends CorrectableCard>(card: Card, setId: string, languageCode: string): Card {
+/** `setPrintedCount` is the printed count the set's own record states, for a card whose record leaves it out. */
+export function correctTcgdexCard<Card extends CorrectableCard>(
+  card: Card,
+  setId: string,
+  languageCode: string,
+  setPrintedCount?: number,
+): Card {
   const corrected = {
     ...card,
     ...(languageCode.toLowerCase() === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
   } as Card;
-  const printed = correctPrintings(corrected, setId, languageCode);
+  const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
   if (printed.rarity !== "None") return printed;
   if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
@@ -156,7 +162,12 @@ function printedCount(card: CorrectableCard): number {
   return card.set?.cardCount?.official ?? 0;
 }
 
-function correctPrintings<Card extends CorrectableCard>(card: Card, setId: string, languageCode: string): Card {
+function correctPrintings<Card extends CorrectableCard>(
+  card: Card,
+  setId: string,
+  languageCode: string,
+  setPrintedCount: number | undefined,
+): Card {
   const { variants, variants_detailed: details } = card;
   if (variants?.reverse && setIdsWithoutReverseFoils.has(setId)) {
     // The card itself is real, so unless it is a holo the mark stands for the ordinary printing.
@@ -189,7 +200,9 @@ function correctPrintings<Card extends CorrectableCard>(card: Card, setId: strin
 
   const sold = soldPrintings(card.pricing);
   const asianPrint =
-    sold || !variants?.normal || variants.holo ? null : asianPrintMarkedOrdinary(card, setId, languageCode);
+    sold || !variants?.normal || variants.holo
+      ? null
+      : asianPrintMarkedOrdinary(card, setId, languageCode, setPrintedCount);
   if (asianPrint) {
     return {
       ...card,
@@ -295,11 +308,13 @@ function asianPrintMarkedOrdinary(
   card: CorrectableCard,
   setId: string,
   languageCode: string,
+  setPrintedCount: number | undefined,
 ): Readonly<Record<string, boolean>> | null {
   if (asianPromoSetIds.has(setId)) return unknownPrint;
   if (!asianModernSetId.test(setId)) return null;
   const number = cardNumber(card);
-  const isSecret = printedCount(card) > 0 && number > printedCount(card);
+  const count = printedCount(card) || (setPrintedCount ?? 0);
+  const isSecret = count > 0 && number > count;
   if (isSecret || aceSpecCardNumbers.get(setId)?.has(number)) {
     return languageCode.toLowerCase() === "ja" && setIdsWithFoilsMarkedOrdinary.has(setId) ? foilPrint : unknownPrint;
   }
