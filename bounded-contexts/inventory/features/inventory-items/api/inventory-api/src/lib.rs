@@ -132,8 +132,11 @@ fn is_object(value: &Value) -> bool {
 
 /// The SHA-256 of a text, in small hexadecimal digits.
 fn digest(text: &str) -> String {
-    let digest = Sha256::digest(text);
-    digest.iter().fold(String::new(), |mut out, byte| {
+    hex(&Sha256::digest(text))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, byte| {
         let _ = write!(out, "{byte:02x}");
         out
     })

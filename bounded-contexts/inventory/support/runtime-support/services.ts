@@ -208,6 +208,7 @@ export function createInventoryListedSlabPort(getInventoryServices: () => unknow
   return {
     readKnownSlabs: async (params: Parameters<ListedSlabServices["readKnownSlabs"]>[0]) =>
       slabs().readKnownSlabs(params),
+    listedSlabItemId: (slab: Parameters<ListedSlabServices["listedSlabItemId"]>[0]) => slabs().listedSlabItemId(slab),
     addListedSlab: async (...input: Parameters<ListedSlabServices["addListedSlab"]>) => slabs().addListedSlab(...input),
   };
 }

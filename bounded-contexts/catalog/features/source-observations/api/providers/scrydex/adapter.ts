@@ -403,9 +403,9 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
     async listOptions(input) {
       return listScrydexOnePieceOptions(input, options);
     },
-    async planImport(scope) {
+    async planImport(scope, round) {
       assertScrydexOnePieceUnit(scope.unitKey);
-      const usageReadiness = await usageObservations.readLive();
+      const usageReadiness = await usageObservations.readLive(round);
       const productDomain = scrydexProductDomainForUnit(scope.unitKey);
 
       if (
@@ -1967,6 +1967,7 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
   const now = options.now ?? (() => new Date());
   let latest: ScrydexUsageObservation | null = null;
   let pending: Promise<ScrydexUsageObservation> | null = null;
+  const rounds = new WeakMap<object, Promise<ScrydexUsageReadiness>>();
 
   async function readProvider(keep: (observation: ScrydexUsageObservation) => void): Promise<ScrydexUsageObservation> {
     const attemptedAt = now().toISOString();
@@ -1991,9 +1992,16 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
   }
 
   return {
-    /** A live provider read for import planning: retained, but never served from or stored in the cache. */
-    async readLive(): Promise<ScrydexUsageReadiness> {
-      return (await readProvider(() => undefined)).readiness;
+    /**
+     * A live provider read for import planning: retained, but never served from or stored in the cache. The units of
+     * one planning round share its one read.
+     */
+    readLive(round?: object): Promise<ScrydexUsageReadiness> {
+      const shared = round && rounds.get(round);
+      if (shared) return shared;
+      const read = readProvider(() => undefined).then(({ readiness }) => readiness);
+      if (round) rounds.set(round, read);
+      return read;
     },
     read(): Promise<ScrydexUsageObservation> {
       if (latest && secondsSince(latest.attemptedAt, now()) < SCRYDEX_USAGE_FRESH_WITHIN_SECONDS) {

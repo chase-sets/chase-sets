@@ -207,11 +207,11 @@ export async function taken(bench: Bench) {
     ["nobody's", 404, withdraw(id("cns", 99))],
     ["somebody else's", 403, withdraw(own, "manager")],
     ["one from another account", 403, withdraw(abroad)],
+    ["one of no account that was taken back before", 403, withdraw(id("cns", 6))],
     ["one that does not count", 409, withdraw(id("cns", 1))],
     ["one without a stream", 400, withdraw(id("cns", 2))],
   ] as const)
     await same(bench, `a consent taken back: ${name}`, status, request);
-  await compare.same("a consent that was taken back before", 200, withdraw(id("cns", 6)));
   await same(bench, "a consent taken back", 200, withdraw(own), withdrawn(2));
   await same(bench, "a consent taken back, at once again", 200, withdraw(own), withdrawn(2, 0), "back");
   await bench.sync();

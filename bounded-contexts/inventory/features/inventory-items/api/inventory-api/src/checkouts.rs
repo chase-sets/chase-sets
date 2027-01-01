@@ -5,7 +5,7 @@
 use crate::{
     Row,
     acquired::{clock, intended},
-    checkout_sessions::{Authority, Line, authority},
+    checkout_sessions::{Authority, Checkout, Line},
     counted, digest,
     holds::{self, CANCELLED, CREATE, Keeping, NOT_ACTIVE, RELEASE, TOO_MANY},
     mutations::{self, Attempt, Making, Step, Stop, Work, event},
@@ -15,7 +15,7 @@ use chase_sets_api_mounts::{
     Answer, Call, Caller, Commits, Failed, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, Trace, now};
+use chase_sets_event_store::{Pool, Trace, now, room};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
 use chase_sets_projection_runner::{
     js,
@@ -24,9 +24,19 @@ use chase_sets_projection_runner::{
 };
 use http::StatusCode;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 const FIELDS: [&str; 6] = [
     "checkoutSessionId",
+    "lineKey",
+    "inventoryItemId",
+    "sellerAccountId",
+    "quantity",
+    "reservationAttempt",
+];
+const BATCH_FIELDS: [&str; 2] = ["checkoutSessionId", "lines"];
+const LINE_FIELDS: [&str; 6] = [
+    "mutationAttemptId",
     "lineKey",
     "inventoryItemId",
     "sellerAccountId",
@@ -38,6 +48,9 @@ const RELEASE_FIELDS: [&str; 3] = ["checkoutSessionId", "lineKey", "sellerAccoun
 const FIRST_MS: i64 = 15 * 60 * 1000;
 const MORE_MS: i64 = 5 * 60 * 1000;
 const MOST_EXTENSIONS: usize = 3;
+/// How many lines one request may name, and how long after its begin another is still started.
+pub const MOST_LINES: usize = 50;
+pub const LONGEST: Duration = Duration::from_secs(10);
 /// How many names are tried for a hold whose earlier ones are taken.
 const NAMES: i64 = 25;
 const SAFE: f64 = 9_007_199_254_740_991.0;
@@ -96,10 +109,13 @@ fn named(body: &Value, field: &str, prefix: &str) -> Result<String, Stop> {
     Err(Stop::Told(Box::new(refused)))
 }
 
+fn session_of(body: &Value) -> Result<String, Stop> {
+    named(body, "checkoutSessionId", "chk_")
+}
+
 impl Reserving {
-    fn read(body: &Value) -> Result<Self, Stop> {
+    fn read(session: &str, body: &Value) -> Result<Self, Stop> {
         let no_text = || Failed("a field that has no text".into());
-        let session = named(body, "checkoutSessionId", "chk_")?;
         let line = coerce::text(body.get("lineKey")).ok_or_else(no_text)?;
         let item = named(body, "inventoryItemId", "inv_")?;
         let seller = named(body, "sellerAccountId", "acc_")?;
@@ -111,7 +127,7 @@ impl Reserving {
         let attempt = number("reservationAttempt", 1)?;
         let attempt = if attempt.is_finite() { attempt } else { 1.0 };
         Ok(Self {
-            session,
+            session: session.to_owned(),
             line: js::trim(&line).to_owned(),
             item,
             seller,
@@ -254,35 +270,107 @@ pub async fn reserve(dbs: [&Pool; 2], checkout: &Pool, call: Call) -> Result<Ans
         Ok(asked) => asked,
         Err(refused) => return Ok(refused),
     };
-    let of = match Reserving::read(&body) {
+    let of = session_of(&body).and_then(|session| Reserving::read(&session, &body));
+    let of = match of {
         Ok(of) => of,
         Err(stop) => return stop.answer(),
     };
-    let at = clock()?;
-    let authority = authority(checkout, &caller, &of.session, of.line()).await?;
-    let Some(authority) = authority.filter(|authority| authority.seller == of.seller) else {
-        return Ok(missing(UNAVAILABLE));
+    let asking = Asking {
+        dbs,
+        checkout,
+        caller: &caller,
+        trace: call.trace,
+        commits: &call.commits,
     };
-    let making = Making::new(dbs, &caller, call.trace, Some(&attempt), &call.commits, 2);
-    let mut making = making.for_seller(&of.seller);
-    let done = async {
-        loop {
-            let mut work = making.begin().await?;
-            let done = take(&mut work, &of, authority.is_open, at).await;
-            if let Some(done) = making.finish(work, done).await? {
-                return Ok::<_, Stop>(done);
-            }
+    let checkout = Checkout::read(checkout, &caller, &of.session).await?;
+    asking.keep(&attempt, &of, &checkout).await
+}
+
+/// `POST /checkout-reservations/batch`: the same as one request for each line, in their order, with the
+/// checkout read once for all. Each line is a change of its own, with its own attempt.
+pub async fn reserve_all(dbs: [&Pool; 2], checkout: &Pool, call: Call) -> Result<Answer, Failed> {
+    let caller = call.signed_in()?.clone();
+    let asked = mutations::closed_body(call.body, |body| {
+        mutations::closed(body, &BATCH_FIELDS)?;
+        attempts_of(body)
+    });
+    let (attempts, body) = match asked.await {
+        Ok(asked) => asked,
+        Err(refused) => return Ok(refused),
+    };
+    let lines = session_of(&body).and_then(|session| {
+        let lines = body["lines"].as_array().into_iter().flatten();
+        let lines = lines.map(|line| Reserving::read(&session, line));
+        Ok((session.clone(), lines.collect::<Result<Vec<_>, _>>()?))
+    });
+    let (session, lines) = match lines {
+        Ok(lines) => lines,
+        Err(stop) => return stop.answer(),
+    };
+    let asking = Asking {
+        dbs,
+        checkout,
+        caller: &caller,
+        trace: call.trace,
+        commits: &call.commits,
+    };
+    let begun = Instant::now();
+    let checkout = Checkout::read(checkout, &caller, &session).await;
+    let mut results = Vec::with_capacity(lines.len());
+    let mut is_over = false;
+    for (of, attempt) in lines.iter().zip(&attempts) {
+        // The first is always tried, so asking again always gets further.
+        if is_over || (!results.is_empty() && begun.elapsed() >= LONGEST) {
+            results.push(json!({ "outcome": "not-tried" }));
+            continue;
         }
-    };
-    match done.await {
-        Ok(result) => Ok(Answer::new(StatusCode::CREATED, result)),
-        // The buyer can take fewer, or none.
-        Err(Stop::Refused(why)) if why == TOO_MANY => Ok(Answer::error(
-            StatusCode::CONFLICT,
-            UNAVAILABLE,
-            NOT_KEPT_TEXT,
-        )),
-        Err(stop) => unkept(stop),
+        let answer = match &checkout {
+            // What was read for one line is done with when the next begins.
+            Ok(checkout) => room::step(asking.keep(attempt, of, checkout)).await,
+            Err(failed) => Err(failed.clone()),
+        };
+        let (result, goes_on) = became(answer);
+        results.push(result);
+        is_over = !goes_on;
+    }
+    Ok(Answer::ok(json!({ "results": results })))
+}
+
+/// The attempt each line of a batch names, once none of them says anything that is not known.
+fn attempts_of(body: &Value) -> Option<Vec<Attempt>> {
+    let lines = body.get("lines")?.as_array()?;
+    if lines.is_empty() || lines.len() > MOST_LINES {
+        return None;
+    }
+    let attempts = lines.iter().map(|line| {
+        let named = mutations::closed(line, &LINE_FIELDS)?.get("mutationAttemptId")?;
+        mutations::attempt(named.as_str().map(str::to_owned))
+    });
+    attempts.collect()
+}
+
+/// What a batch tells of a line, and whether the next is tried. Stock somebody else took leaves the other
+/// lines to ask for. Anything else ends it.
+fn became(answer: Result<Answer, Failed>) -> (Value, bool) {
+    match answer {
+        Ok(answer) if answer.status == StatusCode::CREATED => {
+            let held = json!({ "outcome": "held", "reservation": answer.body });
+            (held, true)
+        }
+        Ok(answer) => {
+            let goes_on = answer.status == StatusCode::CONFLICT
+                && answer.body["error"]["code"] == UNAVAILABLE;
+            let refused = json!({
+                "outcome": "refused",
+                "status": answer.status.as_u16(),
+                "body": answer.body,
+            });
+            (refused, goes_on)
+        }
+        Err(Failed(why)) => {
+            tracing::error!(%why, "A checkout's line may be held or not.");
+            (json!({ "outcome": "unconfirmed" }), false)
+        }
     }
 }
 
@@ -474,7 +562,8 @@ async fn own(
         item: &listed.item,
         quantity: listed.quantity as f64,
     };
-    let authority = authority(checkout, caller, session, of).await?;
+    let checkout = Checkout::read(checkout, caller, session).await?;
+    let authority = checkout.authority(of)?;
     let authority = authority.filter(|authority| authority.seller == listed.seller);
     Ok(authority.map(|authority| Own {
         listed,
@@ -590,6 +679,42 @@ pub struct Asking<'a> {
 }
 
 impl Asking<'_> {
+    /// Keeps what a line wants, in a transaction of its own.
+    async fn keep(
+        &self,
+        attempt: &Attempt,
+        of: &Reserving,
+        checkout: &Checkout<'_>,
+    ) -> Result<Answer, Failed> {
+        let at = clock()?;
+        let authority = checkout.authority(of.line())?;
+        let Some(authority) = authority.filter(|authority| authority.seller == of.seller) else {
+            return Ok(missing(UNAVAILABLE));
+        };
+        let trace = self.trace.clone();
+        let making = Making::new(self.dbs, self.caller, trace, Some(attempt), self.commits, 2);
+        let mut making = making.for_seller(&of.seller);
+        let done = async {
+            loop {
+                let mut work = making.begin().await?;
+                let done = take(&mut work, of, authority.is_open, at).await;
+                if let Some(done) = making.finish(work, done).await? {
+                    return Ok::<_, Stop>(done);
+                }
+            }
+        };
+        match done.await {
+            Ok(result) => Ok(Answer::new(StatusCode::CREATED, result)),
+            // The buyer can take fewer, or none.
+            Err(Stop::Refused(why)) if why == TOO_MANY => Ok(Answer::error(
+                StatusCode::CONFLICT,
+                UNAVAILABLE,
+                NOT_KEPT_TEXT,
+            )),
+            Err(stop) => unkept(stop),
+        }
+    }
+
     pub async fn release(
         self,
         attempt: &Attempt,
@@ -658,7 +783,7 @@ mod tests {
         });
         let fields = body.as_object_mut().unwrap();
         fields.extend(more.as_object().unwrap().clone());
-        Reserving::read(&body)
+        Reserving::read(&session_of(&body)?, &body)
     }
 
     fn listed(expires: Value) -> Listed {
@@ -719,6 +844,56 @@ mod tests {
         };
         assert_eq!(of.hold(1), id(""));
         assert_eq!(of.hold(2), id(r#","reservationAttempt":2"#));
+    }
+
+    #[test]
+    fn every_line_of_a_batch_names_its_own_attempt() {
+        let id = mutations::tests::ID;
+        let line = || json!({ "mutationAttemptId": id, "lineKey": "line_1" });
+        let count = |lines: Value| attempts_of(&json!({ "lines": lines })).map(|all| all.len());
+        assert_eq!(count(json!([line()])), Some(1));
+        assert_eq!(count(vec![line(); MOST_LINES].into()), Some(MOST_LINES));
+        for refused in [
+            Value::Null,
+            json!({ "0": line() }),
+            json!([]),
+            vec![line(); MOST_LINES + 1].into(),
+            json!([line(), null]),
+            json!([line(), { "lineKey": "line_1" }]),
+            json!([line(), { "mutationAttemptId": "1" }]),
+            json!([line(), { "mutationAttemptId": [id] }]),
+            json!([line(), { "mutationAttemptId": id, "checkoutSessionId": "chk_1" }]),
+        ] {
+            assert_eq!(count(refused.clone()), None, "{refused}");
+        }
+        assert!(attempts_of(&json!({})).is_none());
+    }
+
+    #[test]
+    fn only_stock_somebody_else_took_leaves_the_other_lines_to_ask_for() {
+        let told = |answer| {
+            let (result, goes_on) = became(answer);
+            (result["outcome"].as_str().unwrap().to_owned(), goes_on)
+        };
+        let refused = |status, code| Ok(Answer::error(status, code, NOT_KEPT_TEXT));
+        let kept = Answer::new(StatusCode::CREATED, json!({ "holdId": "hld_1" }));
+        for (answer, outcome, goes_on) in [
+            (Ok(kept), "held", true),
+            (refused(StatusCode::CONFLICT, UNAVAILABLE), "refused", true),
+            (
+                refused(StatusCode::CONFLICT, "validation_failed"),
+                "refused",
+                false,
+            ),
+            (Ok(missing(UNAVAILABLE)), "refused", false),
+            (Err(Failed("no answer".into())), "unconfirmed", false),
+        ] {
+            assert_eq!(told(answer), (outcome.to_owned(), goes_on));
+        }
+        let (refused, _) = became(Ok(missing(UNAVAILABLE)));
+        let body = json!({ "error": { "code": UNAVAILABLE } });
+        let whole = json!({ "outcome": "refused", "status": 404, "body": body });
+        assert_eq!(refused, whole);
     }
 
     #[test]

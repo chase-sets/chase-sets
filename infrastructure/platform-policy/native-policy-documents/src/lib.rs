@@ -3,6 +3,7 @@
 //! `platform-policy`: `commands.ts`, `consent-activation-authority.ts`, `domain.ts`, `queries.ts` and
 //! `runtime.ts`.
 
+pub mod agreements;
 pub mod body;
 pub mod consent;
 pub mod first;

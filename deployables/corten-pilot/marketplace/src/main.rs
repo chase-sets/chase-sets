@@ -34,6 +34,7 @@ mod consents;
 mod correct_card;
 mod desk;
 mod ebay;
+mod ebay_gone;
 mod ebay_labels;
 mod ebay_matches;
 mod ebay_new_listings;

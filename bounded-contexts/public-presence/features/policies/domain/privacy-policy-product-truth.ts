@@ -929,22 +929,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "Auth sets and clears a first-party cookie named chase_sets_account_selection that carries the selected-account token.",
     "the account you are using",
   ),
-  {
-    ...cookieBinding(
-      "cookie-registration-consent",
-      "chase_sets_registration_consent",
-      derivedEvidenceRefs("cookie-registration-consent"),
-      "The Corten marketplace keeps the registration terms and the person's agreement in chase_sets_registration_consent for up to 30 minutes while they finish signing up through Google, Facebook or an emailed link.",
-      "Work in progress",
-    ),
-    gaps: [
-      {
-        sectionId: cookiesSection,
-        openQuestion: "Not disclosed in the text (registration agreement):",
-        disclosedBy: ["terms you agreed to", "chase_sets_registration_consent"],
-      },
-    ],
-  },
+  cookieBinding(
+    "cookie-registration-consent",
+    "chase_sets_registration_consent",
+    derivedEvidenceRefs("cookie-registration-consent"),
+    "The Corten marketplace keeps the registration terms and the person's agreement in chase_sets_registration_consent for up to 30 minutes while they finish signing up through Google, Facebook or an emailed link.",
+    "The terms you agreed to, for up to 30 minutes while you finish signing up through Google, Facebook or an emailed link.",
+  ),
   cookieBinding(
     "cookie-guest-checkout",
     "chase_sets_guest_checkout",

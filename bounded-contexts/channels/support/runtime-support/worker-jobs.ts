@@ -179,6 +179,21 @@ export function createChannelsEbayListingPhotoRunners({
   });
 }
 
+/** Keeps cards off sale here whose eBay listing sold or ended, and puts them back once that is settled. */
+export function createChannelsEbayCardOriginRunners({
+  services,
+  controlPlane,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services" | "controlPlane">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled) return [];
+  const { ebayCardOrigins } = channels;
+  return [
+    createScheduledJobRunner("channels.ebay-card-origins", 30_000, controlPlane, () =>
+      ebayCardOrigins.processCardOrigins(),
+    ),
+  ];
+}
+
 /** Notices what sellers changed on eBay itself. Off, no listing is looked at. */
 export function createChannelsEbayListingComparisonRunners({
   services,

@@ -9,15 +9,15 @@ use crate::{
     postage, postage_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
-    Projection, Reaction, Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
+    Reaction, Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
     launch::{self, Checkout},
 };
 use chase_sets_event_store::{Pool, room};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
-use http::Method;
+use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -118,14 +118,9 @@ const fn relayed(path: &'static str) -> Relayed {
     }
 }
 
-/// A confirm that names an evidence window, which the TypeScript refuses.
-const fn windowed(header: &'static str) -> Relayed {
-    Relayed {
-        method: Method::POST,
-        path: CONFIRM,
-        asked: Some(Asked::Header(header)),
-    }
-}
+/// What a confirm names an evidence window by. Nothing opens those any more, and a checkout that names one must
+/// not become an ordinary sale.
+const WINDOW: [&str; 2] = ["x-evidence-window-id", "x-evidence-window-sub-invocation"];
 
 pub(crate) const fn optional(name: &'static str) -> Setting {
     Setting {
@@ -186,8 +181,6 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed("/api/marketplace/account/sales/channel-shipping-preferences"),
             relayed("/api/marketplace/account/sales/shipments"),
-            windowed("x-evidence-window-id"),
-            windowed("x-evidence-window-sub-invocation"),
         ],
         // In the order the TypeScript API reports them.
         projections: projections! {
@@ -351,6 +344,7 @@ impl Routes {
             PREVIEW | CONFIRM | CLEANUP => Some(Value::Null),
             _ => None,
         };
+        let names_window = WINDOW.iter().any(|name| call.headers.contains_key(*name));
         let body = async { changes::read(call.body, otherwise).await };
         let made = async {
             match rule.path {
@@ -374,7 +368,13 @@ impl Routes {
                 CONFIRM => {
                     let may = |permission| caller.permissions.contains(&permission);
                     let is_guest = !may("orders.manage") && may("guest-checkout.manage");
-                    checkout::confirm(&self.sources, &body.await?, is_guest, maker).await
+                    let body = body.await?;
+                    // What is no object is told first, and what is in one is not looked at.
+                    if names_window && body.is_object() {
+                        let code = "evidence-window-source-failed";
+                        return Ok(Answer::refused(StatusCode::CONFLICT, code, None));
+                    }
+                    checkout::confirm(&self.sources, &body, is_guest, maker).await
                 }
                 POLICY_PREVIEW => postage_changes::preview(&body.await?),
                 POLICIES => postage_changes::create(db, &body.await?, maker).await,
@@ -401,7 +401,7 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
-    use http::{HeaderMap, StatusCode};
+    use http::{HeaderMap, HeaderValue};
     use std::{collections::HashMap, time::Duration};
 
     /// What a route answers over a database that never does.
@@ -414,6 +414,16 @@ mod tests {
     }
 
     async fn asked_while(
+        closed: Option<&str>,
+        rule: &'static Rule,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
+        asked_with(HeaderMap::new(), closed, rule, query, body).await
+    }
+
+    async fn asked_with(
+        headers: HeaderMap,
         closed: Option<&str>,
         rule: &'static Rule,
         query: &str,
@@ -447,7 +457,7 @@ mod tests {
             caller: Some(caller),
             params: rule.params(&rule.path.replace("{id}", "ord_1")),
             query: Query::parse(Some(query)),
-            headers: HeaderMap::new(),
+            headers,
             body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -507,6 +517,52 @@ mod tests {
                 let told = &refused.body["error"];
                 assert_eq!(told["code"], "validation_failed", "{path} {body}");
                 assert_eq!(told["message"], checkout::NO_OBJECT, "{path} {body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_checkout_that_names_an_evidence_window_is_refused_without_the_database() {
+        let object = r#"{ "sourceType": "nothing known", "lines": 7 }"#;
+        let conflict = json!({ "error": { "code": "evidence-window-source-failed" } });
+        for (names, value) in [
+            (&WINDOW[..], "2a"),
+            (&WINDOW[..1], "2a"),
+            (&WINDOW[1..], "2a"),
+            (&WINDOW[..], ""),
+        ] {
+            let headers = names.iter();
+            let headers =
+                headers.map(|name| ((*name).parse().unwrap(), HeaderValue::from_static(value)));
+            let headers: HeaderMap = headers.collect();
+            for (path, body, is_conflict) in [
+                (CONFIRM, object, true),
+                (CONFIRM, "{}", true),
+                (CONFIRM, "[]", false),
+                (CONFIRM, "{", false),
+                (PREVIEW, object, false),
+            ] {
+                let mut rules = CONTEXT.mount.rules.iter();
+                let rule = rules.find(|rule| rule.path == path).unwrap();
+                let told = asked_with(headers.clone(), Some("false"), rule, "", body).await;
+                let told = told.unwrap();
+                let status = if is_conflict {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::BAD_REQUEST
+                };
+                assert_eq!(told.status, status, "{path} {names:?} {value:?} {body}");
+                assert_eq!(
+                    told.body == conflict,
+                    is_conflict,
+                    "{path} {names:?} {body}"
+                );
+                let told = asked_with(headers.clone(), None, rule, "", body).await;
+                assert_eq!(
+                    told.ok(),
+                    Checkout::Closed.refusal(),
+                    "{path} {names:?} {body}"
+                );
             }
         }
     }
