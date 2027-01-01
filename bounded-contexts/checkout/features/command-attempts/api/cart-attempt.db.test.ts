@@ -388,7 +388,7 @@ describeDb("checkout cart attempts against real PostgreSQL", () => {
       h.runtime.executeCartAttempt(
         {
           ownerKey: ACCOUNT,
-          attemptId: checkoutOrderCartCleanupAttemptId("chk_synthetic_cleanup", ACCOUNT, target),
+          attemptId: checkoutOrderCartCleanupAttemptId("chk_synthetic_cleanup", ACCOUNT, target, 0),
           kind: "cart.session-cleanup",
           target,
           requestHash: await computeCheckoutCommandAttemptRequestHash({ commands }),

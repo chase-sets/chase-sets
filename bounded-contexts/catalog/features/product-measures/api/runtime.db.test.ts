@@ -7,9 +7,12 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createPgPool, createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { syntheticPublication } from "@chase-sets/event-core-postgres/measure-publication-test-support";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import {
   productMeasurePublicationCompleted,
   productMeasurePublicationPartRecorded,
+  type ProductMeasureSnapshot,
 } from "@chase-sets/product-measures";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { module as catalogModule } from "../../../index";
@@ -43,7 +46,7 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
 
-  // 120 items span three pages. Item 60 has so many Products that its publication is stored in parts.
+  // 120 items span three pages. Item 60 has so many Products that an earlier release stored its publication in parts.
   async function setup(items = 120) {
     const eventStore = createPostgresEventStore({ pool });
     const services = createProductMeasureRuntime({
@@ -158,8 +161,7 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
 
     const published = await newestPublications();
     expect(published.size).toBe(120);
-    expect(published.get("cat_0060")).toMatchObject({ event_type: productMeasurePublicationCompleted });
-    expect(published.get("cat_0060")!.stream_version).toBeGreaterThan(2);
+    expect(published.get("cat_0060")).toMatchObject({ event_type: resolvedType, stream_version: 1, weight: "0.064" });
     expect(published.get("cat_0001")).toMatchObject({ event_type: resolvedType, stream_version: 1, weight: "0.064" });
     const events = await eventCount();
 
@@ -260,8 +262,7 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
       bp_large: { after_item_id: "cat_0060", completed: true },
     });
     const published = await newestPublications();
-    published.delete("cat_0060");
-    expect(published.size).toBe(119);
+    expect(published.size).toBe(120);
     for (const [item, publication] of published) expect(publication, item).toMatchObject({ stream_version: 1 });
   });
 
@@ -351,15 +352,12 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
   it("publishes again for every item a changed profile reaches", async () => {
     const { services, saveProfile } = await setup();
     await services.sweepProductMeasures(context);
-    const before = await newestPublications();
 
     await saveProfile(0.07);
     await services.sweepProductMeasures(context);
 
     const after = await newestPublications();
-    expect(after.get("cat_0060")!.stream_version).toBe(before.get("cat_0060")!.stream_version * 2);
-    after.delete("cat_0060");
-    expect(after.size).toBe(119);
+    expect(after.size).toBe(120);
     for (const [item, publication] of after)
       expect(publication, item).toMatchObject({ event_type: resolvedType, stream_version: 2, weight: "0.07" });
   });
@@ -462,7 +460,19 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
   it("repairs only the items whose newest event is not a complete publication", async () => {
     const { eventStore, services } = await setup();
     await services.sweepProductMeasures(context);
-    const large = (await newestPublications()).get("cat_0060")!.stream_version;
+    const large = await pool.query<{ products: ProductMeasureSnapshot[] }>(
+      "SELECT payload -> 'products' AS products FROM event_store_events WHERE stream_id = 'catalog.product-measures-cat_0060'",
+    );
+    const inParts = await syntheticPublication(large.rows[0]!.products, 2, "cat_0060");
+    await eventStore.appendToStream({
+      streamId: "catalog.product-measures-cat_0060",
+      expectedVersion: 1,
+      context,
+      events: [...inParts.parts, inParts.completion].map(({ type, data }) => ({
+        eventType: type,
+        payload: data as JsonObject,
+      })),
+    });
     await pool.query("DELETE FROM event_store_streams WHERE stream_id = 'catalog.product-measures-cat_0001'");
     await eventStore.appendToStream({
       streamId: "catalog.product-measures-cat_0002",
@@ -476,13 +486,13 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
       ],
     });
     await eventStore.appendToStream({
-      streamId: "catalog.product-measures-cat_0060",
-      expectedVersion: large,
+      streamId: "catalog.product-measures-cat_0003",
+      expectedVersion: 1,
       context,
       events: [
         {
           eventType: productMeasurePublicationCompleted,
-          payload: { catalogItemId: "cat_0060", partCount: 1e30, productCount: 1, productsDigest: "0".repeat(64) },
+          payload: { catalogItemId: "cat_0003", partCount: 1e30, productCount: 1, productsDigest: "0".repeat(64) },
         },
       ],
     });
@@ -495,11 +505,9 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
     const repaired = await newestPublications();
     expect(repaired.get("cat_0001")).toMatchObject({ event_type: resolvedType, stream_version: 1 });
     expect(repaired.get("cat_0002")).toMatchObject({ event_type: resolvedType, stream_version: 3 });
-    expect(repaired.get("cat_0060")).toMatchObject({
-      event_type: productMeasurePublicationCompleted,
-      stream_version: large * 2 + 1,
-    });
-    expect(await eventCount()).toBe(events + 2 + large);
+    expect(repaired.get("cat_0003")).toMatchObject({ event_type: resolvedType, stream_version: 3 });
+    expect(repaired.get("cat_0060")).toMatchObject({ event_type: productMeasurePublicationCompleted });
+    expect(await eventCount()).toBe(events + 3);
   });
 
   it("finishes on an empty Catalog and on one that ends exactly at a page", async () => {

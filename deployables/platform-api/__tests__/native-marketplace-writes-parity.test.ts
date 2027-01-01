@@ -70,6 +70,7 @@ describeParity(
     "more drafts than an address may send": async () => (await drafts()).draftsLimited,
     "everyone who would ask what a listing comes to": async () => (await previews()).previewCallers,
     "what a seller would be paid": async () => (await previews()).quotes,
+    "what the units of a listing would leave": async () => (await previews()).pricesOfListings,
     "sellers without terms": async () => (await previews()).withoutTerms,
     "sellers only Identity knows": async () => (await previews()).knownByIdentity,
     "what the standard terms leave": async () => (await previews()).standardTerms,
