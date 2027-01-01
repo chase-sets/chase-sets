@@ -460,6 +460,10 @@ rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with 
 changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
+`chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
+bootstrap Job runs it only where a setting asks for it, and no environment does. See
+[going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
+
 ## What every bootstrap makes sure of
 
 `chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and

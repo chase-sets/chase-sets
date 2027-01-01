@@ -22,7 +22,7 @@ import { createPlatformApiHost } from "./app";
 import { createPlatformBootstrapStoragePorts } from "./bootstrap-storage";
 import { loadBootstrapConfig, type PlatformApiBootstrapConfig } from "./config";
 import { closePlatformApiPools, createSeedCommandPools, selectSeedCommandDatabaseConfig } from "./database-pools";
-import { lookAtSchemaNatively, skipNativeSchemaLook } from "./native-schema-look";
+import { applySchemaNatively, lookAtSchemaNatively, skipNativeSchemaLook } from "./native-schema-look";
 import { ensurePreviewPostgresDatabases } from "./preview-postgres";
 import { apiContextRegistry } from "./context-registry";
 import { createFakeMoneyMovementGateway, createFakePaymentProcessorGateway } from "./test-support/provider-gateways";
@@ -54,6 +54,11 @@ export async function bootstrap(args: readonly string[] = []) {
   try {
     if (looksNatively) await lookAtSchemaNatively("before", selectSeedCommandDatabaseConfig(config));
     else skipNativeSchemaLook();
+    if (process.env.CHASE_SETS_NATIVE_SCHEMA_APPLY === "true") {
+      await runBootstrapPhase("native-schema-apply", () =>
+        applySchemaNatively(selectSeedCommandDatabaseConfig(config)),
+      );
+    }
     await runBootstrapPhase("platform-control-plane", () => bootstrapPlatformControlPlane(pools.control));
     const controlPlane = createPostgresPlatformControlPlane(pools.control);
     const projectionGroupLeasePort = createProjectionGroupLeasePort(controlPlane, "platform-api");
