@@ -32,7 +32,10 @@ pub fn schedule<'n>(names: &[&'n str], poll_ms: u64, turns: &str) -> Result<Vec<
     }
     let named = groups().filter(|line| names.iter().any(|name| is(line, name)));
     let start = json!({ "start": { "pollMs": poll_ms, "turns": turns } });
-    Ok(named.chain([&start]).map(Value::to_string).collect())
+    Ok(named
+        .map(Value::to_string)
+        .chain([start.to_string()])
+        .collect())
 }
 
 /// Whether a job acts only when it finds something wrong.
