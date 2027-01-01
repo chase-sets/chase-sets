@@ -124,9 +124,9 @@ describe.skipIf(!config)("all that a release does in the databases, without Type
       await Promise.all(
         contexts.map(async (name) => {
           const { rows } = await on(name).query<{ id: string }>(
-            "SELECT migration_id AS id FROM bounded_context_schema_migrations ORDER BY id",
+            "SELECT migration_id AS id FROM bounded_context_schema_migrations",
           );
-          return [name, rows.map(({ id }) => id)] as const;
+          return [name, rows.map(({ id }) => id).sort()] as const;
         }),
       ),
     );
