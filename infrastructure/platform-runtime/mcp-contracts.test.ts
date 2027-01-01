@@ -245,7 +245,6 @@ describe("MCP service catalog", () => {
       "payments.get-payment",
       "payments.get-refund-status",
       "payments.start-payment-method-setup",
-      "platform-operations.get-seller-insight-summary",
       "platform-operations.get-support-request",
       "platform-operations.list-support-requests",
       "pricing.explain-signals",
@@ -272,7 +271,6 @@ describe("MCP service catalog", () => {
       "chase-sets://marketplace/{accountId}/reviews/{reviewId}",
       "chase-sets://ordering/{accountId}/orders/{orderId}",
       "chase-sets://payments/{accountId}/payments/{paymentId}",
-      "chase-sets://platform-operations/{accountId}/insights/summary",
       "chase-sets://platform-operations/{accountId}/support-requests/{supportRequestId}",
       "chase-sets://pricing/catalog-items/{catalogItemId}/recommendations",
       "chase-sets://settlement/{accountId}/payouts/{payoutId}",
@@ -855,6 +853,13 @@ describe("MCP service catalog", () => {
           tool.permissionBoundary.requiredPermissions.length > 0,
       ),
     ).toBe(true);
+  });
+
+  it("sends an agent to the payouts when it cannot tell whether one was requested", () => {
+    expect(findMcpTool("settlement.request-payout")?.description).toContain(
+      "If the outcome is unknown, do not request another under a new key until the first outcome is confirmed.",
+    );
+    expect(findMcpTool("settlement.list-payouts")).toBeDefined();
   });
 
   it("takes the idempotency key in every tool that requires one", () => {

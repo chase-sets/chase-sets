@@ -9232,7 +9232,7 @@
     {
       "name": "settlement.request-payout",
       "title": "Request Payout",
-      "description": "Request an account payout from available balance.",
+      "description": "Request an account payout from available balance. If the outcome is unknown, do not request another under a new key until the first outcome is confirmed. Look at the account's payouts with settlement.list-payouts. That list can lag, so a payout that is missing from it may still exist.",
       "service_id": "settlement",
       "risk": "sensitive",
       "access_scope": "account",
@@ -9659,39 +9659,6 @@
       ]
     },
     {
-      "name": "platform-operations.get-seller-insight-summary",
-      "title": "Get Seller Insight Summary",
-      "description": "Read seller dashboard KPIs currently exposed by Platform Operations insights dashboards.",
-      "service_id": "platform-operations",
-      "risk": "read",
-      "access_scope": "account",
-      "required_permissions": [
-        "accounts.view"
-      ],
-      "required_scopes": [
-        "account:read"
-      ],
-      "input_schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "accountId"
-        ],
-        "properties": {
-          "accountId": {
-            "type": "string",
-            "description": "Authenticated account scope."
-          }
-        }
-      },
-      "confirmation_required": false,
-      "idempotency_key": "not-applicable",
-      "dry_run_supported": false,
-      "expected_usage": [
-        "Use for non-mutating seller performance analysis."
-      ]
-    },
-    {
       "name": "platform-operations.list-support-requests",
       "title": "List Support Requests",
       "description": "List buyer or seller support requests visible to the actor.",
@@ -10088,22 +10055,6 @@
       ],
       "expected_usage": [
         "Use for payout status and reconciliation decisions."
-      ]
-    },
-    {
-      "uri_template": "chase-sets://platform-operations/{accountId}/insights/summary",
-      "title": "Seller Insight Summary",
-      "description": "Sales performance, fulfillment latency, and conversion KPI summary.",
-      "service_id": "platform-operations",
-      "access_scope": "account",
-      "required_permissions": [
-        "accounts.view"
-      ],
-      "required_scopes": [
-        "account:read"
-      ],
-      "expected_usage": [
-        "Use for seller dashboard analysis."
       ]
     },
     {

@@ -77,7 +77,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
         productTruthRefs: [
           "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:48-59",
           "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:138-145",
-          "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
+          "bounded-contexts/checkout/features/sessions/domain/domain.ts:876-898",
           "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:70-94",
         ],
         openQuestions: [
@@ -92,7 +92,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "The buyer opt-in offer is unavailable for purchase-intent checkout, cannot change once orders are created or purchase intent is submitted, and requires a current fee quote fingerprint when selected.",
-            evidenceRef: "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
+            evidenceRef: "bounded-contexts/checkout/features/sessions/domain/domain.ts:876-898",
           },
           {
             assertion:

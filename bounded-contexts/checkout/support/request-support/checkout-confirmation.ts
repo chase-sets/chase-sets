@@ -24,6 +24,7 @@ import {
   checkoutHoldLines,
   type CheckoutFulfillmentPreview as RecordedFulfillmentPreview,
 } from "../../features/sessions/domain/fulfillment-preview";
+import type { OrderedCheckoutLine } from "../../features/sessions/domain/domain";
 import type { CheckoutSessionRow } from "../../features/sessions/read-model/queries";
 import { CheckoutDomainError } from "../runtime-support/common";
 import type { GuestContactAuthority } from "./guest-contact-authority";
@@ -192,20 +193,35 @@ function parseOrderIds(value: unknown) {
   return Array.isArray(value) ? value.map(String).filter(Boolean) : [];
 }
 
+/** What Ordering says its orders hold; undefined when it does not say, and then nothing counts as ordered. */
+function parseOrderedLines(value: unknown): readonly OrderedCheckoutLine[] | undefined {
+  const readable = (line: Partial<OrderedCheckoutLine> | null) =>
+    typeof line?.lineKey === "string" && Number.isInteger(line.quantity) && line.quantity! > 0;
+  return Array.isArray(value) && value.every(readable) ? value : undefined;
+}
+
+export type CheckoutOrders = Readonly<{
+  orderIds: readonly string[];
+  orderedLines: readonly OrderedCheckoutLine[] | undefined;
+  writeResult?: unknown;
+}>;
+
 const defaultPaymentStartReadinessRetry = {
   // Payment start waits on a chained handoff after Ordering order creation:
   // Inventory reserves stock, Ordering records pending-payment, then Payments
   // projects the updated order input. The default covers that multi-context
   // readiness path without changing Payments' strict payment-ready rule.
-  maxAttempts: 24,
+  // `paymentStartWaitLimitMs` ends the wait first.
+  maxAttempts: 61,
   delayMs: 500,
 } as const;
 
 /**
- * Payments holds a read for up to 2.5 seconds before it answers that its copy of the order is behind, so 24 of those
- * would keep a buyer waiting for over a minute. After this long, one more held read ends the wait.
+ * How long a buyer waits for the order to become payable. Each step of that handoff waits for its projection's turn,
+ * and just after a worker starts a turn takes longest. An answer also takes time, up to 2.5 seconds when Payments holds
+ * the read because its copy of the order is behind, so time ends the wait and not the number of tries.
  */
-const heldReadLimitMs = 15_000;
+const paymentStartWaitLimitMs = 30_000;
 
 const paymentOrderReadinessPendingCodes = new Set(["order_input_not_ready", "order_not_payment_ready"]);
 
@@ -232,13 +248,11 @@ function paymentReadWasHeld(error: unknown) {
 }
 
 function paymentOrderReadinessIsPending(error: unknown, elapsedMs: number) {
-  if (paymentReadWasHeld(error)) {
-    return elapsedMs < heldReadLimitMs;
-  }
-
   return (
-    responseLikeErrorStatus(error) === 400 &&
-    paymentOrderReadinessPendingCodes.has(readApiErrorCode(responseLikeErrorBody(error)) ?? "")
+    elapsedMs < paymentStartWaitLimitMs &&
+    (paymentReadWasHeld(error) ||
+      (responseLikeErrorStatus(error) === 400 &&
+        paymentOrderReadinessPendingCodes.has(readApiErrorCode(responseLikeErrorBody(error)) ?? "")))
   );
 }
 
@@ -292,7 +306,7 @@ export async function createCheckoutOrdersThroughOrdering(
     acknowledgedMaterialChanges?: boolean;
     checkoutReservations?: readonly CheckoutInventoryReservation[];
   }> = {},
-) {
+): Promise<CheckoutOrders> {
   if (!session.shipping_address) {
     throw new CheckoutDomainError("Shipping destination is required before checkout can create purchases.");
   }
@@ -325,19 +339,25 @@ export async function createCheckoutOrdersThroughOrdering(
 
   return {
     orderIds: parseOrderIds((result as { orderIds?: unknown }).orderIds),
-    readyLineKeys: preview.readyLineKeys,
+    orderedLines: parseOrderedLines(result.orderedLines),
     writeResult: result,
   };
 }
 
 /** The orders this checkout already became, though an earlier confirm never heard so. */
-export async function findCheckoutOrdersThroughOrdering(request: Request, session: CheckoutSessionRow) {
-  if (!checkoutSessionSourceCreatesOrders(session.source_type)) return [];
+export async function findCheckoutOrdersThroughOrdering(
+  request: Request,
+  session: CheckoutSessionRow,
+): Promise<CheckoutOrders> {
+  if (!checkoutSessionSourceCreatesOrders(session.source_type)) return { orderIds: [], orderedLines: undefined };
   const result = await createOrderingRequestApiClient(request).findCheckoutOrders({
     checkoutSessionId: session.session_id,
     sourceType: toOrderingSourceForCheckoutOrderCreation(session.source_type),
   });
-  return parseOrderIds(result.orderIds);
+  return {
+    orderIds: parseOrderIds(result.orderIds),
+    orderedLines: parseOrderedLines(result.orderedLines),
+  };
 }
 
 function checkoutStockUnconfirmed() {

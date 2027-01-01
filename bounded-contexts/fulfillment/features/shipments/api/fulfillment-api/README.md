@@ -195,7 +195,8 @@ stored it.
    every other key out. Its row says so in the database, whichever host or worker made it.
 4. EasyPost is asked once. An answer that is not known for certain, such as one that never came, leaves the
    operation `ambiguous`. No request asks again: the [reconciliation](../postage-operation-runner/README.md) looks
-   up what became of it.
+   up what became of it. When EasyPost turns a void down, its shipment is read once, which settles whether a refund
+   stands. That page also says what is stored when it stays unknown.
 5. Only a clear refusal before anything was sold ends the operation, and the seller may then buy with a new
    key. The shipment records why.
 6. What was bought is stored first, and then recorded on the shipment in one transaction with the end of the
@@ -531,8 +532,8 @@ two, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence `event_store
 ## Database access
 
 The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL_CHANNELS`,
-`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`,
-besides what every context needs. Its login needs `SELECT` in the databases of the others on:
+`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY`, `DATABASE_URL_ORDERING`, `DATABASE_URL_PAYMENTS` and
+`DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs `SELECT` in the databases of the others on:
 
 1. Ordering: `ordering_postage_policy_pages`.
 2. Identity: `event_store_events`.
@@ -547,6 +548,9 @@ besides what every context needs. Its login needs `SELECT` in the databases of t
 6. Settlement: `event_store_events` and `event_store_streams`, for what the seller's wallet has. To hold the price of a label, charge it or return it, it needs
    `INSERT` on both, `UPDATE` on the second, and `USAGE` on the sequence
    `event_store_events_global_position_seq`.
+7. Payments: `platform_policy_documents` and `payments_wallet_funding_creation_reservations`. With Identity's events
+   they say when money the seller added by card can be spent. What has to wait is not offered for a label, and none
+   of it is while either does not answer.
 
 In Fulfillment's it needs `SELECT` on:
 

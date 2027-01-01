@@ -26,6 +26,7 @@ use chase_sets_api_mounts::{
     Mount, Page, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, now, room::changes_only_databases};
+use chase_sets_payments_account_limits::Pools;
 use chase_sets_payments_api::reviewing::Reviewer;
 use chase_sets_policy_documents::{self as documents, reads};
 use chase_sets_projection_runner::js;
@@ -377,9 +378,14 @@ impl Routes {
             let feed = job_events::feed(&call, key, operations::watched(pool, of, id));
             return Ok(Answer::feed(feed.while_may(access)));
         }
+        // Who says when money added by card stops waiting.
+        let waits = Pools {
+            payments: &self.payments,
+            identity: &self.identity,
+        };
         Ok(Answer::ok(match rule.path {
-            STATUS => status::read(&mut pool.session().await?, account, may_request).await?,
-            WALLET => wallet::own(&mut pool.session().await?, account).await?,
+            STATUS => status::read(pool, waits, account, may_request).await?,
+            WALLET => wallet::own(pool, waits, account).await?,
             ENTRIES => {
                 let page = Page::held(query, 50.0, 250.0)?;
                 wallet::own_entries(&mut pool.session().await?, account, page).await?
@@ -538,13 +544,19 @@ impl Routes {
         let body = call.body.read().await?;
         let body = coerce::parse(&body)
             .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
-        let asked = request::Asked::read(&body, key.as_deref())?;
         let books = self.books(&context, &commits)?;
         let seller = Seller {
             account: &caller.account_id,
             books,
         };
-        Requester { seller, books }.request(&asked).await
+        let told = match request::Asked::read(&body, key.as_deref()) {
+            Ok(asked) => (Requester { seller, books }).request(&asked).await,
+            Err(why) => Err(why),
+        };
+        match told {
+            Err(Stop::Failed(why)) => Ok(request::unconfirmed(&why, key.as_deref())),
+            told => told,
+        }
     }
 
     /// Where Stripe's money is written down, in the name of `context`.

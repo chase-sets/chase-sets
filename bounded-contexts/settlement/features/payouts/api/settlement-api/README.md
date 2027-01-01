@@ -137,8 +137,9 @@ around it.
 ## Database access
 
 The host reads `DATABASE_URL_SETTLEMENT`, `DATABASE_URL_IDENTITY` and `DATABASE_URL_PAYMENTS`, besides what every
-context needs. In Payments its login needs `SELECT` on `payments_wallet_funding_pages` and
-`payments_wallet_funding_creation_reservations`. In Settlement it needs `SELECT` on:
+context needs. In Payments its login needs `SELECT` on `payments_wallet_funding_pages`,
+`payments_wallet_funding_creation_reservations` and `platform_policy_documents`. The last two also say when money
+added by card can be spent, for the wallet and the account status. In Settlement it needs `SELECT` on:
 
 1. `settlement_wallet_pages`, `settlement_ledger_entry_pages`, `settlement_wallet_adjustment_pages`,
    `settlement_wallet_spend_holds`, `settlement_support_holds`, `settlement_support_hold_releases` and
@@ -157,6 +158,7 @@ context needs. In Payments its login needs `SELECT` on `payments_wallet_funding_
 In `DATABASE_URL_IDENTITY` it needs `SELECT` on `identity_user_memberships`, `event_store_events`,
 `event_projection_group_generations`, `event_projection_blocked_streams`, `event_projection_recovery_markers`,
 `event_subscription_checkpoints` and `event_subscription_applications`, for the accounts an operator belongs to.
+`event_store_events` also says how old an account is, which decides how long its added money waits.
 With a key for Stripe it also needs `SELECT` on `identity_accounts` there, for the closed accounts of
 `/money-health`, and on `identity_users`, for where a seller is reached.
 
@@ -262,15 +264,24 @@ Of a payout:
    request changes that.
 3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken just before the
    payout is stored. Whoever sends it again is told of that payout as it is now, and nothing else happens; with
-   another amount it is 400. It is free again when it turns out before the payout is stored that it cannot be. When
-   storing it fails, the key is kept, because nobody knows whether it was: until the payout is there, the same key is
-   answered 400 after half a second. Without a key every request is a payout.
-4. The payout and the month that counts it are stored together, at the versions that were read, up to five times.
-   Which payout is the first of a month, and what it costs, is decided there.
-5. The wallet is charged with what is sent and then with the fee, each at the version that was read and each under a
-   name made of the payout's, so neither can be taken twice. The wallet's own events decide whether it has enough,
-   whatever its page says. When it cannot be charged, the payout fails and what was taken is given back, and Stripe
-   is not asked.
+   another amount it is 400. While its payout is not there the same key is answered 503
+   `payout_request_unconfirmed` after half a second, whatever the amount. Without a key every request is a payout.
+   1. A payout is stored only while its key names it, and the key is given back only while the payout is not stored.
+      Both lock the key's row first. So a key is free again once nothing can be stored for it: the payout is refused,
+      what decides it cannot be read, or it could not be stored.
+   2. When the key names another payout or is gone by then, nothing is stored, and the payout that the key stands for
+      is the answer, or 503. The same when a request that is refused cannot give its key back.
+   3. Before any request with a key is refused, its key is looked up once more: another request with that key may have
+      been paid meanwhile, and that payout is the answer then.
+4. The month that counts the payout, the payout, and what it takes from the wallet are stored together, at the
+   versions that were read, up to five times. Which payout is the first of a month, and what it costs, is decided
+   there. When the database does not say whether they were stored, the request looks for the payout for up to five
+   seconds. If it is there, the request goes on with it. If not, it takes the payout's stream without an event, which
+   waits for a write that is still under way; then nothing can store the payout any more, and the request is 400, or
+   tries again when it has no key. If neither can be told in time, it is 503 `payout_request_unconfirmed`.
+5. What is sent and the fee are two entries of the wallet, each under a name made of the payout's. They take only
+   what no active hold reserves, and the wallet's own events say how much that is, whatever its pages say. When it
+   is not enough for both, the request is 400, nothing is stored, and Stripe is not asked.
 6. Then the request takes the hold on the payout that the workers' check takes as well, for two minutes at a time.
    Before each request to Stripe it puts on record what it asks for, and renews the hold. Without the hold it asks
    for nothing, and tells of the payout as far as it knows it. The check settles it.
@@ -282,9 +293,12 @@ Of a payout:
    Stripe what became of it.
 9. A request goes on when its caller leaves. When the host stops halfway, whatever is on record by then is what the
    workers' check goes on from.
-10. A database that fails before the payout is stored, or while the hold is taken, is 500, where the TypeScript answers
-   400. The record of a request that failed says which kind of failure it was, and has Stripe's own words only when
-   those are its last. No answer and no log has them.
+10. Once the payout is stored it is answered 201, as far as it is known, whatever fails. The log then says that it was
+   left to reconciliation, which is the workers' check. Before that, a database that fails is 503
+   `payout_request_unconfirmed`, because nobody may take it for a refusal and ask under another key. So is a body
+   that is `null`, and so are rows that nobody can read, where the TypeScript answers 400. The record of a request
+   to Stripe that failed says which kind of failure it was, and has Stripe's own words only when those are its last.
+   No answer and no log has them.
 
 Of a seller's payout account:
 

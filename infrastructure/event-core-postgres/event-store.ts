@@ -100,11 +100,12 @@ export const EVENT_STORE_MAX_PAYLOAD_BYTES = 64 * 1024;
 /** The limit of the events in `LARGE_EVENT_TYPES`. */
 export const EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES = 1024 * 1024;
 /**
- * The events that follow a checkout and grow with its lines. They keep what the buyer agreed to, so
- * one of 250 different products does not fit the usual limit. This is the only list of them; the
- * native event store reads its copy against it.
+ * The events that follow a checkout and grow with its lines, which keep what the buyer agreed to, and
+ * the one that holds the measures of all Products of a Catalog Item. One of 250 products does not fit
+ * the usual limit. This is the only list of them; the native event store reads its copy against it.
  */
 const LARGE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "catalog.catalog-item.product-measures-resolved",
   "checkout.session.started",
   "checkout.session.fulfillment-preview-recorded",
   "checkout.session.reservations-recorded",

@@ -115,6 +115,15 @@ impl Session {
 
     /// These and a check of every other version, in the order their streams are locked in.
     pub fn fenced(&self, writes: Vec<Write>) -> Result<Vec<Write>, Refusal> {
+        self.fenced_beside(writes, None)
+    }
+
+    /// `fenced`, with a write to a stream that no version here is of.
+    fn fenced_beside(
+        &self,
+        writes: Vec<Write>,
+        beside: Option<Write>,
+    ) -> Result<Vec<Write>, Refusal> {
         let mut all: HashMap<&str, Write> = HashMap::new();
         for (stream, version) in &self.versions {
             is_material(stream)?;
@@ -131,7 +140,7 @@ impl Session {
             let (stream, _) = known.ok_or("promotion-target-unfenced-write")?;
             all.insert(stream, write);
         }
-        let mut all: Vec<Write> = all.into_values().collect();
+        let mut all: Vec<Write> = all.into_values().chain(beside).collect();
         all.sort_by(|left, right| left.stream.encode_utf16().cmp(right.stream.encode_utf16()));
         Ok(all)
     }
@@ -186,6 +195,19 @@ impl Session {
         }
         self.is_prepared = true;
         Ok((completed, writes))
+    }
+
+    /// `applyPlan`: all that a plan made of this evidence still writes, which is stored in one append
+    /// or not at all: its bindings, the Item's events, and those of the stream that keeps the plan.
+    /// Bindings stored on their own would name a history that someone else can still add to, and then
+    /// no later plan for the same keys is admitted.
+    pub fn apply(&mut self, plan: Plan<'_>, keeper: Option<Write>) -> Result<Vec<Write>, Refusal> {
+        let history = self.evidence.item_history(&self.target).to_vec();
+        let (completed, mut writes) = self.prepare(plan, &history)?;
+        let events = Item::read(&history)?.decide_all(&plan.commands[completed..])?;
+        let events = events.into_iter().flatten().collect();
+        writes.push(self.write(self.item_stream(), events)?);
+        self.fenced_beside(writes, keeper)
     }
 
     /// What one command of the plan writes to the Item as it is now.

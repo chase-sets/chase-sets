@@ -202,6 +202,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
  "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-event-store",
@@ -283,9 +284,11 @@ dependencies = [
 name = "chase-sets-auth-request-actor"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-api-mounts",
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
+ "getrandom 0.4.4",
  "http",
  "serde_json",
  "sha2 0.11.3",
@@ -631,6 +634,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
@@ -644,11 +648,13 @@ dependencies = [
  "chase-sets-owner-writes",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
+ "getrandom 0.4.4",
  "http",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1081,6 +1087,7 @@ dependencies = [
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
  "chase-sets-object-storage",
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "flate2",
  "futures-util",
@@ -1722,6 +1729,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-account-limits"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-payments-api"
 version = "0.1.0"
 dependencies = [
@@ -1729,6 +1745,7 @@ dependencies = [
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-account-limits",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-wallet-funding-outcome-runner",
@@ -2103,6 +2120,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-identity-api",
+ "chase-sets-payments-account-limits",
  "chase-sets-payments-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
@@ -2136,6 +2154,7 @@ dependencies = [
 name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",

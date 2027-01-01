@@ -4,9 +4,10 @@
 
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
-    list_confirm, list_confirmation, list_handoff, list_lines, list_review, offer_match, others,
-    payments, readiness, routes, sell_list, session_address, session_cancel, session_change,
-    session_preview, session_start, session_state, sessions, support,
+    list_checkout, list_claims, list_confirm, list_confirmation, list_handoff, list_lines,
+    list_review, offer_match, others, payments, readiness, routes, sell_list, session_address,
+    session_cancel, session_change, session_preview, session_start, session_state, sessions,
+    support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -55,6 +56,7 @@ const PREPARATIONS: &str = include_str!("../../../../sell-list/api/handoff-prepa
 const REVIEWED_LINES: &str = include_str!("../../../../sell-list/api/reviewed-lines.ts");
 const HANDOFF: &str = include_str!("../../../../sell-list/api/marketplace-handoff.ts");
 const HANDOFF_CONTRACTS: &str = include_str!("../../../../sell-list/api/handoff-contracts.ts");
+const SALE_CLAIMS: &str = include_str!("../../../../sell-list/api/sale-claims.ts");
 const SALE: &str = include_str!("../../../../sell-list/read-model/sale-estimate.ts");
 const LIST_READINESS: &str = include_str!("../../../../sell-list/domain/readiness.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
@@ -608,7 +610,7 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ATTEMPTS,
             "async function decideBatch(",
             "\n  function baseResult(",
-            0xba3b_ce24_9185_e5e3,
+            0xc142_1c8d_be14_2570,
         ),
         (
             CART_ATTEMPTS,
@@ -770,7 +772,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_READ,
             "export function stateToCheckoutSessionRow(",
             "\nexport function assertBuyerDeliveryAddressServiceable(",
-            0x685f_cc36_8ca0_de5e,
+            0x5fc7_fbc6_d4ce_59d6,
         ),
         (
             SESSION_READ,
@@ -842,7 +844,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_READ,
             "    getSession: async (sessionId, accountId) =>",
             "\n    getLastRecordedQuote:",
-            0x1f81_e3a3_f16c_1908,
+            0x62fa_51e2_3669_57c9,
         ),
         (
             SESSION_ENTRY,
@@ -866,7 +868,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_DOMAIN,
             "export function retainedOrderCartCleanup(",
             "\n}\n",
-            0xf723_4d0d_9eda_d221,
+            0x7d6a_4211_51da_c552,
         ),
         (
             SESSION_DOMAIN,
@@ -944,7 +946,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIST_ROUTES,
             "function writeError(",
             "\n}\n",
-            0xd3db_275d_d375_1891,
+            0x171f_48df_d6dc_e034,
         ),
         (
             LIST_ROUTES,
@@ -1226,7 +1228,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANCELLATION,
             "export async function cancelCheckout(",
             "",
-            0xccf8_faed_e977_b974,
+            0x64fb_52c3_8fdc_c5ae,
         ),
         (
             CONFIRMING,
@@ -1515,7 +1517,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIST_RUNTIME,
             "confirmSellListCheckout: async (params, context, marketplaceApi) => {",
             "\n    },\n",
-            0x612a_6f4d_c9f4_8360,
+            0xeac9_24bd_21ce_2a2c,
         ),
         (
             LIST_RUNTIME,
@@ -1539,8 +1541,9 @@ fn the_typescript_is_the_one_this_follows() {
             HANDOFF,
             "export function marketplaceSourceReceipts(",
             "",
-            0x61a7_a51d_1961_2b0a,
+            0x6ca9_49f7_25f6_c283,
         ),
+        (SALE_CLAIMS, "const CLAIMED = ", "", 0xa399_d01d_6efe_60bc),
         (
             HANDOFF_CONTRACTS,
             "export class SellListReviewPlanStaleError",
@@ -2206,6 +2209,16 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"checkout.support.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    let (_, unwritten) = HANDOFF
+        .split_once("const REFUSED_BEFORE_WRITING = new Set([")
+        .unwrap();
+    let (unwritten, _) = unwritten.split_once("]);").unwrap();
+    let told = list_handoff::BEFORE.iter().chain(&list_handoff::UNWRITTEN);
+    for word in told.clone() {
+        assert!(unwritten.contains(&format!("\n  \"{word}\",")), "{word}");
+    }
+    assert_eq!(unwritten.matches("\n  \"").count(), told.count());
+    assert!(unwritten.contains("...OFFER_ACCEPTANCE_STALE_CODES,"));
     let (_, statuses) = HANDOFF
         .split_once("function interruptedLineStatus(")
         .unwrap();
@@ -2240,6 +2253,13 @@ fn a_caller_reads_the_same_words() {
         (LIST_RUNTIME, list_confirm::NOWHERE),
         (LIST_RUNTIME, list_confirm::UNPAID),
         (LIST_ROUTES, list_confirm::INTERRUPTED),
+        (LIST_ROUTES, list_checkout::OPEN),
+        (SALE_CLAIMS, list_confirm::UNFINISHED),
+        (SALE_CLAIMS, list_claims::CLAIMED),
+        (SALE_CLAIMS, list_claims::RELEASED),
+        (SALE_CLAIMS, list_claims::INCOMPLETE),
+        (HANDOFF, list_handoff::ELSEWHERE),
+        (HANDOFF, list_handoff::UNCONFIRMED),
         (HANDOFF, list_handoff::STALE[0]),
         (HANDOFF, list_handoff::STALE[1]),
         (HANDOFF, list_handoff::STALE[2]),

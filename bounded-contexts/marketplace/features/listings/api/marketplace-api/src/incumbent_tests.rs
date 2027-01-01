@@ -120,6 +120,7 @@ const REPORTS: &str = include_str!("../../../../reports/api/runtime.ts");
 const REPORT: &str = include_str!("../../../../reports/domain/domain.ts");
 const REPORT_POLICY: &str =
     include_str!("../../../../reports/domain/listing-report-auto-unlist-policy.ts");
+const PACE_POLICY: &str = include_str!("../../../domain/bulk-price-update-policy.ts");
 const REPORT_FACT: &str = include_str!("../../../../reports/api/attempt-result.ts");
 const REPORTER: &str = include_str!("../../../../reports/api/reporter.ts");
 const REVIEW_WORDS: &str =
@@ -1971,6 +1972,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x0fec_adc9_d8d1_0e3e,
         ),
         (
+            PACE_POLICY,
+            "/** The launch values",
+            "",
+            0x86c9_15af_87aa_b333,
+        ),
+        (
+            METRICS_POLICY,
+            "export const MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE",
+            "",
+            0xefdb_1457_3285_5b84,
+        ),
+        (
             REPORT_FACT,
             "export const listingReportAttemptResultSchema",
             "",
@@ -2202,7 +2215,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/listings/preview\", ",
             "\n  });\n",
-            0xe4a9_9d1c_12d3_403f,
+            0x48a5_1803_38f3_81a4,
+        ),
+        (
+            ROUTES,
+            "function previewedListingId(",
+            "\n}\n",
+            0x3347_2744_2fb7_d7ec,
         ),
         (
             ROUTES,
@@ -2238,7 +2257,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    previewListingTerms: async (",
             "\n    createAnonymousListingDraftIntent,",
-            0xef90_f888_1e4b_6e63,
+            0xdbe7_e953_82c1_0acc,
+        ),
+        (
+            FEE_QUOTES,
+            "export function previewListingUnits(",
+            "\n}\n",
+            0xf8af_8fc4_89e1_3c54,
         ),
         (
             FEE_QUOTES,
