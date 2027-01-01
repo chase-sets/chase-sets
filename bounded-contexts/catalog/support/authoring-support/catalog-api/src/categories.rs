@@ -8,9 +8,14 @@ use crate::{
     table::Table,
     text, uses,
 };
+use chase_sets_api_mounts::{
+    Failed,
+    rows::{self, Bind},
+};
+use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 paths!("/api/catalog/categories");
 pub const PREVIEW: &str = "/api/catalog/categories/bulk-lifecycle/preview";
@@ -18,6 +23,8 @@ pub const CONFIRM: &str = "/api/catalog/categories/bulk-lifecycle/confirm";
 pub const NOT_FOUND: &str = "Category not found.";
 /// What a Category says about marketplaces, such as eBay's name for its game.
 const FACTS: &str = "marketplaceFacts";
+/// `getCategoryItemCounts`
+const ITEM_COUNTS: &str = "SELECT membership.category_id, COUNT(*)::integer AS item_count FROM catalog_items AS item CROSS JOIN LATERAL jsonb_array_elements_text(item.category_ids) AS membership(category_id) WHERE item.category_ids ?| $1::text[] AND membership.category_id = ANY($1::text[]) GROUP BY membership.category_id";
 /// In UTF-16 units.
 const GAME_NAME: usize = 80;
 
@@ -38,6 +45,38 @@ pub static TABLE: Table = Table {
         _ => {}
     },
 };
+
+/// `categorySnapshot`: Categories as agents are told of them, each with how many items are in it.
+pub async fn snapshots(db: &Pool, stored: &[Value]) -> Result<Vec<Value>, Failed> {
+    let ids = stored.iter().map(|row| row["category_id"].as_str());
+    let ids: Vec<&str> = ids.collect::<Option<_>>().ok_or_else(rows::unread)?;
+    let counts = match ids.is_empty() {
+        true => Vec::new(),
+        false => rows::all(db, ITEM_COUNTS, &[Bind::Texts(&ids)]).await?,
+    };
+    let counts: HashMap<&str, &Value> = counts
+        .iter()
+        .filter_map(|row| Some((row["category_id"].as_str()?, &row["item_count"])))
+        .collect();
+    let told = stored.iter().zip(ids).map(|(row, id)| {
+        json!({
+            "id": id,
+            "key": row["key"],
+            "name": row["name"],
+            "description": row["description"],
+            "status": row["status"],
+            "itemCount": counts.get(id).map_or_else(|| json!(0), |count| (*count).clone()),
+            "nameI18n": row["name_i18n"],
+            "descriptionI18n": row["description_i18n"],
+            "parentCategoryId": row["parent_category_id"],
+            "parentCategory": row["parent_category"],
+            "displayOrder": row["display_order"],
+            "marketplaceFacts": row["marketplace_facts"],
+            "updatedAt": row["updated_at"],
+        })
+    });
+    Ok(told.collect())
+}
 
 #[derive(Clone, Debug)]
 pub struct Category {

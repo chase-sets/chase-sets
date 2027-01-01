@@ -339,6 +339,7 @@ mod tests {
             kind: format!("{EVENT}{kind}"),
             payload,
             corrects: None,
+            at: None,
         }
     }
 
@@ -352,6 +353,7 @@ mod tests {
             kind: kind.into(),
             payload,
             corrects: None,
+            at: None,
         }
     }
 

@@ -1069,3 +1069,11 @@ components:
       WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3"
       WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2"
       WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true"
+  platform-bootstrap:
+    envOverrides:
+      CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+    job:
+      ttlSecondsAfterFinished: 3600
+      hook:
+        deletePolicy:
+          - "before-hook-creation"
