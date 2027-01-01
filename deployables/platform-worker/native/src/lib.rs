@@ -38,6 +38,8 @@ pub mod dispatchers;
 
 /// Inventory's import lane, with Marketplace's side of it.
 #[cfg(feature = "discovery-projections")]
+#[path = "projections/catalog_imports.rs"]
+pub mod catalog_imports;
 #[path = "projections/import_batches.rs"]
 pub mod import_batches;
 

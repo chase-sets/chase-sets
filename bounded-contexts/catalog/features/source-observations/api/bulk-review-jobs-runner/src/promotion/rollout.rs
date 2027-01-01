@@ -106,7 +106,8 @@ const PROMOTIONS: [&str; 2] = [
     "CATALOG_INTEGRATION_PROMOTION_DISABLED",
     "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
 ];
-const REAPPLIES: [&str; 2] = [
+/// Every setting that may stop a reapply alone.
+pub const REAPPLIES: [&str; 2] = [
     "CATALOG_INTEGRATION_REAPPLY_DISABLED",
     "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
 ];

@@ -9,6 +9,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -592,6 +601,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-integration-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-provider-scope-refresh-runner",
+ "chase-sets-catalog-source-observation-runner",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-catalog-item-runner"
 version = "0.1.0"
 dependencies = [
@@ -726,6 +753,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-scope-sync-batch-runner"
+version = "0.1.0"
+dependencies = [
+ "catalog-scope-sync-count-quote",
+ "catalog-source-observation-run-status",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "regex",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-catalog-set-keys"
 version = "0.1.0"
 dependencies = [
@@ -746,6 +789,16 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-sync-scope-planner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3280,6 +3333,7 @@ dependencies = [
  "chase-sets-catalog-dimension-runner",
  "chase-sets-catalog-display-template-runner",
  "chase-sets-catalog-field-runner",
+ "chase-sets-catalog-integration-jobs-runner",
  "chase-sets-catalog-item-runner",
  "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-measures-runner",
@@ -3289,6 +3343,7 @@ dependencies = [
  "chase-sets-catalog-recompute-jobs-runner",
  "chase-sets-catalog-reference-data-runner",
  "chase-sets-catalog-scope-registry-runner",
+ "chase-sets-catalog-scope-sync-batch-runner",
  "chase-sets-catalog-source-observation-runner",
  "chase-sets-channel-account-closure-runner",
  "chase-sets-channel-fulfillment-item-facts-runner",
@@ -5540,6 +5595,35 @@ checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags",
 ]
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-automata"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqwest"
