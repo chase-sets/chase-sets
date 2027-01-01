@@ -27,6 +27,7 @@ use chase_sets_api_mounts::{
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_object_storage::Bucket;
+use chase_sets_support_evidence_pictures::{BUCKET_SETTINGS, PICTURE_SETTINGS, bucket};
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -322,22 +323,23 @@ const LIVE_LABELS: Setting = optional("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED");
 
 /// The account at the carrier, where a facility's pictures are, and what draws them.
 const SETTINGS: [Setting; 14] = {
-    let [kind, bucket, region, endpoint, key, secret, style] = evidence::SETTINGS;
+    let [kind, bucket, region, endpoint, key, secret, style] = BUCKET_SETTINGS;
+    let [maker, library] = PICTURE_SETTINGS;
     [
         EASYPOST_KEY,
         EASYPOST_MODE,
         EASYPOST_BASE,
         EASYPOST_SECRET,
         LIVE_LABELS,
-        kind,
-        bucket,
-        region,
-        endpoint,
-        key,
-        secret,
-        style,
-        optional(evidence_upload::MAKER),
-        optional(evidence_upload::LIBRARY),
+        optional(kind),
+        optional(bucket),
+        optional(region),
+        optional(endpoint),
+        optional(key),
+        optional(secret),
+        optional(style),
+        optional(maker),
+        optional(library),
     ]
 };
 
@@ -394,7 +396,7 @@ impl Routes {
                 inventory: hosted.database(INVENTORY),
                 ordering: hosted.database(ORDERING),
             },
-            pictures: evidence::bucket(hosted),
+            pictures: bucket(|name| hosted.setting(name)),
             keeping: Keeping::new(hosted),
         }
     }
@@ -871,14 +873,14 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         // A bucket nothing is asked of.
-        let settings = evidence::SETTINGS.map(|setting| {
-            let value = match setting.name.rsplit('_').next() {
+        let settings = BUCKET_SETTINGS.map(|name| {
+            let value = match name.rsplit('_').next() {
                 Some("KIND") => "s3",
                 Some("ENDPOINT") => "http://127.0.0.1:9",
                 Some("STYLE") => "true",
                 _ => "any",
             };
-            (setting.name, value.to_owned())
+            (name, value.to_owned())
         });
         let hosted = Hosted::new(
             CONTEXT

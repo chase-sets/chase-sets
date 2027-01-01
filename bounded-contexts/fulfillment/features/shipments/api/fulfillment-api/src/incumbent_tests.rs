@@ -3293,9 +3293,9 @@ fn what_a_facility_finds_is_named_the_same() {
 #[test]
 fn a_bucket_is_named_as_the_typescript_names_it() {
     let names = part(CONFIG, "function loadListingPhotoStorageConfig(", "\n}\n");
-    for setting in evidence::SETTINGS {
-        let named = format!("EnvName: \"{}\",", setting.name);
-        assert_eq!(names.matches(&named).count(), 1, "{}", setting.name);
+    for setting in chase_sets_support_evidence_pictures::BUCKET_SETTINGS {
+        let named = format!("EnvName: \"{setting}\",");
+        assert_eq!(names.matches(&named).count(), 1, "{setting}");
     }
     let made = part(
         HOST_START,

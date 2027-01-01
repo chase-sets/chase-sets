@@ -13,6 +13,8 @@ it for support requests and Fulfillment for the parcels a facility takes in.
    copies of those in `../__fixtures__/evidence`, and a test holds them to these.
 4. At most eleven pictures of a process are being drawn or waiting for it. Another is refused as `busy`.
 
+`bucket` and `pictures` make what a host needs of its settings, whose names are in `place.rs`.
+
 What is drawn is the same as in the TypeScript API, byte for byte, because a digest of it is in its name and in what is
 stored of it. `encoder()` says so in what is stored.
 

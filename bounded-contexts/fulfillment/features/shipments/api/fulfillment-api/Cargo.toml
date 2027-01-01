@@ -15,7 +15,6 @@ chase-sets-fulfillment-order-source-runner = { path = "../../integrations/source
 chase-sets-fulfillment-postage-operation-runner = { path = "../postage-operation-runner", features = ["easypost"] }
 chase-sets-fulfillment-return-label-runner = { path = "../../../return-shipments/api/return-label-runner" }
 chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native" }
-chase-sets-picture-maker = { path = "../../../../../../infrastructure/platform-runtime/native-picture-maker" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-support-evidence-pictures = { path = "../../../../../platform-operations/features/support-requests/api/native-evidence-pictures" }
 # A label's image as a PDF shows it, and what a PDF holds compressed.

@@ -186,7 +186,6 @@ dependencies = [
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
  "chase-sets-object-storage",
- "chase-sets-picture-maker",
  "chase-sets-projection-runner",
  "chase-sets-support-evidence-pictures",
  "flate2",
@@ -333,6 +332,7 @@ dependencies = [
 name = "chase-sets-support-evidence-pictures"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-object-storage",
  "chase-sets-picture-maker",
  "serde_json",
  "sha2",
@@ -1494,6 +1494,8 @@ dependencies = [
  "errno",
  "libc",
 ]
+
+[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"

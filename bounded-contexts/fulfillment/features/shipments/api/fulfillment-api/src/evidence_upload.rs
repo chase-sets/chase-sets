@@ -10,19 +10,15 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{create_id, now, room::makes};
 use chase_sets_object_storage::{Bucket, Private};
-use chase_sets_picture_maker::Maker;
 use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
 };
-use chase_sets_support_evidence_pictures::{Drawn, Kind, MOST, Pictures, Refusal};
+use chase_sets_support_evidence_pictures::{
+    Drawn, Kind, MOST, Pictures, Refusal, bucket, pictures,
+};
 use http::StatusCode;
 use serde_json::json;
-use std::path::PathBuf;
-
-/// The program that draws a picture, and the libvips it does so with, as for the photos of a listing.
-pub const MAKER: &str = "NATIVE_LISTING_PICTURE_MAKER";
-pub const LIBRARY: &str = "NATIVE_LISTING_PICTURE_LIBRARY";
 
 /// The most bytes of a form beside its picture.
 const LARGEST_WORDS: usize = 1024 * 1024;
@@ -80,11 +76,9 @@ pub struct Keeping {
 impl Keeping {
     /// None without a bucket the TypeScript API keeps pictures in too, or without the program.
     pub fn new(hosted: &Hosted) -> Option<Self> {
-        let path = |name| hosted.setting(name).map(PathBuf::from);
-        let maker = Maker::new(path(MAKER)?, path(LIBRARY)?)?;
         Some(Self {
-            pictures: Pictures::new(maker),
-            bucket: evidence::bucket(hosted)?.patient(),
+            pictures: pictures(|name| hosted.setting(name))?,
+            bucket: bucket(|name| hosted.setting(name))?.patient(),
         })
     }
 }
@@ -175,6 +169,7 @@ pub async fn keep(keeping: Option<&Keeping>, call: Call) -> Result<Answer, Faile
         Err(Refusal::Unavailable) => return Ok(Answer::relayed()),
         Err(refusal) => return Ok(refused(told(refusal))),
     };
+    // All the room this takes was given by now, so a picture that is kept is always answered for here.
     let attachment = kept(&keeping.bucket, facility, &uploaded, &drawn).await?;
     let mut answer = Answer::ok(json!({ "attachment": attachment }));
     answer.status = StatusCode::CREATED;
@@ -217,6 +212,7 @@ fn until(uploaded: &str) -> Result<String, Failed> {
     };
     until.ok_or_else(|| Failed("the time of a picture could not be read".into()))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
