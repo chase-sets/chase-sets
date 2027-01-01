@@ -1,20 +1,29 @@
 //! What the platform API says of itself: `infrastructure/platform-runtime/health.ts` under `/api/health`.
 //!
 //! The answers are about the process that gives them. As long as the TypeScript API is behind the native
-//! host, callers mean that one, so this mount is for a host that has nobody behind it.
+//! host, callers mean that one, so this mount is for a host that has nobody behind it. Such a host answers
+//! Kubernetes' probes with them too.
 
 use crate::{groups::Groups, routes::READS, status};
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Hosted, Mount, Refusals, Rule, Waits,
+    Access, Answer, Answering, Answers, Body, Call, Commits, Context, Hosted, Mount, Params, Query,
+    Refusals, Rule, Waits,
 };
 use chase_sets_event_store::Pool;
-use http::{Method, StatusCode};
+use http::{HeaderMap, Method, StatusCode};
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
-use tokio::{sync::watch, time::Instant};
+use tokio::{
+    sync::watch,
+    task::JoinSet,
+    time::{Instant, timeout},
+};
 
 /// The mount. Its database is the control database.
 pub const NAME: &str = "platform-health";
@@ -23,8 +32,22 @@ const HEALTH: &str = "/api/health";
 const LIVE: &str = "/api/health/live";
 const READY: &str = "/api/health/ready";
 
-/// The one thing this process needs to be ready.
+/// What this process needs to be ready.
 pub(crate) const CHECK: &str = "control.database";
+/// And what it needs once: an address that is wrong must not pass a release. One of them that is lost later
+/// fails its own routes, and the others go on.
+const REACHED: &str = "context.databases";
+pub(crate) const DRAINING: &str = "process.draining";
+/// How long one look at one of them may take.
+const LONGEST: Duration = Duration::from_secs(5);
+
+/// Whether this process has been told to stop.
+static IS_STOPPING: AtomicBool = AtomicBool::new(false);
+
+/// From now on this process says that it is not ready. It lives until it has ended.
+pub fn stop() {
+    IS_STOPPING.store(true, Relaxed);
+}
 
 /// How long one look at the database serves whoever asks next.
 pub(crate) const READY_KEPT: Duration = Duration::from_secs(1);
@@ -34,6 +57,8 @@ pub(crate) const REPLAY_KEPT: Duration = Duration::from_secs(10);
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 
 pub(crate) const CHECK_FAILED: &str = "This check failed. The server log has the cause.";
+pub(crate) const IS_DRAINING: &str = "Process is draining for shutdown.";
+const NOT_REACHED: &str = "Not every database has been reached yet. The server log has the cause.";
 pub(crate) const REPLAY_FAILED: &str =
     "The projection status could not be read. The server log has the cause.";
 pub(crate) const REPLAY_PENDING: &str = "The projection status is still being read.";
@@ -51,6 +76,8 @@ const fn open(path: &'static str) -> Rule {
     }
 }
 
+static IS_READY: Rule = open(READY);
+
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -65,11 +92,21 @@ pub static CONTEXT: Context = Context {
 
 struct Health {
     control: Pool,
+    /// The databases that have not been reached yet, by their contexts.
+    unreached: Arc<Mutex<Vec<(&'static str, Pool)>>>,
     groups: Arc<Groups>,
-    /// Whether the control database answers.
-    ready: Arc<Shared<bool>>,
+    ready: Arc<Shared<Looked>>,
     /// The whole answer of [`HEALTH`].
     replay: Arc<Shared<Value>>,
+}
+
+/// What one look found.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Looked {
+    /// Whether the control database answers.
+    has_control: bool,
+    /// Whether every other one has answered once.
+    has_all: bool,
 }
 
 /// A reading that all share who ask while it is under way, or until it is too old. It goes on when
@@ -132,22 +169,37 @@ impl Health {
     fn new(hosted: &Hosted) -> Self {
         Self {
             control: hosted.database(NAME),
+            unreached: Arc::new(Mutex::new(
+                READS
+                    .iter()
+                    .map(|name| (*name, hosted.database(name)))
+                    .collect(),
+            )),
             groups: Arc::new(Groups::new(hosted, READS)),
             ready: Shared::new(READY_KEPT),
             replay: Shared::new(REPLAY_KEPT),
         }
     }
 
-    async fn is_ready(&self) -> bool {
-        let control = self.control.clone();
+    async fn looked(&self) -> Looked {
+        let (control, unreached) = (self.control.clone(), Arc::clone(&self.unreached));
         let look = async move {
-            let looked = match control.session().await {
-                Ok(mut db) => db.query("SELECT 1", &[]).await.map(drop),
-                Err(why) => Err(why),
-            };
-            looked.map_err(|why| log(CHECK, &why)).is_ok()
+            // No other look is under way, so what is taken here is missed by nobody.
+            let left = std::mem::take(&mut *locked(&unreached));
+            let mut looks = JoinSet::new();
+            for (name, db) in left {
+                looks.spawn(async move { (!answers(name, &db).await).then_some((name, db)) });
+            }
+            let has_control = answers(CHECK, &control).await;
+            let left: Vec<_> = looks.join_all().await.into_iter().flatten().collect();
+            let has_all = left.is_empty();
+            *locked(&unreached) = left;
+            Looked {
+                has_control,
+                has_all,
+            }
         };
-        self.ready.told(look).await.unwrap_or(false)
+        self.ready.told(look).await.unwrap_or_default()
     }
 
     async fn status(&self) -> Value {
@@ -173,7 +225,7 @@ impl Health {
 
     async fn handle(&self, rule: &Rule) -> Answer {
         match rule.path {
-            READY => ready(self.is_ready().await),
+            READY => ready(IS_STOPPING.load(Relaxed), self.looked().await),
             HEALTH => Answer::ok(self.status().await),
             _ => Answer::ok(json!({ "status": "ok" })),
         }
@@ -197,16 +249,59 @@ fn unread(message: &str) -> Value {
     })
 }
 
-fn ready(is_ready: bool) -> Answer {
-    if is_ready {
-        let check = json!({ "name": CHECK, "status": "ok" });
-        return Answer::ok(json!({ "status": "ok", "checks": [check] }));
+/// Whether a database answers now.
+async fn answers(name: &str, db: &Pool) -> bool {
+    let look = timeout(LONGEST, async {
+        db.session().await?.query("SELECT 1", &[]).await.map(drop)
+    });
+    match look.await {
+        Ok(Ok(())) => return true,
+        Ok(Err(why)) => log(name, &why),
+        Err(_) => log(name, &"it took too long"),
     }
-    let check = json!({ "name": CHECK, "status": "degraded", "message": CHECK_FAILED });
+    false
+}
+
+fn locked<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What else than the control database there is to say is only told when it is so, as in the TypeScript API.
+fn ready(is_stopping: bool, looked: Looked) -> Answer {
+    let failed =
+        |name: &str, why: &str| json!({ "name": name, "status": "degraded", "message": why });
+    let checks = [
+        is_stopping.then(|| failed(DRAINING, IS_DRAINING)),
+        Some(if looked.has_control {
+            json!({ "name": CHECK, "status": "ok" })
+        } else {
+            failed(CHECK, CHECK_FAILED)
+        }),
+        (!looked.has_all).then(|| failed(REACHED, NOT_REACHED)),
+    ];
+    let checks: Vec<Value> = checks.into_iter().flatten().collect();
+    if !is_stopping && looked.has_control && looked.has_all {
+        return Answer::ok(json!({ "status": "ok", "checks": checks }));
+    }
     Answer::new(
         StatusCode::SERVICE_UNAVAILABLE,
-        json!({ "status": "degraded", "checks": [check] }),
+        json!({ "status": "degraded", "checks": checks }),
     )
+}
+
+/// The same for who wants no more than a yes or no. `health` are the answers of [`CONTEXT`].
+pub async fn is_ready(health: Arc<dyn Answers>) -> bool {
+    let call = Call {
+        caller: None,
+        params: Params::default(),
+        query: Query::parse(None),
+        headers: HeaderMap::new(),
+        body: Body::empty(),
+        trace: None,
+        commits: Commits::default(),
+    };
+    let answer = health.answer(&IS_READY, call).await;
+    answer.is_ok_and(|answer| answer.status == StatusCode::OK)
 }
 
 impl Answers for Health {
@@ -255,6 +350,49 @@ mod tests {
             assert_eq!(answer.body["status"], says, "{path}");
             assert!(!answer.body.to_string().contains("nowhere"), "{path}");
         }
+    }
+
+    #[test]
+    fn it_is_ready_once_all_were_reached_until_it_is_told_to_stop() {
+        let looked = |has_control, has_all| Looked {
+            has_control,
+            has_all,
+        };
+        for (is_stopping, looked, told) in [
+            (false, looked(true, true), vec![(CHECK, "ok")]),
+            (false, looked(false, true), vec![(CHECK, "degraded")]),
+            (
+                false,
+                looked(true, false),
+                vec![(CHECK, "ok"), (REACHED, "degraded")],
+            ),
+            (
+                true,
+                looked(true, true),
+                vec![(DRAINING, "degraded"), (CHECK, "ok")],
+            ),
+        ] {
+            let answer = ready(is_stopping, looked);
+            let is_ok = told.iter().all(|(_, status)| *status == "ok");
+            assert_eq!(answer.status.as_u16(), if is_ok { 200 } else { 503 });
+            let checks = answer.body["checks"].as_array().unwrap();
+            let said: Vec<_> = checks
+                .iter()
+                .map(|check| {
+                    let text = |name: &str| check[name].as_str().unwrap();
+                    (text("name"), text("status"))
+                })
+                .collect();
+            assert_eq!(said, told);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_database_that_was_not_reached_is_asked_again() {
+        let health = Arc::new(health());
+        assert_eq!(health.looked().await, Looked::default());
+        assert_eq!(locked(&health.unreached).len(), READS.len());
+        assert!(!is_ready(health).await);
     }
 
     #[tokio::test(start_paused = true)]

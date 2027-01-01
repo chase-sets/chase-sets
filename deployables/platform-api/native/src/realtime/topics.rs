@@ -9,24 +9,43 @@ use std::collections::BTreeSet;
 const MOST: usize = 16;
 const LONGEST: usize = 160;
 
-type IsOf = fn(&str) -> bool;
-
-/// The contexts that keep patches, in their order, and what the topics of each look like.
-const STORES: [(&str, IsOf); 5] = [
-    ("catalog", |topic| topic.starts_with("catalog:admin:")),
-    ("discovery", |topic| {
-        let kinds = ["item:", "listing:", "public-account:"];
-        topic == MARKET || kinds.iter().any(|kind| topic.starts_with(kind))
-    }),
-    ("marketplace", |topic| topic.starts_with("account:")),
-    ("platform-operations", |topic| topic == ATTENTION),
-    ("pricing", |topic| topic.starts_with("item:")),
-];
-
-/// The names of the contexts that keep patches.
-pub fn stores() -> [&'static str; 5] {
-    STORES.map(|(name, _)| name)
+/// A context that keeps patches, and what its topics are: these, and those that begin with one of these.
+pub struct Keeper {
+    pub name: &'static str,
+    pub exact: &'static [&'static str],
+    pub prefixes: &'static [&'static str],
 }
+
+impl Keeper {
+    const fn of(
+        name: &'static str,
+        exact: &'static [&'static str],
+        prefixes: &'static [&'static str],
+    ) -> Self {
+        Self {
+            name,
+            exact,
+            prefixes,
+        }
+    }
+
+    fn has(&self, topic: &str) -> bool {
+        self.exact.contains(&topic) || self.prefixes.iter().any(|kind| topic.starts_with(kind))
+    }
+}
+
+/// The contexts that keep patches, in their order.
+pub static KEEPERS: [Keeper; 5] = [
+    Keeper::of("catalog", &[], &["catalog:admin:"]),
+    Keeper::of(
+        "discovery",
+        &[MARKET],
+        &["item:", "listing:", "public-account:"],
+    ),
+    Keeper::of("marketplace", &[], &["account:"]),
+    Keeper::of("platform-operations", &[ATTENTION], &[]),
+    Keeper::of("pricing", &[], &["item:"]),
+];
 
 const MARKET: &str = "public:market";
 /// `OPERATIONS_ATTENTION_REALTIME_TOPIC`
@@ -126,11 +145,12 @@ pub fn asked(query: &Query, of_account: bool, caller: Option<&Caller>) -> Option
     {
         return None;
     }
-    let tells = |(name, has): &(&'static str, fn(&str) -> bool)| {
-        names.iter().any(|topic| has(topic)).then_some(*name)
+    let tells = |keeper: &Keeper| {
+        let is_one = names.iter().any(|topic| keeper.has(topic));
+        is_one.then_some(keeper.name)
     };
     Some(Topics {
-        stores: STORES.iter().filter_map(tells).collect(),
+        stores: KEEPERS.iter().filter_map(tells).collect(),
         names: names.into_iter().map(str::to_owned).collect(),
         readers: if needed.is_empty() {
             Readers::Anyone

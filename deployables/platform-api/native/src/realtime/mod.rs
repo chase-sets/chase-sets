@@ -17,13 +17,17 @@ use chase_sets_api_mounts::{
     Rule, Setting, Waits,
 };
 use corten::http::{Method, StatusCode};
+use serde_json::json;
 use std::{sync::Arc, time::Duration};
 use stores::{BATCH, Listening, Store};
 use tokio::time::Instant;
+use topics::{KEEPERS, Keeper};
 
 pub const NAME: &str = "realtime";
 pub const ACCOUNT: &str = "/api/realtime/account/events";
 pub const PUBLIC: &str = "/api/realtime/public/events";
+/// For whoever runs the platform, from inside the cluster: the ingress lets nobody through to it.
+pub const STATUS: &str = "/internal/realtime/status";
 const TRUSTED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
 const fn rule(path: &'static str) -> Rule {
@@ -43,7 +47,14 @@ const fn rule(path: &'static str) -> Rule {
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
-        rules: &[rule(ACCOUNT), rule(PUBLIC)],
+        rules: &[
+            rule(ACCOUNT),
+            rule(PUBLIC),
+            Rule {
+                access: Access::Open,
+                ..rule(STATUS)
+            },
+        ],
         relayed: &[],
         projections: &[],
     },
@@ -65,18 +76,21 @@ const FULL: u8 = 3;
 const MOST: usize = 384 * 1024;
 
 struct Realtime {
-    stores: Vec<Arc<Store>>,
+    stores: Vec<(&'static Keeper, Arc<Store>)>,
+    /// Every open stream holds one more.
+    open: Arc<()>,
     is_trusted: bool,
 }
 
 impl Realtime {
     fn new(hosted: &Hosted) -> Self {
-        let store = |name: &&'static str| {
-            let db = hosted.known_database(name)?;
-            Some(Arc::new(Store::new(name, db)))
+        let store = |keeper: &'static Keeper| {
+            let db = hosted.known_database(keeper.name)?;
+            Some((keeper, Arc::new(Store::new(keeper.name, db))))
         };
         Self {
-            stores: topics::stores().iter().filter_map(store).collect(),
+            stores: KEEPERS.iter().filter_map(store).collect(),
+            open: Arc::default(),
             is_trusted: hosted
                 .setting(TRUSTED)
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
@@ -92,7 +106,10 @@ impl Realtime {
                 "Forbidden.",
             ));
         };
-        let store = |name: &&str| self.stores.iter().find(|store| store.name == *name);
+        let store = |name: &&str| {
+            let found = self.stores.iter().find(|(keeper, _)| keeper.name == *name);
+            found.map(|(_, store)| store)
+        };
         let stores: Option<Vec<&Arc<Store>>> = asked.stores.iter().map(store).collect();
         let Some(stores) = stores else {
             return Ok(Answer::relayed());
@@ -142,6 +159,7 @@ impl Realtime {
             places,
             full: 0,
             alive: None,
+            _open: Arc::clone(&self.open),
         };
         let feed = Feed::new(key, refusals, from, Reading::step);
         Ok(Answer::feed(
@@ -150,9 +168,41 @@ impl Realtime {
     }
 }
 
+impl Realtime {
+    /// How many streams this process holds, and how far each context has told: `createRealtimeStatusSnapshot`.
+    async fn status(&self) -> Answer {
+        let mut stores = Vec::new();
+        for (keeper, store) in &self.stores {
+            // Why it is not known is in the log.
+            let head = store.head().await.ok().map(|head| head.to_string());
+            stores.push(json!({
+                "contextName": keeper.name,
+                "exactTopics": keeper.exact,
+                "topicPrefixes": keeper.prefixes,
+                "head": head,
+            }));
+        }
+        Answer::ok(json!({
+            "activeConnectionCount": Arc::strong_count(&self.open) - 1,
+            "stores": stores,
+        }))
+    }
+}
+
 impl Answers for Realtime {
+    /// The host has an address of its own for what may take longer, and none for a path like that of
+    /// [`STATUS`].
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path == STATUS
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.open(rule, call).await })
+        Box::pin(async move {
+            match rule.path {
+                STATUS => Ok(self.status().await),
+                _ => self.open(rule, call).await,
+            }
+        })
     }
 }
 
@@ -209,6 +259,8 @@ struct Reading {
     full: u8,
     /// When its page was last told that the stream is alive. None before the first time.
     alive: Option<Instant>,
+    /// One of [`Realtime::open`], until the stream is over.
+    _open: Arc<()>,
 }
 
 /// What one read of all its stores found.

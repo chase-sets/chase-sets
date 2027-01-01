@@ -265,7 +265,9 @@ stream holds two. When told to stop it closes its port, and requests already acc
 
 `/native-host/live` and `/native-host/ready` are about this process only, and answer a caller that uses
 the pod's address. `/health` and `/api/health` with all below them are the TypeScript API's and are
-relayed.
+relayed, unless the mount `platform-health` is enabled. That is for a host without the TypeScript API behind it:
+it then says itself how it is, and is ready only once its databases have answered
+([How the API is](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#how-the-api-is)).
 
 ## What agents find
 
@@ -388,6 +390,11 @@ to the other with the cursor it has. These differ:
 5. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
 6. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
    intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
+
+`/internal/realtime/status` says how many such streams this process holds, and of each context that keeps patches its
+topics and the number of its last patch, or null when that can't be read. It asks for no session, and the ingress lets
+nobody through to it. The TypeScript API's settings, which its own answer lists too, are left out. Who holds the
+streams tells of them: where they stay with the TypeScript API, so does this.
 
 ## What a caller sees
 

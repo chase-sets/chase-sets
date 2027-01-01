@@ -1,5 +1,6 @@
 import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
+import { sides } from "./databases";
 import { must, nobodyIsLeft } from "./job-streams";
 import {
   accountPath,
@@ -118,6 +119,33 @@ export async function signedOut(bench: Bench) {
   stays.leave();
   owner.leave();
   await nobodyIsLeft(bench);
+}
+
+/** What whoever runs the platform is told of the streams of a host. */
+export async function toldOf(bench: Bench) {
+  const { compare } = bench;
+  const ask = { path: "/internal/realtime/status" };
+  const open = await watch(bench.ports().native.front, bench.at(publicPath("public:market"), "nobody"));
+  type Status = Readonly<{ activeConnectionCount: number; stores: readonly Readonly<{ contextName: string }>[] }>;
+  const answers = await compare.ask(ask);
+  const [typescript, native] = sides.map((side) => {
+    const { activeConnectionCount, stores } = answers[side].json<Status>();
+    const named = stores.toSorted((a, b) => a.contextName.localeCompare(b.contextName));
+    return { activeConnectionCount, stores: named };
+  });
+  compare.note(
+    "the stores",
+    compare.twins.difference(JSON.stringify(typescript!.stores), JSON.stringify(native!.stores)),
+  );
+  must(bench, "how many stores", native!.stores.length === 5, `${native!.stores.length}`);
+  must(bench, "an open stream", native!.activeConnectionCount === 1, `${native!.activeConnectionCount}`);
+  open.leave();
+  await nobodyIsLeft(bench);
+  const isOver = async () => {
+    const { text } = await compare.alone("no stream", "native", ask, "front", 200);
+    return (JSON.parse(text) as Status).activeConnectionCount === 0;
+  };
+  must(bench, "a stream that is over", await until(isOver));
 }
 
 /** What this host cannot tell whole, it leaves to the TypeScript API whole. */

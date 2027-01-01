@@ -17,6 +17,7 @@ use chase_sets_event_store::{
     Pool, Trace,
     room::{self, Full, Held, Kept, Room, SIZES, holds, takes_files, takes_in},
 };
+use chase_sets_platform_control_api::health;
 use corten::{
     Answer, AnyAnswer, Params, Signal,
     answer::{AnyInputs, Format, NotAFeed},
@@ -123,6 +124,15 @@ impl Native {
             room: Room::new(SIZES, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
+    }
+
+    /// What Kubernetes is told. A host with the TypeScript API behind it is ready as soon as it serves, since that
+    /// one is asked for itself.
+    pub async fn is_ready(&self) -> bool {
+        match self.0.contexts.get(health::NAME) {
+            Some(health) => health::is_ready(Arc::clone(health)).await,
+            None => true,
+        }
     }
 
     pub fn streams(&self) -> Option<Streams> {

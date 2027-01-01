@@ -8,12 +8,12 @@ use crate::{
     groups::Groups,
     insights,
     lookup::Lookup,
-    operations::{self, Shown, Work},
+    operations::{self, Followed, Shown, Work},
     status, wakes,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Mount, Query,
-    Refusals, Rule, Setting, Waits, coerce,
+    Refusals, Rule, Setting, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, Session};
 use chase_sets_platform_operations_api::PROJECTIONS;
@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 const OPERATIONS: &str = "/api/platform/projections/operations";
 const OPERATION: &str = "/api/platform/projections/operations/{operationId}";
+/// The host's `streams::ROUTES` name it too.
+const EVENTS: &str = "/api/platform/projections/operations/{operationId}/events";
 const CANCEL: &str = "/api/platform/projections/operations/{operationId}/cancel";
 const REBUILD: &str = "/api/platform/projections/groups/{contextName}/{projectionName}/rebuild";
 const REBUILD_ALL: &str = "/api/platform/projections/groups/{contextName}/rebuild";
@@ -140,6 +142,7 @@ pub static CONTEXT: Context = Context {
             own(Method::GET, BLOCKED, MAY_VIEW),
             own(Method::GET, OPERATIONS, MAY_VIEW),
             own(Method::GET, OPERATION, MAY_VIEW),
+            own(Method::GET, EVENTS, MAY_VIEW),
             own(Method::POST, CANCEL, MAY_OPERATE),
             own(Method::POST, REBUILD, MAY_REBUILD),
             own(Method::POST, REBUILD_ALL, MAY_REBUILD),
@@ -222,7 +225,20 @@ impl Routes {
                 let found = operations::find(&mut self.session().await?, id).await?;
                 Ok(match found {
                     Some(operation) => Answer::ok(json!({ "operation": operation })),
-                    None => Answer::refused(StatusCode::NOT_FOUND, "operation_not_found", None),
+                    None => no_operation(),
+                })
+            }
+            ("GET", EVENTS) => {
+                let Caller {
+                    account_id,
+                    user_id,
+                    ..
+                } = call.signed_in()?;
+                let key = format!("account:{account_id}:user:{user_id}");
+                let id = call.params.get("operationId");
+                Ok(match Followed::of(&self.control, id).await? {
+                    Some(operation) => Answer::feed(job_events::feed(&call, key, operation)),
+                    None => no_operation(),
                 })
             }
             ("POST", CANCEL) => {
@@ -368,6 +384,10 @@ impl Routes {
             json!({ "operation": operation }),
         ))
     }
+}
+
+fn no_operation() -> Answer {
+    Answer::refused(StatusCode::NOT_FOUND, "operation_not_found", None)
 }
 
 /// What a body says. One that is not JSON fails, as in the TypeScript API, and one that does not call
